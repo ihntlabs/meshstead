@@ -12,7 +12,8 @@ namespace Porchlight.Turns;
 
 /// <summary>
 /// One agent turn. Writes are explicit and in two steps — TurnStarted first, then either the reply
-/// with TurnCompleted or TurnFailed — so a failure is recorded and a partial reply never is.
+/// with TurnCompleted or TurnFailed — so a failure is recorded and a partial reply never is. The
+/// second step lands only while the turn is still Started: a turn closed under its runner stays closed.
 /// </summary>
 public static class RunTurnHandler
 {
@@ -141,37 +142,39 @@ public static class RunTurnHandler
             Scope.Room(ctx.Room).ToString(), [], [], false,
             clock.GetUtcNow(), ctx.Turn.Value, InReplyTo: cmd.TriggerMessageId);
         var spoke = false;
+        var closedUnderUs = false;
         try
         {
             await CommitRetry.RunAsync(async () =>
             {
-                spoke = false;
+                // Each attempt re-reads the stream and the turn's record in a fresh session under the
+                // thread lock, so neither check is ever stale.
+                spoke = closedUnderUs = false;
+                await using var session = store.LightweightSession();
+                var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, CancellationToken.None);
+                if (!await StillStartedAsync(session, ctx.Turn))
+                {
+                    // Closed under us (another claim saw it past its lease): it has ended; add nothing.
+                    closedUnderUs = true;
+                    return;
+                }
+
                 if (posted is null)
                 {
-                    await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnPassed(ctx.Turn.Value));
+                    stream.AppendOne(new TurnPassed(ctx.Turn.Value));
                 }
-                else if (optional)
+                else if (optional && stream.Aggregate?.Engaged.ContainsKey(cmd.Agent) != true)
                 {
                     // Sent away while thinking: say nothing. The check and the reply share the stream lock,
-                    // so a send-away either lands first (silence) or after the reply is posted. Each attempt
-                    // re-reads the stream in a fresh session, so the check is never stale.
-                    await using var session = store.LightweightSession();
-                    var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, CancellationToken.None);
-                    if (stream.Aggregate?.Engaged.ContainsKey(cmd.Agent) != true)
-                    {
-                        stream.AppendOne(new TurnPassed(ctx.Turn.Value, "sent-away"));
-                        await session.SaveChangesAsync(CancellationToken.None);
-                        return;
-                    }
-                    stream.AppendMany(posted, new TurnCompleted(ctx.Turn.Value));
-                    await session.SaveChangesAsync(CancellationToken.None);
-                    spoke = true;
+                    // so a send-away either lands first (silence) or after the reply is posted.
+                    stream.AppendOne(new TurnPassed(ctx.Turn.Value, "sent-away"));
                 }
                 else
                 {
-                    await AppendAsync(store, ctx.Thread, CancellationToken.None, posted, new TurnCompleted(ctx.Turn.Value));
+                    stream.AppendMany(posted, new TurnCompleted(ctx.Turn.Value));
                     spoke = true;
                 }
+                await session.SaveChangesAsync(CancellationToken.None);
             }, settings.CommitDelays, clock, ct);
         }
         catch (Exception e)
@@ -181,6 +184,11 @@ public static class RunTurnHandler
             return [];
         }
 
+        if (closedUnderUs)
+        {
+            logger.LogWarning("Turn {TurnId} was closed before its reply could be saved; dropping it.", ctx.Turn);
+            return [];
+        }
         if (!spoke) return [];
 
         await NotifyAsync(logger, async () =>
@@ -195,10 +203,29 @@ public static class RunTurnHandler
 
         async Task FailAsync(string reason)
         {
-            await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnFailed(ctx.Turn.Value, reason));
+            // Under the thread lock, and only while the turn is still open: a turn already closed as
+            // interrupted was failed (and announced) by whoever closed it.
+            await using (var session = store.LightweightSession())
+            {
+                var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, CancellationToken.None);
+                if (!await StillStartedAsync(session, ctx.Turn))
+                {
+                    logger.LogWarning("Turn {TurnId} was closed before its failure could be recorded; leaving it closed.", ctx.Turn);
+                    return;
+                }
+                stream.AppendOne(new TurnFailed(ctx.Turn.Value, reason));
+                await session.SaveChangesAsync(CancellationToken.None);
+            }
             await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent.DisplayName), reason, everyone: !optional));
         }
     }
+
+    /// <summary>
+    /// Whether the turn is still open. Call it holding the thread lock: the record is projected inline
+    /// with the thread's events, so under the lock it is current.
+    /// </summary>
+    private static async Task<bool> StillStartedAsync(IDocumentSession session, TurnId turn) =>
+        (await session.LoadAsync<TurnRecord>(turn.Value, CancellationToken.None))?.Status == TurnStatus.Started;
 
     private enum ClaimOutcome { Claimed, Done, RetryAfter }
 
@@ -312,14 +339,6 @@ public static class RunTurnHandler
     {
         try { await send(); }
         catch (Exception e) { logger.LogWarning(e, "A live update could not be sent."); }
-    }
-
-    private static async Task AppendAsync(IDocumentStore store, ThreadId thread, CancellationToken ct, params object[] events)
-    {
-        // The thread stream has several writers; the exclusive append serializes them.
-        await using var session = store.LightweightSession();
-        await session.Events.AppendExclusive(thread.Value, ct, events);
-        await session.SaveChangesAsync(ct);
     }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];

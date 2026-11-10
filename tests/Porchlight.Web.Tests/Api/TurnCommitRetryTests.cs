@@ -139,4 +139,123 @@ public class TurnCommitRetryTests(PorchlightFixture f) : IAsyncLifetime
         events.OfType<TurnFailed>().ShouldBeEmpty();
         (await f.AgentMessagesAsync(fam.GThread)).Count.ShouldBe(1); // only the earlier @jules reply
     }
+
+    // A turn can be closed under its runner: another claim saw it past its lease and marked it interrupted
+    // while the model was still thinking. Whatever the runner then has to say must not land on it.
+
+    /// <summary>Parks the turn at the model, closes it as interrupted from outside, then lets the model answer.</summary>
+    private async Task RunClosedWhileThinkingAsync(Guid thread, Guid trigger, TurnMode mode)
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.BlockNextCall(gate);
+        var calls = f.Model.Calls.Count;
+        var turn = Task.Run(() => f.Host.InvokeMessageAndWaitAsync(new RunTurn(thread, trigger, "jules", mode), 30_000));
+        await UntilAsync(() => f.Model.Calls.Count == calls + 1, "the model call");
+
+        await using (var other = f.Host.DocumentStore().LightweightSession())
+        {
+            other.Events.Append(thread, new TurnFailed(TurnIds.ForTrigger(trigger, "jules").Value, "interrupted"));
+            await other.SaveChangesAsync();
+        }
+        gate.SetResult();
+        await turn;
+    }
+
+    private async Task ShouldStayInterruptedAsync(Guid thread, Guid turn)
+    {
+        var events = await f.ThreadEventsAsync(thread);
+        events.OfType<TurnFailed>().Where(e => e.TurnId == turn).ShouldHaveSingleItem().Reason.ShouldBe("interrupted");
+        events.OfType<TurnCompleted>().ShouldNotContain(e => e.TurnId == turn);
+        events.OfType<TurnPassed>().ShouldNotContain(e => e.TurnId == turn);
+        events.OfType<MessagePosted>().ShouldNotContain(e => e.TurnId == turn);
+        await using var q = f.Query();
+        (await q.LoadAsync<TurnRecord>(turn)).ShouldNotBeNull().Status.ShouldBe(TurnStatus.Failed);
+    }
+
+    [Fact]
+    public async Task a_required_reply_is_dropped_if_its_turn_was_closed_while_the_model_thought()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var trigger = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "hello?");
+        f.Model.Reply = _ => "too late";
+
+        await RunClosedWhileThinkingAsync(fam.GThread, trigger, TurnMode.Required);
+
+        await ShouldStayInterruptedAsync(fam.GThread, TurnIds.ForTrigger(trigger, "jules").Value);
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldBeEmpty();
+    }
+
+    private async Task<Guid> QueueOptionalAsync(Family fam)
+    {
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi"); // jules is now listening
+        var trigger = await f.SeedMessageAsync(fam.GThread, fam.Amanda, "how about 4?");
+        await using var queue = f.Host.DocumentStore().LightweightSession();
+        queue.Events.Append(fam.GThread, new TurnQueued(TurnIds.ForTrigger(trigger, "jules").Value, "jules", trigger, TurnMode.Optional));
+        await queue.SaveChangesAsync();
+        return trigger;
+    }
+
+    [Fact]
+    public async Task an_optional_reply_is_dropped_if_its_turn_was_closed_while_the_model_thought()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var trigger = await QueueOptionalAsync(fam);
+        f.Model.SendMessage = _ => "4 works";
+
+        await RunClosedWhileThinkingAsync(fam.GThread, trigger, TurnMode.Optional);
+
+        await ShouldStayInterruptedAsync(fam.GThread, TurnIds.ForTrigger(trigger, "jules").Value);
+        (await f.AgentMessagesAsync(fam.GThread)).Count.ShouldBe(1); // only the earlier @jules reply
+    }
+
+    [Fact]
+    public async Task an_optional_silence_is_not_recorded_on_a_turn_closed_while_the_model_thought()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var trigger = await QueueOptionalAsync(fam);
+        f.Model.SendMessage = _ => null; // the agent chooses to say nothing
+
+        await RunClosedWhileThinkingAsync(fam.GThread, trigger, TurnMode.Optional);
+
+        await ShouldStayInterruptedAsync(fam.GThread, TurnIds.ForTrigger(trigger, "jules").Value);
+    }
+
+    [Fact]
+    public async Task a_model_failure_does_not_fail_a_turn_twice()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var trigger = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "hello?");
+        f.Model.ThrowAfterChunks = 0;
+
+        await RunClosedWhileThinkingAsync(fam.GThread, trigger, TurnMode.Required);
+
+        await ShouldStayInterruptedAsync(fam.GThread, TurnIds.ForTrigger(trigger, "jules").Value);
+    }
+
+    [Fact]
+    public async Task a_reply_that_cannot_be_saved_does_not_fail_a_turn_closed_meanwhile()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var trigger = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "hello?");
+        var delays = new WatchedDelays(2, TimeSpan.FromMilliseconds(10));
+        f.Host.Services.GetRequiredService<TurnSettings>().CommitDelays = delays;
+        f.Model.Reply = _ => "never saved";
+        var turnId = TurnIds.ForTrigger(trigger, "jules").Value;
+
+        var (holder, stream, turn) = await RunIntoHeldLockAsync(fam.GThread, trigger);
+        await using (holder)
+        {
+            // Every commit attempt collides; the failure write is waiting for the lock when the holder,
+            // having closed the turn as interrupted, lets go.
+            await UntilAsync(() => delays.Reads == 2, "the last retry");
+            await Task.Delay(PorchlightFixture.CommandTimeout + TimeSpan.FromMilliseconds(700));
+            stream.AppendOne(new TurnFailed(turnId, "interrupted"));
+            await holder.SaveChangesAsync();
+        }
+        await turn;
+
+        delays.Reads.ShouldBe(2);
+        await ShouldStayInterruptedAsync(fam.GThread, turnId);
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldBeEmpty();
+    }
 }
