@@ -1,0 +1,22 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+*.trx
+# Node
+node_modules/
+dist/
+.pnpm-store/
+web/test-results/
+web/playwright-report/
+# Built web app
+src/Porchlight.Web/wwwroot/
+# Local
+.env
+.idea/
+.vscode/
+*.swp
+.superpowers/

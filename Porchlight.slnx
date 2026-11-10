@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Porchlight.Abstractions/Porchlight.Abstractions.csproj" />
+    <Project Path="src/Porchlight.Agent/Porchlight.Agent.csproj" />
+    <Project Path="src/Porchlight.Core/Porchlight.Core.csproj" />
+    <Project Path="src/Porchlight.Web/Porchlight.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Porchlight.Core.Tests/Porchlight.Core.Tests.csproj" />
+    <Project Path="tests/Porchlight.Web.Tests/Porchlight.Web.Tests.csproj" />
+  </Folder>
+</Solution>
