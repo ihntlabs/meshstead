@@ -6,6 +6,7 @@ using Porchlight.Agents;
 using Porchlight.Circles;
 using Porchlight.Providers;
 using Porchlight.Rooms;
+using Wolverine;
 
 namespace Porchlight.Turns;
 
@@ -15,7 +16,7 @@ namespace Porchlight.Turns;
 /// </summary>
 public static class RunTurnHandler
 {
-    public static async Task Handle(
+    public static async Task<OutgoingMessages> Handle(
         RunTurn cmd,
         IDocumentStore store,
         ICircleSnapshotSource snapshots,
@@ -41,7 +42,7 @@ public static class RunTurnHandler
             if (found0 is null || room is null || found0.ThreadId != cmd.ThreadId || !AgentId.TryParse(cmd.Agent, out var agentId))
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: trigger, room or agent missing.", cmd.TriggerMessageId);
-                return;
+                return [];
             }
 
             trigger = found0;
@@ -49,7 +50,7 @@ public static class RunTurnHandler
             if (found is null || found.CircleId != room.CircleId)
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: agent {Agent} not found.", cmd.TriggerMessageId, cmd.Agent);
-                return;
+                return [];
             }
             agent = found;
 
@@ -61,7 +62,7 @@ public static class RunTurnHandler
             catch (InvalidOperationException e)
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: {Reason}", cmd.TriggerMessageId, e.Message);
-                return;
+                return [];
             }
 
             names = (await q.Query<Person>().Where(p => p.CircleId == room.CircleId).ToListAsync(ct))
@@ -72,45 +73,23 @@ public static class RunTurnHandler
 
         var optional = cmd.Mode == TurnMode.Optional;
 
-        // Idempotency: a re-delivered or retried RunTurn has the same turn id as its first attempt.
-        await using (var q = store.QuerySession())
+        var claim = await ClaimAsync(store, cmd, ctx, TurnSettings.Lease(settings.Timeout), clock, logger, ct);
+        foreach (var closed in claim.Interrupted)
         {
-            var turn = ctx.Turn.Value;
-            if (await q.Events.QueryRawEventDataOnly<TurnSkipped>().AnyAsync(e => e.TurnId == turn, ct)) return;
-            if (await q.Events.QueryRawEventDataOnly<TurnStarted>().AnyAsync(e => e.TurnId == turn, ct))
-            {
-                var finished = await q.Events.QueryRawEventDataOnly<TurnCompleted>().AnyAsync(e => e.TurnId == turn, ct)
-                    || await q.Events.QueryRawEventDataOnly<TurnPassed>().AnyAsync(e => e.TurnId == turn, ct)
-                    || await q.Events.QueryRawEventDataOnly<TurnFailed>().AnyAsync(e => e.TurnId == turn, ct);
-                if (finished)
-                {
-                    logger.LogInformation("Turn {TurnId} already finished; ignoring the repeat.", ctx.Turn);
-                    return;
-                }
-
-                // Started but never finished (the process died mid-turn). Close it; never answer twice.
-                logger.LogWarning("Turn {TurnId} was interrupted; marking it failed.", ctx.Turn);
-                await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnFailed(turn, "interrupted"));
-                await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent), "interrupted", everyone: !optional));
-                return;
-            }
-
-            // An optional turn only runs while the agent is still listening, and only for the newest
-            // message queued for it (the debounce): a burst of messages is answered once.
-            if (optional && await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct) is { } thread)
-            {
-                var reason = !thread.Engaged.ContainsKey(cmd.Agent) ? "not-engaged"
-                    : thread.LastQueued.TryGetValue(cmd.Agent, out var newest) && newest != cmd.TriggerMessageId ? "superseded"
-                    : null;
-                if (reason is not null)
-                {
-                    await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnSkipped(turn, cmd.Agent, cmd.TriggerMessageId, reason));
-                    return;
-                }
-            }
+            var who = agentNames.TryGetValue(closed.Agent ?? "", out var name) ? name : "The agent";
+            // An optional turn's failure reaches admins only; so does one whose mode is unknown.
+            await NotifyAsync(logger, () => notifier.TurnFailed(ctx with { Turn = new TurnId(closed.TurnId) },
+                FailureMessage(who), "interrupted", everyone: closed.Mode == TurnMode.Required));
+        }
+        switch (claim.Outcome)
+        {
+            case ClaimOutcome.RetryAfter:
+                // Nothing written: the same message comes back later and claims again.
+                return [cmd.DelayedFor(claim.Delay)];
+            case ClaimOutcome.Done:
+                return [];
         }
 
-        await AppendAsync(store, ctx.Thread, ct, new TurnStarted(ctx.Turn.Value, ctx.Speaker.Value, ctx.Agent.Value, cmd.TriggerMessageId, cmd.Mode));
         // An optional turn shows nothing until the agent decides to speak: no typing bubble that ends in nothing.
         if (!optional) await NotifyAsync(logger, () => notifier.TurnStarted(ctx));
 
@@ -150,7 +129,7 @@ public static class RunTurnHandler
             {
                 await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnPassed(ctx.Turn.Value));
                 ended = true;
-                return;
+                return [];
             }
 
             var posted = new MessagePosted(
@@ -169,7 +148,7 @@ public static class RunTurnHandler
                     stream.AppendOne(new TurnPassed(ctx.Turn.Value, "sent-away"));
                     await session.SaveChangesAsync(CancellationToken.None);
                     ended = true;
-                    return;
+                    return [];
                 }
                 stream.AppendMany(posted, new TurnCompleted(ctx.Turn.Value));
                 await session.SaveChangesAsync(CancellationToken.None);
@@ -195,8 +174,99 @@ public static class RunTurnHandler
                 : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}";
             logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnFailed(ctx.Turn.Value, Truncate(reason, 500)));
-            await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent), Truncate(reason, 500), everyone: !optional));
+            await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent.DisplayName), Truncate(reason, 500), everyone: !optional));
         }
+
+        return [];
+    }
+
+    private enum ClaimOutcome { Claimed, Done, RetryAfter }
+
+    /// <summary>A turn closed as interrupted during a claim. Agent and mode are null when no record says.</summary>
+    private sealed record InterruptedTurn(Guid TurnId, string? Agent, TurnMode? Mode);
+
+    private sealed record Claim(ClaimOutcome Outcome, TimeSpan Delay, IReadOnlyList<InterruptedTurn> Interrupted);
+
+    /// <summary>How soon to look again when another turn holds the thread: it may end any moment.</summary>
+    private static readonly TimeSpan BusyRetry = TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// Claims the thread for this turn, or decides it must not run (yet). Everything is read and
+    /// written under the thread stream's exclusive lock, which every writer of a thread takes, so no
+    /// two claims for one thread interleave — on this node or any other. The turn's own record
+    /// (projected inline, so current under the lock) makes the repeat check O(1) and scoped to the
+    /// turn. Each outcome commits once; a turn that only waits writes nothing.
+    /// </summary>
+    private static async Task<Claim> ClaimAsync(IDocumentStore store, RunTurn cmd, TurnContext ctx, TimeSpan lease,
+        TimeProvider clock, ILogger logger, CancellationToken ct)
+    {
+        var turn = ctx.Turn.Value;
+        await using var session = store.LightweightSession();
+        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
+        var thread = stream.Aggregate;
+        var now = clock.GetUtcNow();
+        // No start time means the turn started before turns had a lease: it is long gone.
+        bool Expired(DateTimeOffset? startedAt) => startedAt is null || now - startedAt.Value >= lease;
+
+        var record = await session.LoadAsync<TurnRecord>(turn, ct);
+        // A turn started before TurnRecord existed has no record, but the thread still names it active.
+        var status = record?.Status ?? (thread?.ActiveTurn == turn ? TurnStatus.Started : null);
+        if (status is TurnStatus.Completed or TurnStatus.Failed or TurnStatus.Passed or TurnStatus.Skipped)
+        {
+            logger.LogInformation("Turn {TurnId} already finished; ignoring the repeat.", ctx.Turn);
+            return new Claim(ClaimOutcome.Done, TimeSpan.Zero, []);
+        }
+        if (status == TurnStatus.Started)
+        {
+            if (!Expired(record?.StartedAt))
+            {
+                // Started and maybe still running elsewhere: never close a turn under its runner.
+                var wait = record!.StartedAt!.Value + lease - now;
+                logger.LogInformation("Turn {TurnId} is already running; looking again in {Wait}.", ctx.Turn, wait);
+                return new Claim(ClaimOutcome.RetryAfter, wait, []);
+            }
+
+            // Started, never finished, and past its lease: the runner died. Close it; never answer twice.
+            logger.LogWarning("Turn {TurnId} was interrupted; marking it failed.", ctx.Turn);
+            stream.AppendOne(new TurnFailed(turn, "interrupted"));
+            await session.SaveChangesAsync(ct);
+            return new Claim(ClaimOutcome.Done, TimeSpan.Zero, [new InterruptedTurn(turn, cmd.Agent, record?.Mode ?? cmd.Mode)]);
+        }
+
+        var interrupted = new List<InterruptedTurn>();
+        if (thread?.ActiveTurn is { } active && active != turn)
+        {
+            var other = await session.LoadAsync<TurnRecord>(active, ct);
+            if (!Expired(other?.StartedAt))
+            {
+                logger.LogInformation("Turn {TurnId} waits: turn {Active} holds the thread.", ctx.Turn, active);
+                return new Claim(ClaimOutcome.RetryAfter, BusyRetry, []);
+            }
+
+            // The thread is held by a turn past its lease. Free it, and carry on in this same commit.
+            logger.LogWarning("Turn {Active} held the thread past its lease; marking it interrupted.", active);
+            stream.AppendOne(new TurnFailed(active, "interrupted"));
+            interrupted.Add(new InterruptedTurn(active, other?.Agent, other?.Mode));
+        }
+
+        // An optional turn only runs while the agent is still listening, and only for the newest
+        // message queued for it (the debounce): a burst of messages is answered once.
+        if (cmd.Mode == TurnMode.Optional && thread is not null)
+        {
+            var reason = !thread.Engaged.ContainsKey(cmd.Agent) ? "not-engaged"
+                : thread.LastQueued.TryGetValue(cmd.Agent, out var newest) && newest != cmd.TriggerMessageId ? "superseded"
+                : null;
+            if (reason is not null)
+            {
+                stream.AppendOne(new TurnSkipped(turn, cmd.Agent, cmd.TriggerMessageId, reason));
+                await session.SaveChangesAsync(ct);
+                return new Claim(ClaimOutcome.Done, TimeSpan.Zero, interrupted);
+            }
+        }
+
+        stream.AppendOne(new TurnStarted(turn, ctx.Speaker.Value, ctx.Agent.Value, cmd.TriggerMessageId, cmd.Mode, now));
+        await session.SaveChangesAsync(ct);
+        return new Claim(ClaimOutcome.Claimed, TimeSpan.Zero, interrupted);
     }
 
     private static readonly AIFunction SendMessage = AIFunctionFactory.Create(
@@ -215,7 +285,7 @@ public static class RunTurnHandler
         return string.IsNullOrWhiteSpace(text) ? null : text;
     }
 
-    private static string FailureMessage(AgentDefinition agent) => $"{agent.DisplayName} couldn't answer just now — try again.";
+    private static string FailureMessage(string agentName) => $"{agentName} couldn't answer just now — try again.";
 
     /// <summary>Live updates are best-effort: a notification failure never fails or reopens a turn.</summary>
     private static async Task NotifyAsync(ILogger logger, Func<Task> send)

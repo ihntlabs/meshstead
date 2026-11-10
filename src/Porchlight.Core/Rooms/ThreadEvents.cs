@@ -27,9 +27,19 @@ public sealed record MessagePosted(
 
 public enum TurnMode { Required, Optional }
 
-public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required);
-public sealed record TurnCompleted(Guid TurnId);
-public sealed record TurnFailed(Guid TurnId, string Reason);
+/// <summary>Every event in a turn's life carries its turn id; <see cref="TurnRecord"/> is keyed on it.</summary>
+public interface ITurnEvent
+{
+    Guid TurnId { get; }
+}
+
+/// <summary>
+/// A turn claimed its thread. <see cref="At"/> is when, from the turn runner's clock; it is null only on
+/// events written before turns had a lease, and such a turn counts as expired.
+/// </summary>
+public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required, DateTimeOffset? At = null) : ITurnEvent;
+public sealed record TurnCompleted(Guid TurnId) : ITurnEvent;
+public sealed record TurnFailed(Guid TurnId, string Reason) : ITurnEvent;
 
 public enum DisengageReason { Dismissed, Idle, Drift }
 
@@ -40,13 +50,13 @@ public sealed record AgentEngaged(string Agent, Guid By, Guid TriggerMessageId, 
 public sealed record AgentDisengaged(string Agent, DisengageReason Reason, Guid? By, DateTimeOffset At);
 
 /// <summary>A turn was decided on when a message was posted. The newest per agent wins the debounce.</summary>
-public sealed record TurnQueued(Guid TurnId, string Agent, Guid TriggerMessageId, TurnMode Mode);
+public sealed record TurnQueued(Guid TurnId, string Agent, Guid TriggerMessageId, TurnMode Mode) : ITurnEvent;
 
 /// <summary>
 /// An optional turn that posted nothing: the agent chose silence, or (<see cref="Reason"/>
 /// "sent-away") it was sent away while it was thinking.
 /// </summary>
-public sealed record TurnPassed(Guid TurnId, string? Reason = null);
+public sealed record TurnPassed(Guid TurnId, string? Reason = null) : ITurnEvent;
 
 /// <summary>A queued turn that never ran. Reasons: "superseded", "not-engaged".</summary>
-public sealed record TurnSkipped(Guid TurnId, string Agent, Guid TriggerMessageId, string Reason);
+public sealed record TurnSkipped(Guid TurnId, string Agent, Guid TriggerMessageId, string Reason) : ITurnEvent;

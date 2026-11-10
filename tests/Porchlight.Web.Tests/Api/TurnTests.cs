@@ -107,10 +107,12 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake");
         var trigger = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "hello?");
-        // A previous attempt started and then the process died: TurnStarted with no ending.
+        // A previous attempt started and then the process died: TurnStarted with no ending, longer ago
+        // than any turn may run.
+        var startedAt = DateTimeOffset.UtcNow - TurnSettings.Lease(TurnSettings.DefaultTimeout) - TimeSpan.FromSeconds(1);
         await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
-            session.Events.Append(fam.GThread, new TurnStarted(TurnIds.ForTrigger(trigger, "jules").Value, fam.Jeff, "jules", trigger));
+            session.Events.Append(fam.GThread, new TurnStarted(TurnIds.ForTrigger(trigger, "jules").Value, fam.Jeff, "jules", trigger, At: startedAt));
             await session.SaveChangesAsync();
         }
 

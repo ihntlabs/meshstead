@@ -69,6 +69,20 @@ cuts a turn short first:
 Porchlight__Turns__TimeoutSeconds=120       # a turn that runs longer than this fails
 ```
 
+**Running more than one instance.** Porchlight is built and supported as a single instance, and
+says so (`DurabilityMode.Solo`). Two things hold anyway, and two do not:
+
+- A turn is safe on any node. It claims its thread under the thread's database lock and checks its
+  own record there, so two turns for one thread never run at once and a turn never answers twice,
+  however the messages are delivered. A turn whose runner died is closed as interrupted once its
+  lease (the turn timeout plus a minute) has run out.
+- Order is best effort across nodes. Each node's queue keeps one thread's turns in order, but two
+  nodes can each pick up a turn for the same thread; the second waits for the first and then runs,
+  so a later message can be answered before an earlier one.
+- Scaling out needs Wolverine's `GlobalPartitioned` messaging over a real broker, so each thread's
+  turns are ordered across the cluster, and a SignalR backplane (Redis, say), so live updates reach
+  people connected to another node.
+
 **Upgrades apply database changes at startup** (Identity migrations and the Marten schema). Take a
 backup first:
 

@@ -105,6 +105,8 @@ builder.Services.AddMarten(sp =>
 
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
         opts.Projections.Add(new MessageRecordProjection(), ProjectionLifecycle.Inline);
+        // Inline, so a turn reads its own record current while it holds the thread lock (RunTurnHandler).
+        opts.Projections.Add(new TurnRecordProjection(), ProjectionLifecycle.Inline);
         return opts;
     })
     .ApplyAllDatabaseChangesOnStartup()
@@ -116,14 +118,19 @@ builder.Host.UseWolverine(opts =>
     opts.Discovery.IncludeAssembly(typeof(RunTurn).Assembly);
     opts.Policies.Add(new RunTurnTimeoutPolicy(turnTimeoutSeconds + 30));
 
-    // Turns survive a restart, and run one at a time per thread; different threads run in parallel.
+    // One node. Turns are safe on any number of nodes (each claims its thread under the stream lock),
+    // but ordering and live updates are not: see the README, "Running more than one instance".
+    opts.Durability.Mode = DurabilityMode.Solo;
+
+    // Turns survive a restart. The partitions keep one thread's turns in order and off each other's
+    // backs in the common case; the claim in RunTurnHandler is what makes overlap impossible.
     opts.Policies.UseDurableLocalQueues();
     opts.Policies.OnException<Marten.Exceptions.StreamLockedException>()
         .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
         .Then.ScheduleRetry(2.Seconds());
     opts.MessagePartitioning
         .ByMessage<RunTurn>(x => x.ThreadId.ToString())
-        .PublishToPartitionedLocalMessaging("turns", 4, topology => topology.Message<RunTurn>());
+        .PublishToPartitionedLocalMessaging("turns", 16, topology => topology.Message<RunTurn>());
 
     // Under a test host the entry assembly is the test project; pin discovery to this one.
     opts.ApplicationAssembly = typeof(Program).Assembly;
