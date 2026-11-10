@@ -49,6 +49,18 @@ Then open the site, enter the setup token, name your circle, and register your p
 Passkeys are bound to the hostname (`Porchlight:Passkeys:ServerDomain`), so set it before anyone
 registers.
 
+**When agents speak in shared rooms.** In a private room the agent answers everything. In a shared
+room an agent answers when someone names it (`@carlos` must be answered; a plain "Carlos" may be
+passed), then listens in that conversation until someone presses **Send away**, nobody involves it
+for an hour, or 15 people-messages go by without it. While listening it stays quiet unless it
+has something to say. The timings are settings (env form shown):
+
+```bash
+Porchlight__Engagement__IdleMinutes=60      # listening ends after this long without the agent being named or posting
+Porchlight__Engagement__DriftMessages=15    # ...or after this many people-messages in a row that don't involve it
+Porchlight__Engagement__DebounceSeconds=3   # a burst of messages within this window gets one optional turn
+```
+
 **Upgrades apply database changes at startup** (Identity migrations and the Marten schema). Take a
 backup first:
 

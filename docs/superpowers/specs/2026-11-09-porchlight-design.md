@@ -446,8 +446,10 @@ One lease per running turn is owned by the room's stream. Child work has an owne
 - **Sign-in:** passkeys through ASP.NET Core Identity in .NET 10, plus optional OIDC. The first
   run creates the admin.
 - **Agent group rooms work like Hermes desktop's bot rooms:** several agents in one room take
-  turns. *Claude's call on the protocol:* an agent responds when it is mentioned or is the room's
-  default responder, and there is a per-room limit on agent-to-agent hops.
+  turns. **When an agent speaks** is set by `2026-11-10-group-addressing-design.md` (amended
+  2026-11-10; it replaces the default responder): in a group room an agent answers when named,
+  listens in that thread until sent away, idle or drifted past, and stays silent unless it calls
+  `send_message`. Agent-to-agent turns need an explicit `@mention`, with a per-room hop limit.
 
 **Telegram (milestone 2).**
 - A **new** Porchlight bot, since Hermes's bot keeps running and two pollers can't share a token.
