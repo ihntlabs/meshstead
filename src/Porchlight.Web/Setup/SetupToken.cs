@@ -8,13 +8,16 @@ namespace Porchlight.Web.Setup;
 
 /// <summary>
 /// The one-time first-run secret. With no circle yet, a token is generated, written to
-/// <c>{DataDir}/setup-token</c> (0600) and logged. <c>Porchlight:SetupToken</c> overrides it.
+/// <c>{DataDir}/setup-token</c> (0600) and logged as a link to the setup page. <c>Porchlight:SetupToken</c> overrides it.
 /// </summary>
-public sealed class SetupToken(IConfiguration config, ILogger<SetupToken> logger)
+public sealed class SetupToken(IConfiguration config, PublicUrl publicUrl, ILogger<SetupToken> logger)
 {
     private readonly Lock _gate = new();
     private readonly string? _configured = config["Porchlight:SetupToken"] is { Length: > 0 } t ? t : null;
     private string? _generated;
+
+    /// <summary>The setup page's address. The token rides in the fragment, which the browser never sends anywhere.</summary>
+    public static string Link(PublicUrl url, string token) => $"{url.Value.GetLeftPart(UriPartial.Authority)}/setup#token={token}";
 
     private string FilePath => Path.Combine(config["Porchlight:DataDir"] ?? "/data", "setup-token");
 
@@ -22,7 +25,8 @@ public sealed class SetupToken(IConfiguration config, ILogger<SetupToken> logger
     {
         if (_configured is not null)
         {
-            logger.LogInformation("Porchlight setup token is set by configuration (Porchlight:SetupToken).");
+            // The operator who set it knows it already; the link saves them assembling it.
+            logger.LogWarning("Open this link to set up Porchlight: {Link}", Link(publicUrl, _configured));
             return;
         }
 
@@ -38,7 +42,7 @@ public sealed class SetupToken(IConfiguration config, ILogger<SetupToken> logger
         using (var writer = new StreamWriter(stream))
             writer.WriteLine(token);
 
-        logger.LogWarning("Porchlight setup token: {Token}", token);
+        logger.LogWarning("Open this link to set up Porchlight: {Link}", Link(publicUrl, token));
     }
 
     public bool Matches(string? candidate)

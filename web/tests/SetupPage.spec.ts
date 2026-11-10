@@ -1,0 +1,69 @@
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory } from 'vue-router'
+import { createAppRouter } from '@/app/router'
+import SetupPage from '@/features/setup/pages/SetupPage.vue'
+import { flush, stubApi } from './helpers'
+
+vi.mock('@simplewebauthn/browser', () => ({
+  startRegistration: vi.fn(async () => ({ id: 'cred' })),
+  startAuthentication: vi.fn(async () => ({ id: 'cred' })),
+  browserSupportsWebAuthn: () => true,
+}))
+
+async function mountPage() {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const router = createAppRouter(createMemoryHistory())
+  return mount(SetupPage, { global: { plugins: [pinia, router] } })
+}
+
+describe('SetupPage', () => {
+  beforeEach(() => {
+    window.location.hash = ''
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    window.location.hash = ''
+  })
+
+  it('reads_the_token_from_the_fragment_and_clears_it', async () => {
+    const { fetchMock } = stubApi({
+      'GET /api/setup/status': { status: 200, body: { needsSetup: true } },
+      'POST /api/setup': { status: 403, body: { title: 'The setup token is not valid.' } },
+    })
+    window.location.hash = '#token=abc123'
+    const replaceState = vi.spyOn(history, 'replaceState')
+    const wrapper = await mountPage()
+    await flush()
+
+    // The secret leaves the address bar as soon as the page has it.
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/setup')
+    expect(window.location.hash).toBe('')
+
+    await wrapper.get('#circle').setValue('The Johnsons')
+    await wrapper.get('#name').setValue('Jeff')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    await flush()
+
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ token: 'abc123', circleName: 'The Johnsons', adminDisplayName: 'Jeff' })
+    expect(wrapper.text()).toContain("That setup link has expired or isn't valid. Print a new one with setup-link.")
+    expect(wrapper.find('#token').exists()).toBe(false)
+  })
+
+  it('without_a_link_it_explains_where_to_find_one', async () => {
+    const { calls } = stubApi({ 'GET /api/setup/status': { status: 200, body: { needsSetup: true } } })
+    const wrapper = await mountPage()
+    await flush()
+
+    expect(wrapper.text()).toContain('Open the setup link from the server log.')
+    expect(wrapper.text()).toContain('docker compose exec core dotnet Porchlight.Web.dll setup-link')
+    expect(wrapper.findAll('input')).toHaveLength(0)
+    expect(wrapper.find('button[type="submit"]').exists()).toBe(false)
+    expect(calls).not.toContain('POST /api/setup')
+  })
+})

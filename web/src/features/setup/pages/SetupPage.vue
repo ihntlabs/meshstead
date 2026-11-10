@@ -2,9 +2,9 @@
 import { Alert, AlertDescription } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
+import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { registerPasskey } from '@/features/auth/api'
 import { passkeyErrorMessage } from '@/features/auth/messages'
@@ -16,7 +16,8 @@ import { completeSetup } from '../api'
 const router = useRouter()
 const session = useSession()
 
-const token = ref('')
+/** From the setup link's fragment (`/setup#token=...`). Empty when the page was opened without one. */
+const token = ref(new URLSearchParams(location.hash.slice(1)).get('token')?.trim() ?? '')
 const circleName = ref('')
 const yourName = ref('')
 const busy = ref(false)
@@ -25,17 +26,23 @@ const error = ref('')
 const inviteCode = ref('')
 
 function setupError(e: unknown): string {
-  if (e instanceof ApiError && e.status === 403) return "That setup token doesn't match. Copy it again from the server log or the setup-token file."
+  if (e instanceof ApiError && e.status === 403) return "That setup link has expired or isn't valid. Print a new one with setup-link."
   if (e instanceof ApiError && e.status === 409) return 'Porchlight is already set up here. Sign in instead.'
   if (e instanceof ApiError && e.status === 400) return e.message
   return `Setup didn't finish: ${e instanceof Error ? e.message : 'unknown error'}.`
 }
 
+// The link carries the secret in its fragment, which never reaches a server or its logs. The page has it
+// now; take it out of the address bar and history.
+onMounted(() => {
+  if (location.hash) history.replaceState(null, '', '/setup')
+})
+
 async function submit() {
   busy.value = true
   error.value = ''
   try {
-    if (!inviteCode.value) inviteCode.value = (await completeSetup(token.value.trim(), circleName.value, yourName.value)).inviteCode
+    if (!inviteCode.value) inviteCode.value = (await completeSetup(token.value, circleName.value, yourName.value)).inviteCode
   } catch (e) {
     error.value = setupError(e)
     busy.value = false
@@ -56,7 +63,7 @@ async function submit() {
 
 <template>
   <AuthLayout>
-    <form class="flex flex-col gap-6" @submit.prevent="submit">
+    <form v-if="token || inviteCode" class="flex flex-col gap-6" @submit.prevent="submit">
       <div class="flex flex-col gap-3">
         <h1 class="font-serif text-[2rem] leading-tight font-semibold">Set up Porchlight</h1>
         <p class="font-serif text-lg text-muted-foreground">
@@ -65,11 +72,6 @@ async function submit() {
       </div>
       <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
       <FieldGroup v-if="!inviteCode">
-        <Field>
-          <FieldLabel for="token">Setup token</FieldLabel>
-          <Input id="token" v-model="token" autocomplete="off" spellcheck="false" required />
-          <FieldDescription>It's in the server log, and in the data folder as setup-token.</FieldDescription>
-        </Field>
         <Field>
           <FieldLabel for="circle">What should we call your group?</FieldLabel>
           <Input id="circle" v-model="circleName" placeholder="The Johnsons" maxlength="100" required />
@@ -84,5 +86,16 @@ async function submit() {
         {{ inviteCode ? 'Create my passkey' : 'Set up and create my passkey' }}
       </Button>
     </form>
+    <div v-else class="flex flex-col gap-6">
+      <div class="flex flex-col gap-3">
+        <h1 class="font-serif text-[2rem] leading-tight font-semibold">Set up Porchlight</h1>
+      </div>
+      <Alert>
+        <AlertDescription>
+          Open the setup link from the server log. To print it again, run
+          <code class="font-mono text-sm">docker compose exec core dotnet Porchlight.Web.dll setup-link</code>.
+        </AlertDescription>
+      </Alert>
+    </div>
   </AuthLayout>
 </template>

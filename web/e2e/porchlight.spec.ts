@@ -23,9 +23,8 @@ test('two_people_private_and_shared', async ({ browser }) => {
   const amanda = await personContext(() => browser.newContext())
 
   // 1. Jeff completes setup and registers a passkey.
-  await jeff.page.goto('/')
-  await expect(jeff.page).toHaveURL(/\/setup$/)
-  await jeff.page.getByLabel('Setup token').fill('e2e-setup-token')
+  await jeff.page.goto('/setup#token=e2e-setup-token')
+  await expect(jeff.page).toHaveURL(/\/setup$/) // the page takes the token out of the address bar
   await jeff.page.getByLabel('What should we call your group?').fill('The Johnsons')
   await jeff.page.getByLabel('Your name').fill('Jeff')
   await jeff.page.getByRole('button', { name: 'Set up and create my passkey' }).click()
