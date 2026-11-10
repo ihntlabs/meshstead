@@ -23,7 +23,7 @@
 - **Approvals (Jeff, 2026-11-10):** authority follows what the action acts on. A person's own things: only that person approves; an admin may deny, never approve. A room's or the circle's things: the person who asked, or any admin who is in that room. Nobody sees or acts on an approval card they may not see under the visibility rule. An admin acting for someone else is recorded "by <admin> for <owner>" and the owner is told. The target is derived on the server from the tool and the stored resource it resolves, never from model-supplied identity. Chat text and tool output never approve anything. Guardians and an "admins approve all" circle setting are later; leave room, build neither. Lifetime 24 hours (`Meshstead:Approvals:ExpireHours`). Optional turns are offered only `ToolEffect.Read` tools.
 - **Only read-only tool calls are replayed.** A write or destructive call runs at most once per call id; a redelivery returns the stored result or reports the outcome as uncertain.
 - **Every new durable or scheduled message carries `[MessageIdentity("meshstead.<name>.v1")]`** and a test pins the alias, because a turn waiting for approval outlives upgrades. `Meshstead.Abstractions` stays framework-free (plugins reference only it): it holds plugin-facing interfaces and records, never a wire message. Messages that cross between modules live in `Meshstead.Messages`; a module's own messages live in that module.
-- **Limits:** 12 steps per turn (`Meshstead:Turns:MaxSteps`); provider call timeout stays `Meshstead:Turns:TimeoutSeconds` (120); tool timeout 60 s; tool result cap 16,000 characters; retry delays 2 s, 8 s, 30 s; compaction at 0.75 of the window, assumed window 32,000 tokens, tail 0.20 of the window, one compaction attempt per decision.
+- **Limits:** 12 steps per turn (`Meshstead:Turns:MaxSteps`); provider call timeout stays `Meshstead:Turns:TimeoutSeconds` (120); tool timeout 60 s; tool result cap 16,000 characters; retry delays 2 s, 8 s, 30 s; compaction at 0.75 of the window; the window is the agent's setting, else what the provider reports for the model, else 32,000 tokens; tail 0.20 of the window, one compaction attempt per decision.
 - **Every implementer mark is binding.** `Implementer: Pi` tasks are written to be followed literally; if a Pi task turns out to need a decision this plan doesn't make, stop and report instead of choosing. `Implementer: Claude` tasks touch handlers, event-sourced state, concurrency, persistence or the privacy path.
 - "Jules" appears only in seed and test data. No new NuGet or npm package unless a task names it. Each HTTP endpoint lives in its own file (`LayoutTests`).
 
@@ -1144,8 +1144,9 @@ Rules: a name is `^[a-z][a-z0-9-]{1,31}$`; kind is `openai-compatible`; `BaseUrl
 
 **Files:**
 - Create: `src/Meshstead.Agent/Turns/Compaction.cs`, `CompactThreadHandler.cs`, `SummaryPrompt.cs`; `src/Meshstead.Core/Rooms/ThreadSummaryRecord.cs`
-- Modify: `src/Meshstead.Core/Rooms/IConversationReader.cs`, `MartenConversationReader.cs`; `src/Meshstead.Agent/Turns/DecideNextHandler.cs`, `PromptBuilder.cs`, `RunTurn.cs`, `TurnSteps.cs`; `src/Meshstead.Web/Program.cs`; `tests/Meshstead.Web.Tests/LayoutTests.cs`, `MeshsteadFixture.cs`
-- Test: `tests/Meshstead.Core.Tests/CompactionTests.cs`, `tests/Meshstead.Web.Tests/Api/CompactionTests.cs`, `Leak/SummaryLeakTests.cs`
+- Create: `src/Meshstead.Agent/Providers/ContextWindows.cs`
+- Modify: `src/Meshstead.Agent/Providers/IAgentChatClientFactory.cs`, `OpenAiCompatibleClientFactory.cs`; `src/Meshstead.Core/Rooms/IConversationReader.cs`, `MartenConversationReader.cs`; `src/Meshstead.Agent/Turns/DecideNextHandler.cs`, `PromptBuilder.cs`, `RunTurn.cs`, `TurnSteps.cs`; `src/Meshstead.Web/Program.cs`; `tests/Meshstead.Web.Tests/LayoutTests.cs`, `MeshsteadFixture.cs`
+- Test: `tests/Meshstead.Core.Tests/CompactionTests.cs`, `tests/Meshstead.Agent.Tests/ContextWindowTests.cs`, `tests/Meshstead.Web.Tests/Api/CompactionTests.cs`, `Leak/SummaryLeakTests.cs`
 
 **Interfaces:**
 - Consumes: Tasks 4, 5, 6, 9, 14.
@@ -1156,7 +1157,9 @@ Rules: a name is `^[a-z][a-z0-9-]{1,31}$`; kind is `openai-compatible`; `BaseUrl
   - `record PromptItem(long Version, int Tokens, bool StartsExchange)` and `static long? CompactionPlan.Boundary(IReadOnlyList<PromptItem> items, long triggerVersion, int tailBudget)` — the version of the last item to summarize, or null when everything fits the tail. The tail is the newest items within `tailBudget`; the trigger and everything after it are always in the tail; the boundary falls only immediately before an item with `StartsExchange` (a person's message), so a turn's steps and reply are never split from their question.
   - `class ThreadSummaryRecord { Guid Id; Guid ThreadId; Guid RoomId; Guid CircleId; List<Guid> Audience; bool BuiltWithGuest; long UpToVersion; string Text; List<string> SourceTags; DateTimeOffset At; }` projected inline from `ThreadCompacted`.
   - `ConversationContext` gains a trailing `ThreadSummaryRecord? Summary = null`. `ReadContextAsync` picks the newest summary (highest `UpToVersion`) for which **all three** hold: every person in the audience is in the summary's `Audience`; `VisibilityPolicy.UsableFor(audience, new Visibility(Scope.Room(room), SourceTags, no shares, not guest-visible), circle)`; and, when anyone in the audience is a guest today, the summary has `BuiltWithGuest` (a summary written while everyone was a member may hold circle content a guest must not see). It then returns only messages and steps after `UpToVersion` (newest `MartenConversationReader.MaxLast` at most). No usable summary → from the start of the thread, same cap. `TurnSettings.HistoryLimit` is removed.
-  - Window: `agent.ContextWindow ?? settings.AssumedWindow`.
+  - Window: `agent.ContextWindow ?? await providers.ContextWindowAsync(agent.Provider, agent.Model, ct) ?? settings.AssumedWindow`.
+  - `IAgentChatClientFactory.ContextWindowAsync(string provider, string model, CancellationToken ct) : Task<int?>` — the window the provider reports for the model, or null. `OpenAiCompatibleClientFactory` reads the raw JSON of `GET {BaseUrl}/models` (the SDK's `OpenAIModel` drops the extra fields) through `ContextWindows.FromModelsJson(string json, string model) : int?`, which takes the entry whose `id` equals the model (ordinal) and returns the first positive integer of, in order: `context_length`, `context_window`, `max_model_len`, `meta.n_ctx`; anything else → null. Results are cached per (provider, model) for 1 hour, a failed or timed-out listing (10 s) caches null for 5 minutes, and the echo provider returns null. Checked 2026-11-10: the Halo's llama-swap reports `context_length`, `context_window` and `meta.n_ctx`; DeepSeek reports none.
+  - **An overflow teaches the window.** `ContextWindows.FromOverflowMessage(string message) : int?` reads the first integer of 4–8 digits (commas allowed) after `maximum context length is`, `context length of`, `context window of` or `maximum of` (ordinal, ignoring case). When a provider call fails with `ErrorDecision.Compress` and the message yields a number below the window in use, `ContextWindows` remembers it for (provider, model) until the process restarts, and it then takes precedence over the reported value (never over the agent's setting). Reported numbers can be optimistic: on 2026-11-10 one Halo model's description said 32k while it reported 262,144.
 
 Behaviour:
 - **When.** In `DecideNextHandler`, after reading the context and before calling the provider: `ShouldCompact(thread.LastInputTokens[agent], Estimate(text added since that call — everything, when there is no count), window, Threshold)`. Also when the provider call fails with `ErrorDecision.Compress`. Either way, when `!cmd.Compacted`, send `CompactThread` and return. A decision that already carries `Compacted` skips the check, and if its provider call still overflows the turn fails with `"context: the conversation no longer fits this model, even summarized"`. So each decision gets one compaction attempt and can never loop. A turn's own steps are never summarized (the trigger and everything after it stay in the tail); a turn whose own tool results outgrow the window fails with that reason.
@@ -1172,6 +1175,8 @@ Behaviour:
   - `the_next_turn_reuses_the_summary_and_the_same_head`: a second turn makes no summarizer call, and its system text and summary message equal the first turn's byte for byte.
   - `a_summary_call_is_counted_as_usage`: a `ProviderCallRecord` with `Purpose == "compaction"`.
   - `an_overflow_error_compacts_and_then_answers`: no window set; `Script(new FakeStep(Throw: new System.ClientModel.ClientResultException("This model's maximum context length is 1000 tokens")), new FakeStep("SUMMARY"), new FakeStep("answer"))` with enough seeded messages for a boundary → one `ThreadCompacted`, then the answer; three model calls.
+  `ContextWindowTests` (Agent, pure): `reads_context_length_for_the_named_model_only` (two entries, different lengths → the named one's); `falls_back_through_context_window_max_model_len_and_meta_n_ctx`; `a_model_not_listed_or_without_a_length_is_null`; `zero_or_negative_is_null`; `reads_the_limit_from_an_overflow_message` (`"This model's maximum context length is 131,072 tokens"` → 131072; `"prompt is too long"` → null).
+  `CompactionTests` (Api) also: `a_reported_window_is_used_when_the_agent_has_none` (fake factory reports 1,000 for the model; no `ContextWindow` on the agent; the same seeding as above → one `ThreadCompacted`); `an_overflow_limit_lowers_the_window_for_the_next_turn` (reported 100,000; the first call throws `"maximum context length is 1000 tokens"` → compacts; a second turn compacts before calling, with no overflow).
   - `an_overflow_after_compacting_fails_the_turn`: the same, but the third step throws the same error → exactly one `ThreadCompacted`, then one `TurnFailed` whose reason starts `context:`; no fourth model call.
   - `a_message_too_big_to_summarize_around_is_sent_anyway_once`: a 4,000-character trigger in an otherwise empty thread, window 1,000 → no `ThreadCompacted`; exactly one `CompactThread` and two `DecideNext` executed; the provider is called once.
   - `a_steps_source_tags_include_the_summarys`: a summary whose `SourceTags` holds `health` is in the prompt → the next `TurnStepDecided.SourceTags` contains `health`, and so does the `ApprovalRequested` of a `danger_tool` call made in that step.
@@ -1263,7 +1268,7 @@ Exact requirements:
   - Replace `pristine` with: `const pristine = () => { const { tools, ...text } = form.value; return tools.length === 0 && Object.values(text).every((v) => v === '') }`.
   - `onMounted` also loads `listTools()` into `const tools = ref<ToolInfo[]>([])` (add it to the existing `Promise.all`).
   - `save` sends `{ displayName, soul, provider, model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow) }`.
-  - Inside the two-column grid, after the Model field: a `Field` with label `Context window (tokens)`, `input#agent-context-window` (`type="number"`, `min="1000"`), and the description `As your provider states it. Leave it empty if unsure: Meshstead then assumes 32,000.`
+  - Inside the two-column grid, after the Model field: a `Field` with label `Context window (tokens)`, `input#agent-context-window` (`type="number"`, `min="1000"`), and the description `Leave it empty to use what the provider reports for this model (32,000 if it reports nothing).`
   - After the grid and before the Persona field: a `Field` with the label `Tools`. For each tool, a `<label>` holding `<input type="checkbox" :id="`agent-tool-${tool.name}`" :checked="form.tools.includes(tool.name)" @change="toggleTool(tool.name)" />`, the tool's name, its description in muted text, and — only when `tool.effect === 'Destructive'` — a `Badge` reading `asks first`. `toggleTool(name)` adds the name when absent and removes it when present. With no tools: the text `No tools are installed.`
 
 - [ ] **Step 1: Write the failing tests** — in `web/tests/AgentsPage.spec.ts`: add `'GET /api/admin/tools': { status: 200, body: [{ name: 'web_fetch', description: 'Read a web page.', effect: 'Read' }, { name: 'list_clear', description: 'Delete a list.', effect: 'Destructive' }] }` to `mountPage`'s stub, give `carlos` `tools: ['web_fetch']` and `contextWindow: 64000`, and add:
@@ -1476,15 +1481,16 @@ Exact requirements:
   A provider set in configuration (`Meshstead__Providers__<name>__...`) wins and can't be edited in
   the app. Back up the data volume together with the database, or re-enter the keys after a restore.
 - *Long conversations.* When a conversation nears 75% of the model's context window, the older part
-  is replaced by a summary. Set the window per agent (Admin → Agents); without one Meshstead assumes
-  32,000 tokens. A summary is only ever used for the people it was written for.
+  is replaced by a summary. Meshstead uses the window the provider reports for the model, and
+  lowers it if the provider later says the real limit is smaller. Set it per agent (Admin → Agents) to
+  override; if the provider reports nothing, Meshstead assumes 32,000 tokens. A summary is only ever used for the people it was written for.
 - *Usage.* Admin → Usage shows the tokens each agent used per day.
 
 ```bash
 Meshstead__Turns__MaxSteps=12              # tool steps one message may take
 Meshstead__Approvals__ExpireHours=24       # an approval nobody gives is declined after this
 Meshstead__Compaction__Threshold=0.75      # summarize at this share of the context window
-Meshstead__Compaction__AssumedWindow=32000 # the window assumed for an agent that has none set
+Meshstead__Compaction__AssumedWindow=32000 # used when neither the agent nor the provider gives a window
 ```
 ````
 

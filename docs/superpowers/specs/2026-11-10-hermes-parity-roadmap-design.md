@@ -201,8 +201,9 @@ voice channel, after M4. M1b only leaves room for it (the deferred guardian row 
    others can see needs approval. Reminders wait for M2 so they are built on delivery, not around it.
 5. An agent's tool list is exact and starts empty.
 6. Compaction: the trigger is the provider's own input-token count from the last call (estimated only
-   for what was added since) at 75% of the window; the window is what the admin enters for the agent
-   "as the provider states it", else an assumed 32,000; an overflow error also compacts. A summary is
+   for what was added since) at 75% of the window; the window is the agent's setting, else what the provider's model
+   listing reports (lowered if an overflow error states a smaller limit), else an assumed 32,000; an
+   overflow error also compacts. A summary is
    usable only by an audience inside the one it was built for and allowed by every tag its sources
    carried. Prompt order: system head, summary, tail (20% of the window).
 7. Limits: 12 steps per turn (a hard stop), 60 s per tool, 16,000 characters per result, 3 retries (ours
@@ -216,12 +217,10 @@ voice channel, after M4. M1b only leaves room for it (the deferred guardian row 
 
 ## 7. Open, for Jeff
 
-Decided since the first draft: **who may approve** (§3a) and **minors** (§4).
+Decided since the first draft: **who may approve** (§3a), **minors** (§4), and on 2026-11-10 **Jeff: the sandbox before
+memory, lists as a first tool, and the window taken from the provider** (the 32,000 fallback was left to Claude).
 
 Assumed until Jeff says otherwise — each is *pending Jeff*:
-- **Phase order:** the sandbox (M1c) before memory (M1d). *Pending Jeff.*
-- **Lists stay as a first tool.** *Pending Jeff.*
-- **32,000 tokens** is the window assumed for an agent that has none set. *Pending Jeff.*
 - **`web_search` backend** is undecided (a SearXNG on the homelab, Brave, or whatever Hermes's `web`
   section uses); it lands in M1c. *Pending Jeff.*
 - **Guardians** approving for a child or guest: deferred to the Minors item. *Pending Jeff.*
