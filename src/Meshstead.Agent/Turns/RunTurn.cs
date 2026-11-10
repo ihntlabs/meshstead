@@ -1,14 +1,18 @@
+using Meshstead.Messages;
+using Meshstead.Providers;
 using Meshstead.Rooms;
 
 namespace Meshstead.Turns;
 
 /// <summary>
-/// Run one agent's turn in response to a person's message. Processed sequentially per thread.
+/// Start one agent's turn in response to a person's message: claim the thread, then hand over to
+/// <see cref="DecideNext"/>. Processed in the thread's queue partition.
 /// <see cref="NamedPlainly"/>: the agent was named without <c>@</c>, so it may be talked about.
+/// It has no message alias on purpose: renaming it would strand messages already queued under its type name.
 /// </summary>
-public sealed record RunTurn(Guid ThreadId, Guid TriggerMessageId, string Agent, TurnMode Mode = TurnMode.Required, bool NamedPlainly = false);
+public sealed record RunTurn(Guid ThreadId, Guid TriggerMessageId, string Agent, TurnMode Mode = TurnMode.Required, bool NamedPlainly = false) : IThreadMessage;
 
-/// <summary>Turn limits. A singleton so tests can shorten the timeout and the commit delays.</summary>
+/// <summary>Turn limits. A singleton so tests can shorten the timeout, the commit delays and the retries.</summary>
 public sealed class TurnSettings
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(120);
@@ -19,6 +23,18 @@ public sealed class TurnSettings
     /// <summary>Waits between attempts to commit a finished reply that lost a lock race. Tests shorten them.</summary>
     public IReadOnlyList<TimeSpan> CommitDelays { get; set; } = CommitRetry.ProductionDelays;
 
-    /// <summary>How long a turn's lease must last: the turn's timeout plus a minute of headroom.</summary>
+    /// <summary>
+    /// Waits before each retry of a model call that failed transiently; one entry per retry. The longest,
+    /// plus one call, must fit inside the lease, which a retry renews.
+    /// </summary>
+    public IReadOnlyList<TimeSpan> RetryDelays { get; set; } = ErrorDecisions.ProductionRetryDelays;
+
+    /// <summary>The most steps (model decisions) one turn may take.</summary>
+    public int MaxSteps { get; set; } = 12;
+
+    /// <summary>
+    /// How long a turn's lease must last: the turn's timeout plus a minute of headroom. It runs from the
+    /// turn's last activity (<see cref="Meshstead.Rooms.TurnRecord.LastActivityAt"/>), not from its start.
+    /// </summary>
     public static TimeSpan Lease(TimeSpan timeout) => timeout + TimeSpan.FromSeconds(60);
 }

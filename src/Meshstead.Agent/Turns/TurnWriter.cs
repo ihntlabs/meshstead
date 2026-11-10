@@ -1,0 +1,86 @@
+using Marten;
+using JasperFx.Events;
+using Meshstead.Rooms;
+using Microsoft.Extensions.DependencyInjection;
+using Wolverine.Marten;
+
+namespace Meshstead.Turns;
+
+/// <summary>
+/// What a turn write sees: the thread stream, locked; the turn's record, current under that lock (null when
+/// the turn has no events yet, as at its claim); and an outbox whose messages commit with the events.
+/// </summary>
+public sealed record TurnWrite(IEventStream<ConversationThread> Stream, TurnRecord? Record, IMartenOutbox Outbox);
+
+/// <summary>
+/// The one way a turn writes to its thread. Every attempt opens a fresh session enrolled in a fresh outbox,
+/// takes the thread stream's exclusive lock (which every writer of a thread takes), and reads the turn's
+/// record. Only when the guard passes on that record does it run the write and commit the events and the
+/// outbox's messages in one transaction, so a turn's next step is sent exactly when its state is saved.
+/// A lost lock race is retried with <see cref="TurnSettings.CommitDelays"/>: a session whose lock attempt
+/// failed is unusable, which is why nothing is reused between attempts.
+/// <para>
+/// Every write also hands the thread on. When the events a write appends free the thread (the holder's
+/// <c>TurnCompleted</c>, <c>TurnFailed</c>, <c>TurnPassed</c>, <c>TurnSkipped</c> or <c>TurnParked</c>, an
+/// interrupted close included) or end the first waiting turn while the thread is free, and nothing in the
+/// same write takes the thread, the first turn still waiting gets its <see cref="RunTurn"/> in the same
+/// outbox: one only, since the next is handed on when that one ends. It lives here, in the one write path,
+/// so no way of ending a turn can forget it. A handed-on <see cref="RunTurn"/> may meet its own backstop
+/// retry or a redelivery; that is harmless, because the claim is idempotent per turn: a turn already started
+/// or finished claims to <c>RetryAfter</c> its lease or to <c>Done</c>, and never starts twice.
+/// </para>
+/// </summary>
+public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes, TurnSettings settings, TimeProvider clock)
+{
+    /// <summary>
+    /// Writes under the thread lock when <paramref name="guard"/> passes. Returns false, having written
+    /// nothing, when it does not. <paramref name="write"/> may run more than once (once per attempt);
+    /// it must only append and publish through the <see cref="TurnWrite"/> it is given.
+    /// </summary>
+    public async Task<bool> WriteAsync(Guid threadId, Guid turnId, Func<TurnRecord?, bool> guard, Func<TurnWrite, ValueTask> write, CancellationToken ct)
+    {
+        var wrote = false;
+        await CommitRetry.RunAsync(async () =>
+        {
+            wrote = false;
+            await using var scope = scopes.CreateAsyncScope();
+            var outbox = scope.ServiceProvider.GetRequiredService<IMartenOutbox>();
+            await using var session = store.LightweightSession();
+            outbox.Enroll(session);
+
+            var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
+            var record = await session.LoadAsync<TurnRecord>(turnId, ct);
+            if (!guard(record)) return;
+
+            var before = stream.Aggregate;
+            await write(new TurnWrite(stream, record, outbox));
+            if (NextInLine(before, stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList()) is { } next)
+                await outbox.PublishAsync(new RunTurn(threadId, next.TriggerMessageId, next.Agent, next.Mode, next.NamedPlainly));
+            await session.SaveChangesAsync(ct);
+            wrote = true;
+        }, settings.CommitDelays, clock, ct);
+        return wrote;
+    }
+
+    /// <summary>
+    /// The waiting turn to hand the thread to after <paramref name="appended"/>, or null. Decided from the
+    /// events this write appends, against the thread as it was before them: the inline snapshot has not
+    /// seen them yet.
+    /// </summary>
+    internal static QueuedTurn? NextInLine(ConversationThread? before, IReadOnlyList<ITurnEvent> appended)
+    {
+        if (before is null || before.Waiting.Count == 0) return null;
+        // This write takes the thread itself (a claim starting or resuming a turn): nothing to hand on.
+        if (appended.Any(e => e is TurnStarted or TurnResumed)) return null;
+
+        var ended = appended.Where(e => e is TurnCompleted or TurnFailed or TurnPassed or TurnSkipped).Select(e => e.TurnId).ToHashSet();
+        var freed = before.ActiveTurn is { } active
+            ? appended.Any(e => e.TurnId == active && e is TurnCompleted or TurnFailed or TurnPassed or TurnSkipped or TurnParked)
+            // The thread was already free and the turn it was handed to ended without starting (skipped):
+            // the next in line must not wait for its backstop.
+            : ended.Contains(before.Waiting[0].TurnId);
+        if (!freed) return null;
+
+        return before.Waiting.FirstOrDefault(q => !ended.Contains(q.TurnId));
+    }
+}

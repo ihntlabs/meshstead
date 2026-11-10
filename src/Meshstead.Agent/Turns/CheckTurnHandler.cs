@@ -1,0 +1,65 @@
+using Marten;
+using Microsoft.Extensions.Logging;
+using Meshstead.Agents;
+using Meshstead.Rooms;
+using Wolverine;
+
+namespace Meshstead.Turns;
+
+/// <summary>
+/// The turn watchdog. A turn that is still running when its lease has run out, counted from its last
+/// activity, lost its runner (a step that never came back, a node that died): it is closed as interrupted
+/// and announced, as a claim would. A running turn inside its lease is looked at again when the lease would
+/// end; a finished or parked turn is left alone, and the watch stops.
+/// </summary>
+public static class CheckTurnHandler
+{
+    public static async Task Handle(
+        CheckTurn cmd,
+        IDocumentStore store,
+        ITurnNotifier notifier,
+        TurnWriter writer,
+        TurnSettings settings,
+        TimeProvider clock,
+        ILogger<CheckTurn> logger,
+        CancellationToken ct)
+    {
+        var lease = TurnSettings.Lease(settings.Timeout);
+        var closed = false;
+        TurnRecord? record = null;
+        await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => r?.Status == TurnStatus.Started, async w =>
+        {
+            closed = false;
+            record = w.Record!;
+            // No time at all means the turn started before turns had a lease: it is long gone.
+            if ((record.LastActivityAt ?? record.StartedAt) is { } from && from + lease > clock.GetUtcNow())
+            {
+                await w.Outbox.ScheduleAsync(cmd, from + lease);
+                return;
+            }
+
+            logger.LogWarning("Turn {TurnId} did nothing for a whole lease; marking it interrupted.", cmd.TurnId);
+            w.Stream.AppendOne(new TurnFailed(cmd.TurnId, "interrupted"));
+            closed = true;
+        }, ct);
+
+        if (!closed || record is null) return;
+        await AnnounceAsync(store, notifier, record, logger, ct);
+    }
+
+    private static async Task AnnounceAsync(IDocumentStore store, ITurnNotifier notifier,
+        TurnRecord record, ILogger logger, CancellationToken ct)
+    {
+        Dictionary<string, string> agentNames;
+        await using (var q = store.QuerySession())
+        {
+            var thread = await q.LoadAsync<ConversationThread>(record.ThreadId, ct);
+            agentNames = thread is null ? [] : (await q.Query<AgentDefinition>().Where(a => a.CircleId == thread.CircleId).ToListAsync(ct))
+                .ToDictionary(a => a.Id, a => a.DisplayName);
+        }
+        // Announcing needs where the turn was, not who it was for: every send checks the room's members itself.
+        if (await TurnLoader.NoticeContextAsync(store, record, ct) is not { } ctx) return;
+
+        await TurnNotices.InterruptedAsync(notifier, logger, [new InterruptedTurn(record.Id, record.Agent, record.Mode)], _ => ctx, agentNames);
+    }
+}

@@ -39,7 +39,13 @@ public sealed class OpenAiCompatibleClientFactory(IReadOnlyDictionary<string, Pr
 
     private (ApiKeyCredential, OpenAIClientOptions) Connection(string name, ProviderSettings p)
     {
-        var options = new OpenAIClientOptions { Endpoint = new Uri(p.BaseUrl ?? throw new InvalidOperationException($"Provider '{name}' has no BaseUrl.")) };
+        var options = new OpenAIClientOptions
+        {
+            Endpoint = new Uri(p.BaseUrl ?? throw new InvalidOperationException($"Provider '{name}' has no BaseUrl.")),
+            // The turn's own retries (TurnSettings.RetryDelays) are the only ones. The SDK's three would stack
+            // under each of ours and could outlast the turn's lease.
+            RetryPolicy = new ClientRetryPolicy(maxRetries: 0),
+        };
         if (http is not null) options.Transport = new HttpClientPipelineTransport(http);
         return (new ApiKeyCredential(p.ApiKey ?? throw new InvalidOperationException($"Provider '{name}' has no ApiKey.")), options);
     }

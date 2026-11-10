@@ -222,6 +222,21 @@ public class ProviderFactoryTests
     }
 
     [Fact]
+    public async Task the_sdk_does_not_retry_under_us()
+    {
+        // The turn's own retries are the only ones: the SDK's would stack under them and outlast the lease.
+        var stub = new StubProvider(HttpStatusCode.ServiceUnavailable, """{"error":{"message":"overloaded","type":"server_error"}}""");
+        var client = Stubbed(stub).Create(Agent("deepseek"));
+
+        await Should.ThrowAsync<Exception>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")])) { }
+        });
+
+        stub.Requests.Count.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task models_are_listed_from_the_provider()
     {
         // DeepSeek's real /models shape: no "created" field.

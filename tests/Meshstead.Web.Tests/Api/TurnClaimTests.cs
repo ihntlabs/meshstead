@@ -45,8 +45,8 @@ public class TurnClaimTests(MeshsteadFixture f) : IAsyncLifetime
             (await q.LoadAsync<TurnRecord>(TurnFor(triggerA))).ShouldNotBeNull().Status.ShouldBe(TurnStatus.Started);
         var retry = tracked.Scheduled.Envelopes().ShouldHaveSingleItem();
         retry.Message.ShouldBeOfType<RunTurn>().TriggerMessageId.ShouldBe(triggerB);
-        // A short wait: the running turn may end any moment.
-        retry.ScheduledTime.ShouldNotBeNull().ShouldBeLessThan(DateTimeOffset.UtcNow.AddSeconds(10));
+        // A backstop at the end of A's lease: A hands the thread on the moment it ends.
+        retry.ScheduledTime.ShouldNotBeNull().ShouldBeInRange(DateTimeOffset.UtcNow + Lease - TimeSpan.FromSeconds(10), DateTimeOffset.UtcNow + Lease + TimeSpan.FromSeconds(1));
     }
 
     [Fact]

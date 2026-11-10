@@ -98,6 +98,9 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         var turns = Host.Services.GetRequiredService<TurnSettings>();
         turns.Timeout = TurnSettings.DefaultTimeout;
         turns.CommitDelays = CommitRetry.ProductionDelays;
+        // One attempt per provider call unless a test asks for retries, so failure tests see one failure.
+        turns.RetryDelays = [];
+        turns.MaxSteps = 12;
         var engagement = Host.Services.GetRequiredService<Meshstead.Addressing.EngagementSettings>();
         engagement.Idle = Meshstead.Addressing.EngagementSettings.DefaultIdle;
         engagement.DriftMessages = Meshstead.Addressing.EngagementSettings.DefaultDriftMessages;

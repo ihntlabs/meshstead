@@ -1,0 +1,71 @@
+using Marten;
+using Meshstead.Agents;
+using Meshstead.Circles;
+using Meshstead.Rooms;
+
+namespace Meshstead.Turns;
+
+/// <summary>Everything a step of a turn needs, read afresh for that step.</summary>
+public sealed record LoadedTurn(
+    TurnRecord Record,
+    TurnContext Context,
+    MessageRecord Trigger,
+    AgentDefinition Agent,
+    CircleSnapshot Circle,
+    IReadOnlyDictionary<PersonId, string> Names,
+    IReadOnlyDictionary<string, string> AgentNames);
+
+/// <summary>
+/// Loads a running turn for its next step. The context is rebuilt from the <em>current</em> room and circle
+/// every time (<see cref="TurnContextBuilder.Build"/>), so a changed audience takes effect at the next step,
+/// not at the next turn. Reads only; whoever writes checks the record again under the thread lock.
+/// </summary>
+public static class TurnLoader
+{
+    /// <summary>
+    /// Null when the turn has no record (nothing to do). Throws <see cref="InvalidOperationException"/>,
+    /// with a reason fit for <c>TurnFailed</c>, when the turn exists but can no longer run: its trigger,
+    /// room or agent is gone, or the speaker or agent has left the room.
+    /// </summary>
+    public static async Task<LoadedTurn?> LoadAsync(IDocumentStore store, ICircleSnapshotSource snapshots, Guid threadId, Guid turnId, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var record = await q.LoadAsync<TurnRecord>(turnId, ct);
+        if (record is null || record.ThreadId != threadId) return null;
+
+        var trigger = await q.LoadAsync<MessageRecord>(record.TriggerMessageId, ct);
+        if (trigger is null || trigger.ThreadId != threadId)
+            throw new InvalidOperationException("The message the turn answers is gone.");
+        var room = await q.LoadAsync<Room>(trigger.RoomId, ct)
+            ?? throw new InvalidOperationException("The room is gone.");
+        var agent = await q.LoadAsync<AgentDefinition>(record.Agent, ct);
+        if (agent is null || agent.CircleId != room.CircleId || !AgentId.TryParse(record.Agent, out var agentId))
+            throw new InvalidOperationException("The agent is gone.");
+
+        var circle = await snapshots.GetAsync(new CircleId(room.CircleId), ct);
+        var ctx = TurnContextBuilder.Build(trigger, room, circle, agentId);
+        if (ctx.Turn.Value != turnId)
+            throw new InvalidOperationException("The turn does not belong to its trigger.");
+
+        var names = (await q.Query<Person>().Where(p => p.CircleId == room.CircleId).ToListAsync(ct))
+            .ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
+        var agentNames = (await q.Query<AgentDefinition>().Where(a => a.CircleId == room.CircleId).ToListAsync(ct))
+            .ToDictionary(a => a.Id, a => a.DisplayName);
+        return new LoadedTurn(record, ctx, trigger, agent, circle, names, agentNames);
+    }
+
+    /// <summary>
+    /// A context good enough to announce that a turn ended, for a turn whose full context can no longer be
+    /// built. Its audience is empty: every notifier send checks the room's current members itself.
+    /// </summary>
+    public static async Task<TurnContext?> NoticeContextAsync(IDocumentStore store, TurnRecord record, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var thread = await q.LoadAsync<ConversationThread>(record.ThreadId, ct);
+        if (thread is null || !AgentId.TryParse(record.Agent, out var agent)) return null;
+        var speaker = new PersonId(record.Speaker);
+        return new TurnContext(new CircleId(thread.CircleId), new RoomId(thread.RoomId), new ThreadId(thread.Id), speaker,
+            new HashSet<PersonId>(), agent, ActingAgent: null,
+            InitiatedBy: [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(record.Id));
+    }
+}

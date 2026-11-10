@@ -65,6 +65,10 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
 
     public override TurnRecord Evolve(TurnRecord? snapshot, Guid id, IEvent e)
     {
+        // Waiting for the thread says nothing about the turn itself: it leaves the record as it was, and
+        // makes none, so a claim still reads a turn that only waited as one with no record yet.
+        if (e.Data is TurnWaiting) return snapshot!;
+
         snapshot ??= new TurnRecord { Id = id, ThreadId = e.StreamId };
 
         switch (e.Data)

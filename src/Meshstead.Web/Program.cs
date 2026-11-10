@@ -12,6 +12,7 @@ using Marten;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Meshstead.Circles;
+using Meshstead.Messages;
 using JasperFx.Events;
 using JasperFx.Events.Projections;
 using Meshstead.Providers;
@@ -63,10 +64,11 @@ builder.Services.AddMeshsteadAuthorization();
 builder.Services.AddSingleton<SetupToken>();
 builder.Services.AddScoped<ICircleSnapshotSource, MartenCircleSnapshotSource>();
 builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
-// One configured value feeds both the turn's own timeout and Wolverine's execution timeout for RunTurn
+// One configured value feeds both the turn's own timeout and Wolverine's execution timeout for DecideNext
 // (which sits 30 s above it), so the two cannot drift.
 var turnTimeoutSeconds = builder.Configuration.GetValue("Meshstead:Turns:TimeoutSeconds", (int)TurnSettings.DefaultTimeout.TotalSeconds);
 builder.Services.AddSingleton(new TurnSettings { Timeout = TimeSpan.FromSeconds(turnTimeoutSeconds) });
+builder.Services.AddSingleton<TurnWriter>();
 builder.Services.AddSingleton(_ =>
 {
     var s = builder.Configuration.GetSection("Meshstead:Engagement");
@@ -114,7 +116,7 @@ builder.Services.AddMarten(sp =>
 
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
         opts.Projections.Add(new MessageRecordProjection(), ProjectionLifecycle.Inline);
-        // Inline, so a turn reads its own record current while it holds the thread lock (RunTurnHandler).
+        // Inline, so a turn reads its own record current while it holds the thread lock (TurnWriter).
         opts.Projections.Add(new TurnRecordProjection(), ProjectionLifecycle.Inline);
         opts.Projections.Add(new TurnStepRecordProjection(), ProjectionLifecycle.Inline);
         return opts;
@@ -126,21 +128,22 @@ builder.Services.AddMarten(sp =>
 builder.Host.UseWolverine(opts =>
 {
     opts.Discovery.IncludeAssembly(typeof(RunTurn).Assembly);
-    opts.Policies.Add(new RunTurnTimeoutPolicy(turnTimeoutSeconds + 30));
+    opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext)));
 
     // One node. Turns are safe on any number of nodes (each claims its thread under the stream lock),
     // but ordering and live updates are not: see the README, "Running more than one instance".
     opts.Durability.Mode = DurabilityMode.Solo;
 
-    // Turns survive a restart. The partitions keep one thread's turns in order and off each other's
-    // backs in the common case; the claim in RunTurnHandler is what makes overlap impossible.
+    // Turns survive a restart, and so do their scheduled steps, retries and watchdogs. Every message about a
+    // thread goes to that thread's partition, so one thread's turns and steps run in order and off each
+    // other's backs in the common case; the claim (ThreadClaim) is what makes overlap impossible.
     opts.Policies.UseDurableLocalQueues();
     opts.Policies.OnException<Marten.Exceptions.StreamLockedException>()
         .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
         .Then.ScheduleRetry(2.Seconds());
     opts.MessagePartitioning
-        .ByMessage<RunTurn>(x => x.ThreadId.ToString())
-        .PublishToPartitionedLocalMessaging("turns", 16, topology => topology.Message<RunTurn>());
+        .ByMessage<IThreadMessage>(x => x.ThreadId.ToString())
+        .PublishToPartitionedLocalMessaging("turns", 16, topology => topology.MessagesImplementing<IThreadMessage>());
 
     // Under a test host the entry assembly is the test project; pin discovery to this one.
     opts.ApplicationAssembly = typeof(Program).Assembly;

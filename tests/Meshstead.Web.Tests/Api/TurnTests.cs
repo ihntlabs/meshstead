@@ -12,13 +12,13 @@ public class TurnTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
-    public void run_turn_handler_outlives_the_turn_timeout()
+    public void decide_next_handler_outlives_the_turn_timeout()
     {
         var graph = f.Host.Services.GetRequiredService<HandlerGraph>();
-        var chain = graph.ChainFor<RunTurn>().ShouldNotBeNull();
+        var chain = graph.ChainFor<DecideNext>().ShouldNotBeNull();
 
         // Wolverine's DefaultExecutionTimeout (60 s) applies to local queues when a chain sets none,
-        // and would cancel a turn that TurnSettings still allows to run for 120 s.
+        // and would cancel a model call that TurnSettings still allows to run for 120 s.
         chain.ExecutionTimeoutInSeconds.ShouldNotBeNull();
         chain.ExecutionTimeoutInSeconds.Value.ShouldBeGreaterThan((int)TurnSettings.DefaultTimeout.TotalSeconds);
     }

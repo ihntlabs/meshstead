@@ -39,6 +39,14 @@ public interface ITurnEvent
 /// the agent was named without <c>@</c>, so it may be talked about.
 /// </summary>
 public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required, DateTimeOffset? At = null, bool NamedPlainly = false) : ITurnEvent;
+
+/// <summary>
+/// A turn found its thread held by another turn and waits for it, in arrival order. It carries everything
+/// needed to send its start again, so the turn that frees the thread can hand it on. Not the same as
+/// <see cref="TurnQueued"/>, which every turn gets when its message is posted.
+/// </summary>
+public sealed record TurnWaiting(Guid TurnId, Guid TriggerMessageId, string Agent, TurnMode Mode, bool NamedPlainly, DateTimeOffset At) : ITurnEvent;
+
 public sealed record TurnCompleted(Guid TurnId) : ITurnEvent;
 public sealed record TurnFailed(Guid TurnId, string Reason) : ITurnEvent;
 

@@ -17,6 +17,8 @@ public sealed class ConversationThread
     public Dictionary<string, Guid> LastQueued { get; set; } = [];
     /// <summary>Tool calls waiting on a person, keyed <see cref="TurnStepRecord.CallKey"/>; they leave when decided or when their turn ends.</summary>
     public Dictionary<string, PendingApproval> PendingApprovals { get; set; } = [];
+    /// <summary>Turns waiting for the thread, in arrival order; the first is handed the thread when it frees.</summary>
+    public List<QueuedTurn> Waiting { get; set; } = [];
     /// <summary>The input size of each agent's latest model call, by agent id; compaction forgets them.</summary>
     public Dictionary<string, long> LastInputTokens { get; set; } = [];
 
@@ -29,10 +31,31 @@ public sealed class ConversationThread
         StartedAt = e.Timestamp,
     };
 
-    public void Apply(TurnStarted e) => ActiveTurn = e.TurnId;
+    public void Apply(TurnStarted e)
+    {
+        ActiveTurn = e.TurnId;
+        StopWaiting(e.TurnId);
+    }
     public void Apply(TurnCompleted e) => End(e.TurnId);
     public void Apply(TurnFailed e) => End(e.TurnId);
     public void Apply(TurnPassed e) => End(e.TurnId);
+    public void Apply(TurnSkipped e) => StopWaiting(e.TurnId);
+
+    public void Apply(TurnWaiting e)
+    {
+        if (Waiting.Any(w => w.TurnId == e.TurnId)) return;
+        Waiting.Add(new QueuedTurn
+        {
+            TurnId = e.TurnId,
+            TriggerMessageId = e.TriggerMessageId,
+            Agent = e.Agent,
+            Mode = e.Mode,
+            NamedPlainly = e.NamedPlainly,
+            At = e.At,
+        });
+    }
+
+    private void StopWaiting(Guid turnId) => Waiting.RemoveAll(w => w.TurnId == turnId);
 
     public void Apply(TurnParked e) { if (ActiveTurn == e.TurnId) ActiveTurn = null; }
     public void Apply(TurnResumed e) => ActiveTurn = e.TurnId;
@@ -68,6 +91,7 @@ public sealed class ConversationThread
     private void End(Guid turnId)
     {
         if (ActiveTurn == turnId) ActiveTurn = null;
+        StopWaiting(turnId);
         foreach (var key in PendingApprovals.Where(p => p.Value.TurnId == turnId).Select(p => p.Key).ToList())
             PendingApprovals.Remove(key);
     }
@@ -92,6 +116,17 @@ public sealed class ConversationThread
             mine.PeopleMessagesSince = 0;
         }
     }
+}
+
+/// <summary>A turn waiting for its thread (<see cref="TurnWaiting"/>): enough to send its start again.</summary>
+public sealed class QueuedTurn
+{
+    public Guid TurnId { get; set; }
+    public Guid TriggerMessageId { get; set; }
+    public string Agent { get; set; } = "";
+    public TurnMode Mode { get; set; }
+    public bool NamedPlainly { get; set; }
+    public DateTimeOffset At { get; set; }
 }
 
 /// <summary>A tool call parked on a person's decision, as the thread shows it.</summary>

@@ -39,6 +39,10 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             await hub.Clients.Clients(recipients).SendAsync("turnDelta", new { turnId = ctx.Turn.Value, text });
     }
 
+    /// <summary>The step will be tried again: clients drop what it streamed so far.</summary>
+    public Task StepRetrying(TurnContext ctx) =>
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnReset", new { turnId = ctx.Turn.Value });
+
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });
 
