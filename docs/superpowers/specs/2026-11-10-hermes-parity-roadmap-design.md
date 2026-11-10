@@ -221,8 +221,12 @@ Decided since the first draft: **who may approve** (§3a), **minors** (§4), and
 memory, lists as a first tool, and the window taken from the provider** (the 32,000 fallback was left to Claude).
 
 Assumed until Jeff says otherwise — each is *pending Jeff*:
-- **`web_search` backend** is undecided (a SearXNG on the homelab, Brave, or whatever Hermes's `web`
-  section uses); it lands in M1c. *Pending Jeff.*
+- **`web_search` (M1c). Jeff, 2026-11-10: pluggable by design, with a free default.** A search provider
+  is a contract in `Meshstead.Abstractions`, chosen per circle by an admin. Built in: a keyless default
+  using public free tiers (what Jules uses today: Parallel's free endpoint, with Hermes rotating across
+  Exa, Parallel, Firecrawl and Keenable on rate limits), SearXNG for searches kept off third-party
+  servers, and keyed paid providers for hosted circles. *Claude's call:* check the free tiers' terms
+  before shipping them as the default; queries carry no user identity.
 - **Guardians** approving for a child or guest: deferred to the Minors item. *Pending Jeff.*
 - **"Admins approve all"** as a circle setting for teams: later, not built. *Pending Jeff.*
 
