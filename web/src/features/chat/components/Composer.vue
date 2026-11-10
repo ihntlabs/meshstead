@@ -4,12 +4,46 @@ import { computed, ref } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
 import { Textarea } from '@/shared/ui/textarea'
+import MentionMenu from './MentionMenu.vue'
 
 const MAX = 64_000
 
-const props = defineProps<{ disabled?: boolean; busy?: boolean; placeholder?: string }>()
+type Mentionable = { id: string; displayName: string }
+
+const props = defineProps<{ disabled?: boolean; busy?: boolean; placeholder?: string; agents?: Mentionable[] }>()
 const emit = defineEmits<{ send: [text: string] }>()
 const text = ref('')
+const caret = ref(0)
+const active = ref(0)
+const dismissed = ref(false)
+
+/** The "@que" being typed right before the caret, if any (not inside a word or an address). */
+const query = computed(() => /(?:^|[\s(])@([\w-]*)$/.exec(text.value.slice(0, caret.value))?.[1] ?? null)
+const suggestions = computed(() => {
+  const q = query.value?.toLowerCase()
+  if (q === undefined || q === null || dismissed.value || !props.agents?.length) return []
+  return props.agents.filter((a) => a.id.startsWith(q) || a.displayName.toLowerCase().startsWith(q))
+})
+
+function track(e: Event) {
+  caret.value = (e.target as HTMLTextAreaElement).selectionStart ?? text.value.length
+  dismissed.value = false
+  active.value = Math.min(active.value, Math.max(0, suggestions.value.length - 1))
+}
+
+function pick(index: number, box?: HTMLTextAreaElement | null) {
+  const agent = suggestions.value[index]
+  if (!agent || query.value === null) return
+  const start = caret.value - query.value.length - 1
+  const insert = `@${agent.id} `
+  text.value = text.value.slice(0, start) + insert + text.value.slice(caret.value)
+  caret.value = start + insert.length
+  active.value = 0
+  if (box) {
+    box.value = text.value
+    box.setSelectionRange(caret.value, caret.value)
+  }
+}
 const remaining = computed(() => MAX - text.value.length)
 const canSend = computed(() => !props.disabled && text.value.trim().length > 0 && remaining.value >= 0)
 
@@ -21,6 +55,25 @@ function submit() {
 
 /** Enter sends; Shift+Enter is a new line; never send mid-composition (IME). */
 function onKeydown(e: KeyboardEvent) {
+  const box = e.target as HTMLTextAreaElement | null
+  if (suggestions.value.length && !e.isComposing) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      const n = suggestions.value.length
+      active.value = (active.value + (e.key === 'ArrowDown' ? 1 : n - 1)) % n
+      return
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      e.preventDefault()
+      pick(active.value, box)
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      dismissed.value = true
+      return
+    }
+  }
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
     e.preventDefault()
     submit()
@@ -30,7 +83,8 @@ function onKeydown(e: KeyboardEvent) {
 
 <template>
   <form class="flex flex-col gap-1.5" @submit.prevent="submit">
-    <div class="flex items-end gap-2">
+    <div class="relative flex items-end gap-2">
+      <MentionMenu v-if="suggestions.length" :items="suggestions" :active="active" @pick="(i) => pick(i)" />
       <label for="composer" class="sr-only">Message</label>
       <Textarea
         id="composer"
@@ -39,7 +93,11 @@ function onKeydown(e: KeyboardEvent) {
         :placeholder="placeholder ?? 'Write a message'"
         :disabled="disabled"
         rows="1"
+        :aria-expanded="suggestions.length > 0"
         @keydown="onKeydown"
+        @input="track"
+        @click="track"
+        @keyup="track"
       />
       <Button type="submit" size="icon-lg" class="mb-0.5" :disabled="!canSend" aria-label="Send">
         <Spinner v-if="busy" />

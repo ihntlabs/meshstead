@@ -69,21 +69,27 @@ test('two_people_private_and_shared', async ({ browser }) => {
   await jeff.page.getByRole('checkbox').nth(0).check() // people are listed alphabetically: Amanda, Jeff
   await jeff.page.getByRole('checkbox').nth(1).check()
   await jeff.page.getByRole('checkbox').nth(2).check() // Jules
-  await jeff.page.getByLabel('Who answers').click()
-  await jeff.page.getByRole('option', { name: 'Jules' }).click()
   await jeff.page.getByRole('button', { name: 'Create room' }).click()
   await expect(jeff.page.getByText('Family created.')).toBeVisible()
 
   await jeff.page.getByRole('navigation', { name: 'Rooms' }).getByRole('button', { name: 'Family' }).click()
-  await send(jeff.page, 'weekend plans?')
-  await expect(jeff.page.getByText('echo: [Jeff] weekend plans?')).toBeVisible()
+  await expect(jeff.page.getByText('Mention Jules to ask.')).toBeVisible() // nobody listening yet
+  await send(jeff.page, '@jules weekend plans?')
+  await expect(jeff.page.getByText('echo: [Jeff] @jules weekend plans?')).toBeVisible()
+  await expect(jeff.page.getByText('Jules is listening')).toBeVisible()
 
   await amanda.page.goto('/')
   await amanda.page.getByRole('navigation', { name: 'Rooms' }).getByRole('button', { name: 'Family' }).click()
-  await expect(amanda.page.getByRole('article').getByText('weekend plans?', { exact: true })).toBeVisible() // continued the latest conversation
+  await expect(amanda.page.getByRole('article').getByText('@jules weekend plans?', { exact: true })).toBeVisible() // continued the latest conversation
+  await expect(amanda.page.getByText('Jules is listening')).toBeVisible()
   await send(amanda.page, 'hello family')
   await expect(jeff.page.getByRole('article').getByText('hello family', { exact: true })).toBeVisible() // arrived live, no reload
-  await expect(jeff.page.getByText('echo: [Amanda] hello family')).toBeVisible()
+
+  // Amanda sends Jules away; Jeff's chip goes too, live.
+  await amanda.page.getByRole('button', { name: 'Send away' }).click()
+  await expect(amanda.page.getByText('Jules stopped listening.')).toBeVisible()
+  await expect(jeff.page.getByText('Jules is listening')).toBeHidden()
+  await expect(jeff.page.getByText('Mention Jules to ask.')).toBeVisible()
 
   // 6. Jeff signs out and back in with his passkey.
   await jeff.page.getByRole('button', { name: /Jeff/ }).last().click()

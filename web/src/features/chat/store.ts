@@ -6,6 +6,8 @@ import * as chatApi from './api'
 import type {
   AgentSummary,
   ChatMessage,
+  Listening,
+  ListeningChangedEvent,
   PersonSummary,
   Room,
   Thread,
@@ -33,6 +35,10 @@ export const useChat = defineStore('chat', () => {
   const sending = ref(false)
   const loadingThread = ref(false)
   const hub = shallowRef<ReturnType<typeof createHub> | null>(null)
+  const listeningByThread = ref<Record<string, Listening[]>>({})
+  // Listening expires on the clock, not on an event; re-check twice a minute.
+  const now = ref(Date.now())
+  setInterval(() => (now.value = Date.now()), 30_000)
 
   const currentRoom = computed(() => rooms.value.find((r) => r.id === currentRoomId.value) ?? null)
   const currentThread = computed(() => threads.value.find((t) => t.id === currentThreadId.value) ?? null)
@@ -44,6 +50,11 @@ export const useChat = defineStore('chat', () => {
     ...failures.value.map((f) => ({ kind: 'failed' as const, key: `failed:${f.turnId}`, turnId: f.turnId, message: f.message, detail: f.detail })),
     ...typing.value.map((t) => ({ kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agentName: agentName(t.agent), text: t.text })),
   ])
+
+  /** Agents listening in the open thread right now. */
+  const listening = computed(() =>
+    (currentThreadId.value ? (listeningByThread.value[currentThreadId.value] ?? []) : []).filter((l) => Date.parse(l.expiresAt) > now.value),
+  )
 
   /** True while an agent is answering in the open thread. */
   const answering = computed(() => typing.value.length > 0)
@@ -82,6 +93,24 @@ export const useChat = defineStore('chat', () => {
     failures.value.push({ turnId: e.turnId, message: e.message, detail: e.detail })
   }
 
+  function onListeningChanged(e: ListeningChangedEvent) {
+    now.value = Date.now()
+    listeningByThread.value = { ...listeningByThread.value, [e.threadId]: e.listening }
+  }
+
+  function rememberListening(list: Thread[]) {
+    const next = { ...listeningByThread.value }
+    for (const t of list) next[t.id] = t.listening ?? []
+    listeningByThread.value = next
+  }
+
+  async function sendAway(agentId: string) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    await chatApi.sendAway(threadId, agentId)
+    onListeningChanged({ threadId, listening: (listeningByThread.value[threadId] ?? []).filter((l) => l.agent !== agentId) })
+  }
+
   function connect() {
     hub.value ??= createHub(
       {
@@ -90,6 +119,7 @@ export const useChat = defineStore('chat', () => {
         turnDelta: onTurnDelta as (p: never) => void,
         turnCompleted: onTurnCompleted as (p: never) => void,
         turnFailed: onTurnFailed as (p: never) => void,
+        listeningChanged: onListeningChanged as (p: never) => void,
       },
       () => {
         // Anything said while we were away arrives with the reload.
@@ -108,6 +138,7 @@ export const useChat = defineStore('chat', () => {
     if (roomId === currentRoomId.value && (roomId === null || threads.value.length)) return
     currentRoomId.value = roomId
     threads.value = roomId ? await chatApi.listThreads(roomId) : []
+    rememberListening(threads.value)
   }
 
   async function openThread(threadId: string | null, reload = false) {
@@ -146,6 +177,7 @@ export const useChat = defineStore('chat', () => {
     if (!currentRoomId.value) throw new Error('No room is open.')
     const { threadId } = await chatApi.startThread(currentRoomId.value, title)
     threads.value = await chatApi.listThreads(currentRoomId.value)
+    rememberListening(threads.value)
     return threadId
   }
 
@@ -187,6 +219,7 @@ export const useChat = defineStore('chat', () => {
     messages.value = []
     typing.value = []
     failures.value = []
+    listeningByThread.value = {}
   }
 
   // A shared device: when the signed-in person changes or signs out, nothing of theirs stays.
@@ -201,9 +234,9 @@ export const useChat = defineStore('chat', () => {
   return {
     reset,
     rooms, people, agents, threads, currentRoomId, currentThreadId, messages, sending, loadingThread,
-    currentRoom, currentThread, timeline, answering, composerDisabled, personName, agentName,
-    onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed,
-    loadDirectory, openRoom, openThread, openPrivateRoom, startThread, send,
+    currentRoom, currentThread, timeline, answering, composerDisabled, personName, agentName, listening,
+    onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
+    loadDirectory, openRoom, openThread, openPrivateRoom, startThread, send, sendAway,
   }
 })
 

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { useChat } from '../store'
 import Composer from './Composer.vue'
+import ListeningChips from './ListeningChips.vue'
 import FailedTurn from './FailedTurn.vue'
 import MessageView from './MessageView.vue'
 import TypingBubble from './TypingBubble.vue'
@@ -10,6 +11,12 @@ import TypingBubble from './TypingBubble.vue'
 const emit = defineEmits<{ send: [text: string] }>()
 const chat = useChat()
 const scroller = ref<HTMLElement | null>(null)
+
+/** Agents that can be @mentioned here: the room's agents, in group rooms only. */
+const mentionable = computed(() => {
+  const room = chat.currentRoom
+  return room?.kind === 'Group' ? chat.agents.filter((a) => room.agents.includes(a.id)) : []
+})
 
 /** Follow the conversation only when the reader is already near the bottom. */
 function nearBottom() {
@@ -52,7 +59,9 @@ watch(
     </div>
     <div class="border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
       <div class="mx-auto w-full max-w-[44rem] px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8">
+        <ListeningChips class="mb-2" />
         <Composer
+          :agents="mentionable"
           :disabled="chat.composerDisabled"
           :busy="chat.sending"
           :placeholder="chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"

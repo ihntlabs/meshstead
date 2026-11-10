@@ -9,15 +9,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { createGroupRoom, listAgents, listGroupRooms, listPeople, setRoomPeople } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
-const NONE = '__none__'
 const rooms = ref<Room[]>([])
 const people = ref<PersonSummary[]>([])
 const agents = ref<AgentSummary[]>([])
-const draft = ref({ name: '', people: [] as string[], agents: [] as string[], defaultAgent: NONE })
+const draft = ref({ name: '', people: [] as string[], agents: [] as string[] })
 const members = ref<Record<string, string[]>>({})
 const chat = useChat()
 
@@ -36,9 +34,9 @@ function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
 async function create() {
   try {
     const d = draft.value
-    await createGroupRoom(d.name.trim(), d.people, d.agents, d.defaultAgent === NONE ? '' : d.defaultAgent)
+    await createGroupRoom(d.name.trim(), d.people, d.agents)
     toast.success(`${d.name.trim()} created.`)
-    draft.value = { name: '', people: [], agents: [], defaultAgent: NONE }
+    draft.value = { name: '', people: [], agents: [] }
     await reload()
     void chat.loadDirectory()
   } catch (e) {
@@ -90,18 +88,6 @@ async function saveMembers(room: Room) {
                 </label>
               </div>
             </FieldSet>
-            <Field>
-              <FieldLabel for="room-default">Who answers</FieldLabel>
-              <Select v-model="draft.defaultAgent">
-                <SelectTrigger id="room-default" class="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectItem :value="NONE">Nobody (people only)</SelectItem>
-                    <SelectItem v-for="id in draft.agents" :key="id" :value="id">{{ agents.find((a) => a.id === id)?.displayName }}</SelectItem>
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </Field>
             <Button type="submit" size="lg" class="self-start" :disabled="!draft.name.trim()">Create room</Button>
           </FieldGroup>
         </form>

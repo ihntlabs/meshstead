@@ -18,8 +18,8 @@ export const createAgent = (id: string, input: AgentInput) => api('/api/agents',
 export const updateAgent = (id: string, input: AgentInput) => api(`/api/agents/${encodeURIComponent(id)}`, { method: 'PUT', body: input })
 
 export const listGroupRooms = () => api<Room[]>('/api/admin/rooms')
-export const createGroupRoom = (name: string, people: string[], agents: string[], defaultAgent: string) =>
-  api<{ roomId: string }>('/api/rooms', { method: 'POST', body: { name, people, agents, defaultAgent } })
+export const createGroupRoom = (name: string, people: string[], agents: string[]) =>
+  api<{ roomId: string }>('/api/rooms', { method: 'POST', body: { name, people, agents } })
 export const setRoomPeople = (roomId: string, people: string[]) => api(`/api/rooms/${roomId}/people`, { method: 'PUT', body: people })
 
 export const inviteLink = (code: string) => `${window.location.origin}/register?code=${encodeURIComponent(code)}`
