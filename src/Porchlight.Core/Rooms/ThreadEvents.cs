@@ -25,6 +25,25 @@ public sealed record MessagePosted(
     Guid? TurnId,
     Guid? InReplyTo = null);
 
-public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId);
+public enum TurnMode { Required, Optional }
+
+public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required);
 public sealed record TurnCompleted(Guid TurnId);
 public sealed record TurnFailed(Guid TurnId, string Reason);
+
+public enum DisengageReason { Dismissed, Idle, Drift }
+
+/// <summary>An agent starts listening in a thread: it was named there.</summary>
+public sealed record AgentEngaged(string Agent, Guid By, Guid TriggerMessageId, DateTimeOffset At);
+
+/// <summary>An agent stops listening. <see cref="By"/> is the person who sent it away, if anyone.</summary>
+public sealed record AgentDisengaged(string Agent, DisengageReason Reason, Guid? By, DateTimeOffset At);
+
+/// <summary>A turn was decided on when a message was posted. The newest per agent wins the debounce.</summary>
+public sealed record TurnQueued(Guid TurnId, string Agent, Guid TriggerMessageId, TurnMode Mode);
+
+/// <summary>An optional turn in which the agent chose to say nothing.</summary>
+public sealed record TurnPassed(Guid TurnId);
+
+/// <summary>A queued turn that never ran. Reasons: "superseded", "not-engaged".</summary>
+public sealed record TurnSkipped(Guid TurnId, string Agent, Guid TriggerMessageId, string Reason);
