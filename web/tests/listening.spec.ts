@@ -5,6 +5,8 @@ import ListeningChips from '@/features/chat/components/ListeningChips.vue'
 import { useChat } from '@/features/chat/store'
 import { flush, stubApi } from './helpers'
 
+vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => ({ join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) })) }))
+
 const NOW = new Date('2026-11-10T18:00:00Z').getTime()
 const inMinutes = (m: number) => new Date(NOW + m * 60_000).toISOString()
 
@@ -56,5 +58,25 @@ describe('listening', () => {
 
     expect(calls).toContain('POST /api/threads/t1/agents/carlos/send-away')
     expect(wrapper.text()).not.toContain('Carlos is listening')
+  })
+})
+
+describe('listening stays current', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('opening_a_thread_refreshes_who_is_listening', async () => {
+    const later = new Date(Date.now() + 30 * 60_000).toISOString()
+    stubApi({
+      'GET /api/threads/t2/messages': { status: 200, body: [] },
+      'GET /api/rooms/r1/threads': { status: 200, body: [{ id: 't2', title: 'Pickup', startedAt: '2026-11-10T17:00:00Z', listening: [{ agent: 'carlos', expiresAt: later }] }] },
+    })
+    const chat = useChat()
+    chat.currentRoomId = 'r1'
+
+    await chat.openThread('t2') // Amanda engaged Carlos here while this client had another thread open
+    await flush()
+
+    expect(chat.listening.map((l) => l.agent)).toEqual(['carlos'])
   })
 })

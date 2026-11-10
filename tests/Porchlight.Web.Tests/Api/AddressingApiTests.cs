@@ -112,4 +112,18 @@ public class AddressingApiTests(PorchlightFixture f) : IAsyncLifetime
         s.Store(room);
         await s.SaveChangesAsync();
     }
+
+    [Fact]
+    public async Task second_agent_sees_the_first_agents_reply()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.CreateAgentAsync(fam.Jeff, id: "sage", provider: "fake", displayName: "Sage");
+        await SetAgentsAsync(fam.G, "jules", "sage");
+        f.Model.Reply = n => n == 1 ? "tacos" : "agreed";
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules and @sage, dinner?");
+
+        f.Model.Calls.Count.ShouldBe(2);
+        f.Model.Calls[1].AllText().ShouldContain(t => t.Contains("tacos"));
+    }
 }

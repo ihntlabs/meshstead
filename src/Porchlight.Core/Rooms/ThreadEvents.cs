@@ -42,8 +42,11 @@ public sealed record AgentDisengaged(string Agent, DisengageReason Reason, Guid?
 /// <summary>A turn was decided on when a message was posted. The newest per agent wins the debounce.</summary>
 public sealed record TurnQueued(Guid TurnId, string Agent, Guid TriggerMessageId, TurnMode Mode);
 
-/// <summary>An optional turn in which the agent chose to say nothing.</summary>
-public sealed record TurnPassed(Guid TurnId);
+/// <summary>
+/// An optional turn that posted nothing: the agent chose silence, or (<see cref="Reason"/>
+/// "sent-away") it was sent away while it was thinking.
+/// </summary>
+public sealed record TurnPassed(Guid TurnId, string? Reason = null);
 
 /// <summary>A queued turn that never ran. Reasons: "superseded", "not-engaged".</summary>
 public sealed record TurnSkipped(Guid TurnId, string Agent, Guid TriggerMessageId, string Reason);

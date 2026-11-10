@@ -157,6 +157,9 @@ export const useChat = defineStore('chat', () => {
     try {
       connect()
       await hub.value!.join(threadId).catch(() => {}) // live updates are a bonus; history below is authoritative
+      // Who's listening may have changed while this client wasn't joined to the thread (another
+      // thread was open, or the connection dropped): re-read it rather than trust the last push.
+      void refreshListening()
       const history = await chatApi.readMessages(threadId)
       if (currentThreadId.value === threadId) {
         const seen = new Set(history.map((m) => m.messageId))
@@ -164,6 +167,20 @@ export const useChat = defineStore('chat', () => {
       }
     } finally {
       loadingThread.value = false
+    }
+  }
+
+  async function refreshListening() {
+    const roomId = currentRoomId.value
+    if (!roomId) return
+    try {
+      const list = await chatApi.listThreads(roomId)
+      if (currentRoomId.value === roomId) {
+        threads.value = list
+        rememberListening(list)
+      }
+    } catch {
+      // Best-effort; the next push or reload corrects it.
     }
   }
 

@@ -54,4 +54,26 @@ public class PromptHistoryTests
 
         PromptHistory.Arrange([reply, now], now).Select(m => m.Text).ShouldBe(["orphan reply", "now"]);
     }
+
+    [Fact]
+    public void another_agents_reply_to_the_trigger_follows_it()
+    {
+        // "@sage and @carlos, dinner?": Sage answered first; Carlos's turn must see that answer.
+        var trigger = Person("@sage and @carlos, dinner?");
+        var sage = Reply("tacos", trigger);
+
+        PromptHistory.Arrange([trigger, sage], trigger).Select(m => m.Text).ShouldBe(["@sage and @carlos, dinner?", "tacos"]);
+    }
+
+    [Fact]
+    public void optional_turns_see_what_came_after_the_trigger()
+    {
+        // "Carlos, when's pickup?" then Amanda: "Jeff, it's at 3" (no turn for Carlos): he must see it.
+        var question = Person("Carlos, when's pickup?");
+        var answered = Person("Jeff, it's at 3");
+
+        PromptHistory.Arrange([question, answered], question, includeLater: true).Select(m => m.Text)
+            .ShouldBe(["Carlos, when's pickup?", "Jeff, it's at 3"]);
+        PromptHistory.Arrange([question, answered], question).Select(m => m.Text).ShouldBe(["Carlos, when's pickup?"]); // required turns unchanged
+    }
 }

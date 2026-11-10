@@ -124,7 +124,7 @@ public static class RunTurnHandler
                 timeout.CancelAfter(settings.Timeout);
 
                 var history = await reader.ReadAsync(ctx.Thread, ctx.Audience, circle, TurnSettings.HistoryLimit, timeout.Token);
-                var prompt = PromptBuilder.Build(ctx, agent, names, PromptHistory.Arrange(history, trigger), agentNames, cmd.Mode, cmd.NamedPlainly);
+                var prompt = PromptBuilder.Build(ctx, agent, names, PromptHistory.Arrange(history, trigger, includeLater: optional), agentNames, cmd.Mode, cmd.NamedPlainly);
                 var client = providers.Create(agent);
 
                 if (optional)
@@ -158,7 +158,26 @@ public static class RunTurnHandler
                 AuthorKind.Agent, ctx.Agent.Value, reply,
                 Scope.Room(ctx.Room).ToString(), [], [], false,
                 clock.GetUtcNow(), ctx.Turn.Value, InReplyTo: cmd.TriggerMessageId);
-            await AppendAsync(store, ctx.Thread, CancellationToken.None, posted, new TurnCompleted(ctx.Turn.Value));
+            if (optional)
+            {
+                // Sent away while thinking: say nothing. The check and the reply share the stream lock,
+                // so a send-away either lands first (silence) or after the reply is posted.
+                await using var session = store.LightweightSession();
+                var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, CancellationToken.None);
+                if (stream.Aggregate?.Engaged.ContainsKey(cmd.Agent) != true)
+                {
+                    stream.AppendOne(new TurnPassed(ctx.Turn.Value, "sent-away"));
+                    await session.SaveChangesAsync(CancellationToken.None);
+                    ended = true;
+                    return;
+                }
+                stream.AppendMany(posted, new TurnCompleted(ctx.Turn.Value));
+                await session.SaveChangesAsync(CancellationToken.None);
+            }
+            else
+            {
+                await AppendAsync(store, ctx.Thread, CancellationToken.None, posted, new TurnCompleted(ctx.Turn.Value));
+            }
             ended = true;
 
             await NotifyAsync(logger, async () =>

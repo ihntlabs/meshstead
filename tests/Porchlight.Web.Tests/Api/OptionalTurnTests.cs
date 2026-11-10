@@ -133,4 +133,25 @@ public class OptionalTurnTests(PorchlightFixture f) : IAsyncLifetime
         history.ShouldContain("[Jeff] how about");
         history.ShouldContain("[Jeff] 4?");
     }
+
+    [Fact]
+    public async Task agent_sent_away_while_thinking_says_nothing()
+    {
+        var fam = await EngagedAsync();
+        f.Model.SendMessage = _ => "4 works";
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.BlockNextCall(gate);
+        var calls = f.Model.Calls.Count;
+
+        await PostAsync(fam.Amanda, fam.GThread, "how about 4?");
+        var deadline = DateTime.UtcNow.AddSeconds(20);
+        while (f.Model.Calls.Count == calls && DateTime.UtcNow < deadline) await Task.Delay(50); // the model is "thinking"
+        f.Model.Calls.Count.ShouldBe(calls + 1);
+
+        await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Post.Url($"/api/threads/{fam.GThread}/agents/jules/send-away"); s.StatusCodeShouldBe(204); });
+        gate.SetResult();
+
+        await WaitForEventsAsync(fam.GThread, e => e.OfType<TurnPassed>().Any());
+        (await f.AgentMessagesAsync(fam.GThread)).Count.ShouldBe(1); // only the earlier @jules reply
+    }
 }
