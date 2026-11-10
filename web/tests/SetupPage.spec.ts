@@ -55,6 +55,25 @@ describe('SetupPage', () => {
     expect(wrapper.find('#token').exists()).toBe(false)
   })
 
+  it('an_escaped_token_in_the_fragment_arrives_unchanged', async () => {
+    const { fetchMock } = stubApi({
+      'GET /api/setup/status': { status: 200, body: { needsSetup: true } },
+      'POST /api/setup': { status: 403, body: { title: 'The setup token is not valid.' } },
+    })
+    // What SetupToken.Link produces for the token " a+b&c#d%e f " (surrounding spaces included).
+    window.location.hash = '#token=%20a%2Bb%26c%23d%25e%20f%20'
+    const wrapper = await mountPage()
+    await flush()
+    await wrapper.get('#circle').setValue('The Johnsons')
+    await wrapper.get('#name').setValue('Jeff')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    await flush()
+
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(JSON.parse(post![1]!.body as string).token).toBe(' a+b&c#d%e f ')
+  })
+
   it('without_a_link_it_explains_where_to_find_one', async () => {
     const { calls } = stubApi({ 'GET /api/setup/status': { status: 200, body: { needsSetup: true } } })
     const wrapper = await mountPage()

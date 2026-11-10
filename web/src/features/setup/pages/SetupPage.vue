@@ -17,7 +17,7 @@ const router = useRouter()
 const session = useSession()
 
 /** From the setup link's fragment (`/setup#token=...`). Empty when the page was opened without one. */
-const token = ref(new URLSearchParams(location.hash.slice(1)).get('token')?.trim() ?? '')
+const token = ref(new URLSearchParams(location.hash.slice(1)).get('token') ?? '')
 const circleName = ref('')
 const yourName = ref('')
 const busy = ref(false)

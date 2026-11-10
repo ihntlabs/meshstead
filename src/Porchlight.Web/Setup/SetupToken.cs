@@ -16,8 +16,12 @@ public sealed class SetupToken(IConfiguration config, PublicUrl publicUrl, ILogg
     private readonly string? _configured = config["Porchlight:SetupToken"] is { Length: > 0 } t ? t : null;
     private string? _generated;
 
-    /// <summary>The setup page's address. The token rides in the fragment, which the browser never sends anywhere.</summary>
-    public static string Link(PublicUrl url, string token) => $"{url.Value.GetLeftPart(UriPartial.Authority)}/setup#token={token}";
+    /// <summary>
+    /// The setup page's address. The token rides in the fragment, which the browser never sends anywhere. It is
+    /// escaped because a configured token is free text and the page decodes the fragment as a query string.
+    /// </summary>
+    public static string Link(PublicUrl url, string token) =>
+        $"{url.Value.GetLeftPart(UriPartial.Authority)}/setup#token={Uri.EscapeDataString(token)}";
 
     private string FilePath => Path.Combine(config["Porchlight:DataDir"] ?? "/data", "setup-token");
 
@@ -25,6 +29,9 @@ public sealed class SetupToken(IConfiguration config, PublicUrl publicUrl, ILogg
     {
         if (_configured is not null)
         {
+            // A file from an earlier run with no configured token would let setup-link print a dead link.
+            try { if (File.Exists(FilePath)) File.Delete(FilePath); }
+            catch (IOException e) { logger.LogWarning(e, "Could not delete a stale setup token file."); }
             // The operator who set it knows it already; the link saves them assembling it.
             logger.LogWarning("Open this link to set up Porchlight: {Link}", Link(publicUrl, _configured));
             return;

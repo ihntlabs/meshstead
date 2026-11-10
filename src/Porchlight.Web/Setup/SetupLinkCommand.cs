@@ -19,8 +19,10 @@ public sealed class SetupLinkCommand : JasperFxCommand<SetupLinkInput>
 
     public override bool Execute(SetupLinkInput input)
     {
+        // A configured token wins, as it does at startup, and works until setup is done.
+        var configured = Configuration["Porchlight:SetupToken"] is { Length: > 0 } c ? c : null;
         var path = Path.Combine(Configuration["Porchlight:DataDir"] ?? "/data", "setup-token");
-        var token = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+        var token = configured ?? (File.Exists(path) ? File.ReadAllText(path).Trim() : "");
         if (token.Length == 0)
         {
             Output.WriteLine("No setup link: Porchlight is already set up, or hasn't started yet.");
@@ -30,6 +32,7 @@ public sealed class SetupLinkCommand : JasperFxCommand<SetupLinkInput>
         try
         {
             Output.WriteLine(SetupToken.Link(PublicUrl.Read(Configuration), token));
+            if (configured is not null) Output.WriteLine("This link works until setup is done.");
             return true;
         }
         catch (InvalidOperationException e) // PublicUrl missing or malformed: say why, not a stack trace

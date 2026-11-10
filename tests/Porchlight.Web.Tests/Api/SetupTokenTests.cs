@@ -92,6 +92,51 @@ public class SetupTokenTests
     }
 
     [Fact]
+    public void setup_link_escapes_a_token_that_would_not_survive_a_fragment()
+    {
+        // A configured token is whatever the operator typed. The page decodes with URLSearchParams, where a raw
+        // + is a space and & or # end the value, so every one of these must be percent-encoded.
+        var url = new PublicUrl(new Uri("https://p.example"));
+        SetupToken.Link(url, "a+b&c#d%e f").ShouldBe("https://p.example/setup#token=a%2Bb%26c%23d%25e%20f");
+    }
+
+    [Fact]
+    public void issue_deletes_a_stale_generated_token_file_when_the_token_is_configured()
+    {
+        var dir = Directory.CreateTempSubdirectory("porchlight-token-").FullName;
+        var path = Path.Combine(dir, "setup-token");
+        File.WriteAllText(path, "old-generated-token\n"); // left by an earlier run that had no configured token
+
+        Create(dir, "configured").Issue();
+
+        File.Exists(path).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void setup_link_command_prints_the_configured_tokens_link()
+    {
+        var dir = Directory.CreateTempSubdirectory("porchlight-token-").FullName;
+
+        var (ok, output) = RunCommand(Config(dir, "a+b"));
+
+        ok.ShouldBeTrue();
+        output.Replace("\r", "").Trim().ShouldBe("https://p.example/setup#token=a%2Bb\nThis link works until setup is done.");
+    }
+
+    [Fact]
+    public void setup_link_command_prefers_the_configured_token_over_a_leftover_file()
+    {
+        var dir = Directory.CreateTempSubdirectory("porchlight-token-").FullName;
+        File.WriteAllText(Path.Combine(dir, "setup-token"), "old-generated-token\n");
+
+        var (ok, output) = RunCommand(Config(dir, "configured"));
+
+        ok.ShouldBeTrue();
+        output.ShouldContain("#token=configured");
+        output.ShouldNotContain("old-generated-token");
+    }
+
+    [Fact]
     public void issue_logs_the_link_not_a_bare_token()
     {
         var logger = new CapturingLogger<SetupToken>();
