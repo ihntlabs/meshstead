@@ -25,6 +25,7 @@ public sealed class PorchlightFixture : IAsyncLifetime
     public IAlbaHost Host { get; private set; } = null!;
     public FakeChatClient Model { get; } = new();
     public string ConnectionString { get; private set; } = "";
+    public string WebRoot { get; private set; } = "";
 
     public async ValueTask InitializeAsync()
     {
@@ -44,9 +45,16 @@ public sealed class PorchlightFixture : IAsyncLifetime
 
         JasperFxEnvironment.AutoStartHost = true;
 
+        // A stand-in for the built web app, so SPA hosting is testable without running pnpm.
+        WebRoot = Directory.CreateTempSubdirectory("porchlight-webroot-").FullName;
+        await File.WriteAllTextAsync(Path.Combine(WebRoot, "index.html"), "<!doctype html><title>Porchlight</title><div id=\"app\"></div>");
+        Directory.CreateDirectory(Path.Combine(WebRoot, "assets"));
+        await File.WriteAllTextAsync(Path.Combine(WebRoot, "assets", "app.js"), "console.log('porchlight')");
+
         Host = await AlbaHost.For<Program>(x =>
         {
             x.UseSetting("ConnectionStrings:Porchlight", ConnectionString);
+            x.UseSetting(Microsoft.AspNetCore.Hosting.WebHostDefaults.WebRootKey, WebRoot);
             x.UseSetting("Porchlight:SetupToken", SetupToken);
             x.UseSetting("Porchlight:Providers:echo:Kind", "echo");
             x.UseSetting("Porchlight:DataDir", Path.Combine(Path.GetTempPath(), "porchlight-tests-" + Guid.NewGuid().ToString("N")));

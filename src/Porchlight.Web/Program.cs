@@ -103,12 +103,20 @@ builder.Services.AddHostedService<SetupTokenStartup>();
 
 var app = builder.Build();
 
+// The built web app (wwwroot) is public; it holds no data. Served before authentication.
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapGet("/health", () => "ok").AllowAnonymous();
 app.MapWolverineEndpoints();
 app.MapHub<ChatHub>("/hubs/chat");
+
+// Client-side routes get index.html. Never /api or /hubs (those 404 or 401), and never a missing
+// file (nonfile excludes paths with an extension, so a missing asset stays a 404).
+app.MapFallbackToFile("{*path:regex(^(?!(api|hubs)(/|$)).*$):nonfile}", "index.html").AllowAnonymous();
 
 return await app.RunJasperFxCommands(args);
 
