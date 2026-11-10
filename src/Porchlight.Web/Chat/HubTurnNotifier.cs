@@ -46,6 +46,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             authorName = authorName ?? "Someone",
             text = record.Text,
             at = record.At,
+            turnId = record.TurnId,
         });
     }
 

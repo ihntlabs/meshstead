@@ -117,8 +117,9 @@ public static class RunTurnHandler
 
     private static async Task AppendAsync(IDocumentStore store, ThreadId thread, CancellationToken ct, params object[] events)
     {
+        // The thread stream has several writers; the exclusive append serializes them.
         await using var session = store.LightweightSession();
-        session.Events.Append(thread.Value, events);
+        await session.Events.AppendExclusive(thread.Value, ct, events);
         await session.SaveChangesAsync(ct);
     }
 

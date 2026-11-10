@@ -105,6 +105,26 @@ public class RoomTests(PorchlightFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task concurrent_posts_to_one_thread_all_land()
+    {
+        var fam = await f.FamilyAsync();
+        var posts = Enumerable.Range(1, 20).Select(i => f.Host.Scenario(s =>
+        {
+            s.AsPerson(i % 2 == 0 ? fam.Jeff : fam.Amanda);
+            s.Post.Json(new { text = $"m{i}" }).ToUrl($"/api/threads/{fam.GThread}/messages");
+            s.StatusCodeShouldBe(202);
+        }));
+        await Task.WhenAll(posts);
+
+        var texts = (await f.MessagesAsync(fam.Jeff, fam.GThread)).Texts().ToList();
+        texts.Count.ShouldBe(20);
+        texts.ShouldBe(Enumerable.Range(1, 20).Select(i => $"m{i}"), ignoreOrder: true);
+        await using var q = f.Query();
+        var versions = (await q.Query<MessageRecord>().Where(m => m.ThreadId == fam.GThread).Select(m => m.Version).ToListAsync()).Order().ToList();
+        versions.Distinct().Count().ShouldBe(20); // a strict, gapless-per-message order exists
+    }
+
+    [Fact]
     public async Task history_returns_last_n_in_order()
     {
         var fam = await f.FamilyAsync();

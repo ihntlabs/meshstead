@@ -1,0 +1,53 @@
+import { mount } from '@vue/test-utils'
+import { describe, expect, it } from 'vitest'
+import MessageView from '@/features/chat/components/MessageView.vue'
+import type { ChatMessage } from '@/features/chat/types'
+
+const msg = (text: string, authorKind: 'Person' | 'Agent' = 'Person'): ChatMessage => ({
+  messageId: 'm1',
+  threadId: 't1',
+  authorKind,
+  authorId: 'p1',
+  authorName: 'Amanda',
+  text,
+  at: '2026-11-09T20:15:00Z',
+  turnId: null,
+})
+
+describe('MessageView', () => {
+  it('message_html_is_not_executed', () => {
+    const w = mount(MessageView, { props: { message: msg('<img src=x onerror=alert(1)><script>alert(2)</script>') } })
+    expect(w.find('img').exists()).toBe(false)
+    expect(w.find('script').exists()).toBe(false)
+    expect(w.find('[onerror]').exists()).toBe(false)
+    expect(w.text()).toContain('<img src=x onerror=alert(1)>')
+    expect(w.text()).toContain('<script>alert(2)</script>')
+  })
+
+  it('markdown_code_block_renders', () => {
+    const w = mount(MessageView, { props: { message: msg('Here you go:\n\n```ts\nconst x = 1\n```', 'Agent') } })
+    const code = w.find('pre code')
+    expect(code.exists()).toBe(true)
+    expect(code.text()).toContain('const x = 1')
+  })
+
+  it('links_open_safely_in_a_new_tab', () => {
+    const w = mount(MessageView, { props: { message: msg('see https://example.com and [docs](https://example.org)') } })
+    const links = w.findAll('a')
+    expect(links.length).toBe(2)
+    for (const a of links) {
+      expect(a.attributes('target')).toBe('_blank')
+      expect(a.attributes('rel')).toBe('noopener noreferrer')
+    }
+  })
+
+  it('javascript_links_are_removed', () => {
+    const w = mount(MessageView, { props: { message: msg('[click](javascript:alert(1))') } })
+    expect(w.find('a[href^="javascript"]').exists()).toBe(false)
+  })
+
+  it('shows_the_author_name', () => {
+    const w = mount(MessageView, { props: { message: msg('hi') } })
+    expect(w.text()).toContain('Amanda')
+  })
+})

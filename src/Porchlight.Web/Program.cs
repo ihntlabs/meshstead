@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using JasperFx;
+using JasperFx.Core;
 using JasperFx.CodeGeneration;
 using Marten;
 using Microsoft.AspNetCore.Identity;
@@ -15,6 +16,7 @@ using Porchlight.Web.Auth;
 using Porchlight.Web.Chat;
 using Porchlight.Web.Setup;
 using Wolverine;
+using Wolverine.ErrorHandling;
 using Wolverine.Http;
 using Wolverine.Marten;
 
@@ -75,6 +77,9 @@ builder.Host.UseWolverine(opts =>
 
     // Turns survive a restart, and run one at a time per thread; different threads run in parallel.
     opts.Policies.UseDurableLocalQueues();
+    opts.Policies.OnException<Marten.Exceptions.StreamLockedException>()
+        .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
+        .Then.ScheduleRetry(2.Seconds());
     opts.MessagePartitioning
         .ByMessage<RunTurn>(x => x.ThreadId.ToString())
         .PublishToPartitionedLocalMessaging("turns", 4, topology => topology.Message<RunTurn>());

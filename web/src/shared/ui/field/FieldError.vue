@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { HTMLAttributes } from 'vue'
-import { cn } from 'cn'
+import { cn } from '@/shared/lib/utils'
 import { computed } from 'vue'
 
 const props = defineProps<{

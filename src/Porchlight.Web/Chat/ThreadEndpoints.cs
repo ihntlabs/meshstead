@@ -96,7 +96,9 @@ public static class PostMessageEndpoint
             AuthorKind.Person, caller.Id.ToString(), cmd.Text,
             Scope.Room(new RoomId(room.Id)).ToString(), [], [], false,
             clock.GetUtcNow(), null);
-        session.Events.Append(threadId, posted);
+        // Several writers share a thread stream (people posting, the turn runner); take the
+        // stream's lock so appends serialize instead of failing the optimistic version check.
+        await session.Events.AppendExclusive(threadId, ct, posted);
 
         var cascade = new OutgoingMessages { new BroadcastMessage(posted.MessageId) };
         if (!string.IsNullOrEmpty(room.DefaultAgent)) cascade.Add(new RunTurn(threadId, posted.MessageId));

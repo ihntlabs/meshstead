@@ -2,7 +2,7 @@
 import type { HTMLAttributes } from 'vue'
 
 import { Loader2Icon } from '@lucide/vue'
-import { cn } from 'cn'
+import { cn } from '@/shared/lib/utils'
 
 const props = defineProps<{
   class?: HTMLAttributes['class']

@@ -1,0 +1,22 @@
+import { api } from '@/shared/api/client'
+import type { AgentSummary, PersonSummary, Room } from '@/features/chat/types'
+
+export type Role = PersonSummary['role']
+export type AgentInput = { displayName: string; soul: string; provider: string; model: string }
+
+export const listPeople = () => api<PersonSummary[]>('/api/people')
+export const addPerson = (displayName: string, role: Role) =>
+  api<{ personId: string; inviteCode: string }>('/api/people', { method: 'POST', body: { displayName, role } })
+export const reissueInvite = (personId: string) => api<{ personId: string; inviteCode: string }>(`/api/people/${personId}/invite`, { method: 'POST' })
+
+export const listAgents = () => api<AgentSummary[]>('/api/agents')
+export const listProviders = () => api<string[]>('/api/admin/providers')
+export const createAgent = (id: string, input: AgentInput) => api('/api/agents', { method: 'POST', body: { id, ...input } })
+export const updateAgent = (id: string, input: AgentInput) => api(`/api/agents/${encodeURIComponent(id)}`, { method: 'PUT', body: input })
+
+export const listGroupRooms = () => api<Room[]>('/api/admin/rooms')
+export const createGroupRoom = (name: string, people: string[], agents: string[], defaultAgent: string) =>
+  api<{ roomId: string }>('/api/rooms', { method: 'POST', body: { name, people, agents, defaultAgent } })
+export const setRoomPeople = (roomId: string, people: string[]) => api(`/api/rooms/${roomId}/people`, { method: 'PUT', body: people })
+
+export const inviteLink = (code: string) => `${window.location.origin}/register?code=${encodeURIComponent(code)}`

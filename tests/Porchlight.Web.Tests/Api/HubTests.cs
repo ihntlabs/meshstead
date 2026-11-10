@@ -118,6 +118,7 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
         posted.GetProperty("authorId").GetString().ShouldBe("jules");
         posted.GetProperty("authorName").GetString().ShouldBe("Jules");
         posted.GetProperty("threadId").GetGuid().ShouldBe(fam.GThread);
+        posted.GetProperty("turnId").GetGuid().ShouldBe(turnId);
         events[completed].Payload.GetProperty("turnId").GetGuid().ShouldBe(turnId);
     }
 
@@ -134,6 +135,7 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
         posted.GetProperty("authorKind").GetString().ShouldBe("Person");
         posted.GetProperty("authorId").GetString().ShouldBe(fam.Jeff.ToString());
         posted.GetProperty("authorName").GetString().ShouldBe("Jeff");
+        posted.GetProperty("turnId").ValueKind.ShouldBe(JsonValueKind.Null);
     }
 
     [Fact]

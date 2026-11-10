@@ -1,10 +1,14 @@
 import { createRouter, type RouterHistory } from 'vue-router'
 import { useSession } from '@/features/auth/store'
+// One component for every chat route, so moving between rooms and threads never remounts it.
+const ChatPage = () => import('@/features/chat/pages/ChatPage.vue')
 
 declare module 'vue-router' {
   interface RouteMeta {
     /** Reachable without signing in. */
     public?: boolean
+    /** Only for circle admins. */
+    admin?: boolean
   }
 }
 
@@ -12,7 +16,13 @@ export function createAppRouter(history: RouterHistory) {
   const router = createRouter({
     history,
     routes: [
-      { path: '/', name: 'home', component: () => import('@/features/chat/pages/RoomsPage.vue') },
+      { path: '/', name: 'home', component: ChatPage },
+      { path: '/rooms/:roomId', name: 'room', component: ChatPage },
+      { path: '/rooms/:roomId/new', name: 'new-thread', component: ChatPage },
+      { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: ChatPage },
+      { path: '/admin/people', name: 'admin-people', component: () => import('@/features/admin/pages/PeoplePage.vue'), meta: { admin: true } },
+      { path: '/admin/agents', name: 'admin-agents', component: () => import('@/features/admin/pages/AgentsPage.vue'), meta: { admin: true } },
+      { path: '/admin/rooms', name: 'admin-rooms', component: () => import('@/features/admin/pages/RoomsAdminPage.vue'), meta: { admin: true } },
       { path: '/signin', name: 'signin', component: () => import('@/features/auth/pages/SignInPage.vue'), meta: { public: true } },
       { path: '/register', name: 'register', component: () => import('@/features/auth/pages/RegisterPage.vue'), meta: { public: true } },
       { path: '/setup', name: 'setup', component: () => import('@/features/setup/pages/SetupPage.vue'), meta: { public: true } },
@@ -32,6 +42,7 @@ export function createAppRouter(history: RouterHistory) {
     if (to.name === 'signin' && session.me) return { name: 'home' }
     if (to.meta.public) return true
     if (!session.me) return { name: 'signin', query: to.fullPath === '/' ? {} : { next: to.fullPath } }
+    if (to.meta.admin && session.me.role !== 'Admin') return { name: 'home' }
     return true
   })
 

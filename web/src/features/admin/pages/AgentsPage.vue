@@ -1,0 +1,124 @@
+<script setup lang="ts">
+import { Plus } from '@lucide/vue'
+import { computed, onMounted, ref } from 'vue'
+import { toast } from 'vue-sonner'
+import type { AgentSummary } from '@/features/chat/types'
+import { useChat } from '@/features/chat/store'
+import { ApiError } from '@/shared/api/client'
+import { cn } from '@/shared/lib/utils'
+import { Button } from '@/shared/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
+import { Input } from '@/shared/ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
+import { Textarea } from '@/shared/ui/textarea'
+import { createAgent, listAgents, listProviders, updateAgent } from '../api'
+import AdminPage from '../components/AdminPage.vue'
+
+const agents = ref<AgentSummary[]>([])
+const providers = ref<string[]>([])
+const editing = ref<string | null>(null) // agent id, or null for a new agent
+const form = ref({ id: '', displayName: '', provider: '', model: '', soul: '' })
+const busy = ref(false)
+const chat = useChat()
+
+const isNew = computed(() => editing.value === null)
+
+onMounted(async () => {
+  ;[agents.value, providers.value] = await Promise.all([listAgents(), listProviders()])
+  if (agents.value[0]) edit(agents.value[0])
+  else startNew()
+})
+
+function startNew() {
+  editing.value = null
+  form.value = { id: '', displayName: '', provider: providers.value[0] ?? '', model: '', soul: '' }
+}
+
+function edit(agent: AgentSummary) {
+  editing.value = agent.id
+  form.value = { id: agent.id, displayName: agent.displayName, provider: agent.provider ?? '', model: agent.model ?? '', soul: agent.soul ?? '' }
+}
+
+async function save() {
+  busy.value = true
+  const { id, ...input } = form.value
+  try {
+    if (isNew.value) await createAgent(id.trim(), input)
+    else await updateAgent(id, input)
+    agents.value = await listAgents()
+    void chat.loadDirectory()
+    toast.success(`${input.displayName} saved.`)
+    editing.value = id
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'The agent was not saved.')
+  } finally {
+    busy.value = false
+  }
+}
+</script>
+
+<template>
+  <AdminPage title="Agents" description="Who your circle talks with: their name, their model, and their persona.">
+    <div class="flex flex-wrap gap-2">
+      <Button
+        v-for="agent in agents"
+        :key="agent.id"
+        :variant="editing === agent.id ? 'secondary' : 'ghost'"
+        :class="cn(editing === agent.id && 'border-border')"
+        @click="edit(agent)"
+      >
+        {{ agent.displayName }}
+      </Button>
+      <Button :variant="isNew ? 'secondary' : 'ghost'" @click="startNew">
+        <Plus data-icon="inline-start" />
+        New agent
+      </Button>
+    </div>
+
+    <Card>
+      <CardHeader>
+        <CardTitle>{{ isNew ? 'New agent' : form.displayName }}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <form @submit.prevent="save">
+          <FieldGroup>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <Field>
+                <FieldLabel for="agent-name">Name</FieldLabel>
+                <Input id="agent-name" v-model="form.displayName" maxlength="100" required />
+              </Field>
+              <Field>
+                <FieldLabel for="agent-id">Id</FieldLabel>
+                <Input id="agent-id" v-model="form.id" :disabled="!isNew" pattern="[a-z][a-z0-9\-]{1,31}" required />
+                <FieldDescription>Lowercase letters, digits and dashes. It can't change later.</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel for="agent-provider">Provider</FieldLabel>
+                <Select v-model="form.provider">
+                  <SelectTrigger id="agent-provider" class="w-full"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem v-for="p in providers" :key="p" :value="p">{{ p }}</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <FieldDescription v-if="!providers.length">No providers are configured on the server yet.</FieldDescription>
+              </Field>
+              <Field>
+                <FieldLabel for="agent-model">Model</FieldLabel>
+                <Input id="agent-model" v-model="form.model" placeholder="deepseek-v4.1-flash" required />
+              </Field>
+            </div>
+            <Field>
+              <FieldLabel for="agent-soul">Persona (SOUL.md)</FieldLabel>
+              <Textarea id="agent-soul" v-model="form.soul" class="min-h-[22rem] font-mono text-sm leading-relaxed" spellcheck="true" />
+              <FieldDescription>Markdown. Porchlight adds who is in the conversation automatically; you don't need to.</FieldDescription>
+            </Field>
+            <Button type="submit" size="lg" class="self-start" :disabled="busy || !form.provider">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
+          </FieldGroup>
+        </form>
+      </CardContent>
+    </Card>
+  </AdminPage>
+</template>

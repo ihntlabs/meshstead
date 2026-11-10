@@ -54,4 +54,23 @@ describe('router guard', () => {
     await router.push('/setup')
     expect(router.currentRoute.value.path).toBe('/signin')
   })
+  it('admin_pages_are_hidden_from_members', async () => {
+    stubApi({
+      'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+      'GET /api/me': { status: 200, body: { personId: 'p2', displayName: 'Amanda', role: 'Member', circleName: 'Johnsons' } },
+    })
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/admin/people')
+    expect(router.currentRoute.value.path).toBe('/')
+  })
+
+  it('admins_reach_admin_pages', async () => {
+    stubApi({
+      'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+      'GET /api/me': { status: 200, body: { personId: 'p1', displayName: 'Jeff', role: 'Admin', circleName: 'Johnsons' } },
+    })
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/admin/people')
+    expect(router.currentRoute.value.path).toBe('/admin/people')
+  })
 })
