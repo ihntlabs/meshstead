@@ -45,6 +45,7 @@ public sealed class PorchlightFixture : IAsyncLifetime
         {
             x.UseSetting("ConnectionStrings:Porchlight", ConnectionString);
             x.UseSetting("Porchlight:SetupToken", SetupToken);
+            x.UseSetting("Porchlight:Providers:echo:Kind", "echo");
             x.UseSetting("Porchlight:DataDir", Path.Combine(Path.GetTempPath(), "porchlight-tests-" + Guid.NewGuid().ToString("N")));
             x.ConfigureServices(services =>
             {

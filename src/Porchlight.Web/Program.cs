@@ -5,6 +5,8 @@ using Marten;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Porchlight.Circles;
+using Porchlight.Providers;
+using Porchlight.Web.Admin;
 using Porchlight.Web.Auth;
 using Porchlight.Web.Setup;
 using Wolverine;
@@ -22,6 +24,8 @@ builder.Services.AddPorchlightAuthorization();
 
 builder.Services.AddSingleton<SetupToken>();
 builder.Services.AddScoped<ICircleSnapshotSource, MartenCircleSnapshotSource>();
+builder.Services.AddSingleton<IAgentChatClientFactory>(sp =>
+    new OpenAiCompatibleClientFactory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>())));
 
 builder.Services.AddMarten(sp =>
     {

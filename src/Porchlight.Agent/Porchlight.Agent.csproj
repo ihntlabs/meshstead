@@ -8,5 +8,6 @@
   <ItemGroup>
     <PackageReference Include="WolverineFx.Marten" />
     <PackageReference Include="Microsoft.Extensions.AI" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
   </ItemGroup>
 </Project>
