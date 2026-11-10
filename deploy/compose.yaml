@@ -1,6 +1,8 @@
 # Meshstead on APPSVR2. Only port 8780 is published; Traefik (another LAN host) terminates TLS.
 #   cd /srv/meshstead && docker compose up -d --build
-name: meshstead
+# The project name decides the volume names (<name>_core-data, <name>_pg-data). An install that was
+# called Porchlight keeps its data by setting COMPOSE_PROJECT_NAME=porchlight in deploy/.env (README).
+name: ${COMPOSE_PROJECT_NAME:-meshstead}
 
 services:
   core:
@@ -18,7 +20,7 @@ services:
       - core-data:/data
     env_file: .env
     environment:
-      ConnectionStrings__Meshstead: "Host=postgres;Port=5432;Database=meshstead;Username=meshstead;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      ConnectionStrings__Meshstead: "Host=postgres;Port=5432;Database=${MESHSTEAD_DB:-meshstead};Username=${MESHSTEAD_DB_USER:-meshstead};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -36,15 +38,15 @@ services:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
     environment:
-      POSTGRES_USER: meshstead
+      POSTGRES_USER: "${MESHSTEAD_DB_USER:-meshstead}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
-      POSTGRES_DB: meshstead
+      POSTGRES_DB: "${MESHSTEAD_DB:-meshstead}"
     volumes:
       - pg-data:/var/lib/postgresql/data
     cpus: 1
     mem_limit: 1g
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U meshstead -d meshstead"]
+      test: ["CMD-SHELL", "pg_isready -U ${MESHSTEAD_DB_USER:-meshstead} -d ${MESHSTEAD_DB:-meshstead}"]
       interval: 10s
       timeout: 5s
       retries: 10

@@ -94,7 +94,8 @@ builder.Services.AddMarten(sp =>
 
         var opts = new Marten.StoreOptions();
         opts.Connection(connectionString);
-        opts.DatabaseSchemaName = "meshstead";
+        // Persistent: an install created under an older name keeps its schema through this setting.
+        opts.DatabaseSchemaName = DatabaseSettings.Schema(config);
 
         var maintenance = new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString;
         opts.CreateDatabasesForTenants(c => c.MaintenanceDatabase(maintenance).ForTenant().CheckAgainstPgDatabase());

@@ -1,5 +1,7 @@
 # Traefik file-provider dynamic config for Meshstead. Drop into the Traefik host's dynamic
 # config directory. Uses the existing TLS resolver; change `certResolver` to match yours.
+# The Host rule is the address people already use; renaming the product does not rename DNS. If this replaces
+# a route file from when the app was called Porchlight, delete the old file: both define a router for the host.
 http:
   routers:
     meshstead:
