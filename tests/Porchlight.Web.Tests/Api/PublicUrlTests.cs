@@ -1,3 +1,4 @@
+using Porchlight.Web.Auth;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
@@ -53,6 +54,23 @@ public class PublicUrlHostTests(PorchlightFixture fixture)
         fixture.Host.Services.GetRequiredService<IOptions<IdentityPasskeyOptions>>().Value.ServerDomain
             .ShouldBe("porchlight.test");
         fixture.Host.Services.GetRequiredService<PublicUrl>().Value.ShouldBe(new Uri("https://porchlight.test"));
+    }
+
+    [Fact]
+    public void a_configured_passkey_domain_overrides_the_public_url_host()
+    {
+        // Passkeys registered under an older host keep working when ServerDomain names that host.
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Porchlight:PublicUrl"] = "https://new.example",
+            ["Porchlight:Passkeys:ServerDomain"] = "old.example",
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddSingleton(PublicUrl.Read(config));
+        services.AddPorchlightIdentity(config);
+        using var sp = services.BuildServiceProvider();
+
+        sp.GetRequiredService<IOptions<IdentityPasskeyOptions>>().Value.ServerDomain.ShouldBe("old.example");
     }
 
     [Fact]

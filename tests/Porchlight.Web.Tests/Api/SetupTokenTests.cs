@@ -184,4 +184,14 @@ public class SetupTokenTests
         ok.ShouldBeFalse(); // JasperFx turns false into exit code 1
         output.Trim().ShouldBe("No setup link: Porchlight is already set up, or hasn't started yet.");
     }
+
+    [Fact]
+    public void the_command_is_found_by_the_name_the_readme_and_setup_page_give()
+    {
+        // As RunJasperFxCommands finds it: by scanning the app's assembly. People type this name.
+        var factory = new JasperFx.CommandLine.CommandFactory();
+        factory.RegisterCommands(typeof(SetupLinkCommand).Assembly);
+        factory.AllCommandTypes().ShouldContain(typeof(SetupLinkCommand));
+        JasperFx.CommandLine.CommandFactory.CommandNameFor(typeof(SetupLinkCommand)).ShouldBe("setup-link");
+    }
 }
