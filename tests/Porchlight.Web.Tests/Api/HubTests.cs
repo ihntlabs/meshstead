@@ -153,6 +153,25 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task turn_failure_detail_reaches_admins_only()
+    {
+        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        f.Model.ThrowAfterChunks = 1;
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);     // admin
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda); // member
+        await jeff.JoinAsync(fam.GThread);
+        await amanda.JoinAsync(fam.GThread);
+
+        await Post(fam.Amanda, fam.GThread, "hi");
+
+        var toJeff = await jeff.WaitForAsync((n, _) => n == "turnFailed");
+        var toAmanda = await amanda.WaitForAsync((n, _) => n == "turnFailed");
+        toJeff.GetProperty("detail").GetString().ShouldNotBeNull().ShouldContain("fake provider exploded");
+        toAmanda.GetProperty("message").GetString().ShouldBe("Jules couldn't answer just now — try again.");
+        toAmanda.TryGetProperty("detail", out _).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task non_member_cannot_join()
     {
         var fam = await f.FamilyAsync();

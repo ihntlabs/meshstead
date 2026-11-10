@@ -16,6 +16,8 @@ public sealed class FakeChatClient : IChatClient
     public Func<int, string> Reply { get; set; } = _ => "ok";
     /// <summary>When set, the next call streams this many chunks and then throws.</summary>
     public int? ThrowAfterChunks { get; set; }
+    /// <summary>What provider "fake" says it offers; null = any name.</summary>
+    public IReadOnlyList<string>? Models { get; set; }
 
     public IReadOnlyList<IList<ChatMessage>> Calls { get { lock (_lock) return _calls.ToList(); } }
 
@@ -27,6 +29,7 @@ public sealed class FakeChatClient : IChatClient
         lock (_lock) { _calls.Clear(); _gate = null; }
         Reply = _ => "ok";
         ThrowAfterChunks = null;
+        Models = null;
     }
 
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
@@ -75,4 +78,6 @@ public sealed class FakeAwareChatClientFactory(IAgentChatClientFactory inner, Fa
     public const string Provider = "fake";
     public bool HasProvider(string provider) => provider == Provider || inner.HasProvider(provider);
     public IChatClient Create(AgentDefinition agent) => agent.Provider == Provider ? fake : inner.Create(agent);
+    public Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct) =>
+        provider == Provider ? Task.FromResult(new ProviderModels(fake.Models)) : inner.ListModelsAsync(provider, ct);
 }

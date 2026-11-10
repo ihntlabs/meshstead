@@ -37,4 +37,18 @@ public class AdminListTests(PorchlightFixture f) : IAsyncLifetime
         body.ShouldNotContain("apiKey", Case.Insensitive);
         await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Get.Url("/api/admin/providers"); s.StatusCodeShouldBe(403); });
     }
+
+    [Fact]
+    public async Task admin_lists_a_providers_models()
+    {
+        var fam = await f.FamilyAsync();
+        f.Model.Models = ["fake-a", "fake-b"];
+
+        var r = await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url("/api/admin/providers/fake/models"); });
+        using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
+        json.RootElement.GetProperty("models").EnumerateArray().Select(e => e.GetString()).ShouldBe(["fake-a", "fake-b"]);
+
+        await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Get.Url("/api/admin/providers/fake/models"); s.StatusCodeShouldBe(403); });
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url("/api/admin/providers/nope/models"); s.StatusCodeShouldBe(404); });
+    }
 }

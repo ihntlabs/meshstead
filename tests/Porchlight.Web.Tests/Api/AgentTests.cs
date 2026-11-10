@@ -1,3 +1,5 @@
+using System.Net;
+using System.Text;
 using Microsoft.Extensions.AI;
 using Porchlight.Agents;
 using Porchlight.Providers;
@@ -55,6 +57,31 @@ public class AgentTests(PorchlightFixture f) : IAsyncLifetime
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules(provider: "nope")).ToUrl("/api/agents"); s.StatusCodeShouldBe(400); });
         await using var q = f.Query();
         (await q.LoadAsync<AgentDefinition>("jules")).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task model_the_provider_does_not_offer_is_rejected()
+    {
+        var setup = await f.SetupCircleAsync();
+        f.Model.Models = ["fake-a", "fake-b"];
+        object Carlos(string model) => new { id = "carlos", displayName = "Carlos", soul = "", provider = "fake", model };
+
+        var rejected = await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Carlos("fake-v4.1")).ToUrl("/api/agents"); s.StatusCodeShouldBe(400); });
+        var problem = await rejected.ReadAsTextAsync();
+        problem.ShouldContain("fake-v4.1");
+        problem.ShouldContain("fake-a, fake-b"); // says what to use instead
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("carlos")).ShouldBeNull();
+
+        await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Carlos("fake-a")).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Carlos", soul = "", provider = "fake", model = "fake-v4.1" }).ToUrl("/api/agents/carlos");
+            s.StatusCodeShouldBe(400);
+        });
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("carlos"))!.Model.ShouldBe("fake-a");
     }
 
     [Fact]
@@ -154,5 +181,76 @@ public class ProviderFactoryTests
         factory.HasProvider("weird").ShouldBeFalse();
         factory.HasProvider("nope").ShouldBeFalse();
         Should.Throw<InvalidOperationException>(() => factory.Create(Agent("nope")));
+    }
+
+    /// <summary>Answers every request with one canned response, and records what was asked.</summary>
+    private sealed class StubProvider(HttpStatusCode status, string body) : HttpMessageHandler
+    {
+        public List<Uri> Requests { get; } = [];
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add(request.RequestUri!);
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        }
+    }
+
+    private static OpenAiCompatibleClientFactory Stubbed(StubProvider stub) => new(
+        new Dictionary<string, ProviderSettings>
+        {
+            ["deepseek"] = new("openai-compatible", "https://api.deepseek.example/v1", "sk-test"),
+            ["echo"] = new("echo", null, null),
+        },
+        new HttpClient(stub));
+
+    // DeepSeek's real reply to a wrong model name (2026-11-10).
+    private const string WrongModelBody =
+        """{"error":{"message":"The supported API model names are deepseek-flash, deepseek-v4-pro, but you passed deepseek-v4.1-flash.","type":"invalid_request_error","param":null,"code":"invalid_request_error"}}""";
+
+    [Fact]
+    public async Task provider_error_detail_comes_from_the_response_body()
+    {
+        var client = Stubbed(new StubProvider(HttpStatusCode.BadRequest, WrongModelBody)).Create(Agent("deepseek"));
+
+        var thrown = await Should.ThrowAsync<Exception>(async () =>
+        {
+            await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")])) { }
+        });
+
+        var detail = ProviderErrors.Describe(thrown);
+        detail.ShouldContain("The supported API model names are deepseek-flash, deepseek-v4-pro");
+        detail.ShouldContain("400");
+    }
+
+    [Fact]
+    public async Task models_are_listed_from_the_provider()
+    {
+        // DeepSeek's real /models shape: no "created" field.
+        var stub = new StubProvider(HttpStatusCode.OK,
+            """{"object":"list","data":[{"id":"deepseek-flash","object":"model","owned_by":"deepseek"},{"id":"deepseek-v4-pro","object":"model","owned_by":"deepseek"}]}""");
+
+        var listed = await Stubbed(stub).ListModelsAsync("deepseek", CancellationToken.None);
+
+        listed.Models.ShouldBe(["deepseek-flash", "deepseek-v4-pro"]);
+        listed.Error.ShouldBeNull();
+        stub.Requests.ShouldHaveSingleItem().AbsolutePath.ShouldBe("/v1/models");
+    }
+
+    [Fact]
+    public async Task model_listing_failure_is_reported_not_thrown()
+    {
+        var listed = await Stubbed(new StubProvider(HttpStatusCode.Unauthorized,
+                """{"error":{"message":"Authentication Fails, Your api key is invalid","type":"authentication_error"}}"""))
+            .ListModelsAsync("deepseek", CancellationToken.None);
+
+        listed.Models.ShouldBeNull();
+        listed.Error.ShouldNotBeNull().ShouldContain("Your api key is invalid");
+    }
+
+    [Fact]
+    public async Task echo_takes_any_model_name()
+    {
+        var listed = await Stubbed(new StubProvider(HttpStatusCode.OK, "{}")).ListModelsAsync("echo", CancellationToken.None);
+        listed.Models.ShouldBeNull();
+        listed.Error.ShouldBeNull();
     }
 }

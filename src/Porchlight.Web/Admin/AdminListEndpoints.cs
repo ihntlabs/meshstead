@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
+using Porchlight.Providers;
 using Porchlight.Rooms;
 using Porchlight.Web.Auth;
 using Porchlight.Web.Chat;
@@ -31,4 +32,13 @@ public static class AdminProvidersEndpoint
     [WolverineGet("/api/admin/providers")]
     public static IReadOnlyList<string> Get(IConfiguration config) =>
         ProviderConfiguration.Read(config).Keys.Order(StringComparer.Ordinal).ToList();
+}
+
+public static class AdminProviderModelsEndpoint
+{
+    /// <summary>The model ids a provider offers, asked of the provider itself. Null models = any name.</summary>
+    [Authorize(Policy = Policies.Admin)]
+    [WolverineGet("/api/admin/providers/{name}/models")]
+    public static async Task<ProviderModels?> Get(string name, IAgentChatClientFactory providers, CancellationToken ct) =>
+        providers.HasProvider(name) ? await providers.ListModelsAsync(name, ct) : null;
 }

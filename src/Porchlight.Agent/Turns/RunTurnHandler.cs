@@ -87,7 +87,7 @@ public static class RunTurnHandler
                 // Started but never finished (the process died mid-turn). Close it; never answer twice.
                 logger.LogWarning("Turn {TurnId} was interrupted; marking it failed.", ctx.Turn);
                 await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnFailed(turn, "interrupted"));
-                await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent)));
+                await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent), "interrupted"));
                 return;
             }
         }
@@ -137,10 +137,12 @@ public static class RunTurnHandler
         }
         catch (Exception e) when (!ended)
         {
-            var reason = e is OperationCanceledException && !ct.IsCancellationRequested ? "timeout" : $"{e.GetType().Name}: {e.Message}";
+            var reason = e is OperationCanceledException && !ct.IsCancellationRequested
+                ? $"timeout: no reply within {settings.Timeout.TotalSeconds:0} seconds"
+                : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}";
             logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnFailed(ctx.Turn.Value, Truncate(reason, 500)));
-            await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent)));
+            await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent), Truncate(reason, 500)));
         }
     }
 

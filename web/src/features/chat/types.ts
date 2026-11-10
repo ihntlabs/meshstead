@@ -20,9 +20,10 @@ export type AgentSummary = { id: string; displayName: string; soul?: string; pro
 export type TurnStartedEvent = { turnId: string; threadId: string; agent: string }
 export type TurnDeltaEvent = { turnId: string; text: string }
 export type TurnCompletedEvent = { turnId: string }
-export type TurnFailedEvent = { turnId: string; message: string }
+/** `detail` is the provider's own error; the server sends it to admins only. */
+export type TurnFailedEvent = { turnId: string; message: string; detail?: string }
 
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'typing'; key: string; turnId: string; agentName: string; text: string }
-  | { kind: 'failed'; key: string; turnId: string; message: string }
+  | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }

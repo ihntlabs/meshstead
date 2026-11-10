@@ -24,8 +24,23 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });
 
-    public Task TurnFailed(TurnContext ctx, string userMessage) =>
-        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnFailed", new { turnId = ctx.Turn.Value, message = userMessage });
+    /// <summary>Everyone gets the plain message; admins also get the provider's own error, to fix it.</summary>
+    public async Task TurnFailed(TurnContext ctx, string userMessage, string detail)
+    {
+        HashSet<PersonId> admins;
+        await using (var q = store.QuerySession())
+            admins = (await q.Query<Person>()
+                    .Where(p => p.CircleId == ctx.Circle.Value && p.Role == CircleRole.Admin)
+                    .Select(p => p.Id)
+                    .ToListAsync())
+                .Select(id => new PersonId(id))
+                .ToHashSet();
+
+        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => !admins.Contains(p), "turnFailed",
+            new { turnId = ctx.Turn.Value, message = userMessage });
+        await SendAsync(ctx.Thread.Value, ctx.Room.Value, admins.Contains, "turnFailed",
+            new { turnId = ctx.Turn.Value, message = userMessage, detail });
+    }
 
     public async Task MessagePosted(MessageRecord record)
     {

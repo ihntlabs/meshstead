@@ -40,6 +40,19 @@ internal static class AgentRules
             return new ProblemDetails { Status = 400, Title = "A model is required." };
         return null;
     }
+
+    /// <summary>
+    /// Refuses a model the provider says it doesn't offer. When the provider can't be asked, the save
+    /// goes through: an outage shouldn't block editing a persona, and a wrong name still shows up,
+    /// with the provider's reason, on the first failed turn.
+    /// </summary>
+    public static async Task<ProblemDetails?> CheckModelAsync(string provider, string model, IAgentChatClientFactory providers, CancellationToken ct)
+    {
+        var offered = (await providers.ListModelsAsync(provider, ct)).Models;
+        if (offered is null || offered.Contains(model.Trim(), StringComparer.Ordinal)) return null;
+        var list = string.Join(", ", offered.Take(30)) + (offered.Count > 30 ? ", …" : "");
+        return new ProblemDetails { Status = 400, Title = $"{provider} doesn't offer a model named '{model.Trim()}'. It offers: {list}." };
+    }
 }
 
 public static class CreateAgentEndpoint
@@ -52,6 +65,8 @@ public static class CreateAgentEndpoint
             return problem;
         if (await session.LoadAsync<AgentDefinition>(cmd.Id, ct) is not null)
             return new ProblemDetails { Status = 409, Title = $"An agent '{cmd.Id}' already exists." };
+        if (await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct) is { } wrongModel)
+            return wrongModel;
         return WolverineContinue.NoProblems;
     }
 
@@ -75,8 +90,10 @@ public static class CreateAgentEndpoint
 
 public static class UpdateAgentEndpoint
 {
-    public static ProblemDetails Validate(UpdateAgent cmd, IAgentChatClientFactory providers) =>
-        AgentRules.Check(cmd.DisplayName, cmd.Soul, cmd.Provider, cmd.Model, providers) ?? WolverineContinue.NoProblems;
+    public static async Task<ProblemDetails> ValidateAsync(UpdateAgent cmd, IAgentChatClientFactory providers, CancellationToken ct) =>
+        AgentRules.Check(cmd.DisplayName, cmd.Soul, cmd.Provider, cmd.Model, providers)
+        ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
+        ?? WolverineContinue.NoProblems;
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/agents/{id}")]

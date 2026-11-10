@@ -11,6 +11,9 @@ export const reissueInvite = (personId: string) => api<{ personId: string; invit
 
 export const listAgents = () => api<AgentSummary[]>('/api/agents')
 export const listProviders = () => api<string[]>('/api/admin/providers')
+/** `models` is null when the provider takes any name (echo) or couldn't be asked (`error` says why). */
+export type ProviderModels = { models: string[] | null; error?: string | null }
+export const listProviderModels = (provider: string) => api<ProviderModels>(`/api/admin/providers/${encodeURIComponent(provider)}/models`)
 export const createAgent = (id: string, input: AgentInput) => api('/api/agents', { method: 'POST', body: { id, ...input } })
 export const updateAgent = (id: string, input: AgentInput) => api(`/api/agents/${encodeURIComponent(id)}`, { method: 'PUT', body: input })
 

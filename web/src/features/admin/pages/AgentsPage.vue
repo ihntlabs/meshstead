@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Plus } from '@lucide/vue'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import type { AgentSummary } from '@/features/chat/types'
 import { useChat } from '@/features/chat/store'
@@ -12,7 +12,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/fie
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
-import { createAgent, listAgents, listProviders, updateAgent } from '../api'
+import { createAgent, listAgents, listProviderModels, listProviders, type ProviderModels, updateAgent } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
 const agents = ref<AgentSummary[]>([])
@@ -23,6 +23,26 @@ const busy = ref(false)
 const chat = useChat()
 
 const isNew = computed(() => editing.value === null)
+
+// What the chosen provider says it offers. Null models: type the id (echo, or the provider couldn't be asked).
+const offered = ref<ProviderModels>({ models: null })
+watch(
+  () => form.value.provider,
+  async (provider) => {
+    offered.value = { models: null }
+    if (!provider) return
+    try {
+      const result = await listProviderModels(provider)
+      if (form.value.provider === provider) offered.value = result
+    } catch {
+      if (form.value.provider === provider) offered.value = { models: null, error: `Couldn't ask ${provider} for its models.` }
+    }
+  },
+)
+const notOffered = computed(() => {
+  const models = offered.value.models
+  return models && form.value.model && !models.includes(form.value.model) ? form.value.model : null
+})
 
 const pristine = () => Object.values(form.value).every((v) => v === '')
 
@@ -112,9 +132,25 @@ async function save() {
                 </Select>
                 <FieldDescription v-if="!providers.length">No providers are configured on the server yet.</FieldDescription>
               </Field>
-              <Field>
+              <Field :data-invalid="notOffered ? true : undefined">
                 <FieldLabel for="agent-model">Model</FieldLabel>
-                <Input id="agent-model" v-model="form.model" placeholder="deepseek-v4.1-flash" required />
+                <template v-if="offered.models">
+                  <Select v-model="form.model">
+                    <SelectTrigger id="agent-model" class="w-full" :aria-invalid="notOffered ? true : undefined">
+                      <SelectValue placeholder="Choose a model" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem v-for="m in offered.models" :key="m" :value="m">{{ m }}</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription v-if="notOffered">{{ form.provider }} doesn't offer {{ notOffered }}. Choose one of its models.</FieldDescription>
+                </template>
+                <template v-else>
+                  <Input id="agent-model" v-model="form.model" required />
+                  <FieldDescription v-if="offered.error">{{ offered.error }} Type the model id exactly as the provider names it.</FieldDescription>
+                </template>
               </Field>
             </div>
             <Field>

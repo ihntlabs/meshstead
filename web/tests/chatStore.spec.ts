@@ -55,6 +55,16 @@ describe('chat store', () => {
     expect(chat.composerDisabled).toBe(false)
   })
 
+  it('turn_failed_keeps_the_provider_detail_admins_receive', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onTurnFailed({ turnId: 'u1', message: "Jules couldn't answer just now — try again.", detail: 'HTTP 400: unknown model' })
+
+    expect(chat.timeline.find((i) => i.kind === 'failed')).toMatchObject({ detail: 'HTTP 400: unknown model' })
+  })
+
   it('events_for_another_thread_are_ignored', () => {
     const chat = useChat()
     chat.currentThreadId = 't1'

@@ -17,7 +17,7 @@ import type {
 } from './types'
 
 type Typing = { turnId: string; agent: string; text: string }
-type Failure = { turnId: string; message: string }
+type Failure = { turnId: string; message: string; detail?: string }
 
 /** Rooms, the open thread, and its live turn — fed by the API and the chat hub. */
 export const useChat = defineStore('chat', () => {
@@ -41,7 +41,7 @@ export const useChat = defineStore('chat', () => {
 
   const timeline = computed<TimelineItem[]>(() => [
     ...messages.value.map((m) => ({ kind: 'message' as const, key: m.messageId, message: m })),
-    ...failures.value.map((f) => ({ kind: 'failed' as const, key: `failed:${f.turnId}`, turnId: f.turnId, message: f.message })),
+    ...failures.value.map((f) => ({ kind: 'failed' as const, key: `failed:${f.turnId}`, turnId: f.turnId, message: f.message, detail: f.detail })),
     ...typing.value.map((t) => ({ kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agentName: agentName(t.agent), text: t.text })),
   ])
 
@@ -79,7 +79,7 @@ export const useChat = defineStore('chat', () => {
   function onTurnFailed(e: TurnFailedEvent) {
     if (!typing.value.some((t) => t.turnId === e.turnId)) return
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
-    failures.value.push({ turnId: e.turnId, message: e.message })
+    failures.value.push({ turnId: e.turnId, message: e.message, detail: e.detail })
   }
 
   function connect() {
