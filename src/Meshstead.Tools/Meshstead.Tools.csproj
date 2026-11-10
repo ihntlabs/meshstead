@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Meshstead</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Meshstead.Core\Meshstead.Core.csproj" />
+    <ProjectReference Include="..\Meshstead.Messages\Meshstead.Messages.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="WolverineFx.Marten" />
+  </ItemGroup>
+</Project>

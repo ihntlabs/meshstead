@@ -1,0 +1,33 @@
+using Meshstead.Tools;
+using Wolverine.Attributes;
+
+namespace Meshstead.Messages;
+
+/// <summary>A <see cref="TurnContext"/> in a shape that survives a durable queue.</summary>
+public sealed record TurnContextWire(Guid Circle, Guid Room, Guid Thread, Guid Speaker, List<Guid> Audience, string Agent, Guid Turn)
+{
+    public static TurnContextWire From(TurnContext c) => new(c.Circle.Value, c.Room.Value, c.Thread.Value, c.Speaker.Value,
+        c.Audience.Select(p => p.Value).Order().ToList(), c.Agent.Value, c.Turn.Value);
+
+    public TurnContext ToContext() => new(new CircleId(Circle), new RoomId(Room), new ThreadId(Thread), new PersonId(Speaker),
+        Audience.Select(a => new PersonId(a)).ToHashSet(), new AgentId(Agent), null,
+        [new Initiator(InitiatorKind.Person, Speaker.ToString())], new TurnId(Turn));
+}
+
+/// <summary>
+/// Agent → Tools: run this call. <see cref="StartBy"/>: a call that changes anything is not started after this moment
+/// (its turn may be gone). <see cref="Approved"/> is true only after an approval, and then <see cref="ApprovedTarget"/>
+/// is the scope (as text) that approval was given for; the call is refused if it would now act on anything else.
+/// </summary>
+[MessageIdentity("meshstead.tool.execute.v1")]
+public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
+    bool Approved = false, string? ApprovedTarget = null);
+
+/// <summary>Tools → Agent: the call finished (or was refused).</summary>
+[MessageIdentity("meshstead.tool.executed.v1")]
+public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string CallId, ToolOutcome Outcome, string Content,
+    string Scope, List<string> Tags, List<Guid> SharedWith, bool GuestVisible, bool Truncated) : IThreadMessage;
+
+/// <summary>Tools → Agent: the call did not run; it must be approved first. <see cref="Target"/> is a scope, as text.</summary>
+[MessageIdentity("meshstead.tool.approval-needed.v1")]
+public sealed record ToolApprovalNeeded(Guid ThreadId, Guid TurnId, int Step, string CallId, string Reason, string Target) : IThreadMessage;

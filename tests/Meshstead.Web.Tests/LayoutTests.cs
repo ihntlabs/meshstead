@@ -50,6 +50,65 @@ public partial class LayoutTests
             + "Load by id is fine; a query is not. These files query MessageRecord:\n" + string.Join("\n", offenders));
     }
 
+    [GeneratedRegex(@"<ProjectReference Include=""[^""]*[\\/](Meshstead\.\w+)\.csproj""")]
+    private static partial Regex ProjectReference();
+
+    [Theory]
+    [InlineData("Meshstead.Abstractions", "")]
+    [InlineData("Meshstead.Core", "Meshstead.Abstractions")]
+    [InlineData("Meshstead.Messages", "Meshstead.Abstractions")]
+    [InlineData("Meshstead.Agent", "Meshstead.Core,Meshstead.Messages")]
+    [InlineData("Meshstead.Tools", "Meshstead.Core,Meshstead.Messages")]
+    [InlineData("Meshstead.Web", "Meshstead.Agent,Meshstead.Tools")]
+    public void modules_reference_only_what_they_may(string project, string allowed)
+    {
+        var csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", project, project + ".csproj"));
+        var actual = ProjectReference().Matches(csproj).Select(m => m.Groups[1].Value).Order(StringComparer.Ordinal).ToList();
+        var expected = allowed.Split(',', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal).ToList();
+        actual.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void tools_module_never_names_another_modules_types()
+    {
+        var root = RepoRoot();
+        var files = Directory.EnumerateFiles(Path.Combine(root, "src", "Meshstead.Tools"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj")).ToList();
+        files.ShouldNotBeEmpty("the guard would pass on an empty folder");
+        string[] forbidden = ["Meshstead.Rooms", "Meshstead.Agents", "Meshstead.Turns", "Meshstead.Providers", "Meshstead.Addressing"];
+        var offenders = files.Where(f => forbidden.Any(File.ReadAllText(f).Contains)).Select(f => Path.GetRelativePath(root, f)).ToList();
+        offenders.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void abstractions_stays_framework_free()
+    {
+        var csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Meshstead.Abstractions", "Meshstead.Abstractions.csproj"));
+        csproj.ShouldNotContain("PackageReference", Case.Insensitive, "plugins reference only Meshstead.Abstractions; it must pull in no framework");
+    }
+
+    // A typed read from the document store: Query<T>, QueryAsync<T>, LoadAsync<T>, LoadManyAsync<T>.
+    [GeneratedRegex(@"\b(Query|QueryAsync|LoadAsync|LoadManyAsync)\s*<\s*(global::)?([\w.]+\.)?(\w+)\s*>")]
+    private static partial Regex TypedRead();
+
+    [Fact]
+    public void tools_module_reads_only_its_own_documents()
+    {
+        // The pattern must recognise a read of another module's document, or the guard passes vacuously.
+        TypedRead().Match("await session.Query<Person>().ToListAsync()").Groups[4].Value.ShouldBe("Person");
+        TypedRead().Match("session.LoadAsync<Meshstead.Circles.Circle>(id)").Groups[4].Value.ShouldBe("Circle");
+
+        string[] own = ["SharedList", "ToolRun"];
+        var root = RepoRoot();
+        var offenders = Directory.EnumerateFiles(Path.Combine(root, "src", "Meshstead.Tools"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
+            .SelectMany(f => TypedRead().Matches(File.ReadAllText(f)).Select(m => (File: Path.GetRelativePath(root, f), Type: m.Groups[4].Value)))
+            .Where(x => !own.Contains(x.Type))
+            .Select(x => $"{x.File} reads {x.Type}")
+            .ToList();
+        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (SharedList, ToolRun); people, circles and rooms reach it as a CircleSnapshot.");
+    }
+
     private static IEnumerable<string> SourceFiles(string root) =>
         Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"));

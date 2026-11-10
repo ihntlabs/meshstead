@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Meshstead.Agent\Meshstead.Agent.csproj" />
+    <ProjectReference Include="..\Meshstead.Tools\Meshstead.Tools.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="WolverineFx.Http.Marten" />
