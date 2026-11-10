@@ -36,6 +36,7 @@ public static class RunTurnHandler
             if (trigger is null || room is null || trigger.ThreadId != cmd.ThreadId || !AgentId.TryParse(cmd.Agent, out var agentId))
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: trigger, room or agent missing.", cmd.TriggerMessageId);
+                await LeaveTheLineAsync(cmd, writer, ct);
                 return [];
             }
 
@@ -43,6 +44,7 @@ public static class RunTurnHandler
             if (agent is null || agent.CircleId != room.CircleId)
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: agent {Agent} not found.", cmd.TriggerMessageId, cmd.Agent);
+                await LeaveTheLineAsync(cmd, writer, ct);
                 return [];
             }
 
@@ -54,6 +56,7 @@ public static class RunTurnHandler
             catch (InvalidOperationException e)
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: {Reason}", cmd.TriggerMessageId, e.Message);
+                await LeaveTheLineAsync(cmd, writer, ct);
                 return [];
             }
 
@@ -83,5 +86,22 @@ public static class RunTurnHandler
         // An optional turn shows nothing until the agent decides to speak: no typing bubble that ends in nothing.
         if (cmd.Mode != TurnMode.Optional) await TurnNotices.NotifyAsync(logger, () => notifier.TurnStarted(ctx));
         return [];
+    }
+
+    /// <summary>
+    /// A turn that can't run (its trigger, room or agent is gone, or the speaker or agent left the room) must
+    /// not stay in the thread's waiting line: at its head it would take every hand-off and hold up the turns
+    /// behind it. If it is waiting, it is skipped as "cannot-run", and that write hands the thread on. A turn
+    /// that never waited writes nothing, as before.
+    /// </summary>
+    private static async Task LeaveTheLineAsync(RunTurn cmd, TurnWriter writer, CancellationToken ct)
+    {
+        var turn = TurnIds.ForTrigger(cmd.TriggerMessageId, cmd.Agent).Value;
+        await writer.WriteAsync(cmd.ThreadId, turn, r => r is null || r.Status == TurnStatus.Queued, w =>
+        {
+            if (w.Stream.Aggregate?.Waiting.Any(q => q.TurnId == turn) == true)
+                w.Stream.AppendOne(new TurnSkipped(turn, cmd.Agent, cmd.TriggerMessageId, "cannot-run"));
+            return ValueTask.CompletedTask;
+        }, ct);
     }
 }

@@ -40,9 +40,10 @@ public static class DecideNextHandler
         {
             loaded = await TurnLoader.LoadAsync(store, snapshots, cmd.ThreadId, cmd.TurnId, ct);
         }
-        catch (InvalidOperationException e)
+        catch (TurnCannotRunException e)
         {
             // The turn can no longer run as it was asked (the speaker left the room, say): end it.
+            // Any other failure here (a database fault) propagates to the message's retry policy.
             logger.LogWarning("Turn {TurnId} cannot go on: {Reason}", cmd.TurnId, e.Message);
             await using (var q = store.QuerySession())
             {
@@ -71,9 +72,9 @@ public static class DecideNextHandler
         string? reply;
         TokenUsage usage;
         List<string> sourceTags;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(settings.Timeout);
 
             var history = PromptHistory.Arrange(
@@ -106,7 +107,9 @@ public static class DecideNextHandler
         }
         catch (Exception e)
         {
-            var timedOut = e is OperationCanceledException && !ct.IsCancellationRequested;
+            // Timed out is decided by whose token fired, not by the exception's type: an HTTP stack cancelled
+            // mid-call may throw a transport error, which on its own would be retried.
+            var timedOut = timeout.IsCancellationRequested && !ct.IsCancellationRequested;
             var reason = Truncate(timedOut
                 ? $"timeout: no reply within {settings.Timeout.TotalSeconds:0} seconds"
                 : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}", 500);

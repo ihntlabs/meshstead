@@ -23,7 +23,7 @@ public sealed record LoadedTurn(
 public static class TurnLoader
 {
     /// <summary>
-    /// Null when the turn has no record (nothing to do). Throws <see cref="InvalidOperationException"/>,
+    /// Null when the turn has no record (nothing to do). Throws <see cref="TurnCannotRunException"/>,
     /// with a reason fit for <c>TurnFailed</c>, when the turn exists but can no longer run: its trigger,
     /// room or agent is gone, or the speaker or agent has left the room.
     /// </summary>
@@ -35,17 +35,26 @@ public static class TurnLoader
 
         var trigger = await q.LoadAsync<MessageRecord>(record.TriggerMessageId, ct);
         if (trigger is null || trigger.ThreadId != threadId)
-            throw new InvalidOperationException("The message the turn answers is gone.");
+            throw new TurnCannotRunException("The message the turn answers is gone.");
         var room = await q.LoadAsync<Room>(trigger.RoomId, ct)
-            ?? throw new InvalidOperationException("The room is gone.");
+            ?? throw new TurnCannotRunException("The room is gone.");
         var agent = await q.LoadAsync<AgentDefinition>(record.Agent, ct);
         if (agent is null || agent.CircleId != room.CircleId || !AgentId.TryParse(record.Agent, out var agentId))
-            throw new InvalidOperationException("The agent is gone.");
+            throw new TurnCannotRunException("The agent is gone.");
 
         var circle = await snapshots.GetAsync(new CircleId(room.CircleId), ct);
-        var ctx = TurnContextBuilder.Build(trigger, room, circle, agentId);
+        TurnContext ctx;
+        try
+        {
+            ctx = TurnContextBuilder.Build(trigger, room, circle, agentId);
+        }
+        catch (InvalidOperationException e)
+        {
+            // Build's own refusals (speaker or agent left the room); nothing here touches the database.
+            throw new TurnCannotRunException(e.Message);
+        }
         if (ctx.Turn.Value != turnId)
-            throw new InvalidOperationException("The turn does not belong to its trigger.");
+            throw new TurnCannotRunException("The turn does not belong to its trigger.");
 
         var names = (await q.Query<Person>().Where(p => p.CircleId == room.CircleId).ToListAsync(ct))
             .ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);

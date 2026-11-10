@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Wolverine;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests;
 
@@ -106,6 +107,9 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         engagement.DriftMessages = Meshstead.Addressing.EngagementSettings.DefaultDriftMessages;
         engagement.Debounce = TimeSpan.Zero; // tests that exercise the debounce set it themselves
         await Host.CleanAllMartenDataAsync();
+        // And Wolverine's persisted envelopes: a watchdog or backstop scheduled by an earlier test must not
+        // come due inside a later test's tracked session.
+        await Host.GetRuntime().Storage.Admin.ClearAllAsync();
 
         await using var scope = Host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IdentityDb>();

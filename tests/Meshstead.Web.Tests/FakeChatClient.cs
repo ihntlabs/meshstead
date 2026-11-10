@@ -43,6 +43,11 @@ public sealed class FakeChatClient : IChatClient
     public Func<int, string?>? SendMessage { get; set; }
     /// <summary>The tools offered on each call (empty for calls without tools).</summary>
     public IReadOnlyList<IList<AITool>> OfferedTools { get { lock (_lock) return _tools.ToList(); } }
+    /// <summary>
+    /// When set, a call blocked by <see cref="BlockNextCall"/> that is cancelled throws this instead of
+    /// <see cref="OperationCanceledException"/>, as an HTTP stack aborted mid-call can.
+    /// </summary>
+    public Exception? CancelledThrows { get; set; }
     /// <summary>What provider "fake" says it offers; null = any name.</summary>
     public IReadOnlyList<string>? Models { get; set; }
 
@@ -70,6 +75,7 @@ public sealed class FakeChatClient : IChatClient
         Reply = _ => "ok";
         ThrowAfterChunks = null;
         Models = null;
+        CancelledThrows = null;
     }
 
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
@@ -90,7 +96,7 @@ public sealed class FakeChatClient : IChatClient
 
         if (step is not null)
         {
-            if (gate is not null) await gate.Task.WaitAsync(cancellationToken);
+            if (gate is not null) await WaitAsync(gate, cancellationToken);
             if (step.Throw is { } ex) throw ex;
             var contents = new List<AIContent>();
             if (step.Text is { Length: > 0 }) contents.Add(new TextContent(step.Text));
@@ -117,7 +123,7 @@ public sealed class FakeChatClient : IChatClient
                 throwAfter = ThrowAfterChunks;
                 ThrowAfterChunks = null;
             }
-            if (gate is not null) await gate.Task.WaitAsync(cancellationToken);
+            if (gate is not null) await WaitAsync(gate, cancellationToken);
             if (throwAfter is not null) throw new HttpRequestException("fake provider exploded");
 
             var said = SendMessage?.Invoke(call);
@@ -157,7 +163,7 @@ public sealed class FakeChatClient : IChatClient
             }
         }
 
-        if (gate is not null) await gate.Task.WaitAsync(cancellationToken);
+        if (gate is not null) await WaitAsync(gate, cancellationToken);
 
         if (step is not null)
         {
@@ -211,6 +217,12 @@ public sealed class FakeChatClient : IChatClient
             }
         }
         if (throwAfter is { } m && m >= chunks.Count) throw new HttpRequestException("fake provider exploded");
+    }
+
+    private async Task WaitAsync(TaskCompletionSource gate, CancellationToken ct)
+    {
+        try { await gate.Task.WaitAsync(ct); }
+        catch (OperationCanceledException) when (CancelledThrows is { } instead) { throw instead; }
     }
 
     private static FunctionCallContent BuildCallContent(FakeCall call)

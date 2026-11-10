@@ -1,3 +1,4 @@
+using Meshstead.Circles;
 using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -48,10 +49,10 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         var tracked = await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "hi");
 
-        tracked.Executed.MessagesOf<RunTurn>().Count().ShouldBe(1);
-        tracked.Executed.MessagesOf<DecideNext>().ShouldHaveSingleItem().Step.ShouldBe(1);
+        tracked.Executed.MessagesOf<RunTurn>().Count(r => r.ThreadId == fam.PJThread).ShouldBe(1);
+        tracked.Executed.MessagesOf<DecideNext>().Where(d => d.ThreadId == fam.PJThread).ShouldHaveSingleItem().Step.ShouldBe(1);
         // The watchdog is set at the claim, for when the lease runs out.
-        var watchdog = tracked.Scheduled.Envelopes().Where(e => e.Message is CheckTurn).ShouldHaveSingleItem();
+        var watchdog = tracked.Scheduled.Envelopes().Where(e => e.Message is CheckTurn { ThreadId: var t } && t == fam.PJThread).ShouldHaveSingleItem();
         watchdog.ScheduledTime.ShouldNotBeNull().ShouldBeGreaterThan(DateTimeOffset.UtcNow + Lease - TimeSpan.FromSeconds(30));
 
         var events = await f.ThreadEventsAsync(fam.PJThread);
@@ -124,7 +125,8 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_transient_provider_error_is_retried_by_a_scheduled_message()
     {
         var fam = await f.FamilyAsync(provider: "fake");
-        Settings.RetryDelays = [TimeSpan.FromSeconds(5)];
+        // Far off, so the stored retry can't come due by itself mid-test; the test plays it.
+        Settings.RetryDelays = [TimeSpan.FromHours(1)];
         f.Model.Script(new FakeStep(Throw: new HttpRequestException("boom")), new FakeStep("ok"));
 
         var tracked = await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "hi");
@@ -139,7 +141,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         var again = next.Message.ShouldBeOfType<DecideNext>();
         again.Step.ShouldBe(1);
         again.Attempt.ShouldBe(1);
-        next.ScheduledTime.ShouldNotBeNull().ShouldBeInRange(DateTimeOffset.UtcNow.AddSeconds(3), DateTimeOffset.UtcNow.AddSeconds(10));
+        next.ScheduledTime.ShouldNotBeNull().ShouldBeInRange(DateTimeOffset.UtcNow.AddHours(1).AddSeconds(-10), DateTimeOffset.UtcNow.AddHours(1).AddSeconds(1));
 
         await tracked.PlayScheduledMessagesAsync(TurnTestData.TrackingTimeout);
 
@@ -188,7 +190,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task retries_run_out_and_the_turn_fails_once()
     {
         var fam = await f.FamilyAsync(provider: "fake");
-        Settings.RetryDelays = [TimeSpan.FromMilliseconds(1)];
+        Settings.RetryDelays = [TimeSpan.FromHours(1)]; // played by the test, never due by itself
         f.Model.Script(new FakeStep(Throw: new HttpRequestException("boom")), new FakeStep(Throw: new HttpRequestException("boom again")));
 
         var tracked = await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "hi");
@@ -205,9 +207,12 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_timeout_is_not_retried()
     {
         var fam = await f.FamilyAsync(provider: "fake");
-        Settings.RetryDelays = [TimeSpan.FromMilliseconds(1)];
+        Settings.RetryDelays = [TimeSpan.FromHours(1)];
         Settings.Timeout = TimeSpan.FromMilliseconds(200);
         f.Model.BlockNextCall(new TaskCompletionSource()); // never released
+        // A real HTTP stack cancelled mid-call may surface as a transport error, which on its own would be
+        // retried: the timeout must be recognised by whose token fired, not by the exception's type.
+        f.Model.CancelledThrows = new IOException("The connection was aborted.");
 
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hi");
 
@@ -481,6 +486,63 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         (await q.LoadAsync<ConversationThread>(fam.GThread))!.Waiting.Select(w => w.TurnId).ShouldBe([TurnFor(b)]);
         // Waiting makes no turn record: B still reads as a turn that has not begun.
         (await q.LoadAsync<TurnRecord>(TurnFor(b))).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task a_waiting_turn_that_cannot_run_hands_on()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var now = DateTimeOffset.UtcNow;
+        var a = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "first");
+        var gone = Guid.NewGuid(); // B's trigger message no longer exists
+        var c = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "third");
+        await AppendAsync(fam.GThread,
+            new TurnStarted(TurnFor(a), fam.Jeff, "jules", a, At: now),
+            new TurnWaiting(TurnFor(gone), gone, "jules", TurnMode.Required, false, now),
+            new TurnWaiting(TurnFor(c), c, "jules", TurnMode.Required, false, now));
+        var writer = f.Host.Services.GetRequiredService<TurnWriter>();
+
+        // A ends: the thread goes to B, which can't run, and must go straight on to C.
+        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _context =>
+            await writer.WriteAsync(fam.GThread, TurnFor(a), _ => true,
+                w => { w.Stream.AppendOne(new TurnCompleted(TurnFor(a))); return ValueTask.CompletedTask; },
+                CancellationToken.None)));
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnSkipped>().ShouldHaveSingleItem().ShouldBe(new TurnSkipped(TurnFor(gone), "jules", gone, "cannot-run"));
+        tracked.Executed.MessagesOf<RunTurn>().Select(r => r.TriggerMessageId).ShouldBe([gone, c]);
+        events.OfType<TurnCompleted>().Select(e => e.TurnId).ShouldBe([TurnFor(a), TurnFor(c)]);
+        await using var q = f.Query();
+        (await q.LoadAsync<ConversationThread>(fam.GThread))!.Waiting.ShouldBeEmpty();
+    }
+
+    /// <summary>A circle snapshot source whose database call fails, as a dropped connection would.</summary>
+    private sealed class BrokenSnapshots : ICircleSnapshotSource
+    {
+        public Task<CircleSnapshot> GetAsync(CircleId circle, CancellationToken ct) =>
+            throw new InvalidOperationException("Connection is not open");
+    }
+
+    [Fact]
+    public async Task a_database_fault_while_loading_a_step_is_not_a_failed_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var trigger = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "hello?");
+        await AppendAsync(fam.PJThread, new TurnStarted(TurnFor(trigger), fam.Jeff, "jules", trigger, At: DateTimeOffset.UtcNow));
+        var services = f.Host.Services;
+        await using var scope = services.CreateAsyncScope();
+
+        // The fault is the message's to retry (Wolverine's error policy), not the turn's to fail for good.
+        await Should.ThrowAsync<InvalidOperationException>(() => DecideNextHandler.Handle(
+            new DecideNext(fam.PJThread, TurnFor(trigger), 1),
+            services.GetRequiredService<IDocumentStore>(), new BrokenSnapshots(),
+            scope.ServiceProvider.GetRequiredService<IConversationReader>(),
+            services.GetRequiredService<IAgentChatClientFactory>(), services.GetRequiredService<ITurnNotifier>(),
+            services.GetRequiredService<TurnWriter>(), Settings, TimeProvider.System,
+            NullLogger<DecideNext>.Instance, CancellationToken.None));
+
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldBeEmpty();
+        (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Started);
     }
 
     public static TheoryData<string> ThreadMessages => new() { nameof(RunTurn), nameof(DecideNext), nameof(CheckTurn) };
