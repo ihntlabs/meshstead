@@ -75,6 +75,7 @@ builder.Services.AddSingleton(_ =>
 builder.Services.AddSignalR()
     .AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton<ConnectionRegistry>();
+builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<HubTurnNotifier>();
 builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<HubTurnNotifier>());
 builder.Services.AddSingleton<IAgentChatClientFactory>(sp =>

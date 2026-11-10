@@ -26,8 +26,10 @@ public static class BroadcastMessageHandler
 
 public static class RoomPeopleChangedHandler
 {
-    public static async Task Handle(RoomPeopleChanged m, IDocumentStore store, ConnectionRegistry registry, IHubContext<ChatHub> hub, CancellationToken ct)
+    public static async Task Handle(RoomPeopleChanged m, IDocumentStore store, ConnectionRegistry registry, IHubContext<ChatHub> hub, RoomMembershipCache membership, CancellationToken ct)
     {
+        // First, so deltas stop at once; the connections below are dropped from the groups right after.
+        membership.Evict(m.RoomId);
         await using var q = store.QuerySession();
         var threads = await q.Query<ConversationThread>().Where(t => t.RoomId == m.RoomId).Select(t => t.Id).ToListAsync(ct);
 

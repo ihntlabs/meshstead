@@ -12,6 +12,7 @@ public sealed class FakeChatClient : IChatClient
     private readonly List<IList<ChatMessage>> _calls = [];
     private readonly List<IList<AITool>> _tools = [];
     private TaskCompletionSource? _gate;
+    private (TaskCompletionSource Reached, TaskCompletionSource Release)? _midStream;
 
     /// <summary>Reply for the n-th call (1-based). Default "ok".</summary>
     public Func<int, string> Reply { get; set; } = _ => "ok";
@@ -32,9 +33,15 @@ public sealed class FakeChatClient : IChatClient
     /// <summary>The next call waits for <paramref name="gate"/> (honouring cancellation) before streaming.</summary>
     public void BlockNextCall(TaskCompletionSource gate) { lock (_lock) _gate = gate; }
 
+    /// <summary>
+    /// The next streamed call yields its first chunk, completes <paramref name="reached"/>, then waits for
+    /// <paramref name="release"/> (honouring cancellation) before the rest.
+    /// </summary>
+    public void BlockNextCallAfterFirstChunk(TaskCompletionSource reached, TaskCompletionSource release) { lock (_lock) _midStream = (reached, release); }
+
     public void Reset()
     {
-        lock (_lock) { _calls.Clear(); _tools.Clear(); _gate = null; }
+        lock (_lock) { _calls.Clear(); _tools.Clear(); _gate = null; _midStream = null; }
         SendMessage = null;
         Reply = _ => "ok";
         ThrowAfterChunks = null;
@@ -78,6 +85,7 @@ public sealed class FakeChatClient : IChatClient
     {
         int call;
         TaskCompletionSource? gate;
+        (TaskCompletionSource Reached, TaskCompletionSource Release)? midStream;
         int? throwAfter;
         lock (_lock)
         {
@@ -86,6 +94,8 @@ public sealed class FakeChatClient : IChatClient
             call = _calls.Count;
             gate = _gate;
             _gate = null;
+            midStream = _midStream;
+            _midStream = null;
             throwAfter = ThrowAfterChunks;
             ThrowAfterChunks = null;
         }
@@ -99,6 +109,11 @@ public sealed class FakeChatClient : IChatClient
             if (throwAfter is { } n && i == n) throw new HttpRequestException("fake provider exploded");
             await Task.Yield();
             yield return new ChatResponseUpdate(ChatRole.Assistant, chunks[i]);
+            if (i == 0 && midStream is { } mid)
+            {
+                mid.Reached.TrySetResult();
+                await mid.Release.Task.WaitAsync(cancellationToken);
+            }
         }
         if (throwAfter is { } m && m >= chunks.Count) throw new HttpRequestException("fake provider exploded");
     }

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Porchlight.Rooms;
 using Porchlight.Turns;
+using Porchlight.Web.Chat;
 using Wolverine.Tracking;
 
 namespace Porchlight.Web.Tests.Api;
@@ -264,6 +265,37 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
         amanda.Received.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task room_people_changed_evicts_the_cached_membership_mid_stream()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        f.Model.Reply = _ => "hello there friend"; // three chunks
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.BlockNextCallAfterFirstChunk(reached, release);
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        await jeff.JoinAsync(fam.GThread);
+        await amanda.JoinAsync(fam.GThread);
+
+        await Post(fam.Jeff, fam.GThread, "@jules hi");
+        // The first delta is delivered to Amanda, so the room's membership is cached with her in it.
+        await amanda.WaitForAsync((n, _) => n == "turnDelta");
+        await reached.Task.WaitAsync(HubClient.Wait);
+
+        // Her connection is still in the thread (nothing has dropped it), so only the evicted cache can stop her.
+        await SetPeopleDirectlyAsync(fam.G, fam.Jeff);
+        var services = f.Host.Services;
+        await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(fam.G, []), services.GetRequiredService<IDocumentStore>(),
+            services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
+            services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
+        release.SetResult();
+        await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+
+        jeff.Received.Count(e => e.Name == "turnDelta").ShouldBe(3);
+        amanda.Received.Count(e => e.Name == "turnDelta").ShouldBe(1);
     }
 
     [Fact]

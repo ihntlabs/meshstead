@@ -14,13 +14,26 @@ namespace Porchlight.Web.Chat;
 /// message record must pass <see cref="VisibilityPolicy.CanSee"/>. Group membership alone is never
 /// trusted, so a removed person stops receiving immediately, even on an open connection.
 /// </summary>
-public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry registry, IDocumentStore store, EngagementSettings engagement, TimeProvider clock) : ITurnNotifier
+public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry registry, IDocumentStore store, EngagementSettings engagement, TimeProvider clock, RoomMembershipCache membership) : ITurnNotifier
 {
     public Task TurnStarted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnStarted", new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value });
 
-    public Task Delta(TurnContext ctx, string text) =>
-        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnDelta", new { turnId = ctx.Turn.Value, text });
+    /// <summary>
+    /// The only send that uses the cached membership: a reply streams many deltas, and loading the
+    /// room for each is wasted work. The cache is at most a second old and is evicted the moment a
+    /// room's people change.
+    /// </summary>
+    public async Task Delta(TurnContext ctx, string text)
+    {
+        var joined = registry.InThread(ctx.Thread.Value);
+        if (joined.Count == 0) return;
+        if (await membership.GetAsync(ctx.Room.Value, CancellationToken.None) is not { } people) return;
+
+        var recipients = joined.Where(c => people.Contains(c.Person.Value)).Select(c => c.ConnectionId).ToList();
+        if (recipients.Count > 0)
+            await hub.Clients.Clients(recipients).SendAsync("turnDelta", new { turnId = ctx.Turn.Value, text });
+    }
 
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });
