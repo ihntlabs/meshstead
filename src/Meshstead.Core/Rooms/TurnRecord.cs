@@ -3,7 +3,7 @@ using Marten.Events.Projections;
 
 namespace Meshstead.Rooms;
 
-public enum TurnStatus { Queued, Started, Completed, Failed, Passed, Skipped }
+public enum TurnStatus { Queued, Started, AwaitingApproval, Completed, Failed, Passed, Skipped }
 
 /// <summary>
 /// One turn's state, keyed by turn id: the O(1) idempotency check a turn makes when it claims its
@@ -21,6 +21,41 @@ public sealed class TurnRecord
     public DateTimeOffset? StartedAt { get; set; }
     /// <summary>Who hears of the turn failing depends on this; null when no event that carries it was seen.</summary>
     public TurnMode? Mode { get; set; }
+    /// <summary>The person whose message the turn answers.</summary>
+    public Guid Speaker { get; set; }
+    public Guid TriggerMessageId { get; set; }
+    /// <summary>The agent was named without <c>@</c>, so it may be talked about.</summary>
+    public bool NamedPlainly { get; set; }
+    /// <summary>The latest step the model decided; 0 before the first.</summary>
+    public int Step { get; set; }
+    /// <summary>Tool calls asked for and not yet completed.</summary>
+    public List<OpenCall> OpenCalls { get; set; } = [];
+    /// <summary>Every call id the turn has ever requested, in order; ids are never removed.</summary>
+    public List<string> CallIds { get; set; } = [];
+    /// <summary>The last time anything happened in the turn; its lease runs from here.</summary>
+    public DateTimeOffset? LastActivityAt { get; set; }
+    /// <summary>Model calls that produced a step.</summary>
+    public int ProviderCalls { get; set; }
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+    public long CachedInputTokens { get; set; }
+    /// <summary>Times the turn summarised the thread's older history.</summary>
+    public int Compactions { get; set; }
+}
+
+/// <summary>A tool call a turn asked for and has not seen the end of.</summary>
+public sealed class OpenCall
+{
+    public int Step { get; set; }
+    public string CallId { get; set; } = "";
+    public string Tool { get; set; } = "";
+    public string ArgumentsJson { get; set; } = "";
+    /// <summary>The call waits on a person's approval.</summary>
+    public bool AwaitingApproval { get; set; }
+    /// <summary>Who must approve it; set while <see cref="AwaitingApproval"/>.</summary>
+    public Guid? Owner { get; set; }
+    /// <summary>When the approval lapses; set while <see cref="AwaitingApproval"/>.</summary>
+    public DateTimeOffset? ExpiresAt { get; set; }
 }
 
 /// <summary>Inline: one <see cref="TurnRecord"/> per turn id, from every <see cref="ITurnEvent"/>.</summary>
@@ -43,7 +78,55 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.Agent = s.Agent;
                 snapshot.Mode = s.Mode;
                 snapshot.StartedAt = s.At;
+                snapshot.Speaker = s.Speaker;
+                snapshot.TriggerMessageId = s.TriggerMessageId;
+                snapshot.NamedPlainly = s.NamedPlainly;
+                snapshot.LastActivityAt = s.At;
                 snapshot.Status = TurnStatus.Started;
+                break;
+            case TurnStepDecided d:
+                snapshot.Step = d.Step;
+                snapshot.OpenCalls.AddRange(d.Calls.Select(c => new OpenCall { Step = d.Step, CallId = c.CallId, Tool = c.Tool, ArgumentsJson = c.ArgumentsJson }));
+                snapshot.CallIds.AddRange(d.Calls.Select(c => c.CallId));
+                snapshot.ProviderCalls++;
+                AddUsage(snapshot, d.Usage);
+                snapshot.LastActivityAt = d.At;
+                break;
+            case TurnStepRetried r:
+                snapshot.LastActivityAt = r.At;
+                break;
+            case ToolCallCompleted c:
+                snapshot.OpenCalls.RemoveAll(o => o.CallId == c.CallId);
+                snapshot.LastActivityAt = c.At;
+                break;
+            case ApprovalRequested a:
+                if (snapshot.OpenCalls.Find(o => o.CallId == a.CallId) is { } asked)
+                {
+                    asked.AwaitingApproval = true;
+                    asked.Owner = a.Owner;
+                    asked.ExpiresAt = a.ExpiresAt;
+                }
+                break;
+            case ApprovalDecided { Granted: true } g:
+                // A denial leaves the call open: its ToolCallCompleted (Denied) closes it.
+                if (snapshot.OpenCalls.Find(o => o.CallId == g.CallId) is { } granted)
+                {
+                    granted.AwaitingApproval = false;
+                    granted.Owner = null;
+                    granted.ExpiresAt = null;
+                }
+                break;
+            case TurnParked:
+                snapshot.Status = TurnStatus.AwaitingApproval;
+                break;
+            case TurnResumed u:
+                snapshot.Status = TurnStatus.Started;
+                snapshot.LastActivityAt = u.At;
+                break;
+            case ThreadCompacted k:
+                snapshot.Compactions++;
+                AddUsage(snapshot, k.Usage);
+                snapshot.LastActivityAt = k.At;
                 break;
             case TurnCompleted:
                 snapshot.Status = TurnStatus.Completed;
@@ -61,5 +144,12 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
         }
 
         return snapshot;
+    }
+
+    private static void AddUsage(TurnRecord record, TokenUsage? usage)
+    {
+        record.InputTokens += usage?.InputTokens ?? 0;
+        record.OutputTokens += usage?.OutputTokens ?? 0;
+        record.CachedInputTokens += usage?.CachedInputTokens ?? 0;
     }
 }

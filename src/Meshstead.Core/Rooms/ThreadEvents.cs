@@ -35,9 +35,10 @@ public interface ITurnEvent
 
 /// <summary>
 /// A turn claimed its thread. <see cref="At"/> is when, from the turn runner's clock; it is null only on
-/// events written before turns had a lease, and such a turn counts as expired.
+/// events written before turns had a lease, and such a turn counts as expired. <see cref="NamedPlainly"/>:
+/// the agent was named without <c>@</c>, so it may be talked about.
 /// </summary>
-public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required, DateTimeOffset? At = null) : ITurnEvent;
+public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required, DateTimeOffset? At = null, bool NamedPlainly = false) : ITurnEvent;
 public sealed record TurnCompleted(Guid TurnId) : ITurnEvent;
 public sealed record TurnFailed(Guid TurnId, string Reason) : ITurnEvent;
 

@@ -110,11 +110,13 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Room>().Index(r => r.CircleId);
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
+        opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
 
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
         opts.Projections.Add(new MessageRecordProjection(), ProjectionLifecycle.Inline);
         // Inline, so a turn reads its own record current while it holds the thread lock (RunTurnHandler).
         opts.Projections.Add(new TurnRecordProjection(), ProjectionLifecycle.Inline);
+        opts.Projections.Add(new TurnStepRecordProjection(), ProjectionLifecycle.Inline);
         return opts;
     })
     .ApplyAllDatabaseChangesOnStartup()

@@ -1,0 +1,105 @@
+using Meshstead.Tools;
+
+namespace Meshstead.Rooms;
+
+/// <summary>An event in one step of a turn's loop; <see cref="TurnStepRecord"/> is keyed on turn and step.</summary>
+public interface ITurnStepEvent : ITurnEvent
+{
+    /// <summary>The step, counted from 1: one model decision and the tool calls it asked for.</summary>
+    int Step { get; }
+}
+
+/// <summary>What one model call used. A provider that does not report a count leaves it null.</summary>
+public sealed record TokenUsage(string Provider, string Model, long? InputTokens, long? OutputTokens, long? CachedInputTokens);
+
+/// <summary>A tool call the model asked for in a step.</summary>
+public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJson);
+
+/// <summary>
+/// The model decided a step: some text, some tool calls, or both. A step with no calls is the turn's
+/// last. <see cref="SourceTags"/> are every tag on the messages and step results that step's prompt
+/// contained, that is, what the turn has read.
+/// </summary>
+public sealed record TurnStepDecided(
+    Guid TurnId,
+    int Step,
+    Guid InReplyTo,
+    string Agent,
+    string? Text,
+    List<RequestedCall> Calls,
+    TokenUsage? Usage,
+    List<string> SourceTags,
+    DateTimeOffset At) : ITurnStepEvent;
+
+/// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
+public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;
+
+/// <summary>A tool call finished, however it ended: its content, and the visibility that content carries.</summary>
+public sealed record ToolCallCompleted(
+    Guid TurnId,
+    int Step,
+    string CallId,
+    ToolOutcome Outcome,
+    string Content,
+    string Scope,
+    List<string> Tags,
+    List<Guid> SharedWith,
+    bool GuestVisible,
+    bool Truncated,
+    DateTimeOffset At) : ITurnStepEvent;
+
+/// <summary>
+/// A tool call needs a person's approval before it runs. <see cref="Owner"/> is the person who asked;
+/// <see cref="Target"/> is the scope, as text, of what the call acts on. <see cref="Audience"/> and
+/// <see cref="SourceTags"/> decide who may see the approval card.
+/// </summary>
+public sealed record ApprovalRequested(
+    Guid TurnId,
+    int Step,
+    string CallId,
+    string Agent,
+    string Tool,
+    string ArgumentsJson,
+    Guid Owner,
+    string Target,
+    List<Guid> Audience,
+    List<string> SourceTags,
+    string Reason,
+    DateTimeOffset ExpiresAt,
+    DateTimeOffset At) : ITurnStepEvent;
+
+/// <summary>
+/// An approval was answered, by a person or by time. <see cref="OnBehalfOf"/> is the owner when someone
+/// else decided ("by admin for owner"). <see cref="Reason"/> is "granted", "denied", "expired" or "owner-left".
+/// </summary>
+public sealed record ApprovalDecided(
+    Guid TurnId,
+    int Step,
+    string CallId,
+    bool Granted,
+    Guid? By,
+    Guid? OnBehalfOf,
+    string Reason,
+    DateTimeOffset At) : ITurnStepEvent;
+
+/// <summary>Every open call waits on a person: the turn lets go of its thread until they answer.</summary>
+public sealed record TurnParked(Guid TurnId, DateTimeOffset At) : ITurnEvent;
+
+/// <summary>The approvals were answered: the turn takes its thread back.</summary>
+public sealed record TurnResumed(Guid TurnId, DateTimeOffset At) : ITurnEvent;
+
+/// <summary>The thread's older history was summarised so the next prompt fits. The summary covers the thread up to <see cref="UpToVersion"/>.</summary>
+public sealed record ThreadCompacted(
+    Guid SummaryId,
+    Guid ThreadId,
+    Guid RoomId,
+    Guid CircleId,
+    Guid TurnId,
+    string Agent,
+    List<Guid> Audience,
+    bool BuiltWithGuest,
+    long UpToVersion,
+    string Text,
+    List<string> SourceTags,
+    TokenUsage? Usage,
+    DateTimeOffset At) : ITurnEvent;

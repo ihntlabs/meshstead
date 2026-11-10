@@ -15,6 +15,10 @@ public sealed class ConversationThread
     public Dictionary<string, Engagement> Engaged { get; set; } = [];
     /// <summary>The latest queued trigger message per agent (the debounce's "newest").</summary>
     public Dictionary<string, Guid> LastQueued { get; set; } = [];
+    /// <summary>Tool calls waiting on a person, keyed <see cref="TurnStepRecord.CallKey"/>; they leave when decided or when their turn ends.</summary>
+    public Dictionary<string, PendingApproval> PendingApprovals { get; set; } = [];
+    /// <summary>The input size of each agent's latest model call, by agent id; compaction forgets them.</summary>
+    public Dictionary<string, long> LastInputTokens { get; set; } = [];
 
     public static ConversationThread Create(IEvent<ThreadStarted> e) => new()
     {
@@ -26,9 +30,47 @@ public sealed class ConversationThread
     };
 
     public void Apply(TurnStarted e) => ActiveTurn = e.TurnId;
-    public void Apply(TurnCompleted e) { if (ActiveTurn == e.TurnId) ActiveTurn = null; }
-    public void Apply(TurnFailed e) { if (ActiveTurn == e.TurnId) ActiveTurn = null; }
-    public void Apply(TurnPassed e) { if (ActiveTurn == e.TurnId) ActiveTurn = null; }
+    public void Apply(TurnCompleted e) => End(e.TurnId);
+    public void Apply(TurnFailed e) => End(e.TurnId);
+    public void Apply(TurnPassed e) => End(e.TurnId);
+
+    public void Apply(TurnParked e) { if (ActiveTurn == e.TurnId) ActiveTurn = null; }
+    public void Apply(TurnResumed e) => ActiveTurn = e.TurnId;
+
+    public void Apply(TurnStepDecided e)
+    {
+        if (e.Usage?.InputTokens is { } input) LastInputTokens[e.Agent] = input;
+    }
+
+    public void Apply(ThreadCompacted e) => LastInputTokens.Clear();
+
+    public void Apply(ApprovalRequested e) =>
+        PendingApprovals[TurnStepRecord.CallKey(e.TurnId, e.CallId)] = new PendingApproval
+        {
+            TurnId = e.TurnId,
+            Step = e.Step,
+            CallId = e.CallId,
+            Agent = e.Agent,
+            Tool = e.Tool,
+            ArgumentsJson = e.ArgumentsJson,
+            Owner = e.Owner,
+            Target = e.Target,
+            Audience = [.. e.Audience],
+            SourceTags = [.. e.SourceTags],
+            Reason = e.Reason,
+            RequestedAt = e.At,
+            ExpiresAt = e.ExpiresAt,
+        };
+
+    public void Apply(ApprovalDecided e) => PendingApprovals.Remove(TurnStepRecord.CallKey(e.TurnId, e.CallId));
+
+    /// <summary>A turn ended: it no longer holds the thread, and nobody can approve what it was waiting on.</summary>
+    private void End(Guid turnId)
+    {
+        if (ActiveTurn == turnId) ActiveTurn = null;
+        foreach (var key in PendingApprovals.Where(p => p.Value.TurnId == turnId).Select(p => p.Key).ToList())
+            PendingApprovals.Remove(key);
+    }
 
     public void Apply(AgentEngaged e) =>
         Engaged[e.Agent] = new Engagement { EngagedAt = e.At, LastActivity = e.At, PeopleMessagesSince = 0 };
@@ -50,6 +92,27 @@ public sealed class ConversationThread
             mine.PeopleMessagesSince = 0;
         }
     }
+}
+
+/// <summary>A tool call parked on a person's decision, as the thread shows it.</summary>
+public sealed class PendingApproval
+{
+    public Guid TurnId { get; set; }
+    public int Step { get; set; }
+    public string CallId { get; set; } = "";
+    public string Agent { get; set; } = "";
+    public string Tool { get; set; } = "";
+    public string ArgumentsJson { get; set; } = "";
+    /// <summary>The person who asked, and so who the call acts for.</summary>
+    public Guid Owner { get; set; }
+    /// <summary>The scope, as text, of what the call acts on.</summary>
+    public string Target { get; set; } = "";
+    /// <summary>Who may see the approval card.</summary>
+    public List<Guid> Audience { get; set; } = [];
+    public List<string> SourceTags { get; set; } = [];
+    public string Reason { get; set; } = "";
+    public DateTimeOffset RequestedAt { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
 }
 
 public sealed class Engagement
