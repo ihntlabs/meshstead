@@ -7,7 +7,7 @@ using Wolverine.Http;
 
 namespace Porchlight.Web.Chat;
 
-public sealed record RoomView(Guid Id, RoomKind Kind, string Name, List<string> Agents, List<Guid> People, string DefaultAgent);
+public sealed record RoomView(Guid Id, RoomKind Kind, string Name, List<string> Agents, List<Guid> People);
 public sealed record RoomCreated(Guid RoomId);
 
 public static class ListRoomsEndpoint
@@ -20,7 +20,7 @@ public static class ListRoomsEndpoint
             .Where(r => r.CircleId == caller.CircleId && r.People.Contains(caller.Id))
             .OrderBy(r => r.Name)
             .ToListAsync(ct);
-        return rooms.Select(r => new RoomView(r.Id, r.Kind, r.Name, r.Agents, r.People, r.DefaultAgent)).ToList();
+        return rooms.Select(r => new RoomView(r.Id, r.Kind, r.Name, r.Agents, r.People)).ToList();
     }
 }
 
@@ -46,7 +46,6 @@ public static class PrivateRoomEndpoint
                 Name = definition.DisplayName,
                 People = [caller.Id],
                 Agents = [agent.Value],
-                DefaultAgent = agent.Value,
             });
         }
         return new RoomCreated(id);

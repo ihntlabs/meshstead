@@ -13,9 +13,9 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task agent_reply_is_room_scoped()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         f.Model.Reply = _ => "hello there";
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "hi");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
 
         var events = await f.ThreadEventsAsync(fam.GThread);
         var started = events.OfType<TurnStarted>().ShouldHaveSingleItem();
@@ -28,26 +28,17 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
         reply.SharedWith.ShouldBeEmpty();
         events.OfType<TurnCompleted>().ShouldHaveSingleItem().TurnId.ShouldBe(started.TurnId);
 
-        (await f.MessagesAsync(fam.Amanda, fam.GThread)).Texts().ShouldBe(["hi", "hello there"]);
-    }
-
-    [Fact]
-    public async Task no_default_agent_means_no_turn()
-    {
-        var fam = await f.FamilyAsync(groupDefaultAgent: null, provider: "fake");
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "hi");
-        f.Model.Calls.ShouldBeEmpty();
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().ShouldBeEmpty();
+        (await f.MessagesAsync(fam.Amanda, fam.GThread)).Texts().ShouldBe(["@jules hi", "hello there"]);
     }
 
     [Fact]
     public async Task provider_failure_marks_turn_failed_and_stores_no_partial_reply()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         f.Model.Reply = _ => "this reply will be cut short";
         f.Model.ThrowAfterChunks = 2;
 
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "hi");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
 
         var events = await f.ThreadEventsAsync(fam.GThread);
         var failed = events.OfType<TurnFailed>().ShouldHaveSingleItem();
@@ -59,7 +50,7 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
             (await q.LoadAsync<ConversationThread>(fam.GThread))!.ActiveTurn.ShouldBeNull();
 
         f.Model.Reply = _ => "recovered";
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "again");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules again");
 
         events = await f.ThreadEventsAsync(fam.GThread);
         events.OfType<TurnCompleted>().ShouldHaveSingleItem();
@@ -69,11 +60,11 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task provider_timeout_marks_turn_failed()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         f.Host.Services.GetRequiredService<TurnSettings>().Timeout = TimeSpan.FromMilliseconds(500);
         f.Model.BlockNextCall(new TaskCompletionSource()); // never released
 
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "hi");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
 
         var events = await f.ThreadEventsAsync(fam.GThread);
         events.OfType<TurnFailed>().ShouldHaveSingleItem();
@@ -86,12 +77,12 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task replayed_turn_after_completion_is_ignored()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "hi");
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
         var trigger = await TriggerOfOnlyTurnAsync(fam.GThread);
 
         // A durable re-delivery or a retry of the same RunTurn must not answer twice.
-        await f.Host.InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, trigger));
+        await f.Host.InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, trigger, "jules"));
 
         f.Model.Calls.Count.ShouldBe(1);
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Count().ShouldBe(1);
@@ -101,16 +92,16 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task interrupted_turn_is_closed_not_rerun()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         var trigger = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "hello?");
         // A previous attempt started and then the process died: TurnStarted with no ending.
         await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
-            session.Events.Append(fam.GThread, new TurnStarted(TurnIds.ForTrigger(trigger).Value, fam.Jeff, "jules", trigger));
+            session.Events.Append(fam.GThread, new TurnStarted(TurnIds.ForTrigger(trigger, "jules").Value, fam.Jeff, "jules", trigger));
             await session.SaveChangesAsync();
         }
 
-        await f.Host.InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, trigger));
+        await f.Host.InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, trigger, "jules"));
 
         var events = await f.ThreadEventsAsync(fam.GThread);
         events.OfType<TurnStarted>().Count().ShouldBe(1);
@@ -123,15 +114,15 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task two_quick_messages_get_two_ordered_turns()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         f.Model.BlockNextCall(gate);
         f.Model.Reply = n => $"reply {n}";
 
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _context =>
         {
-            await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Post.Json(new { text = "first" }).ToUrl($"/api/threads/{fam.GThread}/messages"); s.StatusCodeShouldBe(202); });
-            await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Post.Json(new { text = "second" }).ToUrl($"/api/threads/{fam.GThread}/messages"); s.StatusCodeShouldBe(202); });
+            await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Post.Json(new { text = "@jules first" }).ToUrl($"/api/threads/{fam.GThread}/messages"); s.StatusCodeShouldBe(202); });
+            await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Post.Json(new { text = "@jules second" }).ToUrl($"/api/threads/{fam.GThread}/messages"); s.StatusCodeShouldBe(202); });
             _ = Task.Run(async () => { await Task.Delay(300); gate.SetResult(); });
         }));
 
@@ -154,10 +145,10 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
 
         // Each turn answers its own trigger: the trigger is the last message the model sees,
         // and turn 2 sees reply 1 directly after the message it answered.
-        f.Model.Calls[0].Last().Text.ShouldBe("[Jeff] first");
-        f.Model.Calls[0].AllText().ShouldNotContain("[Amanda] second");
+        f.Model.Calls[0].Last().Text.ShouldBe("[Jeff] @jules first");
+        f.Model.Calls[0].AllText().ShouldNotContain("[Amanda] @jules second");
         var second = f.Model.Calls[1].Select(m => m.Text).ToList();
-        second[^1].ShouldBe("[Amanda] second");
-        second.IndexOf("reply 1").ShouldBe(second.IndexOf("[Jeff] first") + 1);
+        second[^1].ShouldBe("[Amanda] @jules second");
+        second.IndexOf("reply 1").ShouldBe(second.IndexOf("[Jeff] @jules first") + 1);
     }
 }

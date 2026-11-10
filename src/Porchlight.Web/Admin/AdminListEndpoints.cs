@@ -21,7 +21,7 @@ public static class AdminRoomsEndpoint
             .Where(r => r.CircleId == caller.CircleId && r.Kind == RoomKind.Group)
             .OrderBy(r => r.Name)
             .ToListAsync(ct);
-        return rooms.Select(r => new RoomView(r.Id, r.Kind, r.Name, r.Agents, r.People, r.DefaultAgent)).ToList();
+        return rooms.Select(r => new RoomView(r.Id, r.Kind, r.Name, r.Agents, r.People)).ToList();
     }
 }
 

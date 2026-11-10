@@ -50,7 +50,6 @@ public class RoomTests(PorchlightFixture f) : IAsyncLifetime
         var pj = (await q.LoadAsync<Room>(fam.PJ))!;
         pj.People.ShouldBe([fam.Jeff]);
         pj.Agents.ShouldBe(["jules"]);
-        pj.DefaultAgent.ShouldBe("jules");
     }
 
     [Fact]
@@ -152,7 +151,7 @@ public class RoomTests(PorchlightFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Amanda);
-            s.Post.Json(new { name = "Sneaky", people = new[] { fam.Amanda }, agents = new[] { "jules" }, defaultAgent = "jules" }).ToUrl("/api/rooms");
+            s.Post.Json(new { name = "Sneaky", people = new[] { fam.Amanda }, agents = new[] { "jules" } }).ToUrl("/api/rooms");
             s.StatusCodeShouldBe(403);
         });
         await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Put.Json(new[] { fam.Amanda, fam.Gus }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(403); });
@@ -165,13 +164,13 @@ public class RoomTests(PorchlightFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
-            s.Post.Json(new { name = "X", people = new[] { fam.Jeff, Guid.NewGuid() }, agents = new[] { "jules" }, defaultAgent = "jules" }).ToUrl("/api/rooms");
+            s.Post.Json(new { name = "X", people = new[] { fam.Jeff, Guid.NewGuid() }, agents = new[] { "jules" } }).ToUrl("/api/rooms");
             s.StatusCodeShouldBe(400);
         });
         await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
-            s.Post.Json(new { name = "X", people = new[] { fam.Jeff }, agents = new[] { "nobody" }, defaultAgent = "nobody" }).ToUrl("/api/rooms");
+            s.Post.Json(new { name = "X", people = new[] { fam.Jeff }, agents = new[] { "nobody" } }).ToUrl("/api/rooms");
             s.StatusCodeShouldBe(400);
         });
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { Guid.NewGuid() }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(400); });

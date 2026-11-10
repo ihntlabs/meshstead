@@ -38,17 +38,17 @@ public static class RunTurnHandler
         {
             var found0 = await q.LoadAsync<MessageRecord>(cmd.TriggerMessageId, ct);
             var room = found0 is null ? null : await q.LoadAsync<Room>(found0.RoomId, ct);
-            if (found0 is null || room is null || found0.ThreadId != cmd.ThreadId || string.IsNullOrEmpty(room.DefaultAgent))
+            if (found0 is null || room is null || found0.ThreadId != cmd.ThreadId || !AgentId.TryParse(cmd.Agent, out var agentId))
             {
-                logger.LogWarning("Turn for message {MessageId} skipped: trigger or room missing, or no default agent.", cmd.TriggerMessageId);
+                logger.LogWarning("Turn for message {MessageId} skipped: trigger, room or agent missing.", cmd.TriggerMessageId);
                 return;
             }
 
             trigger = found0;
-            var found = await q.LoadAsync<AgentDefinition>(room.DefaultAgent, ct);
+            var found = await q.LoadAsync<AgentDefinition>(cmd.Agent, ct);
             if (found is null || found.CircleId != room.CircleId)
             {
-                logger.LogWarning("Turn for message {MessageId} skipped: agent {Agent} not found.", cmd.TriggerMessageId, room.DefaultAgent);
+                logger.LogWarning("Turn for message {MessageId} skipped: agent {Agent} not found.", cmd.TriggerMessageId, cmd.Agent);
                 return;
             }
             agent = found;
@@ -56,7 +56,7 @@ public static class RunTurnHandler
             circle = await snapshots.GetAsync(new CircleId(room.CircleId), ct);
             try
             {
-                ctx = TurnContextBuilder.Build(trigger, room, circle);
+                ctx = TurnContextBuilder.Build(trigger, room, circle, agentId);
             }
             catch (InvalidOperationException e)
             {

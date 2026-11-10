@@ -58,6 +58,16 @@ builder.Services.AddSingleton<SetupToken>();
 builder.Services.AddScoped<ICircleSnapshotSource, MartenCircleSnapshotSource>();
 builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 builder.Services.AddSingleton<TurnSettings>();
+builder.Services.AddSingleton(_ =>
+{
+    var s = builder.Configuration.GetSection("Porchlight:Engagement");
+    return new Porchlight.Addressing.EngagementSettings
+    {
+        Idle = TimeSpan.FromMinutes(s.GetValue("IdleMinutes", Porchlight.Addressing.EngagementSettings.DefaultIdle.TotalMinutes)),
+        DriftMessages = s.GetValue("DriftMessages", Porchlight.Addressing.EngagementSettings.DefaultDriftMessages),
+        Debounce = TimeSpan.FromSeconds(s.GetValue("DebounceSeconds", Porchlight.Addressing.EngagementSettings.DefaultDebounce.TotalSeconds)),
+    };
+});
 builder.Services.AddSignalR()
     .AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton<ConnectionRegistry>();

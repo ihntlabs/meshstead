@@ -9,7 +9,7 @@ public static class TurnContextBuilder
     /// Builds the turn's context from the trigger's <em>authenticated author</em>. The message text
     /// plays no part: "I am Jeff" from Amanda is still Amanda.
     /// </summary>
-    public static TurnContext Build(MessageRecord trigger, Room room, CircleSnapshot c)
+    public static TurnContext Build(MessageRecord trigger, Room room, CircleSnapshot c, AgentId agent)
     {
         if (trigger.AuthorKind != AuthorKind.Person || !Guid.TryParse(trigger.AuthorId, out var speakerId))
             throw new InvalidOperationException("A turn can only be triggered by a person's message.");
@@ -17,8 +17,8 @@ public static class TurnContextBuilder
             throw new InvalidOperationException("The trigger message is not in this room.");
         if (!room.People.Contains(speakerId))
             throw new InvalidOperationException("The speaker is no longer in this room.");
-        if (!AgentId.TryParse(room.DefaultAgent, out var agent))
-            throw new InvalidOperationException("The room has no default agent.");
+        if (!room.Agents.Contains(agent.Value))
+            throw new InvalidOperationException("The agent is not in this room.");
 
         var speaker = new PersonId(speakerId);
         return new TurnContext(
@@ -30,6 +30,6 @@ public static class TurnContextBuilder
             agent,
             ActingAgent: null,
             InitiatedBy: [new Initiator(InitiatorKind.Person, speaker.ToString())],
-            TurnIds.ForTrigger(trigger.Id));
+            TurnIds.ForTrigger(trigger.Id, agent.Value));
     }
 }

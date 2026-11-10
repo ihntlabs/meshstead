@@ -89,12 +89,12 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task member_receives_agent_reply_stream()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         f.Model.Reply = _ => "hello from jules";
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
         await jeff.JoinAsync(fam.GThread);
 
-        await Post(fam.Jeff, fam.GThread, "hi");
+        await Post(fam.Jeff, fam.GThread, "@jules hi");
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
         var events = jeff.Received.ToList();
@@ -141,12 +141,12 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task turn_failure_is_broadcast_with_a_clear_message()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         f.Model.ThrowAfterChunks = 1;
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
         await jeff.JoinAsync(fam.GThread);
 
-        await Post(fam.Jeff, fam.GThread, "hi");
+        await Post(fam.Jeff, fam.GThread, "@jules hi");
 
         var failed = await jeff.WaitForAsync((n, _) => n == "turnFailed");
         failed.GetProperty("message").GetString().ShouldBe("Jules couldn't answer just now — try again.");
@@ -155,14 +155,14 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task turn_failure_detail_reaches_admins_only()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         f.Model.ThrowAfterChunks = 1;
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);     // admin
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda); // member
         await jeff.JoinAsync(fam.GThread);
         await amanda.JoinAsync(fam.GThread);
 
-        await Post(fam.Amanda, fam.GThread, "hi");
+        await Post(fam.Amanda, fam.GThread, "@jules hi");
 
         var toJeff = await jeff.WaitForAsync((n, _) => n == "turnFailed");
         var toAmanda = await amanda.WaitForAsync((n, _) => n == "turnFailed");
@@ -198,14 +198,14 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task removed_member_stops_receiving_messages()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
         await jeff.JoinAsync(fam.GThread);
         await amanda.JoinAsync(fam.GThread);
 
         // Prove Amanda's connection is live first.
-        await Post(fam.Jeff, fam.GThread, "before");
+        await Post(fam.Jeff, fam.GThread, "@jules before");
         await amanda.WaitForAsync((n, _) => n == "turnCompleted");
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
@@ -213,7 +213,7 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
         amanda.Clear();
         jeff.Clear();
 
-        await Post(fam.Jeff, fam.GThread, "after");
+        await Post(fam.Jeff, fam.GThread, "@jules after");
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
         amanda.Received.ShouldBeEmpty();
@@ -233,14 +233,14 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task send_time_membership_check_stops_a_removed_member_on_its_own()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
         await jeff.JoinAsync(fam.GThread);
         await amanda.JoinAsync(fam.GThread);
 
         await SetPeopleDirectlyAsync(fam.G, fam.Jeff); // Amanda's connection is still in the thread's group
-        await Post(fam.Jeff, fam.GThread, "after");
+        await Post(fam.Jeff, fam.GThread, "@jules after");
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
         amanda.Received.ShouldBeEmpty();
@@ -249,7 +249,7 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
     [Fact]
     public async Task room_people_changed_removes_connections_from_the_rooms_threads()
     {
-        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var fam = await f.FamilyAsync(provider: "fake");
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
         await jeff.JoinAsync(fam.GThread);
@@ -260,7 +260,7 @@ public class HubTests(PorchlightFixture f) : IAsyncLifetime
 
         // Re-admit Amanda behind the API's back: her old connection must not be in the thread any more.
         await SetPeopleDirectlyAsync(fam.G, fam.Jeff, fam.Amanda);
-        await Post(fam.Jeff, fam.GThread, "after");
+        await Post(fam.Jeff, fam.GThread, "@jules after");
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
         amanda.Received.ShouldBeEmpty();

@@ -83,6 +83,10 @@ public sealed class PorchlightFixture : IAsyncLifetime
     {
         Model.Reset();
         Host.Services.GetRequiredService<TurnSettings>().Timeout = TurnSettings.DefaultTimeout;
+        var engagement = Host.Services.GetRequiredService<Porchlight.Addressing.EngagementSettings>();
+        engagement.Idle = Porchlight.Addressing.EngagementSettings.DefaultIdle;
+        engagement.DriftMessages = Porchlight.Addressing.EngagementSettings.DefaultDriftMessages;
+        engagement.Debounce = TimeSpan.Zero; // tests that exercise the debounce set it themselves
         await Host.CleanAllMartenDataAsync();
 
         await using var scope = Host.Services.CreateAsyncScope();

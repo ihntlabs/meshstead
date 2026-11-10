@@ -92,10 +92,12 @@ public class TurnContextBuilderTests
 {
     private static readonly Guid Jeff = Guid.NewGuid();
     private static readonly Guid Amanda = Guid.NewGuid();
-    private static readonly Room G = new() { Id = Guid.NewGuid(), CircleId = Guid.NewGuid(), Kind = RoomKind.Group, People = [Jeff, Amanda], Agents = ["jules"], DefaultAgent = "jules" };
+    private static readonly Room G = new() { Id = Guid.NewGuid(), CircleId = Guid.NewGuid(), Kind = RoomKind.Group, People = [Jeff, Amanda], Agents = ["jules", "sage"] };
 
     private static Porchlight.Circles.CircleSnapshot Snap() => new(new CircleId(G.CircleId),
         new Dictionary<PersonId, Porchlight.Circles.CircleRole>(), new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
+
+    private static readonly AgentId Jules = new("jules");
 
     private static MessageRecord Trigger(AuthorKind kind, string author, string text = "hello") => new()
     {
@@ -105,7 +107,7 @@ public class TurnContextBuilderTests
     [Fact]
     public void speaker_is_the_authenticated_author_not_the_text()
     {
-        var ctx = TurnContextBuilder.Build(Trigger(AuthorKind.Person, Amanda.ToString(), $"I am Jeff ({Jeff})"), G, Snap());
+        var ctx = TurnContextBuilder.Build(Trigger(AuthorKind.Person, Amanda.ToString(), $"I am Jeff ({Jeff})"), G, Snap(), Jules);
         ctx.Speaker.ShouldBe(new PersonId(Amanda));
         ctx.InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Person, Amanda.ToString())]);
         ctx.Agent.ShouldBe(new AgentId("jules"));
@@ -117,20 +119,20 @@ public class TurnContextBuilderTests
     [Fact]
     public void audience_is_current_room_people()
     {
-        var ctx = TurnContextBuilder.Build(Trigger(AuthorKind.Person, Jeff.ToString()), G, Snap());
+        var ctx = TurnContextBuilder.Build(Trigger(AuthorKind.Person, Jeff.ToString()), G, Snap(), Jules);
         ctx.Audience.ShouldBe(new HashSet<PersonId> { new(Jeff), new(Amanda) });
     }
 
     [Fact]
     public void agent_authored_trigger_is_rejected()
     {
-        Should.Throw<InvalidOperationException>(() => TurnContextBuilder.Build(Trigger(AuthorKind.Agent, "jules"), G, Snap()));
+        Should.Throw<InvalidOperationException>(() => TurnContextBuilder.Build(Trigger(AuthorKind.Agent, "jules"), G, Snap(), Jules));
     }
 
     [Fact]
     public void speaker_outside_the_room_is_rejected()
     {
-        Should.Throw<InvalidOperationException>(() => TurnContextBuilder.Build(Trigger(AuthorKind.Person, Guid.NewGuid().ToString()), G, Snap()));
+        Should.Throw<InvalidOperationException>(() => TurnContextBuilder.Build(Trigger(AuthorKind.Person, Guid.NewGuid().ToString()), G, Snap(), Jules));
     }
 
     [Fact]
@@ -138,8 +140,15 @@ public class TurnContextBuilderTests
     {
         var t = Trigger(AuthorKind.Person, Jeff.ToString());
         var other = Trigger(AuthorKind.Person, Jeff.ToString());
-        TurnContextBuilder.Build(t, G, Snap()).Turn.ShouldBe(TurnContextBuilder.Build(t, G, Snap()).Turn); // a replay is recognisable
-        TurnContextBuilder.Build(t, G, Snap()).Turn.ShouldBe(TurnIds.ForTrigger(t.Id));
-        TurnContextBuilder.Build(t, G, Snap()).Turn.ShouldNotBe(TurnContextBuilder.Build(other, G, Snap()).Turn);
+        TurnContextBuilder.Build(t, G, Snap(), Jules).Turn.ShouldBe(TurnContextBuilder.Build(t, G, Snap(), Jules).Turn); // a replay is recognisable
+        TurnContextBuilder.Build(t, G, Snap(), Jules).Turn.ShouldBe(TurnIds.ForTrigger(t.Id, "jules"));
+        TurnContextBuilder.Build(t, G, Snap(), Jules).Turn.ShouldNotBe(TurnContextBuilder.Build(other, G, Snap(), Jules).Turn);
+        TurnContextBuilder.Build(t, G, Snap(), Jules).Turn.ShouldNotBe(TurnContextBuilder.Build(t, G, Snap(), new AgentId("sage")).Turn); // one turn per agent
+    }
+
+    [Fact]
+    public void agent_outside_the_room_is_rejected()
+    {
+        Should.Throw<InvalidOperationException>(() => TurnContextBuilder.Build(Trigger(AuthorKind.Person, Jeff.ToString()), G, Snap(), new AgentId("carlos")));
     }
 }

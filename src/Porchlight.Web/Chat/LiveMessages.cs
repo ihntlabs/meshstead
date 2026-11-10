@@ -8,6 +8,9 @@ namespace Porchlight.Web.Chat;
 /// <summary>Broadcast a stored person's message, after its transaction committed (cascaded through the outbox).</summary>
 public sealed record BroadcastMessage(Guid MessageId);
 
+/// <summary>A thread's listening agents changed (engaged, sent away, idle, drift).</summary>
+public sealed record EngagementChanged(Guid ThreadId);
+
 /// <summary>Published when a room's people change, so removed people's connections leave its threads.</summary>
 public sealed record RoomPeopleChanged(Guid RoomId, List<Guid> Removed);
 
@@ -36,4 +39,9 @@ public static class RoomPeopleChangedHandler
             await hub.Groups.RemoveFromGroupAsync(connection, ChatHub.Group(thread), ct);
         }
     }
+}
+
+public static class EngagementChangedHandler
+{
+    public static Task Handle(EngagementChanged m) => Task.CompletedTask; // live push arrives with the listening API
 }

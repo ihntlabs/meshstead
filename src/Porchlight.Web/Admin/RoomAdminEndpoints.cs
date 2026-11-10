@@ -15,7 +15,7 @@ namespace Porchlight.Web.Admin;
 /// <summary>The JSON array body of PUT /api/rooms/{id}/people. A named type so it binds as the body, not the query string.</summary>
 public sealed class RoomPeople : List<Guid>;
 
-public sealed record CreateGroupRoom(string Name, List<Guid>? People, List<string>? Agents, string? DefaultAgent);
+public sealed record CreateGroupRoom(string Name, List<Guid>? People, List<string>? Agents);
 
 internal static class RoomRules
 {
@@ -25,12 +25,10 @@ internal static class RoomRules
         return people.All(known.Contains) ? null : "Every person must be in this circle.";
     }
 
-    public static async Task<string?> CheckAgentsAsync(IQuerySession session, Guid circleId, IReadOnlyCollection<string> agents, string? defaultAgent, CancellationToken ct)
+    public static async Task<string?> CheckAgentsAsync(IQuerySession session, Guid circleId, IReadOnlyCollection<string> agents, CancellationToken ct)
     {
         var known = await session.Query<AgentDefinition>().Where(a => a.CircleId == circleId).Select(a => a.Id).ToListAsync(ct);
-        if (!agents.All(known.Contains)) return "Every agent must exist in this circle.";
-        if (!string.IsNullOrEmpty(defaultAgent) && !agents.Contains(defaultAgent)) return "The default agent must be one of the room's agents.";
-        return null;
+        return agents.All(known.Contains) ? null : "Every agent must exist in this circle.";
     }
 }
 
@@ -46,7 +44,7 @@ public static class CreateGroupRoomEndpoint
         var people = (cmd.People ?? []).Distinct().ToList();
         var agents = (cmd.Agents ?? []).Distinct().ToList();
         var problem = await RoomRules.CheckPeopleAsync(session, caller.CircleId, people, ct)
-            ?? await RoomRules.CheckAgentsAsync(session, caller.CircleId, agents, cmd.DefaultAgent, ct);
+            ?? await RoomRules.CheckAgentsAsync(session, caller.CircleId, agents, ct);
         if (problem is not null) return Results.Problem(statusCode: 400, title: problem);
 
         var room = new Room
@@ -57,7 +55,6 @@ public static class CreateGroupRoomEndpoint
             Name = cmd.Name.Trim(),
             People = people,
             Agents = agents,
-            DefaultAgent = cmd.DefaultAgent ?? "",
         };
         session.Insert(room);
         return Results.Created($"/api/rooms/{room.Id}", new RoomCreated(room.Id));

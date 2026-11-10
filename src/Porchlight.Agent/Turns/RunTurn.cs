@@ -1,7 +1,12 @@
+using Porchlight.Rooms;
+
 namespace Porchlight.Turns;
 
-/// <summary>Run one agent turn in response to a person's message. Processed sequentially per thread.</summary>
-public sealed record RunTurn(Guid ThreadId, Guid TriggerMessageId);
+/// <summary>
+/// Run one agent's turn in response to a person's message. Processed sequentially per thread.
+/// <see cref="NamedPlainly"/>: the agent was named without <c>@</c>, so it may be talked about.
+/// </summary>
+public sealed record RunTurn(Guid ThreadId, Guid TriggerMessageId, string Agent, TurnMode Mode = TurnMode.Required, bool NamedPlainly = false);
 
 /// <summary>Turn limits. A singleton so tests can shorten the timeout.</summary>
 public sealed class TurnSettings

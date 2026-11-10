@@ -12,7 +12,7 @@ public class AdminListTests(PorchlightFixture f) : IAsyncLifetime
     public async Task admin_lists_every_group_room_including_ones_they_are_not_in()
     {
         var fam = await f.FamilyAsync();
-        var kidsRoom = await f.CreateGroupRoomAsync(fam.Jeff, "Kids", [fam.Amanda], ["jules"], "jules");
+        var kidsRoom = await f.CreateGroupRoomAsync(fam.Jeff, "Kids", [fam.Amanda], ["jules"]);
 
         var r = await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url("/api/admin/rooms"); });
         using var json = JsonDocument.Parse(await r.ReadAsTextAsync());

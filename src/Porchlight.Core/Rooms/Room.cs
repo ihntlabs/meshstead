@@ -14,8 +14,6 @@ public sealed class Room
     public string Name { get; set; } = "";
     public List<Guid> People { get; set; } = [];
     public List<string> Agents { get; set; } = [];
-    /// <summary>The agent that answers when nobody is mentioned. Empty means no automatic replies.</summary>
-    public string DefaultAgent { get; set; } = "";
 
     public bool HasMember(PersonId person) => People.Contains(person.Value);
 

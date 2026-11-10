@@ -22,12 +22,12 @@ public static class RoomTestData
             s.StatusCodeShouldBe(201);
         });
 
-    public static async Task<Guid> CreateGroupRoomAsync(this PorchlightFixture f, Guid admin, string name, Guid[] people, string[] agents, string? defaultAgent)
+    public static async Task<Guid> CreateGroupRoomAsync(this PorchlightFixture f, Guid admin, string name, Guid[] people, string[] agents)
     {
         var r = await f.Host.Scenario(s =>
         {
             s.AsPerson(admin);
-            s.Post.Json(new { name, people, agents, defaultAgent }).ToUrl("/api/rooms");
+            s.Post.Json(new { name, people, agents }).ToUrl("/api/rooms");
             s.StatusCodeShouldBe(201);
         });
         return (await r.ReadAsJsonAsync<RoomRef>())!.RoomId;
@@ -45,13 +45,13 @@ public static class RoomTestData
         return (await r.ReadAsJsonAsync<ThreadRef>())!.ThreadId;
     }
 
-    public static async Task<Family> FamilyAsync(this PorchlightFixture f, string? groupDefaultAgent = null, string provider = "echo")
+    public static async Task<Family> FamilyAsync(this PorchlightFixture f, string provider = "echo")
     {
         var setup = await f.SetupCircleAsync("Jeff");
         var amanda = (await f.AddPersonAsync(setup.PersonId, "Amanda")).PersonId;
         var gus = (await f.AddPersonAsync(setup.PersonId, "Gus", Porchlight.Circles.CircleRole.Guest)).PersonId;
         await f.CreateAgentAsync(setup.PersonId, provider: provider);
-        var g = await f.CreateGroupRoomAsync(setup.PersonId, "Family", [setup.PersonId, amanda], ["jules"], groupDefaultAgent);
+        var g = await f.CreateGroupRoomAsync(setup.PersonId, "Family", [setup.PersonId, amanda], ["jules"]);
         var pj = await f.PrivateRoomAsync(setup.PersonId);
         var gThread = await f.StartThreadAsync(setup.PersonId, g);
         var pjThread = await f.StartThreadAsync(setup.PersonId, pj);
