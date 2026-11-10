@@ -70,13 +70,17 @@ public static class RunTurnHandler
                 .ToDictionary(a => a.Id, a => a.DisplayName);
         }
 
+        var optional = cmd.Mode == TurnMode.Optional;
+
         // Idempotency: a re-delivered or retried RunTurn has the same turn id as its first attempt.
         await using (var q = store.QuerySession())
         {
             var turn = ctx.Turn.Value;
+            if (await q.Events.QueryRawEventDataOnly<TurnSkipped>().AnyAsync(e => e.TurnId == turn, ct)) return;
             if (await q.Events.QueryRawEventDataOnly<TurnStarted>().AnyAsync(e => e.TurnId == turn, ct))
             {
                 var finished = await q.Events.QueryRawEventDataOnly<TurnCompleted>().AnyAsync(e => e.TurnId == turn, ct)
+                    || await q.Events.QueryRawEventDataOnly<TurnPassed>().AnyAsync(e => e.TurnId == turn, ct)
                     || await q.Events.QueryRawEventDataOnly<TurnFailed>().AnyAsync(e => e.TurnId == turn, ct);
                 if (finished)
                 {
@@ -87,36 +91,66 @@ public static class RunTurnHandler
                 // Started but never finished (the process died mid-turn). Close it; never answer twice.
                 logger.LogWarning("Turn {TurnId} was interrupted; marking it failed.", ctx.Turn);
                 await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnFailed(turn, "interrupted"));
-                await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent), "interrupted"));
+                await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent), "interrupted", everyone: !optional));
                 return;
+            }
+
+            // An optional turn only runs while the agent is still listening, and only for the newest
+            // message queued for it (the debounce): a burst of messages is answered once.
+            if (optional && await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct) is { } thread)
+            {
+                var reason = !thread.Engaged.ContainsKey(cmd.Agent) ? "not-engaged"
+                    : thread.LastQueued.TryGetValue(cmd.Agent, out var newest) && newest != cmd.TriggerMessageId ? "superseded"
+                    : null;
+                if (reason is not null)
+                {
+                    await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnSkipped(turn, cmd.Agent, cmd.TriggerMessageId, reason));
+                    return;
+                }
             }
         }
 
-        await AppendAsync(store, ctx.Thread, ct, new TurnStarted(ctx.Turn.Value, ctx.Speaker.Value, ctx.Agent.Value, cmd.TriggerMessageId));
-        await NotifyAsync(logger, () => notifier.TurnStarted(ctx));
+        await AppendAsync(store, ctx.Thread, ct, new TurnStarted(ctx.Turn.Value, ctx.Speaker.Value, ctx.Agent.Value, cmd.TriggerMessageId, cmd.Mode));
+        // An optional turn shows nothing until the agent decides to speak: no typing bubble that ends in nothing.
+        if (!optional) await NotifyAsync(logger, () => notifier.TurnStarted(ctx));
 
         // From here on the turn always ends: TurnCompleted with the reply, or TurnFailed and no reply.
         var ended = false;
         try
         {
-            string reply;
+            string? reply;
             using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 timeout.CancelAfter(settings.Timeout);
 
                 var history = await reader.ReadAsync(ctx.Thread, ctx.Audience, circle, TurnSettings.HistoryLimit, timeout.Token);
-                var prompt = PromptBuilder.Build(ctx, agent, names, PromptHistory.Arrange(history, trigger), agentNames);
+                var prompt = PromptBuilder.Build(ctx, agent, names, PromptHistory.Arrange(history, trigger), agentNames, cmd.Mode, cmd.NamedPlainly);
+                var client = providers.Create(agent);
 
-                var text = new StringBuilder();
-                await foreach (var update in providers.Create(agent).GetStreamingResponseAsync(prompt, cancellationToken: timeout.Token))
+                if (optional)
                 {
-                    if (string.IsNullOrEmpty(update.Text)) continue;
-                    text.Append(update.Text);
-                    await NotifyAsync(logger, () => notifier.Delta(ctx, update.Text));
+                    reply = await AskOptionalAsync(client, prompt, timeout.Token);
                 }
+                else
+                {
+                    var text = new StringBuilder();
+                    await foreach (var update in client.GetStreamingResponseAsync(prompt, cancellationToken: timeout.Token))
+                    {
+                        if (string.IsNullOrEmpty(update.Text)) continue;
+                        text.Append(update.Text);
+                        await NotifyAsync(logger, () => notifier.Delta(ctx, update.Text));
+                    }
 
-                reply = text.ToString();
-                if (reply.Length == 0) throw new InvalidOperationException("The model returned an empty reply.");
+                    reply = text.ToString();
+                    if (reply.Length == 0) throw new InvalidOperationException("The model returned an empty reply.");
+                }
+            }
+
+            if (reply is null)
+            {
+                await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnPassed(ctx.Turn.Value));
+                ended = true;
+                return;
             }
 
             var posted = new MessagePosted(
@@ -133,7 +167,7 @@ public static class RunTurnHandler
                 if (await q.LoadAsync<MessageRecord>(posted.MessageId, CancellationToken.None) is { } record)
                     await notifier.MessagePosted(record);
             });
-            await NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
+            if (!optional) await NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
         }
         catch (Exception e) when (!ended)
         {
@@ -142,8 +176,24 @@ public static class RunTurnHandler
                 : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}";
             logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnFailed(ctx.Turn.Value, Truncate(reason, 500)));
-            await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent), Truncate(reason, 500)));
+            await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent), Truncate(reason, 500), everyone: !optional));
         }
+    }
+
+    private static readonly AIFunction SendMessage = AIFunctionFactory.Create(
+        (string text) => text, PromptBuilder.SendMessageTool, "Post a message to the group conversation. Call it only when you have something to say.");
+
+    /// <summary>
+    /// One non-streamed call offering only <c>send_message</c>. Its text is the reply; no call (plain
+    /// text included) is silence. The function is never invoked: Porchlight reads the call itself.
+    /// </summary>
+    private static async Task<string?> AskOptionalAsync(IChatClient client, IList<ChatMessage> prompt, CancellationToken ct)
+    {
+        var response = await client.GetResponseAsync(prompt, new ChatOptions { Tools = [SendMessage], ToolMode = ChatToolMode.Auto }, ct);
+        var call = response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>()
+            .FirstOrDefault(c => c.Name == PromptBuilder.SendMessageTool);
+        var text = call?.Arguments is { } args && args.TryGetValue("text", out var value) ? value?.ToString() : null;
+        return string.IsNullOrWhiteSpace(text) ? null : text;
     }
 
     private static string FailureMessage(AgentDefinition agent) => $"{agent.DisplayName} couldn't answer just now — try again.";

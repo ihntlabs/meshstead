@@ -8,6 +8,18 @@ public static class PromptBuilder
 {
     private const string Unknown = "Someone";
 
+    /// <summary>The tool an agent calls to speak on an optional turn.</summary>
+    public const string SendMessageTool = "send_message";
+
+    private const string ListeningNote =
+        "## Listening, not asked\n" +
+        "You're listening in a group conversation, and this message wasn't addressed to you. Most messages here are people talking to each other. " +
+        "Stay quiet unless someone is asking you something or you have something they clearly need. " +
+        "To say something, call " + SendMessageTool + " with your message. If you don't call it, you stay quiet, and that's usually right.";
+
+    private const string NamedNote =
+        "\nYou were mentioned by name, but people may be talking about you rather than to you.";
+
     /// <summary>
     /// System message (soul + who-you're-talking-with), then the already-filtered history.
     /// The speaker's name comes from <paramref name="ctx"/>, i.e. from sign-in.
@@ -17,7 +29,9 @@ public static class PromptBuilder
         AgentDefinition agent,
         IReadOnlyDictionary<PersonId, string> names,
         IReadOnlyList<MessageRecord> history,
-        IReadOnlyDictionary<string, string>? agentNames = null)
+        IReadOnlyDictionary<string, string>? agentNames = null,
+        TurnMode mode = TurnMode.Required,
+        bool namedPlainly = false)
     {
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
 
@@ -43,6 +57,9 @@ public static class PromptBuilder
                     $"[{(agentNames is not null && agentNames.TryGetValue(m.AuthorId, out var an) ? an : m.AuthorId)}] {m.Text}"),
             });
         }
+        // Per-turn guidance goes last, so the system head stays byte-stable across the session.
+        if (mode == TurnMode.Optional)
+            messages.Add(new ChatMessage(ChatRole.System, ListeningNote + (namedPlainly ? NamedNote : "")));
         return messages;
     }
 }

@@ -26,6 +26,25 @@ public class PromptBuilderTests
     };
 
     [Fact]
+    public void optional_turn_adds_a_trailing_note_and_keeps_the_head()
+    {
+        var ctx = Ctx(Jeff, Jeff, Amanda);
+        var history = new List<MessageRecord> { Msg(AuthorKind.Person, Jeff.Value.ToString(), "how about 4?") };
+
+        var required = PromptBuilder.Build(ctx, Jules, Names, history);
+        var optional = PromptBuilder.Build(ctx, Jules, Names, history, mode: TurnMode.Optional);
+        var named = PromptBuilder.Build(ctx, Jules, Names, history, mode: TurnMode.Optional, namedPlainly: true);
+
+        optional[0].Text.ShouldBe(required[0].Text); // the system head stays byte-stable
+        required.ShouldNotContain(m => m.Text.StartsWith("## Listening, not asked"));
+        optional[^1].Role.ShouldBe(ChatRole.System);
+        optional[^1].Text.ShouldStartWith("## Listening, not asked");
+        optional[^1].Text.ShouldContain("send_message");
+        named[^1].Text.ShouldContain("talking about you");
+        optional[^1].Text.ShouldNotContain("talking about you");
+    }
+
+    [Fact]
     public void prompt_names_the_authenticated_speaker()
     {
         var prompt = PromptBuilder.Build(Ctx(Amanda, Jeff, Amanda), Jules, Names, []);

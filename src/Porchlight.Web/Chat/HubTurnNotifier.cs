@@ -24,8 +24,11 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });
 
-    /// <summary>Everyone gets the plain message; admins also get the provider's own error, to fix it.</summary>
-    public async Task TurnFailed(TurnContext ctx, string userMessage, string detail)
+    /// <summary>
+    /// Everyone gets the plain message; admins also get the provider's own error, to fix it. With
+    /// <paramref name="everyone"/> false (an optional turn nobody asked for) only admins hear of it.
+    /// </summary>
+    public async Task TurnFailed(TurnContext ctx, string userMessage, string detail, bool everyone = true)
     {
         HashSet<PersonId> admins;
         await using (var q = store.QuerySession())
@@ -36,8 +39,9 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
                 .Select(id => new PersonId(id))
                 .ToHashSet();
 
-        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => !admins.Contains(p), "turnFailed",
-            new { turnId = ctx.Turn.Value, message = userMessage });
+        if (everyone)
+            await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => !admins.Contains(p), "turnFailed",
+                new { turnId = ctx.Turn.Value, message = userMessage });
         await SendAsync(ctx.Thread.Value, ctx.Room.Value, admins.Contains, "turnFailed",
             new { turnId = ctx.Turn.Value, message = userMessage, detail });
     }
