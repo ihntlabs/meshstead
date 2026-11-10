@@ -1,5 +1,7 @@
 # Meshstead
 
+Formerly Porchlight.
+
 Meshstead is an open-source, self-hosted platform for AI agents that serve several people at
 once: a cleaner, multi-user alternative to Hermes Agent, written in .NET. People are real — every
 turn knows who is speaking from authentication, never from the model — and visibility is enforced
@@ -16,7 +18,7 @@ dotnet test                 # starts pgvector/pgvector:pg17 via Testcontainers
 # or: MESHSTEAD_TEST_PG="Host=localhost;Port=5432;Database=meshstead_test;Username=postgres;Password=postgres" dotnet test
 ```
 
-The design lives in `docs/superpowers/specs/2026-11-09-meshstead-design.md`.
+The design lives in `docs/superpowers/specs/2026-11-09-porchlight-design.md` (written before the rename).
 
 ## License
 
@@ -109,13 +111,19 @@ install to this version" below instead of the general steps: the new image will 
 backup first:
 
 ```bash
-./deploy/backup.sh                     # pg_dump to /srv/meshstead/backups, keeps 14 days
+./deploy/backup.sh                     # pg_dump to backups/ in the checkout, keeps 14 days
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
-`backup.sh` also copies each dump off the box when `MESHSTEAD_BACKUP_OFFBOX` is set to an rsync
-destination. Run it nightly from cron. Restore with
-`docker compose exec -T postgres pg_restore -U meshstead -d meshstead --clean < file.dump`.
+`backup.sh` writes to `MESHSTEAD_BACKUP_DIR` if set, and also copies each dump off the box when
+`MESHSTEAD_BACKUP_OFFBOX` is set to an rsync destination. Run it nightly from cron. It asks the
+postgres container for its database and user, so it works under whatever names the install uses.
+Restore with:
+
+```bash
+cd deploy
+docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean' < file.dump
+```
 
 **Upgrading an existing install to this version.** Once, in this order, from the repo root.
 
@@ -127,7 +135,7 @@ destination. Run it nightly from cron. Restore with
    ```
 
    **Its host must be the hostname your existing passkeys were registered under**, or every sign-in
-   breaks. Before this version that hostname was `Meshstead__Passkeys__ServerDomain` if you set it, and
+   breaks. Before this version that hostname was the passkeys `ServerDomain` setting if you set it, and
    otherwise its old default, `porchlight.homelab.familytimeoverland.org`. If the host people open now
    differs from it, keep the passkeys working by also setting the old one:
 
@@ -153,5 +161,76 @@ destination. Run it nightly from cron. Restore with
 
    (`docker compose run --rm core projections list` shows the projection names; `-p` takes one name per
    run. On a store with no events yet a rebuild reports an empty store and does nothing.)
+
+**Settings that name things in the database.** These default to `meshstead` for a new install. They
+exist so that an install created under another name (see the next section) keeps its data:
+
+| Setting | Default | What it names |
+| --- | --- | --- |
+| `Meshstead__Database__Schema` | `meshstead` | the Postgres schema holding Marten's documents and events and Wolverine's message tables (they share it) |
+| `MESHSTEAD_DB` | `meshstead` | the bundled Postgres database (read by `deploy/compose.yaml`) |
+| `MESHSTEAD_DB_USER` | `meshstead` | the bundled Postgres user (read by `deploy/compose.yaml`) |
+| `COMPOSE_PROJECT_NAME` | `meshstead` | the Compose project, which names the volumes `<project>_core-data` and `<project>_pg-data` |
+
+The Identity tables sit in a schema named `identity`, which carries no product name and is not
+configurable. `MESHSTEAD_DB` and `MESHSTEAD_DB_USER` only matter the first time Postgres creates its data
+directory; afterwards the data directory decides.
+
+**Upgrading an install that was called Porchlight.** The app, the cookie and the files are renamed; the
+database, the volumes and the schema are not, because renaming them would point the new version at
+empty ones. You keep them by putting the old names into `deploy/.env`. Once, in this order, from the
+repo root:
+
+1. Back up first, with the checkout you have now, before you pull the new code. (After the pull,
+   Compose looks for the project `meshstead` until step 2 is done, so the new `backup.sh` would find
+   nothing running.)
+
+   ```bash
+   ./deploy/backup.sh
+   ```
+
+2. Pull the new code, then edit `deploy/.env`. Rename every `Porchlight__` key to `Meshstead__`
+   (`Porchlight__PublicUrl` becomes `Meshstead__PublicUrl`, and so on), and add the old names so the
+   install finds its data. Replace `porchlight` below only if your install used something else:
+
+   ```env
+   COMPOSE_PROJECT_NAME=porchlight
+   MESHSTEAD_DB=porchlight
+   MESHSTEAD_DB_USER=porchlight
+   Meshstead__Database__Schema=porchlight
+   ```
+
+   `COMPOSE_PROJECT_NAME` keeps the volumes `porchlight_core-data` and `porchlight_pg-data`.
+   `Meshstead__Database__Schema` keeps the Marten and Wolverine tables, which share one schema. The
+   two database names must match the ones Postgres was created with.
+
+   **Missing the project name or the schema makes the install look empty (no one is set up, no
+   rooms), but nothing is lost.** Put the values back in `deploy/.env` and restart:
+   `docker compose up -d`. Check which volumes you have with `docker volume ls`.
+
+3. Build, then start. Make sure no agent turn is running when you stop `core`:
+
+   ```bash
+   cd deploy
+   docker compose build core
+   docker compose up -d
+   curl -s http://localhost:8780/health   # → ok
+   ```
+
+   The image is now `meshstead:local`; the old `porchlight:local` image is unused and can be removed
+   with `docker image rm porchlight:local`.
+
+4. Expect a one-time sign-out. The cookie is now `meshstead.auth` and the Data Protection application
+   name is `Meshstead`, so everyone's old session ends once. Passkeys are unaffected: each person
+   signs in again with theirs. (If you are also coming from before `Meshstead:PublicUrl` existed, do
+   "Upgrading an existing install to this version" above first.)
+
+Two things outside the repo keep their old spelling until you change them: your Traefik route file and
+its router names (`deploy/traefik-meshstead.yml` has the new names; the `Host` rule is unchanged, since
+DNS did not change), and any cron entry that points at `/srv/porchlight/deploy/backup.sh` (the path is
+the directory you cloned into, which this upgrade does not move). `backup.sh` still honours
+`PORCHLIGHT_BACKUP_DIR` and `PORCHLIGHT_BACKUP_OFFBOX`; rename them when convenient. Dumps written from
+now on are named `meshstead-<date>.dump`; the 14-day cleanup does not touch your old
+`porchlight-*.dump` files.
 
 `deploy/traefik-meshstead.yml` is a Traefik file-provider route for the hostname.
