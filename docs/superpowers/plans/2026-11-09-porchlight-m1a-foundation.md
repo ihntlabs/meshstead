@@ -283,6 +283,12 @@ public class HealthTests(PorchlightFixture f)
     - `GET /api/me` returns `{personId, displayName, role, circleName}`, or 401.
   - **Relying-party settings:**
     - `IdentityPasskeyOptions.ServerDomain = "porchlight.homelab.familytimeoverland.org"`, overridable by `Porchlight:Passkeys:ServerDomain`. Set it to `localhost` in development.
+  - **Confirmed .NET 10 API (Task 5, from the docs and by reflection on 10.0.14):**
+    - `SignInManager<T>.MakePasskeyCreationOptionsAsync(PasskeyUserEntity) : Task<string>`
+    - `SignInManager<T>.PerformPasskeyAttestationAsync(string credentialJson) : Task<PasskeyAttestationResult>` (`Succeeded`, `Passkey`, `UserEntity`, `Failure`), then `UserManager<T>.AddOrUpdatePasskeyAsync(user, result.Passkey)`
+    - `SignInManager<T>.MakePasskeyRequestOptionsAsync(T? user) : Task<string>`
+    - `SignInManager<T>.PasskeySignInAsync(string credentialJson) : Task<SignInResult>`
+    - The passkey store needs `IdentityOptions.Stores.SchemaVersion = IdentitySchemaVersions.Version3`, which EF reads from the application service provider, including at design time.
 
 - [ ] **Step 1: Read the .NET 10 Identity passkey docs before coding** (use the find-docs skill: "ASP.NET Core Identity passkeys .NET 10 SignInManager"). Confirm the exact `SignInManager` passkey method names. Expected candidates: `MakePasskeyCreationOptionsAsync`, `PerformPasskeyAttestationAsync`, `MakePasskeyRequestOptionsAsync` and `PasskeySignInAsync`. Record the confirmed names in the Interfaces block above as part of this task's commit.
 - [ ] **Step 2: Write the failing tests.** These cover everything except the cryptographic ceremony, which Task 12 tests end to end.

@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 using JasperFx;
 using JasperFx.CodeGeneration;
 using Marten;
+using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Porchlight.Circles;
 using Porchlight.Web.Auth;
@@ -16,7 +17,7 @@ builder.Services.AddWolverineHttp();
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton(TimeProvider.System);
 
-builder.Services.AddAuthentication();
+builder.Services.AddPorchlightIdentity(builder.Configuration);
 builder.Services.AddPorchlightAuthorization();
 
 builder.Services.AddSingleton<SetupToken>();
@@ -28,7 +29,7 @@ builder.Services.AddMarten(sp =>
         var connectionString = config.GetConnectionString("Porchlight")
             ?? throw new InvalidOperationException("ConnectionStrings:Porchlight is not configured.");
 
-        var opts = new StoreOptions();
+        var opts = new Marten.StoreOptions();
         opts.Connection(connectionString);
         opts.DatabaseSchemaName = "porchlight";
 
@@ -50,6 +51,10 @@ builder.Host.UseWolverine(opts =>
 {
     // Under a test host the entry assembly is the test project; pin discovery to this one.
     opts.ApplicationAssembly = typeof(Program).Assembly;
+
+    // Identity's managers sit on a runtime-configured DbContext (opaque factory registration).
+    opts.CodeGeneration.AlwaysUseServiceLocationFor<SignInManager<PorchlightUser>>();
+    opts.CodeGeneration.AlwaysUseServiceLocationFor<UserManager<PorchlightUser>>();
     opts.Policies.AutoApplyTransactions();
 });
 

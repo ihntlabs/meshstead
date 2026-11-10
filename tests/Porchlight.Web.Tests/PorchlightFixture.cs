@@ -2,6 +2,8 @@ using Alba;
 using JasperFx.CommandLine;
 using Marten;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.EntityFrameworkCore;
+using Porchlight.Web.Auth;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
 using Wolverine;
@@ -62,6 +64,15 @@ public sealed class PorchlightFixture : IAsyncLifetime
     public async Task ResetAsync()
     {
         await Host.CleanAllMartenDataAsync();
+
+        await using var scope = Host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IdentityDb>();
+        var tables = db.Model.GetEntityTypes()
+            .Select(t => $"\"{t.GetSchema()}\".\"{t.GetTableName()}\"")
+            .Distinct();
+#pragma warning disable EF1002 // table names come from our own EF model, not input
+        await db.Database.ExecuteSqlRawAsync($"TRUNCATE {string.Join(", ", tables)} CASCADE");
+#pragma warning restore EF1002
     }
 
     public async ValueTask DisposeAsync()
