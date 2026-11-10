@@ -61,6 +61,14 @@ Porchlight__Engagement__DriftMessages=15    # ...or after this many people-messa
 Porchlight__Engagement__DebounceSeconds=3   # a burst of messages within this window gets one optional turn
 ```
 
+**How long a turn may run.** A turn is cancelled after `Porchlight:Turns:TimeoutSeconds` (default
+120). Wolverine's own execution timeout for the turn handler is set 30 seconds above it, so it never
+cuts a turn short first:
+
+```bash
+Porchlight__Turns__TimeoutSeconds=120       # a turn that runs longer than this fails
+```
+
 **Upgrades apply database changes at startup** (Identity migrations and the Marten schema). Take a
 backup first:
 

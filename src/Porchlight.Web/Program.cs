@@ -17,6 +17,7 @@ using JasperFx.Events.Projections;
 using Porchlight.Providers;
 using Porchlight.Rooms;
 using Porchlight.Turns;
+using Porchlight.Web;
 using Porchlight.Web.Admin;
 using Porchlight.Web.Auth;
 using Porchlight.Web.Chat;
@@ -57,7 +58,10 @@ builder.Services.AddPorchlightAuthorization();
 builder.Services.AddSingleton<SetupToken>();
 builder.Services.AddScoped<ICircleSnapshotSource, MartenCircleSnapshotSource>();
 builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
-builder.Services.AddSingleton<TurnSettings>();
+// One configured value feeds both the turn's own timeout and Wolverine's execution timeout for RunTurn
+// (which sits 30 s above it), so the two cannot drift.
+var turnTimeoutSeconds = builder.Configuration.GetValue("Porchlight:Turns:TimeoutSeconds", (int)TurnSettings.DefaultTimeout.TotalSeconds);
+builder.Services.AddSingleton(new TurnSettings { Timeout = TimeSpan.FromSeconds(turnTimeoutSeconds) });
 builder.Services.AddSingleton(_ =>
 {
     var s = builder.Configuration.GetSection("Porchlight:Engagement");
@@ -110,6 +114,7 @@ builder.Services.AddMarten(sp =>
 builder.Host.UseWolverine(opts =>
 {
     opts.Discovery.IncludeAssembly(typeof(RunTurn).Assembly);
+    opts.Policies.Add(new RunTurnTimeoutPolicy(turnTimeoutSeconds + 30));
 
     // Turns survive a restart, and run one at a time per thread; different threads run in parallel.
     opts.Policies.UseDurableLocalQueues();

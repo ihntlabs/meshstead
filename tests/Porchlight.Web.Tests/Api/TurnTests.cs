@@ -1,5 +1,6 @@
 using Porchlight.Rooms;
 using Porchlight.Turns;
+using Wolverine.Runtime.Handlers;
 using Wolverine.Tracking;
 
 namespace Porchlight.Web.Tests.Api;
@@ -9,6 +10,18 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
 {
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    [Fact]
+    public void run_turn_handler_outlives_the_turn_timeout()
+    {
+        var graph = f.Host.Services.GetRequiredService<HandlerGraph>();
+        var chain = graph.ChainFor<RunTurn>().ShouldNotBeNull();
+
+        // Wolverine's DefaultExecutionTimeout (60 s) applies to local queues when a chain sets none,
+        // and would cancel a turn that TurnSettings still allows to run for 120 s.
+        chain.ExecutionTimeoutInSeconds.ShouldNotBeNull();
+        chain.ExecutionTimeoutInSeconds.Value.ShouldBeGreaterThan((int)TurnSettings.DefaultTimeout.TotalSeconds);
+    }
 
     [Fact]
     public async Task agent_reply_is_room_scoped()

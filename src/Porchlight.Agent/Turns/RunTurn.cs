@@ -15,4 +15,7 @@ public sealed class TurnSettings
     public const int HistoryLimit = 50;
 
     public TimeSpan Timeout { get; set; } = DefaultTimeout;
+
+    /// <summary>How long a turn's lease must last: the turn's timeout plus a minute of headroom.</summary>
+    public static TimeSpan Lease(TimeSpan timeout) => timeout + TimeSpan.FromSeconds(60);
 }
