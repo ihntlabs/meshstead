@@ -93,7 +93,7 @@ async function submit() {
       <Alert>
         <AlertDescription>
           Open the setup link from the server log. To print it again, run
-          <code class="font-mono text-sm">docker compose exec core dotnet Porchlight.Web.dll setup-link</code>.
+          <code class="font-mono text-sm">cd deploy &amp;&amp; docker compose exec core dotnet Porchlight.Web.dll setup-link</code>.
         </AlertDescription>
       </Alert>
     </div>

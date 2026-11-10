@@ -80,7 +80,7 @@ describe('SetupPage', () => {
     await flush()
 
     expect(wrapper.text()).toContain('Open the setup link from the server log.')
-    expect(wrapper.text()).toContain('docker compose exec core dotnet Porchlight.Web.dll setup-link')
+    expect(wrapper.text()).toContain('cd deploy && docker compose exec core dotnet Porchlight.Web.dll setup-link')
     expect(wrapper.findAll('input')).toHaveLength(0)
     expect(wrapper.find('button[type="submit"]').exists()).toBe(false)
     expect(calls).not.toContain('POST /api/setup')
