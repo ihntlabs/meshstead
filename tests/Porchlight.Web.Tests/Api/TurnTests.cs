@@ -80,6 +80,46 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
         (await f.AgentMessagesAsync(fam.GThread)).ShouldBeEmpty();
     }
 
+    private async Task<Guid> TriggerOfOnlyTurnAsync(Guid thread) =>
+        (await f.ThreadEventsAsync(thread)).OfType<TurnStarted>().Single().TriggerMessageId;
+
+    [Fact]
+    public async Task replayed_turn_after_completion_is_ignored()
+    {
+        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "hi");
+        var trigger = await TriggerOfOnlyTurnAsync(fam.GThread);
+
+        // A durable re-delivery or a retry of the same RunTurn must not answer twice.
+        await f.Host.InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, trigger));
+
+        f.Model.Calls.Count.ShouldBe(1);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Count().ShouldBe(1);
+        (await f.AgentMessagesAsync(fam.GThread)).Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task interrupted_turn_is_closed_not_rerun()
+    {
+        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var trigger = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "hello?");
+        // A previous attempt started and then the process died: TurnStarted with no ending.
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Events.Append(fam.GThread, new TurnStarted(TurnIds.ForTrigger(trigger).Value, fam.Jeff, "jules", trigger));
+            await session.SaveChangesAsync();
+        }
+
+        await f.Host.InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, trigger));
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnStarted>().Count().ShouldBe(1);
+        events.OfType<TurnFailed>().ShouldHaveSingleItem().Reason.ShouldBe("interrupted");
+        f.Model.Calls.ShouldBeEmpty();
+        await using var q = f.Query();
+        (await q.LoadAsync<ConversationThread>(fam.GThread))!.ActiveTurn.ShouldBeNull();
+    }
+
     [Fact]
     public async Task two_quick_messages_get_two_ordered_turns()
     {
@@ -111,5 +151,13 @@ public class TurnTests(PorchlightFixture f) : IAsyncLifetime
         replies.Select(m => m.Text).ShouldBe(["reply 1", "reply 2"]);
         replies.Select(m => m.TurnId).ShouldBe([t1.TurnId, t2.TurnId]);
         f.Model.Calls.Count.ShouldBe(2);
+
+        // Each turn answers its own trigger: the trigger is the last message the model sees,
+        // and turn 2 sees reply 1 directly after the message it answered.
+        f.Model.Calls[0].Last().Text.ShouldBe("[Jeff] first");
+        f.Model.Calls[0].AllText().ShouldNotContain("[Amanda] second");
+        var second = f.Model.Calls[1].Select(m => m.Text).ToList();
+        second[^1].ShouldBe("[Amanda] second");
+        second.IndexOf("reply 1").ShouldBe(second.IndexOf("[Jeff] first") + 1);
     }
 }

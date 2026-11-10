@@ -30,6 +30,6 @@ public static class TurnContextBuilder
             agent,
             ActingAgent: null,
             InitiatedBy: [new Initiator(InitiatorKind.Person, speaker.ToString())],
-            new TurnId(Guid.NewGuid()));
+            TurnIds.ForTrigger(trigger.Id));
     }
 }

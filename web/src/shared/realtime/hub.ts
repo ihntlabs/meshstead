@@ -2,26 +2,67 @@ import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection 
 
 export type HubHandlers = Record<string, (payload: never) => void>
 
+type Options = {
+  url?: string
+  /** For tests: supply the connection instead of building a real one. */
+  build?: () => HubConnection
+}
+
+/** After automatic reconnect gives up (a sleeping phone, a server restart), keep trying at this pace. */
+const RESTART_DELAYS_MS = [2_000, 5_000, 10_000, 30_000]
+
 /**
- * The chat hub connection: automatic reconnect, and on reconnect the caller re-joins whatever it
- * had open (the server forgets group membership when a connection drops).
+ * The chat hub connection. SignalR's automatic reconnect covers short blips; when it gives up we keep
+ * restarting, and also try again as soon as the page becomes visible. After any reconnect or restart
+ * the caller re-joins what it had open (the server forgets group membership when a connection drops).
  */
-export function createHub(handlers: HubHandlers, onReconnected: () => void, url = '/hubs/chat') {
-  const connection: HubConnection = new HubConnectionBuilder()
-    .withUrl(url)
-    .withAutomaticReconnect([0, 1000, 3000, 5000, 10000, 15000, 30000])
-    .configureLogging(LogLevel.Warning)
-    .build()
+export function createHub(handlers: HubHandlers, onReconnected: () => void, options: Options = {}) {
+  const connection: HubConnection =
+    options.build?.() ??
+    new HubConnectionBuilder()
+      .withUrl(options.url ?? '/hubs/chat')
+      .withAutomaticReconnect([0, 1000, 3000, 5000, 10000, 15000, 30000])
+      .configureLogging(LogLevel.Warning)
+      .build()
 
   for (const [event, handler] of Object.entries(handlers)) connection.on(event, handler as (p: unknown) => void)
   connection.onreconnected(() => onReconnected())
 
+  let stopped = false
   let starting: Promise<void> | null = null
+  let restartTimer: ReturnType<typeof setTimeout> | null = null
+
   async function ensureStarted() {
     if (connection.state === HubConnectionState.Connected) return
     starting ??= connection.start().finally(() => (starting = null))
     await starting
   }
+
+  function scheduleRestart(attempt = 0) {
+    if (stopped || restartTimer) return
+    const delay = RESTART_DELAYS_MS[Math.min(attempt, RESTART_DELAYS_MS.length - 1)]
+    restartTimer = setTimeout(async () => {
+      restartTimer = null
+      if (stopped || connection.state !== HubConnectionState.Disconnected) return
+      try {
+        await ensureStarted()
+        onReconnected()
+      } catch {
+        scheduleRestart(attempt + 1)
+      }
+    }, delay)
+  }
+
+  connection.onclose(() => scheduleRestart())
+
+  const onVisible = () => {
+    if (document.visibilityState === 'visible' && !stopped && connection.state === HubConnectionState.Disconnected) {
+      if (restartTimer) clearTimeout(restartTimer)
+      restartTimer = null
+      scheduleRestart()
+    }
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
 
   return {
     async join(threadId: string) {
@@ -31,6 +72,11 @@ export function createHub(handlers: HubHandlers, onReconnected: () => void, url 
     async leave(threadId: string) {
       if (connection.state === HubConnectionState.Connected) await connection.invoke('LeaveThread', threadId)
     },
-    stop: () => connection.stop(),
+    async stop() {
+      stopped = true
+      if (restartTimer) clearTimeout(restartTimer)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
+      await connection.stop()
+    },
   }
 }

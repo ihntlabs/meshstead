@@ -17,6 +17,8 @@ public sealed class MessageRecord
     public bool GuestVisible { get; set; }
     public DateTimeOffset At { get; set; }
     public Guid? TurnId { get; set; }
+    /// <summary>For an agent's reply: the message its turn answered.</summary>
+    public Guid? InReplyTo { get; set; }
     /// <summary>Position in the thread stream; the authoritative order.</summary>
     public long Version { get; set; }
 

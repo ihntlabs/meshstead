@@ -60,8 +60,8 @@ test('two_people_private_and_shared', async ({ browser }) => {
     await send(who.page, text)
     await expect(who.page.getByText(`echo: [${who === jeff ? 'Jeff' : 'Amanda'}] ${text}`)).toBeVisible()
   }
-  // Private means private: Jeff's room never shows Amanda's message.
-  await expect(jeff.page.getByText('hi from amanda')).toHaveCount(0)
+  // (Private-room isolation is proven by the .NET leak suite; a check here could not fail,
+  // because the client already ignores events for threads it does not have open.)
 
   // 5. Jeff creates "Family" with both of them and Jules; Amanda posts, Jeff sees it live.
   await jeff.page.getByRole('link', { name: 'Shared rooms' }).click()

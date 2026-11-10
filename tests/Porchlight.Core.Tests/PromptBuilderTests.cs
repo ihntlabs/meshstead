@@ -134,9 +134,12 @@ public class TurnContextBuilderTests
     }
 
     [Fact]
-    public void each_turn_gets_a_new_id()
+    public void turn_id_is_derived_from_the_trigger()
     {
         var t = Trigger(AuthorKind.Person, Jeff.ToString());
-        TurnContextBuilder.Build(t, G, Snap()).Turn.ShouldNotBe(TurnContextBuilder.Build(t, G, Snap()).Turn);
+        var other = Trigger(AuthorKind.Person, Jeff.ToString());
+        TurnContextBuilder.Build(t, G, Snap()).Turn.ShouldBe(TurnContextBuilder.Build(t, G, Snap()).Turn); // a replay is recognisable
+        TurnContextBuilder.Build(t, G, Snap()).Turn.ShouldBe(TurnIds.ForTrigger(t.Id));
+        TurnContextBuilder.Build(t, G, Snap()).Turn.ShouldNotBe(TurnContextBuilder.Build(other, G, Snap()).Turn);
     }
 }

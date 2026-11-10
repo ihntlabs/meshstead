@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import { useSession } from '@/features/auth/store'
 import { createHub } from '@/shared/realtime/hub'
 import * as chatApi from './api'
@@ -173,7 +173,33 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
+  /** Forget everything about the previous person: state and the hub connection their cookie opened. */
+  function reset() {
+    const old = hub.value
+    hub.value = null
+    void old?.stop().catch(() => {})
+    rooms.value = []
+    people.value = []
+    agents.value = []
+    threads.value = []
+    currentRoomId.value = null
+    currentThreadId.value = null
+    messages.value = []
+    typing.value = []
+    failures.value = []
+  }
+
+  // A shared device: when the signed-in person changes or signs out, nothing of theirs stays.
+  const session = useSession()
+  watch(
+    () => session.me?.personId ?? null,
+    (now, before) => {
+      if (now !== before) reset()
+    },
+  )
+
   return {
+    reset,
     rooms, people, agents, threads, currentRoomId, currentThreadId, messages, sending, loadingThread,
     currentRoom, currentThread, timeline, answering, composerDisabled, personName, agentName,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed,
