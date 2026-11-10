@@ -12,6 +12,7 @@ using Porchlight.Rooms;
 using Porchlight.Turns;
 using Porchlight.Web.Admin;
 using Porchlight.Web.Auth;
+using Porchlight.Web.Chat;
 using Porchlight.Web.Setup;
 using Wolverine;
 using Wolverine.Http;
@@ -30,7 +31,10 @@ builder.Services.AddSingleton<SetupToken>();
 builder.Services.AddScoped<ICircleSnapshotSource, MartenCircleSnapshotSource>();
 builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 builder.Services.AddSingleton<TurnSettings>();
-builder.Services.AddSingleton<ITurnNotifier, NullTurnNotifier>();
+builder.Services.AddSignalR()
+    .AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddSingleton<ConnectionRegistry>();
+builder.Services.AddSingleton<ITurnNotifier, HubTurnNotifier>();
 builder.Services.AddSingleton<IAgentChatClientFactory>(sp =>
     new OpenAiCompatibleClientFactory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>())));
 
@@ -104,6 +108,7 @@ app.UseAuthorization();
 
 app.MapGet("/health", () => "ok").AllowAnonymous();
 app.MapWolverineEndpoints();
+app.MapHub<ChatHub>("/hubs/chat");
 
 return await app.RunJasperFxCommands(args);
 

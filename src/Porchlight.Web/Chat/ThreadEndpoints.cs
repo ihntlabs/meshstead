@@ -98,7 +98,7 @@ public static class PostMessageEndpoint
             clock.GetUtcNow(), null);
         session.Events.Append(threadId, posted);
 
-        var cascade = new OutgoingMessages();
+        var cascade = new OutgoingMessages { new BroadcastMessage(posted.MessageId) };
         if (!string.IsNullOrEmpty(room.DefaultAgent)) cascade.Add(new RunTurn(threadId, posted.MessageId));
         return (Results.Accepted($"/api/threads/{threadId}/messages", new MessageAccepted(posted.MessageId)), cascade);
     }

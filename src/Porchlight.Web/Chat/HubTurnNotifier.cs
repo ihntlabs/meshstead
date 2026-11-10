@@ -1,0 +1,68 @@
+using Marten;
+using Microsoft.AspNetCore.SignalR;
+using Porchlight.Agents;
+using Porchlight.Circles;
+using Porchlight.Rooms;
+using Porchlight.Turns;
+
+namespace Porchlight.Web.Chat;
+
+/// <summary>
+/// Pushes turn and message events to hub connections. Every send is computed per connection at
+/// send time: the connection's person must be a <em>current</em> member of the room, and for a
+/// message record must pass <see cref="VisibilityPolicy.CanSee"/>. Group membership alone is never
+/// trusted, so a removed person stops receiving immediately, even on an open connection.
+/// </summary>
+public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry registry, IDocumentStore store) : ITurnNotifier
+{
+    public Task TurnStarted(TurnContext ctx) =>
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnStarted", new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value });
+
+    public Task Delta(TurnContext ctx, string text) =>
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnDelta", new { turnId = ctx.Turn.Value, text });
+
+    public Task TurnCompleted(TurnContext ctx) =>
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });
+
+    public Task TurnFailed(TurnContext ctx, string userMessage) =>
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnFailed", new { turnId = ctx.Turn.Value, message = userMessage });
+
+    public async Task MessagePosted(MessageRecord record)
+    {
+        await using var q = store.QuerySession();
+        var circle = await new MartenCircleSnapshotSource(q).GetAsync(new CircleId(record.CircleId), CancellationToken.None);
+        var visibility = record.ToVisibility();
+
+        var authorName = record.AuthorKind == AuthorKind.Agent
+            ? (await q.LoadAsync<AgentDefinition>(record.AuthorId))?.DisplayName
+            : Guid.TryParse(record.AuthorId, out var pid) ? (await q.LoadAsync<Person>(pid))?.DisplayName : null;
+
+        await SendAsync(record.ThreadId, record.RoomId, p => VisibilityPolicy.CanSee(p, visibility, circle), "messagePosted", new
+        {
+            messageId = record.Id,
+            threadId = record.ThreadId,
+            authorKind = record.AuthorKind,
+            authorId = record.AuthorId,
+            authorName = authorName ?? "Someone",
+            text = record.Text,
+            at = record.At,
+        });
+    }
+
+    private async Task SendAsync(Guid thread, Guid roomId, Func<PersonId, bool>? canSee, string method, object payload)
+    {
+        var joined = registry.InThread(thread);
+        if (joined.Count == 0) return;
+
+        await using var q = store.QuerySession();
+        var room = await q.LoadAsync<Room>(roomId);
+        if (room is null) return;
+
+        var recipients = joined
+            .Where(c => room.People.Contains(c.Person.Value) && (canSee?.Invoke(c.Person) ?? true))
+            .Select(c => c.ConnectionId)
+            .ToList();
+        if (recipients.Count > 0)
+            await hub.Clients.Clients(recipients).SendAsync(method, payload);
+    }
+}
