@@ -20,3 +20,7 @@ src/Porchlight.Web/wwwroot/
 .vscode/
 *.swp
 .superpowers/
+
+# Wolverine pre-generated code (written during the Docker build)
+src/Porchlight.Web/Internal/Generated/
+deploy/.env

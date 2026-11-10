@@ -19,6 +19,7 @@ public sealed class PorchlightCollection : ICollectionFixture<PorchlightFixture>
 public sealed class PorchlightFixture : IAsyncLifetime
 {
     public const string SetupToken = "test-setup-token";
+    public const string KnownProxy = "10.0.0.5";
 
     private PostgreSqlContainer? _container;
 
@@ -26,6 +27,7 @@ public sealed class PorchlightFixture : IAsyncLifetime
     public FakeChatClient Model { get; } = new();
     public string ConnectionString { get; private set; } = "";
     public string WebRoot { get; private set; } = "";
+    public string DataDir { get; } = Path.Combine(Path.GetTempPath(), "porchlight-tests-" + Guid.NewGuid().ToString("N"));
 
     public async ValueTask InitializeAsync()
     {
@@ -57,7 +59,8 @@ public sealed class PorchlightFixture : IAsyncLifetime
             x.UseSetting(Microsoft.AspNetCore.Hosting.WebHostDefaults.WebRootKey, WebRoot);
             x.UseSetting("Porchlight:SetupToken", SetupToken);
             x.UseSetting("Porchlight:Providers:echo:Kind", "echo");
-            x.UseSetting("Porchlight:DataDir", Path.Combine(Path.GetTempPath(), "porchlight-tests-" + Guid.NewGuid().ToString("N")));
+            x.UseSetting("Porchlight:Proxy:KnownProxies:0", KnownProxy);
+            x.UseSetting("Porchlight:DataDir", DataDir);
             x.ConfigureServices(services =>
             {
                 services.DisableAllExternalWolverineTransports();

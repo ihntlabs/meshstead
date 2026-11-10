@@ -39,12 +39,11 @@ public sealed class IdentityDbDesignTimeFactory : IDesignTimeDbContextFactory<Id
     }
 }
 
-/// <summary>Applies Identity migrations at startup (Development and tests; production uses the deploy step).</summary>
-public sealed class IdentityMigrator(IServiceProvider services, IHostEnvironment env) : IHostedService
+/// <summary>Applies Identity migrations at startup, in every environment (the deploy takes a backup first; see README).</summary>
+public sealed class IdentityMigrator(IServiceProvider services) : IHostedService
 {
     public async Task StartAsync(CancellationToken ct)
     {
-        if (!env.IsDevelopment()) return;
         await using var scope = services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<IdentityDb>().Database.MigrateAsync(ct);
     }

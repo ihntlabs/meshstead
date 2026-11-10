@@ -1,6 +1,7 @@
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Porchlight.Circles;
+using Wolverine.Attributes;
 
 namespace Porchlight.Web.Auth;
 
@@ -12,6 +13,8 @@ public static class Policies
 /// <summary>The caller must be a person in the circle; with <see cref="Role"/> set, they must also hold that role.</summary>
 public sealed record CirclePersonRequirement(CircleRole? Role) : IAuthorizationRequirement;
 
+/// <remarks>An ASP.NET authorization handler, not a Wolverine message handler (the name would otherwise match).</remarks>
+[WolverineIgnore]
 public sealed class CirclePersonHandler(IQuerySession session) : AuthorizationHandler<CirclePersonRequirement>
 {
     protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, CirclePersonRequirement requirement)

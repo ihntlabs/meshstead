@@ -1,4 +1,10 @@
+using System.Net;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Logging.Abstractions;
 using JasperFx;
 using JasperFx.Core;
 using JasperFx.CodeGeneration;
@@ -23,10 +29,29 @@ using Wolverine.Marten;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddWolverineHttp();
+
+// TLS ends at Traefik on another LAN host. Trust X-Forwarded-* only from the addresses in
+// Porchlight:Proxy:KnownProxies — not even loopback by default.
+builder.Services.AddOptions<ForwardedHeadersOptions>().Configure<IConfiguration>((o, config) =>
+{
+    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    o.ForwardLimit = 1;
+    o.KnownIPNetworks.Clear();
+    o.KnownProxies.Clear();
+    foreach (var proxy in config.GetSection("Porchlight:Proxy:KnownProxies").GetChildren())
+        if (IPAddress.TryParse(proxy.Value, out var ip)) o.KnownProxies.Add(ip);
+});
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton(TimeProvider.System);
 
 builder.Services.AddPorchlightIdentity(builder.Configuration);
+
+// The container's filesystem is read-only; keep the cookie-signing keys in the data volume so
+// sign-ins survive restarts and upgrades.
+builder.Services.AddDataProtection().SetApplicationName("Porchlight");
+builder.Services.AddOptions<KeyManagementOptions>().Configure<IConfiguration>((o, config) =>
+    o.XmlRepository = new FileSystemXmlRepository(
+        new DirectoryInfo(Path.Combine(config["Porchlight:DataDir"] ?? "/data", "keys")), NullLoggerFactory.Instance));
 builder.Services.AddPorchlightAuthorization();
 
 builder.Services.AddSingleton<SetupToken>();
@@ -99,7 +124,8 @@ builder.Services.CritterStackDefaults(x =>
     x.Development.ResourceAutoCreate = AutoCreate.CreateOrUpdate;
 
     x.Production.GeneratedCodeMode = TypeLoadMode.Static;
-    x.Production.ResourceAutoCreate = AutoCreate.None;
+    // Upgrades apply schema changes at startup (Marten, Wolverine storage); the deploy takes a backup first.
+    x.Production.ResourceAutoCreate = AutoCreate.CreateOrUpdate;
     x.Production.AssertAllPreGeneratedTypesExist = true;
 });
 
@@ -107,6 +133,8 @@ builder.Services.CritterStackDefaults(x =>
 builder.Services.AddHostedService<SetupTokenStartup>();
 
 var app = builder.Build();
+
+app.UseForwardedHeaders();
 
 // The built web app (wwwroot) is public; it holds no data. Served before authentication.
 app.UseDefaultFiles();
