@@ -25,6 +25,7 @@ using Porchlight.Web.Setup;
 using Wolverine;
 using Wolverine.ErrorHandling;
 using Wolverine.Http;
+using Wolverine.Http.Marten;
 using Wolverine.Marten;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -102,6 +103,7 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Person>().Index(p => p.CircleId);
         opts.Schema.For<Invite>().Index(i => i.PersonId);
         opts.Schema.For<Room>().Index(r => r.CircleId);
+        opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
 
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
@@ -168,7 +170,11 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapGet("/health", () => "ok").AllowAnonymous();
-app.MapWolverineEndpoints();
+// A writer that cannot take a thread's lock (or loses an optimistic check) is a 409 ProblemDetails, not a 500.
+// The Marten overload also covers Marten's StreamLockedException, which is not a ConcurrencyException.
+// Explicit filter: the default (IsTransactional) is evaluated before AutoApplyTransactions marks a chain, so it
+// matched nothing here and the lock conflict stayed a 500.
+app.MapWolverineEndpoints(opts => opts.MapMartenConcurrencyFailuresToConflict(_ => true));
 app.MapHub<ChatHub>("/hubs/chat");
 
 // Client-side routes get index.html. Never /api or /hubs (those 404 or 401), and never a missing
