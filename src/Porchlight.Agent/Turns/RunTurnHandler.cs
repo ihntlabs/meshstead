@@ -172,7 +172,7 @@ public static class RunTurnHandler
                     await AppendAsync(store, ctx.Thread, CancellationToken.None, posted, new TurnCompleted(ctx.Turn.Value));
                     spoke = true;
                 }
-            }, CommitRetry.ProductionDelays, clock, ct);
+            }, settings.CommitDelays, clock, ct);
         }
         catch (Exception e)
         {

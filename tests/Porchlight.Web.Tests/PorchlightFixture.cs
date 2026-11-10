@@ -8,6 +8,7 @@ using Porchlight.Turns;
 using Porchlight.Web.Admin;
 using Porchlight.Web.Auth;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Testcontainers.PostgreSql;
 using Wolverine;
 
@@ -26,6 +27,17 @@ public sealed class PorchlightFixture : IAsyncLifetime
     public IAlbaHost Host { get; private set; } = null!;
     public FakeChatClient Model { get; } = new();
     public string ConnectionString { get; private set; } = "";
+
+    /// <summary>
+    /// The host's Npgsql command timeout. Marten waits on a held stream lock until the command times out and
+    /// then throws StreamLockedException, so with the default 30 s a lock conflict is a long stall. A short
+    /// timeout makes it a quick, faithful failure. Only the host's connection string carries it.
+    /// </summary>
+    public static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(2);
+
+    private string HostConnectionString => new NpgsqlConnectionStringBuilder(ConnectionString)
+        { CommandTimeout = (int)CommandTimeout.TotalSeconds }.ConnectionString;
+
     public string WebRoot { get; private set; } = "";
     public string DataDir { get; } = Path.Combine(Path.GetTempPath(), "porchlight-tests-" + Guid.NewGuid().ToString("N"));
 
@@ -55,7 +67,7 @@ public sealed class PorchlightFixture : IAsyncLifetime
 
         Host = await AlbaHost.For<Program>(x =>
         {
-            x.UseSetting("ConnectionStrings:Porchlight", ConnectionString);
+            x.UseSetting("ConnectionStrings:Porchlight", HostConnectionString);
             x.UseSetting(Microsoft.AspNetCore.Hosting.WebHostDefaults.WebRootKey, WebRoot);
             x.UseSetting("Porchlight:SetupToken", SetupToken);
             x.UseSetting("Porchlight:Providers:echo:Kind", "echo");
@@ -82,7 +94,9 @@ public sealed class PorchlightFixture : IAsyncLifetime
     public async Task ResetAsync()
     {
         Model.Reset();
-        Host.Services.GetRequiredService<TurnSettings>().Timeout = TurnSettings.DefaultTimeout;
+        var turns = Host.Services.GetRequiredService<TurnSettings>();
+        turns.Timeout = TurnSettings.DefaultTimeout;
+        turns.CommitDelays = CommitRetry.ProductionDelays;
         var engagement = Host.Services.GetRequiredService<Porchlight.Addressing.EngagementSettings>();
         engagement.Idle = Porchlight.Addressing.EngagementSettings.DefaultIdle;
         engagement.DriftMessages = Porchlight.Addressing.EngagementSettings.DefaultDriftMessages;
