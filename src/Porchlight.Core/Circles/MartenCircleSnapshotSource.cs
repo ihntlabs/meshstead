@@ -1,4 +1,5 @@
 using Marten;
+using Porchlight.Rooms;
 
 namespace Porchlight.Circles;
 
@@ -17,8 +18,13 @@ public sealed class MartenCircleSnapshotSource(IQuerySession session) : ICircleS
 
         var people = await session.Query<Person>().Where(p => p.CircleId == id.Value).ToListAsync(ct);
 
-        // Rooms arrive in Task 7; until then no room has members.
-        var roomMembers = new Dictionary<RoomId, IReadOnlySet<PersonId>>();
+        var rooms = await session.Query<Room>().Where(r => r.CircleId == id.Value).ToListAsync(ct);
+
+        // Only people currently in the circle count as room members.
+        var inCircle = people.Select(p => p.Id).ToHashSet();
+        var roomMembers = rooms.ToDictionary(
+            r => new RoomId(r.Id),
+            r => (IReadOnlySet<PersonId>)r.People.Where(inCircle.Contains).Select(p => new PersonId(p)).ToHashSet());
 
         return new CircleSnapshot(
             id,

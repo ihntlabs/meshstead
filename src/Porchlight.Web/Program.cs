@@ -5,7 +5,10 @@ using Marten;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Porchlight.Circles;
+using JasperFx.Events;
+using JasperFx.Events.Projections;
 using Porchlight.Providers;
+using Porchlight.Rooms;
 using Porchlight.Web.Admin;
 using Porchlight.Web.Auth;
 using Porchlight.Web.Setup;
@@ -24,6 +27,7 @@ builder.Services.AddPorchlightAuthorization();
 
 builder.Services.AddSingleton<SetupToken>();
 builder.Services.AddScoped<ICircleSnapshotSource, MartenCircleSnapshotSource>();
+builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 builder.Services.AddSingleton<IAgentChatClientFactory>(sp =>
     new OpenAiCompatibleClientFactory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>())));
 
@@ -41,10 +45,17 @@ builder.Services.AddMarten(sp =>
         opts.CreateDatabasesForTenants(c => c.MaintenanceDatabase(maintenance).ForTenant().CheckAgainstPgDatabase());
 
         opts.Events.UseMandatoryStreamTypeDeclaration = true;
+        // Rich append: inline projections need IEvent.Version (MessageRecord.Version is the thread order).
+        opts.Events.AppendMode = EventAppendMode.Rich;
         opts.DisableNpgsqlLogging = true;
 
         opts.Schema.For<Person>().Index(p => p.CircleId);
         opts.Schema.For<Invite>().Index(i => i.PersonId);
+        opts.Schema.For<Room>().Index(r => r.CircleId);
+        opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
+
+        opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
+        opts.Projections.Add(new MessageRecordProjection(), ProjectionLifecycle.Inline);
         return opts;
     })
     .ApplyAllDatabaseChangesOnStartup()
