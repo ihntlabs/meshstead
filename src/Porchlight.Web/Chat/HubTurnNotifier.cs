@@ -24,8 +24,9 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
 
     /// <summary>
     /// The only send that uses the cached membership: a reply streams many deltas, and loading the
-    /// room for each is wasted work. The cache is at most a second old and is evicted the moment a
-    /// room's people change.
+    /// room for each is wasted work. When a room's people change, the <c>RoomPeopleChanged</c> handler
+    /// evicts the room after the change commits; until it runs, an entry may be stale by up to
+    /// <see cref="RoomMembershipCache.MaxAge"/>.
     /// </summary>
     public async Task Delta(TurnContext ctx, string text)
     {
