@@ -94,90 +94,110 @@ public static class RunTurnHandler
         if (!optional) await NotifyAsync(logger, () => notifier.TurnStarted(ctx));
 
         // From here on the turn always ends: TurnCompleted with the reply, or TurnFailed and no reply.
-        var ended = false;
+        string? reply;
         try
         {
-            string? reply;
-            using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
-            {
-                timeout.CancelAfter(settings.Timeout);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(settings.Timeout);
 
-                var history = await reader.ReadAsync(ctx.Thread, ctx.Audience, circle, TurnSettings.HistoryLimit, timeout.Token);
-                var prompt = PromptBuilder.Build(ctx, agent, names, PromptHistory.Arrange(history, trigger, includeLater: optional), agentNames, cmd.Mode, cmd.NamedPlainly);
-                var client = providers.Create(agent);
+            var history = await reader.ReadAsync(ctx.Thread, ctx.Audience, circle, TurnSettings.HistoryLimit, timeout.Token);
+            var prompt = PromptBuilder.Build(ctx, agent, names, PromptHistory.Arrange(history, trigger, includeLater: optional), agentNames, cmd.Mode, cmd.NamedPlainly);
+            var client = providers.Create(agent);
 
-                if (optional)
-                {
-                    reply = await AskOptionalAsync(client, prompt, timeout.Token);
-                }
-                else
-                {
-                    var text = new StringBuilder();
-                    await foreach (var update in client.GetStreamingResponseAsync(prompt, cancellationToken: timeout.Token))
-                    {
-                        if (string.IsNullOrEmpty(update.Text)) continue;
-                        text.Append(update.Text);
-                        await NotifyAsync(logger, () => notifier.Delta(ctx, update.Text));
-                    }
-
-                    reply = text.ToString();
-                    if (reply.Length == 0) throw new InvalidOperationException("The model returned an empty reply.");
-                }
-            }
-
-            if (reply is null)
-            {
-                await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnPassed(ctx.Turn.Value));
-                ended = true;
-                return [];
-            }
-
-            var posted = new MessagePosted(
-                Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Circle.Value,
-                AuthorKind.Agent, ctx.Agent.Value, reply,
-                Scope.Room(ctx.Room).ToString(), [], [], false,
-                clock.GetUtcNow(), ctx.Turn.Value, InReplyTo: cmd.TriggerMessageId);
             if (optional)
             {
-                // Sent away while thinking: say nothing. The check and the reply share the stream lock,
-                // so a send-away either lands first (silence) or after the reply is posted.
-                await using var session = store.LightweightSession();
-                var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, CancellationToken.None);
-                if (stream.Aggregate?.Engaged.ContainsKey(cmd.Agent) != true)
-                {
-                    stream.AppendOne(new TurnPassed(ctx.Turn.Value, "sent-away"));
-                    await session.SaveChangesAsync(CancellationToken.None);
-                    ended = true;
-                    return [];
-                }
-                stream.AppendMany(posted, new TurnCompleted(ctx.Turn.Value));
-                await session.SaveChangesAsync(CancellationToken.None);
+                reply = await AskOptionalAsync(client, prompt, timeout.Token);
             }
             else
             {
-                await AppendAsync(store, ctx.Thread, CancellationToken.None, posted, new TurnCompleted(ctx.Turn.Value));
-            }
-            ended = true;
+                var text = new StringBuilder();
+                await foreach (var update in client.GetStreamingResponseAsync(prompt, cancellationToken: timeout.Token))
+                {
+                    if (string.IsNullOrEmpty(update.Text)) continue;
+                    text.Append(update.Text);
+                    await NotifyAsync(logger, () => notifier.Delta(ctx, update.Text));
+                }
 
-            await NotifyAsync(logger, async () =>
-            {
-                await using var q = store.QuerySession();
-                if (await q.LoadAsync<MessageRecord>(posted.MessageId, CancellationToken.None) is { } record)
-                    await notifier.MessagePosted(record);
-            });
-            if (!optional) await NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
+                reply = text.ToString();
+                if (reply.Length == 0) throw new InvalidOperationException("The model returned an empty reply.");
+            }
         }
-        catch (Exception e) when (!ended)
+        catch (Exception e)
         {
             var reason = e is OperationCanceledException && !ct.IsCancellationRequested
                 ? $"timeout: no reply within {settings.Timeout.TotalSeconds:0} seconds"
                 : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}";
             logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
-            await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnFailed(ctx.Turn.Value, Truncate(reason, 500)));
-            await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent.DisplayName), Truncate(reason, 500), everyone: !optional));
+            await FailAsync(Truncate(reason, 500));
+            return [];
         }
 
+        // The model has answered. The commit below can lose a lock race to another writer of the thread;
+        // that is retried, because the reply cannot be bought twice. It is outside the catch above, so
+        // an error here never reaches TurnFailed until the retries are spent.
+        var posted = reply is null ? null : new MessagePosted(
+            Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Circle.Value,
+            AuthorKind.Agent, ctx.Agent.Value, reply,
+            Scope.Room(ctx.Room).ToString(), [], [], false,
+            clock.GetUtcNow(), ctx.Turn.Value, InReplyTo: cmd.TriggerMessageId);
+        var spoke = false;
+        try
+        {
+            await CommitRetry.RunAsync(async () =>
+            {
+                spoke = false;
+                if (posted is null)
+                {
+                    await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnPassed(ctx.Turn.Value));
+                }
+                else if (optional)
+                {
+                    // Sent away while thinking: say nothing. The check and the reply share the stream lock,
+                    // so a send-away either lands first (silence) or after the reply is posted. Each attempt
+                    // re-reads the stream in a fresh session, so the check is never stale.
+                    await using var session = store.LightweightSession();
+                    var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, CancellationToken.None);
+                    if (stream.Aggregate?.Engaged.ContainsKey(cmd.Agent) != true)
+                    {
+                        stream.AppendOne(new TurnPassed(ctx.Turn.Value, "sent-away"));
+                        await session.SaveChangesAsync(CancellationToken.None);
+                        return;
+                    }
+                    stream.AppendMany(posted, new TurnCompleted(ctx.Turn.Value));
+                    await session.SaveChangesAsync(CancellationToken.None);
+                    spoke = true;
+                }
+                else
+                {
+                    await AppendAsync(store, ctx.Thread, CancellationToken.None, posted, new TurnCompleted(ctx.Turn.Value));
+                    spoke = true;
+                }
+            }, CommitRetry.ProductionDelays, clock, ct);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Turn {TurnId} finished but its reply could not be saved.", ctx.Turn);
+            await FailAsync("could not save the reply");
+            return [];
+        }
+
+        if (!spoke) return [];
+
+        await NotifyAsync(logger, async () =>
+        {
+            await using var q = store.QuerySession();
+            if (await q.LoadAsync<MessageRecord>(posted!.MessageId, CancellationToken.None) is { } record)
+                await notifier.MessagePosted(record);
+        });
+        if (!optional) await NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
+
         return [];
+
+        async Task FailAsync(string reason)
+        {
+            await AppendAsync(store, ctx.Thread, CancellationToken.None, new TurnFailed(ctx.Turn.Value, reason));
+            await NotifyAsync(logger, () => notifier.TurnFailed(ctx, FailureMessage(agent.DisplayName), reason, everyone: !optional));
+        }
     }
 
     private enum ClaimOutcome { Claimed, Done, RetryAfter }
