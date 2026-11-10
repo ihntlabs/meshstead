@@ -43,5 +43,5 @@ public static class RoomPeopleChangedHandler
 
 public static class EngagementChangedHandler
 {
-    public static Task Handle(EngagementChanged m) => Task.CompletedTask; // live push arrives with the listening API
+    public static Task Handle(EngagementChanged m, HubTurnNotifier hub) => hub.ListeningChanged(m.ThreadId);
 }

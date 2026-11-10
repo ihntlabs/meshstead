@@ -1,5 +1,6 @@
 using Marten;
 using Microsoft.AspNetCore.SignalR;
+using Porchlight.Addressing;
 using Porchlight.Agents;
 using Porchlight.Circles;
 using Porchlight.Rooms;
@@ -13,7 +14,7 @@ namespace Porchlight.Web.Chat;
 /// message record must pass <see cref="VisibilityPolicy.CanSee"/>. Group membership alone is never
 /// trusted, so a removed person stops receiving immediately, even on an open connection.
 /// </summary>
-public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry registry, IDocumentStore store) : ITurnNotifier
+public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry registry, IDocumentStore store, EngagementSettings engagement, TimeProvider clock) : ITurnNotifier
 {
     public Task TurnStarted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnStarted", new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value });
@@ -46,6 +47,21 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             new { turnId = ctx.Turn.Value, message = userMessage, detail });
     }
 
+    /// <summary>The thread's listening agents, pushed to room members (engaged, sent away, or the clock moved).</summary>
+    public async Task ListeningChanged(Guid threadId)
+    {
+        ConversationThread? thread;
+        Room? room;
+        await using (var q = store.QuerySession())
+        {
+            thread = await q.LoadAsync<ConversationThread>(threadId);
+            room = thread is null ? null : await q.LoadAsync<Room>(thread.RoomId);
+        }
+        if (thread is null || room is null) return;
+        await SendAsync(threadId, room.Id, null, "listeningChanged",
+            new { threadId, listening = ListeningView.For(thread, room, engagement, clock.GetUtcNow()) });
+    }
+
     public async Task MessagePosted(MessageRecord record)
     {
         await using var q = store.QuerySession();
@@ -67,6 +83,9 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             at = record.At,
             turnId = record.TurnId,
         });
+
+        // An agent's post restarts its idle clock, so clients get the new expiry.
+        if (record.AuthorKind == AuthorKind.Agent) await ListeningChanged(record.ThreadId);
     }
 
     private async Task SendAsync(Guid thread, Guid roomId, Func<PersonId, bool>? canSee, string method, object payload)

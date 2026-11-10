@@ -13,7 +13,7 @@ namespace Porchlight.Web.Chat;
 
 public sealed record StartThread(string? Title);
 public sealed record ThreadCreated(Guid ThreadId);
-public sealed record ThreadView(Guid Id, string Title, DateTimeOffset StartedAt);
+public sealed record ThreadView(Guid Id, string Title, DateTimeOffset StartedAt, IReadOnlyList<Listening> Listening);
 public sealed record PostMessage(string? Text);
 public sealed record MessageAccepted(Guid MessageId);
 public sealed record MessageView(Guid MessageId, Guid ThreadId, AuthorKind AuthorKind, string AuthorId, string AuthorName, string Text, DateTimeOffset At, Guid? TurnId);
@@ -27,15 +27,17 @@ public static class Messages
 public static class ListThreadsEndpoint
 {
     [WolverineGet("/api/rooms/{roomId}/threads")]
-    public static async Task<IReadOnlyList<ThreadView>?> Get(Guid roomId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
+    public static async Task<IReadOnlyList<ThreadView>?> Get(Guid roomId, ClaimsPrincipal user, IQuerySession session, EngagementSettings engagement,
+        TimeProvider clock, CancellationToken ct)
     {
         var caller = await session.LoadCallerAsync(user, ct);
-        if (await session.MemberRoomAsync(roomId, caller, ct) is null) return null;
+        if (await session.MemberRoomAsync(roomId, caller, ct) is not { } room) return null;
+        var now = clock.GetUtcNow();
         var threads = await session.Query<ConversationThread>()
             .Where(t => t.RoomId == roomId)
             .OrderByDescending(t => t.StartedAt)
             .ToListAsync(ct);
-        return threads.Select(t => new ThreadView(t.Id, t.Title, t.StartedAt)).ToList();
+        return threads.Select(t => new ThreadView(t.Id, t.Title, t.StartedAt, ListeningView.For(t, room, engagement, now))).ToList();
     }
 }
 
@@ -125,6 +127,24 @@ public static class PostMessageEndpoint
         }
         if (decision.Ended.Count > 0 || decision.Engage.Count > 0) cascade.Add(new EngagementChanged(threadId));
         return (Results.Accepted($"/api/threads/{threadId}/messages", new MessageAccepted(posted.MessageId)), cascade);
+    }
+}
+
+public static class SendAwayEndpoint
+{
+    /// <summary>Anyone in the room can send a listening agent away. Idempotent; posts nothing into the thread.</summary>
+    [WolverinePost("/api/threads/{threadId}/agents/{agentId}/send-away")]
+    public static async Task<(IResult, OutgoingMessages)> Post(Guid threadId, string agentId, ClaimsPrincipal user, IDocumentSession session, TimeProvider clock, CancellationToken ct)
+    {
+        var none = new OutgoingMessages();
+        var caller = await session.LoadCallerAsync(user, ct);
+        if (await session.MemberThreadAsync(threadId, caller, ct) is null) return (Results.NotFound(), none);
+
+        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
+        if (stream.Aggregate?.Engaged.ContainsKey(agentId) != true) return (Results.NoContent(), none);
+
+        stream.AppendOne(new AgentDisengaged(agentId, DisengageReason.Dismissed, caller.Id, clock.GetUtcNow()));
+        return (Results.NoContent(), new OutgoingMessages { new EngagementChanged(threadId) });
     }
 }
 
