@@ -15,7 +15,7 @@ public sealed partial class MessageRecordProjection : EventProjection
         AuthorKind = e.Data.AuthorKind,
         AuthorId = e.Data.AuthorId,
         Text = e.Data.Text,
-        Scope = e.Data.Scope,
+        Scope = Canonical(e.Data.Scope),
         Tags = [.. e.Data.Tags],
         SharedWith = [.. e.Data.SharedWith],
         GuestVisible = e.Data.GuestVisible,
@@ -24,4 +24,12 @@ public sealed partial class MessageRecordProjection : EventProjection
         InReplyTo = e.Data.InReplyTo,
         Version = e.Version,
     };
+
+    /// <summary>
+    /// The scope as <see cref="Porchlight.Scope.ToString"/> spells it when it parses (the reader's SQL
+    /// pre-filter matches that spelling exactly); an unparseable scope is kept as written and stays
+    /// visible to nobody.
+    /// </summary>
+    public static string Canonical(string scope) =>
+        Porchlight.Scope.TryParse(scope, out var parsed) ? parsed.ToString() : scope;
 }
