@@ -205,8 +205,10 @@ repo root:
    two database names must match the ones Postgres was created with.
 
    **Missing the project name or the schema makes the install look empty (no one is set up, no
-   rooms), but nothing is lost.** Put the values back in `deploy/.env` and restart:
-   `docker compose up -d`. Check which volumes you have with `docker volume ls`.
+   rooms; the setup page is offered again, so do not complete it), but nothing is lost.** Put the
+   values back in `deploy/.env` and restart: `docker compose up -d`. A missing schema setting leaves an
+   empty `meshstead` schema behind, which is harmless; a missing project name leaves empty
+   `meshstead_*` volumes. Check which volumes you have with `docker volume ls`.
 
 3. Build, then start. Make sure no agent turn is running when you stop `core`:
 
