@@ -73,6 +73,7 @@ public sealed class PorchlightFixture : IAsyncLifetime
             x.UseSetting("Porchlight:Providers:echo:Kind", "echo");
             x.UseSetting("Porchlight:Proxy:KnownProxies:0", KnownProxy);
             x.UseSetting("Porchlight:DataDir", DataDir);
+            x.UseSetting("Porchlight:PublicUrl", "https://porchlight.test");
             x.ConfigureServices(services =>
             {
                 services.DisableAllExternalWolverineTransports();

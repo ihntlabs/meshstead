@@ -49,7 +49,7 @@ public class PasskeyEndpointTests(PorchlightFixture f) : IAsyncLifetime
 
         using var json = JsonDocument.Parse(await result.ReadAsTextAsync());
         json.RootElement.GetProperty("challenge").GetString().ShouldNotBeNullOrEmpty();
-        json.RootElement.GetProperty("rp").GetProperty("id").GetString().ShouldBe("localhost");
+        json.RootElement.GetProperty("rp").GetProperty("id").GetString().ShouldBe("porchlight.test");
         json.RootElement.GetProperty("user").GetProperty("displayName").GetString().ShouldBe("Jeff");
     }
 
@@ -72,7 +72,7 @@ public class PasskeyEndpointTests(PorchlightFixture f) : IAsyncLifetime
         var result = await f.Host.Scenario(s => { s.Post.Url("/api/auth/passkey/signin/options"); s.StatusCodeShouldBe(200); });
         using var json = JsonDocument.Parse(await result.ReadAsTextAsync());
         json.RootElement.GetProperty("challenge").GetString().ShouldNotBeNullOrEmpty();
-        json.RootElement.GetProperty("rpId").GetString().ShouldBe("localhost");
+        json.RootElement.GetProperty("rpId").GetString().ShouldBe("porchlight.test");
     }
 
     [Fact]

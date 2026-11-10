@@ -4,8 +4,6 @@ namespace Porchlight.Web.Auth;
 
 public static class IdentitySetup
 {
-    public const string DefaultServerDomain = "porchlight.homelab.familytimeoverland.org";
-
     /// <summary>Version 3 includes the .NET 10 passkey store.</summary>
     public static readonly Version SchemaVersion = IdentitySchemaVersions.Version3;
 
@@ -39,8 +37,9 @@ public static class IdentitySetup
             o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = StatusCodes.Status403Forbidden; return Task.CompletedTask; };
         });
 
-        services.Configure<IdentityPasskeyOptions>(o =>
-            o.ServerDomain = config["Porchlight:Passkeys:ServerDomain"] is { Length: > 0 } d ? d : DefaultServerDomain);
+        // The passkey domain is the public URL's host unless Porchlight:Passkeys:ServerDomain overrides it.
+        services.AddOptions<IdentityPasskeyOptions>().Configure<PublicUrl>((o, publicUrl) =>
+            o.ServerDomain = config["Porchlight:Passkeys:ServerDomain"] is { Length: > 0 } d ? d : publicUrl.Value.Host);
 
         services.AddHostedService<IdentityMigrator>();
         return services;

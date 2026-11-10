@@ -26,7 +26,7 @@ fi
 export ASPNETCORE_ENVIRONMENT=Development
 export ASPNETCORE_URLS="http://localhost:$port"
 export ConnectionStrings__Porchlight="$conn"
-export Porchlight__Passkeys__ServerDomain=localhost
+export Porchlight__PublicUrl="http://localhost:$port"
 export Porchlight__SetupToken=e2e-setup-token
 export Porchlight__DataDir="$data"
 export Porchlight__Providers__echo__Kind=echo

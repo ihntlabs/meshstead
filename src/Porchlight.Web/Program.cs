@@ -32,6 +32,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddWolverineHttp();
 
+// Required; the singleton is built when the host starts, so a missing value stops startup with its message.
+builder.Services.AddSingleton(sp => PublicUrl.Read(sp.GetRequiredService<IConfiguration>()));
+builder.Services.AddHostedService<PublicUrlCheck>();
+
 // TLS ends at Traefik on another LAN host. Trust X-Forwarded-* only from the addresses in
 // Porchlight:Proxy:KnownProxies — not even loopback by default.
 builder.Services.AddOptions<ForwardedHeadersOptions>().Configure<IConfiguration>((o, config) =>

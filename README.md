@@ -39,15 +39,16 @@ reverse proxy (Traefik here) terminates TLS and forwards to it.
 
 ```bash
 cd deploy
-cp .env.example .env        # set POSTGRES_PASSWORD, provider keys, and the proxy's IP
+cp .env.example .env        # set POSTGRES_PASSWORD, PublicUrl, provider keys, and the proxy's IP
 docker compose up -d --build
 curl -s http://localhost:8780/health   # → ok
 docker compose exec core cat /data/setup-token   # first run only: the setup token
 ```
 
 Then open the site, enter the setup token, name your circle, and register your passkey.
-Passkeys are bound to the hostname (`Porchlight:Passkeys:ServerDomain`), so set it before anyone
-registers.
+`Porchlight:PublicUrl` (env `Porchlight__PublicUrl`) is required: the address people open Porchlight at,
+for example `https://porchlight.example.org`. Porchlight will not start without it. Passkeys are bound to its
+hostname, so set it before anyone registers. (`Porchlight:Passkeys:ServerDomain` overrides the hostname only.)
 
 **When agents speak in shared rooms.** In a private room the agent answers everything. In a shared
 room an agent answers when someone names it (`@carlos` must be answered; a plain "Carlos" may be
