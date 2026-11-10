@@ -11,6 +11,9 @@ async function mountPage(models: { models: string[] | null; error?: string | nul
     'GET /api/agents': { status: 200, body: [carlos] },
     'GET /api/admin/providers': { status: 200, body: ['deepseek'] },
     'GET /api/admin/providers/deepseek/models': { status: 200, body: models },
+    // The page sits inside the app shell, which loads the room directory.
+    'GET /api/rooms': { status: 200, body: [] },
+    'GET /api/people': { status: 200, body: [] },
   })
   const pinia = createPinia()
   setActivePinia(pinia)
