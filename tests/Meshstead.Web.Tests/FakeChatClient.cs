@@ -1,9 +1,26 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Meshstead.Agents;
 using Meshstead.Providers;
 
 namespace Meshstead.Web.Tests;
+
+/// <summary>One scripted tool call a fake model step answers with.</summary>
+public sealed record FakeCall(string CallId, string Name, string ArgumentsJson);
+
+/// <summary>
+/// One scripted model step: optional text, tool calls, token usage, a thrown error, and a finish
+/// reason. Consumed one per call, in order, by a <see cref="FakeChatClient"/>.
+/// </summary>
+public sealed record FakeStep(
+    string? Text = null,
+    IReadOnlyList<FakeCall>? Calls = null,
+    long? InputTokens = null,
+    long? OutputTokens = null,
+    long? CachedInputTokens = null,
+    Exception? Throw = null,
+    ChatFinishReason? Finish = null);
 
 /// <summary>Scripted model for turn tests. Records every prompt it receives.</summary>
 public sealed class FakeChatClient : IChatClient
@@ -11,6 +28,7 @@ public sealed class FakeChatClient : IChatClient
     private readonly Lock _lock = new();
     private readonly List<IList<ChatMessage>> _calls = [];
     private readonly List<IList<AITool>> _tools = [];
+    private readonly Queue<FakeStep> _script = new();
     private TaskCompletionSource? _gate;
     private (TaskCompletionSource Reached, TaskCompletionSource Release)? _midStream;
 
@@ -39,9 +57,15 @@ public sealed class FakeChatClient : IChatClient
     /// </summary>
     public void BlockNextCallAfterFirstChunk(TaskCompletionSource reached, TaskCompletionSource release) { lock (_lock) _midStream = (reached, release); }
 
+    /// <summary>Queues scripted steps; the next calls consume them in order, one step per call.</summary>
+    public void Script(params FakeStep[] steps)
+    {
+        lock (_lock) foreach (var step in steps) _script.Enqueue(step);
+    }
+
     public void Reset()
     {
-        lock (_lock) { _calls.Clear(); _tools.Clear(); _gate = null; _midStream = null; }
+        lock (_lock) { _calls.Clear(); _tools.Clear(); _gate = null; _midStream = null; _script.Clear(); }
         SendMessage = null;
         Reply = _ => "ok";
         ThrowAfterChunks = null;
@@ -50,10 +74,38 @@ public sealed class FakeChatClient : IChatClient
 
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
+        TaskCompletionSource? gate = null;
+        FakeStep? step = null;
+        lock (_lock)
+        {
+            if (_script.Count > 0)
+            {
+                step = _script.Dequeue();
+                _calls.Add(messages.ToList());
+                _tools.Add(options?.Tools?.ToList() ?? []);
+                gate = _gate;
+                _gate = null;
+            }
+        }
+
+        if (step is not null)
+        {
+            if (gate is not null) await gate.Task.WaitAsync(cancellationToken);
+            if (step.Throw is { } ex) throw ex;
+            var contents = new List<AIContent>();
+            if (step.Text is { Length: > 0 }) contents.Add(new TextContent(step.Text));
+            contents.AddRange((step.Calls ?? []).Select(BuildCallContent));
+            var response = new ChatResponse([new ChatMessage(ChatRole.Assistant, contents)])
+            {
+                Usage = BuildUsage(step),
+                FinishReason = step.Finish
+            };
+            return response;
+        }
+
         if (options?.Tools is { Count: > 0 } tools)
         {
             int call;
-            TaskCompletionSource? gate;
             int? throwAfter;
             lock (_lock)
             {
@@ -85,22 +137,65 @@ public sealed class FakeChatClient : IChatClient
     {
         int call;
         TaskCompletionSource? gate;
-        (TaskCompletionSource Reached, TaskCompletionSource Release)? midStream;
-        int? throwAfter;
+        (TaskCompletionSource Reached, TaskCompletionSource Release)? midStream = null;
+        int? throwAfter = null;
+        FakeStep? step = null;
         lock (_lock)
         {
             _calls.Add(messages.ToList());
-            _tools.Add([]);
+            _tools.Add(options?.Tools?.ToList() ?? []);
             call = _calls.Count;
             gate = _gate;
             _gate = null;
-            midStream = _midStream;
-            _midStream = null;
-            throwAfter = ThrowAfterChunks;
-            ThrowAfterChunks = null;
+            if (_script.Count > 0) step = _script.Dequeue();
+            else
+            {
+                midStream = _midStream;
+                _midStream = null;
+                throwAfter = ThrowAfterChunks;
+                ThrowAfterChunks = null;
+            }
         }
 
         if (gate is not null) await gate.Task.WaitAsync(cancellationToken);
+
+        if (step is not null)
+        {
+            if (step.Throw is { } ex) throw ex;
+
+            var textChunks = step.Text is { Length: > 0 } text
+                ? text.Chunk(Math.Max(1, text.Length / 3)).Select(c => new string(c)).ToList()
+                : new List<string>();
+            var calls = step.Calls ?? [];
+            var hasUsage = step.InputTokens is not null || step.OutputTokens is not null || step.CachedInputTokens is not null;
+            var total = textChunks.Count + calls.Count + (hasUsage ? 1 : 0);
+            if (total == 0 && step.Finish is not null) total = 1;
+            var yielded = 0;
+
+            foreach (var chunk in textChunks)
+            {
+                await Task.Yield();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, chunk) { FinishReason = FinishFor() };
+            }
+            foreach (var c in calls)
+            {
+                await Task.Yield();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, new List<AIContent> { BuildCallContent(c) }) { FinishReason = FinishFor() };
+            }
+            if (hasUsage)
+            {
+                await Task.Yield();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [new UsageContent(BuildUsage(step)!)]) { FinishReason = FinishFor() };
+            }
+            if (!hasUsage && textChunks.Count == 0 && calls.Count == 0 && step.Finish is not null)
+            {
+                await Task.Yield();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, "") { FinishReason = step.Finish };
+            }
+            yield break;
+
+            ChatFinishReason? FinishFor() => ++yielded == total ? step.Finish : null;
+        }
 
         var reply = Reply(call);
         var chunks = reply.Chunk(Math.Max(1, reply.Length / 3)).Select(c => new string(c)).ToList();
@@ -116,6 +211,29 @@ public sealed class FakeChatClient : IChatClient
             }
         }
         if (throwAfter is { } m && m >= chunks.Count) throw new HttpRequestException("fake provider exploded");
+    }
+
+    private static FunctionCallContent BuildCallContent(FakeCall call)
+    {
+        try
+        {
+            return new FunctionCallContent(call.CallId, call.Name, JsonSerializer.Deserialize<Dictionary<string, object?>>(call.ArgumentsJson));
+        }
+        catch (JsonException ex)
+        {
+            return new FunctionCallContent(call.CallId, call.Name, null) { Exception = ex };
+        }
+    }
+
+    private static UsageDetails? BuildUsage(FakeStep step)
+    {
+        if (step.InputTokens is null && step.OutputTokens is null && step.CachedInputTokens is null) return null;
+        return new UsageDetails
+        {
+            InputTokenCount = step.InputTokens,
+            OutputTokenCount = step.OutputTokens,
+            CachedInputTokenCount = step.CachedInputTokens
+        };
     }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => serviceType.IsInstanceOfType(this) ? this : null;
