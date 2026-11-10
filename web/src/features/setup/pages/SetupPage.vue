@@ -27,7 +27,7 @@ const inviteCode = ref('')
 
 function setupError(e: unknown): string {
   if (e instanceof ApiError && e.status === 403) return "That setup link has expired or isn't valid. Print a new one with setup-link."
-  if (e instanceof ApiError && e.status === 409) return 'Porchlight is already set up here. Sign in instead.'
+  if (e instanceof ApiError && e.status === 409) return 'Meshstead is already set up here. Sign in instead.'
   if (e instanceof ApiError && e.status === 400) return e.message
   return `Setup didn't finish: ${e instanceof Error ? e.message : 'unknown error'}.`
 }
@@ -65,7 +65,7 @@ async function submit() {
   <AuthLayout>
     <form v-if="token || inviteCode" class="flex flex-col gap-6" @submit.prevent="submit">
       <div class="flex flex-col gap-3">
-        <h1 class="font-serif text-[2rem] leading-tight font-semibold">Set up Porchlight</h1>
+        <h1 class="font-serif text-[2rem] leading-tight font-semibold">Set up Meshstead</h1>
         <p class="font-serif text-lg text-muted-foreground">
           You'll be the first person here and its admin. After this, you can invite everyone else.
         </p>
@@ -88,12 +88,12 @@ async function submit() {
     </form>
     <div v-else class="flex flex-col gap-6">
       <div class="flex flex-col gap-3">
-        <h1 class="font-serif text-[2rem] leading-tight font-semibold">Set up Porchlight</h1>
+        <h1 class="font-serif text-[2rem] leading-tight font-semibold">Set up Meshstead</h1>
       </div>
       <Alert>
         <AlertDescription>
           Open the setup link from the server log. To print it again, run
-          <code class="font-mono text-sm">cd deploy &amp;&amp; docker compose exec core dotnet Porchlight.Web.dll setup-link</code>.
+          <code class="font-mono text-sm">cd deploy &amp;&amp; docker compose exec core dotnet Meshstead.Web.dll setup-link</code>.
         </AlertDescription>
       </Alert>
     </div>

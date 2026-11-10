@@ -13,7 +13,7 @@ dist/
 web/test-results/
 web/playwright-report/
 # Built web app
-src/Porchlight.Web/wwwroot/
+src/Meshstead.Web/wwwroot/
 # Local
 .env
 .idea/
@@ -22,5 +22,5 @@ src/Porchlight.Web/wwwroot/
 .superpowers/
 
 # Wolverine pre-generated code (written during the Docker build)
-src/Porchlight.Web/Internal/Generated/
+src/Meshstead.Web/Internal/Generated/
 deploy/.env

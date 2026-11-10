@@ -8,7 +8,7 @@
 @custom-variant dark (@media (prefers-color-scheme: dark));
 
 /*
-  Porchlight — a screened porch at dusk. Mapped onto shadcn-vue's token names:
+  Meshstead — a screened porch at dusk. Mapped onto shadcn-vue's token names:
   background = porch screen, card/popover/secondary = clapboard, foreground = evening ink,
   muted-foreground = shutter, accent = haint blue (the agent's voice), primary = the porch lamp.
 */

@@ -40,7 +40,7 @@ async function create() {
       <div class="flex flex-col gap-3">
         <h1 class="font-serif text-[2rem] leading-tight font-semibold">You're invited in</h1>
         <p class="font-serif text-lg text-muted-foreground">
-          Porchlight signs you in with a passkey instead of a password. Your phone or computer will ask for your fingerprint,
+          Meshstead signs you in with a passkey instead of a password. Your phone or computer will ask for your fingerprint,
           face or PIN, and that's all you'll need from now on.
         </p>
       </div>

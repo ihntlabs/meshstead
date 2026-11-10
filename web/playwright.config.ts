@@ -1,6 +1,6 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const port = Number(process.env.PORCHLIGHT_E2E_PORT ?? 5180)
+const port = Number(process.env.MESHSTEAD_E2E_PORT ?? 5180)
 
 export default defineConfig({
   testDir: './e2e',

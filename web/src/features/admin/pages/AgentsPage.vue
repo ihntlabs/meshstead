@@ -156,7 +156,7 @@ async function save() {
             <Field>
               <FieldLabel for="agent-soul">Persona (SOUL.md)</FieldLabel>
               <Textarea id="agent-soul" v-model="form.soul" class="min-h-[22rem] font-mono text-sm leading-relaxed" spellcheck="true" />
-              <FieldDescription>Markdown. Porchlight adds who is in the conversation automatically; you don't need to.</FieldDescription>
+              <FieldDescription>Markdown. Meshstead adds who is in the conversation automatically; you don't need to.</FieldDescription>
             </Field>
             <Button type="submit" size="lg" class="self-start" :disabled="busy || !form.provider">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
           </FieldGroup>

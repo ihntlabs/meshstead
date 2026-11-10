@@ -1,0 +1,77 @@
+using System.Text.RegularExpressions;
+using Meshstead.Rooms;
+
+namespace Meshstead.Addressing;
+
+public sealed record RoomAgent(string Id, string DisplayName);
+public sealed record PlannedTurn(string Agent, TurnMode Mode, bool NamedPlainly);
+public sealed record Ending(string Agent, DisengageReason Reason, DateTimeOffset At);
+public sealed record AddressingDecision(IReadOnlyList<Ending> Ended, IReadOnlyList<string> Engage, IReadOnlyList<PlannedTurn> Turns);
+
+/// <summary>
+/// Who answers a person's message. Private rooms: the room's agent, always. Group rooms: an agent
+/// answers when named (<c>@id</c> must answer; a bare display name may pass), or, while listening
+/// in the thread, may answer a message that names nobody else. Listening ends when idle or drifted.
+/// </summary>
+public static class Addressing
+{
+    private static readonly AddressingDecision Nothing = new([], [], []);
+
+    public static AddressingDecision Decide(string text, RoomKind kind, IReadOnlyList<RoomAgent> agents, IReadOnlyCollection<string> otherPeopleNames,
+        IReadOnlyDictionary<string, Engagement> engaged, DateTimeOffset now, EngagementSettings settings)
+    {
+        if (kind == RoomKind.Private)
+            return agents.Count == 0 ? Nothing : new([], [], [new PlannedTurn(agents[0].Id, TurnMode.Required, false)]);
+
+        var named = new List<(RoomAgent Agent, int Position, bool At)>();
+        foreach (var agent in agents)
+        {
+            var at = FindMention(text, agent.Id);
+            // A bare name shared with a person in the room is ambiguous: only @id addresses the agent then.
+            var bare = otherPeopleNames.Contains(agent.DisplayName, StringComparer.OrdinalIgnoreCase) ? null : FindWord(text, agent.DisplayName);
+            if (at is { } a) named.Add((agent, Math.Min(a, bare ?? a), true));
+            else if (bare is { } b) named.Add((agent, b, false));
+        }
+
+        var personNamed = otherPeopleNames.Any(n => FindWord(text, n) is not null);
+        bool IsNamed(string id) => named.Any(n => n.Agent.Id == id);
+
+        var ended = new List<Ending>();
+        var listening = new List<string>();
+        foreach (var (id, e) in engaged.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (!agents.Any(a => a.Id == id)) continue; // no longer in the room
+            if (now - e.LastActivity >= settings.Idle) ended.Add(new Ending(id, DisengageReason.Idle, e.LastActivity + settings.Idle));
+            else if (!IsNamed(id) && e.PeopleMessagesSince >= settings.DriftMessages) ended.Add(new Ending(id, DisengageReason.Drift, now));
+            else listening.Add(id);
+        }
+
+        var ordered = named.OrderBy(n => n.Position).ToList();
+        var turns = ordered.Where(n => n.At).Select(n => new PlannedTurn(n.Agent.Id, TurnMode.Required, false))
+            .Concat(ordered.Where(n => !n.At).Select(n => new PlannedTurn(n.Agent.Id, TurnMode.Optional, true)))
+            .Concat(listening
+                .Where(id => !IsNamed(id) && !personNamed && named.Count == 0) // addressed to someone else → stay out
+                .Select(id => new PlannedTurn(id, TurnMode.Optional, false)))
+            .ToList();
+
+        return new AddressingDecision(ended, ordered.Select(n => n.Agent.Id).ToList(), turns);
+    }
+
+    /// <summary><c>@id</c> as its own token: not inside a word, an email address or a path.</summary>
+    private static int? FindMention(string text, string id)
+    {
+        var m = Regex.Match(text, $@"(?<![\w@./-])@{Regex.Escape(id)}(?![\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return m.Success ? m.Index : null;
+    }
+
+    /// <summary>
+    /// A name as a whole word, any case; "Carlos's" counts, "Carloss" doesn't. A name that is part of
+    /// an address or path (<c>jeff@carlos.com</c>, <c>x.io/@carlos</c>) doesn't count either.
+    /// </summary>
+    private static int? FindWord(string text, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        var m = Regex.Match(text, $@"(?<![\w@/.-]){Regex.Escape(name.Trim())}(?!\w|[.@/-]\w)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        return m.Success ? m.Index : null;
+    }
+}

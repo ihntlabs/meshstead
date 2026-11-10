@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Meshstead.Abstractions/Meshstead.Abstractions.csproj" />
+    <Project Path="src/Meshstead.Agent/Meshstead.Agent.csproj" />
+    <Project Path="src/Meshstead.Core/Meshstead.Core.csproj" />
+    <Project Path="src/Meshstead.Web/Meshstead.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Meshstead.Core.Tests/Meshstead.Core.Tests.csproj" />
+    <Project Path="tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj" />
+  </Folder>
+</Solution>

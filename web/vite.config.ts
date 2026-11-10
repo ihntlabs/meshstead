@@ -5,7 +5,7 @@ import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vite'
 
 // The ASP.NET host serves the built app from wwwroot; in development Vite proxies to it.
-const api = process.env.PORCHLIGHT_API ?? 'http://localhost:5000'
+const api = process.env.MESHSTEAD_API ?? 'http://localhost:5000'
 
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
@@ -19,7 +19,7 @@ export default defineConfig({
     },
   },
   build: {
-    outDir: '../src/Porchlight.Web/wwwroot',
+    outDir: '../src/Meshstead.Web/wwwroot',
     emptyOutDir: true,
   },
   test: {

@@ -1,4 +1,4 @@
-/** An HTTP failure from the Porchlight API, carrying the status and the server's problem title. */
+/** An HTTP failure from the Meshstead API, carrying the status and the server's problem title. */
 export class ApiError extends Error {
   readonly status: number
 

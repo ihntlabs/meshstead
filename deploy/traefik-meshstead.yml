@@ -1,0 +1,17 @@
+# Traefik file-provider dynamic config for Meshstead. Drop into the Traefik host's dynamic
+# config directory. Uses the existing TLS resolver; change `certResolver` to match yours.
+http:
+  routers:
+    meshstead:
+      rule: Host(`porchlight.homelab.familytimeoverland.org`)
+      entryPoints:
+        - websecure
+      service: meshstead
+      tls:
+        certResolver: letsencrypt
+  services:
+    meshstead:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: http://10.0.0.11:8780

@@ -1,0 +1,325 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.Client;
+using Meshstead.Rooms;
+using Meshstead.Turns;
+using Meshstead.Web.Chat;
+using Wolverine.Tracking;
+
+namespace Meshstead.Web.Tests.Api;
+
+/// <summary>A test client: every server event is recorded as (name, payload) in arrival order.</summary>
+public sealed class HubClient : IAsyncDisposable
+{
+    public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged"];
+    public static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
+
+    private readonly ConcurrentQueue<(string Name, JsonElement Payload)> _received = new();
+    private readonly List<(Func<string, JsonElement, bool> Match, TaskCompletionSource<JsonElement> Tcs)> _waiters = [];
+    private readonly Lock _lock = new();
+
+    public required HubConnection Connection { get; init; }
+
+    public IReadOnlyList<(string Name, JsonElement Payload)> Received => _received.ToList();
+
+    public static async Task<HubClient> ConnectAsync(MeshsteadFixture f, Guid person)
+    {
+        var server = f.Host.Server;
+        var connection = new HubConnectionBuilder()
+            .WithUrl(new Uri(server.BaseAddress, "/hubs/chat"), o =>
+            {
+                o.Transports = HttpTransportType.LongPolling;
+                o.HttpMessageHandlerFactory = _ => server.CreateHandler();
+                o.Headers[TestAuthHandler.HeaderName] = person.ToString();
+            })
+            .Build();
+        var client = new HubClient { Connection = connection };
+        foreach (var name in Events)
+            connection.On<JsonElement>(name, payload => client.Record(name, payload));
+        await connection.StartAsync();
+        return client;
+    }
+
+    private void Record(string name, JsonElement payload)
+    {
+        _received.Enqueue((name, payload));
+        lock (_lock)
+        {
+            foreach (var w in _waiters.Where(w => w.Match(name, payload)).ToList())
+            {
+                w.Tcs.TrySetResult(payload);
+                _waiters.Remove(w);
+            }
+        }
+    }
+
+    /// <summary>Completes when an event matching <paramref name="match"/> arrives (or has arrived).</summary>
+    public Task<JsonElement> WaitForAsync(Func<string, JsonElement, bool> match)
+    {
+        lock (_lock)
+        {
+            foreach (var (name, payload) in _received)
+                if (match(name, payload)) return Task.FromResult(payload);
+            var tcs = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _waiters.Add((match, tcs));
+            return tcs.Task.WaitAsync(Wait);
+        }
+    }
+
+    public Task JoinAsync(Guid thread) => Connection.InvokeAsync("JoinThread", thread);
+
+    public void Clear() => _received.Clear();
+
+    public async ValueTask DisposeAsync() => await Connection.DisposeAsync();
+}
+
+[Collection("meshstead")]
+public class HubTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private static bool Is(string name, JsonElement p, string expected, string? text = null) =>
+        name == expected && (text is null || p.GetProperty("text").GetString() == text);
+
+    private Task Post(Guid person, Guid thread, string text) =>
+        f.Host.Scenario(s => { s.AsPerson(person); s.Post.Json(new { text }).ToUrl($"/api/threads/{thread}/messages"); s.StatusCodeShouldBe(202); });
+
+    [Fact]
+    public async Task member_receives_agent_reply_stream()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        f.Model.Reply = _ => "hello from jules";
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await jeff.JoinAsync(fam.GThread);
+
+        await Post(fam.Jeff, fam.GThread, "@jules hi");
+        await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+
+        var events = jeff.Received.ToList();
+        var started = events.FindIndex(e => e.Name == "turnStarted");
+        var firstDelta = events.FindIndex(e => e.Name == "turnDelta");
+        var reply = events.FindIndex(e => e.Name == "messagePosted" && e.Payload.GetProperty("authorKind").GetString() == "Agent");
+        var completed = events.FindIndex(e => e.Name == "turnCompleted");
+
+        started.ShouldBeGreaterThanOrEqualTo(0);
+        firstDelta.ShouldBeGreaterThan(started);
+        reply.ShouldBeGreaterThan(firstDelta);
+        completed.ShouldBeGreaterThan(reply);
+
+        var turnId = events[started].Payload.GetProperty("turnId").GetGuid();
+        events[started].Payload.GetProperty("threadId").GetGuid().ShouldBe(fam.GThread);
+        events[started].Payload.GetProperty("agent").GetString().ShouldBe("jules");
+        events[firstDelta].Payload.GetProperty("turnId").GetGuid().ShouldBe(turnId);
+        string.Concat(events.Where(e => e.Name == "turnDelta").Select(e => e.Payload.GetProperty("text").GetString())).ShouldBe("hello from jules");
+        var posted = events[reply].Payload;
+        posted.GetProperty("text").GetString().ShouldBe("hello from jules");
+        posted.GetProperty("authorId").GetString().ShouldBe("jules");
+        posted.GetProperty("authorName").GetString().ShouldBe("Jules");
+        posted.GetProperty("threadId").GetGuid().ShouldBe(fam.GThread);
+        posted.GetProperty("turnId").GetGuid().ShouldBe(turnId);
+        events[completed].Payload.GetProperty("turnId").GetGuid().ShouldBe(turnId);
+    }
+
+    [Fact]
+    public async Task person_message_is_broadcast_to_room_members()
+    {
+        var fam = await f.FamilyAsync();
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        await amanda.JoinAsync(fam.GThread);
+
+        await Post(fam.Jeff, fam.GThread, "dinner at 6");
+
+        var posted = await amanda.WaitForAsync((n, p) => Is(n, p, "messagePosted", "dinner at 6"));
+        posted.GetProperty("authorKind").GetString().ShouldBe("Person");
+        posted.GetProperty("authorId").GetString().ShouldBe(fam.Jeff.ToString());
+        posted.GetProperty("authorName").GetString().ShouldBe("Jeff");
+        posted.GetProperty("turnId").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task turn_failure_is_broadcast_with_a_clear_message()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        f.Model.ThrowAfterChunks = 1;
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await jeff.JoinAsync(fam.GThread);
+
+        await Post(fam.Jeff, fam.GThread, "@jules hi");
+
+        var failed = await jeff.WaitForAsync((n, _) => n == "turnFailed");
+        failed.GetProperty("message").GetString().ShouldBe("Jules couldn't answer just now — try again.");
+    }
+
+    [Fact]
+    public async Task turn_failure_detail_reaches_admins_only()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        f.Model.ThrowAfterChunks = 1;
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);     // admin
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda); // member
+        await jeff.JoinAsync(fam.GThread);
+        await amanda.JoinAsync(fam.GThread);
+
+        await Post(fam.Amanda, fam.GThread, "@jules hi");
+
+        var toJeff = await jeff.WaitForAsync((n, _) => n == "turnFailed");
+        var toAmanda = await amanda.WaitForAsync((n, _) => n == "turnFailed");
+        toJeff.GetProperty("detail").GetString().ShouldNotBeNull().ShouldContain("fake provider exploded");
+        toAmanda.GetProperty("message").GetString().ShouldBe("Jules couldn't answer just now — try again.");
+        toAmanda.TryGetProperty("detail", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task non_member_cannot_join()
+    {
+        var fam = await f.FamilyAsync();
+        await using var gus = await HubClient.ConnectAsync(f, fam.Gus);
+        var e = await Should.ThrowAsync<HubException>(() => gus.JoinAsync(fam.GThread));
+        e.Message.ShouldContain("not found");
+        await Should.ThrowAsync<HubException>(() => gus.JoinAsync(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public async Task unauthenticated_cannot_connect()
+    {
+        var server = f.Host.Server;
+        await using var anonymous = new HubConnectionBuilder()
+            .WithUrl(new Uri(server.BaseAddress, "/hubs/chat"), o =>
+            {
+                o.Transports = HttpTransportType.LongPolling;
+                o.HttpMessageHandlerFactory = _ => server.CreateHandler();
+            })
+            .Build();
+        await Should.ThrowAsync<HttpRequestException>(() => anonymous.StartAsync());
+    }
+
+    [Fact]
+    public async Task removed_member_stops_receiving_messages()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        await jeff.JoinAsync(fam.GThread);
+        await amanda.JoinAsync(fam.GThread);
+
+        // Prove Amanda's connection is live first.
+        await Post(fam.Jeff, fam.GThread, "@jules before");
+        await amanda.WaitForAsync((n, _) => n == "turnCompleted");
+        await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); });
+        amanda.Clear();
+        jeff.Clear();
+
+        await Post(fam.Jeff, fam.GThread, "@jules after");
+        await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+
+        amanda.Received.ShouldBeEmpty();
+        await Should.ThrowAsync<HubException>(() => amanda.JoinAsync(fam.GThread));
+    }
+
+    private async Task SetPeopleDirectlyAsync(Guid room, params Guid[] people)
+    {
+        // Bypasses the endpoint, so no RoomPeopleChanged is published.
+        await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+        var r = (await session.LoadAsync<Room>(room))!;
+        r.People = [.. people];
+        session.Store(r);
+        await session.SaveChangesAsync();
+    }
+
+    [Fact]
+    public async Task send_time_membership_check_stops_a_removed_member_on_its_own()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        await jeff.JoinAsync(fam.GThread);
+        await amanda.JoinAsync(fam.GThread);
+
+        await SetPeopleDirectlyAsync(fam.G, fam.Jeff); // Amanda's connection is still in the thread's group
+        await Post(fam.Jeff, fam.GThread, "@jules after");
+        await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+
+        amanda.Received.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task room_people_changed_removes_connections_from_the_rooms_threads()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        await jeff.JoinAsync(fam.GThread);
+        await amanda.JoinAsync(fam.GThread);
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _context =>
+            await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); })));
+
+        // Re-admit Amanda behind the API's back: her old connection must not be in the thread any more.
+        await SetPeopleDirectlyAsync(fam.G, fam.Jeff, fam.Amanda);
+        await Post(fam.Jeff, fam.GThread, "@jules after");
+        await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+
+        amanda.Received.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task room_people_changed_evicts_the_cached_membership_mid_stream()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        f.Model.Reply = _ => "hello there friend"; // three chunks
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.BlockNextCallAfterFirstChunk(reached, release);
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        await jeff.JoinAsync(fam.GThread);
+        await amanda.JoinAsync(fam.GThread);
+
+        await Post(fam.Jeff, fam.GThread, "@jules hi");
+        // The first delta is delivered to Amanda, so the room's membership is cached with her in it.
+        await amanda.WaitForAsync((n, _) => n == "turnDelta");
+        await reached.Task.WaitAsync(HubClient.Wait);
+
+        // Her connection is still in the thread (nothing has dropped it), so only the evicted cache can stop her.
+        await SetPeopleDirectlyAsync(fam.G, fam.Jeff);
+        var services = f.Host.Services;
+        await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(fam.G, []), services.GetRequiredService<IDocumentStore>(),
+            services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
+            services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
+        release.SetResult();
+        await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+
+        jeff.Received.Count(e => e.Name == "turnDelta").ShouldBe(3);
+        amanda.Received.Count(e => e.Name == "turnDelta").ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task tagged_message_not_broadcast_to_amanda()
+    {
+        var fam = await f.FamilyAsync();
+        await f.EmployerWallAsync(fam.Jeff);
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        await jeff.JoinAsync(fam.GThread);
+        await amanda.JoinAsync(fam.GThread);
+
+        var secret = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["employer"]);
+        var open = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "dinner at 6");
+        var notifier = f.Host.Services.GetRequiredService<ITurnNotifier>();
+        await using (var q = f.Query())
+        {
+            await notifier.MessagePosted((await q.LoadAsync<MessageRecord>(secret))!);
+            await notifier.MessagePosted((await q.LoadAsync<MessageRecord>(open))!);
+        }
+
+        await jeff.WaitForAsync((n, p) => Is(n, p, "messagePosted", "bonus is 9000"));
+        // Delivery per connection is ordered: once Amanda has the second message, the first was never sent to her.
+        await amanda.WaitForAsync((n, p) => Is(n, p, "messagePosted", "dinner at 6"));
+        amanda.Received.ShouldNotContain(e => e.Name == "messagePosted" && e.Payload.GetProperty("text").GetString() == "bonus is 9000");
+    }
+}

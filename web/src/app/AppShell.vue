@@ -15,7 +15,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/shared/ui/dropdown-menu'
-import PorchLight from '@/shared/ui/PorchLight.vue'
+import Lantern from '@/shared/ui/Lantern.vue'
 
 /** `sidebarOnly`: on phones, the sidebar is the whole page (the room list). */
 defineProps<{ sidebarOnly?: boolean; answering?: boolean }>()
@@ -54,9 +54,9 @@ const adminLinks = [
       )"
     >
       <div class="flex items-center gap-3 px-5 pt-5 pb-4">
-        <PorchLight :size="36" start-lit :answering="answering" />
+        <Lantern :size="36" start-lit :answering="answering" />
         <div class="flex min-w-0 flex-col">
-          <span class="font-serif text-lg leading-tight font-semibold">Porchlight</span>
+          <span class="font-serif text-lg leading-tight font-semibold">Meshstead</span>
           <span class="truncate text-sm text-muted-foreground">{{ session.me?.circleName }}</span>
         </div>
       </div>

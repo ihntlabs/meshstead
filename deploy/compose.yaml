@@ -1,13 +1,13 @@
-# Porchlight on APPSVR2. Only port 8780 is published; Traefik (another LAN host) terminates TLS.
-#   cd /srv/porchlight && docker compose up -d --build
-name: porchlight
+# Meshstead on APPSVR2. Only port 8780 is published; Traefik (another LAN host) terminates TLS.
+#   cd /srv/meshstead && docker compose up -d --build
+name: meshstead
 
 services:
   core:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: porchlight:local
+    image: meshstead:local
     restart: unless-stopped
     ports:
       - "8780:8080"
@@ -18,7 +18,7 @@ services:
       - core-data:/data
     env_file: .env
     environment:
-      ConnectionStrings__Porchlight: "Host=postgres;Port=5432;Database=porchlight;Username=porchlight;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      ConnectionStrings__Meshstead: "Host=postgres;Port=5432;Database=meshstead;Username=meshstead;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -36,15 +36,15 @@ services:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
     environment:
-      POSTGRES_USER: porchlight
+      POSTGRES_USER: meshstead
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
-      POSTGRES_DB: porchlight
+      POSTGRES_DB: meshstead
     volumes:
       - pg-data:/var/lib/postgresql/data
     cpus: 1
     mem_limit: 1g
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U porchlight -d porchlight"]
+      test: ["CMD-SHELL", "pg_isready -U meshstead -d meshstead"]
       interval: 10s
       timeout: 5s
       retries: 10
