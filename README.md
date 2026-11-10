@@ -47,11 +47,15 @@ docker compose logs core | grep "set up Porchlight"   # first run only: the setu
 
 Then open the setup link from the log (`https://<your host>/setup#token=...`), name your circle, and
 register your passkey. The token rides in the link's fragment, so it never reaches a proxy or access
-log, and the page removes it from the address bar. To print the link again before setup is done:
+log, and the page removes it from the address bar. To print the link again (from the repo root):
 
 ```bash
-docker compose exec core dotnet Porchlight.Web.dll setup-link   # exit 1 once Porchlight is set up
+cd deploy && docker compose exec core dotnet Porchlight.Web.dll setup-link
 ```
+
+With a generated token (the default) it exits 1 once Porchlight is set up, because the token is gone.
+With `Porchlight:SetupToken` configured it always prints the link, set up or not; the link stops working
+once setup is done.
 
 `Porchlight:PublicUrl` (env `Porchlight__PublicUrl`) is required: the address people open Porchlight at,
 for example `https://porchlight.example.org`. Porchlight will not start without it. Passkeys are bound to its
@@ -87,9 +91,17 @@ says so (`DurabilityMode.Solo`). Two things hold anyway, and two do not:
 - Order is best effort across nodes. Each node's queue keeps one thread's turns in order, but two
   nodes can each pick up a turn for the same thread; the second waits for the first and then runs,
   so a later message can be answered before an earlier one.
+- Even on one node, order is not kept after a crash. A turn left running by a process that died
+  holds its thread until its lease runs out; the turns waiting behind it are rescheduled, and when
+  the lease ends whichever retries first closes the stale turn and runs. Waiting turns can then be
+  answered out of order.
 - Scaling out needs Wolverine's `GlobalPartitioned` messaging over a real broker, so each thread's
   turns are ordered across the cluster, and a SignalR backplane (Redis, say), so live updates reach
   people connected to another node.
+
+**Upgrading an install from before `Porchlight:PublicUrl` existed?** Follow "Upgrading an existing
+install to this version" below instead of the general steps: the new image will not start (and, with
+`restart: unless-stopped`, crash-loops) until `deploy/.env` has the public address.
 
 **Upgrades apply database changes at startup** (Identity migrations and the Marten schema). Take a
 backup first:
@@ -103,26 +115,41 @@ docker compose -f deploy/compose.yaml up -d --build
 destination. Run it nightly from cron. Restore with
 `docker compose exec -T postgres pg_restore -U porchlight -d porchlight --clean < file.dump`.
 
-**Upgrading an existing install to this version.** Two things, once.
+**Upgrading an existing install to this version.** Once, in this order, from the repo root.
 
-1. Add the public address to `deploy/.env` before `docker compose up`. The app refuses to start without it:
+1. Add the public address to `deploy/.env`, before building or starting anything. The app refuses to
+   start without it:
 
    ```env
    Porchlight__PublicUrl=https://<your host>
    ```
 
-2. After the upgrade is running, rebuild the `TurnRecord` and `MessageRecord` projections once. Stop `core`
-   first so nothing writes while they are rebuilt, then run each rebuild in a one-off container (with no
-   events yet, it reports an empty store and does nothing):
+   **Its host must be the hostname your existing passkeys were registered under**, or every sign-in
+   breaks. Before this version that hostname was `Porchlight__Passkeys__ServerDomain` if you set it, and
+   otherwise its old default, `porchlight.homelab.familytimeoverland.org`. If the host people open now
+   differs from it, keep the passkeys working by also setting the old one:
+
+   ```env
+   Porchlight__Passkeys__ServerDomain=<the hostname passkeys were registered under>
+   ```
+
+2. Back up: `./deploy/backup.sh`.
+
+3. Build the new image, and with it rebuild the `TurnRecord` and `MessageRecord` projections once,
+   before the new version first starts. `core` is stopped so nothing writes while they are rebuilt;
+   each rebuild runs in a one-off container of the new image, which also applies the new schema:
 
    ```bash
    cd deploy
+   docker compose build core
    docker compose stop core
    docker compose run --rm core projections rebuild -p TurnRecord
    docker compose run --rm core projections rebuild -p Porchlight.Rooms.MessageRecordProjection
    docker compose up -d core
+   curl -s http://localhost:8780/health   # → ok
    ```
 
-   (`projections list` shows the projection names; `-p` takes one name per run.)
+   (`docker compose run --rm core projections list` shows the projection names; `-p` takes one name per
+   run. On a store with no events yet a rebuild reports an empty store and does nothing.)
 
 `deploy/traefik-porchlight.yml` is a Traefik file-provider route for the hostname.
