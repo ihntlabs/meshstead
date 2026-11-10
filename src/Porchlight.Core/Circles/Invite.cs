@@ -1,0 +1,25 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
+
+namespace Porchlight.Circles;
+
+/// <summary>A one-time code that lets a person register a passkey. The id is the code.</summary>
+public sealed class Invite
+{
+    public static readonly TimeSpan Lifetime = TimeSpan.FromHours(72);
+
+    /// <summary>32 random bytes, base64url without padding.</summary>
+    public string Id { get; set; } = "";
+    public Guid PersonId { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? UsedAt { get; set; }
+
+    public static Invite Issue(Guid personId, DateTimeOffset now) => new()
+    {
+        Id = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32)),
+        PersonId = personId,
+        ExpiresAt = now + Lifetime,
+    };
+
+    public bool IsUsableAt(DateTimeOffset now) => UsedAt is null && now < ExpiresAt;
+}

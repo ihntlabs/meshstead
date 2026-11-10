@@ -1,7 +1,11 @@
+using System.Text.Json.Serialization;
 using JasperFx;
 using JasperFx.CodeGeneration;
 using Marten;
 using Npgsql;
+using Porchlight.Circles;
+using Porchlight.Web.Auth;
+using Porchlight.Web.Setup;
 using Wolverine;
 using Wolverine.Http;
 using Wolverine.Marten;
@@ -9,6 +13,14 @@ using Wolverine.Marten;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddWolverineHttp();
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddSingleton(TimeProvider.System);
+
+builder.Services.AddAuthentication();
+builder.Services.AddPorchlightAuthorization();
+
+builder.Services.AddSingleton<SetupToken>();
+builder.Services.AddScoped<ICircleSnapshotSource, MartenCircleSnapshotSource>();
 
 builder.Services.AddMarten(sp =>
     {
@@ -25,6 +37,9 @@ builder.Services.AddMarten(sp =>
 
         opts.Events.UseMandatoryStreamTypeDeclaration = true;
         opts.DisableNpgsqlLogging = true;
+
+        opts.Schema.For<Person>().Index(p => p.CircleId);
+        opts.Schema.For<Invite>().Index(i => i.PersonId);
         return opts;
     })
     .ApplyAllDatabaseChangesOnStartup()
@@ -33,6 +48,8 @@ builder.Services.AddMarten(sp =>
 
 builder.Host.UseWolverine(opts =>
 {
+    // Under a test host the entry assembly is the test project; pin discovery to this one.
+    opts.ApplicationAssembly = typeof(Program).Assembly;
     opts.Policies.AutoApplyTransactions();
 });
 
@@ -46,9 +63,15 @@ builder.Services.CritterStackDefaults(x =>
     x.Production.AssertAllPreGeneratedTypesExist = true;
 });
 
+// After Marten's own startup work, so the schema exists before we look for a circle.
+builder.Services.AddHostedService<SetupTokenStartup>();
+
 var app = builder.Build();
 
-app.MapGet("/health", () => "ok");
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.MapGet("/health", () => "ok").AllowAnonymous();
 app.MapWolverineEndpoints();
 
 return await app.RunJasperFxCommands(args);
