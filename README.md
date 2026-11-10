@@ -20,7 +20,9 @@ The design lives in `docs/superpowers/specs/2026-11-09-porchlight-design.md`.
 
 ## License
 
-MIT — see `LICENSE`.
+Porchlight is licensed under the GNU Affero General Public License v3.0 only (`AGPL-3.0-only`); see
+`LICENSE`. If you run a modified version as a network service, you must offer its source code to the
+users of that service.
 
 ## Web app
 
