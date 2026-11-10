@@ -37,7 +37,12 @@ public class TurnClaimTests(PorchlightFixture f) : IAsyncLifetime
         var tracked = await f.Host.InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, triggerB, "jules"));
 
         f.Model.Calls.ShouldBeEmpty();
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().ShouldNotContain(s => s.TurnId == TurnFor(triggerB));
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnStarted>().ShouldNotContain(s => s.TurnId == TurnFor(triggerB));
+        // Turn A is left alone: waiting never closes the turn it waits for.
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        await using (var q = f.Query())
+            (await q.LoadAsync<TurnRecord>(TurnFor(triggerA))).ShouldNotBeNull().Status.ShouldBe(TurnStatus.Started);
         var retry = tracked.Scheduled.Envelopes().ShouldHaveSingleItem();
         retry.Message.ShouldBeOfType<RunTurn>().TriggerMessageId.ShouldBe(triggerB);
         // A short wait: the running turn may end any moment.
