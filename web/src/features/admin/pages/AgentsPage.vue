@@ -24,8 +24,15 @@ const chat = useChat()
 
 const isNew = computed(() => editing.value === null)
 
+const pristine = () => Object.values(form.value).every((v) => v === '')
+
 onMounted(async () => {
   ;[agents.value, providers.value] = await Promise.all([listAgents(), listProviders()])
+  // Never reset a form someone has started typing in while the lists loaded.
+  if (!pristine()) {
+    form.value.provider ||= providers.value[0] ?? ''
+    return
+  }
   if (agents.value[0]) edit(agents.value[0])
   else startNew()
 })
