@@ -12,7 +12,10 @@ namespace Porchlight.Web.Chat;
 /// Pushes turn and message events to hub connections. Every send is computed per connection at
 /// send time: the connection's person must be a <em>current</em> member of the room, and for a
 /// message record must pass <see cref="VisibilityPolicy.CanSee"/>. Group membership alone is never
-/// trusted, so a removed person stops receiving immediately, even on an open connection.
+/// trusted, so a removed person stops receiving even on an open connection. Every send except
+/// <see cref="Delta"/> reads the room afresh, so it stops at once. A streamed delta uses
+/// <see cref="RoomMembershipCache"/>, so it can lag removal by up to its <c>MaxAge</c> (1 s) after
+/// the change commits, less when the <c>RoomPeopleChanged</c> handler has already evicted the room.
 /// </summary>
 public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry registry, IDocumentStore store, EngagementSettings engagement, TimeProvider clock, RoomMembershipCache membership) : ITurnNotifier
 {

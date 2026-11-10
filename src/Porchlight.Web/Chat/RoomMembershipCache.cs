@@ -15,7 +15,8 @@ public sealed class RoomMembershipCache(Func<Guid, CancellationToken, Task<IRead
 {
     public static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(1);
 
-    private readonly ConcurrentDictionary<Guid, (IReadOnlySet<Guid> People, DateTimeOffset At)> _entries = new();
+    private readonly Lock _gate = new();
+    private readonly ConcurrentDictionary<Guid, (IReadOnlySet<Guid> People, long At)> _entries = new();
     private long _evictions;
 
     /// <summary>The production loader: the room's people straight from the store.</summary>
@@ -25,22 +26,34 @@ public sealed class RoomMembershipCache(Func<Guid, CancellationToken, Task<IRead
         return await q.LoadAsync<Room>(roomId, ct) is { } room ? room.People.ToHashSet() : null;
     }, clock);
 
+    /// <summary>
+    /// Age is measured with the clock's monotonic timestamp, never the wall clock: a host clock that
+    /// steps backwards must not make an old entry look fresh.
+    /// </summary>
     public async Task<IReadOnlySet<Guid>?> GetAsync(Guid roomId, CancellationToken ct)
     {
-        var now = clock.GetUtcNow();
-        if (_entries.TryGetValue(roomId, out var e) && now - e.At < MaxAge) return e.People;
+        var start = clock.GetTimestamp();
+        if (_entries.TryGetValue(roomId, out var e) && clock.GetElapsedTime(e.At, start) < MaxAge) return e.People;
 
-        var seen = Interlocked.Read(ref _evictions);
+        long seen;
+        lock (_gate) seen = _evictions;
         var people = await load(roomId, ct);
         // An eviction that landed while we were loading may have made this result stale: serve it, don't keep it.
-        if (people is null || Interlocked.Read(ref _evictions) != seen) _entries.TryRemove(roomId, out _);
-        else _entries[roomId] = (people, now);
+        // Compare-then-store and Evict's increment-then-remove share one lock, so no eviction can slip between them.
+        lock (_gate)
+        {
+            if (people is null || _evictions != seen) _entries.TryRemove(roomId, out _);
+            else _entries[roomId] = (people, start);
+        }
         return people;
     }
 
     public void Evict(Guid roomId)
     {
-        Interlocked.Increment(ref _evictions);
-        _entries.TryRemove(roomId, out _);
+        lock (_gate)
+        {
+            _evictions++;
+            _entries.TryRemove(roomId, out _);
+        }
     }
 }
