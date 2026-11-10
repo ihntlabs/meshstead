@@ -1,0 +1,115 @@
+using Porchlight.Rooms;
+using Porchlight.Turns;
+using Wolverine.Tracking;
+
+namespace Porchlight.Web.Tests.Api;
+
+[Collection("porchlight")]
+public class TurnTests(PorchlightFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    [Fact]
+    public async Task agent_reply_is_room_scoped()
+    {
+        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        f.Model.Reply = _ => "hello there";
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "hi");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        var started = events.OfType<TurnStarted>().ShouldHaveSingleItem();
+        var reply = events.OfType<MessagePosted>().Single(m => m.AuthorKind == AuthorKind.Agent);
+        reply.Scope.ShouldBe($"room:{fam.G}");
+        reply.AuthorId.ShouldBe("jules");
+        reply.Text.ShouldBe("hello there");
+        reply.TurnId.ShouldBe(started.TurnId);
+        reply.Tags.ShouldBeEmpty();
+        reply.SharedWith.ShouldBeEmpty();
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem().TurnId.ShouldBe(started.TurnId);
+
+        (await f.MessagesAsync(fam.Amanda, fam.GThread)).Texts().ShouldBe(["hi", "hello there"]);
+    }
+
+    [Fact]
+    public async Task no_default_agent_means_no_turn()
+    {
+        var fam = await f.FamilyAsync(groupDefaultAgent: null, provider: "fake");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "hi");
+        f.Model.Calls.ShouldBeEmpty();
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task provider_failure_marks_turn_failed_and_stores_no_partial_reply()
+    {
+        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        f.Model.Reply = _ => "this reply will be cut short";
+        f.Model.ThrowAfterChunks = 2;
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "hi");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        var failed = events.OfType<TurnFailed>().ShouldHaveSingleItem();
+        failed.TurnId.ShouldBe(events.OfType<TurnStarted>().Single().TurnId);
+        events.OfType<TurnCompleted>().ShouldBeEmpty();
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldBeEmpty();
+
+        await using (var q = f.Query())
+            (await q.LoadAsync<ConversationThread>(fam.GThread))!.ActiveTurn.ShouldBeNull();
+
+        f.Model.Reply = _ => "recovered";
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "again");
+
+        events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["recovered"]);
+    }
+
+    [Fact]
+    public async Task provider_timeout_marks_turn_failed()
+    {
+        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        f.Host.Services.GetRequiredService<TurnSettings>().Timeout = TimeSpan.FromMilliseconds(500);
+        f.Model.BlockNextCall(new TaskCompletionSource()); // never released
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "hi");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnFailed>().ShouldHaveSingleItem();
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task two_quick_messages_get_two_ordered_turns()
+    {
+        var fam = await f.FamilyAsync(groupDefaultAgent: "jules", provider: "fake");
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.BlockNextCall(gate);
+        f.Model.Reply = n => $"reply {n}";
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _context =>
+        {
+            await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Post.Json(new { text = "first" }).ToUrl($"/api/threads/{fam.GThread}/messages"); s.StatusCodeShouldBe(202); });
+            await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Post.Json(new { text = "second" }).ToUrl($"/api/threads/{fam.GThread}/messages"); s.StatusCodeShouldBe(202); });
+            _ = Task.Run(async () => { await Task.Delay(300); gate.SetResult(); });
+        }));
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        var turnEvents = events.Where(e => e is TurnStarted or TurnCompleted or TurnFailed).ToList();
+        turnEvents.Count.ShouldBe(4);
+        // Strictly Started, Completed, Started, Completed: turn 2 never begins before turn 1 ends.
+        var t1 = turnEvents[0].ShouldBeOfType<TurnStarted>();
+        var t2 = turnEvents[2].ShouldBeOfType<TurnStarted>();
+        turnEvents[1].ShouldBe(new TurnCompleted(t1.TurnId));
+        turnEvents[3].ShouldBe(new TurnCompleted(t2.TurnId));
+        t1.TurnId.ShouldNotBe(t2.TurnId);
+        t1.Speaker.ShouldBe(fam.Jeff);
+        t2.Speaker.ShouldBe(fam.Amanda);
+
+        var replies = await f.AgentMessagesAsync(fam.GThread);
+        replies.Select(m => m.Text).ShouldBe(["reply 1", "reply 2"]);
+        replies.Select(m => m.TurnId).ShouldBe([t1.TurnId, t2.TurnId]);
+        f.Model.Calls.Count.ShouldBe(2);
+    }
+}

@@ -3,6 +3,9 @@ using JasperFx.CommandLine;
 using Marten;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
+using Porchlight.Providers;
+using Porchlight.Turns;
+using Porchlight.Web.Admin;
 using Porchlight.Web.Auth;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
@@ -50,6 +53,9 @@ public sealed class PorchlightFixture : IAsyncLifetime
             x.ConfigureServices(services =>
             {
                 services.DisableAllExternalWolverineTransports();
+                services.AddSingleton<IAgentChatClientFactory>(sp => new FakeAwareChatClientFactory(
+                    new OpenAiCompatibleClientFactory(ProviderConfiguration.Read(sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>())),
+                    Model));
                 services.RunWolverineInSoloMode();
                 services.AddAuthentication(o =>
                     {
@@ -64,6 +70,8 @@ public sealed class PorchlightFixture : IAsyncLifetime
 
     public async Task ResetAsync()
     {
+        Model.Reset();
+        Host.Services.GetRequiredService<TurnSettings>().Timeout = TurnSettings.DefaultTimeout;
         await Host.CleanAllMartenDataAsync();
 
         await using var scope = Host.Services.CreateAsyncScope();

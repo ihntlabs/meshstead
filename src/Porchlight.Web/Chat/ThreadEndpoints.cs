@@ -3,6 +3,8 @@ using Marten;
 using Porchlight.Agents;
 using Porchlight.Circles;
 using Porchlight.Rooms;
+using Porchlight.Turns;
+using Wolverine;
 using Porchlight.Web.Auth;
 using Wolverine.Http;
 
@@ -74,15 +76,19 @@ public static class ReadMessagesEndpoint
 
 public static class PostMessageEndpoint
 {
-    /// <summary>Posts as the authenticated caller. There is no way to name another author.</summary>
+    /// <summary>
+    /// Posts as the authenticated caller. There is no way to name another author. In a room with a
+    /// default agent, the post cascades a <see cref="RunTurn"/> through the outbox.
+    /// </summary>
     [WolverinePost("/api/threads/{threadId}/messages")]
-    public static async Task<IResult> Post(Guid threadId, PostMessage cmd, ClaimsPrincipal user, IDocumentSession session, TimeProvider clock, CancellationToken ct)
+    public static async Task<(IResult, OutgoingMessages)> Post(Guid threadId, PostMessage cmd, ClaimsPrincipal user, IDocumentSession session, TimeProvider clock, CancellationToken ct)
     {
+        var none = new OutgoingMessages();
         var caller = await session.LoadCallerAsync(user, ct);
-        if (await session.MemberThreadAsync(threadId, caller, ct) is not { } found) return Results.NotFound();
+        if (await session.MemberThreadAsync(threadId, caller, ct) is not { } found) return (Results.NotFound(), none);
 
         if (string.IsNullOrEmpty(cmd.Text) || cmd.Text.Length > Messages.MaxLength)
-            return Results.Problem(statusCode: 400, title: "A message is 1 to 64,000 characters.");
+            return (Results.Problem(statusCode: 400, title: "A message is 1 to 64,000 characters."), none);
 
         var room = found.Room;
         var posted = new MessagePosted(
@@ -91,7 +97,10 @@ public static class PostMessageEndpoint
             Scope.Room(new RoomId(room.Id)).ToString(), [], [], false,
             clock.GetUtcNow(), null);
         session.Events.Append(threadId, posted);
-        return Results.Accepted($"/api/threads/{threadId}/messages", new MessageAccepted(posted.MessageId));
+
+        var cascade = new OutgoingMessages();
+        if (!string.IsNullOrEmpty(room.DefaultAgent)) cascade.Add(new RunTurn(threadId, posted.MessageId));
+        return (Results.Accepted($"/api/threads/{threadId}/messages", new MessageAccepted(posted.MessageId)), cascade);
     }
 }
 

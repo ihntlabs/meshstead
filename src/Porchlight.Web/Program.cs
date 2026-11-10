@@ -9,6 +9,7 @@ using JasperFx.Events;
 using JasperFx.Events.Projections;
 using Porchlight.Providers;
 using Porchlight.Rooms;
+using Porchlight.Turns;
 using Porchlight.Web.Admin;
 using Porchlight.Web.Auth;
 using Porchlight.Web.Setup;
@@ -28,6 +29,8 @@ builder.Services.AddPorchlightAuthorization();
 builder.Services.AddSingleton<SetupToken>();
 builder.Services.AddScoped<ICircleSnapshotSource, MartenCircleSnapshotSource>();
 builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
+builder.Services.AddSingleton<TurnSettings>();
+builder.Services.AddSingleton<ITurnNotifier, NullTurnNotifier>();
 builder.Services.AddSingleton<IAgentChatClientFactory>(sp =>
     new OpenAiCompatibleClientFactory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>())));
 
@@ -64,6 +67,14 @@ builder.Services.AddMarten(sp =>
 
 builder.Host.UseWolverine(opts =>
 {
+    opts.Discovery.IncludeAssembly(typeof(RunTurn).Assembly);
+
+    // Turns survive a restart, and run one at a time per thread; different threads run in parallel.
+    opts.Policies.UseDurableLocalQueues();
+    opts.MessagePartitioning
+        .ByMessage<RunTurn>(x => x.ThreadId.ToString())
+        .PublishToPartitionedLocalMessaging("turns", 4, topology => topology.Message<RunTurn>());
+
     // Under a test host the entry assembly is the test project; pin discovery to this one.
     opts.ApplicationAssembly = typeof(Program).Assembly;
 

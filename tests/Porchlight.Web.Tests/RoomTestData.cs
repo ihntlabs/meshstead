@@ -45,18 +45,26 @@ public static class RoomTestData
         return (await r.ReadAsJsonAsync<ThreadRef>())!.ThreadId;
     }
 
-    public static async Task<Family> FamilyAsync(this PorchlightFixture f, string? groupDefaultAgent = null)
+    public static async Task<Family> FamilyAsync(this PorchlightFixture f, string? groupDefaultAgent = null, string provider = "echo")
     {
         var setup = await f.SetupCircleAsync("Jeff");
         var amanda = (await f.AddPersonAsync(setup.PersonId, "Amanda")).PersonId;
         var gus = (await f.AddPersonAsync(setup.PersonId, "Gus", Porchlight.Circles.CircleRole.Guest)).PersonId;
-        await f.CreateAgentAsync(setup.PersonId);
+        await f.CreateAgentAsync(setup.PersonId, provider: provider);
         var g = await f.CreateGroupRoomAsync(setup.PersonId, "Family", [setup.PersonId, amanda], ["jules"], groupDefaultAgent);
         var pj = await f.PrivateRoomAsync(setup.PersonId);
         var gThread = await f.StartThreadAsync(setup.PersonId, g);
         var pjThread = await f.StartThreadAsync(setup.PersonId, pj);
         return new Family(setup.PersonId, amanda, gus, g, pj, gThread, pjThread);
     }
+
+    public static async Task EmployerWallAsync(this PorchlightFixture f, Guid jeff) =>
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(jeff);
+            s.Put.Json(new[] { new { tag = "employer", visibleOnlyTo = new[] { jeff } } }).ToUrl("/api/circle/tag-rules");
+            s.StatusCodeShouldBe(204);
+        });
 
     /// <summary>Test-only: appends a MessagePosted straight to the thread stream, bypassing the API.</summary>
     public static async Task<Guid> SeedMessageAsync(this PorchlightFixture f, Guid threadId, Guid author, string text,

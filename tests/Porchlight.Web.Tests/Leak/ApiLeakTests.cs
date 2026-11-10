@@ -7,19 +7,11 @@ public class ApiLeakTests(PorchlightFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private async Task EmployerWallAsync(Guid jeff) =>
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(jeff);
-            s.Put.Json(new[] { new { tag = "employer", visibleOnlyTo = new[] { jeff } } }).ToUrl("/api/circle/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-
     [Fact]
     public async Task employer_tagged_message_hidden_from_amanda()
     {
         var fam = await f.FamilyAsync();
-        await EmployerWallAsync(fam.Jeff);
+        await f.EmployerWallAsync(fam.Jeff);
         await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["employer"]);
         await f.SeedMessageAsync(fam.GThread, fam.Jeff, "dinner at 6");
 

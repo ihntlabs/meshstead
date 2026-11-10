@@ -1,6 +1,78 @@
+using System.Runtime.CompilerServices;
+using Microsoft.Extensions.AI;
+using Porchlight.Agents;
+using Porchlight.Providers;
+
 namespace Porchlight.Web.Tests;
 
-/// <summary>Scripted model client for turn tests. Filled in by Task 8.</summary>
-public sealed class FakeChatClient
+/// <summary>Scripted model for turn tests. Records every prompt it receives.</summary>
+public sealed class FakeChatClient : IChatClient
 {
+    private readonly Lock _lock = new();
+    private readonly List<IList<ChatMessage>> _calls = [];
+    private TaskCompletionSource? _gate;
+
+    /// <summary>Reply for the n-th call (1-based). Default "ok".</summary>
+    public Func<int, string> Reply { get; set; } = _ => "ok";
+    /// <summary>When set, the next call streams this many chunks and then throws.</summary>
+    public int? ThrowAfterChunks { get; set; }
+
+    public IReadOnlyList<IList<ChatMessage>> Calls { get { lock (_lock) return _calls.ToList(); } }
+
+    /// <summary>The next call waits for <paramref name="gate"/> (honouring cancellation) before streaming.</summary>
+    public void BlockNextCall(TaskCompletionSource gate) { lock (_lock) _gate = gate; }
+
+    public void Reset()
+    {
+        lock (_lock) { _calls.Clear(); _gate = null; }
+        Reply = _ => "ok";
+        ThrowAfterChunks = null;
+    }
+
+    public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        var text = "";
+        await foreach (var u in GetStreamingResponseAsync(messages, options, cancellationToken)) text += u.Text;
+        return new ChatResponse(new ChatMessage(ChatRole.Assistant, text));
+    }
+
+    public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        int call;
+        TaskCompletionSource? gate;
+        int? throwAfter;
+        lock (_lock)
+        {
+            _calls.Add(messages.ToList());
+            call = _calls.Count;
+            gate = _gate;
+            _gate = null;
+            throwAfter = ThrowAfterChunks;
+            ThrowAfterChunks = null;
+        }
+
+        if (gate is not null) await gate.Task.WaitAsync(cancellationToken);
+
+        var reply = Reply(call);
+        var chunks = reply.Chunk(Math.Max(1, reply.Length / 3)).Select(c => new string(c)).ToList();
+        for (var i = 0; i < chunks.Count; i++)
+        {
+            if (throwAfter is { } n && i == n) throw new HttpRequestException("fake provider exploded");
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, chunks[i]);
+        }
+        if (throwAfter is { } m && m >= chunks.Count) throw new HttpRequestException("fake provider exploded");
+    }
+
+    public object? GetService(Type serviceType, object? serviceKey = null) => serviceType.IsInstanceOfType(this) ? this : null;
+    public void Dispose() { }
+}
+
+/// <summary>Test-only: provider "fake" resolves to the fixture's <see cref="FakeChatClient"/>.</summary>
+public sealed class FakeAwareChatClientFactory(IAgentChatClientFactory inner, FakeChatClient fake) : IAgentChatClientFactory
+{
+    public const string Provider = "fake";
+    public bool HasProvider(string provider) => provider == Provider || inner.HasProvider(provider);
+    public IChatClient Create(AgentDefinition agent) => agent.Provider == Provider ? fake : inner.Create(agent);
 }
