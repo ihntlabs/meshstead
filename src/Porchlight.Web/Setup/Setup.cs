@@ -10,22 +10,6 @@ public sealed record SetupCircle(string Token, string CircleName, string AdminDi
 
 public sealed record SetupCompleted(Guid PersonId, string InviteCode) : CreationResponse("/api/people/" + PersonId);
 
-public sealed record SetupStatus(bool NeedsSetup);
-
-/// <summary>Guards against two concurrent first-run setups: only one insert of this id can succeed.</summary>
-public sealed class SetupLock
-{
-    public string Id { get; set; } = "setup";
-}
-
-public static class SetupStatusEndpoint
-{
-    [AllowAnonymous]
-    [WolverineGet("/api/setup/status")]
-    public static async Task<SetupStatus> Get(IQuerySession session, CancellationToken ct) =>
-        new(!await session.Query<Circle>().AnyAsync(ct));
-}
-
 public static class SetupEndpoint
 {
     public static async Task<ProblemDetails> ValidateAsync(SetupCircle cmd, IQuerySession session, SetupToken token, CancellationToken ct)
@@ -61,10 +45,4 @@ public static class SetupEndpoint
 
         return new SetupCompleted(admin.Id, invite.Id);
     }
-}
-
-public static class Names
-{
-    public const int MaxLength = 100;
-    public static bool Invalid(string? s) => string.IsNullOrWhiteSpace(s) || s.Trim().Length > MaxLength;
 }

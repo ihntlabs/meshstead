@@ -1,0 +1,47 @@
+using System.Security.Claims;
+using Marten;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Porchlight.Agents;
+using Porchlight.Providers;
+using Porchlight.Web.Auth;
+using Wolverine.Http;
+
+namespace Porchlight.Web.Admin;
+
+public sealed record CreateAgent(string Id, string DisplayName, string Soul, string Provider, string Model);
+
+public sealed record AgentCreated(string Id) : CreationResponse("/api/agents/" + Id);
+
+public static class CreateAgentEndpoint
+{
+    public static async Task<ProblemDetails> ValidateAsync(CreateAgent cmd, IQuerySession session, IAgentChatClientFactory providers, CancellationToken ct)
+    {
+        if (!AgentId.IsValid(cmd.Id))
+            return new ProblemDetails { Status = 400, Title = "An agent id is a lowercase slug: a letter, then 1-31 letters, digits or dashes." };
+        if (AgentRules.Check(cmd.DisplayName, cmd.Soul, cmd.Provider, cmd.Model, providers) is { } problem)
+            return problem;
+        if (await session.LoadAsync<AgentDefinition>(cmd.Id, ct) is not null)
+            return new ProblemDetails { Status = 409, Title = $"An agent '{cmd.Id}' already exists." };
+        if (await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct) is { } wrongModel)
+            return wrongModel;
+        return WolverineContinue.NoProblems;
+    }
+
+    [Authorize(Policy = Policies.Admin)]
+    [WolverinePost("/api/agents")]
+    public static async Task<AgentCreated> Post(CreateAgent cmd, ClaimsPrincipal user, IDocumentSession session, CancellationToken ct)
+    {
+        var caller = await session.LoadCallerAsync(user, ct);
+        session.Insert(new AgentDefinition
+        {
+            Id = cmd.Id,
+            CircleId = caller.CircleId,
+            DisplayName = cmd.DisplayName.Trim(),
+            Soul = cmd.Soul ?? "",
+            Provider = cmd.Provider,
+            Model = cmd.Model.Trim(),
+        });
+        return new AgentCreated(cmd.Id);
+    }
+}
