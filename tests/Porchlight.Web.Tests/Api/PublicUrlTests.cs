@@ -25,6 +25,8 @@ public class PublicUrlTests
     [Theory]
     [InlineData("porchlight.example.org")]
     [InlineData("/relative/path")]
+    [InlineData("ftp://x.example")]
+    [InlineData("file:///x")]
     public void a_public_url_that_is_not_absolute_is_refused(string value) =>
         Should.Throw<InvalidOperationException>(() => PublicUrl.Read(Config(value))).Message.ShouldBe(
             "Porchlight:PublicUrl must be an absolute address, for example https://porchlight.example.org.");
