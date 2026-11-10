@@ -3,7 +3,7 @@ using Marten.Events.Projections;
 
 namespace Meshstead.Rooms;
 
-public enum TurnStatus { Queued, Started, AwaitingApproval, Completed, Failed, Passed, Skipped }
+public enum TurnStatus { Queued, Started, Completed, Failed, Passed, Skipped, AwaitingApproval }
 
 /// <summary>
 /// One turn's state, keyed by turn id: the O(1) idempotency check a turn makes when it claims its
