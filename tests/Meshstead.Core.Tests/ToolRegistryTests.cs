@@ -75,6 +75,14 @@ public class ToolRegistryTests
         Should.Throw<InvalidOperationException>(() => new ToolRegistry([new FakeTool("echo_tool", timeoutSeconds: seconds)])).Message.ShouldContain("'echo_tool'");
 
     [Fact]
+    public void a_timeout_over_60_seconds_is_refused()
+    {
+        _ = new ToolRegistry([new FakeTool("echo_tool", timeoutSeconds: 60)]);
+        Should.Throw<InvalidOperationException>(() => new ToolRegistry([new FakeTool("echo_tool", timeoutSeconds: 61)]))
+            .Message.ShouldContain("'echo_tool'");
+    }
+
+    [Fact]
     public void tools_are_listed_in_name_order()
     {
         var registry = new ToolRegistry([new FakeTool("zeta"), new FakeTool("alpha"), new FakeTool("alpha_b"), new FakeTool("beta")]);

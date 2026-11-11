@@ -58,6 +58,9 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
 
         var chain = f.Host.Services.GetRequiredService<HandlerGraph>().ChainFor<ExecuteTool>().ShouldNotBeNull();
         chain.ExecutionTimeoutInSeconds.ShouldBe(90);
+
+        var endpoint = f.Host.GetRuntime().Endpoints.EndpointFor(destination).ShouldNotBeNull();
+        endpoint.MaxDegreeOfParallelism.ShouldBe(8);
     }
 
     [Fact]
@@ -122,6 +125,121 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         reply.Content.ShouldBe("slow_tool did not finish within 0.2 seconds.");
         reply.Scope.ShouldBe(RoomScope);
         (DateTimeOffset.UtcNow - started).ShouldBeLessThan(TimeSpan.FromSeconds(4), "the tool was cut off, not waited out");
+    }
+
+    [Fact]
+    public async Task a_write_tool_that_times_out_may_still_have_made_its_change()
+    {
+        var cmd = Call("slow_write_tool");
+
+        var reply = await ExecutedAsync(cmd);
+
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe("slow_write_tool did not finish within 0.2 seconds and may still have made its change. Check before trying again.");
+        reply.Scope.ShouldBe(RoomScope);
+        (await RunAsync()).ShouldNotBeNull().Reply.ShouldBeEquivalentTo(reply);
+        (await ExecutedAsync(cmd)).ShouldBeEquivalentTo(reply);
+        Tools.SlowWrite.Runs.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task a_tool_that_ignores_its_token_is_cut_off_and_keeps_its_scope()
+    {
+        var started = DateTimeOffset.UtcNow;
+        var reply = await ExecutedAsync(Call("stubborn_tool"));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe("stubborn_tool did not finish within 0.2 seconds.");
+        (DateTimeOffset.UtcNow - started).ShouldBeLessThan(TimeSpan.FromSeconds(4), "the handler stopped waiting at the timeout");
+        Tools.Stubborn.Finished.Task.IsCompleted.ShouldBeFalse("the tool is still running");
+
+        // Given up on, the tool carries on; the scope it was handed must still be usable.
+        Tools.Stubborn.Release.SetResult();
+        var error = await Tools.Stubborn.Finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        error.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task an_error_message_is_cut_to_2048_characters()
+    {
+        var reply = await ExecutedAsync(Call("long_boom_tool"));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe(new string('x', 2_048));
+    }
+
+    [Fact]
+    public async Task a_write_stopped_by_the_handlers_own_cancellation_is_stored_as_uncertain()
+    {
+        var cmd = Call("hang_write_tool");
+        var services = f.Host.Services;
+        using var cts = new CancellationTokenSource();
+
+        var handling = ExecuteToolHandler.Handle(cmd, services.GetRequiredService<ToolRegistry>(), services.GetRequiredService<ToolSettings>(),
+            services.GetRequiredService<IDocumentStore>(), services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
+            services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ExecuteTool>>(), cts.Token);
+        await Tools.HangWrite.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await cts.CancelAsync();
+
+        var reply = (await handling.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeOfType<ToolExecuted>();
+
+        const string uncertain = "hang_write_tool may or may not have finished: it was interrupted. Check before trying again.";
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe(uncertain);
+        (await RunAsync()).ShouldNotBeNull().Reply.ShouldBeEquivalentTo(reply);
+        Tools.HangWrite.Runs.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task a_null_result_is_a_failed_result_and_is_stored()
+    {
+        var cmd = Call("null_tool");
+
+        var reply = await ExecutedAsync(cmd);
+
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe("null_tool gave no result.");
+        reply.Scope.ShouldBe(RoomScope);
+        (await RunAsync()).ShouldNotBeNull().Reply.ShouldBeEquivalentTo(reply);
+        (await ExecutedAsync(cmd)).ShouldBeEquivalentTo(reply);
+        Tools.Null.Runs.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task a_result_with_no_visibility_is_a_failed_result_and_is_stored()
+    {
+        var cmd = Call("no_visibility_tool");
+
+        var reply = await ExecutedAsync(cmd);
+
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe("no_visibility_tool gave a result without saying who may see it.");
+        reply.Scope.ShouldBe(RoomScope);
+        (await RunAsync()).ShouldNotBeNull().Reply.ShouldBeEquivalentTo(reply);
+        (await ExecutedAsync(cmd)).ShouldBeEquivalentTo(reply);
+        Tools.NoVisibility.Runs.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task a_failure_outside_the_tool_is_a_failed_result_not_an_error()
+    {
+        var reply = await ExecutedAsync(Call("approval_boom_tool"));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe("approval_boom_tool could not be run: something went wrong before it started.");
+        reply.Scope.ShouldBe(RoomScope);
+        (await RunAsync()).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task an_approved_call_to_a_tool_that_now_needs_no_approval_is_refused()
+    {
+        var reply = await ExecutedAsync(Call("write_tool", approved: true, approvedTarget: JeffScope));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Refused);
+        reply.Content.ShouldBe("What this would change is no longer what was approved. Ask again.");
+        Tools.Write.Runs.ShouldBe(0);
+        (await RunAsync()).ShouldBeNull();
     }
 
     [Fact]

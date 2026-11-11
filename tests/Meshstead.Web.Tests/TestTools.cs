@@ -20,8 +20,16 @@ public sealed class TestTools
     public WriteTool Write { get; } = new();
     public SecretTool Secret { get; } = new();
     public WorkTool Work { get; } = new();
+    public SlowWriteTool SlowWrite { get; } = new();
+    public HangWriteTool HangWrite { get; } = new();
+    public StubbornTool Stubborn { get; } = new();
+    public LongBoomTool LongBoom { get; } = new();
+    public NullTool Null { get; } = new();
+    public NoVisibilityTool NoVisibility { get; } = new();
+    public ApprovalBoomTool ApprovalBoom { get; } = new();
 
-    public IEnumerable<ITool> All => [Echo, Boom, Slow, Danger, Target, Write, Secret, Work];
+    public IEnumerable<ITool> All =>
+        [Echo, Boom, Slow, Danger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom];
 
     public void Reset()
     {
@@ -31,6 +39,12 @@ public sealed class TestTools
         Write.Runs = 0;
         Write.ThrowAfterCounting = false;
         Write.BeforeApprovalCheck = null;
+        SlowWrite.Runs = 0;
+        HangWrite.Runs = 0;
+        HangWrite.Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Stubborn.Reset();
+        Null.Runs = 0;
+        NoVisibility.Runs = 0;
     }
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
@@ -138,5 +152,108 @@ public sealed class TestTools
     {
         public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
             Task.FromResult(ToolResult.Ok("bonus 9000", Room(ctx) with { Tags = new HashSet<string> { "employer" } }));
+    }
+
+    /// <summary>Write, with a 200 ms timeout. Takes 5 s (it honours its token), so it always times out.</summary>
+    public sealed class SlowWriteTool() : TestTool("slow_write_tool", ToolEffect.Write, timeout: TimeSpan.FromMilliseconds(200))
+    {
+        public int Runs;
+
+        public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Runs);
+            await Task.Delay(TimeSpan.FromSeconds(5), ct);
+            return ToolResult.Ok("written late", Room(ctx));
+        }
+    }
+
+    /// <summary>Write, with a long timeout. Says when it has started, then waits on its token until it is cancelled.</summary>
+    public sealed class HangWriteTool() : TestTool("hang_write_tool", ToolEffect.Write, timeout: TimeSpan.FromSeconds(30))
+    {
+        public int Runs;
+        public TaskCompletionSource Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Runs);
+            Started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return ToolResult.Ok("never", Room(ctx));
+        }
+    }
+
+    /// <summary>
+    /// Read, with a 200 ms timeout, and it ignores its token: it waits for <see cref="Release"/> (or 10 s), then
+    /// resolves a scoped service from the scope it was given. <see cref="Finished"/> says whether that worked.
+    /// </summary>
+    public sealed class StubbornTool() : TestTool("stubborn_tool", ToolEffect.Read, timeout: TimeSpan.FromMilliseconds(200))
+    {
+        public TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<Exception?> Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Reset()
+        {
+            Release.TrySetResult();
+            Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            var finished = Finished;
+            await Task.WhenAny(Release.Task, Task.Delay(TimeSpan.FromSeconds(10), CancellationToken.None));
+            try
+            {
+                await using var session = services.GetRequiredService<Marten.IQuerySession>();
+                await session.QueryAsync<int>("select 1", CancellationToken.None);
+                finished.TrySetResult(null);
+            }
+            catch (Exception e)
+            {
+                finished.TrySetResult(e);
+            }
+            return ToolResult.Ok("late", Room(ctx));
+        }
+    }
+
+    /// <summary>Read. Throws with a 3,000-character message.</summary>
+    public sealed class LongBoomTool() : TestTool("long_boom_tool", ToolEffect.Read)
+    {
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            throw new InvalidOperationException(new string('x', 3_000));
+    }
+
+    /// <summary>Write. Runs, then returns null instead of a result.</summary>
+    public sealed class NullTool() : TestTool("null_tool", ToolEffect.Write)
+    {
+        public int Runs;
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Runs);
+            return Task.FromResult<ToolResult>(null!);
+        }
+    }
+
+    /// <summary>Write. Runs, then returns a result with no visibility.</summary>
+    public sealed class NoVisibilityTool() : TestTool("no_visibility_tool", ToolEffect.Write)
+    {
+        public int Runs;
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Runs);
+            return Task.FromResult(new ToolResult(ToolOutcome.Succeeded, "written", null!));
+        }
+    }
+
+    /// <summary>Write. Its approval check throws, which is outside the tool's run.</summary>
+    public sealed class ApprovalBoomTool() : TestTool("approval_boom_tool", ToolEffect.Write)
+    {
+        public override Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            throw new InvalidOperationException("lookup failed");
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult(ToolResult.Ok("ran", Room(ctx)));
     }
 }

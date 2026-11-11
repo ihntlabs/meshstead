@@ -20,16 +20,20 @@ public static class ExecuteToolHandler
     public static async Task<object> Handle(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
     {
-        // The scope a tool resolves from, one per message. (Wolverine 6 refuses a handler that takes IServiceProvider
-        // directly, so the handler opens the message's scope itself.)
-        await using var scope = scopes.CreateAsyncScope();
-        var services = scope.ServiceProvider;
-        var ctx = cmd.Context.ToContext();
-        var room = Visibility.Of(Scope.Room(ctx.Room));
+        // Read with care: everything that can fail is inside the try, so that even a malformed message is answered.
+        var room = Visibility.Of(Scope.Room(new RoomId(cmd.Context?.Room ?? Guid.Empty)));
         var name = cmd.Call.Tool;
+        AsyncServiceScope? scope = null;
+        Task? running = null;
 
         try
         {
+            var ctx = cmd.Context!.ToContext();
+            // The scope a tool resolves from, one per message. (Wolverine 6 refuses a handler that takes IServiceProvider
+            // directly, so the handler opens the message's scope itself.)
+            scope = scopes.CreateAsyncScope();
+            var services = scope.Value.ServiceProvider;
+
             if (!registry.TryGet(name, out var tool))
                 return Reply(cmd, ToolOutcome.Refused, $"There is no tool named '{name}'.", room);
             if (!IsJsonObject(cmd.Call.ArgumentsJson))
@@ -68,7 +72,7 @@ public static class ExecuteToolHandler
                        ?? Uncertain(cmd, def.Name, room);
             }
 
-            var reply = await InvokeAsync(tool, cmd, ctx, room, services, settings, clock, logger, ct);
+            (var reply, running) = await InvokeAsync(tool, cmd, ctx, room, services, settings, clock, logger, ct);
 
             if (claimed) await FinishAsync(store, runId, def.Name, reply, clock, logger);
             return reply;
@@ -79,20 +83,59 @@ public static class ExecuteToolHandler
             logger.LogError(e, "Tool call {CallId} ({Tool}) for turn {TurnId} could not be handled", cmd.Call.CallId, name, cmd.TurnId);
             return Reply(cmd, ToolOutcome.Failed, $"{name} could not be run: something went wrong before it started.", room);
         }
+        finally
+        {
+            if (scope is { } s)
+                await ReleaseScopeAsync(s, running, logger);
+        }
     }
 
-    private static async Task<ToolExecuted> InvokeAsync(ITool tool, ExecuteTool cmd, TurnContext ctx, Visibility room, IServiceProvider services,
+    /// <summary>
+    /// Disposes the message's scope once nothing uses it. A tool that was given up on (its timeout, or the handler
+    /// being stopped) may still be running, and keeps its scope until it ends. Disposal never throws out of here.
+    /// </summary>
+    private static async Task ReleaseScopeAsync(AsyncServiceScope scope, Task? running, ILogger logger)
+    {
+        if (running is null || running.IsCompleted)
+        {
+            await DisposeQuietlyAsync(scope, logger);
+            return;
+        }
+
+        _ = running.ContinueWith(async t =>
+        {
+            _ = t.Exception; // observed: the tool's late failure has nowhere else to go
+            await DisposeQuietlyAsync(scope, logger);
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+    }
+
+    private static async Task DisposeQuietlyAsync(AsyncServiceScope scope, ILogger logger)
+    {
+        try
+        {
+            await scope.DisposeAsync();
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "A tool call's service scope could not be disposed");
+        }
+    }
+
+    /// <summary>Runs the tool under its timeout. Also returns the tool's own task, which may still be running if it was given up on.</summary>
+    private static async Task<(ToolExecuted Reply, Task? Running)> InvokeAsync(ITool tool, ExecuteTool cmd, TurnContext ctx, Visibility room, IServiceProvider services,
         ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
     {
         var def = tool.Definition;
         using var timeout = new CancellationTokenSource(def.Timeout, clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
+        Task<ToolResult>? running = null;
         ToolResult? result;
         try
         {
+            running = tool.InvokeAsync(cmd.Call, ctx, services, linked.Token);
             // WaitAsync: a tool that ignores its token is still cut off at the timeout.
-            result = await tool.InvokeAsync(cmd.Call, ctx, services, linked.Token).WaitAsync(linked.Token);
+            result = await running.WaitAsync(linked.Token);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -100,27 +143,33 @@ public static class ExecuteToolHandler
             var content = def.Effect == ToolEffect.Read
                 ? $"{def.Name} was stopped before it finished."
                 : UncertainText(def.Name);
-            return Reply(cmd, ToolOutcome.Failed, content, room);
+            return (Reply(cmd, ToolOutcome.Failed, content, room), running);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
+            // Given up on, a tool that changes things may still finish its change: say so.
             var seconds = def.Timeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);
-            return Reply(cmd, ToolOutcome.Failed, $"{def.Name} did not finish within {seconds} seconds.", room);
+            var content = def.Effect == ToolEffect.Read
+                ? $"{def.Name} did not finish within {seconds} seconds."
+                : $"{def.Name} did not finish within {seconds} seconds and may still have made its change. Check before trying again.";
+            return (Reply(cmd, ToolOutcome.Failed, content, room), running);
         }
         catch (Exception e)
         {
             logger.LogWarning(e, "Tool {Tool} failed on call {CallId} for turn {TurnId}", def.Name, cmd.Call.CallId, cmd.TurnId);
-            return Reply(cmd, ToolOutcome.Failed, Cut(e.Message, MaxErrorChars), room);
+            return (Reply(cmd, ToolOutcome.Failed, Cut(e.Message, MaxErrorChars), room), running);
         }
 
         if (result is null)
-            return Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave no result.", room);
+            return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave no result.", room), running);
+        if (result.Visibility is null)
+            return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave a result without saying who may see it.", room), running);
 
         var text = result.Content ?? "";
         var truncated = text.Length > settings.MaxResultChars;
         if (truncated)
             text = text[..settings.MaxResultChars] + $"\n[Result cut at {settings.MaxResultChars.ToString("N0", CultureInfo.InvariantCulture)} characters.]";
-        return Reply(cmd, result.Outcome, text, result.Visibility, truncated);
+        return (Reply(cmd, result.Outcome, text, result.Visibility, truncated), running);
     }
 
     /// <summary>

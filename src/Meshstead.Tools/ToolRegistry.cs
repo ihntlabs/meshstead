@@ -12,6 +12,9 @@ public sealed partial class ToolRegistry : IToolCatalog
 {
     public const int MaxDescriptionChars = 1_024;
 
+    /// <summary>The longest a tool may take. The handler's own limit (90 s) sits above it.</summary>
+    public static readonly TimeSpan MaxTimeout = TimeSpan.FromSeconds(60);
+
     private readonly Dictionary<string, ITool> _tools = new(StringComparer.Ordinal);
 
     public ToolRegistry(IEnumerable<ITool> tools)
@@ -29,6 +32,8 @@ public sealed partial class ToolRegistry : IToolCatalog
                 throw Bad(d.Name, "its parameters schema is not a JSON object with \"type\": \"object\"");
             if (d.Timeout <= TimeSpan.Zero)
                 throw Bad(d.Name, "its timeout is not positive");
+            if (d.Timeout > MaxTimeout)
+                throw Bad(d.Name, $"its timeout is over {MaxTimeout.TotalSeconds:0} seconds");
             if (!_tools.TryAdd(d.Name, tool))
                 throw Bad(d.Name, "another tool already has that name");
         }
