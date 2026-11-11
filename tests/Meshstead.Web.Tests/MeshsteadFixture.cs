@@ -124,8 +124,48 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         });
     }
 
+    /// <summary>The longest <see cref="ResetAsync"/> waits for work an earlier test left running to finish.</summary>
+    private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// A test that held a tool at a gate leaves a turn behind: once the tool is let go, its result, the turn's next step
+    /// and its closing writes all run in the background. Left running into <see cref="ResetAsync"/>, that work writes
+    /// while every table is wiped (a deadlock, or a lock wait that times out) and into the next test's fresh data. So
+    /// this lets go of every gate and waits, until <see cref="SettleTimeout"/>, for no run to be inside a gate and for
+    /// Wolverine's inbox to hold no envelope that is neither handled nor scheduled. The host's local queues are durable,
+    /// so an envelope stays in the inbox from the moment it is sent until its handler has committed, and a handler's
+    /// cascaded messages are written in the same transaction: there is no gap between one handler and the next in which
+    /// the inbox reads empty. (Scheduled envelopes, a watchdog due in minutes, are not work in flight; the wipe clears
+    /// them.) When the bound is hit it throws, saying what had not settled. A tracked session cannot do this: it sees
+    /// only the envelopes sent after it began, not the ones already running.
+    /// </summary>
+    private async Task SettleHeldWorkAsync()
+    {
+        var used = Tools.Gates.Where(g => g.Gate.Started > 0).ToList();
+        if (used.Count == 0) return;
+        Tools.ReleaseHeld();
+
+        var admin = Host.GetRuntime().Storage.Admin;
+        var until = DateTime.UtcNow + SettleTimeout;
+        while (true)
+        {
+            var unsettled = used.Where(g => g.Gate.Inside > 0).Select(g => $"{g.Gate.Inside} run(s) of {g.Name} still inside its gate").ToList();
+            if (unsettled.Count == 0)
+            {
+                var incoming = await admin.AllIncomingAsync();
+                unsettled.AddRange(incoming.Where(e => e.Status is not (EnvelopeStatus.Handled or EnvelopeStatus.Scheduled))
+                    .Select(e => $"{e.MessageType} ({e.Id}) {e.Status} at {e.Destination}"));
+            }
+            if (unsettled.Count == 0) return;
+            if (DateTime.UtcNow > until)
+                throw new TimeoutException($"Work an earlier test left running had not settled after {SettleTimeout.TotalSeconds:0} s: {string.Join("; ", unsettled)}.");
+            await Task.Delay(25);
+        }
+    }
+
     public async Task ResetAsync()
     {
+        await SettleHeldWorkAsync();
         Model.Reset();
         Clock.Reset();
         Logs.Clear();
@@ -159,9 +199,10 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         compaction.Model = defaults.Model;
         // What an overflow taught about a model's window lasts until restart; one test's lesson must not reach the next.
         Host.Services.GetRequiredService<ContextWindows>().Clear();
-        // An earlier test's background work (a watchdog, a tool finishing) can still be writing while this wipes
-        // every table, and Postgres then picks one side as a deadlock (40P01). Only this reset retries; app code never
-        // runs it.
+        // A backstop, not the isolation: SettleHeldWorkAsync waits for the work a test left running. Anything it cannot
+        // see (a watchdog, a write that was in flight) can still touch a table while this wipes every one, and then
+        // Postgres picks one side as a deadlock (40P01), or the wipe waits on a lock until the command times out.
+        // Only this reset retries; app code never runs it.
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -169,7 +210,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 await Host.CleanAllMartenDataAsync();
                 break;
             }
-            catch (Npgsql.PostgresException e) when (e.SqlState == Npgsql.PostgresErrorCodes.DeadlockDetected && attempt < 5)
+            catch (Exception e) when (IsLockContention(e) && attempt < 5)
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt));
             }
@@ -187,6 +228,14 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         await db.Database.ExecuteSqlRawAsync($"TRUNCATE {string.Join(", ", tables)} CASCADE");
 #pragma warning restore EF1002
     }
+
+    /// <summary>A deadlock (40P01), or a wait on a lock that ran into the command timeout.</summary>
+    private static bool IsLockContention(Exception e) => e switch
+    {
+        PostgresException p => p.SqlState == PostgresErrorCodes.DeadlockDetected,
+        NpgsqlException { InnerException: TimeoutException } => true,
+        _ => false,
+    };
 
     public async ValueTask DisposeAsync()
     {

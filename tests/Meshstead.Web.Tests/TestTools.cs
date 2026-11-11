@@ -37,6 +37,15 @@ public sealed class TestTools
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
             Long, LongAsk, Held];
 
+    /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
+    public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
+
+    /// <summary>Opens every gate, so the runs held at them go on.</summary>
+    public void ReleaseHeld()
+    {
+        foreach (var (_, gate) in Gates) gate.Release();
+    }
+
     public void Reset()
     {
         Echo.Runs = 0;
@@ -336,20 +345,34 @@ public sealed class TestTools
         private readonly Lock _lock = new();
         private TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly List<ToolCallScope> _calls = [];
+        // Bumped by Reset, so a run that outlives its test does not count itself into the next one's tally.
+        private int _epoch;
+        private int _finished;
 
         public int Started { get { lock (_lock) return _calls.Count; } }
+        /// <summary>Runs that have started and not yet come out of the gate (released, or cancelled).</summary>
+        public int Inside { get { lock (_lock) return _calls.Count - _finished; } }
         /// <summary>What each run was told about its call, in the order they started.</summary>
         public IReadOnlyList<ToolCallScope> Calls { get { lock (_lock) return [.. _calls]; } }
 
         public async Task EnterAsync(IServiceProvider services, CancellationToken ct)
         {
             Task release;
+            int epoch;
             lock (_lock)
             {
                 _calls.Add(services.GetRequiredService<ToolCallScope>());
                 release = _release.Task;
+                epoch = _epoch;
             }
-            await release.WaitAsync(ct);
+            try
+            {
+                await release.WaitAsync(ct);
+            }
+            finally
+            {
+                lock (_lock) { if (epoch == _epoch) _finished++; }
+            }
         }
 
         public void Release() { lock (_lock) _release.TrySetResult(); }
@@ -372,6 +395,8 @@ public sealed class TestTools
                 _release.TrySetResult();
                 _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 _calls.Clear();
+                _epoch++;
+                _finished = 0;
             }
         }
     }
