@@ -1,0 +1,46 @@
+using System.Text.RegularExpressions;
+
+namespace Meshstead.Sandbox.Protocol;
+
+public static partial class CheckpointId
+{
+    public static string ForTurn(Guid turn) => turn.ToString("N");
+    public static string BeforeUndoOf(string checkpoint) => "undo-" + checkpoint;
+
+    [GeneratedRegex(@"^(undo-)?[0-9a-f]{32}\z")]
+    private static partial Regex Valid();
+
+    /// <summary>^(undo-)?[0-9a-f]{32}\z</summary>
+    public static bool IsValid(string? id) => id is not null && Valid().IsMatch(id);
+}
+
+/// <summary>The engine names made from a workspace key. Checkpoint volumes have their own namespace: a key starts "p-" or "r-", never "ckpt-".</summary>
+public static class SandboxNames
+{
+    public static string Container(string prefix, string key) => $"{prefix}-{key}";
+    public static string WorkspaceVolume(string prefix, string key) => $"{prefix}-{key}";
+    public static string CheckpointVolume(string prefix, string key) => $"{prefix}-ckpt-{key}";
+}
+
+/// <summary>None: no checkpoint was asked for. Created: this call made it. CreatedWhileBusy: this call made it while another turn's command was still running, so it may hold that command's half-done work. Existing: an earlier call had. Failed: it could not be made; the call ran anyway.</summary>
+public enum CheckpointState { None, Created, CreatedWhileBusy, Existing, Failed }
+
+public sealed record RunRequest(string Command, string? Stdin, int TimeoutSeconds, string? Checkpoint = null);
+public sealed record RunResult(int ExitCode, string Stdout, string Stderr, bool TimedOut, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None);
+public sealed record WriteFileRequest(string Text, string? Checkpoint = null);
+public sealed record WriteFileResult(CheckpointState Checkpoint);
+public sealed record FileContent(string Text, long Size, bool Cut, bool Binary);
+public sealed record FileEntry(string Name, string Kind, long Size);   // Kind: "file" | "dir" | "link" | "other"
+public sealed record SandboxStatus(string Version, bool ImagePresent, IReadOnlyList<string> Warnings);
+
+public static class SandboxLimits
+{
+    public const int MaxCommandBytes = 32_000;
+    public const int MaxStdinBytes = 1_000_000;
+    public const int MaxTimeoutSeconds = 630;
+    public const int DefaultTimeoutSeconds = 180;
+    public const int FileOperationSeconds = 20;
+    public const int MaxOutputBytes = 1_000_000;
+    public const int MaxFileBytes = 1_000_000;
+    public const int MaxEntries = 1_000;
+}

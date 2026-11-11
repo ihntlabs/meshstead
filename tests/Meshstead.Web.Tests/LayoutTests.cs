@@ -73,14 +73,26 @@ public partial class LayoutTests
     [InlineData("Meshstead.Core", "Meshstead.Abstractions")]
     [InlineData("Meshstead.Messages", "Meshstead.Abstractions")]
     [InlineData("Meshstead.Agent", "Meshstead.Core,Meshstead.Messages")]
-    [InlineData("Meshstead.Tools", "Meshstead.Core,Meshstead.Messages")]
+    [InlineData("Meshstead.Tools", "Meshstead.Core,Meshstead.Messages,Meshstead.SandboxProtocol")]
     [InlineData("Meshstead.Web", "Meshstead.Agent,Meshstead.Tools")]
+    [InlineData("Meshstead.SandboxProtocol", "")]
+    [InlineData("Meshstead.Sandbox", "Meshstead.SandboxProtocol")]
     public void modules_reference_only_what_they_may(string project, string allowed)
     {
         var csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", project, project + ".csproj"));
         var actual = ProjectReference().Matches(csproj).Select(m => m.Groups[1].Value).Order(StringComparer.Ordinal).ToList();
         var expected = allowed.Split(',', StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal).ToList();
         actual.ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("Meshstead.Sandbox")]
+    [InlineData("Meshstead.SandboxProtocol")]
+    public void the_sandbox_has_no_way_to_the_database(string project)
+    {
+        var csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", project, project + ".csproj"));
+        foreach (var forbidden in new[] { "Marten", "Npgsql", "Wolverine", "EntityFrameworkCore" })
+            csproj.ShouldNotContain(forbidden, Case.Insensitive);
     }
 
     [Fact]
