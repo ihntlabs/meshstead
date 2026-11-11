@@ -126,7 +126,7 @@ registry, the execution round trip and six tools: `current_time`, `web_fetch`, `
 provider call. Model keys are entered in the admin page, encrypted, and never returned. Compaction is
 one path with summaries per audience. **Done when:** Jeff and Amanda each ask Jules to fetch a page and
 keep a shopping list; clearing it waits for an approval that only the right people can give (§3a); a long
-thread is summarized without anything crossing the employer wall; the usage page shows the tokens; and
+thread is summarized without anything crossing an audience it was not meant for; the usage page shows the tokens; and
 the leak, speaker and authority suites cover tools, approvals and summaries.
 
 **M1c — the sandbox, skills and MCP** (main M1, never-cut list). `meshstead-sandbox` as its own service;
