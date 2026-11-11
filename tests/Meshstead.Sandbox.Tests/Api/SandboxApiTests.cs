@@ -307,7 +307,7 @@ public class SandboxApiTests
     public void the_file_scripts_are_fixed_and_take_the_path_as_an_argument()
     {
         FileArgv.Read("a.txt").ShouldBe(["sh", "-c",
-            """test -e "$1" || exit 44; test -f "$1" || exit 45; test -r "$1" || exit 46; stat -c %s -- "$1"; exec head -c "$2" -- "$1" """.TrimEnd(),
+            """test -e "$1" || exit 44; test -f "$1" || exit 45; test -r "$1" || exit 46; stat -L -c %s -- "$1"; exec head -c "$2" -- "$1" """.TrimEnd(),
             "sh", "./a.txt", "1000001"]);
         FileArgv.Write("a/b.txt").ShouldBe(["sh", "-c", """mkdir -p -- "$(dirname -- "$1")" && cat > "$1" """.TrimEnd(), "sh", "./a/b.txt"]);
         FileArgv.List("src").ShouldBe(["sh", "-c",
@@ -414,30 +414,52 @@ public class SandboxApiTests
     }
 
     [Fact]
-    public async Task a_listing_is_sorted_by_name_and_capped()
+    public async Task a_listing_is_sorted_by_name_and_complete()
     {
         var runner = new FakeRunner();
-        var records = new StringBuilder("d\t4096\tsrc\0f\t12\ta\tb.txt\0l\t7\tlink\0p\t0\tfifo\0f\t3\tnew\nline\0");
-        runner.Answer(0, records.ToString());
-        var many = string.Concat(Enumerable.Range(0, SandboxLimits.MaxEntries + 5).Reverse().Select(i => $"f\t1\tn{i:D5}\0"));
-        runner.Answer(0, many);
-        runner.Answer(0, "f\t1\tb\0f\t1\ta\0f\t1\tpart", cut: true);
+        runner.Answer(0, "d\t4096\tsrc\0f\t12\ta\tb.txt\0l\t7\tlink\0p\t0\tfifo\0f\t3\tnew\nline\0");
+        await using var host = await Start(runner);
+
+        var listing = await Client(host).GetFromJsonAsync<FileListing>($"/v1/workspaces/{Key}/entries?path=.");
+        listing!.Cut.ShouldBeFalse();
+        listing.Entries.ShouldBe([
+            new FileEntry("a\tb.txt", "file", 12), new FileEntry("fifo", "other", 0), new FileEntry("link", "link", 7),
+            new FileEntry("new\nline", "file", 3), new FileEntry("src", "dir", 4096)]);
+        runner.OnlyRun.Argv.ShouldBe(FileArgv.List("."));
+    }
+
+    [Fact]
+    public async Task a_listing_over_the_entry_cap_is_the_first_by_name_and_says_cut()
+    {
+        static string Records(int count) => string.Concat(Enumerable.Range(0, count).Reverse().Select(i => $"f\t1\tn{i:D5}\0"));
+        var runner = new FakeRunner();
+        runner.Answer(0, Records(SandboxLimits.MaxEntries + 5));
+        runner.Answer(0, Records(SandboxLimits.MaxEntries));
         await using var host = await Start(runner);
         var client = Client(host);
 
-        var entries = await client.GetFromJsonAsync<FileEntry[]>($"/v1/workspaces/{Key}/entries?path=.");
-        entries.ShouldBe([
-            new FileEntry("a\tb.txt", "file", 12), new FileEntry("fifo", "other", 0), new FileEntry("link", "link", 7),
-            new FileEntry("new\nline", "file", 3), new FileEntry("src", "dir", 4096)]);
-        runner.Runs.First().Argv.ShouldBe(FileArgv.List("."));
+        var capped = await client.GetFromJsonAsync<FileListing>($"/v1/workspaces/{Key}/entries?path=.");
+        capped!.Cut.ShouldBeTrue();
+        capped.Entries.Count.ShouldBe(SandboxLimits.MaxEntries);
+        capped.Entries[0].Name.ShouldBe("n00000");
+        capped.Entries[^1].Name.ShouldBe($"n{SandboxLimits.MaxEntries - 1:D5}");
 
-        var capped = await client.GetFromJsonAsync<FileEntry[]>($"/v1/workspaces/{Key}/entries?path=.");
-        capped!.Length.ShouldBe(SandboxLimits.MaxEntries);
-        capped[0].Name.ShouldBe("n00000");
-        capped[^1].Name.ShouldBe($"n{SandboxLimits.MaxEntries - 1:D5}");
+        // Control: exactly at the cap is the whole folder.
+        var full = await client.GetFromJsonAsync<FileListing>($"/v1/workspaces/{Key}/entries?path=.");
+        full!.Cut.ShouldBeFalse();
+        full.Entries.Count.ShouldBe(SandboxLimits.MaxEntries);
+    }
 
-        // A record the output cap cut short is left out, not shown half-named.
-        (await client.GetFromJsonAsync<FileEntry[]>($"/v1/workspaces/{Key}/entries?path=.")).ShouldBe([new FileEntry("a", "file", 1), new FileEntry("b", "file", 1)]);
+    [Fact]
+    public async Task a_listing_whose_output_was_cut_says_so_and_drops_the_partial_record()
+    {
+        var runner = new FakeRunner();
+        runner.Answer(0, "f\t1\tb\0f\t1\ta\0f\t1\tpart", cut: true);
+        await using var host = await Start(runner);
+
+        var listing = await Client(host).GetFromJsonAsync<FileListing>($"/v1/workspaces/{Key}/entries?path=.");
+        listing!.Cut.ShouldBeTrue();
+        listing.Entries.ShouldBe([new FileEntry("a", "file", 1), new FileEntry("b", "file", 1)]);
     }
 
     [Fact]
@@ -513,6 +535,48 @@ public class SandboxApiTests
         }
     }
 
+    [Theory]
+    [InlineData("read")]
+    [InlineData("write")]
+    [InlineData("list")]
+    public async Task a_file_operation_the_runner_never_finishes_ends_at_its_deadline(string operation)
+    {
+        var budget = TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds + 15);
+        var time = new ManualTime();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = new FakeRunner();
+        runner.Answer(async (_, ct) =>
+        {
+            ct.Register(() => fired.TrySetResult());
+            started.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);   // never answers on its own
+            return new RunResult(0, "", "", false, false);
+        });
+        await using var host = await Start(runner, time: time);
+        var client = Client(host);
+
+        var call = operation switch
+        {
+            "read" => client.GetAsync($"/v1/workspaces/{Key}/files?path=a.txt"),
+            "write" => client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest("hi")),
+            _ => client.GetAsync($"/v1/workspaces/{Key}/entries?path=."),
+        };
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Control: just before the deadline nothing has fired.
+        time.Advance(budget - TimeSpan.FromMilliseconds(1));
+        await Task.Delay(50);
+        fired.Task.IsCompleted.ShouldBeFalse();
+        call.IsCompleted.ShouldBeFalse();
+
+        time.Advance(TimeSpan.FromMilliseconds(1));
+        await fired.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        using var response = await call.WaitAsync(TimeSpan.FromSeconds(10));
+        response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        (await Problem(response)).Title.ShouldBe("The file operation took too long.");
+    }
+
     [Fact]
     public async Task nothing_logged_carries_the_command_or_the_token()
     {
@@ -544,12 +608,13 @@ public class SandboxApiTests
         () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore"),
     ];
 
-    private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock")
+    private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock", TimeProvider? time = null)
     {
         string[] args = endpoint is null ? [$"--Sandbox:Token={token}"] : [$"--Sandbox:Token={token}", $"--Sandbox:Endpoint={endpoint}"];
         var builder = SandboxHost.CreateBuilder(args, b =>
         {
             b.Services.AddSingleton<ISandboxRunner>(runner);
+            if (time is not null) b.Services.AddSingleton(time);
             b.Logging.ClearProviders();
             if (logs is null) return;
             b.Logging.AddProvider(logs);

@@ -20,9 +20,10 @@ static class FileArgv
     public const int Unreadable = 46;
 
     // test -f comes before anything opens the path, so a FIFO cannot hang the read. Prints the size line, then at most
-    // one byte more than the largest file, so a cut can be told from a file of exactly the limit.
+    // one byte more than the largest file, so a cut can be told from a file of exactly the limit. stat -L gives a
+    // symlink's target size (the link resolves inside the container, where only the workspace and the image exist).
     private const string ReadScript =
-        """test -e "$1" || exit 44; test -f "$1" || exit 45; test -r "$1" || exit 46; stat -c %s -- "$1"; exec head -c "$2" -- "$1" """;
+        """test -e "$1" || exit 44; test -f "$1" || exit 45; test -r "$1" || exit 46; stat -L -c %s -- "$1"; exec head -c "$2" -- "$1" """;
 
     private const string WriteScript = """mkdir -p -- "$(dirname -- "$1")" && cat > "$1" """;
 

@@ -31,6 +31,8 @@ public sealed record WriteFileRequest(string Text, string? Checkpoint = null);
 public sealed record WriteFileResult(CheckpointState Checkpoint);
 public sealed record FileContent(string Text, long Size, bool Cut, bool Binary);
 public sealed record FileEntry(string Name, string Kind, long Size);   // Kind: "file" | "dir" | "link" | "other"
+/// <summary>At most SandboxLimits.MaxEntries entries, by name. Cut: the folder holds more than these (the entry cap was hit, or the listing output was cut short).</summary>
+public sealed record FileListing(IReadOnlyList<FileEntry> Entries, bool Cut);
 public sealed record SandboxStatus(string Version, bool ImagePresent, IReadOnlyList<string> Warnings);
 
 public static class SandboxLimits

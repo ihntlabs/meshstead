@@ -29,17 +29,18 @@ static class SandboxApi
     public static void Map(WebApplication app)
     {
         var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Meshstead.Sandbox.Api");
+        var time = app.Services.GetRequiredService<TimeProvider>();
         var v1 = app.MapGroup("/v1");
 
         v1.MapGet("/status", (ISandboxRunner runner, CancellationToken aborted) => Status(runner, log, aborted));
         v1.MapPost("/workspaces/{key}/runs", (string key, [FromBody] RunRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
             Run(key, request, runner, log, aborted));
         v1.MapGet("/workspaces/{key}/files", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
-            ReadFile(key, path, runner, settings.Value, log, aborted));
+            ReadFile(key, path, runner, settings.Value, log, time, aborted));
         v1.MapPut("/workspaces/{key}/files", (string key, [FromQuery] string? path, [FromBody] WriteFileRequest? request, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
-            WriteFile(key, path, request, runner, settings.Value, log, aborted));
+            WriteFile(key, path, request, runner, settings.Value, log, time, aborted));
         v1.MapGet("/workspaces/{key}/entries", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
-            ListEntries(key, path, runner, settings.Value, log, aborted));
+            ListEntries(key, path, runner, settings.Value, log, time, aborted));
         v1.MapPost("/workspaces/{key}/checkpoints/{id}/restore", (string key, string id, ISandboxRunner runner, CancellationToken aborted) =>
             Restore(key, id, runner, log, aborted));
     }
@@ -91,13 +92,13 @@ static class SandboxApi
         return TypedResults.Ok(result);
     }
 
-    private static async Task<IResult> ReadFile(string key, string? path, ISandboxRunner runner, SandboxSettings settings, ILogger log, CancellationToken aborted)
+    private static async Task<IResult> ReadFile(string key, string? path, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
     {
         if (!WorkspaceKey.IsValid(key)) return BadKey();
         if (!SandboxPath.TryNormalize(path, out var normalized, out var error)) return BadRequest(error);
 
         var spec = new RunSpec(key, FileArgv.Read(normalized), null, FileBudget(settings), ReadOutputBytes, null);
-        var (result, failure) = await RunFileOperation("Read", spec, runner, log, aborted);
+        var (result, failure) = await RunFileOperation("Read", spec, runner, log, time, aborted);
         if (failure is not null) return failure;
         switch (result!.ExitCode)
         {
@@ -121,7 +122,7 @@ static class SandboxApi
         return TypedResults.Ok(new FileContent(binary ? "" : text, size, cut, binary));
     }
 
-    private static async Task<IResult> WriteFile(string key, string? path, WriteFileRequest? request, ISandboxRunner runner, SandboxSettings settings, ILogger log, CancellationToken aborted)
+    private static async Task<IResult> WriteFile(string key, string? path, WriteFileRequest? request, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
     {
         if (!WorkspaceKey.IsValid(key)) return BadKey();
         if (!SandboxPath.TryNormalize(path, out var normalized, out var error)) return BadRequest(error);
@@ -132,20 +133,20 @@ static class SandboxApi
         if (request.Checkpoint is not null && !CheckpointId.IsValid(request.Checkpoint)) return BadCheckpoint();
 
         var spec = new RunSpec(key, FileArgv.Write(normalized), request.Text, FileBudget(settings), WriteOutputBytes, request.Checkpoint);
-        var (result, failure) = await RunFileOperation("Write", spec, runner, log, aborted);
+        var (result, failure) = await RunFileOperation("Write", spec, runner, log, time, aborted);
         if (failure is not null) return failure;
         return result!.ExitCode == 0
             ? TypedResults.Ok(new WriteFileResult(result.Checkpoint))
             : Problem(StatusCodes.Status500InternalServerError, OperationFailed);
     }
 
-    private static async Task<IResult> ListEntries(string key, string? path, ISandboxRunner runner, SandboxSettings settings, ILogger log, CancellationToken aborted)
+    private static async Task<IResult> ListEntries(string key, string? path, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
     {
         if (!WorkspaceKey.IsValid(key)) return BadKey();
         if (!SandboxPath.TryNormalize(path, out var normalized, out var error)) return BadRequest(error);
 
         var spec = new RunSpec(key, FileArgv.List(normalized), null, FileBudget(settings), SandboxLimits.MaxOutputBytes, null);
-        var (result, failure) = await RunFileOperation("List", spec, runner, log, aborted);
+        var (result, failure) = await RunFileOperation("List", spec, runner, log, time, aborted);
         if (failure is not null) return failure;
         switch (result!.ExitCode)
         {
@@ -165,8 +166,12 @@ static class SandboxApi
                 continue;
             entries.Add(new FileEntry(fields[2], Kind(fields[0]), size));
         }
-        // Sorted, then capped: the first entries by name, not the first the directory happened to hold.
-        return TypedResults.Ok(entries.OrderBy(e => e.Name, StringComparer.Ordinal).Take(SandboxLimits.MaxEntries).ToArray());
+        // Sorted, then capped: the first entries by name, not the first the directory happened to hold. Cut when the folder
+        // holds more than the answer shows: the cap was hit, or the output cap stopped find (then the entries are the
+        // first by name of what was captured).
+        var cut = result.OutputCut || entries.Count > SandboxLimits.MaxEntries;
+        var shown = entries.OrderBy(e => e.Name, StringComparer.Ordinal).Take(SandboxLimits.MaxEntries).ToArray();
+        return TypedResults.Ok(new FileListing(shown, cut));
     }
 
     private static async Task<IResult> Restore(string key, string id, ISandboxRunner runner, ILogger log, CancellationToken aborted)
@@ -191,10 +196,11 @@ static class SandboxApi
         TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds + settings.CheckpointWaitSeconds);
 
     private static async Task<(RunResult? Result, IResult? Failure)> RunFileOperation(
-        string operation, RunSpec spec, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+        string operation, RunSpec spec, ISandboxRunner runner, ILogger log, TimeProvider time, CancellationToken aborted)
     {
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(aborted);
-        budget.CancelAfter(spec.Timeout);
+        // The API's own deadline: a runner that never answers still ends the request at the budget.
+        using var deadline = new CancellationTokenSource(spec.Timeout, time);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(aborted, deadline.Token);
         try
         {
             var result = await runner.RunAsync(spec, budget.Token);

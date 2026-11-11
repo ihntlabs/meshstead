@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
 namespace Meshstead.Sandbox;
 
 public static class SandboxHost
@@ -18,6 +20,7 @@ public static class SandboxHost
             .Validate(s => !string.IsNullOrWhiteSpace(s.Endpoint),
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.Endpoint)} is required: the engine's API socket, e.g. unix:///run/podman/podman.sock.")
             .ValidateOnStart();
+        builder.Services.TryAddSingleton(TimeProvider.System);
         builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = MaxRequestBodyBytes);
         // The request line carries the file path in its query; the service logs workspace keys, sizes and exit codes only.
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
