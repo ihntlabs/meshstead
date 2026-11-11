@@ -37,6 +37,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public CapturedLogs Logs { get; } = new();
     /// <summary>The HTTP answer every openai-compatible provider gets from the test host's factory.</summary>
     public ProviderStub Provider { get; } = new();
+    /// <summary>The sandbox the test host's ISandboxClient resolves to.</summary>
+    public FakeSandbox Sandbox { get; } = new();
 
     /// <summary>The one host an admin allowed <c>web_fetch</c> to reach on the LAN, in the test host's settings.</summary>
     public const string AllowedLanHost = "nas.test";
@@ -89,6 +91,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             x.UseSetting("Meshstead:DataDir", DataDir);
             x.UseSetting("Meshstead:PublicUrl", "https://meshstead.test");
             x.UseSetting("Meshstead:Tools:WebFetch:AllowHosts:0", AllowedLanHost);
+            x.UseSetting("Meshstead:Sandbox:Url", "http://sandbox.test");
+            x.UseSetting("Meshstead:Sandbox:Token", "test-sandbox-token-0123456789abcdef");
             x.ConfigureServices(services =>
             {
                 services.DisableAllExternalWolverineTransports();
@@ -103,6 +107,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.ConfigureMarten(o => o.Listeners.Add(ListGate));
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
+                services.AddSingleton<ISandboxClient>(Sandbox);
                 services.AddAuthentication(o =>
                     {
                         o.DefaultScheme = TestAuthHandler.SchemeName;
@@ -121,6 +126,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Provider.Reset();
         Tools.Reset();
         WebFetch.Reset();
+        Sandbox.Reset();
         ListGate.Disarm();
         Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;
         var turns = Host.Services.GetRequiredService<TurnSettings>();

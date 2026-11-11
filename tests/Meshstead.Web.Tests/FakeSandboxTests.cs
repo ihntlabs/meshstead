@@ -1,0 +1,111 @@
+using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools;
+
+namespace Meshstead.Web.Tests;
+
+public class FakeSandboxTests
+{
+    [Fact]
+    public async Task a_written_file_reads_back_in_the_same_workspace_only()
+    {
+        var sandbox = new FakeSandbox();
+        await sandbox.WriteFileAsync("w1", "a.txt", new WriteFileRequest("hello"), default);
+
+        (await sandbox.ReadFileAsync("w1", "a.txt", default))!.Text.ShouldBe("hello");
+        (await sandbox.ReadFileAsync("w2", "a.txt", default)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task runs_are_recorded_with_their_workspace()
+    {
+        var sandbox = new FakeSandbox();
+        await sandbox.RunAsync("w1", new RunRequest("ls", null, 10), default);
+        await sandbox.RunAsync("w2", new RunRequest("pwd", null, 10), default);
+
+        sandbox.Runs.Select(r => r.Workspace).ShouldBe(["w1", "w2"]);
+        sandbox.Runs[0].Request.Command.ShouldBe("ls");
+        sandbox.Runs[1].Request.Command.ShouldBe("pwd");
+    }
+
+    [Fact]
+    public async Task the_first_call_with_a_checkpoint_id_copies_the_files_as_they_were()
+    {
+        var sandbox = new FakeSandbox();
+        await sandbox.WriteFileAsync("w", "a.txt", new WriteFileRequest("A"), default);
+
+        var first = await sandbox.WriteFileAsync("w", "b.txt", new WriteFileRequest("B", Checkpoint: "X"), default);
+        first.Checkpoint.ShouldBe(CheckpointState.Created);
+        var second = await sandbox.WriteFileAsync("w", "a.txt", new WriteFileRequest("A2", Checkpoint: "X"), default);
+        second.Checkpoint.ShouldBe(CheckpointState.Existing);
+
+        (await sandbox.RestoreAsync("w", "X", default)).ShouldBeTrue();
+        (await sandbox.ReadFileAsync("w", "a.txt", default))!.Text.ShouldBe("A");
+        (await sandbox.ReadFileAsync("w", "b.txt", default)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task restoring_an_unknown_checkpoint_is_false()
+    {
+        var sandbox = new FakeSandbox();
+
+        (await sandbox.RestoreAsync("w", "X", default)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task a_restore_keeps_the_state_before_it_for_a_redo()
+    {
+        var sandbox = new FakeSandbox();
+        await sandbox.WriteFileAsync("w", "a.txt", new WriteFileRequest("A"), default);
+        await sandbox.WriteFileAsync("w", "b.txt", new WriteFileRequest("B", Checkpoint: "X"), default);
+
+        (await sandbox.RestoreAsync("w", "X", default)).ShouldBeTrue();
+        (await sandbox.ReadFileAsync("w", "b.txt", default)).ShouldBeNull();
+
+        (await sandbox.RestoreAsync("w", "undo-X", default)).ShouldBeTrue();
+        (await sandbox.ReadFileAsync("w", "a.txt", default))!.Text.ShouldBe("A");
+        (await sandbox.ReadFileAsync("w", "b.txt", default))!.Text.ShouldBe("B");
+        (await sandbox.RestoreAsync("w", "undo-undo-X", default)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task down_makes_every_call_throw_unavailable()
+    {
+        var sandbox = new FakeSandbox();
+        sandbox.Down = true;
+
+        var ex = await sandbox.RunAsync("w", new RunRequest("ls", null, 1), default)
+            .ShouldThrowAsync<SandboxUnavailableException>();
+        ex.Message.ShouldBe("The sandbox can't be reached.");
+        await sandbox.ReadFileAsync("w", "a.txt", default).ShouldThrowAsync<SandboxUnavailableException>();
+        await sandbox.WriteFileAsync("w", "a.txt", new WriteFileRequest("A"), default).ShouldThrowAsync<SandboxUnavailableException>();
+        await sandbox.ListAsync("w", ".", default).ShouldThrowAsync<SandboxUnavailableException>();
+        await sandbox.RestoreAsync("w", "X", default).ShouldThrowAsync<SandboxUnavailableException>();
+        await sandbox.StatusAsync(default).ShouldThrowAsync<SandboxUnavailableException>();
+    }
+
+    [Fact]
+    public async Task reset_clears_everything()
+    {
+        var sandbox = new FakeSandbox();
+        await sandbox.WriteFileAsync("w", "a.txt", new WriteFileRequest("A", Checkpoint: "X"), default);
+        await sandbox.RunAsync("w", new RunRequest("ls", null, 1), default);
+        await sandbox.RestoreAsync("w", "X", default);
+        sandbox.Down = true;
+        sandbox.CheckpointsFail = true;
+        sandbox.CheckpointsBusy = true;
+        sandbox.OnRead = (workspace, path) => Task.CompletedTask;
+        sandbox.OnRun = (workspace, request) => new RunResult(1, "out", "err", false, false);
+
+        sandbox.Reset();
+
+        sandbox.Files.ShouldBeEmpty();
+        sandbox.Checkpoints.ShouldBeEmpty();
+        sandbox.Runs.ShouldBeEmpty();
+        sandbox.Restores.ShouldBeEmpty();
+        sandbox.Down.ShouldBeFalse();
+        sandbox.CheckpointsFail.ShouldBeFalse();
+        sandbox.CheckpointsBusy.ShouldBeFalse();
+        sandbox.OnRead.ShouldBeNull();
+        (await sandbox.RunAsync("w", new RunRequest("ls", null, 1), default)).ExitCode.ShouldBe(0);
+    }
+}

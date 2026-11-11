@@ -1,0 +1,172 @@
+using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools;
+
+namespace Meshstead.Web.Tests;
+
+/// <summary>
+/// An in-memory <see cref="ISandboxClient"/> for the web tests: workspaces are dictionaries of
+/// path to text, checkpoints are copies of a workspace's files, and <see cref="Down"/> makes
+/// every call throw <see cref="SandboxUnavailableException"/>.
+/// </summary>
+public sealed class FakeSandbox : ISandboxClient
+{
+    public const string Unavailable = "The sandbox can't be reached.";
+
+    /// <summary>Workspace → path → text.</summary>
+    public Dictionary<string, Dictionary<string, string>> Files { get; } = new();
+
+    /// <summary>Workspace → checkpoint id → a copy of that workspace's files.</summary>
+    public Dictionary<string, Dictionary<string, Dictionary<string, string>>> Checkpoints { get; } = new();
+
+    /// <summary>Every <see cref="RunAsync"/> call, in order.</summary>
+    public List<(string Workspace, RunRequest Request)> Runs { get; } = new();
+
+    /// <summary>Every successful <see cref="RestoreAsync"/> call, in order.</summary>
+    public List<(string Workspace, string Checkpoint)> Restores { get; } = new();
+
+    /// <summary>What <see cref="RunAsync"/> answers before its checkpoint state is set.</summary>
+    public Func<string, RunRequest, RunResult> OnRun { get; set; } = (workspace, request) => new RunResult(0, "", "", false, false);
+
+    /// <summary>Awaited by <see cref="ReadFileAsync"/> and <see cref="ListAsync"/> before they answer.</summary>
+    public Func<string, string, Task>? OnRead { get; set; }
+
+    public bool Down { get; set; }
+    public bool CheckpointsFail { get; set; }
+    public bool CheckpointsBusy { get; set; }
+
+    /// <summary>Paths whose content <see cref="ReadFileAsync"/> reports as binary.</summary>
+    private readonly Dictionary<string, HashSet<string>> _binary = new();
+
+    /// <summary>Non-file entries (kind "dir" or "link") a listing reports, by name.</summary>
+    private readonly Dictionary<string, Dictionary<string, string>> _entries = new();
+
+    /// <summary>Whether <see cref="ListAsync"/> reports its listing as cut.</summary>
+    public bool ListCut { get; set; }
+
+    /// <summary>Serializes the state: the host runs tool calls from several threads at once. Never held across an await.</summary>
+    private readonly object Gate = new();
+
+    public void MarkBinary(string workspace, string path)
+    {
+        lock (Gate) GetOrAdd(_binary, workspace).Add(path);
+    }
+
+    public void AddEntry(string workspace, string name, string kind)
+    {
+        lock (Gate) GetOrAdd(_entries, workspace)[name] = kind;
+    }
+
+    public void Reset()
+    {
+        lock (Gate)
+        {
+            Files.Clear();
+            Checkpoints.Clear();
+            Runs.Clear();
+            Restores.Clear();
+            _binary.Clear();
+            _entries.Clear();
+        }
+        OnRun = (workspace, request) => new RunResult(0, "", "", false, false);
+        OnRead = null;
+        Down = false;
+        CheckpointsFail = false;
+        CheckpointsBusy = false;
+        ListCut = false;
+    }
+
+    private Task Guard() => Down
+        ? Task.FromException(new SandboxUnavailableException(Unavailable))
+        : Task.CompletedTask;
+
+    private static Dictionary<string, string> CopyOf(Dictionary<string, string>? files) =>
+        files is null ? new() : new(files);
+
+    private static TValue GetOrAdd<TKey, TValue>(Dictionary<TKey, TValue> dict, TKey key)
+        where TKey : notnull
+        where TValue : new() =>
+        dict.TryGetValue(key, out var value) ? value : dict[key] = new();
+
+    /// <summary>The checkpoint rule, shared by RunAsync and WriteFileAsync: copies the workspace's files as they are now, which for a write is before its change.</summary>
+    private CheckpointState Checkpoint(string workspace, string? id)
+    {
+        if (id is null) return CheckpointState.None;
+        if (CheckpointsFail) return CheckpointState.Failed;
+        var checkpoints = GetOrAdd(Checkpoints, workspace);
+        if (checkpoints.ContainsKey(id)) return CheckpointState.Existing;
+        checkpoints[id] = CopyOf(Files.GetValueOrDefault(workspace));
+        return CheckpointsBusy ? CheckpointState.CreatedWhileBusy : CheckpointState.Created;
+    }
+
+    public async Task<RunResult> RunAsync(string workspace, RunRequest request, CancellationToken ct)
+    {
+        await Guard();
+        lock (Gate)
+        {
+            Runs.Add((workspace, request));
+            var checkpoint = Checkpoint(workspace, request.Checkpoint);
+            return OnRun(workspace, request) with { Checkpoint = checkpoint };
+        }
+    }
+
+    public async Task<FileContent?> ReadFileAsync(string workspace, string path, CancellationToken ct)
+    {
+        await Guard();
+        if (OnRead is not null) await OnRead(workspace, path);
+        lock (Gate)
+        {
+            if (Files.GetValueOrDefault(workspace)?.TryGetValue(path, out var text) is not true) return null;
+            var binary = _binary.GetValueOrDefault(workspace)?.Contains(path) is true;
+            return new FileContent(text, text.Length, false, binary);
+        }
+    }
+
+    public async Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct)
+    {
+        await Guard();
+        lock (Gate)
+        {
+            var checkpoint = Checkpoint(workspace, request.Checkpoint);
+            GetOrAdd(Files, workspace)[path] = request.Text;
+            return new WriteFileResult(checkpoint);
+        }
+    }
+
+    public async Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct)
+    {
+        await Guard();
+        if (OnRead is not null) await OnRead(workspace, path);
+        lock (Gate)
+        {
+            if (path != "." || !Files.TryGetValue(workspace, out var files)) return null;
+            var entries = files
+                .Select(f => new FileEntry(f.Key, "file", f.Value.Length))
+                .Concat(_entries.GetValueOrDefault(workspace)?
+                    .Select(e => new FileEntry(e.Key, e.Value, 0)) ?? [])
+                .OrderBy(e => e.Name, StringComparer.Ordinal)
+                .ToList();
+            return new FileListing(entries, ListCut);
+        }
+    }
+
+    public async Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct)
+    {
+        await Guard();
+        lock (Gate)
+        {
+            if (Checkpoints.GetValueOrDefault(workspace)?.TryGetValue(checkpoint, out var files) is not true)
+                return false;
+            if (!checkpoint.StartsWith("undo-"))
+                Checkpoints[workspace][CheckpointId.BeforeUndoOf(checkpoint)] = CopyOf(Files.GetValueOrDefault(workspace));
+            Files[workspace] = CopyOf(files);
+            Restores.Add((workspace, checkpoint));
+            return true;
+        }
+    }
+
+    public async Task<SandboxStatus> StatusAsync(CancellationToken ct)
+    {
+        await Guard();
+        return new SandboxStatus("test", true, []);
+    }
+}
