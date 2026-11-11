@@ -77,12 +77,18 @@ Meshstead__Engagement__DriftMessages=15    # ...or after this many people-messag
 Meshstead__Engagement__DebounceSeconds=3   # a burst of messages within this window gets one optional turn
 ```
 
-**How long a turn may run.** A turn is cancelled after `Meshstead:Turns:TimeoutSeconds` (default
-120). Wolverine's own execution timeout for the turn handler is set 30 seconds above it, so it never
-cuts a turn short first:
+**How long a model may take.** Each model call a turn makes (one per step, and one per summary) is
+cancelled after `Meshstead:Turns:TimeoutSeconds` (default 120), and the turn fails with a `timeout:`
+reason. The limit is per call, not per turn: a turn with several tool steps may run for longer in all.
+Wolverine's own execution timeout for the step handler is set 30 seconds above it, so it never cuts a
+call short first; if it does fire, or the app shuts down mid-call, the step is tried again rather than
+failed (a step that never gets through is closed as interrupted when its lease runs out). The value
+must be at least 91: a tool call may start up to 60 seconds after the step that asked for it and run
+for 90, and it has to end inside the turn's lease (the timeout plus a minute). Meshstead will not
+start with a smaller one.
 
 ```bash
-Meshstead__Turns__TimeoutSeconds=120       # a turn that runs longer than this fails
+Meshstead__Turns__TimeoutSeconds=120       # one model call that takes longer than this fails the turn
 ```
 
 **Tools, approvals, model keys and long conversations.**
@@ -99,9 +105,12 @@ Meshstead__Turns__TimeoutSeconds=120       # a turn that runs longer than this f
   nothing. An approval nobody gives expires after `Meshstead__Approvals__ExpireHours` (default 24).
 - *Model keys.* Admin → Model keys stores a provider's address and key in the database, encrypted
   with the keys in the data volume. A stored key must be at least 8 characters. A key is never shown
-  again; only its last four characters are.
+  again; only its last four characters are. A local server that needs no key (llama.cpp's
+  `llama-server` started without `--api-key`, or Ollama) ignores the key it is sent, so enter any
+  placeholder of 8 or more characters, such as `no-key-needed`.
   A provider set in configuration (`Meshstead__Providers__<name>__...`) wins and can't be edited in
-  the app. Back up the data volume together with the database, or re-enter the keys after a restore.
+  the app. `backup.sh` saves the data volume's key ring (`/data/keys`) beside each database dump;
+  without it, stored keys cannot be read after a restore and must be entered again.
 - *Long conversations.* When a conversation nears 75% of the model's context window, the older part
   is replaced by a summary. Meshstead uses the window the provider reports for the model, and
   lowers it if the provider later says the real limit is smaller. Set it per agent (Admin → Agents) to
@@ -142,18 +151,24 @@ from before the public address" below instead of the general steps: the new imag
 backup first:
 
 ```bash
-./deploy/backup.sh                     # pg_dump to backups/ in the checkout, keeps 14 days
+./deploy/backup.sh                     # pg_dump and the key ring to backups/ in the checkout, keeps 14 days
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
-`backup.sh` writes to `MESHSTEAD_BACKUP_DIR` if set, and also copies each dump off the box when
-`MESHSTEAD_BACKUP_OFFBOX` is set to an rsync destination. Run it nightly from cron. It asks the
-postgres container for its database and user, so it works under whatever names the install uses.
-Restore with:
+`backup.sh` writes two files a day: `meshstead-<date>.dump` (the database) and
+`meshstead-keys-<date>.tar.gz` (the Data Protection key ring from the data volume, which encrypts
+stored model keys and sign-in cookies; it is readable only by the backup's owner). It writes to
+`MESHSTEAD_BACKUP_DIR` if set, and also copies both off the box when `MESHSTEAD_BACKUP_OFFBOX` is set
+to an rsync destination. Run it nightly from cron. It asks the postgres container for its database
+and user, so it works under whatever names the install uses. Keep the two files of one date together:
+the key ring is a secret, as the database is. Restore both, the key ring while the app is stopped:
 
 ```bash
 cd deploy
+docker compose stop core
 docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean' < file.dump
+docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < meshstead-keys-<date>.tar.gz
+docker compose start core
 ```
 
 **Upgrading an existing install to this version.** This version adds tools, approvals, model keys and

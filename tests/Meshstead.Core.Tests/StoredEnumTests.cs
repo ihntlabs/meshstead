@@ -1,0 +1,59 @@
+using Meshstead.Circles;
+using Meshstead.Rooms;
+using Meshstead.Tools;
+
+namespace Meshstead.Core.Tests;
+
+/// <summary>
+/// Marten stores enums as numbers, in events and in documents, and so do durable messages; a value saved by an older
+/// build must read back as the same one. New members go at the end; these numbers never change. (TurnStatus has its own
+/// test, <see cref="TurnStatusStorageTests"/>.) <see cref="ToolEffect"/> is not here: it is never stored.
+/// </summary>
+public class StoredEnumTests
+{
+    [Theory]
+    [InlineData(ToolOutcome.Succeeded, 0)] // ToolCallCompleted, TurnStepRecord, ToolExecuted
+    [InlineData(ToolOutcome.Failed, 1)]
+    [InlineData(ToolOutcome.Refused, 2)]
+    [InlineData(ToolOutcome.Denied, 3)]
+    public void tool_outcome_numbers_never_change(ToolOutcome value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(StepCallState.Running, 0)] // TurnStepRecord
+    [InlineData(StepCallState.AwaitingApproval, 1)]
+    [InlineData(StepCallState.Done, 2)]
+    public void step_call_state_numbers_never_change(StepCallState value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(TurnMode.Required, 0)] // TurnStarted, TurnWaiting, TurnQueued, TurnRecord, ConversationThread
+    [InlineData(TurnMode.Optional, 1)]
+    public void turn_mode_numbers_never_change(TurnMode value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(AuthorKind.Person, 0)] // MessagePosted, MessageRecord
+    [InlineData(AuthorKind.Agent, 1)]
+    public void author_kind_numbers_never_change(AuthorKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(DisengageReason.Dismissed, 0)] // AgentDisengaged
+    [InlineData(DisengageReason.Idle, 1)]
+    [InlineData(DisengageReason.Drift, 2)]
+    public void disengage_reason_numbers_never_change(DisengageReason value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(RoomKind.Private, 0)] // Room
+    [InlineData(RoomKind.Group, 1)]
+    public void room_kind_numbers_never_change(RoomKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(CircleRole.Admin, 0)] // Person
+    [InlineData(CircleRole.Member, 1)]
+    [InlineData(CircleRole.Guest, 2)]
+    public void circle_role_numbers_never_change(CircleRole value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(VisibilityPreset.Open, 0)] // Circle
+    [InlineData(VisibilityPreset.PrivateByDefault, 1)]
+    [InlineData(VisibilityPreset.Roommates, 2)]
+    public void visibility_preset_numbers_never_change(VisibilityPreset value, int stored) => ((int)value).ShouldBe(stored);
+}

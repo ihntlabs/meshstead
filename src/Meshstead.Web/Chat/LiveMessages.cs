@@ -3,16 +3,23 @@ using Microsoft.AspNetCore.SignalR;
 using Meshstead.Rooms;
 using Meshstead.Turns;
 using Wolverine;
+using Wolverine.Attributes;
 
 namespace Meshstead.Web.Chat;
 
+// Every local queue is durable, so these are stored by name until handled: each carries a versioned alias, so renaming
+// or moving the type does not strand one already queued.
+
 /// <summary>Broadcast a stored person's message, after its transaction committed (cascaded through the outbox).</summary>
+[MessageIdentity("meshstead.chat.broadcast-message.v1")]
 public sealed record BroadcastMessage(Guid MessageId);
 
 /// <summary>A thread's listening agents changed (engaged, sent away, idle, drift).</summary>
+[MessageIdentity("meshstead.thread.engagement-changed.v1")]
 public sealed record EngagementChanged(Guid ThreadId);
 
 /// <summary>Published when a room's people change, so removed people's connections leave its threads.</summary>
+[MessageIdentity("meshstead.room.people-changed.v1")]
 public sealed record RoomPeopleChanged(Guid RoomId, List<Guid> Removed);
 
 public static class BroadcastMessageHandler

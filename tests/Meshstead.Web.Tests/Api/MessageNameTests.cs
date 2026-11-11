@@ -18,6 +18,9 @@ public class MessageNameTests
     [InlineData(typeof(CheckTurn), "meshstead.turn.check.v1")]
     [InlineData(typeof(ResumeTurn), "meshstead.turn.resume.v1")]
     [InlineData(typeof(ExpireApproval), "meshstead.approval.expire.v1")]
+    [InlineData(typeof(Meshstead.Web.Chat.RoomPeopleChanged), "meshstead.room.people-changed.v1")]
+    [InlineData(typeof(Meshstead.Web.Chat.BroadcastMessage), "meshstead.chat.broadcast-message.v1")]
+    [InlineData(typeof(Meshstead.Web.Chat.EngagementChanged), "meshstead.thread.engagement-changed.v1")]
     // RunTurn keeps the name messages already queued under it carry.
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>
@@ -26,18 +29,31 @@ public class MessageNameTests
     [Fact]
     public void every_durable_message_type_carries_an_alias()
     {
-        Assembly[] assemblies = [typeof(RunTurn).Assembly, typeof(Meshstead.Tools.ToolsModule).Assembly, typeof(IThreadMessage).Assembly];
+        Assembly[] assemblies = [typeof(RunTurn).Assembly, typeof(Meshstead.Tools.ToolsModule).Assembly, typeof(IThreadMessage).Assembly, typeof(Program).Assembly];
+        // Every local queue is durable (UseDurableLocalQueues), so every type a Wolverine message handler takes is stored
+        // by name: the first parameter of Handle/HandleAsync on a static *Handler class, Wolverine's naming convention.
+        // HTTP endpoints are not handlers by that convention, and neither is an ASP.NET AuthorizationHandler (not static).
+        var handled = assemblies.SelectMany(a => a.GetTypes())
+            .Where(t => t is { IsAbstract: true, IsSealed: true } && t.Name.EndsWith("Handler", StringComparison.Ordinal))
+            .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static).Where(m => m.Name is "Handle" or "HandleAsync"))
+            .Select(m => m.GetParameters()[0].ParameterType);
         var durable = assemblies.SelectMany(a => a.GetTypes())
             .Where(t => t is { IsAbstract: false, IsInterface: false })
             .Where(t => typeof(IThreadMessage).IsAssignableFrom(t) || t == typeof(ExecuteTool))
+            .Concat(handled)
             .Where(t => t != typeof(RunTurn))
+            .Distinct()
             .ToList();
-        // The guard would pass on an empty list.
+        // The guard would pass on an empty list, or on one that never looked at the web assembly.
         durable.ShouldContain(typeof(DecideNext));
         durable.ShouldContain(typeof(CompactThread));
         durable.ShouldContain(typeof(ExecuteTool));
         durable.ShouldContain(typeof(ResumeTurn));
         durable.ShouldContain(typeof(ExpireApproval));
+        durable.ShouldContain(typeof(Meshstead.Web.Chat.RoomPeopleChanged));
+        durable.ShouldContain(typeof(Meshstead.Web.Chat.BroadcastMessage));
+        durable.ShouldContain(typeof(Meshstead.Web.Chat.EngagementChanged));
+        durable.ShouldNotContain(typeof(Meshstead.Web.Auth.CirclePersonRequirement));
 
         var missing = durable
             .Where(t => t.GetCustomAttribute<MessageIdentityAttribute>() is not { Alias: { } alias }
