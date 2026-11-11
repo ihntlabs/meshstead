@@ -14,7 +14,7 @@ public static class UrlGuard
     /// True when <paramref name="address"/> is an ordinary public internet address. False for loopback,
     /// <c>0.0.0.0/8</c>, private ranges (10/8, 172.16/12, 192.168/16), link-local (169.254/16, fe80::/10), carrier
     /// NAT (100.64/10), unique-local (fc00::/7), unspecified, multicast and broadcast, NAT64 (<c>64:ff9b::/96</c>),
-    /// 6to4 (<c>2002::/16</c>), a few other special ranges, any IPv6 address with a zone, and the IPv4-mapped form
+    /// 6to4 (<c>2002::/16</c>), the documentation ranges (TEST-NET-1/2/3, <c>2001:db8::/32</c>), a few other special ranges, any IPv6 address with a zone, and the IPv4-mapped form
     /// of any of the IPv4 addresses it refuses.
     /// </summary>
     public static bool IsPublic(IPAddress address)
@@ -39,6 +39,9 @@ public static class UrlGuard
             || (b[0] == 172 && (b[1] & 0xF0) == 16)     // 172.16/12 private
             || (b[0] == 192 && b[1] == 168)             // 192.168/16 private
             || (b[0] == 192 && b[1] == 0 && b[2] == 0)  // 192.0.0/24 protocol assignments
+            || (b[0] == 192 && b[1] == 0 && b[2] == 2)  // 192.0.2/24 TEST-NET-1
+            || (b[0] == 198 && b[1] == 51 && b[2] == 100) // 198.51.100/24 TEST-NET-2
+            || (b[0] == 203 && b[1] == 0 && b[2] == 113)  // 203.0.113/24 TEST-NET-3
             || (b[0] == 198 && (b[1] & 0xFE) == 18)     // 198.18/15 network testing
             || b[0] >= 224);                            // multicast (224/4), reserved (240/4) and broadcast
     }

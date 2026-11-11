@@ -39,6 +39,10 @@ public class UrlGuardTests
     [InlineData("192.0.0.1")]
     [InlineData("198.18.0.1")]
     [InlineData("240.0.0.1")]
+    [InlineData("192.0.2.1")]       // TEST-NET-1
+    [InlineData("198.51.100.7")]    // TEST-NET-2
+    [InlineData("203.0.113.255")]   // TEST-NET-3
+    [InlineData("::ffff:203.0.113.1")]
     public void lan_and_special_addresses_are_not_public(string address) =>
         UrlGuard.IsPublic(IPAddress.Parse(address)).ShouldBeFalse(address);
 
@@ -53,6 +57,9 @@ public class UrlGuardTests
     [InlineData("100.128.0.1")]
     [InlineData("172.15.255.255")]
     [InlineData("198.20.0.1")]
+    [InlineData("192.0.3.1")]
+    [InlineData("198.51.101.1")]
+    [InlineData("203.0.114.1")]
     public void ordinary_addresses_are_public(string address) =>
         UrlGuard.IsPublic(IPAddress.Parse(address)).ShouldBeTrue(address);
 

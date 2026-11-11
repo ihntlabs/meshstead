@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 
@@ -30,11 +31,36 @@ public sealed class FetchRefusedException(string message) : Exception(message);
 /// without a lookup.
 /// </summary>
 /// <param name="resolver">How names are looked up.</param>
-/// <param name="allowHosts">Hosts an admin chose to allow on the LAN, matched exactly and ignoring case.</param>
+/// <param name="allowHosts">
+/// Hosts an admin chose to allow on the LAN. Entries and incoming hosts are normalised alike (see
+/// <see cref="NormaliseHost"/>) and then must match exactly: no wildcards, and no subdomains.
+/// </param>
 /// <param name="dial">Opens a connection to one checked address; <see cref="DialAsync"/> in production.</param>
 public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string> allowHosts, Func<IPEndPoint, CancellationToken, ValueTask<Stream>> dial)
 {
-    private readonly FrozenSet<string> _allowHosts = allowHosts.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+    private readonly FrozenSet<string> _allowHosts = allowHosts
+        .Select(NormaliseHost).OfType<string>().ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// A host as the connector compares it: trimmed, without a trailing dot, in ASCII (a Unicode name in its punycode
+    /// form, as the HTTP handler sends it) and lower case; an IP address in its standard form. Null for something
+    /// that is not a host name at all.
+    /// </summary>
+    public static string? NormaliseHost(string? host)
+    {
+        var h = host?.Trim().TrimEnd('.');
+        if (string.IsNullOrEmpty(h)) return null;
+        if (h.Length > 2 && h[0] == '[' && h[^1] == ']') h = h[1..^1];
+        if (IPAddress.TryParse(h, out var address)) return address.ToString();
+        try
+        {
+            return new IdnMapping().GetAscii(h).ToLowerInvariant();
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>
     /// A connection to <paramref name="host"/> on <paramref name="port"/>. Throws <see cref="FetchRefusedException"/>
@@ -51,7 +77,8 @@ public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string
 
         if (addresses.Length == 0)
             throw new FetchRefusedException($"{host} has no address, so web_fetch can't connect to it.");
-        if (!_allowHosts.Contains(name) && !addresses.All(UrlGuard.IsPublic))
+        var allowed = NormaliseHost(name) is { } normal && _allowHosts.Contains(normal);
+        if (!allowed && !addresses.All(UrlGuard.IsPublic))
             throw new FetchRefusedException($"{host} is on the local network or is a special address, so web_fetch won't connect to it.");
 
         // Every address here was checked above. Try them in order, as a browser would.

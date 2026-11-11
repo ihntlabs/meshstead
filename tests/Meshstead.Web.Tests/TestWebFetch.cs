@@ -14,7 +14,7 @@ namespace Meshstead.Web.Tests;
 /// </summary>
 public sealed class TestWebFetch : IWebFetchTransport, IAsyncDisposable
 {
-    private HttpMessageInvoker _invoker;
+    private readonly HttpMessageInvoker _invoker;
 
     public TestWebFetch()
     {
@@ -23,16 +23,6 @@ public sealed class TestWebFetch : IWebFetchTransport, IAsyncDisposable
 
     private HttpMessageInvoker NewInvoker() =>
         new(WebFetchTool.CreateHandler(new GuardedConnector(Resolver, new HashSet<string>(), DialAsync)));
-
-    /// <summary>
-    /// A fresh handler. A handler reads the process's proxy settings when it first sends, so a test that changes them
-    /// renews it first: otherwise it would be testing settings read before it began.
-    /// </summary>
-    public void Renew()
-    {
-        var old = Interlocked.Exchange(ref _invoker, NewInvoker());
-        old.Dispose();
-    }
 
     public ScriptedResolver Resolver { get; } = new();
     public FakeWeb Web { get; } = new();

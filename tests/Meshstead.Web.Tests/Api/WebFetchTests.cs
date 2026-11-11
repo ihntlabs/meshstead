@@ -128,44 +128,16 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_production_handler_uses_no_proxy_and_follows_no_redirects_itself()
+    public void the_production_handler_uses_no_proxy_and_follows_no_redirects_itself()
     {
+        // What a proxy in the environment would do is tested in Core (WebFetchProxyTests), in a collection run on its
+        // own: the change it makes is process-wide.
         var connector = new GuardedConnector(new TestWebFetch.ScriptedResolver(), new HashSet<string>(), (_, _) => throw new InvalidOperationException());
-        using (var handler = WebFetchTool.CreateHandler(connector))
-        {
-            handler.UseProxy.ShouldBeFalse();
-            handler.AllowAutoRedirect.ShouldBeFalse();
-            handler.ConnectCallback.ShouldNotBeNull();
-            handler.UseCookies.ShouldBeFalse("the handler is shared by everyone in the house");
-        }
-
-        // A proxy in the environment (HTTP_PROXY, ALL_PROXY: what HttpClient.DefaultProxy is read from) changes nothing.
-        // Were it used, the guard would be asked to dial the proxy, and would vet the proxy's address, not the page's.
-        var before = HttpClient.DefaultProxy;
-        var envBefore = (Environment.GetEnvironmentVariable("HTTP_PROXY"), Environment.GetEnvironmentVariable("ALL_PROXY"));
-        try
-        {
-            Environment.SetEnvironmentVariable("HTTP_PROXY", "http://proxy.example:3128");
-            Environment.SetEnvironmentVariable("ALL_PROXY", "http://proxy.example:3128");
-            HttpClient.DefaultProxy = new WebProxy("http://proxy.example:3128");
-            Net.Renew();
-            Net.Resolver.Answer("proxy.example", "93.184.216.99");
-            Net.Resolver.Answer("ok.example", "93.184.216.34");
-            Net.Web.Page("ok.example", "/", "text/plain", "direct");
-
-            var reply = await FetchAsync("http://ok.example/");
-
-            reply.Content.ShouldBe("direct");
-            Net.Resolver.Lookups.ShouldBe(["ok.example"]);
-            Net.Web.Requests.ShouldBe(["ok.example /"]);
-        }
-        finally
-        {
-            HttpClient.DefaultProxy = before;
-            Net.Renew();
-            Environment.SetEnvironmentVariable("HTTP_PROXY", envBefore.Item1);
-            Environment.SetEnvironmentVariable("ALL_PROXY", envBefore.Item2);
-        }
+        using var handler = WebFetchTool.CreateHandler(connector);
+        handler.UseProxy.ShouldBeFalse();
+        handler.AllowAutoRedirect.ShouldBeFalse();
+        handler.ConnectCallback.ShouldNotBeNull();
+        handler.UseCookies.ShouldBeFalse("the handler is shared by everyone in the house");
     }
 
     [Fact]

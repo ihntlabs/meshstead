@@ -104,6 +104,40 @@ public class GuardedConnectorTests
         dial.Calls.Count.ShouldBe(1);
     }
 
+    [Theory]
+    [InlineData("nas.test")]
+    [InlineData("NAS.Test.")]
+    [InlineData("xn--bcher-kva.example")]
+    [InlineData("BÜCHER.example.")]
+    [InlineData("10.0.0.30")]
+    public async Task allowed_hosts_match_as_the_connector_sees_them(string host)
+    {
+        // Entries are written by people; hosts arrive from the handler in ASCII (punycode). Both are normalised alike.
+        var resolver = new ScriptedResolver()
+            .Answer("nas.test", ["10.0.0.20"]).Answer("nas.test.", ["10.0.0.20"]).Answer("NAS.Test.", ["10.0.0.20"])
+            .Answer("xn--bcher-kva.example", ["10.0.0.21"]).Answer("BÜCHER.example.", ["10.0.0.21"]);
+        var dial = new RecordingDial();
+        var connector = new GuardedConnector(resolver, new HashSet<string> { "NAS.Test.", "bücher.example", " 10.0.0.30 " }, dial.DialAsync);
+
+        await using (await connector.ConnectAsync(host, 80, CancellationToken.None)) { }
+
+        dial.Calls.ShouldHaveSingleItem();
+    }
+
+    [Theory]
+    [InlineData("sub.nas.test")]
+    [InlineData("nas.test.evil.example")]
+    [InlineData("xn--bcher-kva.example.evil")]
+    public async Task an_allowed_host_matches_exactly(string host)
+    {
+        var resolver = new ScriptedResolver().Answer(host, ["10.0.0.20"]);
+        var dial = new RecordingDial();
+        var connector = new GuardedConnector(resolver, new HashSet<string> { "nas.test", "bücher.example", "*.evil.example" }, dial.DialAsync);
+
+        await Should.ThrowAsync<FetchRefusedException>(() => connector.ConnectAsync(host, 80, CancellationToken.None).AsTask());
+        dial.Calls.ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task a_name_that_resolves_to_nothing_is_refused()
     {

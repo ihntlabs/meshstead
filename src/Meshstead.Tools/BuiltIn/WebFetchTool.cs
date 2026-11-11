@@ -32,21 +32,25 @@ public interface IWebFetchTransport
 /// </summary>
 public sealed class WebFetchTransport : IWebFetchTransport, IDisposable
 {
+    private readonly Lazy<SocketsHttpHandler> _handler;
     private readonly Lazy<HttpMessageInvoker> _invoker;
 
     public WebFetchTransport(IHostResolver resolver, IOptions<WebFetchOptions> options)
     {
-        var allow = new HashSet<string>(options.Value.AllowHosts.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h.Trim()),
-            StringComparer.OrdinalIgnoreCase);
-        _invoker = new(() => new HttpMessageInvoker(
-            WebFetchTool.CreateHandler(new GuardedConnector(resolver, allow, GuardedConnector.DialAsync)), disposeHandler: true));
+        var allow = new HashSet<string>(options.Value.AllowHosts ?? []);
+        _handler = new(() => WebFetchTool.CreateHandler(new GuardedConnector(resolver, allow, GuardedConnector.DialAsync)));
+        _invoker = new(() => new HttpMessageInvoker(_handler.Value, disposeHandler: true));
     }
+
+    /// <summary>The handler every request goes through, as built (exposed so that tests can check how).</summary>
+    public SocketsHttpHandler Handler => _handler.Value;
 
     public HttpMessageInvoker Create() => _invoker.Value;
 
     public void Dispose()
     {
         if (_invoker.IsValueCreated) _invoker.Value.Dispose();
+        else if (_handler.IsValueCreated) _handler.Value.Dispose();
     }
 }
 
@@ -123,7 +127,13 @@ public sealed class WebFetchTool(IWebFetchTransport transport) : ITool
             var invoker = transport.Create();
             while (true)
             {
-                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                // HTTP/1.1 or lower, never 2 or 3 by upgrade: HTTP/3 runs over QUIC (UDP), and its connections are not
+                // opened through ConnectCallback, so they would bypass the guard.
+                using var request = new HttpRequestMessage(HttpMethod.Get, url)
+                {
+                    Version = HttpVersion.Version11,
+                    VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
+                };
                 request.Headers.UserAgent.ParseAdd("Meshstead-web_fetch/1.0");
                 request.Headers.Accept.ParseAdd("text/html, text/plain;q=0.9, */*;q=0.1");
 
