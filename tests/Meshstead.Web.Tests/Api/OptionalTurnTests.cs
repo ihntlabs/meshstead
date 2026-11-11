@@ -4,7 +4,7 @@ using Meshstead.Rooms;
 
 namespace Meshstead.Web.Tests.Api;
 
-/// <summary>Turns for an agent that is listening but wasn't asked: silent unless it calls send_message.</summary>
+/// <summary>Turns for an agent that is listening but wasn't asked: silent only when it says so (stay_quiet); text is speech.</summary>
 [Collection("meshstead")]
 public class OptionalTurnTests(MeshsteadFixture f) : IAsyncLifetime
 {
@@ -64,19 +64,84 @@ public class OptionalTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["ok", "4 works"]);
         f.Model.OfferedTools[0].ShouldBeEmpty(); // the @jules turn is a plain reply
-        f.Model.OfferedTools[1].ShouldHaveSingleItem().Name.ShouldBe("send_message");
+        f.Model.OfferedTools[1].Select(t => t.Name).ShouldBe(["send_message", "stay_quiet"]);
     }
 
     [Fact]
-    public async Task plain_text_without_the_tool_is_a_pass()
+    public async Task plain_text_on_an_optional_turn_is_the_reply()
     {
         var fam = await EngagedAsync();
-        // SendMessage unset: the fake answers with plain text and no tool call.
+        f.Model.PlainText = _ => "Yes, I'm listening.";
+
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "are you listening?");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnPassed>().ShouldBeEmpty();
+        events.OfType<TurnCompleted>().Count().ShouldBe(2); // the @jules turn, then this one
+        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["ok", "Yes, I'm listening."]);
+    }
+
+    [Fact]
+    public async Task stay_quiet_posts_nothing_and_the_same_turn_with_plain_text_posts()
+    {
+        var fam = await EngagedAsync();
+        // SendMessage unset: the fake calls stay_quiet.
 
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnPassed>().ShouldHaveSingleItem();
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnPassed>().ShouldHaveSingleItem().Reason.ShouldBeNull();
+        (await f.AgentMessagesAsync(fam.GThread)).Count.ShouldBe(1); // only the earlier @jules reply
+        events.OfType<TurnStepDecided>().Last().Calls.ShouldBeEmpty(); // stay_quiet is never a tool step
+        events.OfType<TurnStepDecided>().Last().UnpostedText.ShouldBeNull();
+
+        f.Model.PlainText = _ => "4 works";
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "and 5?");
+        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["ok", "4 works"]);
+    }
+
+    [Fact]
+    public async Task stay_quiet_with_text_is_silent_and_the_text_is_kept_on_the_step()
+    {
+        var fam = await EngagedAsync();
+        f.Model.Script(new FakeStep(Text: "Not for me.", Calls: [new FakeCall("q1", "stay_quiet", "{}")]));
+
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnPassed>().ShouldHaveSingleItem();
         (await f.AgentMessagesAsync(fam.GThread)).Count.ShouldBe(1);
+        var decided = events.OfType<TurnStepDecided>().Last();
+        decided.UnpostedText.ShouldBe("Not for me.");
+        decided.Text.ShouldBeNull();
+        decided.Calls.ShouldBeEmpty();
+        // The unposted text goes nowhere else: not into the next prompt.
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("q2", "stay_quiet", "{}")]));
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "ok then");
+        f.Model.Calls[^1].AllText().ShouldNotContain(t => t.Contains("Not for me."));
+    }
+
+    [Fact]
+    public async Task a_step_event_stored_before_the_unposted_text_field_reads_back()
+    {
+        var fam = await EngagedAsync();
+        f.Model.Script(new FakeStep(Text: "Not for me.", Calls: [new FakeCall("q1", "stay_quiet", "{}")]));
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepDecided>().Last().UnpostedText.ShouldBe("Not for me."); // it is there before
+        // Strip the field from every step event, as events stored before it existed would be (it is stored as null on the others).
+        var schema = f.Host.DocumentStore().Options.Events.DatabaseSchemaName;
+        await using (var connection = new Npgsql.NpgsqlConnection(f.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var strip = new Npgsql.NpgsqlCommand(
+                $"update {schema}.mt_events set data = data - 'unpostedText' - 'UnpostedText' where type = 'turn_step_decided' and (data ? 'unpostedText' or data ? 'UnpostedText')", connection);
+            (await strip.ExecuteNonQueryAsync()).ShouldBeGreaterThan(0);
+        }
+
+        var decided = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepDecided>().Last();
+        decided.UnpostedText.ShouldBeNull();
+        decided.Agent.ShouldBe("jules");
+        decided.Calls.ShouldBeEmpty();
     }
 
     [Fact]

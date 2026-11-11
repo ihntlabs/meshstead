@@ -110,6 +110,8 @@ public static class DecideNextHandler
         // From here on the step always ends: decided, retried, or the turn failed.
         string? reply = null;
         string? text = null;
+        // Text an optional turn wrote but did not post (alongside stay_quiet); kept on the step, never shown or sent on.
+        string? unposted = null;
         List<FunctionCallContent> calls = [];
         var cutOff = false;
         // Set when the model was called; null when the check below handed the step to compaction instead.
@@ -168,14 +170,15 @@ public static class DecideNextHandler
                 UsageDetails? reported;
                 if (optional)
                 {
-                    ChatResponse response;
-                    (reply, response) = await AskOptionalAsync(client, prompt, declarations, timeout.Token);
-                    reported = response.Usage;
-                    // A send_message ends the turn whatever else came with it; so does the step past the limit.
-                    if (reply is null && !atLimit && !response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Any(IsSendMessage))
+                    var answer = await AskOptionalAsync(client, prompt, declarations, timeout.Token);
+                    reply = answer.Reply;
+                    unposted = answer.Unposted;
+                    reported = answer.Response.Usage;
+                    // The step past the limit ignores any calls: it is the turn's last.
+                    if (!atLimit && answer.Calls.Count > 0)
                     {
-                        calls = Calls(response);
-                        cutOff = response.FinishReason == ChatFinishReason.Length;
+                        calls = answer.Calls;
+                        cutOff = answer.Response.FinishReason == ChatFinishReason.Length;
                     }
                 }
                 else
@@ -289,7 +292,8 @@ public static class DecideNextHandler
             return;
         }
 
-        var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, sourceTags, now);
+        var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, sourceTags, now,
+            UnpostedText: reply is null ? unposted : null);
         var posted = reply is null ? null : new MessagePosted(
             Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Circle.Value,
             AuthorKind.Agent, ctx.Agent.Value, reply,
@@ -503,6 +507,8 @@ public static class DecideNextHandler
 
     private static bool IsSendMessage(FunctionCallContent c) => c.Name == PromptBuilder.SendMessageTool;
 
+    private static bool IsStayQuiet(FunctionCallContent c) => c.Name == PromptBuilder.StayQuietTool;
+
     private static Func<TurnWrite, ValueTask> Append(object e) => w =>
     {
         w.Stream.AppendOne(e);
@@ -513,18 +519,35 @@ public static class DecideNextHandler
         PromptBuilder.SendMessageTool, "Post a message to the group conversation. Call it only when you have something to say.",
         """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""", ToolEffect.Read, TimeSpan.Zero));
 
+    private static readonly AIFunctionDeclaration StayQuiet = Declaration(new ToolDefinition(
+        PromptBuilder.StayQuietTool, "Say nothing this time. Call it when the message isn't for you and you have nothing they need.",
+        """{"type":"object","properties":{}}""", ToolEffect.Read, TimeSpan.Zero));
+
+    /// <summary>What an optional step came to: the reply (null is silence), text kept from a silent step, or read-only calls to run.</summary>
+    private sealed record OptionalAnswer(string? Reply, string? Unposted, List<FunctionCallContent> Calls, ChatResponse Response);
+
     /// <summary>
-    /// One non-streamed call offering <paramref name="tools"/> and <c>send_message</c>. The text of a
-    /// <c>send_message</c> call is the reply; no such call (plain text included) is silence. Nothing is
-    /// invoked: Meshstead reads the calls itself.
+    /// One non-streamed call offering <paramref name="tools"/>, <c>send_message</c> and <c>stay_quiet</c>. Silence is
+    /// explicit and text is speech: a <c>send_message</c> call's text is the reply; failing that a <c>stay_quiet</c>
+    /// call is silence (the explicit signal wins over any text, which is kept as <see cref="OptionalAnswer.Unposted"/>);
+    /// failing that, calls to the agent's own read-only tools are returned to run; and otherwise the response's plain
+    /// text is the reply, or nothing is. Neither <c>send_message</c> nor <c>stay_quiet</c> is ever run: Meshstead reads
+    /// the calls itself, and calls it asked for in the same response as one of them are dropped.
     /// </summary>
-    private static async Task<(string? Reply, ChatResponse Response)> AskOptionalAsync(IChatClient client, IList<ChatMessage> prompt,
+    private static async Task<OptionalAnswer> AskOptionalAsync(IChatClient client, IList<ChatMessage> prompt,
         IReadOnlyList<AIFunctionDeclaration> tools, CancellationToken ct)
     {
-        var response = await client.GetResponseAsync(prompt, new ChatOptions { Tools = [.. tools, SendMessage], ToolMode = ChatToolMode.Auto }, ct);
-        var call = response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().FirstOrDefault(IsSendMessage);
-        var text = call?.Arguments is { } args && args.TryGetValue("text", out var value) ? value?.ToString() : null;
-        return (string.IsNullOrWhiteSpace(text) ? null : text, response);
+        var response = await client.GetResponseAsync(prompt, new ChatOptions { Tools = [.. tools, SendMessage, StayQuiet], ToolMode = ChatToolMode.Auto }, ct);
+        var all = Calls(response);
+        var send = all.FirstOrDefault(IsSendMessage);
+        var said = send?.Arguments is { } args && args.TryGetValue("text", out var value) ? value?.ToString() : null;
+        var plain = response.Text;
+        var plainText = string.IsNullOrWhiteSpace(plain) ? null : plain;
+
+        if (!string.IsNullOrWhiteSpace(said)) return new OptionalAnswer(said, null, [], response);
+        if (all.Any(IsStayQuiet)) return new OptionalAnswer(null, plainText, [], response);
+        if (send is null && all.Count > 0) return new OptionalAnswer(null, null, all, response);
+        return new OptionalAnswer(plainText, null, [], response);
     }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];

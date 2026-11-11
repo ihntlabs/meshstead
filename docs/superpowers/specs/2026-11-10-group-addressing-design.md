@@ -42,9 +42,14 @@ the order their names first appear. A name inside another word doesn't count ("C
 Carlos); a possessive does ("Carlos's" is Carlos).
 
 **Modes.** *Required*: the existing streamed reply (typing bubble, reply posted). *Optional*: the
-model receives a single tool, `send_message(text)`. Calling it posts the text; doing nothing is
-silence, recorded as `TurnPassed`. Optional turns show **no** typing bubble — nobody sees anything
-unless the agent speaks. Plain text without the tool call is discarded and counts as a pass. A
+model receives two tools, `send_message(text)` and `stay_quiet()`. Silence is explicit and text is
+speech: `send_message` posts its text; failing that, plain text in the response is posted; a
+`stay_quiet` call (or nothing at all) is silence, recorded as `TurnPassed`. If `stay_quiet` and text
+come together, the agent stays quiet and the text is kept, for admins' eyes only, on the step event's
+`UnpostedText`. Optional turns show **no** typing bubble — nobody sees anything unless the agent
+speaks. (Revised 2026-11-11: plain text used to be discarded as a pass, which dropped real answers.)
+When the speaker is the only person in a group room and exactly one agent is due a turn, that turn
+is Required: nobody else is there for the message to be meant for. A
 provider error or timeout in an Optional turn is `TurnFailed` and reaches **admins only** (with the
 provider detail); others see nothing, since nobody asked.
 

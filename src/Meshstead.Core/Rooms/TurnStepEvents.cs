@@ -18,7 +18,9 @@ public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJ
 /// <summary>
 /// The model decided a step: some text, some tool calls, or both. A step with no calls is the turn's
 /// last. <see cref="SourceTags"/> are every tag on the messages and step results that step's prompt
-/// contained, that is, what the turn has read.
+/// contained, that is, what the turn has read. <see cref="UnpostedText"/> is text an optional (listening) turn
+/// produced but did not post because the model also chose to stay quiet; it is kept so the data shows it, and it is
+/// never read back into a prompt, a projection or a payload. An event written before it existed reads it as null.
 /// </summary>
 public sealed record TurnStepDecided(
     Guid TurnId,
@@ -29,7 +31,8 @@ public sealed record TurnStepDecided(
     List<RequestedCall> Calls,
     TokenUsage? Usage,
     List<string> SourceTags,
-    DateTimeOffset At) : ITurnStepEvent;
+    DateTimeOffset At,
+    string? UnpostedText = null) : ITurnStepEvent;
 
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;

@@ -324,7 +324,7 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
         Names(f.Model.OfferedTools[0]).ShouldBe(["danger_tool", "echo_tool"]);
-        Names(f.Model.OfferedTools[1]).ShouldBe(["echo_tool", "send_message"]);
+        Names(f.Model.OfferedTools[1]).ShouldBe(["echo_tool", "send_message", "stay_quiet"]);
     }
 
     [Fact]
