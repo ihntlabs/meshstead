@@ -1,0 +1,15 @@
+# The build context: what git tracks. Secrets, history and host build output stay out; every image builds its own.
+.git
+.superpowers
+**/.env
+**/.env.*
+!**/.env.example
+**/bin
+**/obj
+**/node_modules
+**/TestResults
+**/dist
+web/test-results
+web/playwright-report
+src/Meshstead.Web/wwwroot
+src/Meshstead.Web/Internal/Generated
