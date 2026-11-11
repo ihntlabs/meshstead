@@ -140,6 +140,9 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("read_file", "/etc/passwd", "The path must be inside the workspace: give it without a leading slash.")]
     [InlineData("read_file", "~/notes.txt", "The path must be inside the workspace: give it without a leading slash.")]
     [InlineData("read_file", "a\\b", "The path has a character that isn't allowed.")]
+    [InlineData("read_file", "a\0b", "The path has a character that isn't allowed.")]
+    [InlineData("write_file", "a\0b", "The path has a character that isn't allowed.")]
+    [InlineData("list_files", "a\0b", "The path has a character that isn't allowed.")]
     [InlineData("write_file", "../escape.txt", "The path can't go above the workspace.")]
     [InlineData("write_file", "/etc/cron.d/job", "The path must be inside the workspace: give it without a leading slash.")]
     [InlineData("list_files", "..", "The path can't go above the workspace.")]
@@ -372,7 +375,7 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         missing.Content.ShouldBe("There is no folder at nope.");
         empty.Outcome.ShouldBe(ToolOutcome.Succeeded);
         empty.Content.ShouldBe("(empty)");
-        cut.Content.ShouldBe("a.txt  1\n[first 1,000 entries]");
+        cut.Content.ShouldBe("a.txt  1\n[first 1 entry]");
     }
 
     [Fact]
@@ -425,8 +428,8 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.Checkpoints[key].ShouldNotContainKey(CheckpointId.ForTurn(reading));
         // Reads never go through a command, which is how a checkpoint would be taken.
         Sandbox.Runs.ShouldBeEmpty();
-        one.Content.ShouldBe("Wrote a.txt (1 characters).");
-        two.Content.ShouldBe("Wrote b.txt (1 characters).");
+        one.Content.ShouldBe("Wrote a.txt (1 character).");
+        two.Content.ShouldBe("Wrote b.txt (1 character).");
     }
 
     [Fact]
@@ -482,6 +485,88 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.Checkpoints.ShouldBeEmpty();
     }
 
+
+    [Fact]
+    public async Task a_character_outside_the_basic_plane_is_counted_once()
+    {
+        var fam = await FamilyAsync();
+
+        // Four UTF-16 units, three characters.
+        var reply = await ExecutedAsync(await PrivateAsync(fam, "write_file", Write("emoji.txt", "a\U0001F600b")));
+
+        reply.Content.ShouldBe("Wrote emoji.txt (3 characters).");
+        Sandbox.Files[JeffsKey(fam)]["emoji.txt"].ShouldBe("a\U0001F600b");
+    }
+
+    [Fact]
+    public async Task a_listing_cut_short_of_the_cap_says_how_many_entries_it_has()
+    {
+        var fam = await FamilyAsync();
+        var key = JeffsKey(fam);
+        Put(key, "a.txt", "x");
+        Put(key, "b.txt", "x");
+        Put(key, "c.txt", "x");
+        // The sandbox's output cap stopped the listing early: three entries, not a thousand.
+        Sandbox.ListCut = true;
+
+        var few = await ExecutedAsync(await PrivateAsync(fam, "list_files", "{}"));
+        for (var i = 0; i < SandboxLimits.MaxEntries; i++) Put(key, $"f{i:D4}.txt", "");
+        var capped = await ExecutedAsync(await PrivateAsync(fam, "list_files", "{}", callId: "c2"));
+
+        few.Content.ShouldBe("a.txt  1\nb.txt  1\nc.txt  1\n[first 3 entries]");
+        var lines = capped.Content.Split('\n');
+        lines[^1].ShouldBe("[first 1,003 entries]");
+        // At the cap itself the line reads as the brief gives it.
+        var atCap = Enumerable.Range(0, SandboxLimits.MaxEntries).ToDictionary(i => $"g{i:D4}.txt", _ => "");
+        Sandbox.Files[key] = atCap;
+        var exact = await ExecutedAsync(await PrivateAsync(fam, "list_files", "{}", callId: "c3"));
+        exact.Content.Split('\n')[^1].ShouldBe("[first 1,000 entries]");
+    }
+
+    [Fact]
+    public async Task a_cut_file_with_no_newline_is_read_as_the_one_line_it_is()
+    {
+        var fam = await FamilyAsync();
+        // The sandbox's first bytes of a long line: there is no earlier line to fall back on, so this is what can be read.
+        Put(JeffsKey(fam), "minified.js", "var a=1;var b=2;var c=");
+        Sandbox.MarkCut(JeffsKey(fam), "minified.js", 3_000_000);
+
+        var reply = await ExecutedAsync(await PrivateAsync(fam, "read_file", Path("minified.js")));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldBe("var a=1;var b=2;var c=\n[lines 1–1; only the first 1,000,000 of its 3,000,000 bytes can be read]");
+    }
+
+    [Fact]
+    public async Task a_windows_file_is_read_without_its_carriage_returns()
+    {
+        var fam = await FamilyAsync();
+        Put(JeffsKey(fam), "dos.txt", "one\r\ntwo\r\nthree\r\n");
+        Put(JeffsKey(fam), "mixed.txt", "unix\ndos\r\nlast");
+
+        var dos = await ExecutedAsync(await PrivateAsync(fam, "read_file", Path("dos.txt")));
+        var paged = await ExecutedAsync(await PrivateAsync(fam, "read_file", """{"path":"dos.txt","start_line":2,"max_lines":1}""", callId: "c2"));
+        var mixed = await ExecutedAsync(await PrivateAsync(fam, "read_file", Path("mixed.txt"), callId: "c3"));
+
+        dos.Content.ShouldBe("one\ntwo\nthree");
+        paged.Content.ShouldBe("two\n[lines 2–2 of 3]");
+        mixed.Content.ShouldBe("unix\ndos\nlast");
+    }
+
+    [Fact]
+    public async Task an_encoded_dot_dot_is_only_a_file_name_in_the_workspace()
+    {
+        var fam = await FamilyAsync();
+        var seen = Seen();
+
+        var reply = await ExecutedAsync(await PrivateAsync(fam, "read_file", Path("%2e%2e/%2E%2E/notes.txt")));
+
+        // Nothing decodes a path: this names a folder called "%2e%2e" inside Jeff's own workspace, which is not there.
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe("There is no file at %2e%2e/%2E%2E/notes.txt.");
+        seen.ShouldBe([(JeffsKey(fam), "%2e%2e/%2E%2E/notes.txt")]);
+    }
+
     [Fact]
     public async Task a_write_is_limited_to_a_million_bytes_of_utf8()
     {
@@ -495,6 +580,11 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         tooMuch.Content.ShouldBe("The content is over 1,000,000 bytes.");
         exactly.Outcome.ShouldBe(ToolOutcome.Succeeded);
         exactly.Content.ShouldBe("Wrote big.txt (1000000 characters).");
+        // One byte over, in plain ASCII, is refused: the limit is a byte count, and it is inclusive.
+        var oneOver = await ExecutedAsync(await PrivateAsync(fam, "write_file", Write("big.txt", new string('b', 1_000_001)), callId: "c3"));
+        oneOver.Outcome.ShouldBe(ToolOutcome.Failed);
+        oneOver.Content.ShouldBe("The content is over 1,000,000 bytes.");
+        Sandbox.Files[JeffsKey(fam)]["big.txt"].ShouldBe(new string('a', 1_000_000));
     }
 
     [Fact]

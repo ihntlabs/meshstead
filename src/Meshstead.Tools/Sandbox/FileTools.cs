@@ -149,8 +149,9 @@ public sealed class ReadFileTool : ITool
 
     /// <summary>
     /// The lines asked for, and a last line saying which they are when that is not the whole file. A file the sandbox cut
-    /// is read as far as it goes, less the line it was cut in the middle of; how long it really is, is not known. Null when
-    /// there is no such line.
+    /// is read as far as it goes, less the line it was cut in the middle of (but a cut with no newline in it has only that
+    /// one line, which is kept); how long it really is, is not known. Lines end at "\n", and a "\r" before it is not part
+    /// of the line. Null when there is no such line.
     /// </summary>
     private static string? Page(FileContent file, Asked ask)
     {
@@ -171,14 +172,15 @@ public sealed class ReadFileTool : ITool
         : $"There is no line {ask.Start.ToString(CultureInfo.InvariantCulture)}: the file has {LinesOf(file).Count.ToString(CultureInfo.InvariantCulture)} "
           + (LinesOf(file).Count == 1 ? "line." : "lines.");
 
-    /// <summary>The file's lines. A final newline ends the last line rather than starting another.</summary>
+    /// <summary>The file's lines, without their line endings. A final newline ends the last line rather than starting another.</summary>
     private static List<string> LinesOf(FileContent file)
     {
         var text = file.Text;
         if (file.Cut && text.LastIndexOf('\n') is >= 0 and var end) text = text[..(end + 1)];
         var lines = text.Split('\n').ToList();
         if (lines[^1].Length == 0) lines.RemoveAt(lines.Count - 1);
-        return lines;
+        // As WithoutFinalNewline does for output: "\r\n" ends a line like "\n" does.
+        return lines.ConvertAll(line => line.EndsWith('\r') ? line[..^1] : line);
     }
 }
 
@@ -235,7 +237,9 @@ public sealed class WriteFileTool : ITool
         }
         await Workspaces.NoteCheckpointAsync(ctx, workspace, result.Checkpoint, services, ct);
 
-        var wrote = $"Wrote {file.Path} ({FileRun.Number(file.Content.Length)} characters).";
+        // Characters as a person counts them: one emoji is one, though UTF-16 holds it in two units.
+        var characters = file.Content.EnumerateRunes().Count();
+        var wrote = $"Wrote {file.Path} ({FileRun.Number(characters)} {(characters == 1 ? "character" : "characters")}).";
         var text = CommandRun.UndoNote(result.Checkpoint) is { } note ? $"{wrote}\n{note}" : wrote;
         return ToolResult.Ok(text, await Workspaces.VisibilityAsync(workspace, services, ct));
     }
@@ -316,7 +320,9 @@ public sealed class ListFilesTool : ITool
             .Select(Line)
             .ToList();
         if (lines.Count == 0 && !listing.Cut) lines.Add("(empty)");
-        if (listing.Cut) lines.Add($"[first {CommandRun.Bytes(SandboxLimits.MaxEntries)} entries]");
+        // Cut by the entry cap or by the sandbox's output cap: either way, say how many are here.
+        var count = listing.Entries.Count;
+        if (listing.Cut) lines.Add($"[first {(count == 1 ? "1 entry" : $"{CommandRun.Bytes(count)} entries")}]");
         return ToolResult.Ok(string.Join("\n", lines), visibility);
     }
 
