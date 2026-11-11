@@ -10,8 +10,8 @@ namespace Meshstead.Web.Chat;
 /// A person's grant or denial of an approval card, shared by the two endpoints. Authority is decided only by
 /// <see cref="Meshstead.Rooms.ApprovalAuthority"/>, under the thread lock, against the circle as it is now
 /// (<see cref="Approvals.DecideAsync"/>). 404: not in the room, no such pending approval, or a card the caller may
-/// not see. 403: they see it but may not do this. 409: it has lapsed, or (for a grant) its owner has left the room,
-/// which declines it there and then.
+/// not see. 403: they see it but may not do this. 409: it has lapsed, or (for a grant) its owner has left the room.
+/// An owner who has left declines the approval there and then, "owner-left", whichever button was pressed.
 /// </summary>
 internal static class ApprovalDecisions
 {
@@ -33,13 +33,14 @@ internal static class ApprovalDecisions
             if (!(grant ? approve : deny)) return new ApprovalVerdict(ApprovalAnswer.Forbidden);
             if (approval.ExpiresAt <= scene.Now) return new ApprovalVerdict(ApprovalAnswer.Expired);
 
-            if (!grant)
-                return new ApprovalVerdict(ApprovalAnswer.Decided,
-                    ApprovalDecision.Decline(caller.Id, "denied", Approvals.Declined(caller.DisplayName)));
+            // The owner has gone: nothing is granted, and nobody acts for someone who is no longer here. A grant is
+            // answered 409 (it did not happen); a deny is done (the call will not run), recorded as the owner leaving.
             if (!scene.OwnerInRoom)
-                return new ApprovalVerdict(ApprovalAnswer.OwnerLeft, ApprovalDecision.Decline(null, Approvals.OwnerLeftReason,
-                    Approvals.OwnerLeft(await scene.NameOfAsync(approval.Owner))));
-            return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Grant(caller.Id));
+                return new ApprovalVerdict(grant ? ApprovalAnswer.OwnerLeft : ApprovalAnswer.Decided, ApprovalDecision.Decline(null,
+                    Approvals.OwnerLeftReason, Approvals.OwnerLeft(await scene.NameOfAsync(approval.Owner))));
+            return new ApprovalVerdict(ApprovalAnswer.Decided, grant
+                ? ApprovalDecision.Grant(caller.Id)
+                : ApprovalDecision.Decline(caller.Id, "denied", Approvals.Declined(caller.DisplayName)));
         }, ct);
 
         await Approvals.AnnounceAsync(outcome, store, notifier, logger);

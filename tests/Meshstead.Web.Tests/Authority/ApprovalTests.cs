@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Meshstead.Circles;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -148,11 +149,14 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         jeffs.GetProperty("canApprove").GetBoolean().ShouldBeTrue();
         jeffs.GetProperty("target").GetString().ShouldBe("room");
 
-        (await DecideAsync(fam.Jeff, fam.GThread, asked, "grant")).ShouldBe(204);
+        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            (await PostAsync(fam.Jeff, Url(fam.GThread, asked, "grant"))).ShouldBe(204)));
 
         Tools.RoomDanger.Runs.ShouldBe(1);
         var decided = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
         (decided.Granted, decided.By, decided.OnBehalfOf).ShouldBe((true, fam.Jeff, fam.Amanda));
+        // Jeff's approval lets Amanda's action through: it still runs as hers.
+        tracked.Sent.MessagesOf<ExecuteTool>().ShouldHaveSingleItem().Context.Speaker.ShouldBe(fam.Amanda);
     }
 
     [Fact]
@@ -336,14 +340,26 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
     }
 
-    /// <summary>Waits until <paramref name="count"/> other backends wait on a lock, as seen from the holder's own connection.</summary>
+    /// <summary>
+    /// Waits until <paramref name="count"/> other backends of this database wait on a row lock (what the exclusive
+    /// stream fetch's <c>for update</c> waits on), as seen from the holder's own connection. Scoped through
+    /// <c>pg_stat_activity.datname</c>: a wait on a transaction id has no database in <c>pg_locks</c>. Waits seen here
+    /// are <c>transactionid</c> (the first waiter) and <c>tuple</c> (the one queued behind it).
+    /// </summary>
     private static async Task WaitForLockWaitersAsync(IDocumentSession holder, int count)
     {
         var deadline = DateTimeOffset.UtcNow + TurnTestData.TrackingTimeout;
         while (true)
         {
+            // pg_stat_activity is read once per transaction, and the holder's transaction is long-lived: refresh it.
+            await holder.QueryAsync<int>("select 1 from (select pg_stat_clear_snapshot()) refreshed");
             var waiting = (await holder.QueryAsync<long>(
-                "select count(distinct pid) from pg_locks where not granted and pid <> pg_backend_pid()")).Single();
+                """
+                select count(distinct l.pid) from pg_locks l join pg_stat_activity a on a.pid = l.pid
+                where not l.granted and l.pid <> pg_backend_pid()
+                  and a.datname = current_database()
+                  and l.locktype in ('transactionid', 'tuple')
+                """)).Single();
             if (waiting >= count) return;
             if (DateTimeOffset.UtcNow > deadline) throw new TimeoutException($"Only {waiting} of {count} requests reached the thread lock.");
             await Task.Delay(TimeSpan.FromMilliseconds(20));
@@ -429,6 +445,81 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_deny_after_the_owner_left_is_recorded_as_owner_left()
+    {
+        var fam = await FamilyAsync();
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        var asked = await AskAsync(fam.Amanda, fam.GThread, "danger_tool");
+        // She leaves, and the RoomPeopleChanged handling is held back: the change is seeded directly.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var room = (await session.LoadAsync<Room>(fam.G))!;
+            room.People = [fam.Jeff];
+            session.Store(room);
+            await session.SaveChangesAsync();
+        }
+
+        (await DecideAsync(fam.Jeff, fam.GThread, asked, "deny")).ShouldBe(204);
+
+        var decided = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        decided.ShouldBe(new ApprovalDecided(asked.TurnId, 1, "c1", false, null, null, "owner-left", decided.At));
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("Amanda is no longer in this room.");
+        // Nobody acted for her: she is gone, and is not told that Jeff did.
+        await f.Host.Services.GetRequiredService<IHubContext<Meshstead.Web.Chat.ChatHub>>()
+            .Clients.Client(amanda.Connection.ConnectionId!).SendAsync("sentinel", new { });
+        await amanda.WaitForAsync((n, _) => n == "sentinel");
+        amanda.Received.Select(r => r.Name).ShouldNotContain("approvalDecidedForYou");
+    }
+
+    /// <summary>Removes <paramref name="person"/> from the room the moment the turn's loader reads the circle, so it commits between the load and the write.</summary>
+    private sealed class LeavesDuringLoad(ICircleSnapshotSource inner, IDocumentStore store, Guid roomId, Guid person) : ICircleSnapshotSource
+    {
+        public async Task<Meshstead.Circles.CircleSnapshot> GetAsync(CircleId circle, CancellationToken ct)
+        {
+            await using (var session = store.LightweightSession())
+            {
+                var room = (await session.LoadAsync<Room>(roomId, ct))!;
+                room.People.Remove(person);
+                session.Store(room);
+                await session.SaveChangesAsync(ct);
+            }
+            return await inner.GetAsync(circle, ct);
+        }
+    }
+
+    [Fact]
+    public async Task a_speaker_who_leaves_while_the_approval_is_being_asked_is_not_put_a_card()
+    {
+        var fam = await FamilyAsync();
+        var trigger = await f.SeedMessageAsync(fam.GThread, fam.Amanda, "@jules do it");
+        var turn = TurnIds.ForTrigger(trigger, "jules").Value;
+        var now = DateTimeOffset.UtcNow;
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Events.Append(fam.GThread,
+                new TurnStarted(turn, fam.Amanda, "jules", trigger, TurnMode.Required, now),
+                new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, [], now));
+            await session.SaveChangesAsync();
+        }
+        var services = f.Host.Services;
+        var store = services.GetRequiredService<IDocumentStore>();
+        await using var scope = services.CreateAsyncScope();
+        var snapshots = new LeavesDuringLoad(scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>(), store, fam.G, fam.Amanda);
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            await ToolApprovalNeededHandler.Handle(new ToolApprovalNeeded(fam.GThread, turn, 1, "c1", "danger_tool can't be undone.", $"person:{fam.Amanda}"),
+                store, snapshots, services.GetRequiredService<TurnWriter>(), services.GetRequiredService<ITurnNotifier>(), Settings,
+                TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<ToolApprovalNeeded>.Instance, CancellationToken.None)));
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ApprovalRequested>().ShouldBeEmpty();
+        var denied = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        (denied.Outcome, denied.Content).ShouldBe((ToolOutcome.Denied, "Amanda is no longer in this room."));
+        (await PendingAsync(fam.GThread)).ShouldBeEmpty();
+        Tools.Danger.Runs.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task an_approval_for_a_rooms_thing_never_runs_against_a_persons()
     {
         var fam = await FamilyAsync("target_tool");
@@ -444,6 +535,7 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
 
         var sent = tracked.Sent.MessagesOf<ExecuteTool>().ShouldHaveSingleItem();
         (sent.Approved, sent.ApprovedTarget).ShouldBe((true, $"room:{fam.G}"));
+        sent.Context.Speaker.ShouldBe(fam.Amanda);
         var refused = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         refused.Outcome.ShouldBe(ToolOutcome.Refused);
         Tools.Target.Runs.ShouldBe(0);

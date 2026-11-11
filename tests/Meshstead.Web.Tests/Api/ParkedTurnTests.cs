@@ -155,10 +155,71 @@ public class ParkedTurnTests(MeshsteadFixture f) : IAsyncLifetime
         var tracked = await DecideTrackedAsync(fam.Amanda, fam.GThread, asked, "deny");
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnResumed>().ShouldBeEmpty();
+        // It waits in line, like a start, rather than polling: once, marked as a resume.
+        var waiting = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnWaiting>().ShouldHaveSingleItem();
+        (waiting.TurnId, waiting.Resume).ShouldBe((asked.TurnId, true));
+        await using (var q = f.Query())
+            (await q.LoadAsync<ConversationThread>(fam.GThread))!.Waiting.ShouldHaveSingleItem().Resume.ShouldBeTrue();
+        // Its own retry is only a backstop, due when the holder's lease would end.
         var retry = tracked.Scheduled.Envelopes().Where(e => e.Message is ResumeTurn).ShouldHaveSingleItem();
         ((ResumeTurn)retry.Message!).ShouldBe(new ResumeTurn(fam.GThread, asked.TurnId));
+        retry.ScheduledTime!.Value.ShouldBeGreaterThan(DateTimeOffset.UtcNow + Lease - TimeSpan.FromSeconds(30));
         f.Model.Calls.Count.ShouldBe(1);
         (await RecordAsync(holder)).Status.ShouldBe(TurnStatus.Started);
+
+        // The holder ends: the thread is handed straight to the parked turn, without any scheduled message being played.
+        // Its next model call is held, so the line can be looked at while the resumed turn is still running.
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.BlockNextCall(gate);
+        var writer = f.Host.Services.GetRequiredService<TurnWriter>();
+        var handing = f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            await writer.WriteAsync(fam.GThread, holder, _ => true,
+                w => { w.Stream.AppendOne(new TurnCompleted(holder)); return ValueTask.CompletedTask; }, CancellationToken.None)));
+        var deadline = DateTimeOffset.UtcNow + TurnTestData.TrackingTimeout;
+        while (!(await f.ThreadEventsAsync(fam.GThread)).OfType<TurnResumed>().Any())
+        {
+            DateTimeOffset.UtcNow.ShouldBeLessThan(deadline, "the parked turn was never handed the thread");
+            await Task.Delay(TimeSpan.FromMilliseconds(20));
+        }
+        await using (var q = f.Query())
+        {
+            var thread = (await q.LoadAsync<ConversationThread>(fam.GThread))!;
+            thread.ActiveTurn.ShouldBe(asked.TurnId);
+            thread.Waiting.ShouldBeEmpty(); // resuming took it out of the line
+        }
+        gate.TrySetResult();
+        var handed = await handing;
+
+        handed.Executed.MessagesOf<ResumeTurn>().ShouldHaveSingleItem().TurnId.ShouldBe(asked.TurnId);
+        handed.Executed.MessagesOf<RunTurn>().ShouldBeEmpty();
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnResumed>().ShouldHaveSingleItem().TurnId.ShouldBe(asked.TurnId);
+        events.Last().ShouldBe(new TurnCompleted(asked.TurnId));
+        await using (var q = f.Query())
+            (await q.LoadAsync<ConversationThread>(fam.GThread))!.Waiting.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_waiting_entry_written_before_resumes_existed_reads_as_a_start()
+    {
+        var fam = await FamilyAsync();
+        var a = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "first");
+        var b = await f.SeedMessageAsync(fam.GThread, fam.Amanda, "second");
+        await AppendAsync(fam.GThread,
+            new TurnStarted(TurnIds.ForTrigger(a, "jules").Value, fam.Jeff, "jules", a, At: DateTimeOffset.UtcNow),
+            new TurnWaiting(TurnIds.ForTrigger(b, "jules").Value, b, "jules", TurnMode.Required, false, DateTimeOffset.UtcNow));
+        // Strip the field, as an event stored before it existed would be.
+        var schema = f.Host.DocumentStore().Options.Events.DatabaseSchemaName;
+        await using (var connection = new Npgsql.NpgsqlConnection(f.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var strip = new Npgsql.NpgsqlCommand(
+                $"update {schema}.mt_events set data = data - 'resume' - 'Resume' where type = 'turn_waiting' and (data ? 'resume' or data ? 'Resume')", connection);
+            (await strip.ExecuteNonQueryAsync()).ShouldBe(1);
+        }
+
+        var waiting = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnWaiting>().ShouldHaveSingleItem();
+        waiting.Resume.ShouldBeFalse();
     }
 
     [Fact]

@@ -37,12 +37,11 @@ public sealed record ApprovalDecision(bool Granted, Guid? By, string Reason, str
 public sealed record ApprovalVerdict(ApprovalAnswer Answer, ApprovalDecision? Decision = null);
 
 /// <summary>
-/// Everything a decision is made from, read under the thread lock: the approval, the turn's record, the thread, its
-/// room and circle as they are now, and the turn's context rebuilt from the room as it is now (null when it cannot
-/// be: the owner or the agent has left it).
+/// Everything a decision is made from, read under the thread lock: the approval, the turn's record, the thread, and
+/// its room and circle as they are now.
 /// </summary>
 public sealed record ApprovalScene(PendingApproval Approval, TurnRecord Record, ConversationThread Thread, Room? Room,
-    CircleSnapshot Circle, TurnContext? Context, IQuerySession Session, DateTimeOffset Now)
+    CircleSnapshot Circle, IQuerySession Session, DateTimeOffset Now)
 {
     public bool OwnerInRoom => Room?.People.Contains(Approval.Owner) == true;
 
@@ -101,11 +100,12 @@ public static class Approvals
             var now = clock.GetUtcNow();
             var room = await session.LoadAsync<Room>(thread.RoomId, ct);
             var circle = await new MartenCircleSnapshotSource(session).GetAsync(new CircleId(thread.CircleId), ct);
-            var context = room is null ? null : await ContextAsync(session, record, room, circle, ct);
 
-            var verdict = await decide(new ApprovalScene(pending, record, thread, room, circle, context, session, now));
+            var verdict = await decide(new ApprovalScene(pending, record, thread, room, circle, session, now));
             outcome = new ApprovalOutcome(verdict.Answer, pending, null, record);
             if (verdict.Decision is not { } decision) return;
+            // Built only for a grant, so a card someone may not see, or may not act on, costs no more than none at all.
+            var context = decision.Granted && room is not null ? await ContextAsync(session, record, room, circle, ct) : null;
             if (decision.Granted && context is null)
             {
                 // Fail closed: a grant is only ever sent with a context the room still supports.
@@ -164,8 +164,9 @@ public static class Approvals
 }
 
 /// <summary>
-/// A call that must be approved before it runs. Declined at once in a turn nobody asked for (optional), and when
-/// it acts on a person's things that are not the speaker's. Otherwise the approval is put to the people in the room:
+/// A call that must be approved before it runs. Declined at once in a turn nobody asked for (optional), when the
+/// speaker has left the room (checked again under the thread lock), and when it acts on a person's things that are
+/// not the speaker's. Otherwise the approval is put to the people in the room:
 /// the call is marked waiting, its expiry is scheduled, and when nothing else is still running the turn parks,
 /// letting go of the thread. The target is the one the tool found on the server, never what the model said.
 /// </summary>
@@ -209,9 +210,15 @@ public static class ToolApprovalNeededHandler
             var call = record.OpenCalls.First(o => o.CallId == msg.CallId && o.Step == msg.Step);
             var others = record.OpenCalls.Where(o => o != call).ToList();
 
+            // The room as it is now, under the lock: a speaker who left after the turn was loaded is not put a card.
+            var session = w.Outbox.Session!;
+            var room = await session.LoadAsync<Room>(thread.RoomId, ct);
+            var speakerLeft = room?.People.Contains(record.Speaker) != true;
+
             var refusal =
                 record.Mode != TurnMode.Required ? Approvals.OptionalTurn
                 : cannot is not null ? cannot
+                : speakerLeft ? Approvals.OwnerLeft((await session.LoadAsync<Person>(record.Speaker, ct))?.DisplayName ?? "Someone")
                 : Scope.TryParse(msg.Target, out var target) && target.Kind == ScopeKind.Person && target != Scope.Person(new PersonId(record.Speaker))
                     ? Approvals.SomeoneElses
                 : null;

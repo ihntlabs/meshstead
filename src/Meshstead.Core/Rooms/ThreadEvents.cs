@@ -43,9 +43,12 @@ public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid T
 /// <summary>
 /// A turn found its thread held by another turn and waits for it, in arrival order. It carries everything
 /// needed to send its start again, so the turn that frees the thread can hand it on. Not the same as
-/// <see cref="TurnQueued"/>, which every turn gets when its message is posted.
+/// <see cref="TurnQueued"/>, which every turn gets when its message is posted. <see cref="Resume"/>: the turn
+/// is a parked one waiting to carry on after its approvals, so it is handed a resume, not a start. An event
+/// written before resumes waited in line has no such field, and reads as a start.
 /// </summary>
-public sealed record TurnWaiting(Guid TurnId, Guid TriggerMessageId, string Agent, TurnMode Mode, bool NamedPlainly, DateTimeOffset At) : ITurnEvent;
+public sealed record TurnWaiting(Guid TurnId, Guid TriggerMessageId, string Agent, TurnMode Mode, bool NamedPlainly, DateTimeOffset At,
+    bool Resume = false) : ITurnEvent;
 
 public sealed record TurnCompleted(Guid TurnId) : ITurnEvent;
 public sealed record TurnFailed(Guid TurnId, string Reason) : ITurnEvent;

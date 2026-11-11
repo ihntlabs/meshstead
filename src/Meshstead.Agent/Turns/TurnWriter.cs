@@ -23,8 +23,8 @@ public sealed record TurnWrite(IEventStream<ConversationThread> Stream, TurnReco
 /// Every write also hands the thread on. When the events a write appends free the thread (the holder's
 /// <c>TurnCompleted</c>, <c>TurnFailed</c>, <c>TurnPassed</c>, <c>TurnSkipped</c> or <c>TurnParked</c>, an
 /// interrupted close included) or end the first waiting turn while the thread is free, and nothing in the
-/// same write takes the thread, the first turn still waiting gets its <see cref="RunTurn"/> in the same
-/// outbox: one only, since the next is handed on when that one ends. It lives here, in the one write path,
+/// same write takes the thread, the first turn still waiting gets its <see cref="RunTurn"/> (or, for a parked turn
+/// waiting to carry on, its <see cref="ResumeTurn"/>) in the same outbox: one only, since the next is handed on when that one ends. It lives here, in the one write path,
 /// so no way of ending a turn can forget it. A handed-on <see cref="RunTurn"/> may meet its own backstop
 /// retry or a redelivery; that is harmless, because the claim is idempotent per turn: a turn already started
 /// or finished claims to <c>RetryAfter</c> its lease or to <c>Done</c>, and never starts twice.
@@ -55,7 +55,10 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             var before = stream.Aggregate;
             await write(new TurnWrite(stream, record, outbox));
             if (NextInLine(before, stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList()) is { } next)
-                await outbox.PublishAsync(new RunTurn(threadId, next.TriggerMessageId, next.Agent, next.Mode, next.NamedPlainly));
+            {
+                if (next.Resume) await outbox.PublishAsync(new ResumeTurn(threadId, next.TurnId));
+                else await outbox.PublishAsync(new RunTurn(threadId, next.TriggerMessageId, next.Agent, next.Mode, next.NamedPlainly));
+            }
             await session.SaveChangesAsync(ct);
             wrote = true;
         }, settings.CommitDelays, clock, ct);

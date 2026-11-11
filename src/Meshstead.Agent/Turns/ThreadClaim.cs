@@ -24,19 +24,14 @@ public sealed record ClaimResult(ClaimOutcome Outcome, TimeSpan Delay, IReadOnly
 /// <see cref="TurnWriter"/>, under the thread stream's exclusive lock, so no two claims for one thread
 /// interleave, on this node or any other. Each outcome commits once. A turn that finds the thread held by
 /// another joins the thread's waiting line (<see cref="TurnWaiting"/>, once) and is handed the thread by
-/// <see cref="TurnWriter"/> the moment it frees; its own scheduled retry is only a backstop.
+/// <see cref="TurnWriter"/> the moment it frees; its own scheduled retry is only a backstop. A parked turn resuming
+/// behind a busy thread waits in the same line, marked as a resume.
 /// A turn's lease runs from its last activity. A turn parked on an approval is not holding the thread and is
 /// never closed as interrupted: it is waiting on a person, not on a runner.
 /// </summary>
 public static class ThreadClaim
 {
-    /// <summary>
-    /// How soon a resume looks again when another turn holds the thread. A start waits in line instead,
-    /// with a backstop at the holder's lease end.
-    /// </summary>
-    public static readonly TimeSpan BusyRetry = TimeSpan.FromSeconds(1);
-
-    /// <summary>The shortest backstop a waiting start schedules.</summary>
+    /// <summary>The shortest backstop a waiting start or resume schedules.</summary>
     private static readonly TimeSpan MinimumBackstop = TimeSpan.FromSeconds(1);
 
     /// <summary>
@@ -148,8 +143,17 @@ public static class ThreadClaim
         }
 
         var interrupted = new List<InterruptedTurn>();
-        if (await HolderAsync(w, turn, lease, now, interrupted, logger, ct) is not null)
-            return new ClaimResult(ClaimOutcome.RetryAfter, BusyRetry, []);
+        if (await HolderAsync(w, turn, lease, now, interrupted, logger, ct) is { } holder)
+        {
+            // Wait in line like a start, marked as a resume: the turn that frees the thread hands it a ResumeTurn
+            // (TurnWriter). The retry is only a backstop, due when the holder's lease ends.
+            var record = w.Record;
+            if (w.Stream.Aggregate?.Waiting.Any(q => q.TurnId == turn) != true)
+                w.Stream.AppendOne(new TurnWaiting(turn, record.TriggerMessageId, record.Agent, record.Mode ?? TurnMode.Required,
+                    record.NamedPlainly, now, Resume: true));
+            var backstop = LeaseEnd(holder, lease)!.Value - now;
+            return new ClaimResult(ClaimOutcome.RetryAfter, backstop < MinimumBackstop ? MinimumBackstop : backstop, []);
+        }
 
         await onTaken(w);
         return new ClaimResult(ClaimOutcome.Taken, TimeSpan.Zero, interrupted);

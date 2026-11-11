@@ -52,13 +52,18 @@ public sealed class ConversationThread
             Mode = e.Mode,
             NamedPlainly = e.NamedPlainly,
             At = e.At,
+            Resume = e.Resume,
         });
     }
 
     private void StopWaiting(Guid turnId) => Waiting.RemoveAll(w => w.TurnId == turnId);
 
     public void Apply(TurnParked e) { if (ActiveTurn == e.TurnId) ActiveTurn = null; }
-    public void Apply(TurnResumed e) => ActiveTurn = e.TurnId;
+    public void Apply(TurnResumed e)
+    {
+        ActiveTurn = e.TurnId;
+        StopWaiting(e.TurnId);
+    }
 
     public void Apply(TurnStepDecided e)
     {
@@ -112,6 +117,8 @@ public sealed class QueuedTurn
     public TurnMode Mode { get; set; }
     public bool NamedPlainly { get; set; }
     public DateTimeOffset At { get; set; }
+    /// <summary>A parked turn waiting to carry on: it is handed a <c>ResumeTurn</c>, not a <c>RunTurn</c>.</summary>
+    public bool Resume { get; set; }
 }
 
 /// <summary>A tool call parked on a person's decision, as the thread shows it.</summary>
