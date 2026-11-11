@@ -18,9 +18,42 @@ async function send(page: Page, text: string) {
   await composer.press('Enter')
 }
 
+type Person = Awaited<ReturnType<typeof personContext>>
+
+const port = Number(process.env.MESHSTEAD_E2E_PORT ?? 5180)
+
+// One install per run: the first test sets it up, and the rest go on with the same two people (their passkeys live
+// in these browser contexts). So the tests run in order, and a failure skips the ones after it.
+test.describe.configure({ mode: 'serial' })
+let jeff: Person
+let amanda: Person
+
+test.afterAll(async () => {
+  await jeff?.context.close()
+  await amanda?.context.close()
+})
+
+async function openRoom(page: Page, name: string) {
+  await page.goto('/')
+  await page.getByRole('navigation', { name: 'Rooms' }).getByRole('button', { name, exact: true }).click()
+}
+
+/** Jules's replies on the page. */
+const julesSaid = (page: Page) => page.getByRole('article', { name: 'Jules said' })
+
+/** Jeff ticks these tools for Jules (and keeps any already ticked). */
+async function tickTools(page: Page, ...tools: string[]) {
+  await page.goto('/admin/agents')
+  await expect(page.getByLabel('Id', { exact: true })).toHaveValue('jules') // the form has loaded Jules
+  for (const tool of tools) await page.locator(`#agent-tool-${tool}`).check()
+  const saved = page.waitForResponse((r) => r.url().endsWith('/api/agents/jules') && r.request().method() === 'PUT')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  expect((await saved).ok()).toBe(true)
+}
+
 test('two_people_private_and_shared', async ({ browser }) => {
-  const jeff = await personContext(() => browser.newContext())
-  const amanda = await personContext(() => browser.newContext())
+  jeff = await personContext(() => browser.newContext())
+  amanda = await personContext(() => browser.newContext())
 
   // 1. Jeff completes setup and registers a passkey.
   await jeff.page.goto('/setup#token=e2e-setup-token')
@@ -97,7 +130,98 @@ test('two_people_private_and_shared', async ({ browser }) => {
   await jeff.page.getByRole('button', { name: 'Sign in with a passkey' }).click()
   await expect(jeff.page.getByRole('navigation', { name: 'Rooms' })).toBeVisible()
   await expect(jeff.page.getByRole('link', { name: 'People' })).toBeVisible() // still the admin, still Jeff
+})
 
-  await jeff.context.close()
-  await amanda.context.close()
+test('a_model_key_is_saved_and_never_shown', async () => {
+  const page = jeff.page
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Model keys' }).click()
+  // Wait for the list: until it has loaded, the page may still switch to the first provider on its own.
+  await expect(page.getByRole('button', { name: 'echo', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'New provider' }).click()
+  await expect(page.getByLabel('Name', { exact: true })).toBeEnabled()
+  await page.getByLabel('Name', { exact: true }).fill('deepseek')
+  await page.getByLabel('Address').fill('https://api.deepseek.example/v1')
+  await page.getByLabel('Key', { exact: true }).fill('sk-e2e-SECRET-1234567890')
+  await page.getByRole('button', { name: 'Add provider' }).click()
+  await expect(page.getByText('deepseek saved.')).toBeVisible()
+
+  await page.reload()
+  await page.getByRole('button', { name: 'deepseek', exact: true }).click()
+  const key = page.getByLabel('Key', { exact: true })
+  await expect(key).toHaveAttribute('placeholder', '•••• 7890')
+  await expect(key).toHaveValue('')
+  expect(await page.content()).not.toContain('SECRET')
+})
+
+test('jules_fetches_a_page', async () => {
+  await tickTools(jeff.page, 'web_fetch')
+  await openRoom(jeff.page, 'Jules')
+  await send(jeff.page, `!tool web_fetch {"url":"http://localhost:${port}/health"}`)
+  // The page's whole text is "ok"; a refusal would name the host instead.
+  await expect(julesSaid(jeff.page).getByText(/^echo: <tool_output[^>]*>\s*ok\s*<\/tool_output>$/)).toBeVisible()
+})
+
+test('amanda_keeps_her_own_list', async () => {
+  await tickTools(jeff.page, 'list_read', 'list_add', 'list_done', 'list_clear')
+
+  await openRoom(amanda.page, 'Jules')
+  await send(amanda.page, '!tool list_add {"name":"Todo","items":["call mum"]}')
+  await expect(julesSaid(amanda.page).filter({ hasText: 'Made the list “Todo”' })).toBeVisible()
+  await send(amanda.page, '!tool list_read {"name":"Todo"}')
+  await expect(julesSaid(amanda.page).filter({ hasText: 'call mum' })).toBeVisible()
+
+  // Jeff's list_read reads Jeff's lists. The first reply of his that names Todo is that read, and it has no "call mum".
+  await openRoom(jeff.page, 'Jules')
+  await send(jeff.page, '!tool list_read {"name":"Todo"}')
+  const jeffsRead = julesSaid(jeff.page).filter({ hasText: 'Todo' })
+  await expect(jeffsRead).toHaveCount(1)
+  await expect(jeffsRead).toContainText('There is no list called “Todo”.')
+  await expect(jeffsRead).not.toContainText('call mum')
+})
+
+test('only_the_person_who_asked_can_approve', async () => {
+  await openRoom(jeff.page, 'Family')
+  await openRoom(amanda.page, 'Family')
+  await send(jeff.page, '@jules !tool list_add {"name":"Shopping","items":["milk"]}')
+  for (const who of [jeff, amanda]) {
+    await expect(julesSaid(who.page).filter({ hasText: 'Made the list “Shopping”' })).toBeVisible()
+  }
+
+  await send(jeff.page, '@jules !tool list_clear {"name":"Shopping"}')
+  const card = (page: Page) => page.getByRole('alert').filter({ hasText: 'Jules wants to use list_clear' })
+  await expect(card(jeff.page).getByRole('button', { name: 'Approve' })).toBeVisible()
+  await expect(card(amanda.page)).toContainText('Waiting for Jeff or an admin to decide.')
+  await expect(card(amanda.page).getByRole('button')).toHaveCount(0)
+
+  // The typing bubble may be on the page for only a moment, so watch for it from before the click.
+  const bubbleSeen = jeff.page.evaluate(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const seen = () => document.querySelector('article[aria-label="Jules is answering"]') !== null
+        const observer = new MutationObserver(() => {
+          if (seen()) {
+            observer.disconnect()
+            resolve(true)
+          }
+        })
+        observer.observe(document.body, { childList: true, subtree: true })
+        setTimeout(() => {
+          observer.disconnect()
+          resolve(false)
+        }, 20_000)
+      }),
+  )
+  await card(jeff.page).getByRole('button', { name: 'Approve' }).click()
+  for (const who of [jeff, amanda]) await expect(card(who.page)).toHaveCount(0)
+  expect(await bubbleSeen).toBe(true)
+  for (const who of [jeff, amanda]) {
+    await expect(julesSaid(who.page).filter({ hasText: 'Deleted “Shopping”' })).toBeVisible()
+  }
+
+  // The echo provider reports no tokens, so there is nothing to show, and no error either.
+  await jeff.page.goto('/admin/usage')
+  await expect(jeff.page.getByText('No model calls in the last 30 days.')).toBeVisible()
+  await expect(jeff.page.locator('[data-row]')).toHaveCount(0)
+  await expect(jeff.page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0)
 })

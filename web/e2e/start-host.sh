@@ -30,5 +30,6 @@ export Meshstead__PublicUrl="http://localhost:$port"
 export Meshstead__SetupToken=e2e-setup-token
 export Meshstead__DataDir="$data"
 export Meshstead__Providers__echo__Kind=echo
+export Meshstead__Tools__WebFetch__AllowHosts__0=localhost # so web_fetch can read the host's own /health
 
 dotnet run --project "$repo/src/Meshstead.Web" --no-launch-profile

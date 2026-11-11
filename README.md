@@ -98,7 +98,8 @@ Meshstead__Turns__TimeoutSeconds=120       # a turn that runs longer than this f
   otherwise see, and when an admin decides for you, you are told. Saying “yes” in chat approves
   nothing. An approval nobody gives expires after `Meshstead__Approvals__ExpireHours` (default 24).
 - *Model keys.* Admin → Model keys stores a provider's address and key in the database, encrypted
-  with the keys in the data volume. A key is never shown again; only its last four characters are.
+  with the keys in the data volume. A stored key must be at least 8 characters. A key is never shown
+  again; only its last four characters are.
   A provider set in configuration (`Meshstead__Providers__<name>__...`) wins and can't be edited in
   the app. Back up the data volume together with the database, or re-enter the keys after a restore.
 - *Long conversations.* When a conversation nears 75% of the model's context window, the older part
@@ -132,9 +133,9 @@ says so (`DurabilityMode.Solo`). Two things hold anyway, and two do not:
   turns are ordered across the cluster, and a SignalR backplane (Redis, say), so live updates reach
   people connected to another node.
 
-**Upgrading an install from before `Meshstead:PublicUrl` existed?** Follow "Upgrading an existing
-install to this version" below instead of the general steps: the new image will not start (and, with
-`restart: unless-stopped`, crash-loops) until `deploy/.env` has the public address.
+**Upgrading an install from before `Meshstead:PublicUrl` existed?** Follow "Upgrading an install
+from before the public address" below instead of the general steps: the new image will not start
+(and, with `restart: unless-stopped`, crash-loops) until `deploy/.env` has the public address.
 
 **Upgrades apply database changes at startup** (Identity migrations and the Marten schema). Take a
 backup first:
@@ -154,7 +155,36 @@ cd deploy
 docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean' < file.dump
 ```
 
-**Upgrading an existing install to this version.** Once, in this order, from the repo root.
+**Upgrading an existing install to this version.** This version adds tools, approvals, model keys and
+summaries. (Coming from before `Meshstead:PublicUrl` existed? Do "Upgrading an install from before the
+public address" below first.) Once, in this order, from the repo root:
+
+1. Back up: `./deploy/backup.sh`.
+
+2. Build the new image, then make sure no agent turn is running and stop `core`. Rebuild the
+   `TurnRecord` projection once, before the new version first starts: it gained fields. The other
+   projections in this version are new; they fill as turns run.
+
+   ```bash
+   cd deploy
+   docker compose build core
+   docker compose stop core
+   docker compose run --rm core projections rebuild -p TurnRecord
+   docker compose up -d core
+   curl -s http://localhost:8780/health   # → ok
+   ```
+
+   Turns finished before this version show no steps or usage.
+
+**Every upgrade after this one.** From this version on, a turn waiting for an approval, and the
+`ExpireApproval` message that will decline it, can sit in the database for up to a day
+(`Meshstead__Approvals__ExpireHours`). So "make sure no turn is running" is no longer something an
+upgrade can ask of you. Instead, every message that can wait carries a stable name of its own
+(`[MessageIdentity("meshstead.….v1")]`, pinned by the tests `new_messages_have_stable_names` and
+`every_durable_message_type_carries_an_alias`), so a waiting message is found again after an upgrade,
+whatever moves in the code. `RunTurn` keeps its original name for the same reason.
+
+**Upgrading an install from before the public address.** Once, in this order, from the repo root.
 
 1. Add the public address to `deploy/.env`, before building or starting anything. The app refuses to
    start without it:
@@ -164,7 +194,7 @@ docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTG
    ```
 
    **Its host must be the hostname your existing passkeys were registered under**, or every sign-in
-   breaks. Before this version that hostname was the passkeys `ServerDomain` setting if you set it, and
+   breaks. Before that version that hostname was the passkeys `ServerDomain` setting if you set it, and
    otherwise its old default, `porchlight.homelab.familytimeoverland.org`. If the host people open now
    differs from it, keep the passkeys working by also setting the old one:
 
@@ -239,7 +269,8 @@ repo root:
    empty `meshstead` schema behind, which is harmless; a missing project name leaves empty
    `meshstead_*` volumes. Check which volumes you have with `docker volume ls`.
 
-3. Build, then start. Make sure no agent turn is running when you stop `core`:
+3. Build, then start. Make sure no agent turn is running when you stop `core`. Before `up -d`, rebuild
+   `TurnRecord` as in "Upgrading an existing install to this version" above (step 2):
 
    ```bash
    cd deploy
@@ -254,7 +285,7 @@ repo root:
 4. Expect a one-time sign-out. The cookie is now `meshstead.auth` and the Data Protection application
    name is `Meshstead`, so everyone's old session ends once. Passkeys are unaffected: each person
    signs in again with theirs. (If you are also coming from before `Meshstead:PublicUrl` existed, do
-   "Upgrading an existing install to this version" above first.)
+   "Upgrading an install from before the public address" above first.)
 
 Two things outside the repo keep their old spelling until you change them: your Traefik route file and
 its router names (`deploy/traefik-meshstead.yml` has the new names; the `Host` rule is unchanged, since
