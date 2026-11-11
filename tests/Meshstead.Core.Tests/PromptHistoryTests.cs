@@ -76,4 +76,69 @@ public class PromptHistoryTests
             .ShouldBe(["Carlos, when's pickup?", "Jeff, it's at 3"]);
         PromptHistory.Arrange([question, answered], question).Select(m => m.Text).ShouldBe(["Carlos, when's pickup?"]); // required turns unchanged
     }
+    private static MessageRecord TurnReply(string text, MessageRecord to, Guid turn) => new()
+    {
+        Id = Guid.NewGuid(), AuthorKind = AuthorKind.Agent, AuthorId = "jules", Text = text, Version = ++_v, InReplyTo = to.Id, TurnId = turn,
+    };
+
+    private static TurnStepRecord Step(MessageRecord to, Guid turn, int step, string text) => new()
+    {
+        Id = TurnStepRecord.IdFor(turn, step), TurnId = turn, Step = step, Agent = "jules", InReplyTo = to.Id, Text = text, Version = ++_v,
+        Calls = [new StepCall { CallId = $"c{step}", Tool = "echo_tool", ArgumentsJson = "{}" }],
+    };
+
+    private static IEnumerable<string> Texts(IReadOnlyList<PromptEntry> entries) =>
+        entries.Select(e => e.Message is { } m ? m.Text : "step:" + e.Step!.Text);
+
+    [Fact]
+    public void steps_sit_between_their_trigger_and_their_reply()
+    {
+        var a = Person("a");
+        var turnA = Guid.NewGuid();
+        var stepA = Step(a, turnA, 1, "look a");
+        var replyA = TurnReply("reply a", a, turnA);
+        var b = Person("b");
+        var turnB = Guid.NewGuid();
+        var stepB = Step(b, turnB, 1, "look b"); // b's turn is still running: no reply yet
+
+        var arranged = PromptHistory.Arrange([a, replyA, b], b);
+        Texts(PromptHistory.Weave(arranged, [stepB, stepA])).ShouldBe(["a", "step:look a", "reply a", "b", "step:look b"]);
+    }
+
+    [Fact]
+    public void a_running_turns_steps_follow_another_agents_reply_to_the_same_message()
+    {
+        // "@sage and @jules": Sage has answered; Jules's turn, still going, called a tool after that.
+        var trigger = Person("@sage and @jules, dinner?");
+        var sage = Reply("tacos", trigger);
+        var turn = Guid.NewGuid();
+        var step = Step(trigger, turn, 1, "check the fridge");
+
+        var arranged = PromptHistory.Arrange([trigger, sage], trigger);
+        Texts(PromptHistory.Weave(arranged, [step])).ShouldBe(["@sage and @jules, dinner?", "tacos", "step:check the fridge"]);
+    }
+
+    [Fact]
+    public void steps_of_one_turn_keep_their_order()
+    {
+        var q = Person("q");
+        var turn = Guid.NewGuid();
+        var one = Step(q, turn, 1, "one");
+        var two = Step(q, turn, 2, "two");
+        var three = Step(q, turn, 3, "three");
+        var reply = TurnReply("answer", q, turn);
+
+        var arranged = PromptHistory.Arrange([q, reply], q);
+        Texts(PromptHistory.Weave(arranged, [three, one, two])).ShouldBe(["q", "step:one", "step:two", "step:three", "answer"]);
+    }
+
+    [Fact]
+    public void steps_whose_message_is_not_in_the_prompt_are_left_out()
+    {
+        var gone = Person("gone");
+        var now = Person("now");
+        var orphan = Step(gone, Guid.NewGuid(), 1, "orphan");
+
+        Texts(PromptHistory.Weave(PromptHistory.Arrange([now], now), [orphan])).ShouldBe(["now"]);
+    }
 }

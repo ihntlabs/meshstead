@@ -2,6 +2,9 @@ using Meshstead.Rooms;
 
 namespace Meshstead.Turns;
 
+/// <summary>One entry of a prompt's history: a message or a tool step, never both.</summary>
+public sealed record PromptEntry(MessageRecord? Message, TurnStepRecord? Step);
+
 public static class PromptHistory
 {
     /// <summary>
@@ -37,5 +40,60 @@ public static class PromptHistory
             arranged.AddRange(repliesTo[trigger.Id]);
         }
         return arranged;
+    }
+
+    /// <summary>
+    /// Puts each turn's tool steps, in step order, into history already arranged by <see cref="Arrange"/>.
+    /// A turn whose reply is in the history has its steps straight before that reply, which itself sits
+    /// after the message it answered. A turn with no reply yet (still running) has its steps after the
+    /// message it answers and after any replies to that message already shown, since it is still working
+    /// after them. Steps answering a message that is not in the history are left out.
+    /// </summary>
+    public static IReadOnlyList<PromptEntry> Weave(IReadOnlyList<MessageRecord> arranged, IReadOnlyList<TurnStepRecord> steps)
+    {
+        var present = arranged.Select(m => m.Id).ToHashSet();
+        var turns = steps
+            .Where(s => present.Contains(s.InReplyTo))
+            .GroupBy(s => s.TurnId)
+            .Select(g => g.OrderBy(s => s.Step).ToList())
+            .OrderBy(t => t[0].Version).ThenBy(t => t[0].TurnId)
+            .ToList();
+
+        // A turn's reply: the agent message that turn posted, answering the message the steps answer.
+        var before = new Dictionary<Guid, List<TurnStepRecord>>(); // reply id → the steps that go before it
+        var after = new Dictionary<Guid, List<TurnStepRecord>>();  // message id → steps of turns with no reply yet
+        foreach (var turn in turns)
+        {
+            var first = turn[0];
+            var reply = arranged.FirstOrDefault(m =>
+                m.AuthorKind == AuthorKind.Agent && m.TurnId == first.TurnId && m.InReplyTo == first.InReplyTo);
+            if (reply is not null) Add(before, reply.Id, turn);
+            else Add(after, first.InReplyTo, turn);
+        }
+
+        var woven = new List<PromptEntry>(arranged.Count + steps.Count);
+        for (var i = 0; i < arranged.Count; i++)
+        {
+            var m = arranged[i];
+            if (before.TryGetValue(m.Id, out var leading)) woven.AddRange(leading.Select(s => new PromptEntry(null, s)));
+            woven.Add(new PromptEntry(m, null));
+            if (!after.TryGetValue(m.Id, out var running)) continue;
+
+            // Keep the replies to this message that follow it together, then the still-running turns' steps.
+            while (i + 1 < arranged.Count && arranged[i + 1] is { AuthorKind: AuthorKind.Agent } next && next.InReplyTo == m.Id)
+            {
+                i++;
+                if (before.TryGetValue(next.Id, out var theirs)) woven.AddRange(theirs.Select(s => new PromptEntry(null, s)));
+                woven.Add(new PromptEntry(next, null));
+            }
+            woven.AddRange(running.Select(s => new PromptEntry(null, s)));
+        }
+        return woven;
+
+        static void Add(Dictionary<Guid, List<TurnStepRecord>> into, Guid key, List<TurnStepRecord> turn)
+        {
+            if (!into.TryGetValue(key, out var list)) into[key] = list = [];
+            list.AddRange(turn);
+        }
     }
 }
