@@ -402,9 +402,9 @@ public static class DecideNextHandler
         return ValueTask.CompletedTask;
     };
 
-    private static readonly AIFunctionDeclaration SendMessage = AIFunctionFactory.CreateDeclaration(
+    private static readonly AIFunctionDeclaration SendMessage = Declaration(new ToolDefinition(
         PromptBuilder.SendMessageTool, "Post a message to the group conversation. Call it only when you have something to say.",
-        JsonDocument.Parse("""{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""").RootElement.Clone());
+        """{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""", ToolEffect.Read, TimeSpan.Zero));
 
     /// <summary>
     /// One non-streamed call offering <paramref name="tools"/> and <c>send_message</c>. The text of a

@@ -13,7 +13,7 @@ namespace Meshstead.Web.Tests.Api;
 /// <summary>A test client: every server event is recorded as (name, payload) in arrival order.</summary>
 public sealed class HubClient : IAsyncDisposable
 {
-    public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished"];
+    public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished", "sentinel"];
     public static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
     private readonly ConcurrentQueue<(string Name, JsonElement Payload)> _received = new();
@@ -357,7 +357,10 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         finished.GetProperty("callId").GetString().ShouldBe("c1");
         finished.GetProperty("outcome").GetString().ShouldBe("Succeeded");
 
-        amanda.Received.ShouldBeEmpty();
+        // A group-wide event sent after the tool events: once it reaches Amanda, anything sent to her before it has too.
+        await f.Host.Services.GetRequiredService<IHubContext<ChatHub>>().Clients.Group(ChatHub.Group(fam.GThread)).SendAsync("sentinel", new { });
+        await amanda.WaitForAsync((n, _) => n == "sentinel");
+        amanda.Received.Select(r => r.Name).ShouldBe(["sentinel"]);
     }
 }
 

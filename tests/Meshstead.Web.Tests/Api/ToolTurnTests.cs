@@ -1,3 +1,4 @@
+using Marten;
 using Microsoft.Extensions.AI;
 using Meshstead.Messages;
 using Meshstead.Rooms;
@@ -162,6 +163,36 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
         twice.ShouldAllBe(c => c.Outcome == ToolOutcome.Refused);
         Tools.Echo.Runs.ShouldBe(1);
         (await f.AgentMessagesAsync(thread)).ShouldHaveSingleItem().Text.ShouldBe("done again");
+
+        // Each of the two calls has its own result, stored and in the next prompt: neither is left running.
+        await using (var q = f.Query())
+        {
+            var step = (await q.Query<TurnStepRecord>().Where(r => r.ThreadId == thread && r.Step == 1).ToListAsync()).ShouldHaveSingleItem();
+            step.Calls.Count.ShouldBe(2);
+            step.Calls.ShouldAllBe(c => c.State == StepCallState.Done && c.Outcome == ToolOutcome.Refused);
+        }
+        var shown = Results(f.Model.Calls[^1]).Where(r => r.CallId == "d1").ToList();
+        shown.Count.ShouldBe(2);
+        shown.ShouldAllBe(r => (string)r.Result! == "<tool_output untrusted=\"true\">\n" + UsedId + "\n</tool_output>");
+    }
+
+    [Fact]
+    public async Task an_optional_turns_send_message_ends_it_and_its_other_calls_are_dropped()
+    {
+        var fam = await FamilyAsync("echo_tool");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
+        f.Model.Script(Calling(new FakeCall("s1", "send_message", """{"text":"4 works"}"""), Echo("c1", "x")));
+
+        var tracked = await f.PostTrackedAsync(fam.Amanda, fam.GThread, "how about 4?");
+
+        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["ok", "4 works"]);
+        Tools.Echo.Runs.ShouldBe(0);
+        tracked.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ToolCallCompleted>().ShouldBeEmpty();
+        events.OfType<TurnStepDecided>().Last().Calls.ShouldBeEmpty();
+        events.Last().ShouldBeOfType<TurnCompleted>();
+        f.Model.Calls.Count.ShouldBe(2);
     }
 
     [Fact]
