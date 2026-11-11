@@ -80,7 +80,7 @@ public static class DecideNextHandler
             return;
         }
 
-        var (record, ctx, trigger, agent, circle, names, agentNames) = loaded;
+        var (record, ctx, trigger, agent, circle, names, agentNames, timeZones) = loaded;
         var mode = record.Mode ?? TurnMode.Required;
         var optional = mode == TurnMode.Optional;
 
@@ -111,7 +111,7 @@ public static class DecideNextHandler
             // The tool-results rule depends only on the agent's tools and what the prompt holds, never on the
             // step, so the system head stays byte-identical from step to step (the provider's cache stays warm).
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
-                steps, toolsOffered: agentTools.Count > 0 || steps.Count > 0);
+                steps, toolsOffered: agentTools.Count > 0 || steps.Count > 0, timeZones: timeZones);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
             var client = providers.Create(agent);

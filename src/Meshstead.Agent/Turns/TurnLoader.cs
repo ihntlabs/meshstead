@@ -13,7 +13,8 @@ public sealed record LoadedTurn(
     AgentDefinition Agent,
     CircleSnapshot Circle,
     IReadOnlyDictionary<PersonId, string> Names,
-    IReadOnlyDictionary<string, string> AgentNames);
+    IReadOnlyDictionary<string, string> AgentNames,
+    IReadOnlyDictionary<PersonId, string> TimeZones);
 
 /// <summary>
 /// Loads a running turn for its next step. The context is rebuilt from the <em>current</em> room and circle
@@ -56,11 +57,12 @@ public static class TurnLoader
         if (ctx.Turn.Value != turnId)
             throw new TurnCannotRunException("The turn does not belong to its trigger.");
 
-        var names = (await q.Query<Person>().Where(p => p.CircleId == room.CircleId).ToListAsync(ct))
-            .ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
+        var people = await q.Query<Person>().Where(p => p.CircleId == room.CircleId).ToListAsync(ct);
+        var names = people.ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
+        var timeZones = people.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone);
         var agentNames = (await q.Query<AgentDefinition>().Where(a => a.CircleId == room.CircleId).ToListAsync(ct))
             .ToDictionary(a => a.Id, a => a.DisplayName);
-        return new LoadedTurn(record, ctx, trigger, agent, circle, names, agentNames);
+        return new LoadedTurn(record, ctx, trigger, agent, circle, names, agentNames, timeZones);
     }
 
     /// <summary>

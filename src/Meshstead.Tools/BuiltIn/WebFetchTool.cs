@@ -1,0 +1,273 @@
+using System.Buffers;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Options;
+
+namespace Meshstead.Tools;
+
+/// <summary>Settings for <c>web_fetch</c>, from <c>Meshstead:Tools:WebFetch</c>.</summary>
+public sealed class WebFetchOptions
+{
+    public const string Section = "Meshstead:Tools:WebFetch";
+
+    /// <summary>
+    /// Hosts an admin chose to let <c>web_fetch</c> reach even though they are on the LAN. Matched exactly, ignoring
+    /// case: no wildcards, and a subdomain of an allowed host is not allowed.
+    /// </summary>
+    public string[] AllowHosts { get; set; } = [];
+}
+
+/// <summary>Gives <c>web_fetch</c> the invoker it sends requests through. Tests replace it.</summary>
+public interface IWebFetchTransport
+{
+    HttpMessageInvoker Create();
+}
+
+/// <summary>
+/// The production transport: one shared invoker over <see cref="WebFetchTool.CreateHandler"/>, guarded by a
+/// <see cref="GuardedConnector"/> that looks names up with <see cref="IHostResolver"/> and dials real sockets.
+/// </summary>
+public sealed class WebFetchTransport : IWebFetchTransport, IDisposable
+{
+    private readonly Lazy<HttpMessageInvoker> _invoker;
+
+    public WebFetchTransport(IHostResolver resolver, IOptions<WebFetchOptions> options)
+    {
+        var allow = new HashSet<string>(options.Value.AllowHosts.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+        _invoker = new(() => new HttpMessageInvoker(
+            WebFetchTool.CreateHandler(new GuardedConnector(resolver, allow, GuardedConnector.DialAsync)), disposeHandler: true));
+    }
+
+    public HttpMessageInvoker Create() => _invoker.Value;
+
+    public void Dispose()
+    {
+        if (_invoker.IsValueCreated) _invoker.Value.Dispose();
+    }
+}
+
+/// <summary>
+/// <c>web_fetch</c>: reads one web page and gives its text. Only http and https; only public addresses (see
+/// <see cref="GuardedConnector"/>), checked again for every redirect, of which it follows at most five; at most
+/// 2 MB is read. HTML is reduced to text by <see cref="HtmlText.From"/>; other text is given as it is, and anything
+/// else is refused. What it read may be seen by the room. It never throws: a refusal or a failure is a failed
+/// result that names the host it was asked for, never an address it resolved to.
+/// </summary>
+public sealed class WebFetchTool(IWebFetchTransport transport) : ITool
+{
+    public const string Name = "web_fetch";
+
+    /// <summary>The most bytes of a page that are read.</summary>
+    public const int MaxBytes = 2 * 1024 * 1024;
+
+    /// <summary>The most redirects followed for one call.</summary>
+    public const int MaxRedirects = 5;
+
+    /// <summary>Put before a page's text when the page was longer than <see cref="MaxBytes"/>.</summary>
+    public const string CutNotice = "[Only the first 2 MB of this page was read.]\n";
+
+    private const string NeedsUrl = "web_fetch needs a full web address, starting with http:// or https://.";
+    private const string OnlyHttp = "web_fetch only fetches http and https addresses.";
+    private const string RedirectScheme = "The page redirected to an address that isn't http or https, so web_fetch didn't follow it.";
+
+    public ToolDefinition Definition { get; } = new(
+        Name,
+        "Reads a public web page and returns its text (HTML is reduced to plain text; at most 2 MB is read). " +
+        "Give a full http:// or https:// address. Addresses on the local network are refused.",
+        """{"type":"object","properties":{"url":{"type":"string","description":"The full address of the page, starting with http:// or https://."}},"required":["url"]}""",
+        ToolEffect.Read,
+        TimeSpan.FromSeconds(30));
+
+    /// <summary>
+    /// The handler every request goes through. It never uses a proxy (with one, the guard would be asked to vet the
+    /// proxy's address and not the page's), follows no redirects itself (the tool does, checking each one), keeps no
+    /// cookies (it is shared by everyone), and opens every connection through <paramref name="connector"/>.
+    /// </summary>
+    public static SocketsHttpHandler CreateHandler(GuardedConnector connector)
+    {
+        ArgumentNullException.ThrowIfNull(connector);
+        return new SocketsHttpHandler
+        {
+            UseProxy = false,
+            Proxy = null,
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            PreAuthenticate = false,
+            Credentials = null,
+            AutomaticDecompression = DecompressionMethods.All,
+            ConnectTimeout = TimeSpan.FromSeconds(10),
+            PooledConnectionLifetime = TimeSpan.FromMinutes(1),
+            // A page cut off at the limit is closed, not read to its end.
+            MaxResponseDrainSize = 0,
+            ConnectCallback = (c, ct) => connector.ConnectAsync(c.DnsEndPoint.Host, c.DnsEndPoint.Port, ct),
+        };
+    }
+
+    public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+        Task.FromResult<ApprovalNeed?>(null);
+
+    public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var room = Visibility.Of(Scope.Room(ctx.Room));
+        if (ReadUrl(call.ArgumentsJson) is not { } url) return ToolResult.Fail(NeedsUrl, room);
+        if (!IsHttp(url)) return ToolResult.Fail(OnlyHttp, room);
+
+        var first = url.Host;
+        var redirects = 0;
+        try
+        {
+            var invoker = transport.Create();
+            while (true)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                request.Headers.UserAgent.ParseAdd("Meshstead-web_fetch/1.0");
+                request.Headers.Accept.ParseAdd("text/html, text/plain;q=0.9, */*;q=0.1");
+
+                using var response = await invoker.SendAsync(request, ct);
+
+                if (IsRedirect(response.StatusCode))
+                {
+                    if (redirects == MaxRedirects)
+                        return ToolResult.Fail($"The page at {first} redirected more than {MaxRedirects} times, so web_fetch stopped.", room);
+                    if (NextUrl(url, response) is not { } next)
+                        return ToolResult.Fail($"{url.Host} answered with a redirect but didn't say where to.", room);
+                    // Checked again at every hop: the scheme here, the address when its connection is opened.
+                    if (!IsHttp(next)) return ToolResult.Fail(RedirectScheme, room);
+                    url = next;
+                    redirects++;
+                    continue;
+                }
+
+                if (!response.IsSuccessStatusCode)
+                    return ToolResult.Fail($"{url.Host} answered with status {(int)response.StatusCode}.", room);
+
+                return await ReadAsync(url, response, room, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The handler's own timeout, or a stop: it says so itself, honestly.
+            throw;
+        }
+        catch (Exception e)
+        {
+            return ToolResult.Fail(Failure(e, url, redirects > 0), room);
+        }
+    }
+
+    private static async Task<ToolResult> ReadAsync(Uri url, HttpResponseMessage response, Visibility room, CancellationToken ct)
+    {
+        var contentType = response.Content.Headers.ContentType;
+        var media = contentType?.MediaType?.ToLowerInvariant();
+        var kind = KindOf(media);
+        if (kind == Kind.Other)
+            return ToolResult.Fail($"{url.Host} sent {media}, which isn't text, so web_fetch can't read it.", room);
+
+        var buffer = ArrayPool<byte>.Shared.Rent(MaxBytes);
+        try
+        {
+            await using var body = await response.Content.ReadAsStreamAsync(ct);
+            var total = 0;
+            while (total < MaxBytes)
+            {
+                var n = await body.ReadAsync(buffer.AsMemory(total, MaxBytes - total), ct);
+                if (n == 0) break;
+                total += n;
+            }
+            // Full: is there more? One byte more says so; nothing past it is read.
+            var cut = total == MaxBytes && await body.ReadAsync(new byte[1], ct) > 0;
+
+            var bytes = buffer.AsSpan(0, total);
+            if (media is null && bytes.Contains((byte)0))
+                return ToolResult.Fail($"{url.Host} sent something that isn't text, so web_fetch can't read it.", room);
+
+            var text = EncodingOf(contentType).GetString(bytes).TrimStart('﻿');
+            if (kind == Kind.Html) text = HtmlText.From(text);
+            if (text.Length == 0) text = "(The page has no text.)";
+            return ToolResult.Ok(cut ? CutNotice + text : text, room);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private enum Kind { Html, Text, Other }
+
+    private static Kind KindOf(string? media) => media switch
+    {
+        // No type at all: read as text, unless it turns out to hold NUL bytes.
+        null => Kind.Text,
+        "text/html" or "application/xhtml+xml" => Kind.Html,
+        _ when media.StartsWith("text/", StringComparison.Ordinal) => Kind.Text,
+        "application/json" or "application/xml" or "application/javascript" or "application/ecmascript"
+            or "application/yaml" or "application/x-yaml" or "application/toml" => Kind.Text,
+        _ when media.EndsWith("+json", StringComparison.Ordinal) || media.EndsWith("+xml", StringComparison.Ordinal) => Kind.Text,
+        _ => Kind.Other,
+    };
+
+    private static Encoding EncodingOf(MediaTypeHeaderValue? contentType)
+    {
+        var charset = contentType?.CharSet?.Trim('"', '\'', ' ');
+        if (string.IsNullOrEmpty(charset)) return Encoding.UTF8;
+        try
+        {
+            return Encoding.GetEncoding(charset);
+        }
+        catch (ArgumentException)
+        {
+            return Encoding.UTF8;
+        }
+    }
+
+    /// <summary>What went wrong, in words that name the host and nothing it resolved to. No exception text goes out.</summary>
+    private static string Failure(Exception e, Uri url, bool redirected)
+    {
+        var prefix = redirected ? "The page redirected to another address. " : "";
+        for (var inner = e; inner is not null; inner = inner.InnerException)
+        {
+            if (inner is FetchRefusedException refused) return prefix + refused.Message;
+            if (inner is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData })
+                return prefix + $"web_fetch couldn't find {url.Host}.";
+        }
+        return prefix + (e is HttpRequestException
+            ? $"web_fetch couldn't get the page from {url.Host}: the connection failed."
+            : $"web_fetch couldn't read the page from {url.Host}.");
+    }
+
+    private static Uri? ReadUrl(string argumentsJson)
+    {
+        try
+        {
+            using var args = JsonDocument.Parse(argumentsJson);
+            if (args.RootElement.ValueKind != JsonValueKind.Object
+                || !args.RootElement.TryGetProperty("url", out var u) || u.ValueKind != JsonValueKind.String) return null;
+            return Uri.TryCreate(u.GetString()?.Trim(), UriKind.Absolute, out var url) ? url : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static bool IsHttp(Uri url) => url.IsAbsoluteUri && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
+
+    private static bool IsRedirect(HttpStatusCode status) => status is HttpStatusCode.MovedPermanently or HttpStatusCode.Found
+        or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
+
+    /// <summary>
+    /// Where a redirect points, resolved against the address that answered. Read from the raw header: on Linux a
+    /// parsed "/path" can come back as a file address.
+    /// </summary>
+    private static Uri? NextUrl(Uri current, HttpResponseMessage response)
+    {
+        if (!response.Headers.NonValidated.TryGetValues("Location", out var values)) return null;
+        var location = values.FirstOrDefault()?.Trim();
+        if (string.IsNullOrEmpty(location)) return null;
+        return Uri.TryCreate(current, location, out var next) ? next : null;
+    }
+}

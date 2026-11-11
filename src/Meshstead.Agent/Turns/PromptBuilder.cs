@@ -44,6 +44,9 @@ public static class PromptBuilder
     /// followed by one tool message per call, in call order, so every call has a result. Other agents'
     /// steps are left out. <paramref name="steps"/> must already be filtered for the audience, as
     /// <see cref="IConversationReader.ReadContextAsync"/> returns them.
+    /// With <paramref name="timeZones"/>, each person on the people line is followed by their time zone, as in
+    /// "Jeff (America/New_York)"; a zone that is not shaped like a zone name is left out. The line is ordered the same
+    /// way every time, so the system head stays byte-identical for the same people.
     /// </summary>
     public static IList<ChatMessage> Build(
         TurnContext ctx,
@@ -54,13 +57,17 @@ public static class PromptBuilder
         TurnMode mode = TurnMode.Required,
         bool namedPlainly = false,
         IReadOnlyList<TurnStepRecord>? steps = null,
-        bool toolsOffered = false)
+        bool toolsOffered = false,
+        IReadOnlyDictionary<PersonId, string>? timeZones = null)
     {
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
+        // "Jeff (America/New_York)" when the person's zone is known, so the model can ask current_time for it.
+        string Listed(PersonId p) => timeZones is not null && timeZones.TryGetValue(p, out var z) && IsZoneName(z) ? $"{Name(p)} ({z})" : Name(p);
 
         var speaker = Name(ctx.Speaker);
-        var others = ctx.Audience.Where(p => p != ctx.Speaker).Select(Name).Order(StringComparer.Ordinal);
-        var people = string.Join(", ", new[] { speaker }.Concat(others));
+        // Ordered by the whole entry, so the line (and the system head) is the same however the audience set enumerates.
+        var others = ctx.Audience.Where(p => p != ctx.Speaker).Select(Listed).Order(StringComparer.Ordinal);
+        var people = string.Join(", ", new[] { Listed(ctx.Speaker) }.Concat(others));
 
         var system =
             agent.Soul + "\n\n" +
@@ -93,6 +100,14 @@ public static class PromptBuilder
             messages.Add(new ChatMessage(ChatRole.System, ListeningNote + (namedPlainly ? NamedNote : "")));
         return messages;
     }
+
+    /// <summary>
+    /// Whether a stored zone may go into the system head: only something shaped like an IANA name
+    /// ("America/New_York", "UTC", "Etc/GMT+5"), never other text.
+    /// </summary>
+    private static bool IsZoneName(string? zone) =>
+        !string.IsNullOrEmpty(zone) && zone.Length <= 64 && char.IsAsciiLetter(zone[0])
+        && zone.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '_' or '+' or '-');
 
     private static void AddStep(List<ChatMessage> messages, TurnStepRecord step)
     {

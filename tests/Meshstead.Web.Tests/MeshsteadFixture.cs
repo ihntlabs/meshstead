@@ -29,6 +29,10 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public IAlbaHost Host { get; private set; } = null!;
     public FakeChatClient Model { get; } = new();
     public TestTools Tools { get; } = new();
+    public TestWebFetch WebFetch { get; } = new();
+
+    /// <summary>The one host an admin allowed <c>web_fetch</c> to reach on the LAN, in the test host's settings.</summary>
+    public const string AllowedLanHost = "nas.test";
     public string ConnectionString { get; private set; } = "";
 
     /// <summary>
@@ -77,6 +81,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             x.UseSetting("Meshstead:Proxy:KnownProxies:0", KnownProxy);
             x.UseSetting("Meshstead:DataDir", DataDir);
             x.UseSetting("Meshstead:PublicUrl", "https://meshstead.test");
+            x.UseSetting("Meshstead:Tools:WebFetch:AllowHosts:0", AllowedLanHost);
             x.ConfigureServices(services =>
             {
                 services.DisableAllExternalWolverineTransports();
@@ -86,6 +91,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.RunWolverineInSoloMode();
                 foreach (var tool in Tools.All) services.AddSingleton(tool);
                 services.AddScoped<TestTools.ScopeProbe>();
+                // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
+                services.AddSingleton<IWebFetchTransport>(WebFetch);
                 services.AddAuthentication(o =>
                     {
                         o.DefaultScheme = TestAuthHandler.SchemeName;
@@ -101,6 +108,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     {
         Model.Reset();
         Tools.Reset();
+        WebFetch.Reset();
         Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;
         var turns = Host.Services.GetRequiredService<TurnSettings>();
         turns.Timeout = TurnSettings.DefaultTimeout;
@@ -132,6 +140,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public async ValueTask DisposeAsync()
     {
         if (Host is not null) await Host.DisposeAsync();
+        await WebFetch.DisposeAsync();
         if (_container is not null) await _container.DisposeAsync();
     }
 }
