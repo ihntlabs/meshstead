@@ -8,8 +8,10 @@ internal interface IRunnerDelays
 {
     /// <summary>Before the workspace's container is made ready. Counts against the request's budget.</summary>
     Task BeforeContainerReadyAsync();
-    /// <summary>Before a checkpoint snapshot (Task 5).</summary>
+    /// <summary>Before each checkpoint snapshot: a turn's first change, and a restore's "before undo" copy.</summary>
     Task BeforeSnapshotAsync();
+    /// <summary>In a restore, after its "before undo" snapshot (when it takes one) and before the workspace is emptied.</summary>
+    Task BeforeRestoreAsync() => Task.CompletedTask;
     /// <summary>After a command has found nothing holding new commands out, and before it waits for its workspace's lock.</summary>
     Task BeforeWorkspaceLockAsync() => Task.CompletedTask;
 }

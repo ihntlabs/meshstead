@@ -281,7 +281,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             await RemoveAsync(existing.ID);
         }
 
-        await EnsureVolumeAsync(workspace, ct);
+        await EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
         var created = await docker.Containers.CreateContainerAsync(seal.For(workspace, await ImagePathAsync(ct)), ct);
         try
         {
@@ -487,17 +487,24 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         }
     }
 
-    private async Task EnsureVolumeAsync(string workspace, CancellationToken ct)
+    /// <summary>True when the engine has a volume of that name.</summary>
+    public async Task<bool> VolumeExistsAsync(string name, CancellationToken ct)
     {
-        var name = SandboxNames.WorkspaceVolume(settings.Prefix, workspace);
         try
         {
             await docker.Volumes.InspectAsync(name, ct);
-            return;
+            return true;
         }
         catch (DockerApiException e) when (e.StatusCode == HttpStatusCode.NotFound)
         {
+            return false;
         }
+    }
+
+    /// <summary>Makes the named volume, labelled as this prefix's and the workspace's, unless it exists.</summary>
+    public async Task EnsureVolumeAsync(string name, string workspace, CancellationToken ct)
+    {
+        if (await VolumeExistsAsync(name, ct)) return;
         try
         {
             await docker.Volumes.CreateAsync(new VolumesCreateParameters
@@ -506,9 +513,11 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                 Labels = new Dictionary<string, string> { [SealFlags.OwnerLabel] = settings.Prefix, [SealFlags.WorkspaceLabel] = workspace },
             }, ct);
         }
-        catch (DockerApiException e) when (e.StatusCode == HttpStatusCode.Conflict)
+        catch (DockerApiException)
         {
-            // Made at the same moment by another call: it exists, which is all that is needed.
+            // Made at the same moment by another call: it exists, which is all that is needed. Podman answers 500, not
+            // 409, to the loser of two creates of one name.
+            if (!await VolumeExistsAsync(name, ct)) throw;
         }
     }
 

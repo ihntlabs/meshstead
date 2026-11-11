@@ -31,9 +31,9 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
     private const long MiB = 1024 * 1024;
 
     public bool CpuLimit => cpuLimit;
-    private long MemoryBytes => settings.MemoryMb * MiB;
+    public long MemoryBytes => settings.MemoryMb * MiB;
     private long TmpfsBytes => settings.TmpfsMb * MiB;
-    private long NanoCpus => cpuLimit ? (long)Math.Round(settings.Cpus * 1_000_000_000) : 0;
+    public long NanoCpus => cpuLimit ? (long)Math.Round(settings.Cpus * 1_000_000_000) : 0;
 
     /// <summary>Exactly these four, nothing from the service. <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.</summary>
     public static IList<string> Environment(string imagePath) => ["HOME=" + WorkspacePath, imagePath, "LANG=C.UTF-8", "TZ=UTC"];

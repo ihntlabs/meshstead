@@ -302,6 +302,35 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         (await PodmanFixture.Bash(runner, _key, "echo ran", seconds: 10)).Stdout.ShouldBe("ran\n");
     }
 
+    [Theory]
+    [InlineData("refused")]
+    [InlineData("unanswered")]
+    public async Task a_restore_whose_container_cannot_be_removed_fails_plainly_and_changes_nothing(string removal)
+    {
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var x = CheckpointId.ForTurn(Guid.NewGuid());
+        (await PodmanFixture.Bash(runner, _key, "echo a > f")).ExitCode.ShouldBe(0);
+        var change = await runner.RunAsync(new RunSpec(_key, ["bash", "-lc", "echo b > f"], null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, x),
+            CancellationToken.None);
+        change.Checkpoint.ShouldBe(CheckpointState.Created);
+        var id = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        if (removal == "refused") docker.FaultRemove(id);
+        else docker.StallRemove(id);
+
+        var ex = await Should.ThrowAsync<CheckpointFailedException>(() => runner.RestoreAsync(_key, x, CancellationToken.None).WaitAsync(Hung));
+        ex.Message.ShouldBe(Checkpoints.NothingRestored);
+        ex.InnerException.ShouldBeNull();
+        (await PodmanFixture.Bash(runner, _key, "cat f")).Stdout.ShouldBe("b\n");
+        // No "before undo" copy was written: there is none to restore.
+        docker.ClearRemoveFaults();
+        (await runner.RestoreAsync(_key, CheckpointId.BeforeUndoOf(x), CancellationToken.None)).ShouldBeFalse();
+
+        // Control: with the removal let through, the same restore puts the file back.
+        (await runner.RestoreAsync(_key, x, CancellationToken.None)).ShouldBeTrue();
+        (await PodmanFixture.Bash(runner, _key, "cat f")).Stdout.ShouldBe("a\n");
+    }
+
     /// <summary>A runner whose engine never answers the named calls; it is armed only after the container exists.</summary>
     private async Task<PodmanSandboxRunner> Runner(params string[] stalled)
     {
@@ -342,6 +371,8 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
 
         /// <summary>Removing this container (by id) fails with an engine error.</summary>
         public void FaultRemove(string id) { lock (_stalled) _faultRemove.Add(id); }
+
+        public void ClearRemoveFaults() { lock (_stalled) { _faultRemove.Clear(); _stallRemove.Clear(); } }
 
         /// <summary>Removing this container (by id) never answers until its token is cancelled.</summary>
         public void StallRemove(string id) { lock (_stalled) _stallRemove.Add(id); }

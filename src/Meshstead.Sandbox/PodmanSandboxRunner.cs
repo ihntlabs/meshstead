@@ -54,9 +54,11 @@ sealed class PodmanSandboxRunner(
     private IReadOnlyList<string> _warnings = [];
     private SealFlags? _seal;
     private WorkspaceContainers? _containers;
+    private Checkpoints? _checkpoints;
 
     internal SealFlags Seal => _seal ?? throw new InvalidOperationException("The sandbox runner has not started.");
     internal WorkspaceContainers Containers => _containers ?? throw new InvalidOperationException("The sandbox runner has not started.");
+    internal Checkpoints Checkpoints => _checkpoints ?? throw new InvalidOperationException("The sandbox runner has not started.");
 
     /// <summary>The startup checks. Each failure stops the host with a message that names the fix.</summary>
     public async Task StartAsync(CancellationToken ct)
@@ -80,6 +82,7 @@ sealed class PodmanSandboxRunner(
         }
         _seal = new SealFlags(_settings, info.CpuLimit);
         _containers = new WorkspaceContainers(docker, _settings, _seal, delays, time, log);
+        _checkpoints = new Checkpoints(docker, _settings, new HelperFlags(_settings, _seal), _containers, delays, time, log);
     }
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
@@ -103,8 +106,8 @@ sealed class PodmanSandboxRunner(
         return new SandboxStatus(Version, present, _warnings);
     }
 
-    /// <summary>Checkpoints arrive in Task 5; until then there is none to restore.</summary>
-    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => Task.FromResult(false);
+    /// <summary>See <see cref="Sandbox.Checkpoints.RestoreAsync"/>: a failure throws <see cref="CheckpointFailedException"/>, with a fixed message.</summary>
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => Checkpoints.RestoreAsync(workspace, checkpoint, ct);
 
     public async Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct)
     {
@@ -120,12 +123,16 @@ sealed class PodmanSandboxRunner(
         // Getting the container ready, and waiting for an exclusive that holds new commands out, count against the
         // request's budget; running out of it before the command starts starts nothing.
         var started = false;
+        // A checkpoint asked for and not reached is one that was not made.
+        var checkpoint = spec.Checkpoint is null ? CheckpointState.None : CheckpointState.Failed;
         try
         {
             await delays.BeforeContainerReadyAsync().WaitAsync(untilBudget.Token);
-            // Task 5 makes the checkpoint here, against the same budget, before this command is counted in flight
-            // (so the checkpoint never waits on the command that asked for it).
-            return await containers.UseAsync(spec.Workspace, id =>
+            // The checkpoint, against the same budget, before this command is counted in flight (so it never waits on
+            // the command that asked for it). It throws only when the core gives up.
+            if (spec.Checkpoint is not null)
+                checkpoint = await Checkpoints.EnsureAsync(spec.Workspace, spec.Checkpoint, spec.Timeout - time.GetElapsedTime(start), ct);
+            var result = await containers.UseAsync(spec.Workspace, id =>
             {
                 var left = spec.Timeout - time.GetElapsedTime(start);
                 if (left < MinimumCommandTime) return Task.FromResult(NotStarted());
@@ -133,10 +140,11 @@ sealed class PodmanSandboxRunner(
                 started = true;
                 return ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token);
             }, untilBudget.Token);
+            return result with { Checkpoint = checkpoint };
         }
         catch (OperationCanceledException) when (!started && !ct.IsCancellationRequested && budget.IsCancellationRequested)
         {
-            return NotStarted();
+            return NotStarted() with { Checkpoint = checkpoint };
         }
     }
 
