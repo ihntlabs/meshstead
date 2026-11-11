@@ -2,7 +2,8 @@ import { api } from '@/shared/api/client'
 import type { AgentSummary, PersonSummary, Room } from '@/features/chat/types'
 
 export type Role = PersonSummary['role']
-export type AgentInput = { displayName: string; soul: string; provider: string; model: string }
+export type AgentInput = { displayName: string; soul: string; provider: string; model: string; tools: string[]; contextWindow: number | null }
+export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive' }
 
 export const listPeople = () => api<PersonSummary[]>('/api/people')
 export const addPerson = (displayName: string, role: Role) =>
@@ -11,6 +12,7 @@ export const reissueInvite = (personId: string) => api<{ personId: string; invit
 
 export const listAgents = () => api<AgentSummary[]>('/api/agents')
 export const listProviders = () => api<string[]>('/api/admin/providers')
+export const listTools = () => api<ToolInfo[]>('/api/admin/tools')
 /** `models` is null when the provider takes any name (echo) or couldn't be asked (`error` says why). */
 export type ProviderModels = { models: string[] | null; error?: string | null }
 export const listProviderModels = (provider: string) => api<ProviderModels>(`/api/admin/providers/${encodeURIComponent(provider)}/models`)

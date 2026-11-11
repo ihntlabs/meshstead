@@ -18,7 +18,7 @@ export type Listening = { agent: string; expiresAt: string }
 export type Thread = { id: string; title: string; startedAt: string; listening: Listening[] }
 export type ListeningChangedEvent = { threadId: string; listening: Listening[] }
 export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member' | 'Guest' }
-export type AgentSummary = { id: string; displayName: string; soul?: string; provider?: string; model?: string }
+export type AgentSummary = { id: string; displayName: string; soul?: string; provider?: string; model?: string; tools?: string[]; contextWindow?: number | null }
 
 export type TurnStartedEvent = { turnId: string; threadId: string; agent: string }
 export type TurnDeltaEvent = { turnId: string; text: string }
