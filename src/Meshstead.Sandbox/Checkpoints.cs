@@ -212,13 +212,13 @@ sealed class Checkpoints(
     }
 
     /// <summary>
-    /// A brand-new workspace's volume is made by its own container, so it takes the image's ownership of /workspace
-    /// before a helper mounts it; the checkpoint volume is made here, labelled like the workspace's.
+    /// Both volumes, labelled as the workspace's, so a helper's mount never makes one unlabelled. A brand-new workspace
+    /// volume may be mounted first by the helper: Podman (4.9 and 5.7) still gives it the image's ownership of
+    /// /workspace, which <c>the_checkpoint_volume_is_created_writable</c> checks.
     /// </summary>
     private async Task PrepareVolumesAsync(string workspace, CancellationToken ct)
     {
-        if (!await containers.VolumeExistsAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), ct))
-            await containers.EnsureAsync(workspace, ct);
+        await containers.EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
         await containers.EnsureVolumeAsync(SandboxNames.CheckpointVolume(settings.Prefix, workspace), workspace, ct);
     }
 
