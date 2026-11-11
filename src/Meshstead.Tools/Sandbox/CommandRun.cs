@@ -1,0 +1,183 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using Meshstead.Sandbox.Protocol;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Meshstead.Tools;
+
+/// <summary>
+/// What <c>terminal</c> and <c>execute_code</c> share: the command's time, the danger check and its card, the run in
+/// the turn's workspace, and the words the result is given in. Nothing here logs; a command, its code and its output
+/// are never written anywhere but the result.
+/// </summary>
+internal static class CommandRun
+{
+    /// <summary>
+    /// Both tools are long tools (<see cref="ToolLimits.IsLong"/>): each call runs for its budget, which the handler puts in
+    /// <see cref="ToolCallScope.Budget"/>.
+    /// </summary>
+    public static readonly TimeSpan Timeout = ToolRegistry.MaxTimeout;
+
+    /// <summary>What the sandbox is given beyond the command's own time: its one deadline covers the checkpoint too.</summary>
+    public const int RequestMarginSeconds = 20;
+
+    public const string TimeoutProperty = "timeout_seconds";
+
+    /// <summary>The longest a command of this call may run: its budget less the call's overhead (180 s for an agent that sets none).</summary>
+    public static int MaxSeconds(IServiceProvider services)
+    {
+        var budget = services.GetRequiredService<ToolCallScope>().Budget;
+        if (budget <= TimeSpan.Zero) budget = ToolRegistry.DefaultLongBudget;
+        var seconds = (int)budget.TotalSeconds - ToolLimits.CallOverheadSeconds;
+        return Math.Clamp(seconds, 1, SandboxLimits.MaxTimeoutSeconds - RequestMarginSeconds);
+    }
+
+    /// <summary>The arguments as a JSON object, or false. The handler has already refused anything that is not one.</summary>
+    public static bool TryParse(string json, out JsonElement root)
+    {
+        root = default;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            root = doc.RootElement.Clone();
+            return root.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>A text argument that is present and not blank, or null.</summary>
+    public static string? Text(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
+            ? value.GetString()
+            : null;
+
+    /// <summary>
+    /// <c>timeout_seconds</c>: a whole number from 1 to <paramref name="max"/>, and <paramref name="max"/> when it is left
+    /// out. Anything else is refused with a message naming the limit.
+    /// </summary>
+    public static bool TryReadSeconds(JsonElement root, int max, out int seconds, out string error)
+    {
+        seconds = max;
+        error = "";
+        if (!root.TryGetProperty(TimeoutProperty, out var value) || value.ValueKind == JsonValueKind.Null) return true;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var asked) && asked >= 1 && asked <= max)
+        {
+            seconds = asked;
+            return true;
+        }
+        error = $"\"{TimeoutProperty}\" must be from 1 to {max.ToString(CultureInfo.InvariantCulture)}.";
+        return false;
+    }
+
+    public static bool OverBytes(string text, int max) => Encoding.UTF8.GetByteCount(text) > max;
+
+    public static string Bytes(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Why <paramref name="shown"/> must wait for a person, or null when no danger rule matches it. The reason names every
+    /// danger, each on its own line, then a blank line and the whole of what will run: a person must never approve a
+    /// danger the card does not name, or a part of the command it does not show. The target is the workspace's scope, so
+    /// in a person's workspace only that person approves; in a room's, the asker or an admin in that room.
+    /// With exactly one danger the need may be widened to that one rule: for the turn, and (only in a person's own
+    /// workspace) always. With two or more it can only be approved once.
+    /// </summary>
+    public static ApprovalNeed? Danger(TurnContext ctx, string shown)
+    {
+        var findings = DangerousCommands.Check(shown);
+        if (findings.Count == 0) return null;
+        // A command is already within this; bash code may not be, and the card must show all of it.
+        if (OverBytes(shown, SandboxLimits.MaxCommandBytes))
+            return ApprovalNeed.Fails(
+                $"This code needs approval and is too long to be shown in full: keep it under {Bytes(SandboxLimits.MaxCommandBytes)} bytes.");
+
+        var workspace = Workspaces.For(ctx);
+        var reason = string.Join("\n", findings.Select(f => f.Reason)) + "\n\n" + shown;
+        if (findings.Count > 1) return new ApprovalNeed(reason, workspace.Scope);
+
+        var only = findings[0];
+        var key = "danger:" + only.Id;
+        var own = workspace.Scope.Kind == ScopeKind.Person;
+        return new ApprovalNeed(reason, workspace.Scope)
+        {
+            TurnKey = key,
+            StandingKey = own ? key : null,
+            StandingLabel = own ? only.Reason + " (in this workspace)" : null,
+        };
+    }
+
+    /// <summary>
+    /// Runs <paramref name="command"/> in the turn's workspace with the turn's undo point, for at most
+    /// <paramref name="seconds"/>. A command that ran is a result whatever its exit code: the model needs its output.
+    /// A sandbox that can't be reached is a failed result. Who may see either is read after the sandbox call.
+    /// </summary>
+    public static async Task<ToolResult> RunAsync(TurnContext ctx, IServiceProvider services, string command, string? stdin, int seconds,
+        CancellationToken ct)
+    {
+        var workspace = Workspaces.For(ctx);
+        var sandbox = services.GetRequiredService<ISandboxClient>();
+
+        await Workspaces.TaintAsync(workspace, services, ct);
+        RunResult result;
+        try
+        {
+            result = await sandbox.RunAsync(workspace.Key,
+                new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value)), ct);
+        }
+        catch (SandboxUnavailableException e)
+        {
+            return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
+        }
+        await Workspaces.NoteCheckpointAsync(ctx, workspace, result.Checkpoint, services, ct);
+
+        return ToolResult.Ok(Describe(result, seconds), await Workspaces.VisibilityAsync(workspace, services, ct));
+    }
+
+    /// <summary>A failed result for arguments that won't do, scoped to the workspace like every other answer of these tools.</summary>
+    public static async Task<ToolResult> FailAsync(TurnContext ctx, IServiceProvider services, string message, CancellationToken ct) =>
+        ToolResult.Fail(message, await Workspaces.VisibilityAsync(Workspaces.For(ctx), services, ct));
+
+    /// <summary>
+    /// <c>exit &lt;code&gt;</c> (or <c>stopped after &lt;n&gt; seconds</c>), then stdout, then <c>[stderr]</c> and stderr when
+    /// there is any, <c>[output cut]</c> when the sandbox cut it, and last what became of the undo point when it is not
+    /// what it should be.
+    /// </summary>
+    public static string Describe(RunResult result, int seconds)
+    {
+        var lines = new List<string>
+        {
+            result.TimedOut
+                ? $"stopped after {seconds.ToString(CultureInfo.InvariantCulture)} seconds"
+                : $"exit {result.ExitCode.ToString(CultureInfo.InvariantCulture)}",
+        };
+        var stdout = WithoutFinalNewline(result.Stdout);
+        if (stdout.Length > 0) lines.Add(stdout);
+        var stderr = WithoutFinalNewline(result.Stderr);
+        if (stderr.Length > 0)
+        {
+            lines.Add("[stderr]");
+            lines.Add(stderr);
+        }
+        if (result.OutputCut) lines.Add("[output cut]");
+        switch (result.Checkpoint)
+        {
+            case CheckpointState.Failed:
+                lines.Add("[No undo point could be made for this turn.]");
+                break;
+            case CheckpointState.CreatedWhileBusy:
+                lines.Add("[The undo point was taken while another command was running.]");
+                break;
+        }
+        return string.Join("\n", lines);
+    }
+
+    private static string WithoutFinalNewline(string? text)
+    {
+        text ??= "";
+        if (text.EndsWith("\r\n", StringComparison.Ordinal)) return text[..^2];
+        return text.EndsWith('\n') ? text[..^1] : text;
+    }
+}

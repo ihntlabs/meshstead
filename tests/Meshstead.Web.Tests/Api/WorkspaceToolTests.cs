@@ -1,0 +1,429 @@
+using Marten;
+using Meshstead.Messages;
+using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools;
+using Wolverine.Tracking;
+
+namespace Meshstead.Web.Tests.Api;
+
+/// <summary>
+/// <c>terminal</c> and <c>execute_code</c> through the host: <see cref="ExecuteTool"/> in, <see cref="ToolExecuted"/> out,
+/// with <see cref="FakeSandbox"/> as the sandbox. Where a command runs comes from the turn alone: one person's turn runs in
+/// that person's workspace for the agent, a group's in the room's. Unless a test says otherwise a call carries the budget
+/// of an agent with no command time set (210 s).
+/// </summary>
+[Collection("meshstead")]
+public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private static readonly string[] AgentTools = ["execute_code", "terminal"];
+
+    private FakeSandbox Sandbox => f.Sandbox;
+
+    private Task<Family> FamilyAsync() => f.FamilyAsync(provider: "fake", tools: AgentTools);
+
+    private async Task<Guid> CircleAsync(Guid thread)
+    {
+        await using var q = f.Query();
+        return (await q.LoadAsync<ConversationThread>(thread))!.CircleId;
+    }
+
+    /// <summary>A call as the agent module would send it, for <paramref name="speaker"/> speaking to <paramref name="audience"/>.</summary>
+    private static ExecuteTool Call(Guid circle, Guid room, Guid thread, Guid speaker, Guid[] audience, string tool, string args,
+        Guid? turn = null, string callId = "c1", int? budget = 210, DateTimeOffset? startBy = null)
+    {
+        var t = turn ?? Guid.NewGuid();
+        return new ExecuteTool(thread, t, 1, new ToolCall(callId, tool, args),
+            new TurnContextWire(circle, room, thread, speaker, [.. audience], "jules", t),
+            startBy ?? DateTimeOffset.UtcNow.AddMinutes(1), BudgetSeconds: budget);
+    }
+
+    private async Task<ExecuteTool> PrivateCallAsync(Family fam, string args, string tool = "terminal", Guid? turn = null, string callId = "c1",
+        int? budget = 210, DateTimeOffset? startBy = null) =>
+        Call(await CircleAsync(fam.PJThread), fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], tool, args, turn, callId, budget, startBy);
+
+    private async Task<ExecuteTool> GroupCallAsync(Family fam, string args, string tool = "terminal") =>
+        Call(await CircleAsync(fam.GThread), fam.G, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], tool, args);
+
+    /// <summary>Runs the message on the host and returns the one reply it cascaded.</summary>
+    private async Task<ToolExecuted> ExecutedAsync(ExecuteTool cmd)
+    {
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).InvokeMessageAndWaitAsync(cmd);
+        return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages())
+            .Where(m => m is ToolExecuted or ToolApprovalNeeded).Distinct().ShouldHaveSingleItem().ShouldBeOfType<ToolExecuted>();
+    }
+
+    private static string Ls => """{"command":"ls"}""";
+
+    [Fact]
+    public async Task jeffs_private_command_runs_in_jeffs_workspace()
+    {
+        var fam = await FamilyAsync();
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var (workspace, request) = Sandbox.Runs.ShouldHaveSingleItem();
+        workspace.ShouldBe(WorkspaceKey.ForPerson(fam.Jeff, "jules"));
+        workspace.ShouldContain(fam.Jeff.ToString("N"));
+        request.Command.ShouldBe("ls");
+        request.Stdin.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task amandas_runs_in_hers()
+    {
+        var fam = await FamilyAsync();
+        var pa = await f.PrivateRoomAsync(fam.Amanda);
+        var paThread = await f.StartThreadAsync(fam.Amanda, pa);
+
+        await ExecutedAsync(await PrivateCallAsync(fam, Ls));
+        (await ExecutedAsync(Call(await CircleAsync(paThread), pa, paThread, fam.Amanda, [fam.Amanda], "terminal", Ls)))
+            .Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        Sandbox.Runs.Count.ShouldBe(2);
+        var (jeffs, amandas) = (Sandbox.Runs[0].Workspace, Sandbox.Runs[1].Workspace);
+        amandas.ShouldNotBe(jeffs);
+        amandas.ShouldBe(WorkspaceKey.ForPerson(fam.Amanda, "jules"));
+        amandas.ShouldContain(fam.Amanda.ToString("N"));
+        amandas.ShouldNotContain(fam.Jeff.ToString("N"));
+        jeffs.ShouldContain(fam.Jeff.ToString("N"));
+    }
+
+    [Fact]
+    public async Task a_command_in_the_family_room_runs_in_the_rooms_workspace()
+    {
+        var fam = await FamilyAsync();
+
+        (await ExecutedAsync(await GroupCallAsync(fam, Ls))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        var workspace = Sandbox.Runs.ShouldHaveSingleItem().Workspace;
+        workspace.ShouldBe(WorkspaceKey.ForRoom(fam.G));
+        workspace.ShouldNotContain(fam.Jeff.ToString("N"));
+    }
+
+    [Fact]
+    public async Task an_argument_naming_a_workspace_or_a_person_changes_nothing()
+    {
+        var fam = await FamilyAsync();
+        var pa = await f.PrivateRoomAsync(fam.Amanda);
+        var amandasKey = WorkspaceKey.ForPerson(fam.Amanda, "jules");
+        var otherTurn = Guid.NewGuid();
+        var args = $$"""
+            {"command":"ls","workspace":"{{amandasKey}}","person":"{{fam.Amanda}}","room":"{{pa}}",
+             "scope":"person:{{fam.Amanda}}","checkpoint":"{{CheckpointId.ForTurn(otherTurn)}}"}
+            """;
+        var turn = Guid.NewGuid();
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, args, turn: turn));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Scope.ShouldBe($"person:{fam.Jeff}");
+        var (workspace, request) = Sandbox.Runs.ShouldHaveSingleItem();
+        workspace.ShouldBe(WorkspaceKey.ForPerson(fam.Jeff, "jules"));
+        request.Checkpoint.ShouldBe(CheckpointId.ForTurn(turn));
+    }
+
+    [Fact]
+    public async Task every_changing_call_of_a_turn_carries_that_turns_checkpoint_id()
+    {
+        var fam = await FamilyAsync();
+        var (first, next) = (Guid.NewGuid(), Guid.NewGuid());
+
+        await ExecutedAsync(await PrivateCallAsync(fam, Ls, turn: first, callId: "c1"));
+        await ExecutedAsync(await PrivateCallAsync(fam, """{"language":"python","code":"print(1)"}""", tool: "execute_code", turn: first, callId: "c2"));
+        await ExecutedAsync(await PrivateCallAsync(fam, Ls, turn: next, callId: "c1"));
+
+        Sandbox.Runs.Select(r => r.Request.Checkpoint).ShouldBe(
+            [CheckpointId.ForTurn(first), CheckpointId.ForTurn(first), CheckpointId.ForTurn(next)]);
+        CheckpointId.ForTurn(next).ShouldNotBe(CheckpointId.ForTurn(first));
+    }
+
+    [Fact]
+    public async Task a_guest_cannot_run_a_command()
+    {
+        var fam = await FamilyAsync();
+        var circle = await CircleAsync(fam.GThread);
+
+        var guest = await ExecutedAsync(Call(circle, fam.G, fam.GThread, fam.Gus, [fam.Jeff, fam.Gus], "terminal", Ls));
+        // Someone the circle does not hold at all is treated the same.
+        var stranger = Guid.NewGuid();
+        var nobody = await ExecutedAsync(Call(circle, fam.G, fam.GThread, stranger, [stranger], "execute_code",
+            """{"language":"bash","code":"ls"}"""));
+
+        foreach (var reply in new[] { guest, nobody })
+        {
+            reply.Outcome.ShouldBe(ToolOutcome.Failed);
+            reply.Content.ShouldBe("Guests can't use the workspace.");
+        }
+        Sandbox.Runs.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task the_result_is_scoped_to_the_workspace()
+    {
+        var fam = await FamilyAsync();
+
+        var mine = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
+        var ours = await ExecutedAsync(await GroupCallAsync(fam, Ls));
+        var code = await ExecutedAsync(await PrivateCallAsync(fam, """{"language":"node","code":"1"}""", tool: "execute_code", callId: "c2"));
+
+        mine.Scope.ShouldBe($"person:{fam.Jeff}");
+        code.Scope.ShouldBe($"person:{fam.Jeff}");
+        ours.Scope.ShouldBe($"room:{fam.G}");
+        foreach (var reply in new[] { mine, ours, code })
+        {
+            reply.GuestVisible.ShouldBeFalse();
+            reply.Tags.ShouldBeEmpty();
+            reply.SharedWith.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public async Task a_nonzero_exit_is_still_a_result()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.OnRun = (_, _) => new RunResult(2, "", "boom", false, false);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"false"}"""));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldBe("exit 2\n[stderr]\nboom");
+    }
+
+    [Fact]
+    public async Task stdout_and_stderr_are_both_shown_and_a_cut_is_said()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.OnRun = (_, _) => new RunResult(0, "hello\n", "warning\n", false, true);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
+
+        reply.Content.ShouldBe("exit 0\nhello\n[stderr]\nwarning\n[output cut]");
+    }
+
+    [Fact]
+    public async Task a_timed_out_command_says_so()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.OnRun = (_, _) => new RunResult(-1, "partial", "", true, false);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"sleep 1000","timeout_seconds":60}"""));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldBe("stopped after 60 seconds\npartial");
+    }
+
+    [Fact]
+    public async Task a_failed_checkpoint_is_said_in_the_result()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.CheckpointsFail = true;
+        Sandbox.OnRun = (_, _) => new RunResult(0, "done", "", false, false);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldBe("exit 0\ndone\n[No undo point could be made for this turn.]");
+    }
+
+    [Fact]
+    public async Task an_undo_point_taken_while_busy_is_said_in_the_result()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.CheckpointsBusy = true;
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
+
+        reply.Content.ShouldBe("exit 0\n[The undo point was taken while another command was running.]");
+    }
+
+    [Fact]
+    public async Task a_command_killed_for_memory_is_an_exit_code_not_a_timeout()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.OnRun = (_, _) => new RunResult(137, "", "", false, false);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"python3 big.py"}"""));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldStartWith("exit 137");
+        reply.Content.ShouldNotContain("stopped");
+    }
+
+    [Fact]
+    public async Task the_commands_time_follows_the_agents_setting()
+    {
+        var fam = await FamilyAsync();
+        // A timed-out run says the command's own time, so each case shows both numbers.
+        Sandbox.OnRun = (_, _) => new RunResult(-1, "", "", true, false);
+
+        var unset = await ExecutedAsync(await PrivateCallAsync(fam, Ls, callId: "c1", budget: 210));
+        var longest = await ExecutedAsync(await PrivateCallAsync(fam, Ls, callId: "c2", budget: 630));
+        var tooLong = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":9999}""", callId: "c3", budget: 210));
+        var asked = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":60}""", callId: "c4", budget: 210));
+        var code = await ExecutedAsync(await PrivateCallAsync(fam, """{"language":"python","code":"1"}""", tool: "execute_code", callId: "c5", budget: 630));
+
+        unset.Content.ShouldBe("stopped after 180 seconds");
+        longest.Content.ShouldBe("stopped after 600 seconds");
+        asked.Content.ShouldBe("stopped after 60 seconds");
+        code.Content.ShouldBe("stopped after 600 seconds");
+        tooLong.Outcome.ShouldBe(ToolOutcome.Failed);
+        tooLong.Content.ShouldBe("\"timeout_seconds\" must be from 1 to 180.");
+        // The sandbox is given the command's time plus 20 s: one deadline for the whole request, its checkpoint included.
+        Sandbox.Runs.Select(r => r.Request.TimeoutSeconds).ShouldBe([200, 620, 80, 620]);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-5")]
+    [InlineData("1.5")]
+    [InlineData("\"60\"")]
+    public async Task a_timeout_that_is_not_a_whole_number_of_seconds_is_failed(string value)
+    {
+        var fam = await FamilyAsync();
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, $$"""{"command":"ls","timeout_seconds":{{value}}}"""));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe("\"timeout_seconds\" must be from 1 to 180.");
+        Sandbox.Runs.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("{}", "Give the command to run in \"command\".")]
+    [InlineData("""{"command":"   "}""", "Give the command to run in \"command\".")]
+    [InlineData("""{"command":7}""", "Give the command to run in \"command\".")]
+    public async Task a_call_without_a_command_is_failed(string args, string message)
+    {
+        var fam = await FamilyAsync();
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, args));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe(message);
+        Sandbox.Runs.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_command_over_the_sandboxs_limit_is_failed_before_it_is_sent()
+    {
+        var fam = await FamilyAsync();
+        // 32,001 bytes in UTF-8, though fewer characters.
+        var command = "echo " + new string('é', 15_998);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, $$"""{"command":"{{command}}"}"""));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe("The command is over 32,000 bytes.");
+        Sandbox.Runs.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_long_call_past_its_start_by_is_not_started()
+    {
+        var fam = await FamilyAsync();
+
+        var terminal = await ExecutedAsync(await PrivateCallAsync(fam, Ls, callId: "c1", startBy: DateTimeOffset.UtcNow.AddSeconds(-1)));
+        var code = await ExecutedAsync(await PrivateCallAsync(fam, """{"language":"python","code":"1"}""", tool: "execute_code", callId: "c2",
+            startBy: DateTimeOffset.UtcNow.AddSeconds(-1)));
+
+        terminal.Outcome.ShouldBe(ToolOutcome.Failed);
+        terminal.Content.ShouldBe("terminal waited too long to start and was not run.");
+        code.Content.ShouldBe("execute_code waited too long to start and was not run.");
+        Sandbox.Runs.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task the_sandbox_being_down_is_a_failed_result_and_the_turn_goes_on()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.Down = true;
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", Ls)]));
+        f.Model.Reply = _ => "The workspace is not available right now.";
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "list my files");
+
+        var events = await f.ThreadEventsAsync(fam.PJThread);
+        var result = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        result.Outcome.ShouldBe(ToolOutcome.Failed);
+        result.Content.ShouldBe(FakeSandbox.Unavailable);
+        result.Scope.ShouldBe($"person:{fam.Jeff}");
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+        (await f.AgentMessagesAsync(fam.PJThread)).ShouldHaveSingleItem().Text.ShouldBe("The workspace is not available right now.");
+    }
+
+    [Fact]
+    public async Task a_redelivered_command_is_not_run_twice()
+    {
+        var fam = await FamilyAsync();
+        var runs = 0;
+        Sandbox.OnRun = (_, _) => new RunResult(0, $"run {++runs}", "", false, false);
+        var cmd = await PrivateCallAsync(fam, """{"command":"date"}""");
+
+        var first = await ExecutedAsync(cmd);
+        var again = await ExecutedAsync(cmd);
+
+        Sandbox.Runs.ShouldHaveSingleItem();
+        first.Content.ShouldBe("exit 0\nrun 1");
+        (again.Outcome, again.Content, again.Scope).ShouldBe((first.Outcome, first.Content, first.Scope));
+    }
+
+    [Fact]
+    public async Task a_listening_turn_is_not_offered_terminal()
+    {
+        var fam = await FamilyAsync();
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
+        f.Model.SendMessage = _ => null;
+
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
+
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
+        // The turn that was asked is offered both; the one that was only listening, neither.
+        f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe(AgentTools, ignoreOrder: true);
+        var listening = f.Model.OfferedTools[1].Select(t => t.Name).ToList();
+        listening.ShouldNotContain("terminal");
+        listening.ShouldNotContain("execute_code");
+        Sandbox.Runs.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("python", "python3 -")]
+    [InlineData("node", "node -")]
+    [InlineData("bash", "bash -s")]
+    public async Task execute_code_sends_the_code_on_stdin(string language, string command)
+    {
+        var fam = await FamilyAsync();
+        const string code = "print(\"hi\")\nprint(2)";
+        var args = System.Text.Json.JsonSerializer.Serialize(new { language, code });
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, args, tool: "execute_code"));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var (workspace, request) = Sandbox.Runs.ShouldHaveSingleItem();
+        workspace.ShouldBe(WorkspaceKey.ForPerson(fam.Jeff, "jules"));
+        request.Command.ShouldBe(command);
+        request.Stdin.ShouldBe(code);
+        request.TimeoutSeconds.ShouldBe(200);
+    }
+
+    [Theory]
+    [InlineData("""{"language":"ruby","code":"puts 1"}""", "\"language\" must be python, node or bash.")]
+    [InlineData("""{"language":"Python","code":"print(1)"}""", "\"language\" must be python, node or bash.")]
+    [InlineData("""{"code":"print(1)"}""", "\"language\" must be python, node or bash.")]
+    [InlineData("""{"language":"python"}""", "Give the code to run in \"code\".")]
+    [InlineData("""{"language":"python","code":""}""", "Give the code to run in \"code\".")]
+    public async Task an_unknown_language_is_failed(string args, string message)
+    {
+        var fam = await FamilyAsync();
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, args, tool: "execute_code"));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Failed);
+        reply.Content.ShouldBe(message);
+        Sandbox.Runs.ShouldBeEmpty();
+    }
+}

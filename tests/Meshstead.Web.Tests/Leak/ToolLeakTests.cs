@@ -58,6 +58,33 @@ public class ToolLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_private_workspace_result_is_withheld_in_the_group_room()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["terminal"]);
+        // A room that holds only Jeff, so his command runs in his own workspace. What it prints never appears in a
+        // command, a message or a reply: only in the result.
+        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        f.Sandbox.OnRun = (_, _) => new Meshstead.Sandbox.Protocol.RunResult(0, "4242", "", false, false);
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", """{"command":"cat notes.txt"}""")]), new FakeStep("done"));
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules read my notes");
+
+        f.Sandbox.Runs.ShouldHaveSingleItem().Workspace.ShouldBe(Meshstead.Sandbox.Protocol.WorkspaceKey.ForPerson(fam.Jeff, "jules"));
+        (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Scope.ShouldBe($"person:{fam.Jeff}");
+        // Jeff alone may see it.
+        f.Model.Calls[1].Everything().ShouldContain(t => t.Contains("4242"));
+
+        // Then Amanda joins the room: the step is in the history of the next turn, and its result is not.
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
+        f.Model.Script(new FakeStep("ok"));
+        await f.PostAndWaitAsync(fam.Amanda, thread, "@jules what did you find?");
+
+        var group = f.Model.Calls[2].Everything().ToList();
+        group.ShouldContain(PromptBuilder.WithheldResult);
+        group.ShouldNotContain(t => t.Contains("4242"));
+    }
+
+    [Fact]
     public async Task a_removed_member_changes_what_the_next_step_may_use()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["secret_tool"]);

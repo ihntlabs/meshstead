@@ -1,0 +1,76 @@
+using Meshstead.Sandbox.Protocol;
+
+namespace Meshstead.Tools;
+
+/// <summary>
+/// <c>execute_code</c>: runs a piece of python, node or bash in the turn's workspace, the code given on stdin, with the
+/// turn's undo point. Only bash is checked for danger: the patterns are shell patterns, and code in another language that
+/// does the same thing is an accepted gap. The name follows Hermes. Write, like <see cref="TerminalTool"/>.
+/// </summary>
+public sealed class ExecuteCodeTool : ITool
+{
+    public const string Name = "execute_code";
+
+    /// <summary>Each language, and the command that reads a program from stdin.</summary>
+    private static readonly Dictionary<string, string> Interpreters = new(StringComparer.Ordinal)
+    {
+        ["python"] = "python3 -",
+        ["node"] = "node -",
+        ["bash"] = "bash -s",
+    };
+
+    public ToolDefinition Definition { get; } = new(
+        Name,
+        "Runs a program in python, node or bash in this conversation's workspace: a Linux machine whose files are kept from "
+        + "one conversation to the next. A private conversation has its own workspace; a group room shares one. The answer "
+        + "starts with the exit code (or says the program was stopped), then its output, then anything it wrote to stderr.",
+        """{"type":"object","properties":{"language":{"type":"string","enum":["python","node","bash"]},"code":{"type":"string","description":"The whole program."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."}},"required":["language","code"]}""",
+        ToolEffect.Write,
+        CommandRun.Timeout);
+
+    public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        if (await Workspaces.GuardAsync(ctx, services, ct) is { } refused) return refused;
+        if (!TryRead(call, services, out var program, out var error)) return ApprovalNeed.Fails(error);
+        return program.Language == "bash" ? CommandRun.Danger(ctx, program.Code) : null;
+    }
+
+    public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        if (!TryRead(call, services, out var program, out var error))
+            return await CommandRun.FailAsync(ctx, services, error, ct);
+        return await CommandRun.RunAsync(ctx, services, Interpreters[program.Language], program.Code, program.Seconds, ct);
+    }
+
+    private sealed record Asked(string Language, string Code, int Seconds);
+
+    /// <summary><c>language</c>, <c>code</c> and <c>timeout_seconds</c>. Every other property is ignored.</summary>
+    private static bool TryRead(ToolCall call, IServiceProvider services, out Asked program, out string error)
+    {
+        program = null!;
+        error = "";
+        if (!CommandRun.TryParse(call.ArgumentsJson, out var root))
+        {
+            error = "The arguments were not a JSON object.";
+            return false;
+        }
+        if (CommandRun.Text(root, "language") is not { } language || !Interpreters.ContainsKey(language))
+        {
+            error = "\"language\" must be python, node or bash.";
+            return false;
+        }
+        if (CommandRun.Text(root, "code") is not { } code)
+        {
+            error = "Give the code to run in \"code\".";
+            return false;
+        }
+        if (CommandRun.OverBytes(code, SandboxLimits.MaxStdinBytes))
+        {
+            error = $"The code is over {CommandRun.Bytes(SandboxLimits.MaxStdinBytes)} bytes.";
+            return false;
+        }
+        if (!CommandRun.TryReadSeconds(root, CommandRun.MaxSeconds(services), out var seconds, out error)) return false;
+        program = new Asked(language, code, seconds);
+        return true;
+    }
+}
