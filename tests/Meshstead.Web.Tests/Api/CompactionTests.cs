@@ -221,7 +221,7 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
         summarizer.Everything().ShouldContain(t => t.Contains("[tool output cleared]"));
         summarizer.Everything().ShouldNotContain(t => t.Contains("bonus 9000"));
         // What the cleared result carried still marks the summary.
-        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().SourceTags.ShouldContain("employer");
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().SourceTags.ShouldContain("work");
     }
 
     [Fact]
@@ -229,7 +229,7 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake");
         await f.SetContextWindowAsync(1_000);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the quarterly numbers", tags: ["employer"]);
+        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the quarterly numbers", tags: ["work"]);
         await f.SeedLongAsync(fam.GThread, fam.Jeff);
         f.Model.Script(new FakeStep("SUMMARY-1"), new FakeStep("answer", InputTokens: 900));
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
@@ -240,9 +240,9 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
 
         var summaries = (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ToList();
         summaries.Count.ShouldBe(2);
-        summaries[0].SourceTags.ShouldContain("employer");
+        summaries[0].SourceTags.ShouldContain("work");
         // The tagged message is not in the second summary's range; its tag comes with the summary folded in.
-        summaries[1].SourceTags.ShouldContain("employer");
+        summaries[1].SourceTags.ShouldContain("work");
         summaries[1].UpToVersion.ShouldBeGreaterThan(summaries[0].UpToVersion);
         // The newest summary is the one used.
         var answer = f.Model.Calls[^1];

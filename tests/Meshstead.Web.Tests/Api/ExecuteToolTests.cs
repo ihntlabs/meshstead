@@ -353,7 +353,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         var work = await ExecutedAsync(Call("work_tool", callId: "call_2"));
         work.Content.ShouldBe("bonus 9000");
         work.Scope.ShouldBe(RoomScope);
-        work.Tags.ShouldBe(["employer"]);
+        work.Tags.ShouldBe(["work"]);
     }
 
     [Fact]

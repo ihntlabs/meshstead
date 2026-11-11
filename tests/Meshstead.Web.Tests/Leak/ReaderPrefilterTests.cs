@@ -43,7 +43,7 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task prefilter_never_hides_a_usable_record()
     {
         var fam = await f.FamilyAsync();
-        await f.EmployerWallAsync(fam.Jeff);
+        await f.WorkTagRuleAsync(fam.Jeff);
         var circleId = (await SnapshotAsync(fam.GThread)).Id.Value;
         var otherCircle = Guid.NewGuid();
         var otherRoom = Guid.NewGuid();
@@ -65,7 +65,7 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         var seeds = new List<Seed>();
         foreach (var scope in scopes)
             foreach (var shared in shares)
-                foreach (var tags in new[] { Array.Empty<string>(), ["employer"] })
+                foreach (var tags in new[] { Array.Empty<string>(), ["work"] })
                     foreach (var guest in new[] { false, true })
                         seeds.Add(new Seed($"{scope}|{string.Join(",", shared)}|{string.Join(",", tags)}|{guest}", scope, shared, tags, guest));
         await SeedAsync(fam.GThread, fam.Jeff, seeds);
@@ -118,12 +118,12 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task an_employer_tagged_result_is_withheld_from_amanda()
+    public async Task a_work_tagged_result_is_withheld_from_amanda()
     {
         var fam = await f.FamilyAsync();
-        await f.EmployerWallAsync(fam.Jeff);
+        await f.WorkTagRuleAsync(fam.Jeff);
         var question = await PostAsync(fam.GThread, fam.Jeff, "what's on at work?");
-        await StepAsync(fam.GThread, question, new Result("c1", $"room:{fam.G}", ["employer"], "9000"));
+        await StepAsync(fam.GThread, question, new Result("c1", $"room:{fam.G}", ["work"], "9000"));
         var circle = await SnapshotAsync(fam.GThread);
 
         foreach (var audience in new[] { new[] { fam.Jeff, fam.Amanda }, [fam.Amanda] })

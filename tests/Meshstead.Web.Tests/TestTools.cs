@@ -180,11 +180,11 @@ public sealed class TestTools
         }
     }
 
-    /// <summary>Read. Returns something scoped to the room and tagged <c>employer</c>.</summary>
+    /// <summary>Read. Returns something scoped to the room and tagged <c>work</c>.</summary>
     public sealed class WorkTool() : TestTool("work_tool", ToolEffect.Read)
     {
         public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-            Task.FromResult(ToolResult.Ok("bonus 9000", Room(ctx) with { Tags = new HashSet<string> { "employer" } }));
+            Task.FromResult(ToolResult.Ok("bonus 9000", Room(ctx) with { Tags = new HashSet<string> { "work" } }));
     }
 
     /// <summary>Write, with a 200 ms timeout. Takes 5 s (it honours its token), so it always times out.</summary>

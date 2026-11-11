@@ -8,11 +8,11 @@ public class ModelLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
-    public async Task employer_message_never_reaches_model_when_amanda_present()
+    public async Task work_message_never_reaches_model_when_amanda_present()
     {
         var fam = await f.FamilyAsync(provider: "fake");
-        await f.EmployerWallAsync(fam.Jeff);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["employer"]);
+        await f.WorkTagRuleAsync(fam.Jeff);
+        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["work"]);
 
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
 
@@ -22,11 +22,11 @@ public class ModelLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task employer_message_reaches_model_in_jeffs_private_room()
+    public async Task work_message_reaches_model_in_jeffs_private_room()
     {
         var fam = await f.FamilyAsync(provider: "fake");
-        await f.EmployerWallAsync(fam.Jeff);
-        await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "bonus is 9000", tags: ["employer"]);
+        await f.WorkTagRuleAsync(fam.Jeff);
+        await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "bonus is 9000", tags: ["work"]);
 
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hi");
 

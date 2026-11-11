@@ -303,13 +303,13 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task tagged_message_not_broadcast_to_amanda()
     {
         var fam = await f.FamilyAsync();
-        await f.EmployerWallAsync(fam.Jeff);
+        await f.WorkTagRuleAsync(fam.Jeff);
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
         await jeff.JoinAsync(fam.GThread);
         await amanda.JoinAsync(fam.GThread);
 
-        var secret = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["employer"]);
+        var secret = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["work"]);
         var open = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "dinner at 6");
         var notifier = f.Host.Services.GetRequiredService<ITurnNotifier>();
         await using (var q = f.Query())

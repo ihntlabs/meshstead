@@ -119,11 +119,11 @@ public class CompactionTests
     {
         List<PromptEntry> woven = [
             new(new MessageRecord { Version = 1, Text = "x", AuthorKind = AuthorKind.Person, AuthorId = "jeff", Tags = ["health"] }, null),
-            Looked(2, "bonus 9000", "employer"),
+            Looked(2, "bonus 9000", "work"),
             new(new MessageRecord { Version = 3, Text = "y", AuthorKind = AuthorKind.Person, AuthorId = "jeff", Tags = ["later"] }, null),
         ];
 
-        CompactionInput.Tags(woven, upTo: 2, previous: ["school"]).ShouldBe(["employer", "health", "school"]);
+        CompactionInput.Tags(woven, upTo: 2, previous: ["school"]).ShouldBe(["health", "school", "work"]);
     }
 
     [Fact]
@@ -131,7 +131,7 @@ public class CompactionTests
     {
         // M3's turn was still working when M4 arrived, so its step was decided after M4. For compaction it belongs
         // with M3: a cut before M4 summarises it with its question, rather than leaving it out of both summary and tail.
-        List<PromptEntry> woven = [Said(1, "first"), Said(3, "the question"), LookedFor(5, inReplyTo: 3, "bonus 9000", "employer"), Said(4, "a later message")];
+        List<PromptEntry> woven = [Said(1, "first"), Said(3, "the question"), LookedFor(5, inReplyTo: 3, "bonus 9000", "work"), Said(4, "a later message")];
 
         var items = CompactionInput.Items(woven);
         items[2].Version.ShouldBe(3);
@@ -139,7 +139,7 @@ public class CompactionTests
 
         upTo.ShouldBe(3);
         CompactionInput.Lines(woven, upTo, null, _ => "Jeff", "Jules", 10_000).ShouldContain("[Jules called work_tool]");
-        CompactionInput.Tags(woven, upTo, null).ShouldContain("employer");
+        CompactionInput.Tags(woven, upTo, null).ShouldContain("work");
     }
 
     [Fact]

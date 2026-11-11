@@ -106,7 +106,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var setup = await f.SetupCircleAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
-        var rules = new[] { new { tag = "employer", visibleOnlyTo = new[] { setup.PersonId } } };
+        var rules = new[] { new { tag = "work", visibleOnlyTo = new[] { setup.PersonId } } };
 
         await f.Host.Scenario(s =>
         {
@@ -126,7 +126,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var q = f.Query())
         {
             var rule = (await q.Query<Circle>().SingleAsync()).TagRules.ShouldHaveSingleItem();
-            rule.Tag.ShouldBe("employer");
+            rule.Tag.ShouldBe("work");
             rule.VisibleOnlyTo.ShouldBe([setup.PersonId]);
         }
     }
@@ -140,7 +140,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
-            s.Put.Json(new[] { new { tag = "employer", visibleOnlyTo = new[] { setup.PersonId } } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { setup.PersonId } } }).ToUrl("/api/circle/tag-rules");
             s.StatusCodeShouldBe(204);
         });
 

@@ -25,8 +25,8 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake");
         await f.SetContextWindowAsync(1_000);
-        await f.EmployerWallAsync(fam.Jeff);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["employer"]);
+        await f.WorkTagRuleAsync(fam.Jeff);
+        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["work"]);
         await f.SeedMessageAsync(fam.GThread, fam.Jeff, "secret 4242", scope: $"person:{fam.Jeff}");
         var seeded = await f.SeedLongAsync(fam.GThread, fam.Jeff);
         // Room to read everything, so the secrets would be there if the audience rule let them in.
@@ -41,7 +41,7 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
         summarizer.Everything().ShouldNotContain(t => t.Contains("9000"));
         summarizer.Everything().ShouldNotContain(t => t.Contains("4242"));
         var summary = (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem();
-        summary.SourceTags.ShouldNotContain("employer");
+        summary.SourceTags.ShouldNotContain("work");
     }
 
     [Fact]
@@ -76,13 +76,13 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake");
         await f.SetContextWindowAsync(1_000);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the quarterly numbers", tags: ["employer"]);
+        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the quarterly numbers", tags: ["work"]);
         await f.SeedLongAsync(fam.GThread, fam.Jeff);
         f.Model.Script(new FakeStep("SUMMARY-OLD"), new FakeStep("answer"));
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().SourceTags.ShouldContain("employer");
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().SourceTags.ShouldContain("work");
 
-        await f.EmployerWallAsync(fam.Jeff);
+        await f.WorkTagRuleAsync(fam.Jeff);
         f.Model.Script(new FakeStep("SUMMARY-NEW"), new FakeStep("answer 2"));
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules and then?");
 

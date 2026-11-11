@@ -8,11 +8,11 @@ public class ApiLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
-    public async Task employer_tagged_message_hidden_from_amanda()
+    public async Task work_tagged_message_hidden_from_amanda()
     {
         var fam = await f.FamilyAsync();
-        await f.EmployerWallAsync(fam.Jeff);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["employer"]);
+        await f.WorkTagRuleAsync(fam.Jeff);
+        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["work"]);
         await f.SeedMessageAsync(fam.GThread, fam.Jeff, "dinner at 6");
 
         (await f.MessagesAsync(fam.Jeff, fam.GThread)).Texts().ShouldBe(["bonus is 9000", "dinner at 6"]);

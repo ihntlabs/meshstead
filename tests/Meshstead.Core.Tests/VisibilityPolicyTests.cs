@@ -25,7 +25,7 @@ public class VisibilityPolicyTests
             [G] = (groupMembers ?? [Jeff, Amanda]).ToHashSet(),
             [PJ] = new HashSet<PersonId> { Jeff },
         },
-        [new TagRule("employer", new HashSet<PersonId> { Jeff })]);
+        [new TagRule("work", new HashSet<PersonId> { Jeff })]);
 
     private static Visibility V(Scope s, string[]? tags = null, PersonId[]? sharedWith = null, bool guestVisible = false) =>
         new(s, (tags ?? []).ToHashSet(), (sharedWith ?? []).ToHashSet(), guestVisible);
@@ -84,13 +84,13 @@ public class VisibilityPolicyTests
     }
 
     [Fact]
-    public void employer_tag_narrows_every_scope()
+    public void work_tag_narrows_every_scope()
     {
         Visibility[] tagged =
         [
-            V(Scope.Room(G), tags: ["employer"]),
-            V(Scope.Circle(C), tags: ["employer"]),
-            V(Scope.Person(Jeff), tags: ["employer"], sharedWith: [Amanda]),
+            V(Scope.Room(G), tags: ["work"]),
+            V(Scope.Circle(C), tags: ["work"]),
+            V(Scope.Person(Jeff), tags: ["work"], sharedWith: [Amanda]),
         ];
 
         foreach (var v in tagged)
@@ -103,7 +103,7 @@ public class VisibilityPolicyTests
     [Fact]
     public void tag_match_is_case_insensitive()
     {
-        See(Amanda, V(Scope.Room(G), tags: ["Employer"])).ShouldBeFalse();
+        See(Amanda, V(Scope.Room(G), tags: ["Work"])).ShouldBeFalse();
     }
 
     [Fact]

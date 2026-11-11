@@ -60,11 +60,11 @@ public static class RoomTestData
         return new Family(setup.PersonId, amanda, gus, g, pj, gThread, pjThread);
     }
 
-    public static async Task EmployerWallAsync(this MeshsteadFixture f, Guid jeff) =>
+    public static async Task WorkTagRuleAsync(this MeshsteadFixture f, Guid jeff) =>
         await f.Host.Scenario(s =>
         {
             s.AsPerson(jeff);
-            s.Put.Json(new[] { new { tag = "employer", visibleOnlyTo = new[] { jeff } } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { jeff } } }).ToUrl("/api/circle/tag-rules");
             s.StatusCodeShouldBe(204);
         });
 
