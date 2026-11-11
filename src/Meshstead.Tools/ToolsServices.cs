@@ -1,5 +1,7 @@
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Meshstead.Tools;
 
@@ -13,8 +15,11 @@ public static class ToolsServices
     /// its settings from <c>Meshstead:Tools:WebFetch</c>, DNS lookups, and its guarded transport. And the list tools
     /// (<c>list_read</c>, <c>list_add</c>, <c>list_done</c>, <c>list_clear</c>) with their <see cref="ListStore"/>, scoped,
     /// which needs a Marten session and an <see cref="Meshstead.Circles.ICircleSnapshotSource"/> from the host.
+    /// Binds <see cref="SandboxOptions"/> from <c>Meshstead:Sandbox</c>. With a <c>Url</c> there, <see cref="ISandboxClient"/>
+    /// is a <see cref="SandboxClient"/> and the sandbox tools are registered; without one it is a client that says the
+    /// sandbox isn't set up, and no sandbox tool exists for an admin to tick.
     /// </summary>
-    public static IServiceCollection AddMeshsteadTools(this IServiceCollection services)
+    public static IServiceCollection AddMeshsteadTools(this IServiceCollection services, IConfiguration config)
     {
         services.AddSingleton<ToolSettings>();
         services.AddSingleton(sp => new ToolRegistry(sp.GetServices<ITool>()));
@@ -32,6 +37,42 @@ public static class ToolsServices
         services.AddSingleton<ITool, ListAddTool>();
         services.AddSingleton<ITool, ListDoneTool>();
         services.AddSingleton<ITool, ListClearTool>();
+
+        services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
+        if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))
+        {
+            services.AddSingleton<ISandboxClient>(sp => new SandboxClient(
+                NewSandboxHttpClient(sp.GetRequiredService<IOptions<SandboxOptions>>().Value),
+                sp.GetRequiredService<IOptions<SandboxOptions>>(),
+                sp.GetRequiredService<TimeProvider>()));
+            // The sandbox tools are added here, and only here (Tasks 10 and 11).
+        }
+        else
+        {
+            services.AddSingleton<ISandboxClient, NoSandboxClient>();
+        }
+
         return services;
+    }
+
+    /// <summary>
+    /// The sandbox's own connection pool. Its timeout is infinite because every request carries its own deadline; redirects
+    /// are not followed (the sandbox never redirects); pooled connections are renewed so a moved sandbox is found again.
+    /// </summary>
+    private static HttpClient NewSandboxHttpClient(SandboxOptions options)
+    {
+        var url = options.Url!.Trim();
+        return new HttpClient(new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        })
+        {
+            // A trailing slash keeps a path prefix in the URL when the client's relative routes are added to it.
+            BaseAddress = new Uri(url.EndsWith('/') ? url : url + "/"),
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
     }
 }

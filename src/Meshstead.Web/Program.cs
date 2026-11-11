@@ -39,6 +39,8 @@ builder.Services.AddSingleton(sp => PublicUrl.Read(sp.GetRequiredService<IConfig
 builder.Services.AddHostedService<PublicUrlCheck>();
 // Likewise the turn limits: a timeout too short for a tool call to end inside its turn's lease stops startup.
 builder.Services.AddHostedService<TurnSettingsCheck>();
+// And the sandbox: a URL with a token too short to be a token stops startup.
+builder.Services.AddHostedService<SandboxSettingsCheck>();
 
 // TLS ends at Traefik on another LAN host. Trust X-Forwarded-* only from the addresses in
 // Meshstead:Proxy:KnownProxies — not even loopback by default.
@@ -91,7 +93,7 @@ builder.Services.AddSingleton(_ =>
 });
 // What overflow errors taught about models' windows; kept until restart.
 builder.Services.AddSingleton<ContextWindows>();
-builder.Services.AddMeshsteadTools();
+builder.Services.AddMeshsteadTools(builder.Configuration);
 builder.Services.AddSingleton(_ =>
 {
     var s = builder.Configuration.GetSection("Meshstead:Engagement");

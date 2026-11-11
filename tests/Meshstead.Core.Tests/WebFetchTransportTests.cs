@@ -43,7 +43,7 @@ internal sealed class LoopbackPage : IDisposable
     }
 
     /// <summary>Accepts one connection, reads its request head, answers <paramref name="body"/>, and returns the head.</summary>
-    public async Task<string> AnswerOneAsync(string body, CancellationToken ct)
+    public async Task<string> AnswerOneAsync(string body, CancellationToken ct, string contentType = "text/plain")
     {
         using var client = await _listener.AcceptTcpClientAsync(ct);
         var stream = client.GetStream();
@@ -53,7 +53,7 @@ internal sealed class LoopbackPage : IDisposable
             head.Append((char)one[0]);
         var bytes = Encoding.UTF8.GetBytes(body);
         await stream.WriteAsync(Encoding.ASCII.GetBytes(
-            $"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n"), ct);
+            $"HTTP/1.1 200 OK\r\nContent-Type: {contentType}\r\nContent-Length: {bytes.Length}\r\nConnection: close\r\n\r\n"), ct);
         await stream.WriteAsync(bytes, ct);
         return head.ToString();
     }
@@ -131,7 +131,7 @@ public class WebFetchTransportTests
         var services = new ServiceCollection()
             .AddSingleton<IConfiguration>(config)
             .AddSingleton<IHostResolver>(new MapResolver(("nas.test", "127.0.0.1"), ("evil.example", "127.0.0.1")))
-            .AddMeshsteadTools();
+            .AddMeshsteadTools(config);
 
         services.Single(d => d.ServiceType == typeof(IWebFetchTransport)).ImplementationType.ShouldBe(typeof(WebFetchTransport));
 

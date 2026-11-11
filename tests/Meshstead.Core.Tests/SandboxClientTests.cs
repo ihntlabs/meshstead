@@ -1,0 +1,336 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Meshstead.Sandbox.Protocol;
+using Microsoft.Extensions.Options;
+using Meshstead.Tools;
+
+namespace Meshstead.Core.Tests;
+
+public class SandboxClientTests
+{
+    private const string Token = "sandbox-token-0123456789-abcdefghijklmnop";
+    private const string Workspace = "r-0123456789abcdef0123456789abcdef";
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+
+    /// <summary>A handler that answers each request with a function and remembers what it was asked.</summary>
+    private sealed class Stub(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer) : HttpMessageHandler
+    {
+        public List<(HttpMethod Method, string Uri, string? Authorization, string? Body)> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
+            lock (Requests) Requests.Add((request.Method, request.RequestUri!.PathAndQuery, request.Headers.Authorization?.ToString(), body));
+            return await answer(request, ct);
+        }
+    }
+
+    private static HttpResponseMessage Json(HttpStatusCode status, object body) =>
+        new(status) { Content = JsonContent.Create(body, body.GetType(), options: Web) };
+
+    private static HttpResponseMessage Problem(HttpStatusCode status, string title) =>
+        new(status) { Content = new StringContent(JsonSerializer.Serialize(new { title, status = (int)status }, Web), new MediaTypeHeaderValue("application/problem+json")) };
+
+    private static SandboxClient Client(Stub stub, TimeProvider? time = null) =>
+        new(new HttpClient(stub) { BaseAddress = new Uri("http://sandbox.test/"), Timeout = Timeout.InfiniteTimeSpan },
+            Options.Create(new SandboxOptions { Url = "http://sandbox.test/", Token = Token }),
+            time ?? TimeProvider.System);
+
+    private static Stub Answering(Func<HttpRequestMessage, HttpResponseMessage> answer) => new((r, _) => Task.FromResult(answer(r)));
+
+    private static Stub Never() => new(async (_, ct) =>
+    {
+        await Task.Delay(Timeout.Infinite, ct);
+        return new HttpResponseMessage(HttpStatusCode.OK);
+    });
+
+    private static RunRequest Run(int seconds = 30) => new("echo hi", null, seconds);
+
+    // ---------- Routes and the token ----------
+
+    [Fact]
+    public async Task the_token_rides_every_request()
+    {
+        var stub = Answering(r => r.RequestUri!.AbsolutePath switch
+        {
+            var p when p.EndsWith("/runs") => Json(HttpStatusCode.OK, new RunResult(0, "", "", false, false)),
+            var p when p.EndsWith("/entries") => Json(HttpStatusCode.OK, new FileListing([], false)),
+            var p when p.EndsWith("/files") && r.Method == HttpMethod.Put => Json(HttpStatusCode.OK, new WriteFileResult(CheckpointState.None)),
+            var p when p.EndsWith("/files") => Json(HttpStatusCode.OK, new FileContent("", 0, false, false)),
+            var p when p.EndsWith("/restore") => new HttpResponseMessage(HttpStatusCode.NoContent),
+            _ => Json(HttpStatusCode.OK, new SandboxStatus("1", true, [])),
+        });
+        var client = Client(stub);
+
+        await client.RunAsync(Workspace, Run(), default);
+        await client.ReadFileAsync(Workspace, "a.txt", default);
+        await client.WriteFileAsync(Workspace, "a.txt", new WriteFileRequest("x"), default);
+        await client.ListAsync(Workspace, ".", default);
+        await client.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default);
+        await client.StatusAsync(default);
+
+        stub.Requests.Count.ShouldBe(6);
+        stub.Requests.ShouldAllBe(r => r.Authorization == "Bearer " + Token);
+    }
+
+    [Fact]
+    public async Task each_call_goes_to_its_route_with_its_body()
+    {
+        var checkpoint = CheckpointId.ForTurn(Guid.NewGuid());
+        var stub = Answering(r => r.RequestUri!.AbsolutePath switch
+        {
+            var p when p.EndsWith("/runs") => Json(HttpStatusCode.OK, new RunResult(3, "out", "err", true, true, CheckpointState.Created)),
+            var p when p.EndsWith("/entries") => Json(HttpStatusCode.OK, new FileListing([new FileEntry("a b.txt", "file", 4)], true)),
+            var p when p.EndsWith("/files") && r.Method == HttpMethod.Put => Json(HttpStatusCode.OK, new WriteFileResult(CheckpointState.Existing)),
+            var p when p.EndsWith("/files") => Json(HttpStatusCode.OK, new FileContent("hello", 5, false, false)),
+            var p when p.EndsWith("/restore") => new HttpResponseMessage(HttpStatusCode.NoContent),
+            _ => Json(HttpStatusCode.OK, new SandboxStatus("1.2", true, ["warn"])),
+        });
+        var client = Client(stub);
+
+        var run = await client.RunAsync(Workspace, new RunRequest("ls", "in", 45, checkpoint), default);
+        run.ShouldBe(new RunResult(3, "out", "err", true, true, CheckpointState.Created));
+        (await client.ReadFileAsync(Workspace, "dir/a b&c.txt", default)).ShouldBe(new FileContent("hello", 5, false, false));
+        (await client.WriteFileAsync(Workspace, "n.txt", new WriteFileRequest("body", checkpoint), default)).Checkpoint.ShouldBe(CheckpointState.Existing);
+        var listing = (await client.ListAsync(Workspace, "dir", default)).ShouldNotBeNull();
+        listing.Cut.ShouldBeTrue();
+        listing.Entries.ShouldBe([new FileEntry("a b.txt", "file", 4)]);
+        (await client.RestoreAsync(Workspace, checkpoint, default)).ShouldBeTrue();
+        var status = await client.StatusAsync(default);
+        status.Version.ShouldBe("1.2");
+        status.ImagePresent.ShouldBeTrue();
+        status.Warnings.ShouldBe(["warn"]);
+
+        var seen = stub.Requests;
+        seen[0].Method.ShouldBe(HttpMethod.Post);
+        seen[0].Uri.ShouldBe($"/v1/workspaces/{Workspace}/runs");
+        JsonSerializer.Deserialize<RunRequest>(seen[0].Body!, Web).ShouldBe(new RunRequest("ls", "in", 45, checkpoint));
+        seen[1].Method.ShouldBe(HttpMethod.Get);
+        seen[1].Uri.ShouldBe($"/v1/workspaces/{Workspace}/files?path=dir%2Fa%20b%26c.txt");
+        seen[2].Method.ShouldBe(HttpMethod.Put);
+        seen[2].Uri.ShouldBe($"/v1/workspaces/{Workspace}/files?path=n.txt");
+        JsonSerializer.Deserialize<WriteFileRequest>(seen[2].Body!, Web).ShouldBe(new WriteFileRequest("body", checkpoint));
+        seen[3].Uri.ShouldBe($"/v1/workspaces/{Workspace}/entries?path=dir");
+        seen[4].Method.ShouldBe(HttpMethod.Post);
+        seen[4].Uri.ShouldBe($"/v1/workspaces/{Workspace}/checkpoints/{checkpoint}/restore");
+        seen[5].Uri.ShouldBe("/v1/status");
+    }
+
+    // ---------- Not-found answers ----------
+
+    [Fact]
+    public async Task a_404_on_read_is_null_not_an_error()
+    {
+        var client = Client(Answering(_ => Problem(HttpStatusCode.NotFound, "There is nothing at that path.")));
+        (await client.ReadFileAsync(Workspace, "nope.txt", default)).ShouldBeNull();
+        (await client.ListAsync(Workspace, "nope", default)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task a_404_on_restore_is_false()
+    {
+        var client = Client(Answering(_ => Problem(HttpStatusCode.NotFound, "There is no such checkpoint.")));
+        (await client.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task a_404_where_none_is_expected_is_a_refusal()
+    {
+        var client = Client(Answering(_ => Problem(HttpStatusCode.NotFound, "Something the sandbox said.")));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, Run(), default));
+        ex.Message.ShouldBe("The sandbox refused the request.");
+    }
+
+    // ---------- Failures become one of three messages ----------
+
+    [Fact]
+    public async Task a_400_carries_the_sandboxes_own_title()
+    {
+        var client = Client(Answering(_ => Problem(HttpStatusCode.BadRequest, "The command is too long.")));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, Run(), default));
+        ex.Message.ShouldBe("The sandbox refused the request. The command is too long.");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    [InlineData(HttpStatusCode.MovedPermanently)]
+    public async Task any_other_status_is_a_plain_refusal_whatever_the_body_says(HttpStatusCode status)
+    {
+        var client = Client(Answering(_ => Problem(status, "Secret detail from the sandbox.")));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, Run(), default));
+        ex.Message.ShouldBe("The sandbox refused the request.");
+    }
+
+    [Fact]
+    public async Task a_200_that_is_not_the_expected_body_is_a_refusal()
+    {
+        var client = Client(Answering(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html>not json</html>") }));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.StatusAsync(default));
+        ex.Message.ShouldBe("The sandbox refused the request.");
+    }
+
+    [Fact]
+    public async Task a_refused_connection_is_unreachable()
+    {
+        var client = Client(new Stub((_, _) => throw new HttpRequestException("Connection refused", new System.Net.Sockets.SocketException(111))));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.StatusAsync(default));
+        ex.Message.ShouldBe("The sandbox can't be reached.");
+    }
+
+    [Fact]
+    public async Task the_sandbox_token_never_reaches_an_exception()
+    {
+        // The sandbox (or something in front of it) echoes the Authorization header into a 500 body, and into a 400 title.
+        var echoing = Client(Answering(r => new HttpResponseMessage(HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent($"upstream said: {r.Headers.Authorization}"),
+        }));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => echoing.RunAsync(Workspace, Run(), default));
+        ex.ToString().ShouldNotContain(Token);
+        ex.ToString().ShouldNotContain("Bearer");
+
+        var titled = Client(Answering(r => Problem(HttpStatusCode.BadRequest, $"Bad credentials: {r.Headers.Authorization!.Parameter}")));
+        ex = await Should.ThrowAsync<SandboxUnavailableException>(() => titled.RunAsync(Workspace, Run(), default));
+        ex.ToString().ShouldNotContain(Token);
+
+        // The transport throws with the token in its message and in an inner exception's.
+        var throwing = Client(new Stub((_, _) => throw new HttpRequestException($"failed with {Token}", new InvalidOperationException($"inner {Token}"))));
+        ex = await Should.ThrowAsync<SandboxUnavailableException>(() => throwing.ReadFileAsync(Workspace, "a.txt", default));
+        ex.ToString().ShouldNotContain(Token);
+        ex.InnerException.ShouldBeNull();
+    }
+
+    // ---------- Deadlines ----------
+
+    private static async Task<Task<T>> StartAndWaitUntilSent<T>(Stub stub, Func<Task<T>> call)
+    {
+        var task = call();
+        // The stub has seen the request once it is recorded; the deadline timer was armed before that.
+        var until = DateTime.UtcNow.AddSeconds(10);
+        while (true)
+        {
+            lock (stub.Requests) if (stub.Requests.Count > 0) break;
+            if (DateTime.UtcNow > until) throw new TimeoutException("The client never sent the request.");
+            await Task.Delay(5);
+        }
+        return task;
+    }
+
+    [Fact]
+    public async Task a_slow_sandbox_is_too_long_not_a_hang()
+    {
+        var clock = new ManualTime();
+        var stub = Never();
+        var client = Client(stub, clock);
+
+        var read = await StartAndWaitUntilSent(stub, () => client.ReadFileAsync(Workspace, "a.txt", default));
+        clock.Advance(TimeSpan.FromSeconds(39));
+        await Task.Delay(50);
+        read.IsCompleted.ShouldBeFalse();
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => read.WaitAsync(TimeSpan.FromSeconds(10)));
+        ex.Message.ShouldBe("The sandbox took too long to answer.");
+    }
+
+    [Fact]
+    public async Task a_restore_has_three_minutes()
+    {
+        const int seconds = 180;
+        var clock = new ManualTime();
+        var stub = Never();
+        var client = Client(stub, clock);
+
+        var restore = await StartAndWaitUntilSent(stub, () => client.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default));
+        clock.Advance(TimeSpan.FromSeconds(seconds - 1));
+        await Task.Delay(50);
+        restore.IsCompleted.ShouldBeFalse();
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => restore.WaitAsync(TimeSpan.FromSeconds(10)));
+        ex.Message.ShouldBe("The sandbox took too long to answer.");
+    }
+
+    [Theory]
+    [InlineData(30, 50)]
+    [InlineData(200, 220)]
+    public async Task a_runs_deadline_follows_its_timeout(int timeoutSeconds, int giveUpAt)
+    {
+        var clock = new ManualTime();
+        var stub = Never();
+        var client = Client(stub, clock);
+
+        var run = await StartAndWaitUntilSent(stub, () => client.RunAsync(Workspace, Run(timeoutSeconds), default));
+        // A 200 s run is not cut off where a fixed 40 s + 17 s deadline would have ended it.
+        foreach (var at in new[] { 57, giveUpAt - 1 }.Where(t => t < giveUpAt).Distinct())
+        {
+            clock.Advance(TimeSpan.FromSeconds(at) - (clock.GetUtcNow() - new DateTimeOffset(2026, 11, 11, 12, 0, 0, TimeSpan.Zero)));
+            await Task.Delay(50);
+            run.IsCompleted.ShouldBeFalse($"given up on at {at} s");
+        }
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
+        ex.Message.ShouldBe("The sandbox took too long to answer.");
+    }
+
+    [Fact]
+    public async Task a_run_answered_inside_its_deadline_returns_its_result()
+    {
+        var clock = new ManualTime();
+        var release = new TaskCompletionSource();
+        var stub = new Stub(async (_, _) =>
+        {
+            await release.Task;
+            return Json(HttpStatusCode.OK, new RunResult(0, "done", "", false, false));
+        });
+        var client = Client(stub, clock);
+
+        var run = await StartAndWaitUntilSent(stub, () => client.RunAsync(Workspace, Run(200), default));
+        clock.Advance(TimeSpan.FromSeconds(150));
+        release.SetResult();
+        (await run.WaitAsync(TimeSpan.FromSeconds(10))).Stdout.ShouldBe("done");
+    }
+
+    [Fact]
+    public async Task a_run_asked_for_an_absurd_timeout_still_has_a_deadline()
+    {
+        var clock = new ManualTime();
+        var stub = Never();
+        var client = Client(stub, clock);
+
+        var run = await StartAndWaitUntilSent(stub, () => client.RunAsync(Workspace, Run(int.MaxValue), default));
+        clock.Advance(TimeSpan.FromSeconds(SandboxLimits.MaxTimeoutSeconds + 20));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
+        ex.Message.ShouldBe("The sandbox took too long to answer.");
+    }
+
+    // ---------- Cancellation ----------
+
+    [Fact]
+    public async Task cancelling_the_call_aborts_the_request()
+    {
+        var aborted = new TaskCompletionSource();
+        var stub = new Stub(async (_, ct) =>
+        {
+            ct.Register(() => aborted.TrySetResult());
+            await Task.Delay(Timeout.Infinite, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        var client = Client(stub);
+        using var cancel = new CancellationTokenSource();
+
+        var run = await StartAndWaitUntilSent(stub, () => client.RunAsync(Workspace, Run(), cancel.Token));
+        aborted.Task.IsCompleted.ShouldBeFalse();
+        cancel.Cancel();
+
+        // The request the handler holds was aborted, so the sandbox sees the connection drop and stops the command.
+        await aborted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // The core gave up: that is a cancellation, not "the sandbox is unavailable".
+        await Should.ThrowAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
+    }
+}

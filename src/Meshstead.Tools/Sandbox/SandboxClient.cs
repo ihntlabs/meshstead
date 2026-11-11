@@ -1,0 +1,173 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Meshstead.Sandbox.Protocol;
+using Microsoft.Extensions.Options;
+
+namespace Meshstead.Tools;
+
+/// <summary>
+/// The core's side of the sandbox API. Every call carries the bearer token and its own deadline; every failure becomes a
+/// <see cref="SandboxUnavailableException"/> with one of three fixed messages (plus the sandbox's own title for a 400).
+/// Nothing from a response body or a transport exception is copied into an exception, and the client logs nothing.
+/// </summary>
+/// <remarks>
+/// The <see cref="HttpClient"/> must have an infinite <see cref="HttpClient.Timeout"/> (the deadlines here are the only
+/// ones) and a <see cref="HttpClient.BaseAddress"/> that ends in a slash.
+/// </remarks>
+public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> options, TimeProvider time) : ISandboxClient
+{
+    public const string CantBeReached = "The sandbox can't be reached.";
+    public const string TookTooLong = "The sandbox took too long to answer.";
+    public const string Refused = "The sandbox refused the request.";
+
+    /// <summary>What a run waits beyond its command's own budget: the sandbox's checkpoint, start-up and answering.</summary>
+    private static readonly TimeSpan RunMargin = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan FileOperation = TimeSpan.FromSeconds(40);
+    /// <summary>A restore copies the workspace twice.</summary>
+    private static readonly TimeSpan Restore = TimeSpan.FromSeconds(180);
+    private static readonly TimeSpan Status = TimeSpan.FromSeconds(20);
+
+    /// <summary>The most of an error body that is read, to look for its title.</summary>
+    private const int MaxProblemBytes = 8 * 1024;
+    private const int MaxTitleLength = 200;
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public Task<RunResult> RunAsync(string workspace, RunRequest request, CancellationToken ct)
+    {
+        // The sandbox refuses a timeout above its maximum; the cap only keeps the deadline a valid timer.
+        var command = TimeSpan.FromSeconds(Math.Clamp(request.TimeoutSeconds, 0, SandboxLimits.MaxTimeoutSeconds));
+        return Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/runs", request, command + RunMargin, ReadBody<RunResult>, ct);
+    }
+
+    public Task<FileContent?> ReadFileAsync(string workspace, string path, CancellationToken ct) =>
+        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/files?path={Segment(path)}", null, FileOperation,
+            (response, token) => ReadOrNull<FileContent>(response, token), ct);
+
+    public Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct) =>
+        Send(HttpMethod.Put, $"v1/workspaces/{Segment(workspace)}/files?path={Segment(path)}", request, FileOperation, ReadBody<WriteFileResult>, ct);
+
+    public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) =>
+        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/entries?path={Segment(path)}", null, FileOperation,
+            (response, token) => ReadOrNull<FileListing>(response, token), ct);
+
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) =>
+        Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/checkpoints/{Segment(checkpoint)}/restore", null, Restore,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NoContent) return true;
+                if (response.StatusCode == HttpStatusCode.NotFound) return false;
+                throw await Refusal(response, token);
+            }, ct);
+
+    public Task<SandboxStatus> StatusAsync(CancellationToken ct) =>
+        Send(HttpMethod.Get, "v1/status", null, Status, ReadBody<SandboxStatus>, ct);
+
+    private static string Segment(string value) => Uri.EscapeDataString(value);
+
+    /// <summary>
+    /// One request, one deadline. The caller's token is linked in, so a call given up on aborts the HTTP request and the
+    /// sandbox, seeing the connection drop, stops the command; that is a cancellation, not an unavailable sandbox.
+    /// </summary>
+    private async Task<T> Send<T>(
+        HttpMethod method, string uri, object? body, TimeSpan budget,
+        Func<HttpResponseMessage, CancellationToken, Task<T>> read, CancellationToken ct)
+    {
+        using var deadline = new CancellationTokenSource(budget, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        try
+        {
+            using var request = new HttpRequestMessage(method, uri);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.Token);
+            if (body is not null) request.Content = JsonContent.Create(body, body.GetType(), options: Json);
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+            return await read(response, linked.Token);
+        }
+        catch (SandboxUnavailableException)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw new SandboxUnavailableException(TookTooLong);
+        }
+        catch (JsonException)
+        {
+            throw new SandboxUnavailableException(Refused);
+        }
+        catch (Exception)
+        {
+            // Connection refused, DNS, TLS, a reset: whatever the transport says is dropped, not copied. Nothing is chained.
+            throw new SandboxUnavailableException(CantBeReached);
+        }
+    }
+
+    private async Task<T> ReadBody<T>(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (response.StatusCode != HttpStatusCode.OK) throw await Refusal(response, ct);
+        return await response.Content.ReadFromJsonAsync<T>(Json, ct) ?? throw new SandboxUnavailableException(Refused);
+    }
+
+    /// <summary>A 404 is "no such file or folder": null, not an error.</summary>
+    private async Task<T?> ReadOrNull<T>(HttpResponseMessage response, CancellationToken ct) where T : class =>
+        response.StatusCode == HttpStatusCode.NotFound ? null : await ReadBody<T>(response, ct);
+
+    /// <summary>The fixed refusal; for a 400 only, the sandbox's own validation title follows it.</summary>
+    private async Task<SandboxUnavailableException> Refusal(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (response.StatusCode != HttpStatusCode.BadRequest) return new SandboxUnavailableException(Refused);
+        var title = await ReadTitle(response, ct);
+        return new SandboxUnavailableException(title is null ? Refused : $"{Refused} {title}");
+    }
+
+    private async Task<string?> ReadTitle(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            var buffer = new byte[MaxProblemBytes];
+            var length = 0;
+            while (length < buffer.Length)
+            {
+                var read = await stream.ReadAsync(buffer.AsMemory(length), ct);
+                if (read == 0) break;
+                length += read;
+            }
+            using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
+            if (document.RootElement.ValueKind != JsonValueKind.Object
+                || !document.RootElement.TryGetProperty("title", out var element)
+                || element.ValueKind != JsonValueKind.String)
+                return null;
+            var title = element.GetString()?.Trim();
+            if (string.IsNullOrEmpty(title) || title.Any(char.IsControl)) return null;
+            // A title is the sandbox's own text; one that carries the token is not, and is dropped.
+            if (options.Value.Token is { Length: > 0 } token && title.Contains(token, StringComparison.Ordinal)) return null;
+            return title.Length > MaxTitleLength ? title[..MaxTitleLength] : title;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}
+
+/// <summary>What <see cref="ISandboxClient"/> is when no sandbox is configured: every call says so.</summary>
+internal sealed class NoSandboxClient : ISandboxClient
+{
+    public const string NotSetUp = "The sandbox isn't set up.";
+
+    public Task<RunResult> RunAsync(string workspace, RunRequest request, CancellationToken ct) => Fail<RunResult>();
+    public Task<FileContent?> ReadFileAsync(string workspace, string path, CancellationToken ct) => Fail<FileContent?>();
+    public Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct) => Fail<WriteFileResult>();
+    public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) => Fail<FileListing?>();
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => Fail<bool>();
+    public Task<SandboxStatus> StatusAsync(CancellationToken ct) => Fail<SandboxStatus>();
+
+    private static Task<T> Fail<T>() => Task.FromException<T>(new SandboxUnavailableException(NotSetUp));
+}
