@@ -10,7 +10,11 @@ enum HelperAccess
     Look,
     /// <summary>The workspace read-only, the checkpoint volume writable.</summary>
     Snapshot,
-    /// <summary>Both writable.</summary>
+    /// <summary>
+    /// The workspace writable, the checkpoint volume read-only. The plan said both writable; this departs from it on
+    /// purpose (defence in depth): unpacking only reads the archive, and the "before undo" copy is a Snapshot helper of
+    /// its own, so a restore's helper never needs to write a checkpoint.
+    /// </summary>
     Restore,
 }
 
@@ -20,7 +24,8 @@ enum HelperAccess
 /// memory, CPU and pids limits. It runs as <c>0:0</c>, which is root only inside the rootless user namespace (on the host,
 /// the unprivileged sandbox user), with every capability dropped but the four it needs to read and put back files the
 /// sandbox user made unreadable, and to own a new checkpoint volume. Its mounts are the workspace's volume at
-/// <c>/workspace</c> and the workspace's checkpoint volume at <c>/checkpoints</c>, and nothing else. Its command is fixed
+/// <c>/workspace</c> and the workspace's checkpoint volume at <c>/checkpoints</c> (writable only for a snapshot), and
+/// nothing else. Its command is fixed
 /// text from <see cref="Checkpoints"/>, with the checkpoint id as its own argument.
 /// </summary>
 sealed class HelperFlags(SandboxSettings settings, SealFlags seal)
@@ -41,7 +46,7 @@ sealed class HelperFlags(SandboxSettings settings, SealFlags seal)
                 Type = "volume",
                 Source = SandboxNames.CheckpointVolume(settings.Prefix, key),
                 Target = CheckpointsPath,
-                ReadOnly = access == HelperAccess.Look,
+                ReadOnly = access != HelperAccess.Snapshot,
             },
         ];
         if (access != HelperAccess.Look)

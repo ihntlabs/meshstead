@@ -2,6 +2,7 @@
 #nullable disable warnings
 using System.Diagnostics;
 using System.Globalization;
+using System.Net.Http.Json;
 using Docker.DotNet;
 using Docker.DotNet.Models;
 using Meshstead.Sandbox.Protocol;
@@ -52,7 +53,7 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_checkpoint_volume_is_created_writable()
+    public async Task a_brand_new_workspace_first_seen_by_a_helper_stays_the_sandbox_users()
     {
         // A brand-new workspace: no container, no workspace volume, no checkpoint volume.
         (await VolumeExists(CheckpointVolume)).ShouldBeFalse();
@@ -67,6 +68,20 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         var labels = (await podman.Docker.Volumes.InspectAsync(CheckpointVolume)).Labels;
         labels[SealFlags.OwnerLabel].ShouldBe(_prefix);
         labels[SealFlags.WorkspaceLabel].ShouldBe(_key);
+    }
+
+    [Fact]
+    public async Task a_checkpoint_volume_owned_by_namespace_root_is_still_written()
+    {
+        // No longer new: made by hand and mounted once by a 0:0 container, so the engine's first-mount chown is spent
+        // and the volume is namespace root's, mode 0755. Only a helper that is that root, or may override, can write it.
+        (await Run("echo a > f")).ExitCode.ShouldBe(0);
+        await podman.Docker.Volumes.CreateAsync(new VolumesCreateParameters { Name = CheckpointVolume });
+        (await Root("chmod 755 /checkpoints; stat -c '%u:%g %a' /checkpoints")).Stdout.ShouldBe("0:0 755\n");
+
+        var result = await Run("echo b > f", _x);
+        result.Checkpoint.ShouldBe(CheckpointState.Created);
+        (await Files()).ShouldBe([_x + ".tar.gz"]);
     }
 
     [Fact]
@@ -355,6 +370,71 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         (await Run("cat f; ls")).Stdout.ShouldBe("a\nf\n");
     }
 
+    [Fact]
+    public async Task a_snapshot_cut_off_mid_tar_leaves_no_partial_file()
+    {
+        // Enough data that tar is still writing when the snapshot's share of a 4 s budget runs out.
+        (await Run("head -c 400M /dev/urandom > big", seconds: 120)).ExitCode.ShouldBe(0);
+        (await Root("true")).Exit.ShouldBe(0);
+
+        var run = Run("touch ran", _x, seconds: 4);
+        var partialSeen = false;
+        while (!run.IsCompleted)
+        {
+            if ((await Files()).Any(f => f.EndsWith(".partial", StringComparison.Ordinal))) partialSeen = true;
+            await Task.Delay(100);
+        }
+        var result = await run;
+        result.Checkpoint.ShouldBe(CheckpointState.Failed);
+        partialSeen.ShouldBeTrue("control: the snapshot was cut off with its partial file written");
+        (await Files()).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_restore_that_changed_nothing_says_so_through_the_api()
+    {
+        await podman.Docker.Volumes.CreateAsync(new VolumesCreateParameters
+        {
+            Name = CheckpointVolume,
+            DriverOpts = new Dictionary<string, string> { ["type"] = "tmpfs", ["device"] = "tmpfs", ["o"] = "size=1m" },
+        });
+        (await Run("echo a > f")).ExitCode.ShouldBe(0);
+        (await Root("true")).Exit.ShouldBe(0);   // the inspector holds the tmpfs volume for the whole test
+        (await Run("echo b > f; head -c 300000 /dev/urandom > noise", _x)).Checkpoint.ShouldBe(CheckpointState.Created);
+        (await Root("head -c 2M /dev/zero > /checkpoints/fill")).Exit.ShouldNotBe(0);
+        var before = await Tree();
+
+        await using var host = await podman.StartHostAsync(_prefix);
+        var response = await PodmanFixture.Client(host).PostAsync($"/v1/workspaces/{_key}/checkpoints/{_x}/restore", null);
+        response.StatusCode.ShouldBe(System.Net.HttpStatusCode.InternalServerError);
+        var problem = await response.Content.ReadFromJsonAsync<Problem>();
+        problem.Detail.ShouldBe("The checkpoint could not be restored; the workspace's files were not changed.");
+        (await Tree()).ShouldBe(before);
+    }
+
+    [Fact]
+    public async Task a_restore_left_half_done_says_so_and_names_its_undo_point_through_the_api()
+    {
+        (await Run("for i in $(seq 300); do head -c 2000 /dev/urandom > old$i; done")).ExitCode.ShouldBe(0);
+        (await Run("rm old*; echo now > now", _x)).Checkpoint.ShouldBe(CheckpointState.Created);
+        var now = await Tree();
+        // The archive cut in half: unpacking starts, then fails.
+        (await Root($"f=/checkpoints/{_x}.tar.gz; truncate -s $(( $(stat -c %s $f) / 2 )) $f")).Exit.ShouldBe(0);
+
+        await using var host = await podman.StartHostAsync(_prefix);
+        var client = PodmanFixture.Client(host);
+        var response = await client.PostAsync($"/v1/workspaces/{_key}/checkpoints/{_x}/restore", null);
+        response.StatusCode.ShouldBe(System.Net.HttpStatusCode.InternalServerError);
+        var problem = await response.Content.ReadFromJsonAsync<Problem>();
+        problem.Detail.ShouldBe(
+            $"The checkpoint was only partly put back: the workspace is half restored. Its state from before this restore is kept as checkpoint undo-{_x}; restore that to go back.");
+        (await Tree()).ShouldNotBe(now);   // control: it is half restored
+
+        // What the message says works: the undo point puts the workspace back as it was.
+        (await client.PostAsync($"/v1/workspaces/{_key}/checkpoints/undo-{_x}/restore", null)).StatusCode.ShouldBe(System.Net.HttpStatusCode.NoContent);
+        (await Tree()).ShouldBe(now);
+    }
+
     // ---- what does not get restored ----------------------------------------------------------------------------
 
     [Fact]
@@ -478,11 +558,15 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
 
         // A restore's helper: the same flags, both mounts writable.
         var restoring = await CatchHelperAsync(_runner.RestoreAsync(_key, _x, CancellationToken.None),
-            i => i.Mounts.Count == 2 && i.Mounts.All(m => m.RW));
+            i => i.Mounts.Count == 2 && i.Mounts.Any(m => m.Destination == "/workspace" && m.RW));
         restoring.Inspect.Config.User.ShouldBe("0:0");
         restoring.CapEff.ShouldBe(0b1111UL);
         restoring.CapBnd.ShouldBe(0b1111UL);
         restoring.WritesWorkspace.ShouldBeTrue();   // control for the probe: a restore's helper can
+        // It only reads the archives (the "before undo" copy is a snapshot helper of its own): the checkpoints are read-only.
+        restoring.Inspect.Mounts.Single(m => m.Destination == "/checkpoints").RW.ShouldBeFalse();
+        restoring.WritesCheckpoints.ShouldBeFalse("a restore's helper could write the checkpoints");
+        helper.WritesCheckpoints.ShouldBeTrue();   // control for that probe: a snapshot's helper can
         restoring.Inspect.HostConfig.ReadonlyRootfs.ShouldBeTrue();
         restoring.Inspect.HostConfig.NetworkMode.ShouldBe("none");
         restoring.Inspect.Mounts.Select(m => m.Name).Order().ShouldBe(new[] { workspaceVolume, CheckpointVolume }.Order());
@@ -625,7 +709,7 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         throw new TimeoutException($"No process matching {pattern} started.");
     }
 
-    private sealed record Caught<T>(ContainerInspectResponse Inspect, string Id, ulong CapEff, ulong CapBnd, string UidMap, bool WritesWorkspace, Task<T> Done);
+    private sealed record Caught<T>(ContainerInspectResponse Inspect, string Id, ulong CapEff, ulong CapBnd, string UidMap, bool WritesWorkspace, bool WritesCheckpoints, Task<T> Done);
 
     /// <summary>
     /// Watches the engine for this prefix's helper while <paramref name="work"/> runs, and looks at it from outside
@@ -648,12 +732,12 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
                 {
                     var inspect = await podman.Docker.Containers.InspectContainerAsync(found.ID);
                     if (wanted is not null && !wanted(inspect)) continue;
-                    var (_, inside) = await ExecByHand(found.ID, "id -u; grep CapEff /proc/self/status; grep CapBnd /proc/self/status; touch /workspace/.probe 2>/dev/null && rm /workspace/.probe; echo $?; echo ---; cat /proc/self/uid_map", "");
+                    var (_, inside) = await ExecByHand(found.ID, "id -u; grep CapEff /proc/self/status; grep CapBnd /proc/self/status; touch /workspace/.probe 2>/dev/null && rm /workspace/.probe; echo $?; touch /checkpoints/.probe 2>/dev/null && rm /checkpoints/.probe; echo $?; echo ---; cat /proc/self/uid_map", "");
                     var parts = inside.Split("---\n");
                     var lines = parts[0].Split('\n', StringSplitOptions.RemoveEmptyEntries);
                     var capEff = ulong.Parse(lines[1].Split(':')[1].Trim(), NumberStyles.HexNumber);
                     var capBnd = ulong.Parse(lines[2].Split(':')[1].Trim(), NumberStyles.HexNumber);
-                    return new Caught<T>(inspect, lines[0] + "\n", capEff, capBnd, parts[1], lines[3] == "0", work);
+                    return new Caught<T>(inspect, lines[0] + "\n", capEff, capBnd, parts[1], lines[3] == "0", lines[4] == "0", work);
                 }
                 catch (DockerApiException)
                 {
@@ -664,6 +748,8 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         }
         throw new InvalidOperationException("The work ended before its helper was caught running.");
     }
+
+    private sealed record Problem(string Title, int? Status, string Detail);
 
     /// <summary>Holds each snapshot for <see cref="Delay"/>.</summary>
     private sealed class SlowSnapshot : IRunnerDelays

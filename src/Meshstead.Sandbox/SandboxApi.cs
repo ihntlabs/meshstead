@@ -184,6 +184,12 @@ static class SandboxApi
             log.LogInformation("Restore in {Workspace}: {Restored}", key, restored);
             return restored ? TypedResults.NoContent() : Problem(StatusCodes.Status404NotFound, "There is no such checkpoint.");
         }
+        catch (CheckpointFailedException ex)
+        {
+            // Its message is fixed text: whether anything changed, and what to restore next. It has no cause attached.
+            log.LogError("Restore in {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
+            return TypedResults.Problem(title: CouldNotRun, detail: ex.Message, statusCode: StatusCodes.Status500InternalServerError);
+        }
         catch (Exception ex)
         {
             log.LogError("Restore in {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);

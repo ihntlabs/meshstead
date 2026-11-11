@@ -331,6 +331,34 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         (await PodmanFixture.Bash(runner, _key, "cat f")).Stdout.ShouldBe("a\n");
     }
 
+    [Fact]
+    public async Task a_restore_abandoned_while_its_container_is_being_removed_changes_nothing()
+    {
+        // The core gives up while the preempt is removing the container. The removal goes on (it is cleanup, with its
+        // own bound), and the restore must still stop before its first step.
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var x = CheckpointId.ForTurn(Guid.NewGuid());
+        (await PodmanFixture.Bash(runner, _key, "echo a > f")).ExitCode.ShouldBe(0);
+        (await runner.RunAsync(new RunSpec(_key, ["bash", "-lc", "echo b > f"], null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, x),
+            CancellationToken.None)).Checkpoint.ShouldBe(CheckpointState.Created);
+        var id = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        using var gaveUp = new CancellationTokenSource();
+        docker.SlowRemove(id, TimeSpan.FromSeconds(3), gaveUp.Cancel);
+
+        await Should.ThrowAsync<OperationCanceledException>(() => runner.RestoreAsync(_key, x, gaveUp.Token).WaitAsync(Hung));
+        // Control: it was abandoned inside the preempt, which did remove the container.
+        gaveUp.IsCancellationRequested.ShouldBeTrue();
+        await Should.ThrowAsync<DockerContainerNotFoundException>(() => podman.Docker.Containers.InspectContainerAsync(id));
+
+        docker.ClearRemoveFaults();
+        (await PodmanFixture.Bash(runner, _key, "cat f")).Stdout.ShouldBe("b\n");
+        (await runner.RestoreAsync(_key, CheckpointId.BeforeUndoOf(x), CancellationToken.None)).ShouldBeFalse("a before-undo copy was written");
+        // Control: not abandoned, the same restore goes through.
+        (await runner.RestoreAsync(_key, x, CancellationToken.None)).ShouldBeTrue();
+        (await PodmanFixture.Bash(runner, _key, "cat f")).Stdout.ShouldBe("a\n");
+    }
+
     /// <summary>A runner whose engine never answers the named calls; it is armed only after the container exists.</summary>
     private async Task<PodmanSandboxRunner> Runner(params string[] stalled)
     {
@@ -372,7 +400,19 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         /// <summary>Removing this container (by id) fails with an engine error.</summary>
         public void FaultRemove(string id) { lock (_stalled) _faultRemove.Add(id); }
 
-        public void ClearRemoveFaults() { lock (_stalled) { _faultRemove.Clear(); _stallRemove.Clear(); } }
+        public void ClearRemoveFaults() { lock (_stalled) { _faultRemove.Clear(); _stallRemove.Clear(); _slowRemove.Clear(); } }
+
+        private readonly Dictionary<string, (TimeSpan Delay, Action Reached)> _slowRemove = [];
+
+        /// <summary>Removing this container (by id) first calls <paramref name="reached"/>, waits <paramref name="delay"/>, then removes it.</summary>
+        public void SlowRemove(string id, TimeSpan delay, Action reached) { lock (_stalled) _slowRemove[id] = (delay, reached); }
+
+        private async Task SlowThenRemove(MethodInfo method, object?[] args, TimeSpan delay, Action reached)
+        {
+            reached();
+            await Task.Delay(delay);
+            await (Task)method.Invoke(inner.Containers, args)!;
+        }
 
         /// <summary>Removing this container (by id) never answers until its token is cancelled.</summary>
         public void StallRemove(string id) { lock (_stalled) _stallRemove.Add(id); }
@@ -386,6 +426,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
                 if (_faultRemove.Contains(id)) return Task.FromException(new DockerApiException(HttpStatusCode.InternalServerError, "fault"));
                 if (_stallRemove.Contains(id)) return Task.Delay(Timeout.Infinite, ct);
                 if (_errorAfterRemove.Contains(id)) return RemoveThenFail(method, args);
+                if (_slowRemove.TryGetValue(id, out var slow)) return SlowThenRemove(method, args, slow.Delay, slow.Reached);
             }
             return null;
         }

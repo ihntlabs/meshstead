@@ -6,7 +6,10 @@ using Meshstead.Sandbox.Protocol;
 
 namespace Meshstead.Sandbox;
 
-/// <summary>A restore that did not happen, or did not finish. Its message is one of the fixed texts on <see cref="Checkpoints"/>; it carries no cause.</summary>
+/// <summary>
+/// A restore that did not happen, or did not finish. Its message is one of the fixed texts on <see cref="Checkpoints"/>
+/// (at most naming the checkpoint id, which is checked), so the API may pass it on; it carries no cause.
+/// </summary>
 sealed class CheckpointFailedException(string message) : Exception(message);
 
 /// <summary>
@@ -27,7 +30,11 @@ sealed class Checkpoints(
     ILogger log)
 {
     public const string NothingRestored = "The checkpoint could not be restored; the workspace's files were not changed.";
-    public const string RestoreIncomplete = "The checkpoint could not be put back in full.";
+    /// <summary>Unpacking started and did not finish. The workspace is half restored; the archive itself is unchanged.</summary>
+    public static string RestoreIncomplete(string id) => id.StartsWith("undo-", StringComparison.Ordinal)
+        // Restoring an undo point takes no copy of its own, so the way forward is the same restore again.
+        ? $"The checkpoint was only partly put back: the workspace is half restored. No copy of it was kept; restore {id} again to finish it."
+        : $"The checkpoint was only partly put back: the workspace is half restored. Its state from before this restore is kept as checkpoint {CheckpointId.BeforeUndoOf(id)}; restore that to go back.";
 
     /// <summary>The bound of each of a restore's two steps (the "before undo" copy, then emptying and unpacking).</summary>
     private static readonly TimeSpan RestoreStepTimeout = TimeSpan.FromSeconds(75);
@@ -143,8 +150,11 @@ sealed class Checkpoints(
     }
 
     /// <summary>
-    /// Puts the workspace back as it was at checkpoint <paramref name="id"/>; false, having touched nothing, when there
-    /// is no such checkpoint. Removes the workspace's container first (ending whatever runs in it, without waiting).
+    /// Puts the workspace back as it was at checkpoint <paramref name="id"/>. False when there is no such checkpoint:
+    /// having touched nothing when that is seen before the restore starts, which is the usual case. When it is gone only
+    /// once the restore has started (deleted outside this process in the moment between), the container has already been
+    /// removed and the "before undo" copy written, but the workspace's files are as they were. Removes the workspace's
+    /// container first (ending whatever runs in it, without waiting).
     /// <paramref name="ct"/> is honoured up to then; from there the restore runs to its end, so a caller that gave up
     /// cannot leave the files half restored. Unless <paramref name="id"/> is itself an undo point, the present state is
     /// first saved as <see cref="CheckpointId.BeforeUndoOf"/>, which a redo restores; when that fails nothing is
@@ -182,7 +192,7 @@ sealed class Checkpoints(
                 if (restored != 0)
                 {
                     log.LogError("Restore in {Workspace}: unpacking failed, exit {ExitCode}", workspace, restored);
-                    throw new CheckpointFailedException(RestoreIncomplete);
+                    throw new CheckpointFailedException(RestoreIncomplete(id));
                 }
                 return true;
             }, ct);
@@ -199,7 +209,7 @@ sealed class Checkpoints(
         {
             // The engine's own text may say anything; the caller gets a fixed one.
             log.LogError("Restore in {Workspace} failed: {ExceptionType}", workspace, e.GetType().Name);
-            throw new CheckpointFailedException(emptying ? RestoreIncomplete : NothingRestored);
+            throw new CheckpointFailedException(emptying ? RestoreIncomplete(id) : NothingRestored);
         }
     }
 
