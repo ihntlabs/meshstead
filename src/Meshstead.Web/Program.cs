@@ -123,6 +123,12 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
         opts.Schema.For<ToolRun>();
+        // Lists are found by owner (Scope) and name. One owner never has two lists of one name, which is also what
+        // turns two first adds at the same moment into one list; and two writes to one list can't lose an item.
+        opts.Schema.For<SharedList>()
+            .Index(l => l.Scope)
+            .UniqueIndex(l => l.CircleId, l => l.Scope, l => l.NameKey)
+            .UseOptimisticConcurrency(true);
 
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
         opts.Projections.Add(new MessageRecordProjection(), ProjectionLifecycle.Inline);

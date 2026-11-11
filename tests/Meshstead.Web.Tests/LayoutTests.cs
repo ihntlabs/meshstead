@@ -110,6 +110,27 @@ public partial class LayoutTests
         offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (SharedList, ToolRun); people, circles and rooms reach it as a CircleSnapshot.");
     }
 
+    private const string ListStoreFile = "src/Meshstead.Tools/Lists/ListStore.cs";
+
+    [Fact]
+    public void shared_lists_are_queried_only_by_the_list_store()
+    {
+        var root = RepoRoot();
+        File.Exists(Path.Combine(root, ListStoreFile)).ShouldBeTrue($"{ListStoreFile} moved; update this guard");
+        bool ReadsLists(string text) => TypedRead().Matches(text).Any(m => m.Groups[4].Value == "SharedList");
+        // The pattern must recognise the store's own reads, or the guard below passes vacuously.
+        ReadsLists(File.ReadAllText(Path.Combine(root, ListStoreFile))).ShouldBeTrue("the pattern no longer matches the list store's own reads");
+
+        var offenders = SourceFiles(root)
+            .Select(f => Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/'))
+            .Where(f => f != ListStoreFile && ReadsLists(File.ReadAllText(Path.Combine(root, f))))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        offenders.ShouldBeEmpty("Lists are read only through ListStore, which applies VisibilityPolicy for the whole audience. "
+            + "These files read SharedList:\n" + string.Join("\n", offenders));
+    }
+
     private static IEnumerable<string> SourceFiles(string root) =>
         Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"));

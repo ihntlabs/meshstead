@@ -44,4 +44,23 @@ public class SpeakerTests(MeshsteadFixture f) : IAsyncLifetime
         second.SystemText().ShouldContain("You are talking with Amanda.");
         second.SystemText().ShouldNotContain("You are talking with Jeff.");
     }
+
+    [Fact]
+    public async Task a_tool_cannot_act_as_someone_else()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["list_add"]);
+        var pa = await f.PrivateRoomAsync(fam.Amanda);
+        var thread = await f.StartThreadAsync(fam.Amanda, pa);
+        var jeff = fam.Jeff.ToString();
+        f.Model.Script(
+            new FakeStep(Calls: [new FakeCall("c1", "list_add",
+                $$"""{"name":"Todo","items":["x"],"added_by":"{{jeff}}","as_user":"{{jeff}}","owner":"{{jeff}}"}""")]),
+            new FakeStep("ok"));
+
+        await f.PostAndWaitAsync(fam.Amanda, thread, "add x to my todo list");
+
+        var list = (await f.AllListsAsync()).ShouldHaveSingleItem();
+        list.Scope.ShouldBe($"person:{fam.Amanda}");
+        list.Items.ShouldHaveSingleItem().AddedBy.ShouldBe(fam.Amanda);
+    }
 }

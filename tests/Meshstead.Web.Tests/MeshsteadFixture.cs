@@ -30,6 +30,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public FakeChatClient Model { get; } = new();
     public TestTools Tools { get; } = new();
     public TestWebFetch WebFetch { get; } = new();
+    /// <summary>Holds two list saves so that they collide (see <see cref="ListSaveGate"/>). Disarmed unless a test arms it.</summary>
+    public ListSaveGate ListGate { get; } = new();
 
     /// <summary>The one host an admin allowed <c>web_fetch</c> to reach on the LAN, in the test host's settings.</summary>
     public const string AllowedLanHost = "nas.test";
@@ -91,6 +93,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.RunWolverineInSoloMode();
                 foreach (var tool in Tools.All) services.AddSingleton(tool);
                 services.AddScoped<TestTools.ScopeProbe>();
+                services.ConfigureMarten(o => o.Listeners.Add(ListGate));
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
                 services.AddAuthentication(o =>
@@ -109,6 +112,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Model.Reset();
         Tools.Reset();
         WebFetch.Reset();
+        ListGate.Disarm();
         Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;
         var turns = Host.Services.GetRequiredService<TurnSettings>();
         turns.Timeout = TurnSettings.DefaultTimeout;
