@@ -15,6 +15,8 @@ services:
       dockerfile: deploy/Dockerfile
     image: meshstead:local
     restart: unless-stopped
+    # dotnet as PID 1 ignores its own abort: a failed start would spin instead of exiting and being restarted.
+    init: true
     ports:
       - "8780:8080"
     read_only: true
@@ -77,10 +79,12 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     volumes:
-      # Long form, so a missing socket fails the start: the short form would create a root-owned directory in its place.
+      # The socket's directory, not the socket: a file bind pins the inode, so a restarted podman.socket would leave
+      # the sandbox holding a dead one. Long form, so a missing directory fails the start instead of becoming a
+      # root-owned directory where Podman's socket should go.
       - type: bind
-        source: "${MESHSTEAD_PODMAN_SOCK:?set MESHSTEAD_PODMAN_SOCK in .env}"
-        target: /run/podman/podman.sock
+        source: "${MESHSTEAD_PODMAN_DIR:?set MESHSTEAD_PODMAN_DIR in .env}"
+        target: /run/podman
         bind:
           create_host_path: false
     # No env_file: the sandbox gets its token and its engine, nothing of the database's or the providers'.

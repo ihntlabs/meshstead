@@ -11,9 +11,15 @@ namespace Meshstead.Sandbox.Tests.Seal;
 public sealed class ComposeSealTests
 {
     private static readonly string[] Widening =
-        ["network_mode", "privileged", "cap_add", "pid", "ipc", "extra_hosts", "devices", "ports"];
+    [
+        "network_mode", "privileged", "cap_add", "pid", "ipc", "extra_hosts", "devices", "ports", "userns_mode",
+        "volumes_from", "secrets", "configs",
+    ];
 
     private static readonly string[] DatabaseWords = ["ConnectionStrings", "POSTGRES", "Password"];
+
+    private const string PodmanDirVariable = "MESHSTEAD_PODMAN_DIR";
+    private const string PodmanDirTarget = "/run/podman";
 
     private readonly ComposeFile _compose = ComposeFile.Load(Path.Combine(RepoRoot(), "deploy", "compose.yaml"));
 
@@ -21,6 +27,13 @@ public sealed class ComposeSealTests
     public void the_file_has_the_three_services()
     {
         _compose.ServiceNames.ShouldBe(["core", "postgres", "sandbox"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void the_file_uses_no_merge_keys_anchors_or_aliases()
+    {
+        // The reader does not resolve `<<: *x`, so a merged env_file or volume would get past every other test.
+        _compose.MergesAnchorsAndAliases().ShouldBeEmpty();
     }
 
     [Fact]
@@ -61,13 +74,21 @@ public sealed class ComposeSealTests
     }
 
     [Fact]
-    public void the_sandbox_mounts_only_the_podman_socket()
+    public void the_sandbox_mounts_only_the_podman_socket_directory()
     {
         var mounts = _compose.Mounts("sandbox");
         mounts.Count.ShouldBe(1);
-        mounts[0].Target.ShouldBe("/run/podman/podman.sock");
+        mounts[0].Target.ShouldBe(PodmanDirTarget);
         mounts[0].Source.ShouldNotBeOneOf("core-data", "pg-data");
-        mounts[0].Source.ShouldContain("MESHSTEAD_PODMAN_SOCK");
+        mounts[0].Source.ShouldStartWith("${" + PodmanDirVariable + ":?");
+        // A missing directory must fail the start, not become a root-owned directory where Podman's socket should go.
+        mounts[0].CreatesHostPath.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void the_sandbox_reaches_podman_through_that_mount()
+    {
+        _compose.Environment("sandbox").ShouldContainKeyAndValue("Sandbox__Endpoint", $"unix://{PodmanDirTarget}/podman.sock");
     }
 
     [Fact]
@@ -81,11 +102,23 @@ public sealed class ComposeSealTests
     }
 
     [Fact]
+    public void nothing_mounts_the_host_root_or_its_runtime_directories()
+    {
+        // A host path given by a variable can't be checked here, so the only one allowed is the sandbox's Podman directory.
+        var offending = _compose.ServiceNames
+            .SelectMany(s => _compose.Mounts(s).Select(m => (Service: s, m.Source)))
+            .Where(m => IsHostRuntimePath(m.Source)
+                || (m.Source.Contains("${", StringComparison.Ordinal) && !(m.Service == "sandbox" && m.Source.StartsWith("${" + PodmanDirVariable + ":?", StringComparison.Ordinal))))
+            .Select(m => $"{m.Service}: {m.Source}");
+        offending.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void the_core_does_not_get_the_podman_socket()
     {
         var offending = _compose.Mounts("core")
             .Where(m => (m.Source + " " + m.Target).Contains("podman", StringComparison.OrdinalIgnoreCase)
-                || m.Source.Contains("MESHSTEAD_PODMAN_SOCK", StringComparison.Ordinal));
+                || m.Source.Contains(PodmanDirVariable, StringComparison.Ordinal));
         offending.ShouldBeEmpty();
     }
 
@@ -102,7 +135,36 @@ public sealed class ComposeSealTests
     {
         var user = _compose.Scalar("sandbox", "user");
         user.ShouldNotBeNull("the sandbox must set user: the host user that owns the Podman socket");
-        ComposeFile.IsRoot(user).ShouldBeFalse($"user '{user}' is root or defaults to root");
+        ComposeFile.IsRoot(user).ShouldBeFalse($"user '{user}' is root, in the root group, or defaults to one of them");
+    }
+
+    [Fact]
+    public void the_sandbox_has_a_read_only_root()
+    {
+        _compose.Scalar("sandbox", "read_only").ShouldBe("true");
+    }
+
+    [Fact]
+    public void the_sandbox_drops_every_capability()
+    {
+        _compose.Sequence("sandbox", "cap_drop").ShouldContain("ALL");
+    }
+
+    [Fact]
+    public void the_sandbox_cannot_gain_privileges()
+    {
+        var options = _compose.Sequence("sandbox", "security_opt");
+        options.ShouldContain("no-new-privileges:true");
+        options.Where(o => o.Contains("unconfined", StringComparison.OrdinalIgnoreCase)).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("core")]
+    [InlineData("sandbox")]
+    public void the_dotnet_services_run_under_an_init(string service)
+    {
+        // dotnet as PID 1 ignores its own abort: a failed start spins instead of exiting, so the restart policy never acts.
+        _compose.Scalar(service, "init").ShouldBe("true");
     }
 
     [Fact]
@@ -115,6 +177,15 @@ public sealed class ComposeSealTests
                 .Where(s => _compose.Networks(s).Contains(network) && _compose.Service(s).Children.ContainsKey("network_mode"))
                 .ShouldBeEmpty();
         }
+    }
+
+    private static bool IsHostRuntimePath(string source)
+    {
+        if (!source.StartsWith('/')) return false;
+        var path = source.TrimEnd('/'); // "/" becomes ""
+        return path is "" or "/run" or "/var/run"
+            || path.StartsWith("/run/", StringComparison.Ordinal)
+            || path.StartsWith("/var/run/", StringComparison.Ordinal);
     }
 
     // --- the helper itself ---------------------------------------------------------------------------------------
@@ -175,12 +246,47 @@ public sealed class ComposeSealTests
                   - type: bind
                     source: /var/run/docker.sock
                     target: /var/run/docker.sock
+                  - type: bind
+                    source: /srv
+                    target: /srv
+                    bind:
+                      create_host_path: false
             """);
         compose.Mounts("s").ShouldBe([
-            new ComposeFile.Mount("${SOCK:?set SOCK}", "/run/x.sock"),
-            new ComposeFile.Mount("data", "/data"),
-            new ComposeFile.Mount("/var/run/docker.sock", "/var/run/docker.sock"),
+            new ComposeFile.Mount("${SOCK:?set SOCK}", "/run/x.sock", CreatesHostPath: true),
+            new ComposeFile.Mount("data", "/data", CreatesHostPath: true),
+            new ComposeFile.Mount("/var/run/docker.sock", "/var/run/docker.sock", CreatesHostPath: true),
+            new ComposeFile.Mount("/srv", "/srv", CreatesHostPath: false),
         ]);
+    }
+
+    [Fact]
+    public void the_helper_finds_merge_keys_anchors_and_aliases()
+    {
+        var compose = ComposeFile.Parse("""
+            x-common: &common
+              env_file: .env
+            services:
+              merged:
+                <<: *common
+                image: x
+              aliased:
+                image: x
+                environment: *common
+              anchored:
+                image: &img x
+              plain:
+                image: x
+                environment:
+                  A: "1"
+            networks:
+              n: &net
+                internal: true
+            """);
+        compose.MergesAnchorsAndAliases().ShouldBe(
+            ["services.merged: merge key", "services.merged: anchor or alias", "services.aliased: anchor or alias", "services.anchored: anchor or alias", "networks.n: anchor or alias"],
+            ignoreOrder: true);
+        ComposeFile.Parse("services:\n  plain:\n    image: x\n").MergesAnchorsAndAliases().ShouldBeEmpty();
     }
 
     [Theory]
@@ -188,10 +294,14 @@ public sealed class ComposeSealTests
     [InlineData("root", true)]
     [InlineData("0:0", true)]
     [InlineData("root:1002", true)]
+    [InlineData("1002:0", true)]
+    [InlineData("1002:root", true)]
     [InlineData("${UID:-0}:${GID:-0}", true)]
+    [InlineData("${UID:?set UID}:${GID:-0}", true)]
     [InlineData("${UID-root}", true)]
     [InlineData("${UID:?set UID}:${GID:?set GID}", false)]
     [InlineData("1002:1002", false)]
+    [InlineData("1002", false)]
     public void the_helper_knows_root(string user, bool root)
     {
         ComposeFile.IsRoot(user).ShouldBe(root);
@@ -208,7 +318,8 @@ public sealed class ComposeSealTests
 /// <summary>A Compose file as written, read the way Compose reads it where these tests need it.</summary>
 internal sealed partial class ComposeFile
 {
-    public sealed record Mount(string Source, string Target);
+    /// <summary>CreatesHostPath: Compose makes a missing source directory, which the short form always implies.</summary>
+    public sealed record Mount(string Source, string Target, bool CreatesHostPath);
 
     private readonly YamlMappingNode _root;
 
@@ -236,6 +347,14 @@ internal sealed partial class ComposeFile
 
     public string? Scalar(string service, string key) =>
         Service(service).Children.TryGetValue(key, out var node) ? Text(node) : null;
+
+    /// <summary>A list-valued key (<c>cap_drop</c>, <c>security_opt</c>); a missing key is empty.</summary>
+    public IReadOnlyList<string> Sequence(string service, string key) =>
+        Service(service).Children.TryGetValue(key, out var node)
+            ? node is YamlSequenceNode list
+                ? list.Children.Select(Text).ToList()
+                : throw new InvalidOperationException($"{service}.{key} is not a list")
+            : [];
 
     /// <summary>A service's networks: a list or a map of them; no <c>networks:</c> key is <c>[default]</c>, as in Compose.</summary>
     public IReadOnlyList<string> Networks(string service) =>
@@ -270,7 +389,9 @@ internal sealed partial class ComposeFile
         {
             YamlMappingNode map => new Mount(
                 map.Children.TryGetValue("source", out var s) ? Text(s) : "",
-                map.Children.TryGetValue("target", out var t) ? Text(t) : ""),
+                map.Children.TryGetValue("target", out var t) ? Text(t) : "",
+                CreatesHostPath: !(map.Children.TryGetValue("bind", out var bind) && bind is YamlMappingNode b
+                    && b.Children.TryGetValue("create_host_path", out var create) && Text(create) == "false")),
             _ => ShortMount(Text(v)),
         }).ToList();
     }
@@ -283,21 +404,45 @@ internal sealed partial class ComposeFile
         && Text(flag) == "true";
 
     /// <summary>
-    /// The user part of <c>user[:group]</c> is <c>0</c> or <c>root</c>, or an interpolation that falls back to one of them.
-    /// A required variable (<c>${X:?…}</c>) has no fallback: Compose refuses to run without it.
+    /// Every service and top-level network that holds a <c>&lt;&lt;</c> merge key or an anchored node. An alias is the
+    /// anchored node itself once loaded, so finding the anchor finds the alias, wherever the anchor was written.
     /// </summary>
-    public static bool IsRoot(string user)
+    public IReadOnlyList<string> MergesAnchorsAndAliases()
     {
-        var name = SplitOutsideBraces(user)[0];
-        if (name is "0" or "root") return true;
-        var fallback = Fallback().Match(name);
+        var found = new List<string>();
+        foreach (var section in new[] { "services", "networks" })
+        {
+            if (!_root.Children.TryGetValue(section, out var node) || node is not YamlMappingNode entries) continue;
+            if (!entries.Anchor.IsEmpty) found.Add($"{section}: anchor or alias");
+            foreach (var (key, value) in entries.Children)
+            {
+                var all = new[] { key }.Concat(value.AllNodes).ToList();
+                if (all.OfType<YamlMappingNode>().Any(m => m.Children.Keys.Any(k => Text(k) == "<<")))
+                    found.Add($"{section}.{Text(key)}: merge key");
+                if (all.Any(n => !n.Anchor.IsEmpty))
+                    found.Add($"{section}.{Text(key)}: anchor or alias");
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// The user or the group of <c>user[:group]</c> is <c>0</c> or <c>root</c>, or an interpolation that falls back to one
+    /// of them. A required variable (<c>${X:?…}</c>) has no fallback: Compose refuses to run without it.
+    /// </summary>
+    public static bool IsRoot(string user) => SplitOutsideBraces(user).Take(2).Any(IsRootPart);
+
+    private static bool IsRootPart(string part)
+    {
+        if (part is "0" or "root") return true;
+        var fallback = Fallback().Match(part);
         return fallback.Success && fallback.Groups[1].Value is "0" or "root";
     }
 
     private static Mount ShortMount(string spec)
     {
         var parts = SplitOutsideBraces(spec);
-        return parts.Count == 1 ? new Mount("", parts[0]) : new Mount(parts[0], parts[1]);
+        return parts.Count == 1 ? new Mount("", parts[0], CreatesHostPath: true) : new Mount(parts[0], parts[1], CreatesHostPath: true);
     }
 
     private static List<string> SplitOutsideBraces(string text)
