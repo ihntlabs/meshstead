@@ -450,8 +450,9 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         inspect.Config.Labels[SealFlags.RoleLabel].ShouldBe("helper");
         // Podman reports as added only what is not in its default set; what the process holds is checked inside, below.
         (host.CapAdd ?? []).Select(c => c.Replace("CAP_", "")).ShouldAllBe(c => HelperFlags.Capabilities.Contains(c));
-        // Podman reports the two mounts as binds as well; nothing else may be bound.
-        (host.Binds ?? []).ShouldAllBe(b => b.StartsWith(workspaceVolume + ":/workspace:ro,") || b.StartsWith(CheckpointVolume + ":/checkpoints:rw,"));
+        // Podman reports some or all of the mounts as binds too (4.9 both, 5.7 one), with options that vary; nothing else
+        // may be bound. Read-only or not is taken from the mounts, and from inside, below.
+        (host.Binds ?? []).ShouldAllBe(b => b.StartsWith(workspaceVolume + ":/workspace:") || b.StartsWith(CheckpointVolume + ":/checkpoints:"));
         (host.Devices ?? []).ShouldBeEmpty();
         (host.Tmpfs ?? new Dictionary<string, string>()).ShouldBeEmpty();
 
@@ -471,6 +472,7 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         var rootMap = helper.UidMap.Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Single(f => f[0] == "0");
         rootMap[1].ShouldNotBe("0", "uid 0 in the helper is uid 0 on the host");
+        helper.WritesWorkspace.ShouldBeFalse("a snapshot's helper could write the workspace");
 
         (await helper.Done).ShouldBe(CheckpointState.Created);
 
@@ -480,6 +482,7 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         restoring.Inspect.Config.User.ShouldBe("0:0");
         restoring.CapEff.ShouldBe(0b1111UL);
         restoring.CapBnd.ShouldBe(0b1111UL);
+        restoring.WritesWorkspace.ShouldBeTrue();   // control for the probe: a restore's helper can
         restoring.Inspect.HostConfig.ReadonlyRootfs.ShouldBeTrue();
         restoring.Inspect.HostConfig.NetworkMode.ShouldBe("none");
         restoring.Inspect.Mounts.Select(m => m.Name).Order().ShouldBe(new[] { workspaceVolume, CheckpointVolume }.Order());
@@ -622,7 +625,7 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         throw new TimeoutException($"No process matching {pattern} started.");
     }
 
-    private sealed record Caught<T>(ContainerInspectResponse Inspect, string Id, ulong CapEff, ulong CapBnd, string UidMap, Task<T> Done);
+    private sealed record Caught<T>(ContainerInspectResponse Inspect, string Id, ulong CapEff, ulong CapBnd, string UidMap, bool WritesWorkspace, Task<T> Done);
 
     /// <summary>
     /// Watches the engine for this prefix's helper while <paramref name="work"/> runs, and looks at it from outside
@@ -645,12 +648,12 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
                 {
                     var inspect = await podman.Docker.Containers.InspectContainerAsync(found.ID);
                     if (wanted is not null && !wanted(inspect)) continue;
-                    var (_, inside) = await ExecByHand(found.ID, "id -u; grep CapEff /proc/self/status; grep CapBnd /proc/self/status; echo ---; cat /proc/self/uid_map", "");
+                    var (_, inside) = await ExecByHand(found.ID, "id -u; grep CapEff /proc/self/status; grep CapBnd /proc/self/status; touch /workspace/.probe 2>/dev/null && rm /workspace/.probe; echo $?; echo ---; cat /proc/self/uid_map", "");
                     var parts = inside.Split("---\n");
                     var lines = parts[0].Split('\n', StringSplitOptions.RemoveEmptyEntries);
                     var capEff = ulong.Parse(lines[1].Split(':')[1].Trim(), NumberStyles.HexNumber);
                     var capBnd = ulong.Parse(lines[2].Split(':')[1].Trim(), NumberStyles.HexNumber);
-                    return new Caught<T>(inspect, lines[0] + "\n", capEff, capBnd, parts[1], work);
+                    return new Caught<T>(inspect, lines[0] + "\n", capEff, capBnd, parts[1], lines[3] == "0", work);
                 }
                 catch (DockerApiException)
                 {
