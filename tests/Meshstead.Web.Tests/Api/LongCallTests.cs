@@ -396,21 +396,68 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
         (await RecordAsync(decided.TurnId)).OpenCalls.Count.ShouldBe(8);
     }
 
+    private static readonly Uri SandboxQueue = new("local://sandbox/");
+
+    /// <summary>Every <see cref="ExecuteTool"/> the session saw sent to the sandbox queue, and every one it handled.</summary>
+    private static (int Sent, int Handled) SandboxTraffic(ITrackedSession tracked) =>
+        (tracked.Sent.Envelopes().Count(e => e.Message is ExecuteTool && e.Destination == SandboxQueue),
+         tracked.Executed.MessagesOf<ExecuteTool>().Count());
+
     [Fact]
     public async Task a_long_tools_message_is_stored_with_its_decision()
     {
-        var sandbox = f.Host.GetRuntime().Endpoints.EndpointFor(new Uri("local://sandbox")).ShouldNotBeNull();
+        var sandbox = f.Host.GetRuntime().Endpoints.EndpointFor(SandboxQueue).ShouldNotBeNull();
         sandbox.Mode.ShouldBe(EndpointMode.Durable);
         sandbox.MaxDegreeOfParallelism.ShouldBe(8);
 
         var fam = await FamilyAsync();
-        var decided = await AskAsync(fam, f.Tools.Long.Gate, 1, new FakeCall("c1", "long_tool", "{}"));
+        f.Tools.Long.Gate.Release();
+        // The decision's first commit fails, as a lost lock race does, and TurnWriter writes it again. A message that
+        // commits with the decision is sent once, by the commit that succeeded; one sent outside it would also have
+        // gone out from the attempt that failed.
+        f.CommitFailure.Arm(e => e is TurnStepDecided d && d.Calls.Any(c => c.Tool == "long_tool"));
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "long_tool", "{}")]));
+        f.Model.Reply = _ => "all done";
 
-        // Committed with the decision, durably, for the sandbox queue; and still there while the call runs.
-        var stored = (await f.Host.GetRuntime().Storage.Admin.AllIncomingAsync())
-            .Where(e => e.MessageType == "meshstead.tool.execute.v1").ToList();
-        var envelope = stored.ShouldHaveSingleItem();
-        envelope.Destination.ShouldNotBeNull().ToString().ShouldBe("local://sandbox/");
-        decided.Calls.ShouldHaveSingleItem().Tool.ShouldBe("long_tool");
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.GThread, "@jules run it");
+
+        f.CommitFailure.Fired.ShouldBe(1);
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnStepDecided>().Count(d => d.Calls.Count > 0).ShouldBe(1);
+        SandboxTraffic(tracked).ShouldBe((1, 1));
+        f.Tools.Long.Gate.Started.ShouldBe(1);
+        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("long done");
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task a_send_outside_the_decisions_transaction_is_left_behind_when_its_commit_fails()
+    {
+        // The control for the test above: the same failing commit, with the message sent by hand on a bus that is not
+        // the write's outbox. The attempt that failed still sent it, and the retry sends it again.
+        var fam = await FamilyAsync();
+        f.Tools.Long.Gate.Release();
+        var turn = Guid.NewGuid();
+        var (room, jeff) = (fam.G, fam.Jeff);
+        var message = new ExecuteTool(fam.GThread, turn, 1, new ToolCall("c1", "long_tool", "{}"),
+            new TurnContextWire(Guid.NewGuid(), room, fam.GThread, jeff, [jeff], "jules", turn), DateTimeOffset.UtcNow.AddMinutes(1),
+            BudgetSeconds: 210);
+        f.CommitFailure.Arm(e => e is TurnStepRetried r && r.TurnId == turn);
+        var writer = f.Host.Services.GetRequiredService<TurnWriter>();
+
+        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+        {
+            await writer.WriteAsync(fam.GThread, turn, _ => true, async w =>
+            {
+                w.Stream.AppendOne(new TurnStepRetried(turn, 1, 1, "test", DateTimeOffset.UtcNow));
+                await using var scope = f.Host.Services.CreateAsyncScope();
+                await scope.ServiceProvider.GetRequiredService<IMessageBus>().EndpointFor(ToolSends.LongQueue).SendAsync(message);
+            }, CancellationToken.None);
+        }));
+
+        f.CommitFailure.Fired.ShouldBe(1);
+        // One write committed, but two messages went out: the failed attempt's is an orphan, and the call is sent twice.
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepRetried>().Count(r => r.TurnId == turn).ShouldBe(1);
+        SandboxTraffic(tracked).ShouldBe((2, 2));
     }
 }

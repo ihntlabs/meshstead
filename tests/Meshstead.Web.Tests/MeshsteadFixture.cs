@@ -33,6 +33,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public TestWebFetch WebFetch { get; } = new();
     /// <summary>Holds two list saves so that they collide (see <see cref="ListSaveGate"/>). Disarmed unless a test arms it.</summary>
     public ListSaveGate ListGate { get; } = new();
+    /// <summary>Fails one matching commit, once (see <see cref="CommitFailure"/>). Disarmed unless a test arms it.</summary>
+    public CommitFailure CommitFailure { get; } = new();
     /// <summary>Everything the host logs, cleared in <see cref="ResetAsync"/>.</summary>
     public CapturedLogs Logs { get; } = new();
     /// <summary>The HTTP answer every openai-compatible provider gets from the test host's factory.</summary>
@@ -106,7 +108,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.RunWolverineInSoloMode();
                 foreach (var tool in Tools.All) services.AddSingleton(tool);
                 services.AddScoped<TestTools.ScopeProbe>();
-                services.ConfigureMarten(o => o.Listeners.Add(ListGate));
+                services.ConfigureMarten(o => { o.Listeners.Add(ListGate); o.Listeners.Add(CommitFailure); });
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
                 services.AddSingleton<ISandboxClient>(Sandbox);
@@ -132,6 +134,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         WebFetch.Reset();
         Sandbox.Reset();
         ListGate.Disarm();
+        CommitFailure.Disarm();
         Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;
         var turns = Host.Services.GetRequiredService<TurnSettings>();
         turns.Timeout = TurnSettings.DefaultTimeout;
