@@ -183,24 +183,30 @@ public sealed class TestTools
     }
 
     /// <summary>
-    /// Read, with a 200 ms timeout, and it ignores its token: it waits for <see cref="Release"/> (or 10 s), then
-    /// resolves a scoped service from the scope it was given. <see cref="Finished"/> says whether that worked.
+    /// Read, with a 200 ms timeout, and it ignores its token: it takes a <see cref="ScopeProbe"/> from its scope, waits
+    /// for <see cref="Release"/> (or 10 s), then resolves and uses a scoped service. <see cref="Finished"/> says whether
+    /// that worked; <see cref="Probe"/> says when its scope was disposed. With <see cref="ThrowAfterRelease"/> it then throws.
     /// </summary>
     public sealed class StubbornTool() : TestTool("stubborn_tool", ToolEffect.Read, timeout: TimeSpan.FromMilliseconds(200))
     {
         public TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource<Exception?> Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<ScopeProbe> Probe = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool ThrowAfterRelease;
 
         public void Reset()
         {
             Release.TrySetResult();
             Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Probe = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ThrowAfterRelease = false;
         }
 
         public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
         {
             var finished = Finished;
+            Probe.TrySetResult(services.GetRequiredService<ScopeProbe>());
             await Task.WhenAny(Release.Task, Task.Delay(TimeSpan.FromSeconds(10), CancellationToken.None));
             try
             {
@@ -212,8 +218,16 @@ public sealed class TestTools
             {
                 finished.TrySetResult(e);
             }
+            if (ThrowAfterRelease) throw new InvalidOperationException("late kaboom");
             return ToolResult.Ok("late", Room(ctx));
         }
+    }
+
+    /// <summary>A scoped service that says when its scope disposed it.</summary>
+    public sealed class ScopeProbe : IDisposable
+    {
+        public TaskCompletionSource Disposed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Dispose() => Disposed.TrySetResult();
     }
 
     /// <summary>Read. Throws with a 3,000-character message.</summary>

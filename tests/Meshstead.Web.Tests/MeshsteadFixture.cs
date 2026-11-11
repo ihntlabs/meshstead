@@ -85,6 +85,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                     Model));
                 services.RunWolverineInSoloMode();
                 foreach (var tool in Tools.All) services.AddSingleton(tool);
+                services.AddScoped<TestTools.ScopeProbe>();
                 services.AddAuthentication(o =>
                     {
                         o.DefaultScheme = TestAuthHandler.SchemeName;

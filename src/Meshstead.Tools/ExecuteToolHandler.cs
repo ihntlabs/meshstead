@@ -86,7 +86,7 @@ public static class ExecuteToolHandler
         finally
         {
             if (scope is { } s)
-                await ReleaseScopeAsync(s, running, logger);
+                await ReleaseScopeAsync(s, running, cmd, logger);
         }
     }
 
@@ -94,7 +94,7 @@ public static class ExecuteToolHandler
     /// Disposes the message's scope once nothing uses it. A tool that was given up on (its timeout, or the handler
     /// being stopped) may still be running, and keeps its scope until it ends. Disposal never throws out of here.
     /// </summary>
-    private static async Task ReleaseScopeAsync(AsyncServiceScope scope, Task? running, ILogger logger)
+    private static async Task ReleaseScopeAsync(AsyncServiceScope scope, Task? running, ExecuteTool cmd, ILogger logger)
     {
         if (running is null || running.IsCompleted)
         {
@@ -104,7 +104,11 @@ public static class ExecuteToolHandler
 
         _ = running.ContinueWith(async t =>
         {
-            _ = t.Exception; // observed: the tool's late failure has nowhere else to go
+            // Its answer has already gone back, so the log is the only place a late failure can be seen.
+            // The tool and call id only: never the call's arguments or what the tool returned.
+            if (t.IsFaulted)
+                logger.LogWarning(t.Exception, "Tool {Tool} failed after it was abandoned (call {CallId}, turn {TurnId})",
+                    cmd.Call.Tool, cmd.Call.CallId, cmd.TurnId);
             await DisposeQuietlyAsync(scope, logger);
         }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
     }

@@ -1,4 +1,5 @@
 using Marten;
+using Microsoft.Extensions.Logging;
 using Meshstead.Messages;
 using Meshstead.Tools;
 using Wolverine;
@@ -157,6 +158,52 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         Tools.Stubborn.Release.SetResult();
         var error = await Tools.Stubborn.Finished.Task.WaitAsync(TimeSpan.FromSeconds(10));
         error.ShouldBeNull();
+
+        // ...and once the tool has ended, its scope is released.
+        var probe = await Tools.Stubborn.Probe.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await probe.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task an_abandoned_tool_that_fails_later_is_logged()
+    {
+        Tools.Stubborn.ThrowAfterRelease = true;
+        var logger = new CapturingLogger<ExecuteTool>();
+        var cmd = Call("stubborn_tool", "{\"secret\":\"do-not-log\"}");
+
+        var reply = (await HandleDirectlyAsync(cmd, logger, CancellationToken.None)).ShouldBeOfType<ToolExecuted>();
+        reply.Content.ShouldBe("stubborn_tool did not finish within 0.2 seconds.");
+        logger.Entries.ShouldNotContain(e => e.Level == LogLevel.Warning, "nothing has failed yet");
+
+        Tools.Stubborn.Release.SetResult();
+        var probe = await Tools.Stubborn.Probe.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await probe.Disposed.Task.WaitAsync(TimeSpan.FromSeconds(10)); // logged before the scope is let go
+
+        var warning = logger.Entries.ShouldHaveSingleItem();
+        warning.Level.ShouldBe(LogLevel.Warning);
+        warning.Exception.ShouldBeOfType<AggregateException>().InnerException.ShouldBeOfType<InvalidOperationException>().Message.ShouldBe("late kaboom");
+        warning.Message.ShouldContain("stubborn_tool");
+        warning.Message.ShouldContain("call_1");
+        warning.Message.ShouldNotContain("do-not-log");
+    }
+
+    private Task<object> HandleDirectlyAsync(ExecuteTool cmd, ILogger<ExecuteTool> logger, CancellationToken ct)
+    {
+        var services = f.Host.Services;
+        return ExecuteToolHandler.Handle(cmd, services.GetRequiredService<ToolRegistry>(), services.GetRequiredService<ToolSettings>(),
+            services.GetRequiredService<IDocumentStore>(), services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, logger, ct);
+    }
+
+    private sealed record LogEntry(LogLevel Level, string Message, Exception? Exception);
+
+    private sealed class CapturingLogger<T> : ILogger<T>
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<LogEntry> _entries = new();
+        public IReadOnlyList<LogEntry> Entries => [.. _entries];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            _entries.Enqueue(new LogEntry(logLevel, formatter(state, exception), exception));
     }
 
     [Fact]
@@ -172,12 +219,9 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_write_stopped_by_the_handlers_own_cancellation_is_stored_as_uncertain()
     {
         var cmd = Call("hang_write_tool");
-        var services = f.Host.Services;
         using var cts = new CancellationTokenSource();
 
-        var handling = ExecuteToolHandler.Handle(cmd, services.GetRequiredService<ToolRegistry>(), services.GetRequiredService<ToolSettings>(),
-            services.GetRequiredService<IDocumentStore>(), services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System,
-            services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ExecuteTool>>(), cts.Token);
+        var handling = HandleDirectlyAsync(cmd, f.Host.Services.GetRequiredService<ILogger<ExecuteTool>>(), cts.Token);
         await Tools.HangWrite.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await cts.CancelAsync();
 
