@@ -5,4 +5,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Meshstead.SandboxProtocol\Meshstead.SandboxProtocol.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Meshstead.Sandbox.Tests" />
+  </ItemGroup>
 </Project>

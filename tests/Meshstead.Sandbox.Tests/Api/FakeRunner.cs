@@ -1,0 +1,52 @@
+using System.Collections.Concurrent;
+using Meshstead.Sandbox.Protocol;
+
+namespace Meshstead.Sandbox.Tests.Api;
+
+/// <summary>Test-only runner: records every <see cref="RunSpec"/>, restore and status call, and answers runs from a queue (exit 0 and no output when the queue is empty).</summary>
+public sealed class FakeRunner : ISandboxRunner
+{
+    private readonly ConcurrentQueue<Func<RunSpec, CancellationToken, Task<RunResult>>> _answers = new();
+    private int _statusCalls;
+
+    public ConcurrentQueue<RunSpec> Runs { get; } = new();
+    public ConcurrentQueue<(string Workspace, string Checkpoint)> Restores { get; } = new();
+    public int StatusCalls => _statusCalls;
+
+    /// <summary>What <see cref="RestoreAsync"/> answers.</summary>
+    public bool CheckpointExists { get; set; } = true;
+    public SandboxStatus Status { get; set; } = new("test", true, []);
+    /// <summary>When set, every call throws it.</summary>
+    public Exception? Throws { get; set; }
+
+    public bool SawAnything => !Runs.IsEmpty || !Restores.IsEmpty || StatusCalls > 0;
+    public RunSpec OnlyRun => Runs.ShouldHaveSingleItem();
+
+    public void Answer(RunResult result) => _answers.Enqueue((_, _) => Task.FromResult(result));
+    public void Answer(int exitCode, string stdout = "", bool cut = false, bool timedOut = false) =>
+        Answer(new RunResult(exitCode, stdout, "", timedOut, cut));
+    public void Answer(Func<RunSpec, CancellationToken, Task<RunResult>> answer) => _answers.Enqueue(answer);
+
+    public Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct)
+    {
+        Runs.Enqueue(spec);
+        if (Throws is not null) throw Throws;
+        return _answers.TryDequeue(out var answer)
+            ? answer(spec, ct)
+            : Task.FromResult(new RunResult(0, "", "", false, false));
+    }
+
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct)
+    {
+        Restores.Enqueue((workspace, checkpoint));
+        if (Throws is not null) throw Throws;
+        return Task.FromResult(CheckpointExists);
+    }
+
+    public Task<SandboxStatus> StatusAsync(CancellationToken ct)
+    {
+        Interlocked.Increment(ref _statusCalls);
+        if (Throws is not null) throw Throws;
+        return Task.FromResult(Status);
+    }
+}

@@ -1,0 +1,616 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using Meshstead.Sandbox.Protocol;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace Meshstead.Sandbox.Tests.Api;
+
+public class SandboxApiTests
+{
+    private const string Token = "test-token-0123456789abcdef0123456789abcdef";
+    private static readonly string Key = WorkspaceKey.ForRoom(Guid.Parse("0123456789abcdef0123456789abcdef"));
+    private static readonly string Ckpt = CheckpointId.ForTurn(Guid.Parse("fedcba9876543210fedcba9876543210"));
+
+    // ---- the token -------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task every_route_but_health_needs_the_token()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        foreach (var auth in new[] { null, "Bearer wrong-token", "Bearer " + Token[..^1], Token, "Basic " + Token })
+            foreach (var make in AllRoutes())
+            {
+                using var request = make();
+                if (auth is not null) request.Headers.TryAddWithoutValidation("Authorization", auth);
+                using var response = await host.Server.CreateClient().SendAsync(request);
+                response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, $"{request.Method} {request.RequestUri} with '{auth}'");
+                (await response.Content.ReadAsStringAsync()).ShouldBeEmpty();
+            }
+        runner.SawAnything.ShouldBeFalse();
+
+        var health = await host.Server.CreateClient().GetAsync("/health");
+        health.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await health.Content.ReadAsStringAsync()).ShouldBe("ok");
+
+        // Control: with the token, no route is refused, and each reaches the runner.
+        runner.Answer(0);            // the run
+        runner.Answer(0, "2\nhi");   // the read
+        foreach (var make in AllRoutes())
+        {
+            using var request = make();
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            using var response = await host.Server.CreateClient().SendAsync(request);
+            ((int)response.StatusCode).ShouldBeLessThan(300, $"{request.Method} {request.RequestUri}");
+        }
+        (runner.Runs.Count + runner.Restores.Count + runner.StatusCalls).ShouldBe(AllRoutes().Count);
+    }
+
+    [Fact]
+    public async Task a_token_of_the_same_length_but_one_character_off_is_refused()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var offByOne = Token[..^1] + (Token[^1] == 'f' ? 'e' : 'f');
+        offByOne.Length.ShouldBe(Token.Length);
+
+        (await Client(host, offByOne).GetAsync("/v1/status")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        runner.SawAnything.ShouldBeFalse();
+        (await Client(host).GetAsync("/v1/status")).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task a_short_token_stops_startup_without_printing_it()
+    {
+        var secret = "SHORT-SECRET-" + new string('x', SandboxSettings.MinTokenLength - 14);   // 31 characters
+        secret.Length.ShouldBe(SandboxSettings.MinTokenLength - 1);
+
+        var ex = await Should.ThrowAsync<Exception>(() => Start(new FakeRunner(), token: secret));
+        ex.ToString().ShouldContain("Sandbox:Token");
+        ex.ToString().ShouldNotContain(secret);
+        ex.ToString().ShouldNotContain("SHORT-SECRET");
+
+        // Control: 32 characters is enough.
+        await using var host = await Start(new FakeRunner(), token: new string('k', SandboxSettings.MinTokenLength));
+    }
+
+    [Fact]
+    public async Task a_missing_endpoint_stops_startup()
+    {
+        var ex = await Should.ThrowAsync<Exception>(() => Start(new FakeRunner(), endpoint: null));
+        ex.ToString().ShouldContain("Sandbox:Endpoint");
+    }
+
+    // ---- validation ahead of the runner ----------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("x")]
+    [InlineData("r-123")]
+    [InlineData("..%2Fr-0123456789abcdef0123456789abcdef")]
+    [InlineData("r-0123456789abcdef0123456789abcdef-ckpt")]
+    public async Task a_bad_workspace_key_is_refused_before_anything_runs(string key)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        await ShouldBe400(client.PostAsJsonAsync($"/v1/workspaces/{key}/runs", new RunRequest("echo hi", null, 10)), "That is not a workspace key.");
+        await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/files?path=a.txt"), "That is not a workspace key.");
+        await ShouldBe400(client.PutAsJsonAsync($"/v1/workspaces/{key}/files?path=a.txt", new WriteFileRequest("hi")), "That is not a workspace key.");
+        await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/entries?path=."), "That is not a workspace key.");
+        await ShouldBe400(client.PostAsync($"/v1/workspaces/{key}/checkpoints/{Ckpt}/restore", null), "That is not a workspace key.");
+        runner.SawAnything.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("run", "0123456789ABCDEF0123456789ABCDEF")]
+    [InlineData("run", "undo-undo-0123456789abcdef0123456789abcdef")]
+    [InlineData("write", "0123456789ABCDEF0123456789ABCDEF")]
+    [InlineData("write", "..%2F0123456789abcdef0123456789abcdef")]
+    [InlineData("restore", "0123456789ABCDEF0123456789ABCDEF")]
+    [InlineData("restore", "undo-undo-0123456789abcdef0123456789abcdef")]
+    public async Task a_bad_checkpoint_id_is_refused_before_anything_runs(string where, string id)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        var response = where switch
+        {
+            "run" => client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 10, id)),
+            "write" => client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest("hi", id)),
+            _ => client.PostAsync($"/v1/workspaces/{Key}/checkpoints/{id}/restore", null),
+        };
+        await ShouldBe400(response, "That is not a checkpoint id.");
+        runner.SawAnything.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("../x")]
+    [InlineData("/etc/passwd")]
+    [InlineData("a\nb")]
+    public async Task a_path_out_of_the_workspace_is_refused_before_anything_runs(string path)
+    {
+        SandboxPath.TryNormalize(path, out _, out var expected).ShouldBeFalse();
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+        var q = Uri.EscapeDataString(path);
+
+        await ShouldBe400(client.GetAsync($"/v1/workspaces/{Key}/files?path={q}"), expected);
+        await ShouldBe400(client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path={q}", new WriteFileRequest("hi")), expected);
+        await ShouldBe400(client.GetAsync($"/v1/workspaces/{Key}/entries?path={q}"), expected);
+        runner.SawAnything.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(631)]
+    public async Task timeouts_outside_the_range_are_refused(int seconds)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        await ShouldBe400(client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, seconds)),
+            "The timeout must be between 1 and 630 seconds.");
+        runner.SawAnything.ShouldBeFalse();
+
+        // Control: both ends of the range are accepted.
+        (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 1))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 630))).StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task an_oversized_command_is_refused()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        // 16,001 characters, 32,002 bytes: a limit counted in characters would let it through.
+        await ShouldBe400(client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest(new string('é', 16_001), null, 10)), "The command is too long.");
+        await ShouldBe400(client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("", null, 10)), "The command is empty.");
+        // 500,001 characters, 1,000,002 bytes of stdin.
+        await ShouldBe400(client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("cat", new string('é', 500_001), 10)), "The input is too long.");
+        runner.SawAnything.ShouldBeFalse();
+
+        // Control: exactly at the limits is accepted.
+        (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest(new string('a', SandboxLimits.MaxCommandBytes), new string('a', SandboxLimits.MaxStdinBytes), 10)))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.OnlyRun.Argv[2].Length.ShouldBe(SandboxLimits.MaxCommandBytes);
+    }
+
+    [Fact]
+    public async Task a_write_is_measured_in_bytes()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        // 1,000,000 characters, 2,000,000 bytes. Escaped as JSON (é) it is 6 MB: under the body limit, so a 400, not a 413.
+        await ShouldBe400(client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest(new string('é', 1_000_000))), "The text is too long.");
+        runner.SawAnything.ShouldBeFalse();
+
+        // Control: exactly 1,000,000 bytes is written, all of it.
+        var text = new string('é', 499_999) + "ab";
+        Encoding.UTF8.GetByteCount(text).ShouldBe(SandboxLimits.MaxFileBytes);
+        (await client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest(text))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.OnlyRun.Stdin.ShouldBe(text);
+    }
+
+    [Fact]
+    public async Task the_body_limit_is_above_the_worst_escaping_of_the_largest_text()
+    {
+        await using var host = await Start(new FakeRunner());
+        var limit = host.Services.GetRequiredService<IOptions<KestrelServerOptions>>().Value.Limits.MaxRequestBodySize;
+        limit.ShouldBe(8 * 1024 * 1024);
+        // Every byte of the largest text escaped as \u00XX, plus room for the rest of the JSON.
+        limit!.Value.ShouldBeGreaterThan(6L * SandboxLimits.MaxFileBytes + 1024);
+    }
+
+    // ---- what reaches the runner -----------------------------------------------------------------------------
+
+    [Fact]
+    public async Task a_run_reaches_the_runner_as_bash_lc()
+    {
+        var runner = new FakeRunner();
+        runner.Answer(new RunResult(3, "hi\n", "warn\n", false, true, CheckpointState.Created));
+        await using var host = await Start(runner);
+
+        var response = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", "the input", 40, Ckpt));
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<RunResult>()).ShouldBe(new RunResult(3, "hi\n", "warn\n", false, true, CheckpointState.Created));
+
+        var spec = runner.OnlyRun;
+        spec.Workspace.ShouldBe(Key);
+        spec.Argv.ShouldBe(["bash", "-lc", "echo hi"]);
+        spec.Stdin.ShouldBe("the input");
+        spec.Timeout.ShouldBe(TimeSpan.FromSeconds(40));
+        spec.Checkpoint.ShouldBe(Ckpt);
+        spec.MaxOutputBytes.ShouldBe(SandboxLimits.MaxOutputBytes);
+    }
+
+    [Fact]
+    public async Task the_request_budget_and_abort_token_reach_the_runner()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = new FakeRunner();
+        runner.Answer(async (_, ct) =>
+        {
+            ct.Register(() => cancelled.TrySetResult());
+            started.SetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return new RunResult(0, "", "", false, false);
+        });
+        await using var host = await Start(runner);
+
+        using var abort = new CancellationTokenSource();
+        var call = Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("sleep 600", null, 40), abort.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        runner.OnlyRun.Timeout.ShouldBe(TimeSpan.FromSeconds(40));
+        cancelled.Task.IsCompleted.ShouldBeFalse();
+
+        await abort.CancelAsync();
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await Should.ThrowAsync<OperationCanceledException>(() => call);
+    }
+
+    [Fact]
+    public async Task a_file_path_is_one_argv_element()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        var path = Uri.EscapeDataString("$(touch pwned).txt");
+        (await Client(host).PutAsJsonAsync($"/v1/workspaces/{Key}/files?path={path}", new WriteFileRequest("hello"))).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var spec = runner.OnlyRun;
+        spec.Argv.ShouldContain("./$(touch pwned).txt");
+        spec.Argv.Where(a => a.Contains("pwned")).ShouldHaveSingleItem().ShouldBe("./$(touch pwned).txt");
+        spec.Argv[0].ShouldBe("sh");
+        spec.Stdin.ShouldBe("hello");
+        spec.Timeout.ShouldBe(TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds + 15));
+    }
+
+    [Fact]
+    public async Task a_path_that_looks_like_an_option_is_only_a_file_name()
+    {
+        // Bypassing the path rule: the "./" alone keeps it from being an option.
+        PathElement(FileArgv.List("-delete")).ShouldBe("./-delete");
+        PathElement(FileArgv.Read("-n")).ShouldBe("./-n");
+        PathElement(FileArgv.Write("--help")).ShouldBe("./--help");
+        FileArgv.List("-delete").ShouldNotContain("-delete");
+        FileArgv.Read("-n").ShouldNotContain("-n");
+        FileArgv.Write("--help").ShouldNotContain("--help");
+        PathElement(FileArgv.List(".")).ShouldBe(".");
+        PathElement(FileArgv.Read("a/b.txt")).ShouldBe("./a/b.txt");
+
+        // Through the API, the path rule refuses it first.
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        await ShouldBe400(Client(host).GetAsync($"/v1/workspaces/{Key}/entries?path=-delete"), "The path can't start with a dash.");
+        runner.SawAnything.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void the_file_scripts_are_fixed_and_take_the_path_as_an_argument()
+    {
+        FileArgv.Read("a.txt").ShouldBe(["sh", "-c",
+            """test -e "$1" || exit 44; test -f "$1" || exit 45; test -r "$1" || exit 46; stat -c %s -- "$1"; exec head -c "$2" -- "$1" """.TrimEnd(),
+            "sh", "./a.txt", "1000001"]);
+        FileArgv.Write("a/b.txt").ShouldBe(["sh", "-c", """mkdir -p -- "$(dirname -- "$1")" && cat > "$1" """.TrimEnd(), "sh", "./a/b.txt"]);
+        FileArgv.List("src").ShouldBe(["sh", "-c",
+            """test -e "$1" || exit 44; test -d "$1" || exit 45; exec find "$1" -mindepth 1 -maxdepth 1 -printf "%y\t%s\t%f\0" """.TrimEnd(),
+            "sh", "./src"]);
+    }
+
+    [Theory]
+    [InlineData("../x")]
+    [InlineData("a/../../x")]
+    [InlineData("/etc/passwd")]
+    [InlineData("a\0b")]
+    public void file_argv_refuses_a_path_that_was_not_normalized(string path)
+    {
+        Should.Throw<ArgumentException>(() => FileArgv.Read(path));
+        Should.Throw<ArgumentException>(() => FileArgv.Write(path));
+        Should.Throw<ArgumentException>(() => FileArgv.List(path));
+    }
+
+    [Fact]
+    public async Task reads_and_listings_never_ask_for_a_checkpoint()
+    {
+        var runner = new FakeRunner();
+        runner.Answer(0, "2\nhi");
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        (await client.GetAsync($"/v1/workspaces/{Key}/files?path=a.txt&checkpoint={Ckpt}")).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await client.GetAsync($"/v1/workspaces/{Key}/entries?path=.&checkpoint={Ckpt}")).StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.Runs.Count.ShouldBe(2);
+        runner.Runs.ShouldAllBe(r => r.Checkpoint == null);
+
+        // Control: a write passes its checkpoint on.
+        (await client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest("hi", Ckpt))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.Runs.Last().Checkpoint.ShouldBe(Ckpt);
+    }
+
+    // ---- what comes back -------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task a_read_answers_the_text_and_its_size()
+    {
+        var runner = new FakeRunner();
+        runner.Answer(0, "6\nhéllo");
+        await using var host = await Start(runner);
+
+        var content = await Client(host).GetFromJsonAsync<FileContent>($"/v1/workspaces/{Key}/files?path=a.txt");
+        content.ShouldBe(new FileContent("héllo", 6, false, false));
+        runner.OnlyRun.Argv.ShouldBe(FileArgv.Read("a.txt"));
+        runner.OnlyRun.Timeout.ShouldBe(TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds + 15));
+        // Room for the size line and one byte more than the largest file, so the largest file comes back whole.
+        runner.OnlyRun.MaxOutputBytes.ShouldBeGreaterThanOrEqualTo(SandboxLimits.MaxFileBytes + 1 + 21);
+    }
+
+    [Fact]
+    public async Task the_largest_file_comes_back_uncut_and_a_larger_one_cut()
+    {
+        var runner = new FakeRunner();
+        var largest = new string('é', 499_999) + "ab";
+        runner.Answer(0, $"{SandboxLimits.MaxFileBytes}\n{largest}");
+        runner.Answer(0, $"5000000\n{largest}é");   // head stopped one character past the limit
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        (await client.GetFromJsonAsync<FileContent>($"/v1/workspaces/{Key}/files?path=a.txt"))
+            .ShouldBe(new FileContent(largest, SandboxLimits.MaxFileBytes, false, false));
+        var cut = await client.GetFromJsonAsync<FileContent>($"/v1/workspaces/{Key}/files?path=b.txt");
+        cut!.Cut.ShouldBeTrue();
+        cut.Size.ShouldBe(5_000_000);
+        cut.Text.ShouldBe(largest);
+        Encoding.UTF8.GetByteCount(cut.Text).ShouldBeLessThanOrEqualTo(SandboxLimits.MaxFileBytes);
+    }
+
+    [Theory]
+    [InlineData("ab\0cd")]
+    [InlineData("ab�cd")]
+    public async Task a_binary_file_is_marked_and_its_text_left_out(string bytes)
+    {
+        var runner = new FakeRunner();
+        runner.Answer(0, $"5\n{bytes}");
+        runner.Answer(0, "5\nabcde");
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        (await client.GetFromJsonAsync<FileContent>($"/v1/workspaces/{Key}/files?path=a.bin")).ShouldBe(new FileContent("", 5, false, true));
+        (await client.GetFromJsonAsync<FileContent>($"/v1/workspaces/{Key}/files?path=a.txt")).ShouldBe(new FileContent("abcde", 5, false, false));
+    }
+
+    [Theory]
+    [InlineData("files", 44, 404, "There is nothing at that path.")]
+    [InlineData("files", 45, 400, "That is not a file.")]
+    [InlineData("files", 46, 400, "That file can't be read.")]
+    [InlineData("entries", 44, 404, "There is nothing at that path.")]
+    [InlineData("entries", 45, 400, "That is not a folder.")]
+    public async Task the_scripts_exit_codes_become_answers(string route, int exit, int status, string title)
+    {
+        var runner = new FakeRunner();
+        runner.Answer(exit);
+        await using var host = await Start(runner);
+
+        var response = await Client(host).GetAsync($"/v1/workspaces/{Key}/{route}?path=p");
+        ((int)response.StatusCode).ShouldBe(status);
+        (await Problem(response)).Title.ShouldBe(title);
+    }
+
+    [Fact]
+    public async Task a_listing_is_sorted_by_name_and_capped()
+    {
+        var runner = new FakeRunner();
+        var records = new StringBuilder("d\t4096\tsrc\0f\t12\ta\tb.txt\0l\t7\tlink\0p\t0\tfifo\0f\t3\tnew\nline\0");
+        runner.Answer(0, records.ToString());
+        var many = string.Concat(Enumerable.Range(0, SandboxLimits.MaxEntries + 5).Reverse().Select(i => $"f\t1\tn{i:D5}\0"));
+        runner.Answer(0, many);
+        runner.Answer(0, "f\t1\tb\0f\t1\ta\0f\t1\tpart", cut: true);
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        var entries = await client.GetFromJsonAsync<FileEntry[]>($"/v1/workspaces/{Key}/entries?path=.");
+        entries.ShouldBe([
+            new FileEntry("a\tb.txt", "file", 12), new FileEntry("fifo", "other", 0), new FileEntry("link", "link", 7),
+            new FileEntry("new\nline", "file", 3), new FileEntry("src", "dir", 4096)]);
+        runner.Runs.First().Argv.ShouldBe(FileArgv.List("."));
+
+        var capped = await client.GetFromJsonAsync<FileEntry[]>($"/v1/workspaces/{Key}/entries?path=.");
+        capped!.Length.ShouldBe(SandboxLimits.MaxEntries);
+        capped[0].Name.ShouldBe("n00000");
+        capped[^1].Name.ShouldBe($"n{SandboxLimits.MaxEntries - 1:D5}");
+
+        // A record the output cap cut short is left out, not shown half-named.
+        (await client.GetFromJsonAsync<FileEntry[]>($"/v1/workspaces/{Key}/entries?path=.")).ShouldBe([new FileEntry("a", "file", 1), new FileEntry("b", "file", 1)]);
+    }
+
+    [Fact]
+    public async Task a_restore_is_204_or_404()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        (await client.PostAsync($"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        runner.CheckpointExists = false;
+        (await client.PostAsync($"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore", null)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        runner.Restores.ShouldBe([(Key, Ckpt), (Key, Ckpt)]);
+    }
+
+    [Fact]
+    public async Task status_is_the_runners()
+    {
+        var runner = new FakeRunner { Status = new SandboxStatus("1.2.3", false, ["the image is missing"]) };
+        await using var host = await Start(runner);
+
+        var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
+        status!.Version.ShouldBe("1.2.3");
+        status.ImagePresent.ShouldBeFalse();
+        status.Warnings.ShouldBe(["the image is missing"]);
+    }
+
+    // ---- failures --------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task a_runner_failure_is_a_500_that_quotes_nothing()
+    {
+        var logs = new CapturedLogs();
+        var runner = new FakeRunner { Throws = new InvalidOperationException("SECRET-PATH") };
+        await using var host = await Start(runner, logs);
+        var client = Client(host);
+
+        foreach (var call in new Func<Task<HttpResponseMessage>>[]
+        {
+            () => client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 10)),
+            () => client.GetAsync($"/v1/workspaces/{Key}/files?path=a.txt"),
+            () => client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest("hi")),
+            () => client.GetAsync($"/v1/workspaces/{Key}/entries?path=."),
+            () => client.PostAsync($"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore", null),
+            () => client.GetAsync("/v1/status"),
+        })
+        {
+            using var response = await call();
+            response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+            var body = await response.Content.ReadAsStringAsync();
+            body.ShouldNotContain("SECRET-PATH");
+            JsonSerializer.Deserialize<ProblemBody>(body, JsonSerializerOptions.Web)!.Title.ShouldBe("The command could not be run.");
+        }
+        runner.Runs.Count.ShouldBe(4);
+        logs.Entries.ShouldNotContain(e => e.Contains("SECRET-PATH"));
+        logs.Entries.ShouldContain(e => e.Contains(nameof(InvalidOperationException)));   // control: the failure is logged, by type
+    }
+
+    [Fact]
+    public async Task a_file_operation_that_runs_out_of_time_is_a_500()
+    {
+        var runner = new FakeRunner();
+        runner.Answer(0, timedOut: true);
+        runner.Answer((_, ct) => Task.FromCanceled<RunResult>(new CancellationToken(true)));
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        foreach (var _ in new[] { 1, 2 })
+        {
+            var response = await client.GetAsync($"/v1/workspaces/{Key}/files?path=a.txt");
+            response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+            (await Problem(response)).Title.ShouldBe("The file operation took too long.");
+        }
+    }
+
+    [Fact]
+    public async Task nothing_logged_carries_the_command_or_the_token()
+    {
+        var logs = new CapturedLogs();
+        var runner = new FakeRunner();
+        runner.Answer(0, "MARKER-OUT");
+        await using var host = await Start(runner, logs);
+        var client = Client(host);
+
+        (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo MARKER-123", "MARKER-STDIN", 10))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=MARKER-PATH.txt", new WriteFileRequest("MARKER-TEXT"))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Client(host, "Bearer-less-MARKER-BADTOKEN").GetAsync("/v1/status")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+
+        // Control: the capture works, and the run itself is logged, by workspace.
+        logs.Entries.ShouldContain(e => e.Contains(Key));
+        foreach (var secret in new[] { "MARKER", Token })
+            logs.Entries.ShouldNotContain(e => e.Contains(secret), $"a log line carries {secret}");
+    }
+
+    // ---- helpers ---------------------------------------------------------------------------------------------
+
+    private static List<Func<HttpRequestMessage>> AllRoutes() =>
+    [
+        () => new HttpRequestMessage(HttpMethod.Get, "/v1/status"),
+        () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/runs") { Content = JsonContent.Create(new RunRequest("echo hi", null, 10)) },
+        () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/files?path=a.txt"),
+        () => new HttpRequestMessage(HttpMethod.Put, $"/v1/workspaces/{Key}/files?path=a.txt") { Content = JsonContent.Create(new WriteFileRequest("hi")) },
+        () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/entries?path=."),
+        () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore"),
+    ];
+
+    private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock")
+    {
+        string[] args = endpoint is null ? [$"--Sandbox:Token={token}"] : [$"--Sandbox:Token={token}", $"--Sandbox:Endpoint={endpoint}"];
+        var builder = SandboxHost.CreateBuilder(args, b =>
+        {
+            b.Services.AddSingleton<ISandboxRunner>(runner);
+            b.Logging.ClearProviders();
+            if (logs is null) return;
+            b.Logging.AddProvider(logs);
+            b.Logging.SetMinimumLevel(LogLevel.Trace);
+        });
+        return AlbaHost.For(builder, SandboxHost.Configure);
+    }
+
+    private static HttpClient Client(IAlbaHost host, string? token = Token)
+    {
+        var client = host.Server.CreateClient();
+        if (token is not null) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
+    private static string PathElement(IReadOnlyList<string> argv) => argv.Skip(argv.IndexOf("sh", 1) + 1).First();
+
+    private static async Task ShouldBe400(Task<HttpResponseMessage> call, string title)
+    {
+        using var response = await call;
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
+        (await Problem(response)).Title.ShouldBe(title);
+    }
+
+    private static async Task<ProblemBody> Problem(HttpResponseMessage response) =>
+        (await response.Content.ReadFromJsonAsync<ProblemBody>())!;
+
+    private sealed record ProblemBody(string? Title, int? Status);
+
+    /// <summary>Keeps every formatted log message, scope and exception text the host writes.</summary>
+    private sealed class CapturedLogs : ILoggerProvider
+    {
+        private readonly ConcurrentQueue<string> _entries = new();
+        public IReadOnlyList<string> Entries => _entries.ToList();
+        public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName);
+        public void Dispose() { }
+
+        private sealed class Logger(CapturedLogs logs, string category) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+            {
+                logs._entries.Enqueue($"scope {category}: {state}");
+                return null;
+            }
+
+            public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            {
+                logs._entries.Enqueue($"{logLevel} {category}: {formatter(state, exception)}");
+                if (exception is not null) logs._entries.Enqueue($"{logLevel} {category} exception: {exception}");
+            }
+        }
+    }
+}
+
+file static class ListExtensions
+{
+    public static int IndexOf(this IReadOnlyList<string> list, string value, int start)
+    {
+        for (var i = start; i < list.Count; i++) if (list[i] == value) return i;
+        return -1;
+    }
+}

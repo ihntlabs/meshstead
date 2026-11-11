@@ -1,0 +1,241 @@
+using System.Globalization;
+using System.Text;
+using Meshstead.Sandbox.Protocol;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
+
+namespace Meshstead.Sandbox;
+
+/// <summary>
+/// The service's routes. Everything a request names is checked here, before the runner is called: the workspace key,
+/// a checkpoint id, a path, and the size of every text in UTF-8 bytes. Nothing a request carries (command, stdin, file
+/// text, a path, output) is logged: only the workspace key, the operation, sizes and exit codes.
+/// </summary>
+static class SandboxApi
+{
+    public const string CouldNotRun = "The command could not be run.";
+    public const string TookTooLong = "The file operation took too long.";
+    public const string OperationFailed = "The file operation failed.";
+    public const string NothingThere = "There is nothing at that path.";
+    public const string NotAFile = "That is not a file.";
+    public const string NotAFolder = "That is not a folder.";
+    public const string CantBeRead = "That file can't be read.";
+
+    /// <summary>A write's stdout and stderr are only mkdir's and cat's complaints.</summary>
+    private const int WriteOutputBytes = 64 * 1024;
+    /// <summary>The size line (at most 20 digits and a newline), then one byte more than the largest file.</summary>
+    private const int ReadOutputBytes = 21 + SandboxLimits.MaxFileBytes + 1;
+
+    public static void Map(WebApplication app)
+    {
+        var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Meshstead.Sandbox.Api");
+        var v1 = app.MapGroup("/v1");
+
+        v1.MapGet("/status", (ISandboxRunner runner, CancellationToken aborted) => Status(runner, log, aborted));
+        v1.MapPost("/workspaces/{key}/runs", (string key, [FromBody] RunRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
+            Run(key, request, runner, log, aborted));
+        v1.MapGet("/workspaces/{key}/files", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
+            ReadFile(key, path, runner, settings.Value, log, aborted));
+        v1.MapPut("/workspaces/{key}/files", (string key, [FromQuery] string? path, [FromBody] WriteFileRequest? request, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
+            WriteFile(key, path, request, runner, settings.Value, log, aborted));
+        v1.MapGet("/workspaces/{key}/entries", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
+            ListEntries(key, path, runner, settings.Value, log, aborted));
+        v1.MapPost("/workspaces/{key}/checkpoints/{id}/restore", (string key, string id, ISandboxRunner runner, CancellationToken aborted) =>
+            Restore(key, id, runner, log, aborted));
+    }
+
+    private static async Task<IResult> Status(ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        try
+        {
+            return TypedResults.Ok(await runner.StatusAsync(aborted));
+        }
+        catch (Exception ex)
+        {
+            log.LogError("Status failed: {ExceptionType}", ex.GetType().Name);
+            return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
+        }
+    }
+
+    private static async Task<IResult> Run(string key, RunRequest? request, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (request is null) return BadRequest("The request has no body.");
+        if (string.IsNullOrWhiteSpace(request.Command)) return BadRequest("The command is empty.");
+        if (Bytes(request.Command) > SandboxLimits.MaxCommandBytes) return BadRequest("The command is too long.");
+        if (request.TimeoutSeconds is < 1 or > SandboxLimits.MaxTimeoutSeconds)
+            return BadRequest($"The timeout must be between 1 and {SandboxLimits.MaxTimeoutSeconds} seconds.");
+        if (request.Stdin is not null && Bytes(request.Stdin) > SandboxLimits.MaxStdinBytes) return BadRequest("The input is too long.");
+        if (request.Checkpoint is not null && !CheckpointId.IsValid(request.Checkpoint)) return BadCheckpoint();
+
+        // The request's whole budget, and the request's own abort token: a request the core gives up on stops its command.
+        var spec = new RunSpec(key, ["bash", "-lc", request.Command], request.Stdin,
+            TimeSpan.FromSeconds(request.TimeoutSeconds), SandboxLimits.MaxOutputBytes, request.Checkpoint);
+        RunResult result;
+        try
+        {
+            result = await runner.RunAsync(spec, aborted);
+        }
+        catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+        {
+            log.LogInformation("Run in {Workspace} was abandoned by the caller", key);
+            return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
+        }
+        catch (Exception ex)
+        {
+            log.LogError("Run in {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
+            return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
+        }
+        log.LogInformation("Run in {Workspace}: exit {ExitCode}, timed out {TimedOut}, {StdoutBytes} + {StderrBytes} bytes of output, cut {OutputCut}",
+            key, result.ExitCode, result.TimedOut, Bytes(result.Stdout), Bytes(result.Stderr), result.OutputCut);
+        return TypedResults.Ok(result);
+    }
+
+    private static async Task<IResult> ReadFile(string key, string? path, ISandboxRunner runner, SandboxSettings settings, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (!SandboxPath.TryNormalize(path, out var normalized, out var error)) return BadRequest(error);
+
+        var spec = new RunSpec(key, FileArgv.Read(normalized), null, FileBudget(settings), ReadOutputBytes, null);
+        var (result, failure) = await RunFileOperation("Read", spec, runner, log, aborted);
+        if (failure is not null) return failure;
+        switch (result!.ExitCode)
+        {
+            case 0: break;
+            case FileArgv.Missing: return Problem(StatusCodes.Status404NotFound, NothingThere);
+            case FileArgv.WrongKind: return BadRequest(NotAFile);
+            case FileArgv.Unreadable: return BadRequest(CantBeRead);
+            default: return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+        }
+
+        var stdout = result.Stdout;
+        var newline = stdout.IndexOf('\n');
+        if (newline < 0 || !long.TryParse(stdout.AsSpan(0, newline), NumberStyles.None, CultureInfo.InvariantCulture, out var size))
+            return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+
+        var text = stdout[(newline + 1)..];
+        var cut = result.OutputCut || size > SandboxLimits.MaxFileBytes || Bytes(text) > SandboxLimits.MaxFileBytes;
+        if (cut) text = FirstBytes(text, SandboxLimits.MaxFileBytes);
+        // The runner decodes output as UTF-8 with invalid sequences replaced by U+FFFD.
+        var binary = text.Contains('\0') || text.Contains('�');
+        return TypedResults.Ok(new FileContent(binary ? "" : text, size, cut, binary));
+    }
+
+    private static async Task<IResult> WriteFile(string key, string? path, WriteFileRequest? request, ISandboxRunner runner, SandboxSettings settings, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (!SandboxPath.TryNormalize(path, out var normalized, out var error)) return BadRequest(error);
+        if (normalized == ".") return BadRequest(NotAFile);
+        if (request is null) return BadRequest("The request has no body.");
+        if (request.Text is null) return BadRequest("The text is missing.");
+        if (Bytes(request.Text) > SandboxLimits.MaxFileBytes) return BadRequest("The text is too long.");
+        if (request.Checkpoint is not null && !CheckpointId.IsValid(request.Checkpoint)) return BadCheckpoint();
+
+        var spec = new RunSpec(key, FileArgv.Write(normalized), request.Text, FileBudget(settings), WriteOutputBytes, request.Checkpoint);
+        var (result, failure) = await RunFileOperation("Write", spec, runner, log, aborted);
+        if (failure is not null) return failure;
+        return result!.ExitCode == 0
+            ? TypedResults.Ok(new WriteFileResult(result.Checkpoint))
+            : Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+    }
+
+    private static async Task<IResult> ListEntries(string key, string? path, ISandboxRunner runner, SandboxSettings settings, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (!SandboxPath.TryNormalize(path, out var normalized, out var error)) return BadRequest(error);
+
+        var spec = new RunSpec(key, FileArgv.List(normalized), null, FileBudget(settings), SandboxLimits.MaxOutputBytes, null);
+        var (result, failure) = await RunFileOperation("List", spec, runner, log, aborted);
+        if (failure is not null) return failure;
+        switch (result!.ExitCode)
+        {
+            case 0: break;
+            case FileArgv.Missing: return Problem(StatusCodes.Status404NotFound, NothingThere);
+            case FileArgv.WrongKind: return BadRequest(NotAFolder);
+            default: return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+        }
+
+        var records = result.Stdout.Split('\0');
+        var entries = new List<FileEntry>();
+        // The last piece is what follows the last NUL: empty, or a record the output cap cut short.
+        foreach (var record in records.Take(records.Length - 1))
+        {
+            var fields = record.Split('\t', 3);
+            if (fields.Length != 3 || fields[2].Length == 0 || !long.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out var size))
+                continue;
+            entries.Add(new FileEntry(fields[2], Kind(fields[0]), size));
+        }
+        // Sorted, then capped: the first entries by name, not the first the directory happened to hold.
+        return TypedResults.Ok(entries.OrderBy(e => e.Name, StringComparer.Ordinal).Take(SandboxLimits.MaxEntries).ToArray());
+    }
+
+    private static async Task<IResult> Restore(string key, string id, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (!CheckpointId.IsValid(id)) return BadCheckpoint();
+        try
+        {
+            var restored = await runner.RestoreAsync(key, id, aborted);
+            log.LogInformation("Restore in {Workspace}: {Restored}", key, restored);
+            return restored ? TypedResults.NoContent() : Problem(StatusCodes.Status404NotFound, "There is no such checkpoint.");
+        }
+        catch (Exception ex)
+        {
+            log.LogError("Restore in {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
+            return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
+        }
+    }
+
+    /// <summary>The file operation itself, plus the wait for a checkpoint a write may ask for.</summary>
+    private static TimeSpan FileBudget(SandboxSettings settings) =>
+        TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds + settings.CheckpointWaitSeconds);
+
+    private static async Task<(RunResult? Result, IResult? Failure)> RunFileOperation(
+        string operation, RunSpec spec, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(aborted);
+        budget.CancelAfter(spec.Timeout);
+        try
+        {
+            var result = await runner.RunAsync(spec, budget.Token);
+            log.LogInformation("{Operation} in {Workspace}: exit {ExitCode}, timed out {TimedOut}, {StdoutBytes} bytes of output",
+                operation, spec.Workspace, result.ExitCode, result.TimedOut, Bytes(result.Stdout));
+            return result.TimedOut ? (null, Problem(StatusCodes.Status500InternalServerError, TookTooLong)) : (result, null);
+        }
+        catch (OperationCanceledException) when (!aborted.IsCancellationRequested)
+        {
+            log.LogWarning("{Operation} in {Workspace} ran out of time", operation, spec.Workspace);
+            return (null, Problem(StatusCodes.Status500InternalServerError, TookTooLong));
+        }
+        catch (Exception ex)
+        {
+            log.LogError("{Operation} in {Workspace} failed: {ExceptionType}", operation, spec.Workspace, ex.GetType().Name);
+            return (null, Problem(StatusCodes.Status500InternalServerError, CouldNotRun));
+        }
+    }
+
+    private static string Kind(string findType) => findType switch
+    {
+        "f" => "file",
+        "d" => "dir",
+        "l" => "link",
+        _ => "other",
+    };
+
+    private static int Bytes(string text) => Encoding.UTF8.GetByteCount(text);
+
+    /// <summary>The longest prefix of whole characters that fits in <paramref name="max"/> UTF-8 bytes.</summary>
+    private static string FirstBytes(string text, int max)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        if (bytes.Length <= max) return text;
+        var n = max;
+        while (n > 0 && (bytes[n] & 0xC0) == 0x80) n--;   // bytes[n] is the first byte left out; never split a character
+        return Encoding.UTF8.GetString(bytes, 0, n);
+    }
+
+    private static IResult BadKey() => BadRequest("That is not a workspace key.");
+    private static IResult BadCheckpoint() => BadRequest("That is not a checkpoint id.");
+    private static IResult BadRequest(string title) => Problem(StatusCodes.Status400BadRequest, title);
+    private static IResult Problem(int status, string title) => TypedResults.Problem(title: title, statusCode: status);
+}

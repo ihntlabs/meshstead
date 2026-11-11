@@ -1,0 +1,24 @@
+namespace Meshstead.Sandbox;
+
+/// <summary>Bound from the <c>Sandbox</c> section. The host refuses to start without a token of at least 32 characters and an endpoint.</summary>
+public sealed class SandboxSettings
+{
+    public const string Section = "Sandbox";
+    public const int MinTokenLength = 32;
+
+    /// <summary>The bearer token the core sends. A secret: never logged, never returned.</summary>
+    public string Token { get; set; } = "";
+    /// <summary>The engine's API socket, e.g. <c>unix:///run/podman/podman.sock</c>.</summary>
+    public string Endpoint { get; set; } = "";
+    public string Image { get; set; } = "localhost/meshstead-sandbox-runtime:local";
+    public string Prefix { get; set; } = "meshstead-ws";
+    public int IdleSeconds { get; set; } = 300;
+    public int MemoryMb { get; set; } = 1024;
+    public double Cpus { get; set; } = 1.0;
+    public int PidsLimit { get; set; } = 256;
+    public int TmpfsMb { get; set; } = 256;
+    public int KeepCheckpoints { get; set; } = 10;
+    public int CheckpointDays { get; set; } = 7;
+    public int CheckpointSeconds { get; set; } = 30;
+    public int CheckpointWaitSeconds { get; set; } = 15;
+}
