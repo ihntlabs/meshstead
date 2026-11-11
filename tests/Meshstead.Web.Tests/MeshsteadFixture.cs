@@ -4,6 +4,7 @@ using Marten;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Meshstead.Providers;
+using Meshstead.Tools;
 using Meshstead.Turns;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
@@ -27,6 +28,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
 
     public IAlbaHost Host { get; private set; } = null!;
     public FakeChatClient Model { get; } = new();
+    public TestTools Tools { get; } = new();
     public string ConnectionString { get; private set; } = "";
 
     /// <summary>
@@ -82,6 +84,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                     new OpenAiCompatibleClientFactory(ProviderConfiguration.Read(sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>())),
                     Model));
                 services.RunWolverineInSoloMode();
+                foreach (var tool in Tools.All) services.AddSingleton(tool);
                 services.AddAuthentication(o =>
                     {
                         o.DefaultScheme = TestAuthHandler.SchemeName;
@@ -96,6 +99,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public async Task ResetAsync()
     {
         Model.Reset();
+        Tools.Reset();
+        Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;
         var turns = Host.Services.GetRequiredService<TurnSettings>();
         turns.Timeout = TurnSettings.DefaultTimeout;
         turns.CommitDelays = CommitRetry.ProductionDelays;

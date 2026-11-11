@@ -1,0 +1,203 @@
+using System.Globalization;
+using System.Text.Json;
+using Marten;
+using JasperFx;
+using Meshstead.Messages;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Meshstead.Tools;
+
+/// <summary>
+/// Runs one tool call for the agent module and answers with a <see cref="ToolExecuted"/>, or with a
+/// <see cref="ToolApprovalNeeded"/> when the call must be approved first. The reply is cascaded back.
+/// This handler never throws: every path, including a broken tool, answers.
+/// </summary>
+public static class ExecuteToolHandler
+{
+    public const int MaxErrorChars = 2_048;
+
+    public static async Task<object> Handle(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
+        IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
+    {
+        // The scope a tool resolves from, one per message. (Wolverine 6 refuses a handler that takes IServiceProvider
+        // directly, so the handler opens the message's scope itself.)
+        await using var scope = scopes.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var ctx = cmd.Context.ToContext();
+        var room = Visibility.Of(Scope.Room(ctx.Room));
+        var name = cmd.Call.Tool;
+
+        try
+        {
+            if (!registry.TryGet(name, out var tool))
+                return Reply(cmd, ToolOutcome.Refused, $"There is no tool named '{name}'.", room);
+            if (!IsJsonObject(cmd.Call.ArgumentsJson))
+                return Reply(cmd, ToolOutcome.Refused, "The arguments were not a JSON object. Send the call again with valid JSON.", room);
+
+            var def = tool.Definition;
+            var claimed = def.Effect != ToolEffect.Read;
+            var runId = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
+
+            // A redelivery of a call that already started is answered from its run, before anything is checked
+            // again: the run may itself have changed what the approval or the deadline would say now.
+            if (claimed && await EarlierAnswerAsync(store, runId, def.Name, room, cmd, ct) is { } earlier)
+                return earlier;
+
+            var need = await tool.ApprovalNeededAsync(cmd.Call, ctx, services, ct);
+            if (need is null && def.Effect == ToolEffect.Destructive)
+                need = new ApprovalNeed($"{def.Name} can't be undone.", Scope.Person(ctx.Speaker));
+
+            if (!cmd.Approved)
+            {
+                if (need is not null)
+                    return new ToolApprovalNeeded(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, need.Reason, need.Target.ToString());
+            }
+            else if (need is null || !Scope.TryParse(cmd.ApprovedTarget, out var approved) || approved != need.Target)
+            {
+                return Reply(cmd, ToolOutcome.Refused, "What this would change is no longer what was approved. Ask again.", room);
+            }
+
+            if (claimed && clock.GetUtcNow() > cmd.StartBy)
+                return Reply(cmd, ToolOutcome.Failed, $"{def.Name} waited too long to start and was not run.", room);
+
+            if (claimed && !await ClaimAsync(store, runId, def.Name, clock, ct))
+            {
+                // Another delivery claimed it between our look and our insert.
+                return await EarlierAnswerAsync(store, runId, def.Name, room, cmd, ct)
+                       ?? Uncertain(cmd, def.Name, room);
+            }
+
+            var reply = await InvokeAsync(tool, cmd, ctx, room, services, settings, clock, logger, ct);
+
+            if (claimed) await FinishAsync(store, runId, def.Name, reply, clock, logger);
+            return reply;
+        }
+        catch (Exception e)
+        {
+            // Not the tool's own failure (that is handled in InvokeAsync): the lookup, the claim, or the approval check.
+            logger.LogError(e, "Tool call {CallId} ({Tool}) for turn {TurnId} could not be handled", cmd.Call.CallId, name, cmd.TurnId);
+            return Reply(cmd, ToolOutcome.Failed, $"{name} could not be run: something went wrong before it started.", room);
+        }
+    }
+
+    private static async Task<ToolExecuted> InvokeAsync(ITool tool, ExecuteTool cmd, TurnContext ctx, Visibility room, IServiceProvider services,
+        ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
+    {
+        var def = tool.Definition;
+        using var timeout = new CancellationTokenSource(def.Timeout, clock);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+
+        ToolResult? result;
+        try
+        {
+            // WaitAsync: a tool that ignores its token is still cut off at the timeout.
+            result = await tool.InvokeAsync(cmd.Call, ctx, services, linked.Token).WaitAsync(linked.Token);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // The handler itself was stopped (shutdown, or Wolverine's own execution timeout), not the tool's timeout.
+            var content = def.Effect == ToolEffect.Read
+                ? $"{def.Name} was stopped before it finished."
+                : UncertainText(def.Name);
+            return Reply(cmd, ToolOutcome.Failed, content, room);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            var seconds = def.Timeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+            return Reply(cmd, ToolOutcome.Failed, $"{def.Name} did not finish within {seconds} seconds.", room);
+        }
+        catch (Exception e)
+        {
+            logger.LogWarning(e, "Tool {Tool} failed on call {CallId} for turn {TurnId}", def.Name, cmd.Call.CallId, cmd.TurnId);
+            return Reply(cmd, ToolOutcome.Failed, Cut(e.Message, MaxErrorChars), room);
+        }
+
+        if (result is null)
+            return Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave no result.", room);
+
+        var text = result.Content ?? "";
+        var truncated = text.Length > settings.MaxResultChars;
+        if (truncated)
+            text = text[..settings.MaxResultChars] + $"\n[Result cut at {settings.MaxResultChars.ToString("N0", CultureInfo.InvariantCulture)} characters.]";
+        return Reply(cmd, result.Outcome, text, result.Visibility, truncated);
+    }
+
+    /// <summary>
+    /// Records that this call has started. The insert is unique, and committed on its own before the tool runs,
+    /// so of two deliveries of the same call only one gets true.
+    /// </summary>
+    private static async Task<bool> ClaimAsync(IDocumentStore store, string runId, string tool, TimeProvider clock, CancellationToken ct)
+    {
+        await using var session = store.LightweightSession();
+        session.Insert(new ToolRun { Id = runId, Tool = tool, StartedAt = clock.GetUtcNow() });
+        try
+        {
+            await session.SaveChangesAsync(ct);
+            return true;
+        }
+        catch (DocumentAlreadyExistsException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The answer for a call that has already started: its stored reply, or (when it has none) that it may or may
+    /// not have finished. Null when the call has not started.
+    /// </summary>
+    private static async Task<ToolExecuted?> EarlierAnswerAsync(IDocumentStore store, string runId, string tool, Visibility room,
+        ExecuteTool cmd, CancellationToken ct)
+    {
+        await using var query = store.QuerySession();
+        var run = await query.LoadAsync<ToolRun>(runId, ct);
+        if (run is null) return null;
+        return run.Reply ?? Uncertain(cmd, tool, room);
+    }
+
+    private static async Task FinishAsync(IDocumentStore store, string runId, string tool, ToolExecuted reply, TimeProvider clock, ILogger logger)
+    {
+        try
+        {
+            await using var session = store.LightweightSession();
+            var run = await session.LoadAsync<ToolRun>(runId) ?? new ToolRun { Id = runId, Tool = tool, StartedAt = clock.GetUtcNow() };
+            run.FinishedAt = clock.GetUtcNow();
+            run.Reply = reply;
+            session.Store(run);
+            // Not the handler's token: a call that ran must record its answer even while the handler is being stopped.
+            await session.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            // The answer still goes back; a later delivery would then be told the call may or may not have finished.
+            logger.LogError(e, "The answer of tool call {RunId} ({Tool}) could not be stored", runId, tool);
+        }
+    }
+
+    private static ToolExecuted Uncertain(ExecuteTool cmd, string tool, Visibility room) =>
+        Reply(cmd, ToolOutcome.Failed, UncertainText(tool), room);
+
+    private static string UncertainText(string tool) =>
+        $"{tool} may or may not have finished: it was interrupted. Check before trying again.";
+
+    private static ToolExecuted Reply(ExecuteTool cmd, ToolOutcome outcome, string content, Visibility visibility, bool truncated = false) =>
+        new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, visibility.Scope.ToString(),
+            [.. visibility.Tags.Order(StringComparer.Ordinal)], [.. visibility.SharedWith.Select(p => p.Value).Order()],
+            visibility.GuestVisible, truncated);
+
+    private static bool IsJsonObject(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static string Cut(string text, int max) => text.Length <= max ? text : text[..max];
+}

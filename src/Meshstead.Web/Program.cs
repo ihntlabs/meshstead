@@ -17,6 +17,7 @@ using JasperFx.Events;
 using JasperFx.Events.Projections;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Tools;
 using Meshstead.Turns;
 using Meshstead.Web;
 using Meshstead.Web.Admin;
@@ -69,6 +70,7 @@ builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 var turnTimeoutSeconds = builder.Configuration.GetValue("Meshstead:Turns:TimeoutSeconds", (int)TurnSettings.DefaultTimeout.TotalSeconds);
 builder.Services.AddSingleton(new TurnSettings { Timeout = TimeSpan.FromSeconds(turnTimeoutSeconds) });
 builder.Services.AddSingleton<TurnWriter>();
+builder.Services.AddMeshsteadTools();
 builder.Services.AddSingleton(_ =>
 {
     var s = builder.Configuration.GetSection("Meshstead:Engagement");
@@ -114,6 +116,7 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
+        opts.Schema.For<ToolRun>();
 
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
         opts.Projections.Add(new MessageRecordProjection(), ProjectionLifecycle.Inline);
@@ -130,7 +133,10 @@ builder.Services.AddMarten(sp =>
 builder.Host.UseWolverine(opts =>
 {
     opts.Discovery.IncludeAssembly(typeof(RunTurn).Assembly);
+    opts.Discovery.IncludeAssembly(typeof(ExecuteToolHandler).Assembly);
     opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext)));
+    // A tool's own timeout is far shorter; this is the backstop for one that ignores it.
+    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(ExecuteTool)));
 
     // One node. Turns are safe on any number of nodes (each claims its thread under the stream lock),
     // but ordering and live updates are not: see the README, "Running more than one instance".
@@ -146,6 +152,10 @@ builder.Host.UseWolverine(opts =>
     opts.MessagePartitioning
         .ByMessage<IThreadMessage>(x => x.ThreadId.ToString())
         .PublishToPartitionedLocalMessaging("turns", 16, topology => topology.MessagesImplementing<IThreadMessage>());
+    // Tool calls are not thread messages: one turn's calls may run side by side, and a slow tool must not hold
+    // up another thread's partition. Durable, so a call survives a restart (a write is then not run twice: ToolRun).
+    opts.PublishMessage<ExecuteTool>().ToLocalQueue("tools");
+    opts.LocalQueue("tools").UseDurableInbox().MaximumParallelMessages(8);
 
     // Under a test host the entry assembly is the test project; pin discovery to this one.
     opts.ApplicationAssembly = typeof(Program).Assembly;
