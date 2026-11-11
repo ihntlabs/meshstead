@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Web.Admin;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -177,6 +178,59 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
         var view = await ViewAsync(admin, "deepseek");
         view.GetProperty("keySet").GetBoolean().ShouldBeTrue();
         (view.TryGetProperty("keyLast4", out var last4) ? last4.ValueKind : JsonValueKind.Null).ShouldBe(JsonValueKind.Null);
+    }
+
+    [Fact]
+    public async Task a_key_too_short_to_scrub_is_refused()
+    {
+        var admin = (await f.SetupCircleAsync()).PersonId;
+        var tooShort = new string('k', ProviderErrors.MinScrubbedLength - 1);
+
+        (await SaveAsync(admin, key: tooShort, expect: 400)).ShouldContain("A key is at least 8 characters.");
+        (await Directory.FindAsync("deepseek", CancellationToken.None)).ShouldBeNull();
+        await SaveAsync(admin, key: new string('k', ProviderErrors.MinScrubbedLength));
+
+        // A short key can't replace a good one either.
+        await SaveAsync(admin, key: tooShort, expect: 400);
+        (await Directory.FindAsync("deepseek", CancellationToken.None))!.ApiKey.ShouldBe(new string('k', ProviderErrors.MinScrubbedLength));
+    }
+
+    [Theory]
+    [InlineData("abcdefghijk", null)]     // 11 characters
+    [InlineData("abcdefghijkl", "ijkl")]  // 12 characters
+    public async Task the_last_four_show_from_twelve_characters(string key, string? last4)
+    {
+        var admin = (await f.SetupCircleAsync()).PersonId;
+        await SaveAsync(admin, key: key);
+
+        var view = await ViewAsync(admin, "deepseek");
+        view.GetProperty("keySet").GetBoolean().ShouldBeTrue();
+        (view.TryGetProperty("keyLast4", out var shown) && shown.ValueKind == JsonValueKind.String ? shown.GetString() : null).ShouldBe(last4);
+    }
+
+    [Fact]
+    public void records_never_print_the_key()
+    {
+        new PutProvider("openai-compatible", StubUrl, Key).ToString().ShouldNotContain("SECRET");
+        new ProviderSettings("openai-compatible", StubUrl, Key).ToString().ShouldNotContain("SECRET");
+        new ResolvedProvider("deepseek", "openai-compatible", StubUrl, Key, "stored", true, "7890", false).ToString().ShouldNotContain("SECRET");
+    }
+
+    [Fact]
+    public async Task a_configured_name_wins_whatever_its_case()
+    {
+        var protector = f.Host.Services.GetRequiredService<ISecretProtector>();
+        await SeedAsync(new StoredProvider { Id = "deepseek", Kind = "openai-compatible", BaseUrl = StubUrl, ProtectedKey = protector.Protect(Key) });
+        var directory = new ProviderDirectory(
+            new Dictionary<string, ProviderSettings> { ["DeepSeek"] = new("openai-compatible", "https://configured.test/v1", "sk-configured-key") },
+            f.Host.Services.GetRequiredService<IDocumentStore>(), protector);
+
+        directory.IsConfigured("deepseek").ShouldBeTrue();
+        var found = (await directory.FindAsync("deepseek", CancellationToken.None)).ShouldNotBeNull();
+        found.Source.ShouldBe("config");
+        found.BaseUrl.ShouldBe("https://configured.test/v1");
+        var listed = (await directory.ListAsync(CancellationToken.None)).ShouldHaveSingleItem();
+        listed.Source.ShouldBe("config");
     }
 
     [Theory]

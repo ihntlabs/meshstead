@@ -13,7 +13,11 @@ namespace Meshstead.Web.Admin;
 /// The body of PUT /api/admin/providers/{name}. An empty or missing <c>ApiKey</c> keeps the provider's
 /// current key; a new provider needs one.
 /// </summary>
-public sealed record PutProvider(string Kind, string? BaseUrl, string? ApiKey);
+public sealed record PutProvider(string Kind, string? BaseUrl, string? ApiKey)
+{
+    /// <summary>Leaves the key out, so the record never prints it.</summary>
+    public override string ToString() => $"{nameof(PutProvider)} {{ Kind = {Kind}, BaseUrl = {BaseUrl} }}";
+}
 
 public static class PutProviderEndpoint
 {
@@ -29,6 +33,9 @@ public static class PutProviderEndpoint
             return new ProblemDetails { Status = 400, Title = "A provider's address is an absolute http or https URL." };
         if (Key(cmd) is null && existing is null)
             return new ProblemDetails { Status = 400, Title = "A new provider needs an API key." };
+        // A shorter key couldn't be scrubbed from a provider's error, so it could leak into a reason or a log.
+        if (Key(cmd) is { Length: < ProviderErrors.MinScrubbedLength })
+            return new ProblemDetails { Status = 400, Title = $"A key is at least {ProviderErrors.MinScrubbedLength} characters." };
         return WolverineContinue.NoProblems;
     }
 

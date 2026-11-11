@@ -28,7 +28,11 @@ public interface IAgentChatClientFactory
 public sealed record ProviderModels(IReadOnlyList<string>? Models, string? Error = null);
 
 /// <summary>One entry under <c>Meshstead:Providers:&lt;name&gt;</c>.</summary>
-public sealed record ProviderSettings(string Kind, string? BaseUrl, string? ApiKey);
+public sealed record ProviderSettings(string Kind, string? BaseUrl, string? ApiKey)
+{
+    /// <summary>Leaves the key out, so the record never prints it.</summary>
+    public override string ToString() => $"{nameof(ProviderSettings)} {{ Kind = {Kind}, BaseUrl = {BaseUrl} }}";
+}
 
 public static class ProviderKinds
 {
