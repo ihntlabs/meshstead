@@ -108,4 +108,20 @@ public class FakeSandboxTests
         sandbox.OnRead.ShouldBeNull();
         (await sandbox.RunAsync("w", new RunRequest("ls", null, 1), default)).ExitCode.ShouldBe(0);
     }
+
+    [Fact]
+    public async Task a_path_marked_cut_reads_with_the_size_given_and_its_text_cut()
+    {
+        var sandbox = new FakeSandbox();
+        await sandbox.WriteFileAsync("w", "big.log", new WriteFileRequest("start"), default);
+        sandbox.MarkCut("w", "big.log", 5_000_000);
+
+        var read = (await sandbox.ReadFileAsync("w", "big.log", default))!;
+        sandbox.Reset();
+        await sandbox.WriteFileAsync("w", "big.log", new WriteFileRequest("start"), default);
+        var after = (await sandbox.ReadFileAsync("w", "big.log", default))!;
+
+        (read.Text, read.Size, read.Cut).ShouldBe(("start", 5_000_000L, true));
+        (after.Size, after.Cut).ShouldBe((5L, false));
+    }
 }

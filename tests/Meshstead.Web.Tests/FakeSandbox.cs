@@ -37,6 +37,9 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>Paths whose content <see cref="ReadFileAsync"/> reports as binary.</summary>
     private readonly Dictionary<string, HashSet<string>> _binary = new();
 
+    /// <summary>Paths whose read is reported as cut: the size the sandbox says the file has, while the text is only what is stored.</summary>
+    private readonly Dictionary<string, Dictionary<string, long>> _cut = new();
+
     /// <summary>Non-file entries (kind "dir" or "link") a listing reports, by name.</summary>
     private readonly Dictionary<string, Dictionary<string, string>> _entries = new();
 
@@ -49,6 +52,12 @@ public sealed class FakeSandbox : ISandboxClient
     public void MarkBinary(string workspace, string path)
     {
         lock (Gate) GetOrAdd(_binary, workspace).Add(path);
+    }
+
+    /// <summary>Reads of this path report <paramref name="size"/> as the file's size and the text as cut short of it.</summary>
+    public void MarkCut(string workspace, string path, long size)
+    {
+        lock (Gate) GetOrAdd(_cut, workspace)[path] = size;
     }
 
     public void AddEntry(string workspace, string name, string kind)
@@ -65,6 +74,7 @@ public sealed class FakeSandbox : ISandboxClient
             Runs.Clear();
             Restores.Clear();
             _binary.Clear();
+            _cut.Clear();
             _entries.Clear();
         }
         OnRun = (workspace, request) => new RunResult(0, "", "", false, false);
@@ -117,6 +127,8 @@ public sealed class FakeSandbox : ISandboxClient
         {
             if (Files.GetValueOrDefault(workspace)?.TryGetValue(path, out var text) is not true) return null;
             var binary = _binary.GetValueOrDefault(workspace)?.Contains(path) is true;
+            if (_cut.GetValueOrDefault(workspace)?.TryGetValue(path, out var size) is true)
+                return new FileContent(text, size, true, binary);
             return new FileContent(text, text.Length, false, binary);
         }
     }
