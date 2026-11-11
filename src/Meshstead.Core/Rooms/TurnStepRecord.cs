@@ -80,7 +80,8 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                     Version = e.Version,
                     Calls = [.. d.Calls.Select(c => new StepCall { CallId = c.CallId, Tool = c.Tool, ArgumentsJson = c.ArgumentsJson, State = StepCallState.Running })],
                 };
-            case ToolCallCompleted c when snapshot?.Calls.Find(x => x.CallId == c.CallId) is { } done:
+            // The first call with this id not yet done: two calls that share an id in one step each get their own result.
+            case ToolCallCompleted c when snapshot?.Calls.Find(x => x.CallId == c.CallId && x.State != StepCallState.Done) is { } done:
                 done.State = StepCallState.Done;
                 done.Outcome = c.Outcome;
                 done.Content = c.Content;

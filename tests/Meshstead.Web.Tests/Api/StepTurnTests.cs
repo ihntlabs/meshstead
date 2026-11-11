@@ -1,4 +1,5 @@
 using Meshstead.Circles;
+using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -537,7 +538,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
             new DecideNext(fam.PJThread, TurnFor(trigger), 1),
             services.GetRequiredService<IDocumentStore>(), new BrokenSnapshots(),
             scope.ServiceProvider.GetRequiredService<IConversationReader>(),
-            services.GetRequiredService<IAgentChatClientFactory>(), services.GetRequiredService<ITurnNotifier>(),
+            services.GetRequiredService<IAgentChatClientFactory>(), services.GetRequiredService<IToolCatalog>(), services.GetRequiredService<ITurnNotifier>(),
             services.GetRequiredService<TurnWriter>(), Settings, TimeProvider.System,
             NullLogger<DecideNext>.Instance, CancellationToken.None));
 
@@ -545,13 +546,15 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Started);
     }
 
-    public static TheoryData<string> ThreadMessages => new() { nameof(RunTurn), nameof(DecideNext), nameof(CheckTurn) };
+    public static TheoryData<string> ThreadMessages => new() { nameof(RunTurn), nameof(DecideNext), nameof(CheckTurn), nameof(ToolExecuted), nameof(ToolApprovalNeeded) };
 
     private static Meshstead.Messages.IThreadMessage For(string type, Guid thread) => type switch
     {
         nameof(RunTurn) => new RunTurn(thread, Guid.NewGuid(), "jules"),
         nameof(DecideNext) => new DecideNext(thread, Guid.NewGuid(), 1),
         nameof(CheckTurn) => new CheckTurn(thread, Guid.NewGuid()),
+        nameof(ToolExecuted) => new ToolExecuted(thread, Guid.NewGuid(), 1, "c1", ToolOutcome.Succeeded, "", "", [], [], false, false),
+        nameof(ToolApprovalNeeded) => new ToolApprovalNeeded(thread, Guid.NewGuid(), 1, "c1", "why", ""),
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, null),
     };
 

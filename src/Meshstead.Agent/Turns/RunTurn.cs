@@ -32,6 +32,16 @@ public sealed class TurnSettings
     /// <summary>The most steps (model decisions) one turn may take.</summary>
     public int MaxSteps { get; set; } = 12;
 
+    /// <summary>How long after a decision its tool calls may still start. Past it, a call that changes anything is not run.</summary>
+    public static readonly TimeSpan DefaultToolStartWindow = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// How long a step's tool calls have to start, from the decision that asked for them. It plus the tools
+    /// queue's 90 s execution limit must stay inside the lease, so no call can start after its turn could have
+    /// been closed as interrupted. Tests shorten it.
+    /// </summary>
+    public TimeSpan ToolStartWindow { get; set; } = DefaultToolStartWindow;
+
     /// <summary>
     /// How long a turn's lease must last: the turn's timeout plus a minute of headroom. It runs from the
     /// turn's last activity (<see cref="Meshstead.Rooms.TurnRecord.LastActivityAt"/>), not from its start.

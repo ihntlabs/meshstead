@@ -10,7 +10,8 @@ namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
 /// The tools side of one round trip: <see cref="ExecuteTool"/> in, <see cref="ToolExecuted"/> or
-/// <see cref="ToolApprovalNeeded"/> out. Nothing handles the replies yet, so they are read from the tracked session.
+/// <see cref="ToolApprovalNeeded"/> out. The replies are read from the tracked session; the turn side that handles
+/// them finds no turn here and writes nothing (see ToolTurnTests).
 /// </summary>
 [Collection("meshstead")]
 public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime

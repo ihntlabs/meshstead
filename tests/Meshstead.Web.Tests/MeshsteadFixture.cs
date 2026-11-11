@@ -108,6 +108,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         // One attempt per provider call unless a test asks for retries, so failure tests see one failure.
         turns.RetryDelays = [];
         turns.MaxSteps = 12;
+        turns.ToolStartWindow = TurnSettings.DefaultToolStartWindow;
         var engagement = Host.Services.GetRequiredService<Meshstead.Addressing.EngagementSettings>();
         engagement.Idle = Meshstead.Addressing.EngagementSettings.DefaultIdle;
         engagement.DriftMessages = Meshstead.Addressing.EngagementSettings.DefaultDriftMessages;

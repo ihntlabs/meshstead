@@ -4,6 +4,7 @@ using Meshstead.Addressing;
 using Meshstead.Agents;
 using Meshstead.Circles;
 using Meshstead.Rooms;
+using Meshstead.Tools;
 using Meshstead.Turns;
 
 namespace Meshstead.Web.Chat;
@@ -42,6 +43,14 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     /// <summary>The step will be tried again: clients drop what it streamed so far.</summary>
     public Task StepRetrying(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnReset", new { turnId = ctx.Turn.Value });
+
+    /// <summary>A tool call started. Sent to current room members only, like <see cref="TurnStarted"/>.</summary>
+    public Task ToolStarted(TurnContext ctx, string callId, string tool) =>
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "toolStarted", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, tool });
+
+    /// <summary>A tool call finished. Carries how it ended, never its content (which has its own visibility).</summary>
+    public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) =>
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "toolFinished", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, outcome });
 
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });

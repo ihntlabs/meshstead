@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging;
 using Meshstead.Rooms;
+using Meshstead.Tools;
 
 namespace Meshstead.Turns;
 
@@ -17,6 +18,10 @@ public interface ITurnNotifier
     Task TurnFailed(TurnContext ctx, string userMessage, string detail, bool everyone = true);
     /// <summary>A step's model call failed and will be tried again: whatever it streamed so far is void.</summary>
     Task StepRetrying(TurnContext ctx);
+    /// <summary>A tool call was sent to run. Refused calls never start, so they are not announced.</summary>
+    Task ToolStarted(TurnContext ctx, string callId, string tool);
+    /// <summary>A tool call that was sent to run has its result stored. Says how it ended, never what it returned.</summary>
+    Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome);
 }
 
 public sealed class NullTurnNotifier : ITurnNotifier
@@ -27,6 +32,8 @@ public sealed class NullTurnNotifier : ITurnNotifier
     public Task TurnCompleted(TurnContext ctx) => Task.CompletedTask;
     public Task TurnFailed(TurnContext ctx, string userMessage, string detail, bool everyone = true) => Task.CompletedTask;
     public Task StepRetrying(TurnContext ctx) => Task.CompletedTask;
+    public Task ToolStarted(TurnContext ctx, string callId, string tool) => Task.CompletedTask;
+    public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) => Task.CompletedTask;
 }
 
 /// <summary>How the turn handlers send live updates: best-effort, and in the same words everywhere.</summary>

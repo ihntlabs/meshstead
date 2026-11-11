@@ -46,12 +46,13 @@ public static class RoomTestData
         return (await r.ReadAsJsonAsync<ThreadRef>())!.ThreadId;
     }
 
-    public static async Task<Family> FamilyAsync(this MeshsteadFixture f, string provider = "echo")
+    /// <summary><paramref name="tools"/>: the tools jules may call (none by default).</summary>
+    public static async Task<Family> FamilyAsync(this MeshsteadFixture f, string provider = "echo", string[]? tools = null)
     {
         var setup = await f.SetupCircleAsync("Jeff");
         var amanda = (await f.AddPersonAsync(setup.PersonId, "Amanda")).PersonId;
         var gus = (await f.AddPersonAsync(setup.PersonId, "Gus", Meshstead.Circles.CircleRole.Guest)).PersonId;
-        await f.CreateAgentAsync(setup.PersonId, provider: provider);
+        await f.CreateAgentAsync(setup.PersonId, provider: provider, tools: tools);
         var g = await f.CreateGroupRoomAsync(setup.PersonId, "Family", [setup.PersonId, amanda], ["jules"]);
         var pj = await f.PrivateRoomAsync(setup.PersonId);
         var gThread = await f.StartThreadAsync(setup.PersonId, g);

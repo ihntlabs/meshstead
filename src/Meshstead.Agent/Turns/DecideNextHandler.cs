@@ -1,10 +1,13 @@
 using System.Text;
+using System.Text.Json;
 using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Meshstead.Circles;
+using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Tools;
 using Wolverine;
 
 namespace Meshstead.Turns;
@@ -15,15 +18,28 @@ namespace Meshstead.Turns;
 /// guards every write, under the thread lock, so a repeated or late message changes nothing. A transient
 /// provider error is retried by scheduling this same message again: no worker waits out the delay. Writes
 /// are explicit, so a failure is recorded and a partial reply never is.
+/// <para>
+/// The model is offered the agent's own tools, as declarations only: nothing here invokes a function. A
+/// decision with tool calls is stored with every call; the calls that may run go to the tools queue in the
+/// same transaction, and the rest are refused at once. Past <see cref="TurnSettings.MaxSteps"/> nothing is
+/// offered, calls are ignored, and the step is the turn's last.
+/// </para>
 /// </summary>
 public static class DecideNextHandler
 {
+    /// <summary>The note that ends the prompt of the one step past the limit.</summary>
+    public const string StepLimitNote = "You have used all your tool steps for this message. Answer now with what you have.";
+
+    public const string UsedCallId = "That call id was already used.";
+    public const string CutOffArguments = "The arguments were cut off or were not valid JSON. Send the call again.";
+
     public static async Task Handle(
         DecideNext cmd,
         IDocumentStore store,
         ICircleSnapshotSource snapshots,
         IConversationReader reader,
         IAgentChatClientFactory providers,
+        IToolCatalog catalog,
         ITurnNotifier notifier,
         TurnWriter writer,
         TurnSettings settings,
@@ -68,8 +84,18 @@ public static class DecideNextHandler
         var mode = record.Mode ?? TurnMode.Required;
         var optional = mode == TurnMode.Optional;
 
+        // What the model may call this step. The step past the limit is offered nothing, so it must answer.
+        var atLimit = cmd.Step > settings.MaxSteps;
+        var agentTools = catalog.For(agent.Tools);
+        IReadOnlyList<ToolDefinition> offered = atLimit ? []
+            : optional ? agentTools.Where(t => t.Effect == ToolEffect.Read).ToList()
+            : agentTools;
+
         // From here on the step always ends: decided, retried, or the turn failed.
         string? reply;
+        string? text = null;
+        List<FunctionCallContent> calls = [];
+        var cutOff = false;
         TokenUsage usage;
         List<string> sourceTags;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -77,31 +103,56 @@ public static class DecideNextHandler
         {
             timeout.CancelAfter(settings.Timeout);
 
-            var history = PromptHistory.Arrange(
-                await reader.ReadAsync(ctx.Thread, ctx.Audience, circle, TurnSettings.HistoryLimit, timeout.Token), trigger, includeLater: optional);
-            sourceTags = history.SelectMany(m => m.Tags).Distinct(StringComparer.Ordinal).ToList();
-            var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly);
+            var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, circle, timeout.Token);
+            var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: optional);
+            var steps = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)])
+                .Select(e => e.Step).OfType<TurnStepRecord>().ToList();
+            sourceTags = SourceTags(history, steps);
+            // The tool-results rule depends only on the agent's tools and what the prompt holds, never on the
+            // step, so the system head stays byte-identical from step to step (the provider's cache stays warm).
+            var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
+                steps, toolsOffered: agentTools.Count > 0 || steps.Count > 0);
+            if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
+            var declarations = offered.Select(Declaration).ToList();
             var client = providers.Create(agent);
 
             UsageDetails? reported;
             if (optional)
             {
-                (reply, reported) = await AskOptionalAsync(client, prompt, timeout.Token);
+                ChatResponse response;
+                (reply, response) = await AskOptionalAsync(client, prompt, declarations, timeout.Token);
+                reported = response.Usage;
+                // A send_message ends the turn whatever else came with it; so does the step past the limit.
+                if (reply is null && !atLimit && !response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Any(IsSendMessage))
+                {
+                    calls = Calls(response);
+                    cutOff = response.FinishReason == ChatFinishReason.Length;
+                }
             }
             else
             {
-                var text = new StringBuilder();
-                reported = null;
-                await foreach (var update in client.GetStreamingResponseAsync(prompt, cancellationToken: timeout.Token))
+                var streamed = new StringBuilder();
+                var updates = new List<ChatResponseUpdate>();
+                var options = declarations.Count > 0 ? new ChatOptions { Tools = [.. declarations], ToolMode = ChatToolMode.Auto } : null;
+                await foreach (var update in client.GetStreamingResponseAsync(prompt, options, timeout.Token))
                 {
-                    foreach (var u in update.Contents.OfType<UsageContent>()) (reported ??= new UsageDetails()).Add(u.Details);
+                    updates.Add(update);
                     if (string.IsNullOrEmpty(update.Text)) continue;
-                    text.Append(update.Text);
+                    streamed.Append(update.Text);
                     await TurnNotices.NotifyAsync(logger, () => notifier.Delta(ctx, update.Text));
                 }
 
-                reply = text.ToString();
-                if (reply.Length == 0) throw new InvalidOperationException("The model returned an empty reply.");
+                var response = updates.ToChatResponse();
+                reported = response.Usage;
+                text = streamed.Length == 0 ? null : streamed.ToString();
+                // Past the limit any calls are ignored: the text is the answer, or there is none.
+                if (!atLimit)
+                {
+                    calls = Calls(response);
+                    cutOff = response.FinishReason == ChatFinishReason.Length;
+                }
+                reply = calls.Count > 0 ? null : text;
+                if (reply is null && calls.Count == 0 && !atLimit) throw new InvalidOperationException("The model returned an empty reply.");
             }
             usage = new TokenUsage(agent.Provider, agent.Model, reported?.InputTokenCount, reported?.OutputTokenCount, reported?.CachedInputTokenCount);
         }
@@ -139,6 +190,23 @@ public static class DecideNextHandler
         // that is retried, because the reply cannot be bought twice. It is outside the catch above, so
         // an error here never reaches TurnFailed until the retries are spent.
         var now = clock.GetUtcNow();
+
+        if (calls.Count > 0)
+        {
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, calls, cutOff, offered, usage, sourceTags, now,
+                Live, writer, notifier, settings, logger, ct, FailAsync);
+            return;
+        }
+
+        if (atLimit && !optional && reply is null)
+        {
+            // A hard stop: the step past the limit gave no answer, and there is never another step.
+            var reason = $"step limit: no answer after {settings.MaxSteps} tool steps";
+            logger.LogWarning("Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
+            await FailAsync(reason, new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, null, [], usage, sourceTags, now));
+            return;
+        }
+
         var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, sourceTags, now);
         var posted = reply is null ? null : new MessagePosted(
             Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Circle.Value,
@@ -194,14 +262,20 @@ public static class DecideNextHandler
         });
         if (!optional) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
 
-        async Task FailAsync(string reason)
+        async Task FailAsync(string reason, TurnStepDecided? decided = null)
         {
             // Only while the step is still the turn's: a turn already closed as interrupted was failed
-            // (and announced) by whoever closed it.
+            // (and announced) by whoever closed it. A decision that ends in failure is stored with it, so
+            // what the step cost is kept.
             bool failed;
             try
             {
-                failed = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, Append(new TurnFailed(cmd.TurnId, reason)), CancellationToken.None);
+                failed = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
+                {
+                    if (decided is not null) w.Stream.AppendOne(decided);
+                    w.Stream.AppendOne(new TurnFailed(cmd.TurnId, reason));
+                    return ValueTask.CompletedTask;
+                }, CancellationToken.None);
             }
             catch (Exception e)
             {
@@ -217,26 +291,133 @@ public static class DecideNextHandler
         }
     }
 
+    /// <summary>
+    /// Stores a decision that asked for tool calls, with every call. Under the thread lock, each call is refused
+    /// at once when its id was used before in the turn or appears twice in this response, when its arguments
+    /// were cut off or are not valid JSON (or the whole response hit the output limit), or when its tool was
+    /// not offered; every other call goes on the outbox to the tools queue, committed with the decision. When
+    /// nothing is left running (every call refused) the next step is sent in the same write.
+    /// </summary>
+    private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text,
+        List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, TokenUsage usage, List<string> sourceTags,
+        DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
+        ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail)
+    {
+        var requested = calls.Select(c => new RequestedCall(c.CallId, c.Name, ArgumentsJson(c))).ToList();
+        var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, requested, usage, sourceTags, now);
+        var offeredNames = offered.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        var repeated = requested.GroupBy(c => c.CallId, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        var startBy = now + settings.ToolStartWindow;
+        var wire = TurnContextWire.From(ctx);
+        var refusedVisibility = Visibility.Of(Scope.Room(ctx.Room));
+        var started = new List<RequestedCall>();
+
+        bool saved;
+        try
+        {
+            saved = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, live, async w =>
+            {
+                started.Clear();
+                var used = w.Record!.CallIds.ToHashSet(StringComparer.Ordinal);
+                w.Stream.AppendOne(decided);
+
+                var open = new List<OpenCall>();
+                for (var i = 0; i < calls.Count; i++)
+                {
+                    var call = requested[i];
+                    var refusal =
+                        used.Contains(call.CallId) || repeated.Contains(call.CallId) ? UsedCallId
+                        : calls[i].Exception is not null || cutOff ? CutOffArguments
+                        : !offeredNames.Contains(call.Tool) ? $"{call.Tool} isn't available here."
+                        : null;
+                    if (refusal is not null)
+                    {
+                        w.Stream.AppendOne(Completed(cmd, call.CallId, ToolOutcome.Refused, refusal, refusedVisibility, now));
+                        continue;
+                    }
+
+                    await w.Outbox.PublishAsync(new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
+                        new ToolCall(call.CallId, call.Tool, call.ArgumentsJson), wire, startBy));
+                    open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = call.ArgumentsJson });
+                    started.Add(call);
+                }
+
+                // Decided from the state after this write: the turn is running, and only the calls sent are open.
+                if (TurnProgress.After(TurnStatus.Started, open) == NextMove.Decide)
+                    await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
+            }, ct);
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Step {Step} of turn {TurnId} was decided but could not be saved.", cmd.Step, ctx.Turn);
+            await fail("could not save the step", null);
+            return;
+        }
+
+        if (!saved)
+        {
+            logger.LogWarning("Turn {TurnId} was closed before step {Step} could be saved; dropping it.", ctx.Turn, cmd.Step);
+            return;
+        }
+        foreach (var call in started)
+            await TurnNotices.NotifyAsync(logger, () => notifier.ToolStarted(ctx, call.CallId, call.Tool));
+    }
+
+    /// <summary>A finished call as stored on the thread, with the visibility its content carries.</summary>
+    internal static ToolCallCompleted Completed(DecideNext cmd, string callId, ToolOutcome outcome, string content, Visibility visibility, DateTimeOffset at) =>
+        new(cmd.TurnId, cmd.Step, callId, outcome, content, visibility.Scope.ToString(),
+            [.. visibility.Tags.Order(StringComparer.Ordinal)], [.. visibility.SharedWith.Select(p => p.Value).Order()],
+            visibility.GuestVisible, false, at);
+
+    /// <summary>The distinct tags of every message and every readable step result the prompt holds.</summary>
+    private static List<string> SourceTags(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps) =>
+        history.SelectMany(m => m.Tags)
+            .Concat(steps.SelectMany(s => s.Calls)
+                .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
+                .SelectMany(c => c.Tags))
+            .Distinct(StringComparer.Ordinal).ToList();
+
+    /// <summary>A tool as the model sees it: name, description and schema, and nothing that can be invoked.</summary>
+    private static AIFunctionDeclaration Declaration(ToolDefinition tool)
+    {
+        using var schema = JsonDocument.Parse(tool.ParametersSchema);
+        return AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description, schema.RootElement.Clone());
+    }
+
+    private static List<FunctionCallContent> Calls(ChatResponse response) =>
+        response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ToList();
+
+    /// <summary>The call's arguments as JSON text; empty when the provider could not parse them.</summary>
+    private static string ArgumentsJson(FunctionCallContent call) =>
+        call.Exception is not null ? ""
+        : call.Arguments is null ? "{}"
+        : JsonSerializer.Serialize(call.Arguments, AIJsonUtilities.DefaultOptions);
+
+    private static bool IsSendMessage(FunctionCallContent c) => c.Name == PromptBuilder.SendMessageTool;
+
     private static Func<TurnWrite, ValueTask> Append(object e) => w =>
     {
         w.Stream.AppendOne(e);
         return ValueTask.CompletedTask;
     };
 
-    private static readonly AIFunction SendMessage = AIFunctionFactory.Create(
-        (string text) => text, PromptBuilder.SendMessageTool, "Post a message to the group conversation. Call it only when you have something to say.");
+    private static readonly AIFunctionDeclaration SendMessage = AIFunctionFactory.CreateDeclaration(
+        PromptBuilder.SendMessageTool, "Post a message to the group conversation. Call it only when you have something to say.",
+        JsonDocument.Parse("""{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}""").RootElement.Clone());
 
     /// <summary>
-    /// One non-streamed call offering only <c>send_message</c>. Its text is the reply; no call (plain
-    /// text included) is silence. The function is never invoked: Meshstead reads the call itself.
+    /// One non-streamed call offering <paramref name="tools"/> and <c>send_message</c>. The text of a
+    /// <c>send_message</c> call is the reply; no such call (plain text included) is silence. Nothing is
+    /// invoked: Meshstead reads the calls itself.
     /// </summary>
-    private static async Task<(string? Reply, UsageDetails? Usage)> AskOptionalAsync(IChatClient client, IList<ChatMessage> prompt, CancellationToken ct)
+    private static async Task<(string? Reply, ChatResponse Response)> AskOptionalAsync(IChatClient client, IList<ChatMessage> prompt,
+        IReadOnlyList<AIFunctionDeclaration> tools, CancellationToken ct)
     {
-        var response = await client.GetResponseAsync(prompt, new ChatOptions { Tools = [SendMessage], ToolMode = ChatToolMode.Auto }, ct);
-        var call = response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>()
-            .FirstOrDefault(c => c.Name == PromptBuilder.SendMessageTool);
+        var response = await client.GetResponseAsync(prompt, new ChatOptions { Tools = [.. tools, SendMessage], ToolMode = ChatToolMode.Auto }, ct);
+        var call = response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().FirstOrDefault(IsSendMessage);
         var text = call?.Arguments is { } args && args.TryGetValue("text", out var value) ? value?.ToString() : null;
-        return (string.IsNullOrWhiteSpace(text) ? null : text, response.Usage);
+        return (string.IsNullOrWhiteSpace(text) ? null : text, response);
     }
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];

@@ -33,6 +33,8 @@ public sealed class TestTools
 
     public void Reset()
     {
+        Echo.Runs = 0;
+        Secret.BeforeRun = null;
         Danger.Runs = 0;
         Target.Runs = 0;
         Target.Resolves = null;
@@ -59,11 +61,14 @@ public sealed class TestTools
         public abstract Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct);
     }
 
-    /// <summary>Read. Returns its <c>text</c> argument, scoped to the room.</summary>
+    /// <summary>Read. Returns its <c>text</c> argument, scoped to the room. Counts its runs.</summary>
     public sealed class EchoTool() : TestTool("echo_tool", ToolEffect.Read, TextSchema)
     {
+        public int Runs;
+
         public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
         {
+            Interlocked.Increment(ref Runs);
             using var args = JsonDocument.Parse(call.ArgumentsJson);
             var text = args.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
             return Task.FromResult(ToolResult.Ok(text, Room(ctx)));
@@ -140,11 +145,16 @@ public sealed class TestTools
         }
     }
 
-    /// <summary>Read. Returns something only the speaker may see.</summary>
+    /// <summary>Read. Returns something only the speaker may see. <see cref="BeforeRun"/>, when set, runs first (a gate).</summary>
     public sealed class SecretTool() : TestTool("secret_tool", ToolEffect.Read)
     {
-        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-            Task.FromResult(ToolResult.Ok("code 4242", Visibility.Of(Scope.Person(ctx.Speaker))));
+        public Func<Task>? BeforeRun;
+
+        public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            if (BeforeRun is { } gate) await gate();
+            return ToolResult.Ok("code 4242", Visibility.Of(Scope.Person(ctx.Speaker)));
+        }
     }
 
     /// <summary>Read. Returns something scoped to the room and tagged <c>employer</c>.</summary>

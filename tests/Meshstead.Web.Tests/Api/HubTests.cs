@@ -13,7 +13,7 @@ namespace Meshstead.Web.Tests.Api;
 /// <summary>A test client: every server event is recorded as (name, payload) in arrival order.</summary>
 public sealed class HubClient : IAsyncDisposable
 {
-    public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged"];
+    public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished"];
     public static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
     private readonly ConcurrentQueue<(string Name, JsonElement Payload)> _received = new();
@@ -322,4 +322,42 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         await amanda.WaitForAsync((n, p) => Is(n, p, "messagePosted", "dinner at 6"));
         amanda.Received.ShouldNotContain(e => e.Name == "messagePosted" && e.Payload.GetProperty("text").GetString() == "bonus is 9000");
     }
+
+    [Fact]
+    public async Task tool_activity_reaches_room_members_only()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["echo_tool"]);
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        await jeff.JoinAsync(fam.GThread);
+        await amanda.JoinAsync(fam.GThread);
+        await SetPeopleDirectlyAsync(fam.G, fam.Jeff); // Amanda's connection is still in the thread's group
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "echo_tool", """{"text":"hi"}""")]), new FakeStep("done"));
+
+        await Post(fam.Jeff, fam.GThread, "@jules go");
+        await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+
+        var events = jeff.Received.ToList();
+        var startedAt = events.FindIndex(e => e.Name == "toolStarted");
+        var finishedAt = events.FindIndex(e => e.Name == "toolFinished");
+        // Both arrive before the turn ends. Their order is not promised: the call can finish before the decision's
+        // own toolStarted goes out, since that is sent only after the decision (and its outbox) commits.
+        startedAt.ShouldBeGreaterThanOrEqualTo(0);
+        finishedAt.ShouldBeGreaterThanOrEqualTo(0);
+        var turnId = events.First(e => e.Name == "turnStarted").Payload.GetProperty("turnId").GetGuid();
+
+        var started = events[startedAt].Payload;
+        started.GetProperty("threadId").GetGuid().ShouldBe(fam.GThread);
+        started.GetProperty("turnId").GetGuid().ShouldBe(turnId);
+        started.GetProperty("callId").GetString().ShouldBe("c1");
+        started.GetProperty("tool").GetString().ShouldBe("echo_tool");
+        var finished = events[finishedAt].Payload;
+        finished.GetProperty("threadId").GetGuid().ShouldBe(fam.GThread);
+        finished.GetProperty("turnId").GetGuid().ShouldBe(turnId);
+        finished.GetProperty("callId").GetString().ShouldBe("c1");
+        finished.GetProperty("outcome").GetString().ShouldBe("Succeeded");
+
+        amanda.Received.ShouldBeEmpty();
+    }
 }
+

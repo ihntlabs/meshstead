@@ -1,21 +1,66 @@
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 
 namespace Meshstead.Providers;
 
-/// <summary>A dev provider that streams back <c>"echo: " + last user message</c>.</summary>
+/// <summary>
+/// A dev provider. It streams back <c>"echo: " + last user message</c>. When the conversation's last message is
+/// a tool result it answers <c>"echo: " + that result</c>; when the last user message ends with
+/// <c>!tool &lt;name&gt; &lt;json&gt;</c> and that tool is offered, it answers with that one call.
+/// </summary>
 public sealed class EchoChatClient : IChatClient
 {
-    private static string Reply(IEnumerable<ChatMessage> messages) =>
-        "echo: " + (messages.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? "");
+    private const string ToolCommand = "!tool ";
+
+    private static ChatMessage Answer(IEnumerable<ChatMessage> messages, ChatOptions? options)
+    {
+        var list = messages as IList<ChatMessage> ?? messages.ToList();
+        if (list.Count > 0 && list[^1].Contents.OfType<FunctionResultContent>().LastOrDefault() is { } result)
+            return new ChatMessage(ChatRole.Assistant, "echo: " + result.Result);
+
+        var said = list.LastOrDefault(m => m.Role == ChatRole.User)?.Text ?? "";
+        if (Call(said, options) is { } call) return new ChatMessage(ChatRole.Assistant, [call]);
+        return new ChatMessage(ChatRole.Assistant, "echo: " + said);
+    }
+
+    /// <summary>The call a message ending with <c>!tool &lt;name&gt; &lt;json&gt;</c> asks for, when that tool is offered.</summary>
+    private static FunctionCallContent? Call(string said, ChatOptions? options)
+    {
+        var at = said.LastIndexOf(ToolCommand, StringComparison.Ordinal);
+        if (at < 0) return null;
+        var rest = said[(at + ToolCommand.Length)..].Trim();
+        var space = rest.IndexOf(' ');
+        var name = space < 0 ? rest : rest[..space];
+        var json = space < 0 ? "{}" : rest[(space + 1)..].Trim();
+        if (name.Length == 0 || options?.Tools?.Any(t => t.Name == name) != true) return null;
+
+        var id = "echo-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            return new FunctionCallContent(id, name, JsonSerializer.Deserialize<Dictionary<string, object?>>(json));
+        }
+        catch (JsonException e)
+        {
+            return new FunctionCallContent(id, name, null) { Exception = e };
+        }
+    }
 
     public Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, Reply(messages))));
+        Task.FromResult(new ChatResponse(Answer(messages, options)));
 
     public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var reply = Reply(messages);
+        var answer = Answer(messages, options);
+        if (answer.Contents.OfType<FunctionCallContent>().Any())
+        {
+            await Task.Yield();
+            yield return new ChatResponseUpdate(ChatRole.Assistant, answer.Contents) { FinishReason = ChatFinishReason.ToolCalls };
+            yield break;
+        }
+
+        var reply = answer.Text;
         var split = Math.Min(6, reply.Length);
         foreach (var chunk in new[] { reply[..split], reply[split..] })
         {
