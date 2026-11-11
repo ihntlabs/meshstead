@@ -108,18 +108,8 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         })],
     };
 
-    /// <summary>Stands in for a call scope that cannot be parsed: an agent scope with no shares, which no person can see.</summary>
-    private static readonly Scope Unreadable = Scope.Agent(new AgentId("unreadable-scope"));
-
     /// <summary>The visibility a call's result carries. A scope that cannot be parsed is visible to nobody, shares included.</summary>
-    private static Visibility CallVisibility(StepCall call) =>
-        Scope.TryParse(call.Scope, out var scope)
-            ? new Visibility(
-                scope,
-                call.Tags.ToHashSet(StringComparer.OrdinalIgnoreCase),
-                call.SharedWith.Select(id => new PersonId(id)).ToHashSet(),
-                call.GuestVisible)
-            : Visibility.Of(Unreadable);
+    private static Visibility CallVisibility(StepCall call) => RecordVisibility.From(call.Scope, call.Tags, call.SharedWith, call.GuestVisible);
 
     /// <summary>
     /// A superset of the unshared scopes <see cref="VisibilityPolicy.UsableFor"/> can accept for this

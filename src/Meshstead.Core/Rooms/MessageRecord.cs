@@ -22,19 +22,6 @@ public sealed class MessageRecord
     /// <summary>Position in the thread stream; the authoritative order.</summary>
     public long Version { get; set; }
 
-    /// <summary>Sentinel for an unparseable scope: an agent scope with no shares, which no person can see.</summary>
-    private static readonly Scope Unreadable = Meshstead.Scope.Agent(new AgentId("unreadable-scope"));
-
-    public Visibility ToVisibility()
-    {
-        // Fail closed: a scope we cannot parse is visible to nobody, shares included.
-        if (!Meshstead.Scope.TryParse(Scope, out var scope))
-            return Visibility.Of(Unreadable);
-
-        return new Visibility(
-            scope,
-            Tags.ToHashSet(StringComparer.OrdinalIgnoreCase),
-            SharedWith.Select(id => new PersonId(id)).ToHashSet(),
-            GuestVisible);
-    }
+    /// <summary>Who may see this message. A scope that cannot be parsed is visible to nobody.</summary>
+    public Visibility ToVisibility() => RecordVisibility.From(Scope, Tags, SharedWith, GuestVisible);
 }

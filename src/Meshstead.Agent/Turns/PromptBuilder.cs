@@ -132,8 +132,9 @@ public static class PromptBuilder
     /// valid JSON, or some other value) become no arguments, so the call is still shown and still gets
     /// its result; what the model sent is in the stored step, not lost.
     /// </summary>
-    private static Dictionary<string, object?> Arguments(string json)
+    private static Dictionary<string, object?> Arguments(string? json)
     {
+        if (string.IsNullOrWhiteSpace(json)) return [];
         try
         {
             return JsonSerializer.Deserialize<Dictionary<string, object?>>(json) ?? [];

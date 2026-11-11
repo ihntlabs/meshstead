@@ -228,13 +228,15 @@ public class PromptBuilderTests
         cut.ArgumentsJson = """{"text":"hi""";
         var notAnObject = Done("c2", "out-2");
         notAnObject.ArgumentsJson = "[1,2]";
+        var missing = Done("c3", "out-3");
+        missing.ArgumentsJson = null!; // a stored document written without it
 
-        var prompt = PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [trigger], steps: [Step(trigger, "jules", 1, cut, notAnObject)]);
+        var prompt = PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [trigger], steps: [Step(trigger, "jules", 1, cut, notAnObject, missing)]);
 
         var calls = prompt[2].Contents.OfType<FunctionCallContent>().ToList();
-        calls.Select(c => c.CallId).ShouldBe(["c1", "c2"]);
+        calls.Select(c => c.CallId).ShouldBe(["c1", "c2", "c3"]);
         calls.ShouldAllBe(c => c.Arguments != null && c.Arguments.Count == 0);
-        prompt.Skip(3).Select(m => m.Contents.ShouldHaveSingleItem().ShouldBeOfType<FunctionResultContent>().CallId).ShouldBe(["c1", "c2"]);
+        prompt.Skip(3).Select(m => m.Contents.ShouldHaveSingleItem().ShouldBeOfType<FunctionResultContent>().CallId).ShouldBe(["c1", "c2", "c3"]);
     }
 
     [Fact]
