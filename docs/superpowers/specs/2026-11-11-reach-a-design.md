@@ -55,8 +55,8 @@ not in `docker`, `lxd` or `sudo`.
   forks into its own account and opens PRs into Jeff's repo. It has no write access there, so it
   cannot merge, push to `main` or touch workflows. No branch protection or paid plan is needed. Its
   token sits in `bill`'s home, put there by hand; Meshstead stores neither login.
-- **Jeff: the agent never gets a T3 token.** T3 on APPSVR2 runs as `jeff`, so a token for it would
-  hand the agent `jeff`.
+- **Jeff: the agent never gets a token for a service that runs as the box's owner** (a coding-agent
+  server such as T3, for example). Such a token would hand the agent the owner's account.
 - The README carries one checklist line: "check the user can't sudo or use docker". There is no
   automated preflight.
 
@@ -130,9 +130,10 @@ into `jeffcj/meshstead`, Jeff merges, and the update card then names the merged 
 
 ## Still open
 
-1. **T3 on a box's own loopback.** T3 0.1.3 refuses an unauthenticated caller from the LAN (checked
-   read-only today). Whether a caller on the same machine is treated differently is checked when
-   planning.
+1. **Owner-run services on a box's own loopback.** A coding-agent server running as the owner may
+   trust callers on the same machine. T3 0.1.3, for one, refuses an unauthenticated caller from the
+   LAN (checked read-only today); whether it treats a local caller differently is checked when
+   planning, and the README tells people to check their own.
 2. **The Meshstead host as the box.** `bill` on APPSVR2 is safe only once M1c-1's service user owns
    the deploy files (approved for Tasks 20–21).
 3. **How the updater knows a request is the core's.** A shared token, as with the sandbox, is the

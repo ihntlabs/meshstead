@@ -194,10 +194,10 @@ ported; the persona rewritten for two people; ROLE-OPERATIONS turned into policy
 success line — daily use by Jeff and Amanda for email, reminders and calendar — and the matching
 Hermes jobs are off.
 
-**M4 — the Atlas team** (main M4). Agent-to-agent turns by `@mention` with a hop limit; delegation with
-an owner and a budget; detached results exactly once; the work board; Morgan and Casey as agents; the
-Taiga watch; dispatch to Claude Code through T3. **Done when:** a card goes from Jules to Morgan to
-Casey and back with evidence, without Hermes.
+**M4 — agent teams** (main M4). Agent-to-agent turns by `@mention` with a hop limit; delegation with
+an owner and a budget; detached results exactly once; the work board; a Taiga plugin (an
+issue-tracker watch that feeds the board); a coding-agent dispatch plugin (Claude Code first).
+**Done when:** a card goes from one agent to a second and a third and back, with evidence.
 
 **After M4:** Discord, Teams, the OpenAI-compatible endpoint for the Jibos and glasses, voice, vision,
 browser and Home Assistant as plugins; tier-2 plugin loading; the built-in memory provider; branch and

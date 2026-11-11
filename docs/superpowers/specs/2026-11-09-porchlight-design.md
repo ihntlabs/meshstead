@@ -51,7 +51,7 @@ It is very valuable. Three problems make it frustrating:
 2. **Visibility is enforced by the system.** Every message and memory records who could see it.
    A conversation can use only what its whole audience may see.
 3. **Private and group conversations.** A private chat is one person with one agent. A group
-   room holds any mix of people and agents, for example Jeff, Amanda, Jules and Morgan.
+   room holds any mix of people and agents, for example two people, a household assistant and a coding agent.
 4. **The core is sealed.** Agents create skills, tools and jobs in an extension layer. They
    physically can't edit the core, so upgrades replace the core and leave extensions alone.
 5. **The plugin API goes deep where Hermes's didn't.** It covers exactly the gaps Jules had to
@@ -67,7 +67,7 @@ It is very valuable. Three problems make it frustrating:
 - **Jeff: first deployment is his family.** Jules moves over piece by piece while Hermes keeps
   running (§11).
 - **Jeff: success a month in.** He and Amanda use it **daily for email triage, reminders and
-  calendar management**. **Leading Atlas development like Hermes does** is "in the works"
+  calendar management**. **Agent teams doing software work** are "in the works"
   (milestones 1–3 done, milestone 4 under way; §12).
 
 ### Non-goals (for now)
@@ -108,7 +108,7 @@ It is very valuable. Three problems make it frustrating:
   explicit act: a one-time link code or deep link, or an admin assigning it. Nothing is ever
   inferred from display names. An unlinked sender gets a polite decline, or a pairing flow if an
   admin has enabled one.
-- **Agent.** A persona: Jules, Morgan, Casey and so on. It has:
+- **Agent.** A persona, such as a household assistant, a coding agent or a researcher. It has:
   - a persona file (`SOUL.md`) and an optional operations file;
   - a skill set and tool policy;
   - a model and provider, configured per agent;
@@ -133,7 +133,7 @@ It is very valuable. Three problems make it frustrating:
   authenticated envelope.
   - **Every** tool call, hook, prompt section, memory call and delivery receives it.
   - No tool takes an "as user" argument.
-  - **Agent-to-agent work** *(Claude's call)*. When Jules hands work to Morgan, or one agent
+  - **Agent-to-agent work** *(Claude's call)*. When one agent hands work to another, or one agent
     answers another in a group room, the **speaker stays the person who started the chain**.
     Their authority, approvals and visibility apply all the way down. `TurnContext` also
     carries `actingAgent` and an `initiatedBy` chain (person → agent → agent) for audit and
@@ -142,7 +142,7 @@ It is very valuable. Three problems make it frustrating:
   - Because `TurnContext` sits in the versioned `Abstractions` package, these fields exist
     from v1, even though multi-agent work arrives in milestone 4.
 - **Agent memory** *(Claude's call)*. Agents recall through the audience's scopes, like any
-  turn, so Morgan in a room with Jeff can use what Jeff may see. Each agent also has an
+  turn, so an agent in a room with one person can use what that person may see. Each agent also has an
   `agent:<id>` scope for its own working notes, never shown to people unless shared.
 
 ## 4. Visibility (one rule)
@@ -521,11 +521,12 @@ endpoint for the Jibos and glasses, and voice.
      They still go through the per-person connection model, so adding hers is configuration,
      not new code. **Success line:** daily use by
    Jeff and Amanda for email, reminders and calendar.
-4. **Atlas development, under way by the one-month mark.**
-   - Morgan and Casey become agents in a group room with Jules, with a work board for task
-     handoffs (agent → agent with an owner and evidence).
-   - Plus the Taiga watch and dispatch of coding work to Claude Code through T3.
-   - Hermes keeps leading Atlas until this is trusted.
+4. **Agent teams, under way by the one-month mark.**
+   - Several agents work together in a group room, with a work board for task handoffs
+     (agent → agent with an owner and evidence).
+   - Plus plugins that feed and drive the board: an issue-tracker watch (Taiga first) and
+     dispatch of coding work to a coding agent such as Claude Code.
+   - Hermes keeps the first deployment's development work until this is trusted.
 
 **Who builds, and what may slip.**
 - **Jeff: built by Jeff and Claude together in Claude Code sessions,** with Jeff closely
