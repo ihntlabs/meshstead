@@ -204,6 +204,70 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         }
     }
 
+    // ---- a removal the engine carries out but reports as failed ---------------------------------------------
+    //
+    // Podman 5.7 on Ubuntu 26.04 removes the last container on the default (bridge) network, then answers 500
+    // ("rootless netns: kill network process: permission denied": AppArmor's pasta profile refuses SIGTERM from the
+    // podman profile). The container is gone; only the network clean-up failed. The fault below does the same.
+
+    [Fact]
+    public async Task a_removal_the_engine_carries_out_but_reports_as_failed_counts_as_done()
+    {
+        var clock = new ManualTimeProvider();
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock);
+
+        // Replacing a container that is not reused (here: stopped).
+        var stopped = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        docker.ErrorAfterRemove(stopped);
+        await podman.Docker.Containers.KillContainerAsync(stopped, new ContainerKillParameters { Signal = "KILL" });
+        await WaitUntilStoppedAsync(stopped);
+        var run = await PodmanFixture.Bash(runner, _key, "echo ran").WaitAsync(Hung);
+        run.ExitCode.ShouldBe(0, run.Stderr);
+        run.Stdout.ShouldBe("ran\n");
+        (await Exists(stopped)).ShouldBeFalse();
+
+        // A preempt runs its work: the container is confirmed gone.
+        var preempted = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        docker.ErrorAfterRemove(preempted);
+        var ran = false;
+        await runner.Containers.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung);
+        ran.ShouldBeTrue();
+        (await Exists(preempted)).ShouldBeFalse();
+
+        // An idle reap counts it.
+        var idle = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        docker.ErrorAfterRemove(idle);
+        clock.Advance(TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1));
+        (await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(1);
+        (await Exists(idle)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task a_removal_the_engine_reports_as_failed_and_did_not_carry_out_still_fails()
+    {
+        // Control for the test above: an error from a container that is still there is not taken as done.
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var id = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        docker.FaultRemove(id);
+        var ran = false;
+        await Should.ThrowAsync<DockerApiException>(() =>
+            runner.Containers.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung));
+        ran.ShouldBeFalse();
+        (await Exists(id)).ShouldBeTrue();
+    }
+
+    private async Task WaitUntilStoppedAsync(string id)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            if ((await podman.Docker.Containers.InspectContainerAsync(id)).State?.Running != true) return;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException("The container did not stop.");
+    }
+
     [Fact]
     public async Task a_preempt_whose_remove_stalls_does_not_run_its_work()
     {
@@ -264,6 +328,17 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
 
         private readonly HashSet<string> _faultRemove = [];
         private readonly HashSet<string> _stallRemove = [];
+        private readonly HashSet<string> _errorAfterRemove = [];
+
+        /// <summary>Removing this container (by id) removes it, then answers 500 as Podman 5.7 does when its network clean-up is refused.</summary>
+        public void ErrorAfterRemove(string id) { lock (_stalled) _errorAfterRemove.Add(id); }
+
+        private async Task RemoveThenFail(MethodInfo method, object?[] args)
+        {
+            await (Task)method.Invoke(inner.Containers, args)!;
+            throw new DockerApiException(HttpStatusCode.InternalServerError,
+                "{\"cause\":\"permission denied\",\"message\":\"cleaning up container: removing container network: rootless netns: kill network process: permission denied\"}");
+        }
 
         /// <summary>Removing this container (by id) fails with an engine error.</summary>
         public void FaultRemove(string id) { lock (_stalled) _faultRemove.Add(id); }
@@ -279,6 +354,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
             {
                 if (_faultRemove.Contains(id)) return Task.FromException(new DockerApiException(HttpStatusCode.InternalServerError, "fault"));
                 if (_stallRemove.Contains(id)) return Task.Delay(Timeout.Infinite, ct);
+                if (_errorAfterRemove.Contains(id)) return RemoveThenFail(method, args);
             }
             return null;
         }

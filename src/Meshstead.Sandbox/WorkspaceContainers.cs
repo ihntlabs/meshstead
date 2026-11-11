@@ -381,9 +381,37 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         {
             return true;
         }
+        catch (DockerApiException e)
+        {
+            // An engine may remove the container and then fail a clean-up step after it: Podman 5.7 on Ubuntu 26.04
+            // answers 500 for the last container on its default network, whose rootless network process AppArmor will
+            // not let it signal. What is promised here is that the container is gone, so ask the engine; only a
+            // container it no longer has counts. Anything else is the error it was.
+            if (!await GoneAsync(id, bound.Token)) throw;
+            log.LogWarning("The engine answered {StatusCode} to removing container {ContainerId}, which is gone", (int)e.StatusCode, id[..Math.Min(12, id.Length)]);
+            return true;
+        }
         catch (OperationCanceledException) when (bound.IsCancellationRequested)
         {
             log.LogWarning("The engine did not remove container {ContainerId} within {Seconds} s", id[..Math.Min(12, id.Length)], RemoveTimeout.TotalSeconds);
+            return false;
+        }
+    }
+
+    /// <summary>True only when the engine says it has no such container; false when it has one or cannot say in time.</summary>
+    private async Task<bool> GoneAsync(string id, CancellationToken bound)
+    {
+        try
+        {
+            await docker.Containers.InspectContainerAsync(id, bound);
+            return false;
+        }
+        catch (DockerContainerNotFoundException)
+        {
+            return true;
+        }
+        catch (Exception)
+        {
             return false;
         }
     }
