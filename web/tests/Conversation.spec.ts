@@ -1,0 +1,83 @@
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import Conversation from '@/features/chat/components/Conversation.vue'
+import { useChat } from '@/features/chat/store'
+import { flush, stubApi, stubApiDeferred } from './helpers'
+
+vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
+
+// jsdom has no layout: give the conversation's scroll-following a no-op to call.
+Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writable: true, configurable: true })
+
+const a1 = {
+  turnId: 'u1',
+  callId: 'c1',
+  agent: 'jules',
+  tool: 'list_clear',
+  arguments: '{"name":"Shopping"}',
+  reason: "list_clear can't be undone.",
+  owner: 'p1',
+  ownerName: 'Jeff',
+  target: 'room' as const,
+  canApprove: true,
+  canDeny: true,
+  requestedAt: '2026-11-10T12:00:00Z',
+  expiresAt: '2026-11-11T12:00:00Z',
+}
+const a2 = { ...a1, turnId: 'u2', callId: 'c2' }
+
+function withStore(approvals: unknown[]) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const chat = useChat()
+  chat.currentThreadId = 't1'
+  chat.approvals = approvals as never
+  return { pinia, chat }
+}
+
+const button = (wrapper: ReturnType<typeof mount>, text: string) => {
+  const found = wrapper.findAll('button').find((b) => b.text() === text)
+  if (!found) throw new Error(`no button "${text}"`)
+  return found
+}
+
+describe('Conversation', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+  })
+
+  it('the_card_buttons_call_the_store_actions', async () => {
+    stubApi({
+      'POST /api/threads/t1/approvals/u1/c1/grant': { status: 204 },
+      'POST /api/threads/t1/approvals/u2/c2/deny': { status: 204 },
+    })
+    const { pinia, chat } = withStore([a1, a2])
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+
+    const approveSpy = vi.spyOn(chat, 'approve')
+    const denySpy = vi.spyOn(chat, 'deny')
+
+    await button(wrapper, 'Approve').trigger('click')
+    await button(wrapper, "Don't allow").trigger('click')
+    await flush()
+
+    expect(approveSpy).toHaveBeenCalledWith(a1)
+    expect(denySpy).toHaveBeenCalledWith(a2)
+    expect(wrapper.findAll('button').map((b) => b.text())).not.toContain('Approve')
+  })
+
+  it('the_card_is_disabled_while_the_decision_is_in_flight', async () => {
+    stubApiDeferred({}, 'POST /api/threads/t1/approvals/u1/c1/grant')
+    const { pinia } = withStore([a1])
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+
+    await button(wrapper, 'Approve').trigger('click')
+    await flush()
+
+    expect(button(wrapper, 'Approve').attributes('disabled')).toBeDefined()
+    expect(button(wrapper, "Don't allow").attributes('disabled')).toBeDefined()
+  })
+})

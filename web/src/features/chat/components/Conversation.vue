@@ -4,6 +4,7 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import { useChat } from '../store'
 import Composer from './Composer.vue'
 import ListeningChips from './ListeningChips.vue'
+import ApprovalCard from './ApprovalCard.vue'
 import FailedTurn from './FailedTurn.vue'
 import MessageView from './MessageView.vue'
 import TypingBubble from './TypingBubble.vue'
@@ -51,8 +52,16 @@ watch(
           </p>
           <template v-for="item in chat.timeline" :key="item.key">
             <MessageView v-if="item.kind === 'message'" :message="item.message" />
-            <TypingBubble v-else-if="item.kind === 'typing'" :agent-name="item.agentName" :text="item.text" />
-            <FailedTurn v-else :message="item.message" :detail="item.detail" />
+            <ApprovalCard
+              v-else-if="item.kind === 'approval'"
+              :approval="item.approval"
+              :agent-name="chat.agentName(item.approval.agent)"
+              :busy="chat.isPending(item.approval)"
+              @grant="chat.approve(item.approval)"
+              @deny="chat.deny(item.approval)"
+            />
+            <TypingBubble v-else-if="item.kind === 'typing'" :agent-name="item.agentName" :text="item.text" :tool="item.tool" />
+            <FailedTurn v-else-if="item.kind === 'failed'" :message="item.message" :detail="item.detail" />
           </template>
         </template>
       </div>

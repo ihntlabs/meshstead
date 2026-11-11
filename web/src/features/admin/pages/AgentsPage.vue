@@ -6,19 +6,21 @@ import type { AgentSummary } from '@/features/chat/types'
 import { useChat } from '@/features/chat/store'
 import { ApiError } from '@/shared/api/client'
 import { cn } from '@/shared/lib/utils'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
-import { createAgent, listAgents, listProviderModels, listProviders, type ProviderModels, updateAgent } from '../api'
+import { createAgent, listAgents, listProviderModels, listProviders, listTools, type ProviderModels, type ToolInfo, updateAgent } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
 const agents = ref<AgentSummary[]>([])
 const providers = ref<string[]>([])
+const tools = ref<ToolInfo[]>([])
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const form = ref({ id: '', displayName: '', provider: '', model: '', soul: '' })
+const form = ref({ id: '', displayName: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '' })
 const busy = ref(false)
 const chat = useChat()
 
@@ -44,10 +46,13 @@ const notOffered = computed(() => {
   return models && form.value.model && !models.includes(form.value.model) ? form.value.model : null
 })
 
-const pristine = () => Object.values(form.value).every((v) => v === '')
+const pristine = () => {
+  const { tools, ...text } = form.value
+  return tools.length === 0 && Object.values(text).every((v) => v === '')
+}
 
 onMounted(async () => {
-  ;[agents.value, providers.value] = await Promise.all([listAgents(), listProviders()])
+  ;[agents.value, providers.value, tools.value] = await Promise.all([listAgents(), listProviders(), listTools()])
   // Never reset a form someone has started typing in while the lists loaded.
   if (!pristine()) {
     form.value.provider ||= providers.value[0] ?? ''
@@ -59,17 +64,32 @@ onMounted(async () => {
 
 function startNew() {
   editing.value = null
-  form.value = { id: '', displayName: '', provider: providers.value[0] ?? '', model: '', soul: '' }
+  form.value = { id: '', displayName: '', provider: providers.value[0] ?? '', model: '', soul: '', tools: [], contextWindow: '' }
 }
 
 function edit(agent: AgentSummary) {
   editing.value = agent.id
-  form.value = { id: agent.id, displayName: agent.displayName, provider: agent.provider ?? '', model: agent.model ?? '', soul: agent.soul ?? '' }
+  form.value = {
+    id: agent.id,
+    displayName: agent.displayName,
+    provider: agent.provider ?? '',
+    model: agent.model ?? '',
+    soul: agent.soul ?? '',
+    tools: [...(agent.tools ?? [])],
+    contextWindow: agent.contextWindow == null ? '' : String(agent.contextWindow),
+  }
+}
+
+function toggleTool(name: string) {
+  const i = form.value.tools.indexOf(name)
+  if (i === -1) form.value.tools.push(name)
+  else form.value.tools.splice(i, 1)
 }
 
 async function save() {
   busy.value = true
-  const { id, ...input } = form.value
+  const { id, ...rest } = form.value
+  const input = { displayName: rest.displayName, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow) }
   try {
     if (isNew.value) await createAgent(id.trim(), input)
     else await updateAgent(id, input)
@@ -152,7 +172,27 @@ async function save() {
                   <FieldDescription v-if="offered.error">{{ offered.error }} Type the model id exactly as the provider names it.</FieldDescription>
                 </template>
               </Field>
+              <Field>
+                <FieldLabel for="agent-context-window">Context window (tokens)</FieldLabel>
+                <Input id="agent-context-window" v-model="form.contextWindow" type="number" min="1000" />
+                <FieldDescription>Leave it empty to use what the provider reports for this model (32,000 if it reports nothing).</FieldDescription>
+              </Field>
             </div>
+            <Field>
+              <FieldLabel>Tools</FieldLabel>
+              <p v-if="!tools.length" class="text-muted-foreground">No tools are installed.</p>
+              <label v-for="tool in tools" :key="tool.name" class="flex items-start gap-2">
+                <input
+                  type="checkbox"
+                  :id="`agent-tool-${tool.name}`"
+                  :checked="form.tools.includes(tool.name)"
+                  @change="toggleTool(tool.name)"
+                />
+                <span>{{ tool.name }}</span>
+                <span class="text-muted-foreground">{{ tool.description }}</span>
+                <Badge v-if="tool.effect === 'Destructive'">asks first</Badge>
+              </label>
+            </Field>
             <Field>
               <FieldLabel for="agent-soul">Persona (SOUL.md)</FieldLabel>
               <Textarea id="agent-soul" v-model="form.soul" class="min-h-[22rem] font-mono text-sm leading-relaxed" spellcheck="true" />

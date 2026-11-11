@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronsUpDown, LogOut, Settings2, Sparkles, Users } from '@lucide/vue'
+import { Activity, ChevronsUpDown, KeyRound, LogOut, Settings2, Sparkles, Users } from '@lucide/vue'
 import { onMounted } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
@@ -41,7 +41,9 @@ async function signOut() {
 const adminLinks = [
   { to: '/admin/people', label: 'People', icon: Users },
   { to: '/admin/agents', label: 'Agents', icon: Sparkles },
+  { to: '/admin/providers', label: 'Model keys', icon: KeyRound },
   { to: '/admin/rooms', label: 'Shared rooms', icon: Settings2 },
+  { to: '/admin/usage', label: 'Usage', icon: Activity },
 ]
 </script>
 

@@ -4,13 +4,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import AgentsPage from '@/features/admin/pages/AgentsPage.vue'
 import { flush, stubApi } from './helpers'
 
-const carlos = { id: 'carlos', displayName: 'Carlos', soul: '', provider: 'deepseek', model: 'deepseek-v4.1-flash' }
+const carlos = { id: 'carlos', displayName: 'Carlos', soul: '', provider: 'deepseek', model: 'deepseek-v4.1-flash', tools: ['web_fetch'], contextWindow: 64000 }
 
 async function mountPage(models: { models: string[] | null; error?: string | null }) {
   const stub = stubApi({
     'GET /api/agents': { status: 200, body: [carlos] },
     'GET /api/admin/providers': { status: 200, body: ['deepseek'] },
     'GET /api/admin/providers/deepseek/models': { status: 200, body: models },
+    'GET /api/admin/tools': {
+      status: 200,
+      body: [
+        { name: 'web_fetch', description: 'Read a web page.', effect: 'Read' },
+        { name: 'list_clear', description: 'Delete a list.', effect: 'Destructive' },
+      ],
+    },
+    'PUT /api/agents/carlos': { status: 204 },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -41,5 +49,34 @@ describe('AgentsPage', () => {
 
     expect((wrapper.get('input#agent-model').element as HTMLInputElement).value).toBe('deepseek-v4.1-flash')
     expect(wrapper.text()).toContain('HTTP 401: Your api key is invalid')
+  })
+
+  it('ticks_the_agents_tools_and_saves_them_sorted', async () => {
+    const { wrapper, fetchMock } = await mountPage({ models: null })
+
+    expect((wrapper.get('input#agent-tool-web_fetch').element as HTMLInputElement).checked).toBe(true)
+    expect((wrapper.get('input#agent-tool-list_clear').element as HTMLInputElement).checked).toBe(false)
+    await wrapper.get('input#agent-tool-list_clear').trigger('change')
+
+    await wrapper.get('form').trigger('submit')
+    await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    const body = JSON.parse(put![1]!.body as string)
+    expect(body.tools).toEqual(['list_clear', 'web_fetch'])
+    expect(body.contextWindow).toBe(64000)
+    expect(wrapper.text()).toContain('asks first')
+  })
+
+  it('an_empty_context_window_is_sent_as_null', async () => {
+    const { wrapper, fetchMock } = await mountPage({ models: null })
+
+    await wrapper.get('input#agent-context-window').setValue('')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    const body = JSON.parse(put![1]!.body as string)
+    expect(body.contextWindow).toBeNull()
   })
 })
