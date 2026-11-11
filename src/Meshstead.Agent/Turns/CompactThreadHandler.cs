@@ -7,6 +7,7 @@ using Meshstead.Agents;
 using Meshstead.Circles;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Wolverine;
 
 namespace Meshstead.Turns;
 
@@ -18,9 +19,18 @@ namespace Meshstead.Turns;
 /// The input is the same context the turn reads (<see cref="IConversationReader.ReadContextAsync"/> for its audience),
 /// so a summary only ever holds what the whole audience may see. The newest part of the thread stays word for word
 /// (<see cref="CompactionPlan.Boundary"/>, within <see cref="CompactionSettings.TailShare"/> of the window); the
-/// trigger and the turn's own steps are always in it. Tool results are cleared before anything is sent. The summary
-/// is stored for that audience (<see cref="ThreadCompacted"/>), with every tag its sources carried and whether a guest
-/// was present, so the reader can tell who else may use it. A summary call that fails fails the turn.
+/// trigger and the turn's own steps are always in it. So is the trigger of every other turn of the thread that has
+/// not finished (<see cref="OldestOpenTriggerAsync"/>): a turn parked on an approval, waiting in line, or queued reads
+/// the thread after this summary, and the reader drops everything the summary covers, its trigger and steps included.
+/// That limit is checked again under the thread lock before the summary is stored. Tool results are cleared before
+/// anything is sent. The summary is stored for that audience (<see cref="ThreadCompacted"/>), with every tag its
+/// sources carried and whether a guest was present, so the reader can tell who else may use it.
+/// </para>
+/// <para>
+/// A transient summarizer error is retried as a step's call is (<see cref="TurnStepRetried"/>, then this message again
+/// after <see cref="TurnSettings.RetryDelays"/>), from the same retry budget. Any other failure, or an empty summary,
+/// depends on the path that asked: after an overflow (<see cref="CompactThread.Overflowed"/>) the call cannot succeed
+/// without a summary, so the turn fails; after the size check, the step goes on unsummarised and its own call decides.
 /// </para>
 /// </summary>
 public static class CompactThreadHandler
@@ -99,7 +109,16 @@ public static class CompactThreadHandler
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: (record.Mode ?? TurnMode.Required) == TurnMode.Optional);
             var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);
 
-            if (CompactionPlan.Boundary(CompactionInput.Items(woven), trigger.Version, tailBudget) is not { } upTo)
+            // The tail keeps this turn's trigger, and every other unfinished turn's, with everything after them.
+            long keepFrom = trigger.Version;
+            await using (var q = store.QuerySession())
+            {
+                var thread = await q.LoadAsync<ConversationThread>(cmd.ThreadId, timeout.Token);
+                if (await OldestOpenTriggerAsync(q, thread, cmd.ThreadId, cmd.TurnId, timeout.Token) is { } open && open < keepFrom)
+                    keepFrom = open;
+            }
+
+            if (CompactionPlan.Boundary(CompactionInput.Items(woven), keepFrom, tailBudget) is not { } upTo)
             {
                 logger.LogInformation("Turn {TurnId} has nothing old enough to summarize; going on as it is.", ctx.Turn);
                 await HandOnAsync();
@@ -121,24 +140,44 @@ public static class CompactThreadHandler
                 new TokenUsage(summarizer.Provider, summarizer.Model, response.Usage?.InputTokenCount, response.Usage?.OutputTokenCount, response.Usage?.CachedInputTokenCount),
                 clock.GetUtcNow());
         }
-        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
+            // As in DecideNext, the handler's own cancellation goes on to the message's retry, whatever it surfaced as.
             // As in DecideNext: a provider's error is already scrubbed of the key; anything else is named by type.
             var timedOut = timeout.IsCancellationRequested && !ct.IsCancellationRequested;
             var reason = Truncate("summary: " + (timedOut
                 ? $"no summary within {settings.Timeout.TotalSeconds:0} seconds"
                 : e is ProviderException ? e.Message : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}"), 500);
+
+            var decision = timedOut ? ErrorDecision.Fail : ErrorDecisions.Decide(e);
+            if (decision == ErrorDecision.Retry && cmd.Attempt < settings.RetryDelays.Count)
+            {
+                logger.LogWarning(e, "Summary before step {Step} of turn {TurnId} failed; trying again: {Reason}", cmd.Step, ctx.Turn, reason);
+                await RetryAsync(reason, settings.RetryDelays[cmd.Attempt]);
+                return;
+            }
+            if (!cmd.Overflowed)
+            {
+                // Asked by the size check: the call may still fit, so it goes on without a summary and decides for itself.
+                logger.LogWarning(e, "Turn {TurnId} could not summarize its thread; going on without it: {Reason}", ctx.Turn, reason);
+                await HandOnAsync();
+                return;
+            }
             logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await FailAsync(reason);
             return;
         }
 
         bool saved;
+        var kept = true;
         try
         {
             saved = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w =>
             {
-                w.Stream.AppendOne(compacted);
+                // Checked again under the lock: a turn that parked or queued since must still find its trigger.
+                kept = await OldestOpenTriggerAsync(w.Outbox.Session!, w.Stream.Aggregate, cmd.ThreadId, cmd.TurnId, ct) is not { } open
+                    || compacted.UpToVersion < open;
+                if (kept) w.Stream.AppendOne(compacted);
                 await w.Outbox.PublishAsync(next);
             }, ct);
         }
@@ -149,6 +188,7 @@ public static class CompactThreadHandler
             return;
         }
         if (!saved) logger.LogWarning("Turn {TurnId} was closed before its summary could be saved; dropping it.", ctx.Turn);
+        else if (!kept) logger.LogWarning("Turn {TurnId}'s summary would hide another turn's trigger; going on without it.", ctx.Turn);
         else logger.LogInformation("Turn {TurnId} summarized its thread up to version {UpTo}.", ctx.Turn, compacted.UpToVersion);
 
         string Author(MessageRecord m) => m.AuthorKind == AuthorKind.Person
@@ -176,11 +216,55 @@ public static class CompactThreadHandler
             await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, TurnNotices.FailureMessage(agent.DisplayName), reason, everyone: !optional));
         }
 
+        async Task RetryAsync(string reason, TimeSpan delay)
+        {
+            // The retry event renews the lease, so the wait and the next attempt are inside it.
+            bool retrying;
+            try
+            {
+                retrying = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w =>
+                {
+                    w.Stream.AppendOne(new TurnStepRetried(cmd.TurnId, cmd.Step, cmd.Attempt + 1, reason, clock.GetUtcNow()));
+                    await w.Outbox.ScheduleAsync(cmd with { Attempt = cmd.Attempt + 1 }, delay);
+                }, CancellationToken.None);
+            }
+            catch (Exception e)
+            {
+                logger.LogError(e, "Turn {TurnId} could not record the retry of its summary.", ctx.Turn);
+                await FailAsync("could not summarize the conversation");
+                return;
+            }
+            if (retrying) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
+            else logger.LogWarning("Turn {TurnId} was closed before its retry could be recorded; leaving it closed.", ctx.Turn);
+        }
+
         async Task HandOnAsync()
         {
             var handed = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w => await w.Outbox.PublishAsync(next), CancellationToken.None);
             if (!handed) logger.LogInformation("Turn {TurnId} was closed before step {Step}; nothing to hand on.", cmd.TurnId, cmd.Step);
         }
+    }
+
+    /// <summary>
+    /// The oldest trigger version of any turn of the thread other than <paramref name="self"/> that has not finished:
+    /// queued, running, parked on an approval, or waiting in the thread's line. Null when there is none. A summary
+    /// must stop before it, or that turn would carry on without its trigger, its steps and its tools' results.
+    /// Reads the turns' records and the thread's line, and loads triggers by id only.
+    /// </summary>
+    internal static async Task<long?> OldestOpenTriggerAsync(IQuerySession q, ConversationThread? thread, Guid threadId, Guid self, CancellationToken ct)
+    {
+        var open = await q.Query<TurnRecord>()
+            .Where(r => r.ThreadId == threadId && r.Id != self
+                && (r.Status == TurnStatus.Queued || r.Status == TurnStatus.Started || r.Status == TurnStatus.AwaitingApproval))
+            .ToListAsync(ct);
+        var triggers = open.Select(r => r.TriggerMessageId)
+            .Concat(thread?.Waiting.Where(w => w.TurnId != self).Select(w => w.TriggerMessageId) ?? [])
+            .Where(id => id != Guid.Empty)
+            .Distinct()
+            .ToArray();
+        if (triggers.Length == 0) return null;
+        var messages = await q.LoadManyAsync<MessageRecord>(ct, triggers);
+        return messages.Where(m => m.ThreadId == threadId).Select(m => (long?)m.Version).Min();
     }
 
     /// <summary>

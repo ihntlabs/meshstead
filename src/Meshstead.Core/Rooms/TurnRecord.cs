@@ -80,6 +80,8 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
             case TurnQueued q:
                 snapshot.Agent = q.Agent;
                 snapshot.Mode = q.Mode;
+                // A queued turn's trigger is known before it starts, so a summary can stop short of it (CompactThreadHandler).
+                snapshot.TriggerMessageId = q.TriggerMessageId;
                 snapshot.Status = TurnStatus.Queued;
                 break;
             case TurnStarted s:

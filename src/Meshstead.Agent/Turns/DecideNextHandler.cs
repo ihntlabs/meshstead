@@ -17,7 +17,9 @@ namespace Meshstead.Turns;
 /// while the turn is running, its last decided step is the one before, and no call is open; the same check
 /// guards every write, under the thread lock, so a repeated or late message changes nothing. A transient
 /// provider error is retried by scheduling this same message again: no worker waits out the delay. Writes
-/// are explicit, so a failure is recorded and a partial reply never is.
+/// are explicit, so a failure is recorded and a partial reply never is. The provider not answering within
+/// <see cref="TurnSettings.Timeout"/> fails the turn; the handler's own token being cancelled (Wolverine's execution
+/// timeout, or shutdown) does not, and is let go to the message's retry policy with nothing written.
 /// <para>
 /// The model is offered the agent's own tools, as declarations only: nothing here invokes a function. A
 /// decision with tool calls is stored with every call; the calls that may run go to the tools queue in the
@@ -204,8 +206,10 @@ public static class DecideNextHandler
                 usage = new TokenUsage(agent.Provider, agent.Model, reported?.InputTokenCount, reported?.OutputTokenCount, reported?.CachedInputTokenCount);
             }
         }
-        catch (Exception e)
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
+            // The handler's own token (Wolverine's execution timeout, or shutdown) is not the turn's failure: whatever
+            // it surfaced as, the exception goes on, so the message is retried or delivered again, and nothing is written.
             // Timed out is decided by whose token fired, not by the exception's type: an HTTP stack cancelled
             // mid-call may throw a transport error, which on its own would be retried.
             // The provider's errors arrive as ProviderExceptions, already scrubbed of the key; their message is
@@ -228,7 +232,7 @@ public static class DecideNextHandler
                 {
                     logger.LogInformation("Step {Step} of turn {TurnId} overflowed; summarizing the thread first: {Reason}", cmd.Step, ctx.Turn, reason);
                     // The retry event renews the lease, which the summary and the call after it then run inside.
-                    await CompactFirstAsync(reason);
+                    await CompactFirstAsync(reason, overflowed: true);
                     return;
                 }
                 logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
@@ -260,7 +264,7 @@ public static class DecideNextHandler
         {
             // No call was made: the prompt would fill the window, so the thread is summarised first.
             logger.LogInformation("Step {Step} of turn {TurnId} would fill its window; summarizing the thread first.", cmd.Step, ctx.Turn);
-            await CompactFirstAsync(NearTheWindow);
+            await CompactFirstAsync(NearTheWindow, overflowed: false);
             return;
         }
 
@@ -342,7 +346,8 @@ public static class DecideNextHandler
 
         // Hands the step to CompactThread, under the same guard as every write. The step itself is not decided yet, so a
         // retry event records why and renews the lease, which the summary call and the call after it then run inside.
-        async Task CompactFirstAsync(string why)
+        // Overflowed says which path asked: an overflow, whose call cannot succeed without a summary, or the size check.
+        async Task CompactFirstAsync(string why, bool overflowed)
         {
             var renewal = new TurnStepRetried(cmd.TurnId, cmd.Step, cmd.Attempt, why, clock.GetUtcNow());
             bool sent;
@@ -351,7 +356,7 @@ public static class DecideNextHandler
                 sent = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w =>
                 {
                     w.Stream.AppendOne(renewal);
-                    await w.Outbox.PublishAsync(new CompactThread(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Attempt));
+                    await w.Outbox.PublishAsync(new CompactThread(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Attempt, overflowed));
                 }, CancellationToken.None);
             }
             catch (Exception e)

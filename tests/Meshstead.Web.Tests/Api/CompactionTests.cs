@@ -344,6 +344,152 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_parked_turn_keeps_its_trigger_and_steps_when_another_turn_compacts()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["danger_tool"]);
+        var older = await f.SeedLongAsync(fam.GThread, fam.Jeff, count: 20);
+        // Turn A asks for a call that waits on Amanda, and parks.
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]));
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@jules please do it");
+        var asked = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        var triggerA = await f.MessageAsync(fam.GThread, "@jules please do it");
+
+        // Turn B, in the same thread, compacts: the thread has grown past a small window meanwhile.
+        await f.SeedLongAsync(fam.GThread, fam.Jeff, count: 20, from: 100);
+        await f.SetContextWindowAsync(1_000);
+        f.Model.Script(new FakeStep("SUMMARY-B"), new FakeStep("answer B"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+        var compacted = (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem();
+        compacted.TurnId.ShouldNotBe(asked.TurnId);
+        f.Model.Calls[1].IsSummarizer().ShouldBeTrue();
+
+        // A is granted: the tool runs, and A carries on.
+        f.Model.Reply = _ => "all done";
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Amanda);
+                s.Post.Url($"/api/threads/{fam.GThread}/approvals/{asked.TurnId}/{asked.CallId}/grant");
+                s.StatusCodeShouldBe(204);
+            })));
+
+        var resumed = f.Model.Calls[^1];
+        resumed.IsSummarizer().ShouldBeFalse();
+        var trigger = resumed.ToList().FindIndex(m => m.Role == ChatRole.User && m.Text == "[Amanda] @jules please do it");
+        trigger.ShouldBeGreaterThan(0, "the resumed prompt lost the trigger it answers");
+        var call = resumed.ToList().FindIndex(m => m.Contents.OfType<FunctionCallContent>().Any(c => c.CallId == "c1"));
+        var result = resumed.ToList().FindIndex(m => m.Contents.OfType<FunctionResultContent>().Any(r => r.CallId == "c1"));
+        call.ShouldBeGreaterThan(trigger, "the resumed prompt lost its own step");
+        result.ShouldBeGreaterThan(call, "the resumed prompt lost the approved tool's result");
+        resumed[result].Contents.OfType<FunctionResultContent>().Single(r => r.CallId == "c1").Result!.ToString()!.ShouldContain("done");
+        result.ShouldBe(resumed.Count - 1, "the prompt ends with the trigger, its step and the result");
+        resumed.Everything().ShouldContain(t => t.Contains("SUMMARY-B"));
+        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["answer B", "all done"]);
+
+        // B still summarised what was older than A's trigger, and stopped short of it.
+        compacted.UpToVersion.ShouldBeLessThan(triggerA.Version);
+        var newestOlder = older[^1];
+        f.Model.Calls[1].Everything().ShouldContain(t => t.Contains(newestOlder));
+        f.Model.Calls[1].Everything().ShouldNotContain(t => t.Contains("@jules please do it"));
+    }
+
+    [Fact]
+    public async Task a_summary_that_fails_before_the_call_still_answers_the_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        // Not transient (no status, no transport fault, no overflow): retrying would not help.
+        f.Model.Script(new FakeStep(Throw: new ClientResultException("the summarizer refused")), new FakeStep("answer"));
+
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        events.OfType<ThreadCompacted>().ShouldBeEmpty();
+        tracked.Executed.MessagesOf<DecideNext>().ShouldContain(d => d.Compacted);
+        f.Model.Calls.Count.ShouldBe(2);
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldHaveSingleItem().Text.ShouldBe("answer");
+
+        // The next turn is not stuck behind it either.
+        f.Model.Script(new FakeStep("SUMMARY"), new FakeStep("answer two"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules and then?");
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnFailed>().ShouldBeEmpty();
+        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["answer", "answer two"]);
+    }
+
+    [Fact]
+    public async Task an_empty_summary_before_the_call_still_answers_the_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep("   "), new FakeStep("answer"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        events.OfType<ThreadCompacted>().ShouldBeEmpty();
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldHaveSingleItem().Text.ShouldBe("answer");
+    }
+
+    [Fact]
+    public async Task a_transient_summarizer_error_is_retried_and_then_succeeds()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        f.Host.Services.GetRequiredService<TurnSettings>().RetryDelays = [TimeSpan.FromHours(1)]; // played by the test
+        await f.SetContextWindowAsync(1_000);
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep(Throw: new HttpRequestException("boom")), new FakeStep("SUMMARY"), new FakeStep("answer"));
+
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.GThread, "@jules what now?");
+        // The retry is scheduled, not run inline, and is recorded with why.
+        tracked.Scheduled.MessagesOf<CompactThread>().ShouldHaveSingleItem().Attempt.ShouldBe(1);
+        var retried = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepRetried>().ToList();
+        retried.ShouldContain(r => r.Attempt == 1 && r.Reason.StartsWith("summary:"));
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldBeEmpty();
+
+        var played = await tracked.PlayScheduledMessagesAsync(TurnTestData.TrackingTimeout);
+
+        played.Executed.MessagesOf<CompactThread>().ShouldHaveSingleItem().Attempt.ShouldBe(1);
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        events.OfType<ThreadCompacted>().ShouldHaveSingleItem().Text.ShouldBe("SUMMARY");
+        f.Model.Calls.Count.ShouldBe(3);
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldHaveSingleItem().Text.ShouldBe("answer");
+    }
+
+    [Fact]
+    public async Task a_summary_that_fails_after_an_overflow_fails_the_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep(Throw: new ClientResultException(Overflow)), new FakeStep(Throw: new ClientResultException("the summarizer refused")));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ThreadCompacted>().ShouldBeEmpty();
+        events.OfType<TurnFailed>().ShouldHaveSingleItem().Reason.ShouldStartWith("summary:");
+        f.Model.Calls.Count.ShouldBe(2, "the call that overflowed is not tried again without a summary");
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_empty_summary_after_an_overflow_fails_the_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep(Throw: new ClientResultException(Overflow)), new FakeStep(""));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnFailed>().ShouldHaveSingleItem().Reason.ShouldStartWith("summary:");
+        f.Model.Calls.Count.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task a_short_thread_is_not_compacted()
     {
         var fam = await f.FamilyAsync(provider: "fake");
