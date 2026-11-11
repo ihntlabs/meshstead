@@ -252,12 +252,21 @@ public sealed class FakeChatClient : IChatClient
     public void Dispose() { }
 }
 
-/// <summary>Test-only: provider "fake" resolves to the fixture's <see cref="FakeChatClient"/>.</summary>
+/// <summary>
+/// Test-only: provider "fake" resolves to the fixture's <see cref="FakeChatClient"/>, wrapped in a
+/// <see cref="ScrubbingChatClient"/> as every real client is, so the turn sees the same exceptions it would
+/// see in production. Every other provider goes to the real factory.
+/// </summary>
 public sealed class FakeAwareChatClientFactory(IAgentChatClientFactory inner, FakeChatClient fake) : IAgentChatClientFactory
 {
     public const string Provider = "fake";
-    public bool HasProvider(string provider) => provider == Provider || inner.HasProvider(provider);
-    public IChatClient Create(AgentDefinition agent) => agent.Provider == Provider ? fake : inner.Create(agent);
+
+    public async Task<bool> HasProviderAsync(string provider, CancellationToken ct) =>
+        provider == Provider || await inner.HasProviderAsync(provider, ct);
+
+    public Task<IChatClient> CreateAsync(AgentDefinition agent, CancellationToken ct) =>
+        agent.Provider == Provider ? Task.FromResult<IChatClient>(new ScrubbingChatClient(fake, null)) : inner.CreateAsync(agent, ct);
+
     public Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct) =>
         provider == Provider ? Task.FromResult(new ProviderModels(fake.Models)) : inner.ListModelsAsync(provider, ct);
 }

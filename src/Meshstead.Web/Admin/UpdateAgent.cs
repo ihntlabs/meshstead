@@ -16,7 +16,7 @@ public sealed record UpdateAgent(string DisplayName, string Soul, string Provide
 public static class UpdateAgentEndpoint
 {
     public static async Task<ProblemDetails> ValidateAsync(UpdateAgent cmd, IAgentChatClientFactory providers, IToolCatalog catalog, CancellationToken ct) =>
-        AgentRules.Check(cmd.DisplayName, cmd.Soul, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, catalog)
+        await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, catalog, ct)
         ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
         ?? WolverineContinue.NoProblems;
 

@@ -54,8 +54,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 
 builder.Services.AddMeshsteadIdentity(builder.Configuration);
 
-// The container's filesystem is read-only; keep the cookie-signing keys in the data volume so
-// sign-ins survive restarts and upgrades.
+// The container's filesystem is read-only; keep the Data Protection keys in the data volume so sign-ins
+// survive restarts and upgrades, and stored provider keys stay readable.
 builder.Services.AddDataProtection().SetApplicationName("Meshstead");
 builder.Services.AddOptions<KeyManagementOptions>().Configure<IConfiguration>((o, config) =>
     o.XmlRepository = new FileSystemXmlRepository(
@@ -93,8 +93,12 @@ builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<HubTurnNotifier>();
 builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<HubTurnNotifier>());
-builder.Services.AddSingleton<IAgentChatClientFactory>(sp =>
-    new OpenAiCompatibleClientFactory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>())));
+// Providers come from configuration and from what admins store in the app (keys encrypted with Data
+// Protection, so they are readable only by this install); configuration wins.
+builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
+builder.Services.AddSingleton(sp => new ProviderDirectory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>()),
+    sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<ISecretProtector>()));
+builder.Services.AddSingleton<IAgentChatClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>()));
 
 builder.Services.AddMarten(sp =>
     {
@@ -123,6 +127,7 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
         opts.Schema.For<ToolRun>();
+        opts.Schema.For<StoredProvider>();
         // Lists are found by owner (Scope) and name. One owner never has two lists of one name, which is also what
         // turns two first adds at the same moment into one list; and two writes to one list can't lose an item.
         opts.Schema.For<SharedList>()

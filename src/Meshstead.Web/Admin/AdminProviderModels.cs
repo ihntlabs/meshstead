@@ -11,5 +11,5 @@ public static class AdminProviderModelsEndpoint
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/providers/{name}/models")]
     public static async Task<ProviderModels?> Get(string name, IAgentChatClientFactory providers, CancellationToken ct) =>
-        providers.HasProvider(name) ? await providers.ListModelsAsync(name, ct) : null;
+        await providers.HasProviderAsync(name, ct) ? await providers.ListModelsAsync(name, ct) : null;
 }

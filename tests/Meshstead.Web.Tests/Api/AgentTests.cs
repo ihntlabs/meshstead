@@ -326,14 +326,18 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     }
 }
 
-public class ProviderFactoryTests
+[Collection("meshstead")]
+public class ProviderFactoryTests(MeshsteadFixture f)
 {
-    private static OpenAiCompatibleClientFactory Factory() => new(new Dictionary<string, ProviderSettings>
+    private ProviderDirectory Directory(IReadOnlyDictionary<string, ProviderSettings> configured) =>
+        new(configured, f.Host.Services.GetRequiredService<IDocumentStore>(), f.Host.Services.GetRequiredService<ISecretProtector>());
+
+    private OpenAiCompatibleClientFactory Factory() => new(Directory(new Dictionary<string, ProviderSettings>
     {
         ["echo"] = new("echo", null, null),
         ["deepseek"] = new("openai-compatible", "https://api.deepseek.example/v1", "sk-test"),
         ["weird"] = new("carrier-pigeon", null, null),
-    });
+    }));
 
     private static AgentDefinition Agent(string provider) =>
         new() { Id = "jules", DisplayName = "Jules", Provider = provider, Model = "m" };
@@ -341,7 +345,7 @@ public class ProviderFactoryTests
     [Fact]
     public async Task factory_builds_echo_client()
     {
-        var client = Factory().Create(Agent("echo"));
+        var client = await Factory().CreateAsync(Agent("echo"), CancellationToken.None);
         var text = "";
         await foreach (var update in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
             text += update.Text;
@@ -349,21 +353,21 @@ public class ProviderFactoryTests
     }
 
     [Fact]
-    public void factory_builds_openai_compatible_client()
+    public async Task factory_builds_openai_compatible_client()
     {
-        var client = Factory().Create(Agent("deepseek"));
+        var client = await Factory().CreateAsync(Agent("deepseek"), CancellationToken.None);
         client.GetService<ChatClientMetadata>()!.ProviderUri.ShouldBe(new Uri("https://api.deepseek.example/v1"));
     }
 
     [Fact]
-    public void factory_knows_only_configured_supported_providers()
+    public async Task factory_knows_only_configured_supported_providers()
     {
         var factory = Factory();
-        factory.HasProvider("echo").ShouldBeTrue();
-        factory.HasProvider("deepseek").ShouldBeTrue();
-        factory.HasProvider("weird").ShouldBeFalse();
-        factory.HasProvider("nope").ShouldBeFalse();
-        Should.Throw<InvalidOperationException>(() => factory.Create(Agent("nope")));
+        (await factory.HasProviderAsync("echo", CancellationToken.None)).ShouldBeTrue();
+        (await factory.HasProviderAsync("deepseek", CancellationToken.None)).ShouldBeTrue();
+        (await factory.HasProviderAsync("weird", CancellationToken.None)).ShouldBeFalse();
+        (await factory.HasProviderAsync("nope", CancellationToken.None)).ShouldBeFalse();
+        await Should.ThrowAsync<ProviderException>(() => factory.CreateAsync(Agent("nope"), CancellationToken.None));
     }
 
     /// <summary>Answers every request with one canned response, and records what was asked.</summary>
@@ -377,12 +381,12 @@ public class ProviderFactoryTests
         }
     }
 
-    private static OpenAiCompatibleClientFactory Stubbed(StubProvider stub) => new(
-        new Dictionary<string, ProviderSettings>
+    private OpenAiCompatibleClientFactory Stubbed(StubProvider stub) => new(
+        Directory(new Dictionary<string, ProviderSettings>
         {
             ["deepseek"] = new("openai-compatible", "https://api.deepseek.example/v1", "sk-test"),
             ["echo"] = new("echo", null, null),
-        },
+        }),
         new HttpClient(stub));
 
     // DeepSeek's real reply to a wrong model name (2026-11-10).
@@ -392,16 +396,17 @@ public class ProviderFactoryTests
     [Fact]
     public async Task provider_error_detail_comes_from_the_response_body()
     {
-        var client = Stubbed(new StubProvider(HttpStatusCode.BadRequest, WrongModelBody)).Create(Agent("deepseek"));
+        var client = await Stubbed(new StubProvider(HttpStatusCode.BadRequest, WrongModelBody)).CreateAsync(Agent("deepseek"), CancellationToken.None);
 
-        var thrown = await Should.ThrowAsync<Exception>(async () =>
+        var thrown = await Should.ThrowAsync<ProviderException>(async () =>
         {
             await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")])) { }
         });
 
-        var detail = ProviderErrors.Describe(thrown);
-        detail.ShouldContain("The supported API model names are deepseek-flash, deepseek-v4-pro");
-        detail.ShouldContain("400");
+        thrown.Message.ShouldContain("The supported API model names are deepseek-flash, deepseek-v4-pro");
+        thrown.Message.ShouldContain("400");
+        thrown.Status.ShouldBe(400);
+        thrown.Decision.ShouldBe(ErrorDecision.Fail);
     }
 
     [Fact]
@@ -409,14 +414,15 @@ public class ProviderFactoryTests
     {
         // The turn's own retries are the only ones: the SDK's would stack under them and outlast the lease.
         var stub = new StubProvider(HttpStatusCode.ServiceUnavailable, """{"error":{"message":"overloaded","type":"server_error"}}""");
-        var client = Stubbed(stub).Create(Agent("deepseek"));
+        var client = await Stubbed(stub).CreateAsync(Agent("deepseek"), CancellationToken.None);
 
-        await Should.ThrowAsync<Exception>(async () =>
+        var thrown = await Should.ThrowAsync<ProviderException>(async () =>
         {
             await foreach (var _ in client.GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")])) { }
         });
 
         stub.Requests.Count.ShouldBe(1);
+        thrown.Decision.ShouldBe(ErrorDecision.Retry);
     }
 
     [Fact]

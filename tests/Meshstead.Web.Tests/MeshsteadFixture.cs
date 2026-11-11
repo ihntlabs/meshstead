@@ -9,6 +9,7 @@ using Meshstead.Turns;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Wolverine;
@@ -32,6 +33,10 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public TestWebFetch WebFetch { get; } = new();
     /// <summary>Holds two list saves so that they collide (see <see cref="ListSaveGate"/>). Disarmed unless a test arms it.</summary>
     public ListSaveGate ListGate { get; } = new();
+    /// <summary>Everything the host logs, cleared in <see cref="ResetAsync"/>.</summary>
+    public CapturedLogs Logs { get; } = new();
+    /// <summary>The HTTP answer every openai-compatible provider gets from the test host's factory.</summary>
+    public ProviderStub Provider { get; } = new();
 
     /// <summary>The one host an admin allowed <c>web_fetch</c> to reach on the LAN, in the test host's settings.</summary>
     public const string AllowedLanHost = "nas.test";
@@ -88,8 +93,10 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             {
                 services.DisableAllExternalWolverineTransports();
                 services.AddSingleton<IAgentChatClientFactory>(sp => new FakeAwareChatClientFactory(
-                    new OpenAiCompatibleClientFactory(ProviderConfiguration.Read(sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>())),
+                    new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(), new HttpClient(Provider)),
                     Model));
+                services.AddSingleton<ILoggerProvider>(Logs);
+                services.AddLogging(b => b.AddFilter<CapturedLogs>(null, LogLevel.Debug));
                 services.RunWolverineInSoloMode();
                 foreach (var tool in Tools.All) services.AddSingleton(tool);
                 services.AddScoped<TestTools.ScopeProbe>();
@@ -110,6 +117,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public async Task ResetAsync()
     {
         Model.Reset();
+        Logs.Clear();
+        Provider.Reset();
         Tools.Reset();
         WebFetch.Reset();
         ListGate.Disarm();

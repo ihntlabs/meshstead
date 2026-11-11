@@ -12,10 +12,21 @@ public static class ProviderErrors
     /// </summary>
     public static string Describe(Exception e)
     {
+        if (e is ProviderException) return e.Message;
         if (e is ClientResultException http && ReadMessage(http) is { Length: > 0 } message)
             return $"HTTP {http.Status}: {message}";
         return e.Message;
     }
+
+    /// <summary>The shortest secret that is scrubbed. Anything shorter would blank out ordinary words.</summary>
+    public const int MinScrubbedLength = 8;
+
+    /// <summary>
+    /// <paramref name="text"/> with every occurrence of <paramref name="secret"/> replaced by <c>[key]</c>.
+    /// A secret shorter than <see cref="MinScrubbedLength"/> characters, or none, leaves the text as it is.
+    /// </summary>
+    public static string Scrub(string text, string? secret) =>
+        secret is { Length: >= MinScrubbedLength } ? text.Replace(secret, "[key]", StringComparison.Ordinal) : text;
 
     private static string? ReadMessage(ClientResultException e)
     {

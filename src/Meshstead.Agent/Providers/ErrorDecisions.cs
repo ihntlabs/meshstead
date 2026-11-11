@@ -58,6 +58,7 @@ public static class ErrorDecisions
 
     /// <summary>
     /// Decides from an exception. First match wins:
+    /// a <see cref="ProviderException"/> carries its own decision, taken from the original error;
     /// a transport failure (<see cref="HttpRequestException"/> or <see cref="IOException"/>, including one
     /// wrapped by the SDK's <see cref="ClientResultException"/> with no status) means
     /// <see cref="ErrorDecision.Retry"/>; any other <see cref="ClientResultException"/> is judged by its
@@ -65,6 +66,7 @@ public static class ErrorDecisions
     /// </summary>
     public static ErrorDecision Decide(Exception e)
     {
+        if (e is ProviderException p) return p.Decision;
         if (e is HttpRequestException or IOException) return ErrorDecision.Retry;
         if (e is ClientResultException c)
         {

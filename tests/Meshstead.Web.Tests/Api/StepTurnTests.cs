@@ -546,6 +546,37 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Started);
     }
 
+    /// <summary>A provider directory whose database call fails, as a dropped connection would.</summary>
+    private sealed class BrokenProviders : IAgentChatClientFactory
+    {
+        public Task<bool> HasProviderAsync(string provider, CancellationToken ct) => throw new InvalidOperationException("Connection is not open");
+        public Task<Microsoft.Extensions.AI.IChatClient> CreateAsync(Meshstead.Agents.AgentDefinition agent, CancellationToken ct) =>
+            throw new InvalidOperationException("Connection is not open");
+        public Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct) => throw new InvalidOperationException("Connection is not open");
+    }
+
+    [Fact]
+    public async Task a_database_fault_while_finding_the_provider_is_not_a_failed_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var trigger = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "hello?");
+        await AppendAsync(fam.PJThread, new TurnStarted(TurnFor(trigger), fam.Jeff, "jules", trigger, At: DateTimeOffset.UtcNow));
+        var services = f.Host.Services;
+        await using var scope = services.CreateAsyncScope();
+
+        // Providers are looked up in the database now; that lookup failing is the message's to retry.
+        await Should.ThrowAsync<InvalidOperationException>(() => DecideNextHandler.Handle(
+            new DecideNext(fam.PJThread, TurnFor(trigger), 1),
+            services.GetRequiredService<IDocumentStore>(), scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>(),
+            scope.ServiceProvider.GetRequiredService<IConversationReader>(),
+            new BrokenProviders(), services.GetRequiredService<IToolCatalog>(), services.GetRequiredService<ITurnNotifier>(),
+            services.GetRequiredService<TurnWriter>(), Settings, TimeProvider.System,
+            NullLogger<DecideNext>.Instance, CancellationToken.None));
+
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldBeEmpty();
+        (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Started);
+    }
+
     public static TheoryData<string> ThreadMessages => new() { nameof(RunTurn), nameof(DecideNext), nameof(CheckTurn), nameof(ToolExecuted), nameof(ToolApprovalNeeded), nameof(ResumeTurn), nameof(ExpireApproval) };
 
     private static Meshstead.Messages.IThreadMessage For(string type, Guid thread) => type switch
