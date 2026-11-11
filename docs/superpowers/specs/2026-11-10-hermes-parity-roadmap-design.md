@@ -136,6 +136,45 @@ SKILL.md skills with the index in the prompt; agent-written skills and scripts i
 when:** the seal suite passes (the sandbox can neither write the core nor reach Postgres), Amanda
 builds and runs a script in her own workspace, and one of Hermes's scripts runs unchanged.
 
+**M1c design: self-extension (Jeff, 2026-11-10).** Hermes's defining feature is that the agent builds
+its own skills and plugins for new tasks. Its flaw is that it also edits its own core: Jules's live install
+runs a local branch ten commits ahead of upstream, and every such patch makes the next update harder.
+Meshstead keeps the first and makes the second impossible.
+
+- **The core is read-only to agents, structurally.** It ships as an immutable image. No tool exposes its
+  source or configuration, and the sandbox has no write path to it (the seal suite already pins this).
+  An agent extends itself only in its own extension space.
+- **Three ways to extend, rich enough that the core is never needed:**
+  - *Skills:* SKILL.md prose plus scripts, with progressive disclosure, as Hermes does.
+  - *Plugins:* agent-written code that adds tools. A plugin runs in the sandbox and reaches the core
+    through one narrow protocol (MCP), never inside the core process, so a broken plugin breaks only
+    itself.
+  - *MCP servers* that a person or the agent connects.
+- **Every extension is a record.** It has an owner and a scope (person, room, circle) and obeys the
+  visibility rule: a skill learned in Jeff's work room is not available in the family room. Extensions
+  are versioned with history: who changed it, from which conversation, and why. Rollback is one tap.
+- **Going live follows the tool approval rules (§3a).** *Claude's call, agreed by Jeff.*
+  - **The agent switches it on, then tells the owner,** when every tool the extension adds only reads and
+    the extension is scoped to its owner. The owner gets a notice with one-tap undo.
+  - **It asks first** when any tool writes or deletes, or when it is scoped to a room or the circle. The
+    people who may approve are those §3a names for the target: for a person's own extension, only that
+    person; for a room's, the person who asked or an admin in that room.
+  - **It always needs an admin** when it wants anything beyond the sandbox: network past the fetch guard,
+    a secret or API key, or another extension's data. Those are capability grants, not features.
+- **Declarations are enforced, not trusted.** The sandbox grants an extension only the capabilities its
+  declaration claims, so declaring "read-only" can't hide a write. An update that widens its
+  capabilities asks again. An update with the same capabilities goes live on its own, versioned.
+- **Each extension carries a small check** that runs in the sandbox before a change is accepted, so a
+  skill whose script or tools no longer match fails before anyone relies on it.
+- **When the agent truly hits a limit of the core, it asks rather than patches.** It files a core change
+  request to the circle's developer contact: what it tried, why no skill or plugin can do it, and the
+  change it proposes. The fix lands upstream for every install.
+- **The skills index sits in the stable part of the prompt** and changes only between turns, so editing a
+  skill doesn't invalidate the provider's prompt cache mid-conversation. (In Hermes the docs say stable;
+  the code puts it in the volatile part.)
+- **Background review proposes, never edits.** Hermes's periodic review fork may suggest a skill update;
+  in Meshstead that suggestion is a proposal that follows the same going-live rules.
+
 **M1d — memory and conversation control** (main M1). `Meshstead.Memory` with the Hindsight provider, one
 bank per scope; the always-in-context cards; "my memories"; stop, interrupt and steer; credential
 pools and fallback chains; the Anthropic adapter and cache breakpoints; the speaker line moved out of
