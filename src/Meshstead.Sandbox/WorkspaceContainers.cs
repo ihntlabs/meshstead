@@ -7,7 +7,15 @@ namespace Meshstead.Sandbox;
 
 /// <summary>
 /// One container per workspace, named from the key alone (<see cref="SandboxNames.Container"/>), with the key's own
-/// volume as its only mount. No code path takes a container id from anywhere but <see cref="EnsureAsync"/>.
+/// volume as its only mount. No code path takes a container id from anywhere but the key's own lookup under its lock
+/// (<see cref="UseAsync"/>, and <see cref="EnsureAsync"/> through it).
+/// <para>
+/// Per workspace key it keeps a lock (held while the container is looked at, made, replaced or removed), the number of
+/// commands in flight, how many exclusives and preempts are holding new commands out, and the time of last use. A
+/// command is counted in flight before the lock is let go, so a reap or a replacement can never land between "ensured"
+/// and "running"; and a container with a command in flight is never replaced or reaped, except by
+/// <see cref="PreemptAsync"/>.
+/// </para>
 /// </summary>
 sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings, SealFlags seal, TimeProvider time, ILogger log)
 {
@@ -18,17 +26,225 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// </summary>
     public static readonly TimeSpan RemoveTimeout = TimeSpan.FromSeconds(10);
 
-    /// <summary>The id of the workspace's running container, creating and starting it when there is none.</summary>
-    public async Task<string> EnsureAsync(string workspace, CancellationToken ct)
+    /// <summary>One entry per workspace key used since the service started (a few fields each; never removed, so a key always has one lock).</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Workspace> _workspaces = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Under the key's lock, makes sure the container is there and counts this command in flight; then, outside the
+    /// lock, runs it. Commands in one workspace run side by side in its one container. Waiting for the lock or for an
+    /// exclusive that holds new commands out counts against <paramref name="ct"/>; once <paramref name="run"/> has
+    /// been called, <paramref name="ct"/> is its own business.
+    /// </summary>
+    public async Task<T> UseAsync<T>(string workspace, Func<string, Task<T>> run, CancellationToken ct)
+    {
+        var w = For(workspace);
+        var id = await EnterAsync(workspace, w, ct);
+        try
+        {
+            return await run(id);
+        }
+        finally
+        {
+            lock (w)
+            {
+                w.InFlight--;
+                w.LastUse = time.GetUtcNow();
+                if (w.InFlight == 0)
+                {
+                    w.Drained?.TrySetResult();
+                    w.Drained = null;
+                }
+            }
+        }
+    }
+
+    /// <summary>The id of the workspace's running container, creating and starting it when there is none. A use with no command.</summary>
+    public Task<string> EnsureAsync(string workspace, CancellationToken ct) => UseAsync(workspace, id => Task.FromResult(id), ct);
+
+    /// <summary>
+    /// For a checkpoint. From the moment it is called it holds new commands out (so a stream of new commands cannot
+    /// starve it), waits at most <paramref name="wait"/> for the commands already in flight, then runs
+    /// <paramref name="work"/> with whether they had all ended. Commands held out start when it returns. Exclusives and
+    /// preempts of one workspace run one at a time. A caller must not itself be counted in flight in the workspace,
+    /// or it waits on itself.
+    /// </summary>
+    public async Task<T> ExclusiveAsync<T>(string workspace, TimeSpan wait, Func<bool, Task<T>> work, CancellationToken ct)
+    {
+        var w = For(workspace);
+        var start = time.GetTimestamp();
+        HoldOut(w);
+        try
+        {
+            await w.Exclusive.WaitAsync(ct);
+            try
+            {
+                // A command getting ready at this moment either was counted already (it is waited for) or, when it
+                // goes to count itself, sees the hold and waits.
+                Task drained;
+                lock (w) drained = w.InFlight == 0 ? Task.CompletedTask : (w.Drained ??= NewSignal()).Task;
+                return await work(await EndsWithinAsync(drained, wait - time.GetElapsedTime(start), ct));
+            }
+            finally
+            {
+                w.Exclusive.Release();
+            }
+        }
+        finally
+        {
+            LetIn(w);
+        }
+    }
+
+    /// <summary>
+    /// For a restore. Holds new commands out and does not wait for those in flight: it removes the workspace's
+    /// container, which ends them (their calls answer as failed or timed out), then runs <paramref name="work"/> with
+    /// no container there. Commands held out start, in a new container, when it returns.
+    /// </summary>
+    public async Task<T> PreemptAsync<T>(string workspace, Func<Task<T>> work, CancellationToken ct)
+    {
+        var w = For(workspace);
+        HoldOut(w);
+        try
+        {
+            await w.Exclusive.WaitAsync(ct);
+            try
+            {
+                await w.Container.WaitAsync(ct);
+                try
+                {
+                    if (await InspectAsync(SandboxNames.Container(settings.Prefix, workspace), ct) is { } existing)
+                    {
+                        log.LogInformation("Removing the container for {Workspace}, ending what runs in it", workspace);
+                        await RemoveAsync(existing.ID);
+                    }
+                }
+                finally
+                {
+                    w.Container.Release();
+                }
+                return await work();
+            }
+            finally
+            {
+                w.Exclusive.Release();
+            }
+        }
+        finally
+        {
+            LetIn(w);
+        }
+    }
+
+    /// <summary>
+    /// Stops and removes every workspace container of this prefix with no command in flight, nothing holding it, and a
+    /// last use older than <see cref="SandboxSettings.IdleSeconds"/>; returns how many. Never touches a helper, which
+    /// may be mid-snapshot. Volumes stay.
+    /// </summary>
+    public async Task<int> ReapIdleAsync(CancellationToken ct)
+    {
+        var idle = TimeSpan.FromSeconds(settings.IdleSeconds);
+        var reaped = 0;
+        foreach (var container in await OwnedAsync(ct))
+        {
+            if (!Label(container, SealFlags.RoleLabel, SealFlags.WorkspaceRole)) continue;
+            if (container.Labels.TryGetValue(SealFlags.WorkspaceLabel, out var key) is false || !WorkspaceKey.IsValid(key)) continue;
+
+            var w = For(key);
+            // Someone holds the lock: a command is getting ready in it, or it is being replaced. Either way, not idle.
+            if (!await w.Container.WaitAsync(TimeSpan.Zero, ct)) continue;
+            try
+            {
+                bool due;
+                lock (w) due = w.InFlight == 0 && w.HoldingOut == 0 && time.GetUtcNow() - w.LastUse > idle;
+                if (!due) continue;
+                await RemoveAsync(container.ID);
+                reaped++;
+            }
+            finally
+            {
+                w.Container.Release();
+            }
+        }
+        if (reaped > 0) log.LogInformation("Reaped {Count} idle workspace containers", reaped);
+        return reaped;
+    }
+
+    /// <summary>
+    /// Removes every container labelled as this prefix's, workspace or helper, running or not. For the service's start
+    /// only: the times of last use died with the previous process, so every such container is an orphan.
+    /// </summary>
+    public async Task ReapOrphansAsync(CancellationToken ct)
+    {
+        var orphans = await OwnedAsync(ct);
+        foreach (var container in orphans) await RemoveAsync(container.ID);
+        if (orphans.Count > 0) log.LogInformation("Removed {Count} containers left by an earlier start", orphans.Count);
+    }
+
+    private Workspace For(string workspace)
     {
         if (!WorkspaceKey.IsValid(workspace)) throw new ArgumentException("That is not a workspace key.", nameof(workspace));
+        return _workspaces.GetOrAdd(workspace, _ => new Workspace());
+    }
+
+    /// <summary>Waits out any hold, then, under the key's lock, ensures the container and counts one more command in flight.</summary>
+    private async Task<string> EnterAsync(string workspace, Workspace w, CancellationToken ct)
+    {
+        while (true)
+        {
+            Task? held;
+            lock (w) held = w.HoldingOut > 0 ? w.Opened!.Task : null;
+            if (held is not null)
+            {
+                await held.WaitAsync(ct);
+                continue;
+            }
+
+            await w.Container.WaitAsync(ct);
+            try
+            {
+                bool busy;
+                lock (w) busy = w.InFlight > 0;
+                var id = await EnsureLockedAsync(workspace, busy, ct);
+                lock (w)
+                {
+                    // An exclusive that came in while this command got ready goes first.
+                    if (w.HoldingOut == 0)
+                    {
+                        w.InFlight++;
+                        w.LastUse = time.GetUtcNow();
+                        return id;
+                    }
+                }
+            }
+            finally
+            {
+                w.Container.Release();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Under the key's lock: the id of the workspace's running container, making it when there is none and replacing one
+    /// that is stopped, differs from the seal (<see cref="SealFlags.Matches"/>) or, with nothing in flight, uses more
+    /// than half its pids. With commands in flight a running container that differs from the seal is not replaced
+    /// (that would end them) and no new command is started in it.
+    /// </summary>
+    private async Task<string> EnsureLockedAsync(string workspace, bool busy, CancellationToken ct)
+    {
         var name = SandboxNames.Container(settings.Prefix, workspace);
 
         var existing = await InspectAsync(name, ct);
         if (existing is not null)
         {
-            var difference = existing.State?.Running == true ? seal.Difference(existing, workspace) : "not running";
-            if (difference is null && await OutOfProcessIdsAsync(existing.ID, ct)) difference = "out of process ids";
+            var running = existing.State?.Running == true;
+            var difference = !running ? "not running" : seal.Matches(existing, workspace) ? null : seal.Difference(existing, workspace);
+            if (difference is not null && running && busy)
+            {
+                log.LogWarning("The container for {Workspace} differs from the seal ({Difference}) while commands run in it; starting nothing in it", workspace, difference);
+                throw new InvalidOperationException("The workspace's container differs from the seal; it is replaced once its commands have ended.");
+            }
+            // With a command in flight, its processes count: a busy container is not a fork bomb's leftovers.
+            if (difference is null && !busy && await OutOfProcessIdsAsync(existing.ID, ct)) difference = "out of process ids";
             if (difference is null) return existing.ID;
             log.LogWarning("Replacing the container for {Workspace}: {Difference}", workspace, difference);
             await RemoveAsync(existing.ID);
@@ -47,6 +263,77 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         }
         log.LogInformation("Started the container for {Workspace}", workspace);
         return created.ID;
+    }
+
+    private static void HoldOut(Workspace w)
+    {
+        lock (w)
+            if (w.HoldingOut++ == 0) w.Opened = NewSignal();
+    }
+
+    private void LetIn(Workspace w)
+    {
+        lock (w)
+        {
+            w.LastUse = time.GetUtcNow();
+            if (--w.HoldingOut > 0) return;
+            w.Opened!.TrySetResult();
+            w.Opened = null;
+        }
+    }
+
+    /// <summary>True when <paramref name="task"/> ends within <paramref name="wait"/>; false when the wait runs out first.</summary>
+    private async Task<bool> EndsWithinAsync(Task task, TimeSpan wait, CancellationToken ct)
+    {
+        if (task.IsCompleted) return true;
+        if (wait <= TimeSpan.Zero) return false;
+        try
+        {
+            await task.WaitAsync(wait, time, ct);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Continuations run on the pool, never inside the <c>lock</c> that completes the signal.</summary>
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Every container, in any state, labelled with this prefix as its owner.</summary>
+    private async Task<IList<ContainerListResponse>> OwnedAsync(CancellationToken ct)
+    {
+        var all = await docker.Containers.ListContainersAsync(new ContainersListParameters
+        {
+            All = true,
+            Filters = new Dictionary<string, IDictionary<string, bool>>
+            {
+                ["label"] = new Dictionary<string, bool> { [$"{SealFlags.OwnerLabel}={settings.Prefix}"] = true },
+            },
+        }, ct);
+        // Checked again here: the filter is the engine's, and the owner must match exactly.
+        return all.Where(c => Label(c, SealFlags.OwnerLabel, settings.Prefix)).ToList();
+    }
+
+    private static bool Label(ContainerListResponse container, string name, string value) =>
+        container.Labels is not null && container.Labels.TryGetValue(name, out var actual) && actual == value;
+
+    /// <summary>A workspace key's state. The fields are read and written under <c>lock (this)</c>.</summary>
+    private sealed class Workspace
+    {
+        /// <summary>Held while the container is looked at, made, replaced or removed.</summary>
+        public readonly SemaphoreSlim Container = new(1, 1);
+        /// <summary>One exclusive or preempt at a time.</summary>
+        public readonly SemaphoreSlim Exclusive = new(1, 1);
+        public int InFlight;
+        /// <summary>Exclusives and preempts called and not yet returned; new commands wait while it is above 0.</summary>
+        public int HoldingOut;
+        /// <summary>Set while <see cref="HoldingOut"/> is above 0; completes when it falls back to 0.</summary>
+        public TaskCompletionSource? Opened;
+        /// <summary>Set while an exclusive waits for the commands in flight; completes when they have all ended.</summary>
+        public TaskCompletionSource? Drained;
+        public DateTimeOffset LastUse = DateTimeOffset.MinValue;
     }
 
     /// <summary>Removes the container, ending whatever runs in it. The volume stays. Never takes longer than <see cref="RemoveTimeout"/>.</summary>

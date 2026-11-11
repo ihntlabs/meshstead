@@ -40,7 +40,7 @@ public static class SandboxHost
     }
 
     /// <summary>
-    /// The Podman runner, its engine and its startup checks (Task 4 adds the idle reaper). Registered only here, so a
+    /// The Podman runner, its engine, its startup checks and the idle reaper. Registered only here, so a
     /// test host with its own runner needs no engine. A test may replace <see cref="IEngineInfo"/> or
     /// <see cref="IRunnerDelays"/> after this has run.
     /// </summary>
@@ -58,5 +58,7 @@ public static class SandboxHost
         services.AddSingleton<ISandboxRunner>(sp => sp.GetRequiredService<PodmanSandboxRunner>());
         // The runner's StartAsync is the engine check: the host does not start on anything but rootless Podman.
         services.AddHostedService(sp => sp.GetRequiredService<PodmanSandboxRunner>());
+        // After the runner: hosted services start in order, so the engine has been checked when this reaps orphans.
+        services.AddHostedService<IdleReaper>();
     }
 }

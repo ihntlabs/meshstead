@@ -117,23 +117,27 @@ sealed class PodmanSandboxRunner(
         using var untilBudget = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
         using var untilDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
 
-        // Getting the container ready counts against the request's budget; running out of it here starts nothing.
-        string id;
+        // Getting the container ready, and waiting for an exclusive that holds new commands out, count against the
+        // request's budget; running out of it before the command starts starts nothing.
+        var started = false;
         try
         {
             await delays.BeforeContainerReadyAsync().WaitAsync(untilBudget.Token);
-            id = await containers.EnsureAsync(spec.Workspace, untilBudget.Token);
+            // Task 5 makes the checkpoint here, against the same budget, before this command is counted in flight
+            // (so the checkpoint never waits on the command that asked for it).
+            return await containers.UseAsync(spec.Workspace, id =>
+            {
+                var left = spec.Timeout - time.GetElapsedTime(start);
+                if (left < MinimumCommandTime) return Task.FromResult(NotStarted());
+                ct.ThrowIfCancellationRequested();
+                started = true;
+                return ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token);
+            }, untilBudget.Token);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
+        catch (OperationCanceledException) when (!started && !ct.IsCancellationRequested && budget.IsCancellationRequested)
         {
             return NotStarted();
         }
-
-        // Task 5 makes the checkpoint here, against the same budget.
-        var left = spec.Timeout - time.GetElapsedTime(start);
-        if (left < MinimumCommandTime) return NotStarted();
-        ct.ThrowIfCancellationRequested();
-        return await ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token);
     }
 
     private static RunResult NotStarted() => new(TimeoutExit, "", "", TimedOut: true, OutputCut: false);

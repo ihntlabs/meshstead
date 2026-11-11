@@ -1,0 +1,480 @@
+// Docker.DotNet's models mark every field nullable; these tests assert on what the engine returned.
+#nullable disable warnings
+using System.Diagnostics;
+using Docker.DotNet;
+using Docker.DotNet.Models;
+using Meshstead.Sandbox.Protocol;
+
+namespace Meshstead.Sandbox.Tests.Seal;
+
+/// <summary>
+/// One container per workspace on real rootless Podman: reuse (with the seal checked again), the idle reaper, orphans,
+/// and the exclusive and preempt gates. The idle time passes on <see cref="ManualTimeProvider"/>, moved by the test, and
+/// <see cref="WorkspaceContainers.ReapIdleAsync"/> is called directly, so nothing sleeps for minutes.
+/// </summary>
+[Collection("podman")]
+public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
+{
+    private readonly string _prefix = podman.NewPrefix();
+    private readonly string _key = PodmanFixture.NewKey();
+    private readonly ManualTimeProvider _clock = new();
+    private PodmanSandboxRunner _runner = null!;
+
+    private TimeSpan PastIdle => TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
+
+    public async ValueTask InitializeAsync() => _runner = await podman.StartRunnerAsync(_prefix, time: _clock);
+    public async ValueTask DisposeAsync() => await podman.RemoveAllAsync(_prefix);
+
+    // ---- one container per workspace ------------------------------------------------------------------------
+
+    [Fact]
+    public async Task two_calls_in_one_workspace_use_one_container()
+    {
+        var first = await Run(_key, "cat /etc/hostname; echo kept > /tmp/one");
+        var second = await Run(_key, "cat /etc/hostname; cat /tmp/one");
+        first.ExitCode.ShouldBe(0, first.Stderr);
+        second.ExitCode.ShouldBe(0, second.Stderr);
+        second.Stdout.ShouldBe(first.Stdout + "kept\n");
+        (await ContainersOf(_key)).ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task two_runs_in_one_workspace_at_once_share_one_container_and_both_finish()
+    {
+        var key = PodmanFixture.NewKey();   // brand new: no container yet, so all twenty race to make it
+        var runs = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => Run(key, "cat /etc/hostname")));
+        foreach (var run in runs) run.ExitCode.ShouldBe(0, run.Stderr);
+        runs.Select(r => r.Stdout).Distinct().ShouldHaveSingleItem();
+        (await ContainersOf(key)).ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task two_workspaces_never_share_a_container()
+    {
+        var other = PodmanFixture.NewKey();
+        var a = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var b = await _runner.Containers.EnsureAsync(other, CancellationToken.None);
+        a.ShouldNotBe(b);
+        foreach (var (id, key) in new[] { (a, _key), (b, other) })
+        {
+            var mount = (await Inspect(id)).Mounts.ShouldHaveSingleItem();
+            mount.Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, key));
+        }
+    }
+
+    [Fact]
+    public async Task state_from_one_workspace_is_never_visible_in_another()
+    {
+        var other = PodmanFixture.NewKey();
+        (await Run(_key, "echo a > /workspace/a.txt; echo a > /tmp/a.txt; sleep 3021 >/dev/null 2>&1 &")).ExitCode.ShouldBe(0);
+
+        (await Run(other, "test -e /workspace/a.txt")).ExitCode.ShouldBe(1);
+        (await Run(other, "test -e /tmp/a.txt")).ExitCode.ShouldBe(1);
+        (await Run(other, "pgrep -f '^sleep 3021$'")).ExitCode.ShouldBe(1);
+        // Control: in A, all three are there.
+        (await Run(_key, "test -e /workspace/a.txt")).ExitCode.ShouldBe(0);
+        (await Run(_key, "test -e /tmp/a.txt")).ExitCode.ShouldBe(0);
+        (await Run(_key, "pgrep -f '^sleep 3021$'")).ExitCode.ShouldBe(0);
+    }
+
+    // ---- the idle reaper ------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task a_process_left_running_cannot_outlive_the_idle_reaper()
+    {
+        (await Run(_key, "echo kept > /workspace/f.txt; nohup sleep 3022 >/dev/null 2>&1 &")).ExitCode.ShouldBe(0);
+        (await Run(_key, "pgrep -f '^sleep 3022$'")).ExitCode.ShouldBe(0);   // control: it outlived its call
+
+        _clock.Advance(PastIdle);
+        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        (await ContainersOf(_key)).ShouldBeEmpty();
+
+        (await Run(_key, "pgrep -f '^sleep 3022$'")).ExitCode.ShouldBe(1);
+        (await Run(_key, "cat /workspace/f.txt")).Stdout.ShouldBe("kept\n");
+    }
+
+    [Fact]
+    public async Task a_container_reused_after_an_idle_restart_has_only_its_own_volume()
+    {
+        (await Run(_key, "echo kept > /workspace/w.txt; echo gone > /tmp/t.txt")).ExitCode.ShouldBe(0);
+        var before = (await Inspect(await _runner.Containers.EnsureAsync(_key, CancellationToken.None))).Mounts.ShouldHaveSingleItem().Name;
+
+        _clock.Advance(PastIdle);
+        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+
+        (await Run(_key, "ls -A /tmp")).Stdout.ShouldBeEmpty();
+        (await Run(_key, "cat /workspace/w.txt")).Stdout.ShouldBe("kept\n");
+        var mount = (await Inspect(await _runner.Containers.EnsureAsync(_key, CancellationToken.None))).Mounts.ShouldHaveSingleItem();
+        mount.Name.ShouldBe(before);
+        mount.Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, _key));
+    }
+
+    [Fact]
+    public async Task a_workspace_in_use_is_not_reaped()
+    {
+        var running = Run(_key, "sleep 4; echo done");
+        await WaitForAsync(_key, "^sleep 4$");
+
+        _clock.Advance(PastIdle);   // the command has now been in flight for longer than the idle time
+        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(0);
+        var result = await running;
+        result.ExitCode.ShouldBe(0, result.Stderr);
+        result.Stdout.ShouldBe("done\n");
+
+        // Control: once it has ended and the idle time has passed, the same workspace is reaped.
+        _clock.Advance(PastIdle);
+        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task a_workspace_used_within_the_idle_time_is_not_reaped()
+    {
+        (await Run(_key, "true")).ExitCode.ShouldBe(0);
+        _clock.Advance(PastIdle - TimeSpan.FromSeconds(2));
+        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(0);
+        (await ContainersOf(_key)).ShouldHaveSingleItem();
+        // Control: two seconds later it has been idle for longer than the idle time.
+        _clock.Advance(TimeSpan.FromSeconds(2));
+        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task a_running_helper_is_not_reaped_as_idle()
+    {
+        // A helper works for a workspace and carries its key: only its role keeps the idle reaper off it.
+        var helper = await StartByHand(Labelled($"{_prefix}-helper-test",
+            SealFlags.OwnerLabel, _prefix, SealFlags.RoleLabel, "helper", SealFlags.WorkspaceLabel, _key));
+        (await Run(_key, "true")).ExitCode.ShouldBe(0);
+
+        _clock.Advance(PastIdle);
+        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);   // control: the idle workspace went
+        (await ContainersOf(_key)).ShouldBeEmpty();
+        (await Inspect(helper)).State.Running.ShouldBeTrue();
+
+        await _runner.Containers.ReapOrphansAsync(CancellationToken.None);
+        (await Exists(helper)).ShouldBeFalse();
+    }
+
+    // ---- reuse re-checks the seal ---------------------------------------------------------------------------
+
+    [Theory]
+    [InlineData("network")]
+    [InlineData("privileged")]
+    [InlineData("writable root")]
+    [InlineData("user 0")]
+    [InlineData("a second mount")]
+    public async Task a_container_whose_seal_was_changed_is_replaced_not_reused(string change)
+    {
+        (await Run(_key, "echo kept > kept.txt")).ExitCode.ShouldBe(0);
+        var name = SandboxNames.Container(_prefix, _key);
+        var imagePath = (await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image)).Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal));
+
+        // Control: the same container recreated by hand with exactly the seal flags is reused.
+        await RemoveByHand(name);
+        var sealedByHand = await StartByHand(_runner.Seal.For(_key, imagePath));
+        (await Run(_key, "cat kept.txt")).Stdout.ShouldBe("kept\n");
+        (await ContainersOf(_key)).ShouldHaveSingleItem().ID.ShouldBe(sealedByHand);
+
+        await RemoveByHand(name);
+        var parameters = _runner.Seal.For(_key, imagePath);
+        Tamper(parameters, change);
+        var tampered = await StartByHand(parameters);
+        _runner.Seal.Matches(await Inspect(tampered), _key).ShouldBeFalse("the hand-made change is not one the seal sees");
+
+        var run = await Run(_key, "id -u; ls /sys/class/net; cat kept.txt");
+        run.ExitCode.ShouldBe(0, run.Stderr);
+        run.Stdout.ShouldBe("10001\nlo\nkept\n");
+        (await Exists(tampered)).ShouldBeFalse();
+        var replacement = (await ContainersOf(_key)).ShouldHaveSingleItem();
+        replacement.ID.ShouldNotBe(tampered);
+        _runner.Seal.Matches(await Inspect(replacement.ID), _key).ShouldBeTrue();
+    }
+
+    private void Tamper(CreateContainerParameters p, string change)
+    {
+        switch (change)
+        {
+            case "network": p.HostConfig.NetworkMode = ""; break;   // the engine's default network
+            case "privileged": p.HostConfig.Privileged = true; break;
+            case "writable root": p.HostConfig.ReadonlyRootfs = false; break;
+            case "user 0": p.User = "0:0"; break;
+            case "a second mount":
+                p.HostConfig.Mounts = [.. p.HostConfig.Mounts, new Mount { Type = "volume", Source = $"{_prefix}-extra", Target = "/extra" }];
+                break;
+            default: throw new ArgumentOutOfRangeException(nameof(change), change, null);
+        }
+    }
+
+    [Fact]
+    public async Task a_busy_container_is_not_replaced_under_a_running_command()
+    {
+        // More than half the pids limit in use is what makes an idle container be replaced (the fork-bomb rule), but
+        // here a command is in flight and owns those processes: a second command joins it and both finish.
+        var limit = podman.Settings(_prefix).PidsLimit;
+        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var busy = Run(_key, $"for i in $(seq {limit / 2 + 20}); do sleep 6 & done; wait; echo all", seconds: 60);
+        await WaitForPidsAsync(id, limit / 2);
+
+        var joined = await Run(_key, "echo joined");
+        joined.ExitCode.ShouldBe(0, joined.Stderr);
+        joined.Stdout.ShouldBe("joined\n");
+        (await ContainersOf(_key)).ShouldHaveSingleItem().ID.ShouldBe(id);
+        var result = await busy;
+        result.ExitCode.ShouldBe(0, result.Stderr);
+        result.Stdout.ShouldBe("all\n");
+
+        // Control: the same number of processes left behind with nothing in flight is replaced on the next call.
+        (await Run(_key, $"for i in $(seq {limit / 2 + 20}); do nohup sleep 3026 >/dev/null 2>&1 & done")).ExitCode.ShouldBe(0);
+        await WaitForPidsAsync(id, limit / 2);
+        (await Run(_key, "true")).ExitCode.ShouldBe(0);
+        (await ContainersOf(_key)).ShouldHaveSingleItem().ID.ShouldNotBe(id);
+    }
+
+    // ---- orphans and removals -------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task orphans_are_reaped_when_the_service_starts()
+    {
+        var workspace = await StartByHand(Labelled($"{_prefix}-orphan-ws", SealFlags.OwnerLabel, _prefix, SealFlags.RoleLabel, "workspace"));
+        var helper = await StartByHand(Labelled($"{_prefix}-orphan-helper", SealFlags.OwnerLabel, _prefix, SealFlags.RoleLabel, "helper"));
+        var stopped = (await podman.Docker.Containers.CreateContainerAsync(
+            Labelled($"{_prefix}-orphan-stopped", SealFlags.OwnerLabel, _prefix, SealFlags.RoleLabel, "workspace"))).ID;
+        // Controls: one without the label and one of another install's prefix stay.
+        var unlabelled = await StartByHand(Labelled($"{_prefix}-unlabelled"));
+        var otherPrefix = podman.NewPrefix();
+        var other = await StartByHand(Labelled($"{otherPrefix}-orphan-ws", SealFlags.OwnerLabel, otherPrefix, SealFlags.RoleLabel, "workspace"));
+
+        // The service as it is deployed: its start reaps them before it serves.
+        await using (await podman.StartHostAsync(_prefix))
+        {
+            foreach (var id in new[] { workspace, helper, stopped }) (await Exists(id)).ShouldBeFalse();
+            (await Inspect(unlabelled)).State.Running.ShouldBeTrue();
+            (await Inspect(other)).State.Running.ShouldBeTrue();
+        }
+    }
+
+    [Fact]
+    public async Task a_container_removed_behind_our_back_is_recreated()
+    {
+        (await Run(_key, "echo kept > kept.txt")).ExitCode.ShouldBe(0);
+        var id = (await ContainersOf(_key)).ShouldHaveSingleItem().ID;
+        await podman.Docker.Containers.RemoveContainerAsync(id, new ContainerRemoveParameters { Force = true });
+
+        var run = await Run(_key, "cat kept.txt");
+        run.ExitCode.ShouldBe(0, run.Stderr);
+        run.Stdout.ShouldBe("kept\n");
+        (await ContainersOf(_key)).ShouldHaveSingleItem().ID.ShouldNotBe(id);
+    }
+
+    // ---- exclusive and preempt ------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task a_waiting_exclusive_holds_new_commands_out()
+    {
+        using var stop = new CancellationTokenSource();
+        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var long_ = Run(_key, "sleep 3024", seconds: 60, ct: stop.Token);
+        await WaitForAsync(_key, "^sleep 3024$");
+
+        Task<RunResult> newer = null;
+        var clock = Stopwatch.StartNew();
+        TimeSpan waited = default;
+        long startedDuringWork = -1;
+        var exclusive = _runner.Containers.ExclusiveAsync(_key, TimeSpan.FromSeconds(2), async quiet =>
+        {
+            waited = clock.Elapsed;
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            startedDuringWork = await ExecByHand(id, "test -e /tmp/newer");
+            return quiet;
+        }, CancellationToken.None);
+        // Started while the exclusive is waiting for the long command.
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        exclusive.IsCompleted.ShouldBeFalse();
+        newer = Run(_key, "touch /tmp/newer; echo ran");
+
+        var quiet = await exclusive;
+        quiet.ShouldBeFalse("the long command was still running");
+        waited.ShouldBeGreaterThan(TimeSpan.FromSeconds(1.8));
+        waited.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+        startedDuringWork.ShouldBe(1, "a command held out started while the exclusive work ran");
+
+        // Control: the held command starts once the work has returned.
+        var result = await newer.WaitAsync(TimeSpan.FromSeconds(20));
+        result.ExitCode.ShouldBe(0, result.Stderr);
+        result.Stdout.ShouldBe("ran\n");
+        (await ExecByHand(id, "test -e /tmp/newer")).ShouldBe(0);
+
+        stop.Cancel();
+        await Should.ThrowAsync<OperationCanceledException>(() => long_);
+    }
+
+    [Fact]
+    public async Task an_exclusive_over_a_quiet_workspace_does_not_wait()
+    {
+        (await Run(_key, "true")).ExitCode.ShouldBe(0);
+        var clock = Stopwatch.StartNew();
+        var quiet = await _runner.Containers.ExclusiveAsync(_key, TimeSpan.FromSeconds(5), q => Task.FromResult(q), CancellationToken.None);
+        quiet.ShouldBeTrue();
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task preempt_ends_the_commands_in_flight_at_once()
+    {
+        var inFlight = Run(_key, "sleep 3023", seconds: 300);
+        await WaitForAsync(_key, "^sleep 3023$");   // control: it is running
+
+        var clock = Stopwatch.StartNew();
+        TimeSpan reached = default;
+        IList<ContainerListResponse> during = null;
+        await _runner.Containers.PreemptAsync(_key, async () =>
+        {
+            reached = clock.Elapsed;
+            during = await ContainersOf(_key);
+            return 0;
+        }, CancellationToken.None);
+        reached.ShouldBeLessThan(TimeSpan.FromSeconds(10));
+        during.ShouldBeEmpty("the work ran while the workspace's container still existed");
+
+        var result = await inFlight.WaitAsync(TimeSpan.FromSeconds(15));
+        result.ExitCode.ShouldNotBe(0);
+        (await Run(_key, "pgrep -f '^sleep 3023$'")).ExitCode.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task a_reap_and_a_new_call_at_the_same_moment_do_not_collide()
+    {
+        (await Run(_key, "true")).ExitCode.ShouldBe(0);
+        for (var i = 0; i < 50; i++)
+        {
+            // Every other attempt starts the reap first; the other starts the call first. The gap between them grows
+            // from 0 to about 100 ms, so some reaps land while the call checks the container, some just after it
+            // has been ensured and before the command runs, and some while it runs.
+            _clock.Advance(PastIdle);
+            var gap = TimeSpan.FromMilliseconds(i / 2 * 4);
+            Task<int> reap;
+            Task<RunResult> run;
+            if (i % 2 == 0)
+            {
+                reap = _runner.Containers.ReapIdleAsync(CancellationToken.None);
+                await Task.Delay(gap);
+                run = Run(_key, "echo ok");
+            }
+            else
+            {
+                run = Run(_key, "echo ok");
+                await Task.Delay(gap);
+                reap = _runner.Containers.ReapIdleAsync(CancellationToken.None);
+            }
+            await reap;
+            var result = await run;
+            result.ExitCode.ShouldBe(0, $"attempt {i}: {result.Stderr}");
+            result.Stdout.ShouldBe("ok\n", $"attempt {i}");
+        }
+    }
+
+    // ---- helpers --------------------------------------------------------------------------------------------
+
+    private Task<RunResult> Run(string key, string command, int seconds = 30, CancellationToken ct = default) =>
+        PodmanFixture.Bash(_runner, key, command, seconds, ct: ct);
+
+    /// <summary>What the engine itself lists under the workspace's container name, running or not.</summary>
+    private async Task<IList<ContainerListResponse>> ContainersOf(string key)
+    {
+        var name = SandboxNames.Container(_prefix, key);
+        var all = await podman.Docker.Containers.ListContainersAsync(new ContainersListParameters { All = true });
+        return all.Where(c => c.Names.Any(n => n.TrimStart('/') == name)).ToList();
+    }
+
+    private Task<ContainerInspectResponse> Inspect(string id) => podman.Docker.Containers.InspectContainerAsync(id);
+
+    private async Task<bool> Exists(string id)
+    {
+        try
+        {
+            await podman.Docker.Containers.InspectContainerAsync(id);
+            return true;
+        }
+        catch (DockerContainerNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    private static CreateContainerParameters Labelled(string name, params string[] labels)
+    {
+        var map = new Dictionary<string, string>();
+        for (var i = 0; i < labels.Length; i += 2) map[labels[i]] = labels[i + 1];
+        return new CreateContainerParameters
+        {
+            Name = name,
+            Image = PodmanFixture.Image,
+            Cmd = ["tail", "-f", "/dev/null"],
+            Labels = map,
+            HostConfig = new HostConfig { NetworkMode = "none", Init = true },
+        };
+    }
+
+    private async Task<string> StartByHand(CreateContainerParameters parameters)
+    {
+        var created = await podman.Docker.Containers.CreateContainerAsync(parameters);
+        await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());
+        return created.ID;
+    }
+
+    private async Task RemoveByHand(string name) =>
+        await podman.Docker.Containers.RemoveContainerAsync(name, new ContainerRemoveParameters { Force = true });
+
+    /// <summary>Runs a command in the container through the engine, not the runner (so no gate holds it), and returns its exit code.</summary>
+    private async Task<long> ExecByHand(string id, string command)
+    {
+        var exec = await podman.Docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+        {
+            AttachStdout = true,
+            AttachStderr = true,
+            User = SealFlags.User,
+            Cmd = ["sh", "-c", command],
+        });
+        using (var stream = await podman.Docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters()))
+            await stream.ReadOutputToEndAsync(CancellationToken.None);
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var inspect = await podman.Docker.Exec.InspectContainerExecAsync(exec.ID);
+            if (!inspect.Running) return inspect.ExitCode ?? -1;
+            await Task.Delay(50);
+        }
+        throw new TimeoutException("The exec did not end.");
+    }
+
+    /// <summary>Waits until a process matching the pattern runs in the workspace's container (looked for through the engine).</summary>
+    private async Task WaitForAsync(string key, string pattern)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            // The call that starts the process may still be making the container.
+            if ((await ContainersOf(key)).SingleOrDefault() is { State: "running" } container
+                && await ExecByHand(container.ID, $"pgrep -f '{pattern}'") == 0)
+                return;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException($"No process matching {pattern} started.");
+    }
+
+    private async Task WaitForPidsAsync(string id, int over)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var stats = new LastStats();
+            await podman.Docker.Containers.GetContainerStatsAsync(id, new ContainerStatsParameters { Stream = false, OneShot = true }, stats);
+            if ((long)(stats.Value?.PidsStats?.Current ?? 0) > over) return;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException($"The container never used more than {over} pids.");
+    }
+
+    private sealed class LastStats : IProgress<ContainerStatsResponse>
+    {
+        public ContainerStatsResponse Value { get; private set; }
+        public void Report(ContainerStatsResponse value) => Value = value;
+    }
+}
