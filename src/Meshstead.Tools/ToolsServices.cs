@@ -16,7 +16,7 @@ public static class ToolsServices
     /// (<c>list_read</c>, <c>list_add</c>, <c>list_done</c>, <c>list_clear</c>) with their <see cref="ListStore"/>, scoped,
     /// which needs a Marten session and an <see cref="Meshstead.Circles.ICircleSnapshotSource"/> from the host.
     /// Binds <see cref="SandboxOptions"/> from <c>Meshstead:Sandbox</c>. With a <c>Url</c> there, <see cref="ISandboxClient"/>
-    /// is a <see cref="SandboxClient"/> and the sandbox tools (<c>terminal</c>, <c>execute_code</c>) are registered; without one it is a client that says the
+    /// is a <see cref="SandboxClient"/> and the sandbox tools (<c>terminal</c>, <c>execute_code</c>, <c>read_file</c>, <c>write_file</c>, <c>list_files</c>) are registered; without one it is a client that says the
     /// sandbox isn't set up, and no sandbox tool exists for an admin to tick.
     /// </summary>
     public static IServiceCollection AddMeshsteadTools(this IServiceCollection services, IConfiguration config)
@@ -50,6 +50,9 @@ public static class ToolsServices
             // The sandbox tools are added here, and only here (Tasks 10 and 11).
             services.AddSingleton<ITool, TerminalTool>();
             services.AddSingleton<ITool, ExecuteCodeTool>();
+            services.AddSingleton<ITool, ReadFileTool>();
+            services.AddSingleton<ITool, WriteFileTool>();
+            services.AddSingleton<ITool, ListFilesTool>();
         }
         else
         {
