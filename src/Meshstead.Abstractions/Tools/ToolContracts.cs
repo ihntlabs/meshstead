@@ -8,6 +8,25 @@ public enum ToolOutcome { Succeeded, Failed, Refused, Denied }
 /// <summary>A tool as the model sees it. <see cref="ParametersSchema"/> is a JSON Schema object, as text.</summary>
 public sealed record ToolDefinition(string Name, string Description, string ParametersSchema, ToolEffect Effect, TimeSpan Timeout);
 
+/// <summary>
+/// Where an ordinary tool ends and a long one begins. A long tool (a command, say) is given a budget per call from its
+/// agent's <c>CommandSeconds</c>, runs on its own queue, and moves its turn's lease; an ordinary tool runs under its
+/// own timeout, as tools always have.
+/// </summary>
+public static class ToolLimits
+{
+    /// <summary>The longest an ordinary tool may declare. A tool whose timeout is over this is a long tool.</summary>
+    public static readonly TimeSpan Ordinary = TimeSpan.FromSeconds(60);
+
+    /// <summary>How long one command may run for an agent that sets none (<c>AgentDefinition.CommandSeconds</c>).</summary>
+    public const int DefaultCommandSeconds = 180;
+
+    /// <summary>What a long call takes beyond its command: starting it, and bringing its output back.</summary>
+    public const int CallOverheadSeconds = 30;
+
+    public static bool IsLong(ToolDefinition tool) => tool.Timeout > Ordinary;
+}
+
 /// <summary>One call the model asked for. <see cref="CallId"/> is the provider's id for it, unique within a turn.</summary>
 public sealed record ToolCall(string CallId, string Tool, string ArgumentsJson);
 

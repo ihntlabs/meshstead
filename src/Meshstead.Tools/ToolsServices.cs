@@ -24,6 +24,8 @@ public static class ToolsServices
         services.AddSingleton<ToolSettings>();
         services.AddSingleton(sp => new ToolRegistry(sp.GetServices<ITool>()));
         services.AddSingleton<IToolCatalog>(sp => sp.GetRequiredService<ToolRegistry>());
+        // The call a tool is running, filled by ExecuteToolHandler in each message's scope.
+        services.AddScoped<ToolCallScope>();
 
         services.AddOptions<WebFetchOptions>().BindConfiguration(WebFetchOptions.Section);
         services.TryAddSingleton(TimeProvider.System);

@@ -34,6 +34,11 @@ public sealed class TurnRecord
     public List<string> CallIds { get; set; } = [];
     /// <summary>The last time anything happened in the turn; its lease runs from here.</summary>
     public DateTimeOffset? LastActivityAt { get; set; }
+    /// <summary>
+    /// When the calls the turn is running must have ended: the latest <c>CallsEndBy</c> of the decision and the grants
+    /// that sent them, while an open call is not waiting for approval; null otherwise. The lease runs at least this long.
+    /// </summary>
+    public DateTimeOffset? CallsEndBy { get; set; }
     /// <summary>Model calls that produced a step.</summary>
     public int ProviderCalls { get; set; }
     public long InputTokens { get; set; }
@@ -60,6 +65,8 @@ public sealed class OpenCall
     public DateTimeOffset? ExpiresAt { get; set; }
     /// <summary>The call was approved and sent to run. It is never put to a person again.</summary>
     public bool Granted { get; set; }
+    /// <summary>The call's budget (<see cref="RequestedCall.BudgetSeconds"/>), copied by every send of it; null for an ordinary tool.</summary>
+    public int? BudgetSeconds { get; set; }
 }
 
 /// <summary>Inline: one <see cref="TurnRecord"/> per turn id, from every <see cref="ITurnEvent"/>.</summary>
@@ -96,8 +103,10 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 break;
             case TurnStepDecided d:
                 snapshot.Step = d.Step;
-                snapshot.OpenCalls.AddRange(d.Calls.Select(c => new OpenCall { Step = d.Step, CallId = c.CallId, Tool = c.Tool, ArgumentsJson = c.ArgumentsJson }));
+                snapshot.OpenCalls.AddRange(d.Calls.Select(c => new OpenCall
+                    { Step = d.Step, CallId = c.CallId, Tool = c.Tool, ArgumentsJson = c.ArgumentsJson, BudgetSeconds = c.BudgetSeconds }));
                 snapshot.CallIds.AddRange(d.Calls.Select(c => c.CallId));
+                if (d.Calls.Count > 0) snapshot.CallsEndBy = Later(snapshot.CallsEndBy, d.CallsEndBy);
                 snapshot.ProviderCalls++;
                 AddUsage(snapshot, d.Usage);
                 snapshot.LastActivityAt = d.At;
@@ -110,6 +119,7 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
             case ToolCallCompleted c:
                 snapshot.OpenCalls.RemoveAll(o => o.CallId == c.CallId);
                 snapshot.LastActivityAt = c.At;
+                ClearCallsEndWhenNoneRun(snapshot);
                 break;
             case ApprovalRequested a:
                 if (snapshot.OpenCalls.Find(o => o.CallId == a.CallId) is { } asked)
@@ -118,6 +128,7 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                     asked.Owner = a.Owner;
                     asked.ExpiresAt = a.ExpiresAt;
                 }
+                ClearCallsEndWhenNoneRun(snapshot);
                 break;
             case ApprovalDecided { Granted: true } g:
                 // A denial leaves the call open: its ToolCallCompleted (Denied) closes it.
@@ -127,6 +138,8 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                     granted.Owner = null;
                     granted.ExpiresAt = null;
                     granted.Granted = true;
+                    // The call runs from the grant: the turn's calls end no sooner than the grant allows.
+                    snapshot.CallsEndBy = Later(snapshot.CallsEndBy, g.CallsEndBy);
                 }
                 break;
             case TurnParked:
@@ -157,6 +170,14 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
         }
 
         return snapshot;
+    }
+
+    private static DateTimeOffset? Later(DateTimeOffset? a, DateTimeOffset? b) => a is null ? b : b is null ? a : a > b ? a : b;
+
+    /// <summary>The calls' end only means something while a call is running: none open, or all waiting on a person, clears it.</summary>
+    private static void ClearCallsEndWhenNoneRun(TurnRecord record)
+    {
+        if (!record.OpenCalls.Any(o => !o.AwaitingApproval)) record.CallsEndBy = null;
     }
 
     private static void AddUsage(TurnRecord record, TokenUsage? usage)

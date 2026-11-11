@@ -12,13 +12,20 @@ public interface ITurnStepEvent : ITurnEvent
 /// <summary>What one model call used. A provider that does not report a count leaves it null.</summary>
 public sealed record TokenUsage(string Provider, string Model, long? InputTokens, long? OutputTokens, long? CachedInputTokens);
 
-/// <summary>A tool call the model asked for in a step.</summary>
-public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJson);
+/// <summary>
+/// A tool call the model asked for in a step. <see cref="BudgetSeconds"/> is how long the call may take, decided once
+/// when the step is decided and carried by every send of it: set for a long tool (the agent's command time plus 30 s,
+/// capped at the tool's timeout), null for every other tool and for every call stored before budgets existed.
+/// </summary>
+public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJson, int? BudgetSeconds = null);
 
 /// <summary>
 /// The model decided a step: some text, some tool calls, or both. A step with no calls is the turn's
 /// last. <see cref="SourceTags"/> are every tag on the messages and step results that step's prompt
-/// contained, that is, what the turn has read.
+/// contained, that is, what the turn has read. <see cref="CallsEndBy"/>, for a step that sent calls, is when the last
+/// of them must have ended: <see cref="At"/> plus the start window, the longest budget among them, and a margin. The
+/// turn's lease runs at least that long (<c>TurnLease</c>). Null for a step without calls, and on every event written
+/// before it existed.
 /// </summary>
 public sealed record TurnStepDecided(
     Guid TurnId,
@@ -29,7 +36,8 @@ public sealed record TurnStepDecided(
     List<RequestedCall> Calls,
     TokenUsage? Usage,
     List<string> SourceTags,
-    DateTimeOffset At) : ITurnStepEvent;
+    DateTimeOffset At,
+    DateTimeOffset? CallsEndBy = null) : ITurnStepEvent;
 
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;
@@ -74,6 +82,8 @@ public sealed record ApprovalRequested(
 /// <summary>
 /// An approval was answered, by a person or by time. <see cref="OnBehalfOf"/> is the owner when someone
 /// else decided ("by admin for owner"). <see cref="Reason"/> is "granted", "denied", "expired" or "owner-left".
+/// <see cref="CallsEndBy"/>, on a grant, is when the call it sends must have ended: <see cref="At"/> plus the start
+/// window, the call's stored budget, and a margin. Null on a decline, and on every event written before it existed.
 /// </summary>
 public sealed record ApprovalDecided(
     Guid TurnId,
@@ -83,7 +93,8 @@ public sealed record ApprovalDecided(
     Guid? By,
     Guid? OnBehalfOf,
     string Reason,
-    DateTimeOffset At) : ITurnStepEvent;
+    DateTimeOffset At,
+    DateTimeOffset? CallsEndBy = null) : ITurnStepEvent;
 
 /// <summary>Every open call waits on a person: the turn lets go of its thread until they answer.</summary>
 public sealed record TurnParked(Guid TurnId, DateTimeOffset At) : ITurnEvent;

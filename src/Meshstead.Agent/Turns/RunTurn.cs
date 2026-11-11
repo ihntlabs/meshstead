@@ -34,13 +34,27 @@ public sealed class TurnSettings
     /// <summary>How long after a decision its tool calls may still start. Past it, a call that changes anything is not run.</summary>
     public static readonly TimeSpan DefaultToolStartWindow = TimeSpan.FromSeconds(60);
 
-    /// <summary>The tools queue's execution limit: the longest one tool call's handler may run.</summary>
-    public static readonly TimeSpan ToolExecutionLimit = TimeSpan.FromSeconds(90);
+    /// <summary>
+    /// The <see cref="ExecuteTool"/> handler's execution limit: the backstop above the longest tool (630 s). Wolverine
+    /// sets it per message type, not per queue, so it sits above ordinary tools too; what holds an ordinary tool to its
+    /// own timeout is the tool handler's own token and wait, not this.
+    /// </summary>
+    public static readonly TimeSpan ToolExecutionLimit = TimeSpan.FromSeconds(660);
+
+    /// <summary>
+    /// The longest an ordinary tool call's handler runs: the 60 s an ordinary tool may declare, and headroom. A step
+    /// whose calls are all ordinary keeps today's lease (<see cref="LeaseProblem"/>).
+    /// </summary>
+    public static readonly TimeSpan OrdinaryCallLimit = TimeSpan.FromSeconds(90);
+
+    /// <summary>What a step's or a grant's <c>CallsEndBy</c> allows past a call's start window and budget.</summary>
+    public static readonly TimeSpan CallMargin = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// How long a step's tool calls have to start, from the decision that asked for them. It plus
-    /// <see cref="ToolExecutionLimit"/> must stay inside the lease, so no call can start after its turn could have
-    /// been closed as interrupted (<see cref="LeaseProblem"/>; the host checks it at startup). Tests shorten it.
+    /// <see cref="OrdinaryCallLimit"/> must stay inside the lease, so no ordinary call can start after its turn could
+    /// have been closed as interrupted (<see cref="LeaseProblem"/>; the host checks it at startup); a long call moves
+    /// the lease itself (<see cref="TurnLease"/>). Tests shorten it.
     /// </summary>
     public TimeSpan ToolStartWindow { get; set; } = DefaultToolStartWindow;
 
@@ -60,17 +74,24 @@ public sealed class TurnSettings
     public static TimeSpan Lease(TimeSpan timeout) => timeout + TimeSpan.FromSeconds(60);
 
     /// <summary>
-    /// Why these limits cannot hold the lease invariant (a tool call that starts as late as
-    /// <see cref="ToolStartWindow"/> allows, and runs for <see cref="ToolExecutionLimit"/>, ends inside
+    /// Why these limits cannot hold the lease invariant (an ordinary tool call that starts as late as
+    /// <see cref="ToolStartWindow"/> allows, and runs for <see cref="OrdinaryCallLimit"/>, ends inside
     /// <see cref="Lease"/>), or that <see cref="MaxSteps"/> is below 1; null when neither.
+    /// <para>
+    /// The check is against an ordinary call, not <see cref="ToolExecutionLimit"/>. A long call needs no room in the
+    /// lease: the step or grant that sends it stores when it must end (<c>CallsEndBy</c>), and <see cref="TurnLease"/>
+    /// runs the lease to then. The 660 s backstop is Wolverine's execution timeout, which is set per message type
+    /// (<c>StepTimeoutPolicy</c>), not per queue, so it also sits above ordinary tools; what bounds an ordinary tool at
+    /// its own timeout is <c>ExecuteToolHandler</c>'s per-tool token and <c>WaitAsync</c>, as before.
+    /// </para>
     /// </summary>
     public string? LeaseProblem()
     {
         if (MaxSteps < 1) return $"MaxSteps is {MaxSteps}; it must be at least 1.";
-        if (ToolStartWindow + ToolExecutionLimit < Lease(Timeout)) return null;
-        var least = (int)Math.Floor((ToolStartWindow + ToolExecutionLimit - Lease(TimeSpan.Zero)).TotalSeconds) + 1;
+        if (ToolStartWindow + OrdinaryCallLimit < Lease(Timeout)) return null;
+        var least = (int)Math.Floor((ToolStartWindow + OrdinaryCallLimit - Lease(TimeSpan.Zero)).TotalSeconds) + 1;
         return $"the timeout is {Timeout.TotalSeconds:0} s; it must be at least {least} s. A tool call may start up to "
-            + $"{ToolStartWindow.TotalSeconds:0} s after the step that asked for it and run for up to {ToolExecutionLimit.TotalSeconds:0} s, "
+            + $"{ToolStartWindow.TotalSeconds:0} s after the step that asked for it and run for up to {OrdinaryCallLimit.TotalSeconds:0} s, "
             + "and it must end inside the turn's lease (the timeout plus 60 s), or it could still be running after its turn was closed as interrupted.";
     }
 }

@@ -29,9 +29,13 @@ public sealed class TestTools
     public NoVisibilityTool NoVisibility { get; } = new();
     public ApprovalBoomTool ApprovalBoom { get; } = new();
     public DeclineTool Decline { get; } = new();
+    public LongTool Long { get; } = new();
+    public LongAskTool LongAsk { get; } = new();
+    public HeldTool Held { get; } = new();
 
     public IEnumerable<ITool> All =>
-        [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline];
+        [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
+            Long, LongAsk, Held];
 
     public void Reset()
     {
@@ -52,6 +56,9 @@ public sealed class TestTools
         Null.Runs = 0;
         NoVisibility.Runs = 0;
         Decline.Runs = 0;
+        Long.Gate.Reset();
+        LongAsk.Gate.Reset();
+        Held.Gate.Reset();
     }
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
@@ -316,6 +323,95 @@ public sealed class TestTools
         {
             Interlocked.Increment(ref Runs);
             return Task.FromResult(ToolResult.Ok("changed", Room(ctx)));
+        }
+    }
+
+    /// <summary>
+    /// Holds every run of a tool until the test lets them go. A run counts itself as started, notes the call it was
+    /// given (<see cref="ToolCallScope"/>), then waits for <see cref="Release"/>, honouring its token. Once released, later
+    /// runs pass straight through until <see cref="Reset"/>, which also lets go of any run a test left behind.
+    /// </summary>
+    public sealed class Hold
+    {
+        private readonly Lock _lock = new();
+        private TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly List<ToolCallScope> _calls = [];
+
+        public int Started { get { lock (_lock) return _calls.Count; } }
+        /// <summary>What each run was told about its call, in the order they started.</summary>
+        public IReadOnlyList<ToolCallScope> Calls { get { lock (_lock) return [.. _calls]; } }
+
+        public async Task EnterAsync(IServiceProvider services, CancellationToken ct)
+        {
+            Task release;
+            lock (_lock)
+            {
+                _calls.Add(services.GetRequiredService<ToolCallScope>());
+                release = _release.Task;
+            }
+            await release.WaitAsync(ct);
+        }
+
+        public void Release() { lock (_lock) _release.TrySetResult(); }
+
+        /// <summary>Waits, in real time, until <paramref name="count"/> runs have started.</summary>
+        public async Task WaitForStartsAsync(int count, TimeSpan? timeout = null)
+        {
+            var until = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(20));
+            while (Started < count)
+            {
+                if (DateTime.UtcNow > until) throw new TimeoutException($"{Started} of {count} runs started.");
+                await Task.Delay(20);
+            }
+        }
+
+        public void Reset()
+        {
+            lock (_lock)
+            {
+                _release.TrySetResult();
+                _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _calls.Clear();
+            }
+        }
+    }
+
+    /// <summary>Write, and long: it declares the most a tool may (630 s), as a command does. Its runs are held (<see cref="Hold"/>).</summary>
+    public sealed class LongTool() : TestTool("long_tool", ToolEffect.Write, timeout: TimeSpan.FromSeconds(630))
+    {
+        public Hold Gate { get; } = new();
+
+        public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            await Gate.EnterAsync(services, ct);
+            return ToolResult.Ok("long done", Room(ctx));
+        }
+    }
+
+    /// <summary>
+    /// Destructive and long (630 s): it always asks first, for the speaker's own things. Once granted, its runs are held
+    /// (<see cref="Hold"/>).
+    /// </summary>
+    public sealed class LongAskTool() : TestTool("long_ask_tool", ToolEffect.Destructive, timeout: TimeSpan.FromSeconds(630))
+    {
+        public Hold Gate { get; } = new();
+
+        public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            await Gate.EnterAsync(services, ct);
+            return ToolResult.Ok("long ask done", Room(ctx));
+        }
+    }
+
+    /// <summary>Read, and ordinary: it declares the most an ordinary tool may (60 s). Its runs are held (<see cref="Hold"/>).</summary>
+    public sealed class HeldTool() : TestTool("held_tool", ToolEffect.Read, timeout: TimeSpan.FromSeconds(60))
+    {
+        public Hold Gate { get; } = new();
+
+        public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            await Gate.EnterAsync(services, ct);
+            return ToolResult.Ok("held done", Room(ctx));
         }
     }
 }

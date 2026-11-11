@@ -11,7 +11,7 @@ using Wolverine.Http;
 namespace Meshstead.Web.Admin;
 
 public sealed record CreateAgent(string Id, string DisplayName, string Soul, string Provider, string Model,
-    List<string>? Tools = null, int? ContextWindow = null);
+    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null);
 
 public sealed record AgentCreated(string Id) : CreationResponse("/api/agents/" + Id);
 
@@ -21,7 +21,7 @@ public static class CreateAgentEndpoint
     {
         if (!AgentId.IsValid(cmd.Id))
             return new ProblemDetails { Status = 400, Title = "An agent id is a lowercase slug: a letter, then 1-31 letters, digits or dashes." };
-        if (await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, catalog, ct) is { } problem)
+        if (await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct) is { } problem)
             return problem;
         if (await session.LoadAsync<AgentDefinition>(cmd.Id, ct) is not null)
             return new ProblemDetails { Status = 409, Title = $"An agent '{cmd.Id}' already exists." };
@@ -45,6 +45,7 @@ public static class CreateAgentEndpoint
             Model = cmd.Model.Trim(),
             Tools = AgentRules.StoredTools(cmd.Tools),
             ContextWindow = cmd.ContextWindow,
+            CommandSeconds = cmd.CommandSeconds,
         });
         return new AgentCreated(cmd.Id);
     }

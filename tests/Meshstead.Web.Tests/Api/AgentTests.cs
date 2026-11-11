@@ -289,6 +289,86 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
         (await q.LoadAsync<AgentDefinition>("jules"))!.ContextWindow.ShouldBeNull();
     }
 
+    [Theory]
+    [InlineData(29)]
+    [InlineData(601)]
+    [InlineData(0)]
+    [InlineData(-30)]
+    public async Task command_seconds_outside_30_to_600_is_refused(int seconds)
+    {
+        var setup = await f.SetupCircleAsync();
+        var created = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", commandSeconds = seconds }).ToUrl("/api/agents");
+            s.StatusCodeShouldBe(400);
+        });
+        (await created.ReadAsTextAsync()).ShouldContain("A command may run for between 30 and 600 seconds.");
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules")).ShouldBeNull();
+
+        // The ends of the range are allowed, and an admin sees what was set.
+        foreach (var allowed in new[] { 30, 600 })
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(setup.PersonId);
+                s.Post.Json(new { id = $"jules{allowed}", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", commandSeconds = allowed })
+                    .ToUrl("/api/agents");
+                s.StatusCodeShouldBe(201);
+            });
+            await using var q = f.Query();
+            (await q.LoadAsync<AgentDefinition>($"jules{allowed}"))!.CommandSeconds.ShouldBe(allowed);
+        }
+        var listed = await (await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Get.Url("/api/agents"); })).ReadAsTextAsync();
+        listed.ShouldContain("\"commandSeconds\":600");
+
+        await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
+        var updated = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", commandSeconds = seconds }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(400);
+        });
+        (await updated.ReadAsTextAsync()).ShouldContain("A command may run for between 30 and 600 seconds.");
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.CommandSeconds.ShouldBeNull();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", commandSeconds = 45 }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(204);
+        });
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.CommandSeconds.ShouldBe(45);
+    }
+
+    [Fact]
+    public async Task an_agent_saved_before_command_seconds_loads_with_none()
+    {
+        var setup = await f.SetupCircleAsync();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", commandSeconds = 120 }).ToUrl("/api/agents");
+            s.StatusCodeShouldBe(201);
+        });
+        var store = f.Host.Services.GetRequiredService<Marten.IDocumentStore>();
+        await using (var session = store.LightweightSession())
+        {
+            var table = $"{((Marten.DocumentStore)store).Options.DatabaseSchemaName}.mt_doc_agentdefinition";
+            session.QueueSqlCommand($"update {table} set data = data - 'CommandSeconds'");
+            await session.SaveChangesAsync();
+        }
+
+        await using var q = f.Query();
+        var agent = (await q.LoadAsync<AgentDefinition>("jules"))!;
+        agent.CommandSeconds.ShouldBeNull();
+        agent.DisplayName.ShouldBe("Jules");
+        // And the admin's view leaves it out.
+        (await AgentAsDoc(setup.PersonId)).TryGetProperty("commandSeconds", out _).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task members_do_not_see_an_agents_tools()
     {

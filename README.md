@@ -83,9 +83,10 @@ reason. The limit is per call, not per turn: a turn with several tool steps may 
 Wolverine's own execution timeout for the step handler is set 30 seconds above it, so it never cuts a
 call short first; if it does fire, or the app shuts down mid-call, the step is tried again rather than
 failed (a step that never gets through is closed as interrupted when its lease runs out). The value
-must be at least 91: a tool call may start up to 60 seconds after the step that asked for it and run
-for 90, and it has to end inside the turn's lease (the timeout plus a minute). Meshstead will not
-start with a smaller one.
+must be at least 91: an ordinary tool call may start up to 60 seconds after the step that asked for it
+and run for 90, and it has to end inside the turn's lease (the timeout plus a minute). Meshstead will not
+start with a smaller one. A long call (a command, up to the agent's command time plus 30 seconds) needs
+no room here: the step that sends it records when it must end, and the lease runs at least that long.
 
 ```bash
 Meshstead__Turns__TimeoutSeconds=120       # one model call that takes longer than this fails the turn

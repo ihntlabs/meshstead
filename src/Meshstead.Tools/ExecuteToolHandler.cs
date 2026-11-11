@@ -12,6 +12,11 @@ namespace Meshstead.Tools;
 /// Runs one tool call for the agent module and answers with a <see cref="ToolExecuted"/>, or with a
 /// <see cref="ToolApprovalNeeded"/> when the call must be approved first. The reply is cascaded back.
 /// This handler never throws: every path, including a broken tool, answers.
+/// <para>
+/// The tool runs for at most the shorter of its own timeout and the call's budget (<see cref="ExecuteTool.BudgetSeconds"/>).
+/// A long tool's call that arrives with no budget (a message from before budgets) gets <see cref="ToolRegistry.DefaultLongBudget"/>,
+/// never its full timeout. What the call is, its budget included, is put in the message's scope (<see cref="ToolCallScope"/>).
+/// </para>
 /// </summary>
 public static class ExecuteToolHandler
 {
@@ -33,9 +38,14 @@ public static class ExecuteToolHandler
             // directly, so the handler opens the message's scope itself.)
             scope = scopes.CreateAsyncScope();
             var services = scope.Value.ServiceProvider;
+            var call = services.GetRequiredService<ToolCallScope>();
+            call.TurnId = cmd.TurnId;
+            call.Step = cmd.Step;
+            call.CallId = cmd.Call.CallId;
 
             if (!registry.TryGet(name, out var tool))
                 return Reply(cmd, ToolOutcome.Refused, $"There is no tool named '{name}'.", room);
+            call.Budget = Budget(tool.Definition, cmd);
             if (!IsJsonObject(cmd.Call.ArgumentsJson))
                 return Reply(cmd, ToolOutcome.Refused, "The arguments were not a JSON object. Send the call again with valid JSON.", room);
 
@@ -75,7 +85,7 @@ public static class ExecuteToolHandler
                        ?? Uncertain(cmd, def.Name, room);
             }
 
-            (var reply, running) = await InvokeAsync(tool, cmd, ctx, room, services, settings, clock, logger, ct);
+            (var reply, running) = await InvokeAsync(tool, cmd, call.Budget, ctx, room, services, settings, clock, logger, ct);
 
             if (claimed) await FinishAsync(store, runId, def.Name, reply, clock, logger);
             return reply;
@@ -128,12 +138,24 @@ public static class ExecuteToolHandler
         }
     }
 
-    /// <summary>Runs the tool under its timeout. Also returns the tool's own task, which may still be running if it was given up on.</summary>
-    private static async Task<(ToolExecuted Reply, Task? Running)> InvokeAsync(ITool tool, ExecuteTool cmd, TurnContext ctx, Visibility room, IServiceProvider services,
-        ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
+    /// <summary>
+    /// How long this call may run: the shorter of the tool's timeout and the call's budget. With no budget (or a nonsense
+    /// one), an ordinary tool gets its timeout and a long tool <see cref="ToolRegistry.DefaultLongBudget"/>.
+    /// </summary>
+    private static TimeSpan Budget(ToolDefinition def, ExecuteTool cmd)
+    {
+        var budget = cmd.BudgetSeconds is > 0 and var seconds ? TimeSpan.FromSeconds(seconds)
+            : ToolLimits.IsLong(def) ? ToolRegistry.DefaultLongBudget
+            : def.Timeout;
+        return budget < def.Timeout ? budget : def.Timeout;
+    }
+
+    /// <summary>Runs the tool under its budget. Also returns the tool's own task, which may still be running if it was given up on.</summary>
+    private static async Task<(ToolExecuted Reply, Task? Running)> InvokeAsync(ITool tool, ExecuteTool cmd, TimeSpan budget, TurnContext ctx, Visibility room,
+        IServiceProvider services, ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
     {
         var def = tool.Definition;
-        using var timeout = new CancellationTokenSource(def.Timeout, clock);
+        using var timeout = new CancellationTokenSource(budget, clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
         Task<ToolResult>? running = null;
@@ -155,7 +177,7 @@ public static class ExecuteToolHandler
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
             // Given up on, a tool that changes things may still finish its change: say so.
-            var seconds = def.Timeout.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);
+            var seconds = budget.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);
             var content = def.Effect == ToolEffect.Read
                 ? $"{def.Name} did not finish within {seconds} seconds."
                 : $"{def.Name} did not finish within {seconds} seconds and may still have made its change. Check before trying again.";

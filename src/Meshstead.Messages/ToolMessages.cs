@@ -18,10 +18,13 @@ public sealed record TurnContextWire(Guid Circle, Guid Room, Guid Thread, Guid S
 /// Agent → Tools: run this call. <see cref="StartBy"/>: a call that changes anything is not started after this moment
 /// (its turn may be gone). <see cref="Approved"/> is true only after an approval, and then <see cref="ApprovedTarget"/>
 /// is the scope (as text) that approval was given for; the call is refused if it would now act on anything else.
+/// <see cref="BudgetSeconds"/> is the call's stored budget, copied from its open call by every send: the tool runs for at
+/// most that or its own timeout, whichever is shorter. A long tool's message from before budgets existed has none, and
+/// gets the default long budget, never the tool's full timeout.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
-    bool Approved = false, string? ApprovedTarget = null);
+    bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null);
 
 /// <summary>Tools → Agent: the call finished (or was refused).</summary>
 [MessageIdentity("meshstead.tool.executed.v1")]

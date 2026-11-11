@@ -1,0 +1,23 @@
+namespace Meshstead.Tools;
+
+/// <summary>
+/// The call a tool is running, as the message that asked for it says. Scoped: <see cref="ExecuteToolHandler"/> fills
+/// it from the <c>ExecuteTool</c> as soon as it has opened the message's scope, and a tool reads it from the services
+/// it is given. It is how a tool learns about its call without <see cref="ITool"/> changing.
+/// </summary>
+public sealed class ToolCallScope
+{
+    public Guid TurnId;
+    public int Step;
+    public string CallId = "";
+    /// <summary>How long this call may run: the shorter of the tool's timeout and the call's stored budget.</summary>
+    public TimeSpan Budget;
+    /// <summary>The key the call was approved under (Task 18).</summary>
+    public string? ApprovedKey;
+    /// <summary>The addresses the turn has seen (Task 17).</summary>
+    public IReadOnlyList<string>? SeenUrls;
+    /// <summary>Every tag on what the turn had read (Task 12).</summary>
+    public IReadOnlyList<string> SourceTags = [];
+    /// <summary>Whether the turn's audience holds a guest (Task 12).</summary>
+    public bool AudienceHasGuest;
+}

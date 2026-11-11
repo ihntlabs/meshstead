@@ -75,11 +75,14 @@ public class ToolRegistryTests
         Should.Throw<InvalidOperationException>(() => new ToolRegistry([new FakeTool("echo_tool", timeoutSeconds: seconds)])).Message.ShouldContain("'echo_tool'");
 
     [Fact]
-    public void a_timeout_over_60_seconds_is_refused()
+    public void a_tool_may_declare_up_to_630_seconds_and_no_more()
     {
         _ = new ToolRegistry([new FakeTool("echo_tool", timeoutSeconds: 60)]);
-        Should.Throw<InvalidOperationException>(() => new ToolRegistry([new FakeTool("echo_tool", timeoutSeconds: 61)]))
-            .Message.ShouldContain("'echo_tool'");
+        // Over 60 s is a long tool (a command), not a mistake.
+        _ = new ToolRegistry([new FakeTool("echo_tool", timeoutSeconds: 61)]);
+        _ = new ToolRegistry([new FakeTool("echo_tool", timeoutSeconds: 630)]);
+        Should.Throw<InvalidOperationException>(() => new ToolRegistry([new FakeTool("echo_tool", timeoutSeconds: 631)]))
+            .Message.ShouldBe("The tool 'echo_tool' can't be registered: its timeout is over 630 seconds.");
     }
 
     [Fact]

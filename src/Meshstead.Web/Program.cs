@@ -172,7 +172,8 @@ builder.Host.UseWolverine(opts =>
     opts.Discovery.IncludeAssembly(typeof(RunTurn).Assembly);
     opts.Discovery.IncludeAssembly(typeof(ExecuteToolHandler).Assembly);
     opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext), typeof(CompactThread)));
-    // A tool's own timeout is far shorter; this is the backstop for one that ignores it.
+    // The backstop above the longest tool (630 s). It is per message type, so it sits above ordinary tools too: they are
+    // held to their own timeout by ExecuteToolHandler's token and wait, not by this.
     opts.Policies.Add(new StepTimeoutPolicy((int)TurnSettings.ToolExecutionLimit.TotalSeconds, typeof(ExecuteTool)));
 
     // One node. Turns are safe on any number of nodes (each claims its thread under the stream lock),
@@ -193,6 +194,9 @@ builder.Host.UseWolverine(opts =>
     // up another thread's partition. Durable, so a call survives a restart (a write is then not run twice: ToolRun).
     opts.PublishMessage<ExecuteTool>().ToLocalQueue("tools");
     opts.LocalQueue("tools").UseDurableInbox().MaximumParallelMessages(8);
+    // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
+    // window. Their calls are sent to it by name, in the same outbox (ToolSends); nothing routes to it by type.
+    opts.LocalQueue(ToolSends.LongQueue).UseDurableInbox().MaximumParallelMessages(8);
 
     // Under a test host the entry assembly is the test project; pin discovery to this one.
     opts.ApplicationAssembly = typeof(Program).Assembly;

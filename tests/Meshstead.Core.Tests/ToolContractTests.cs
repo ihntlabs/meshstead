@@ -1,5 +1,9 @@
+using System.Text;
+using System.Text.Json.Nodes;
 using Meshstead.Messages;
+using Meshstead.Rooms;
 using Meshstead.Tools;
+using Wolverine;
 using Wolverine.Util;
 
 namespace Meshstead.Core.Tests;
@@ -42,5 +46,90 @@ public class ToolContractTests
         var v = Visibility.Of(Scope.Room(new RoomId(Guid.NewGuid())));
         ToolResult.Ok("a", v).ShouldBe(new ToolResult(ToolOutcome.Succeeded, "a", v));
         ToolResult.Fail("b", v).ShouldBe(new ToolResult(ToolOutcome.Failed, "b", v));
+    }
+
+    /// <summary>
+    /// <paramref name="value"/> as it was stored before long calls: serialized, then with every property named in
+    /// <paramref name="added"/> taken out, at any depth.
+    /// </summary>
+    private static string WrittenBefore(string json, params string[] added)
+    {
+        var node = JsonNode.Parse(json)!;
+        Strip(node, added);
+        // The fields really were there, and are now gone: the check below reads what an older build wrote.
+        var text = node.ToJsonString();
+        foreach (var name in added) text.ShouldNotContain($"\"{name}\"", Case.Insensitive);
+        return text;
+    }
+
+    private static void Strip(JsonNode? node, string[] names)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+                foreach (var key in o.Select(p => p.Key).Where(k => names.Contains(k, StringComparer.OrdinalIgnoreCase)).ToList())
+                    o.Remove(key);
+                foreach (var (_, child) in o) Strip(child, names);
+                break;
+            case JsonArray a:
+                foreach (var child in a) Strip(child, names);
+                break;
+        }
+    }
+
+    [Fact]
+    public void events_and_messages_written_before_long_calls_read_as_before()
+    {
+        var now = new DateTimeOffset(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
+        var marten = new Marten.StoreOptions().Serializer();
+        T ReadStored<T>(T value, params string[] added)
+        {
+            var json = marten.ToJson(value!);
+            foreach (var name in added) json.ShouldContain($"\"{name}\"", Case.Insensitive);
+            return marten.FromJson<T>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, added))));
+        }
+
+        // The step's event, with its calls.
+        var decided = ReadStored(new TurnStepDecided(Guid.NewGuid(), 1, Guid.NewGuid(), "jules", null,
+            [new RequestedCall("c1", "long_tool", "{}", 210)], null, [], now, now.AddSeconds(300)), "CallsEndBy", "BudgetSeconds");
+        decided.CallsEndBy.ShouldBeNull();
+        decided.Calls.ShouldHaveSingleItem().ShouldBe(new RequestedCall("c1", "long_tool", "{}"));
+        decided.Calls[0].BudgetSeconds.ShouldBeNull();
+        decided.At.ShouldBe(now);
+
+        var granted = ReadStored(new ApprovalDecided(Guid.NewGuid(), 1, "c1", true, Guid.NewGuid(), null, "granted", now, now.AddSeconds(300)),
+            "CallsEndBy");
+        granted.CallsEndBy.ShouldBeNull();
+        granted.Granted.ShouldBeTrue();
+
+        // The turn's stored record, with an open call.
+        var record = ReadStored(new TurnRecord
+        {
+            Id = Guid.NewGuid(),
+            Status = TurnStatus.Started,
+            LastActivityAt = now,
+            CallsEndBy = now.AddSeconds(300),
+            OpenCalls = [new OpenCall { Step = 1, CallId = "c1", Tool = "long_tool", ArgumentsJson = "{}", BudgetSeconds = 210 }],
+        }, "CallsEndBy", "BudgetSeconds");
+        record.CallsEndBy.ShouldBeNull();
+        record.LastActivityAt.ShouldBe(now);
+        var open = record.OpenCalls.ShouldHaveSingleItem();
+        open.CallId.ShouldBe("c1");
+        open.BudgetSeconds.ShouldBeNull();
+
+        // The durable message, as Wolverine stores and reads it.
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "long_tool", "{}"),
+            new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
+            now, Approved: true, ApprovedTarget: "person:x", BudgetSeconds: 210);
+        var bytes = wolverine.Write(new Envelope(message));
+        Encoding.UTF8.GetString(bytes).ShouldContain("\"BudgetSeconds\"", Case.Insensitive);
+        var old = Encoding.UTF8.GetBytes(WrittenBefore(Encoding.UTF8.GetString(bytes), "BudgetSeconds"));
+        var read = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = old }).ShouldBeOfType<ExecuteTool>();
+        read.BudgetSeconds.ShouldBeNull();
+        read.Call.ShouldBe(message.Call);
+        read.StartBy.ShouldBe(now);
+        read.Approved.ShouldBeTrue();
+        read.ApprovedTarget.ShouldBe("person:x");
     }
 }

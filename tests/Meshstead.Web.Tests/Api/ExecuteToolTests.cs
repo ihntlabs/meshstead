@@ -59,7 +59,8 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         destination.ToString().ShouldBe("local://tools/");
 
         var chain = f.Host.Services.GetRequiredService<HandlerGraph>().ChainFor<ExecuteTool>().ShouldNotBeNull();
-        chain.ExecutionTimeoutInSeconds.ShouldBe(90);
+        // The backstop above the longest tool (630 s); an ordinary tool is held to its own timeout by the handler.
+        chain.ExecutionTimeoutInSeconds.ShouldBe(660);
 
         var endpoint = f.Host.GetRuntime().Endpoints.EndpointFor(destination).ShouldNotBeNull();
         endpoint.MaxDegreeOfParallelism.ShouldBe(8);

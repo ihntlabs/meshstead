@@ -74,8 +74,9 @@ public static class Approvals
     /// <summary>
     /// Decides the approval of call <paramref name="callId"/> of a turn. <paramref name="decide"/> runs under the thread
     /// lock, once per attempt, with the scene read afresh; whatever it returns is written in the same transaction. A
-    /// grant also sends the call to the tools queue: approved, for the approval's target, with a context rebuilt from
-    /// the room as it is now, and due to start within <see cref="TurnSettings.ToolStartWindow"/>. A decline appends the
+    /// grant also sends the call to run (<see cref="ToolSends"/>): approved, for the approval's target, with a context rebuilt
+    /// from the room as it is now, due to start within <see cref="TurnSettings.ToolStartWindow"/>, and with the budget stored on
+    /// the call; the grant says when that call must have ended (<see cref="ApprovalDecided.CallsEndBy"/>). A decline appends the
     /// call's denied result and moves the turn on. "By X for Y": <c>OnBehalfOf</c> is the owner whenever someone else decided.
     /// </summary>
     public static async Task<ApprovalOutcome> DecideAsync(TurnWriter writer, TurnSettings settings, TimeProvider clock,
@@ -114,13 +115,21 @@ public static class Approvals
             }
 
             var onBehalfOf = decision.By is { } by && by != pending.Owner ? pending.Owner : (Guid?)null;
-            w.Stream.AppendOne(new ApprovalDecided(turnId, pending.Step, callId, decision.Granted, decision.By, onBehalfOf, decision.Reason, now));
+            // The call's budget was decided with its step and stored on it; the grant copies it and needs no agent.
+            var budget = record.OpenCalls.First(o => o.CallId == callId).BudgetSeconds;
+            var startBy = now + settings.ToolStartWindow;
+            // An ordinary call (no budget) runs for at most an ordinary tool's time.
+            DateTimeOffset? callsEndBy = decision.Granted
+                ? startBy + (budget is { } b ? TimeSpan.FromSeconds(b) : ToolLimits.Ordinary) + TurnSettings.CallMargin
+                : null;
+            w.Stream.AppendOne(new ApprovalDecided(turnId, pending.Step, callId, decision.Granted, decision.By, onBehalfOf, decision.Reason, now,
+                callsEndBy));
             if (decision.Granted)
             {
                 // The tool runs as the owner: an admin's approval lets the owner's action through, it does not make it theirs.
-                await w.Outbox.PublishAsync(new ExecuteTool(threadId, turnId, pending.Step,
+                await ToolSends.SendAsync(w, new ExecuteTool(threadId, turnId, pending.Step,
                     new ToolCall(callId, pending.Tool, pending.ArgumentsJson), TurnContextWire.From(context!),
-                    now + settings.ToolStartWindow, Approved: true, ApprovedTarget: pending.Target));
+                    startBy, Approved: true, ApprovedTarget: pending.Target, BudgetSeconds: budget), longTool: budget is not null);
             }
             else
             {

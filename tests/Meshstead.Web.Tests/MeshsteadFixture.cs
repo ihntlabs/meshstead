@@ -39,6 +39,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public ProviderStub Provider { get; } = new();
     /// <summary>The sandbox the test host's ISandboxClient resolves to.</summary>
     public FakeSandbox Sandbox { get; } = new();
+    /// <summary>The host's clock: real time, plus whatever a test moves it forward by. Reset to real time in <see cref="ResetAsync"/>.</summary>
+    public TestClock Clock { get; } = new();
 
     /// <summary>The one host an admin allowed <c>web_fetch</c> to reach on the LAN, in the test host's settings.</summary>
     public const string AllowedLanHost = "nas.test";
@@ -108,6 +110,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
                 services.AddSingleton<ISandboxClient>(Sandbox);
+                services.AddSingleton<TimeProvider>(Clock);
                 services.AddAuthentication(o =>
                     {
                         o.DefaultScheme = TestAuthHandler.SchemeName;
@@ -122,6 +125,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public async Task ResetAsync()
     {
         Model.Reset();
+        Clock.Reset();
         Logs.Clear();
         Provider.Reset();
         Tools.Reset();

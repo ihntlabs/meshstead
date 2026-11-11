@@ -12,8 +12,18 @@ public sealed partial class ToolRegistry : IToolCatalog
 {
     public const int MaxDescriptionChars = 1_024;
 
-    /// <summary>The longest a tool may take. The handler's own limit (90 s) sits above it.</summary>
-    public static readonly TimeSpan MaxTimeout = TimeSpan.FromSeconds(60);
+    /// <summary>
+    /// The longest a tool may declare. A tool over <see cref="ToolLimits.Ordinary"/> (60 s) is a long tool, run for its
+    /// call's budget; the handler's own limit (660 s) sits above it.
+    /// </summary>
+    public static readonly TimeSpan MaxTimeout = TimeSpan.FromSeconds(630);
+
+    /// <summary>
+    /// The budget of a long tool's call that arrives without one (a message from before budgets existed): the default
+    /// command time plus its overhead, never the tool's full timeout.
+    /// </summary>
+    public static readonly TimeSpan DefaultLongBudget =
+        TimeSpan.FromSeconds(ToolLimits.DefaultCommandSeconds + ToolLimits.CallOverheadSeconds);
 
     private readonly Dictionary<string, ITool> _tools = new(StringComparer.Ordinal);
 

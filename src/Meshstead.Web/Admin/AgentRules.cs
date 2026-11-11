@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Meshstead.Agents;
 using Meshstead.Providers;
 using Meshstead.Tools;
 using Meshstead.Web.Setup;
@@ -12,7 +13,7 @@ internal static class AgentRules
     public const int MaxContextWindow = 2_000_000;
 
     public static async Task<ProblemDetails?> CheckAsync(string displayName, string? soul, string provider, string model, IAgentChatClientFactory providers,
-        IReadOnlyList<string>? tools, int? contextWindow, IToolCatalog catalog, CancellationToken ct)
+        IReadOnlyList<string>? tools, int? contextWindow, int? commandSeconds, IToolCatalog catalog, CancellationToken ct)
     {
         if (Names.Invalid(displayName))
             return new ProblemDetails { Status = 400, Title = "A display name is required (up to 100 characters)." };
@@ -24,6 +25,8 @@ internal static class AgentRules
             return new ProblemDetails { Status = 400, Title = "A model is required." };
         if (contextWindow is < MinContextWindow or > MaxContextWindow)
             return new ProblemDetails { Status = 400, Title = "A context window is between 1,000 and 2,000,000 tokens." };
+        if (commandSeconds is < AgentDefinition.MinCommandSeconds or > AgentDefinition.MaxCommandSeconds)
+            return new ProblemDetails { Status = 400, Title = "A command may run for between 30 and 600 seconds." };
         var known = catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var name in tools ?? [])
             if (name is null || !known.Contains(name))

@@ -45,7 +45,8 @@ public class TurnConfigurationTests
     public void a_timeout_that_holds_a_tool_call_is_accepted(int seconds)
     {
         var turns = TurnConfiguration.Read(Config(("Meshstead:Turns:TimeoutSeconds", seconds.ToString())));
-        (TurnSettings.Lease(turns.Timeout) - turns.ToolStartWindow - TurnSettings.ToolExecutionLimit).ShouldBeGreaterThan(TimeSpan.Zero);
+        // An ordinary call fits the lease; a long one moves the lease itself (TurnLease), so it needs no room here.
+        (TurnSettings.Lease(turns.Timeout) - turns.ToolStartWindow - TurnSettings.OrdinaryCallLimit).ShouldBeGreaterThan(TimeSpan.Zero);
         Should.NotThrow(() => TurnConfiguration.Validate(turns));
     }
 

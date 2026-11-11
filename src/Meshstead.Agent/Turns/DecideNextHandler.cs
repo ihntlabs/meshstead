@@ -275,7 +275,7 @@ public static class DecideNextHandler
 
         if (calls.Count > 0)
         {
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, calls, cutOff, offered, usage, sourceTags, now,
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, calls, cutOff, offered, agent, usage, sourceTags, now,
                 Live, writer, notifier, settings, logger, ct, FailAsync);
             return;
         }
@@ -401,16 +401,23 @@ public static class DecideNextHandler
     /// Stores a decision that asked for tool calls, with every call. Under the thread lock, each call is refused
     /// at once when its id was used before in the turn or appears twice in this response, when its arguments
     /// were cut off or are not valid JSON (or the whole response hit the output limit), or when its tool was
-    /// not offered; every other call goes on the outbox to the tools queue, committed with the decision. When
-    /// nothing is left running (every call refused) the next step is sent in the same write.
+    /// not offered; every other call goes on the outbox, committed with the decision (<see cref="ToolSends"/>: a long
+    /// tool's to its own queue). When nothing is left running (every call refused) the next step is sent in the same write.
+    /// <para>
+    /// Each call's budget is decided here, once, from the agent's command time (<see cref="Meshstead.Agents.AgentDefinition.BudgetSecondsFor"/>),
+    /// and stored on the call; every later send of it copies it. The decision stores when the calls it sends must have
+    /// ended (<see cref="TurnStepDecided.CallsEndBy"/>): the start window, the longest of their budgets (a call without
+    /// one, its tool's timeout), and <see cref="TurnSettings.CallMargin"/>. The turn's lease runs at least that long.
+    /// </para>
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text,
-        List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, TokenUsage usage, List<string> sourceTags,
-        DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
+        List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage usage,
+        List<string> sourceTags, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail)
     {
-        var requested = calls.Select(c => new RequestedCall(c.CallId, c.Name, ArgumentsJson(c))).ToList();
-        var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, requested, usage, sourceTags, now);
+        var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
+        var requested = calls.Select(c => new RequestedCall(c.CallId, c.Name, ArgumentsJson(c),
+            tools.TryGetValue(c.Name, out var tool) ? agent.BudgetSecondsFor(tool) : null)).ToList();
         var offeredNames = offered.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         var repeated = requested.GroupBy(c => c.CallId, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.Ordinal);
@@ -426,26 +433,34 @@ public static class DecideNextHandler
             {
                 started.Clear();
                 var used = w.Record!.CallIds.ToHashSet(StringComparer.Ordinal);
-                w.Stream.AppendOne(decided);
+
+                // Which calls are refused is decided first, so the decision can say when the calls it sends end.
+                var refusals = requested.Select((call, i) =>
+                    used.Contains(call.CallId) || repeated.Contains(call.CallId) ? UsedCallId
+                    : calls[i].Exception is not null || cutOff ? CutOffArguments
+                    : !offeredNames.Contains(call.Tool) ? $"{call.Tool} isn't available here."
+                    : null).ToList();
+                var sent = requested.Where((_, i) => refusals[i] is null).ToList();
+                DateTimeOffset? callsEndBy = sent.Count == 0 ? null
+                    : startBy + sent.Max(c => c.BudgetSeconds is { } b ? TimeSpan.FromSeconds(b) : tools[c.Tool].Timeout) + TurnSettings.CallMargin;
+                w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, requested, usage, sourceTags, now,
+                    callsEndBy));
 
                 var open = new List<OpenCall>();
                 for (var i = 0; i < calls.Count; i++)
                 {
                     var call = requested[i];
-                    var refusal =
-                        used.Contains(call.CallId) || repeated.Contains(call.CallId) ? UsedCallId
-                        : calls[i].Exception is not null || cutOff ? CutOffArguments
-                        : !offeredNames.Contains(call.Tool) ? $"{call.Tool} isn't available here."
-                        : null;
-                    if (refusal is not null)
+                    if (refusals[i] is { } refusal)
                     {
                         w.Stream.AppendOne(Completed(cmd, call.CallId, ToolOutcome.Refused, refusal, refusedVisibility, now));
                         continue;
                     }
 
-                    await w.Outbox.PublishAsync(new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
-                        new ToolCall(call.CallId, call.Tool, call.ArgumentsJson), wire, startBy));
-                    open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = call.ArgumentsJson });
+                    await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
+                        new ToolCall(call.CallId, call.Tool, call.ArgumentsJson), wire, startBy, BudgetSeconds: call.BudgetSeconds),
+                        ToolLimits.IsLong(tools[call.Tool]));
+                    open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = call.ArgumentsJson,
+                        BudgetSeconds = call.BudgetSeconds });
                     started.Add(call);
                 }
 

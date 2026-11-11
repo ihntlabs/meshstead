@@ -1,3 +1,5 @@
+using Meshstead.Tools;
+
 namespace Meshstead.Agents;
 
 /// <summary>A persona. The id is its <see cref="AgentId"/> slug. Never holds credentials.</summary>
@@ -18,4 +20,23 @@ public sealed class AgentDefinition
     public List<string> Tools { get; set; } = [];
     /// <summary>How many tokens of conversation the agent is given, or null to use the default.</summary>
     public int? ContextWindow { get; set; }
+    /// <summary>
+    /// The longest one command may run for this agent, in seconds (30–600), or null for
+    /// <see cref="DefaultCommandSeconds"/>. Agents stored before it existed load with none.
+    /// </summary>
+    public int? CommandSeconds { get; set; }
+
+    public const int DefaultCommandSeconds = ToolLimits.DefaultCommandSeconds;
+    public const int MinCommandSeconds = 30;
+    public const int MaxCommandSeconds = 600;
+
+    /// <summary>
+    /// The budget of one call to <paramref name="tool"/>, decided once, when the step is decided, and stored on the
+    /// call: for a long tool, the agent's command time plus <see cref="ToolLimits.CallOverheadSeconds"/>, capped at the tool's own
+    /// timeout; null for every other tool, which runs under its own timeout.
+    /// </summary>
+    public int? BudgetSecondsFor(ToolDefinition tool) =>
+        ToolLimits.IsLong(tool)
+            ? (int)Math.Min((CommandSeconds ?? DefaultCommandSeconds) + ToolLimits.CallOverheadSeconds, Math.Floor(tool.Timeout.TotalSeconds))
+            : null;
 }

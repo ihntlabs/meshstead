@@ -7,10 +7,11 @@ using Wolverine;
 namespace Meshstead.Turns;
 
 /// <summary>
-/// The turn watchdog. A turn that is still running when its lease has run out, counted from its last
-/// activity, lost its runner (a step that never came back, a node that died): it is closed as interrupted
-/// and announced, as a claim would. A running turn inside its lease is looked at again when the lease would
-/// end; a finished or parked turn is left alone, and the watch stops.
+/// The turn watchdog. A turn that is still running when its lease has run out (<see cref="TurnLease"/>: counted from
+/// its last activity, or to the end of the calls it is running, whichever is later) lost its runner (a step that never
+/// came back, a call that hung, a node that died): it is closed as interrupted and announced, as a claim would. A
+/// running turn inside its lease is looked at again when the lease would end; a finished or parked turn is left alone,
+/// and the watch stops.
 /// </summary>
 public static class CheckTurnHandler
 {
@@ -24,7 +25,6 @@ public static class CheckTurnHandler
         ILogger<CheckTurn> logger,
         CancellationToken ct)
     {
-        var lease = TurnSettings.Lease(settings.Timeout);
         var closed = false;
         TurnRecord? record = null;
         await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => r?.Status == TurnStatus.Started, async w =>
@@ -32,9 +32,9 @@ public static class CheckTurnHandler
             closed = false;
             record = w.Record!;
             // No time at all means the turn started before turns had a lease: it is long gone.
-            if ((record.LastActivityAt ?? record.StartedAt) is { } from && from + lease > clock.GetUtcNow())
+            if (TurnLease.End(record, settings) is { } end && end > clock.GetUtcNow())
             {
-                await w.Outbox.ScheduleAsync(cmd, from + lease);
+                await w.Outbox.ScheduleAsync(cmd, end);
                 return;
             }
 
