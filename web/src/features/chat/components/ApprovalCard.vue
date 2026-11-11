@@ -4,7 +4,7 @@ import type { Approval } from '../types'
 import { Alert, AlertDescription } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 
-const props = defineProps<{ approval: Approval; agentName: string }>()
+const props = defineProps<{ approval: Approval; agentName: string; busy?: boolean }>()
 defineEmits<{ grant: []; deny: [] }>()
 
 const pretty = computed(() => {
@@ -29,8 +29,8 @@ const waiting = computed(() =>
       <p>{{ approval.reason }}</p>
       <pre class="text-xs whitespace-pre-wrap break-words">{{ pretty }}</pre>
       <div v-if="approval.canApprove || approval.canDeny" class="flex gap-2">
-        <Button v-if="approval.canApprove" type="button" @click="$emit('grant')">Approve</Button>
-        <Button v-if="approval.canDeny" type="button" variant="outline" @click="$emit('deny')">Don't allow</Button>
+        <Button v-if="approval.canApprove" type="button" :disabled="busy" @click="$emit('grant')">Approve</Button>
+        <Button v-if="approval.canDeny" type="button" variant="outline" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
       </div>
       <p v-if="!approval.canApprove" class="text-sm text-muted-foreground">{{ waiting }}</p>
     </AlertDescription>

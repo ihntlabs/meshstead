@@ -42,10 +42,13 @@ export const useChat = defineStore('chat', () => {
   const typing = ref<Typing[]>([])
   const approvals = ref<Approval[]>([])
   const failures = ref<Failure[]>([])
-  // Tool events can arrive out of order: finished call ids per turn, so a late start can't stick a line.
+  // Tool events can arrive out of order: started and finished call ids per turn, so a late start can't stick a line.
+  const startedCalls = new Map<string, Set<string>>()
   const finishedCalls = new Map<string, Set<string>>()
   const sending = ref(false)
   const loadingThread = ref(false)
+  // A decision in flight, keyed `${turnId}:${callId}`: the card's buttons go quiet while it runs.
+  const pendingApprovals = ref(new Set<string>())
   const hub = shallowRef<ReturnType<typeof createHub> | null>(null)
   const listeningByThread = ref<Record<string, Listening[]>>({})
   // Listening expires on the clock, not on an event; re-check twice a minute.
@@ -98,18 +101,24 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnCompleted(e: TurnCompletedEvent) {
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
+    startedCalls.delete(e.turnId)
     finishedCalls.delete(e.turnId)
   }
 
   function onTurnFailed(e: TurnFailedEvent) {
+    // Forgive the turn even without a bubble: a reset turn may run the same calls again.
+    startedCalls.delete(e.turnId)
+    finishedCalls.delete(e.turnId)
     if (!typing.value.some((t) => t.turnId === e.turnId)) return
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
-    finishedCalls.delete(e.turnId)
     failures.value.push({ turnId: e.turnId, message: e.message, detail: e.detail })
   }
 
   function onToolStarted(e: ToolStartedEvent) {
     if (finishedCalls.get(e.turnId)?.has(e.callId)) return
+    const started = startedCalls.get(e.turnId) ?? new Set<string>()
+    started.add(e.callId)
+    startedCalls.set(e.turnId, started)
     const bubble = typing.value.find((t) => t.turnId === e.turnId)
     if (bubble) {
       // Streamed text alongside tool calls is never posted as a reply: drop it.
@@ -119,11 +128,12 @@ export const useChat = defineStore('chat', () => {
   }
 
   function onToolFinished(e: ToolFinishedEvent) {
-    const set = finishedCalls.get(e.turnId) ?? new Set<string>()
-    set.add(e.callId)
-    finishedCalls.set(e.turnId, set)
+    const finished = finishedCalls.get(e.turnId) ?? new Set<string>()
+    finished.add(e.callId)
+    finishedCalls.set(e.turnId, finished)
     const bubble = typing.value.find((t) => t.turnId === e.turnId)
-    if (bubble) bubble.tool = undefined
+    // The line stays while any other call of this turn is still running.
+    if (bubble && Array.from(startedCalls.get(e.turnId) ?? new Set<string>()).every((id) => finished.has(id))) bubble.tool = undefined
   }
 
   function onTurnReset(e: TurnResetEvent) {
@@ -146,27 +156,42 @@ export const useChat = defineStore('chat', () => {
     toast.info(`${e.byName} ${e.granted ? 'approved' : 'declined'} ${e.tool} for you.`)
   }
 
+  /** The card's buttons are quiet while its decision is in flight. */
+  const isPending = (a: Approval) => pendingApprovals.value.has(`${a.turnId}:${a.callId}`)
+
+  /** Re-reads the thread's approvals; a late answer never lands in a thread we've moved on from. */
+  async function reloadApprovals(threadId: string) {
+    const fresh = await chatApi.listApprovals(threadId).catch(() => null)
+    if (fresh && currentThreadId.value === threadId) approvals.value = fresh
+  }
+
   async function approve(a: Approval) {
     const threadId = currentThreadId.value
     if (!threadId) return
+    pendingApprovals.value.add(`${a.turnId}:${a.callId}`)
     try {
       await chatApi.grantApproval(threadId, a.turnId, a.callId)
       approvals.value = approvals.value.filter((x) => !(x.turnId === a.turnId && x.callId === a.callId))
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : 'That could not be approved.')
-      if (currentThreadId.value === threadId) approvals.value = await chatApi.listApprovals(threadId).catch(() => approvals.value)
+      await reloadApprovals(threadId)
+    } finally {
+      pendingApprovals.value.delete(`${a.turnId}:${a.callId}`)
     }
   }
 
   async function deny(a: Approval) {
     const threadId = currentThreadId.value
     if (!threadId) return
+    pendingApprovals.value.add(`${a.turnId}:${a.callId}`)
     try {
       await chatApi.denyApproval(threadId, a.turnId, a.callId)
       approvals.value = approvals.value.filter((x) => !(x.turnId === a.turnId && x.callId === a.callId))
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : 'That could not be declined.')
-      if (currentThreadId.value === threadId) approvals.value = await chatApi.listApprovals(threadId).catch(() => approvals.value)
+      await reloadApprovals(threadId)
+    } finally {
+      pendingApprovals.value.delete(`${a.turnId}:${a.callId}`)
     }
   }
 
@@ -233,6 +258,7 @@ export const useChat = defineStore('chat', () => {
       approvals.value = []
       failures.value = []
       messages.value = []
+      startedCalls.clear()
       finishedCalls.clear()
     }
     if (previous && previous !== threadId) void hub.value?.leave(previous).catch(() => {})
@@ -250,8 +276,9 @@ export const useChat = defineStore('chat', () => {
         const seen = new Set(history.map((m) => m.messageId))
         messages.value = [...history, ...messages.value.filter((m) => !seen.has(m.messageId) && m.threadId === threadId)]
       }
-      const pending = await chatApi.listApprovals(threadId).catch(() => [])
-      if (currentThreadId.value === threadId) approvals.value = pending
+      // A failed load keeps what we already show: the next push or reload corrects it.
+      const pending = await chatApi.listApprovals(threadId).catch(() => null)
+      if (pending && currentThreadId.value === threadId) approvals.value = pending
     } finally {
       loadingThread.value = false
     }
@@ -324,7 +351,9 @@ export const useChat = defineStore('chat', () => {
     typing.value = []
     approvals.value = []
     failures.value = []
+    startedCalls.clear()
     finishedCalls.clear()
+    pendingApprovals.value.clear()
     listeningByThread.value = {}
   }
 
@@ -342,7 +371,7 @@ export const useChat = defineStore('chat', () => {
     rooms, people, agents, threads, currentRoomId, currentThreadId, messages, sending, loadingThread,
     currentRoom, currentThread, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
-    approvals, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
+    approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     loadDirectory, openRoom, openThread, openPrivateRoom, startThread, send, sendAway,
   }
 })

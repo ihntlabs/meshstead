@@ -56,6 +56,7 @@ watch(
               v-else-if="item.kind === 'approval'"
               :approval="item.approval"
               :agent-name="chat.agentName(item.approval.agent)"
+              :busy="chat.isPending(item.approval)"
               @grant="chat.approve(item.approval)"
               @deny="chat.deny(item.approval)"
             />

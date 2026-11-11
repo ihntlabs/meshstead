@@ -62,12 +62,15 @@ async function save() {
 
 async function remove() {
   const name = form.value.name
+  busy.value = true
   try {
     await deleteProvider(name)
     providers.value = await listProviderSettings()
     selectNew()
   } catch (e) {
     toast.error(e instanceof ApiError ? e.message : 'The provider was not removed.')
+  } finally {
+    busy.value = false
   }
 }
 </script>
@@ -123,7 +126,7 @@ async function remove() {
             </Field>
             <div class="flex flex-wrap items-center gap-2">
               <Button type="submit" size="lg" :disabled="busy || locked">{{ isNew ? 'Add provider' : 'Save provider' }}</Button>
-              <Button v-if="!isNew && !locked" variant="destructive" type="button" @click="remove">Remove</Button>
+              <Button v-if="!isNew && !locked" variant="destructive" type="button" :disabled="busy" @click="remove">Remove</Button>
             </div>
           </FieldGroup>
         </form>

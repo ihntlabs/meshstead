@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ProvidersPage from '@/features/admin/pages/ProvidersPage.vue'
-import { flush, stubApi } from './helpers'
+import { flush, stubApi, stubApiDeferred } from './helpers'
 
 const stored = { name: 'deepseek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', source: 'stored', keySet: true, keyLast4: '7890', keyUnreadable: false }
 const configured = { ...stored, name: 'local', source: 'config', keyLast4: null }
@@ -66,7 +66,35 @@ describe('ProvidersPage', () => {
     const { wrapper } = await mountPage([configured])
 
     expect(wrapper.get('input#provider-base-url').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('input#provider-name').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('input#provider-key').attributes('disabled')).toBeDefined()
+    expect(wrapper.findAll('button').find((b) => b.text() === 'Save provider')!.attributes('disabled')).toBeDefined()
     expect(wrapper.text()).toContain("Set in the server's configuration. Change it there.")
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(false)
+  })
+
+  it('removing_keeps_the_form_busy_until_the_request_settles', async () => {
+    const { release } = stubApiDeferred(
+      {
+        'GET /api/admin/provider-settings': { status: 200, body: [stored] },
+        'GET /api/rooms': { status: 200, body: [] },
+        'GET /api/people': { status: 200, body: [] },
+        'GET /api/agents': { status: 200, body: [] },
+      },
+      'DELETE /api/admin/providers/deepseek',
+    )
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(ProvidersPage, { global: { plugins: [pinia] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    const remove = wrapper.findAll('button').find((b) => b.text() === 'Remove')!
+    await remove.trigger('click')
+    await flush()
+    expect(remove.attributes('disabled')).toBeDefined()
+
+    release({ status: 204 })
+    for (let i = 0; i < 4; i++) await flush()
     expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(false)
   })
 })

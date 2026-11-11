@@ -36,12 +36,7 @@ describe('UsagePage', () => {
     expect(first).toContain('2026-11-10')
     expect(first).toContain('deepseek / deepseek-flash')
     expect(first).toContain('1,200')
-    const total = wrapper.get('tr[data-total]').text()
-    expect(total).toContain('Total')
-    expect(total).toContain('5')
-    expect(total).toContain('1,500')
-    expect(total).toContain('350')
-    expect(total).toContain('1,000')
+    expect(wrapper.get('tr[data-total]').findAll('td').map((c) => c.text())).toEqual(['Total', '5', '1,500', '350', '1,000'])
   })
 
   it('says_so_when_there_is_nothing', async () => {
