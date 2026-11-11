@@ -85,6 +85,18 @@ public class UsageTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_call_record_is_keyed_by_its_event_so_a_rebuild_cannot_double_it()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        f.Model.Script(new FakeStep("hi", InputTokens: 100, OutputTokens: 10));
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hello");
+
+        await using var q = f.Query();
+        var decided = (await q.Events.FetchStreamAsync(fam.PJThread)).Single(e => e.Data is TurnStepDecided);
+        (await q.Query<ProviderCallRecord>().ToListAsync()).ShouldHaveSingleItem().Id.ShouldBe(decided.Id);
+    }
+
+    [Fact]
     public async Task a_step_without_usage_is_not_a_call()
     {
         var fam = await f.FamilyAsync(provider: "fake");
