@@ -304,6 +304,22 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_tool_that_declines_is_a_failed_result_with_no_card_and_no_run()
+    {
+        foreach (var (callId, approved, target) in new[] { ("call_1", false, (string?)null), ("call_2", true, JeffScope) })
+        {
+            var reply = (await ExecuteAsync(Call("decline_tool", callId: callId, approved: approved, approvedTarget: target)))
+                .ShouldBeOfType<ToolExecuted>($"approved: {approved}");
+
+            reply.Outcome.ShouldBe(ToolOutcome.Failed);
+            reply.Content.ShouldBe("There is nothing here to change.");
+            reply.Scope.ShouldBe(RoomScope);
+            (await RunAsync(callId)).ShouldBeNull("declined before the claim");
+        }
+        Tools.Decline.Runs.ShouldBe(0);
+    }
+
+    [Fact]
     public async Task a_destructive_tool_does_not_run_unapproved()
     {
         var reply = (await ExecuteAsync(Call("danger_tool"))).ShouldBeOfType<ToolApprovalNeeded>();

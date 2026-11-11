@@ -28,9 +28,10 @@ public sealed class TestTools
     public NullTool Null { get; } = new();
     public NoVisibilityTool NoVisibility { get; } = new();
     public ApprovalBoomTool ApprovalBoom { get; } = new();
+    public DeclineTool Decline { get; } = new();
 
     public IEnumerable<ITool> All =>
-        [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom];
+        [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline];
 
     public void Reset()
     {
@@ -50,6 +51,7 @@ public sealed class TestTools
         Stubborn.Reset();
         Null.Runs = 0;
         NoVisibility.Runs = 0;
+        Decline.Runs = 0;
     }
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
@@ -300,5 +302,20 @@ public sealed class TestTools
 
         public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
             Task.FromResult(ToolResult.Ok("ran", Room(ctx)));
+    }
+
+    /// <summary>Destructive. Its approval check declines the call, so it never runs and no card is raised.</summary>
+    public sealed class DeclineTool() : TestTool("decline_tool", ToolEffect.Destructive)
+    {
+        public int Runs;
+
+        public override Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult<ApprovalNeed?>(ApprovalNeed.Fails("There is nothing here to change."));
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Runs);
+            return Task.FromResult(ToolResult.Ok("changed", Room(ctx)));
+        }
     }
 }

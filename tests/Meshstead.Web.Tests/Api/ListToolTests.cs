@@ -34,6 +34,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     private static string Args(object o) => JsonSerializer.Serialize(o);
 
     private static string SharedReason(string name) => $"This changes “{name}”, a list other people can see, from a private conversation.";
+    private static string OtherRoomReason(string name) => $"This changes “{name}”, a list that belongs to another room.";
 
     [Fact]
     public async Task a_list_made_in_a_private_room_belongs_to_the_person()
@@ -147,7 +148,8 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
             {
                 await using var scope = f.Host.Services.CreateAsyncScope();
                 var need = await tool.ApprovalNeededAsync(new ToolCall("c1", name, args), Private.Context(), scope.ServiceProvider, CancellationToken.None);
-                need.ShouldNotBeNull(name).Target.ToString().ShouldBe(target, name);
+                need.ShouldNotBeNull(name).Failure.ShouldBeNull(name);
+                need.Target.ToString().ShouldBe(target, name);
             }
         }
     }
@@ -345,5 +347,84 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         result.Outcome.ShouldBe(ToolOutcome.Failed);
         result.Content.ShouldBe("“Shopping” changed while this call was being checked. Ask again.");
         (await f.AllListsAsync()).ShouldHaveSingleItem().Items.Select(i => i.Text).ShouldBe(["milk"]);
+    }
+
+    [Fact]
+    public async Task clearing_a_list_that_does_not_exist_asks_nothing()
+    {
+        await FamilyAsync();
+
+        foreach (var (callId, args, content) in new[]
+        {
+            ("call_1", Args(new { name = "Nope" }), "There is no list called “Nope”."),
+            ("call_2", "{}", "Say which list: \"name\" is required."),
+            ("call_3", Args(new { name = new string('n', 101) }), "A list name can be at most 100 characters."),
+        })
+        {
+            var turn = Guid.NewGuid();
+            var reply = (await f.ExecuteListAsync(Private.ListCall("list_clear", args, turn: turn, callId: callId))).ShouldBeOfType<ToolExecuted>(callId);
+            reply.Outcome.ShouldBe(ToolOutcome.Failed);
+            reply.Content.ShouldBe(content);
+            await using var q = f.Query();
+            (await q.LoadAsync<ToolRun>(ToolRun.IdFor(turn, callId))).ShouldBeNull(callId);
+        }
+    }
+
+    [Fact]
+    public async Task a_list_with_an_unreadable_scope_is_never_touched()
+    {
+        await FamilyAsync();
+        var garbage = await f.SeedListAsync(_circle, "garbage", "Shopping", _fam.Jeff, "milk");
+
+        var all = await f.ExecutedListAsync(Private.ListCall("list_read", "{}"));
+        all.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        all.Content.ShouldNotContain("other list");
+        all.Content.ShouldNotContain("milk");
+
+        var byName = await f.ExecutedListAsync(Private.ListCall("list_read", Args(new { name = "Shopping" })));
+        byName.Outcome.ShouldBe(ToolOutcome.Failed);
+        byName.Content.ShouldBe("There is no list called “Shopping”.");
+
+        var done = await f.ExecutedListAsync(Private.ListCall("list_done", Args(new { name = "Shopping", items = new[] { "milk" } })));
+        done.Outcome.ShouldBe(ToolOutcome.Failed);
+        var clear = await f.ExecutedListAsync(Private.ListCall("list_clear", Args(new { name = "Shopping" })));
+        clear.Outcome.ShouldBe(ToolOutcome.Failed);
+        // An add makes Jeff's own list; it does not reach the unreadable one.
+        var add = await f.ExecutedListAsync(Private.ListCall("list_add", Args(new { name = "Shopping", items = new[] { "eggs" } })));
+        add.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        add.Scope.ShouldBe(JeffScope);
+
+        var stored = (await f.AllListsAsync()).Single(l => l.Id == garbage.Id);
+        stored.Scope.ShouldBe("garbage");
+        stored.Items.ShouldHaveSingleItem().Done.ShouldBeFalse();
+        stored.Items[0].Text.ShouldBe("milk");
+    }
+
+    [Fact]
+    public async Task exactly_fifty_items_in_one_call_are_added()
+    {
+        await FamilyAsync();
+
+        var reply = await f.ExecutedListAsync(Private.ListCall("list_add",
+            Args(new { name = "Todo", items = Enumerable.Range(1, 50).Select(i => $"item {i}").ToArray() })));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await f.AllListsAsync()).ShouldHaveSingleItem().Items.Count.ShouldBe(50);
+    }
+
+    [Fact]
+    public async Task changing_another_rooms_list_from_a_group_names_that_room_as_the_reason()
+    {
+        await FamilyAsync();
+        var k = await f.CreateGroupRoomAsync(_fam.Jeff, "Camping", [_fam.Jeff, _fam.Amanda], ["jules"]);
+        await f.SeedListAsync(_circle, $"room:{k}", "Plans", _fam.Jeff, "tent");
+
+        foreach (var tool in new[] { "list_add", "list_done" })
+        {
+            var asked = (await f.ExecuteListAsync(Group.ListCall(tool, Args(new { name = "Plans", items = new[] { "tent" } }))))
+                .ShouldBeOfType<ToolApprovalNeeded>(tool);
+            asked.Reason.ShouldBe(OtherRoomReason("Plans"), tool);
+            asked.Target.ShouldBe($"room:{k}", tool);
+        }
     }
 }

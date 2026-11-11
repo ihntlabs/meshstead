@@ -28,8 +28,13 @@ public static class ListTools
     internal const string OptionalNameSchema =
         """{"type":"object","properties":{"name":{"type":"string","maxLength":100,"description":"The list's name. Leave it out to read this conversation's own lists."}}}""";
 
-    /// <summary>The approval reason for changing a list that is not this conversation's own.</summary>
-    public static string SharedReason(string name) => $"This changes “{name}”, a list other people can see, from a private conversation.";
+    /// <summary>
+    /// The approval reason for changing a list that is not this conversation's own: from a private conversation (the
+    /// home scope is a person's), or from a room (the list belongs to another room).
+    /// </summary>
+    public static string SharedReason(string name, TurnContext ctx) => ListStore.HomeScope(ctx).Kind == ScopeKind.Person
+        ? $"This changes “{name}”, a list other people can see, from a private conversation."
+        : $"This changes “{name}”, a list that belongs to another room.";
 
     /// <summary>The approval reason for deleting a list.</summary>
     public static string ClearReason(string name) => $"This deletes “{name}” and everything on it. It can't be undone.";
@@ -148,7 +153,7 @@ public static class ListTools
 
     internal static string Count(int n, string noun) => n == 1 ? $"1 {noun}" : $"{n.ToString(CultureInfo.InvariantCulture)} {noun}s";
 
-    internal static string NotFound(string name) => $"There is no list called “{name}” that everyone here can see.";
+    internal static string NotFound(string name) => $"There is no list called “{name}”.";
 
     internal static string Unclear(string name, int count) =>
         $"There are {count} lists called “{name}” that everyone here can see, and none of them belongs to this conversation, "
@@ -235,7 +240,7 @@ public sealed class ListAddTool(TimeProvider clock) : ITool
         var home = ListStore.HomeScope(ctx);
         var target = lookup.List is { } list ? ListStore.ScopeOf(list) : home;
         store.RememberChecked(call.CallId, target);
-        return target == home ? null : new ApprovalNeed(ListTools.SharedReason(lookup.List!.Name), target);
+        return target == home ? null : new ApprovalNeed(ListTools.SharedReason(lookup.List!.Name, ctx), target);
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
@@ -286,7 +291,7 @@ public sealed class ListDoneTool(TimeProvider clock) : ITool
 
         var target = ListStore.ScopeOf(list);
         store.RememberChecked(call.CallId, target);
-        return target == ListStore.HomeScope(ctx) ? null : new ApprovalNeed(ListTools.SharedReason(list.Name), target);
+        return target == ListStore.HomeScope(ctx) ? null : new ApprovalNeed(ListTools.SharedReason(list.Name, ctx), target);
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
@@ -324,10 +329,12 @@ public sealed class ListClearTool : ITool
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        // With no list found, the runtime asks for its own default approval, and the run then finds nothing to delete.
-        if (!ListTools.TryRead(call.ArgumentsJson, needName: true, needItems: false, out var args, out _)) return null;
+        // Nothing to delete, or no telling which: declined before anyone is asked to approve it.
+        if (!ListTools.TryRead(call.ArgumentsJson, needName: true, needItems: false, out var args, out var error)) return ApprovalNeed.Fails(error);
         var store = ListTools.Store(services);
-        if ((await store.FindAsync(ctx, args.Name!, ct)).List is not { } list) return null;
+        var lookup = await store.FindAsync(ctx, args.Name!, ct);
+        if (lookup.List is not { } list)
+            return ApprovalNeed.Fails(lookup.Unclear ? ListTools.Unclear(args.Name!, lookup.SameName) : ListTools.NotFound(args.Name!));
 
         var target = ListStore.ScopeOf(list);
         store.RememberChecked(call.CallId, target);

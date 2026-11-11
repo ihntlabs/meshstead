@@ -49,6 +49,9 @@ public static class ExecuteToolHandler
                 return earlier;
 
             var need = await tool.ApprovalNeededAsync(cmd.Call, ctx, services, ct);
+            // The tool declined the call: answered as failed, approved or not, before any card or claim.
+            if (need?.Failure is { } failure)
+                return Reply(cmd, ToolOutcome.Failed, failure, room);
             if (need is null && def.Effect == ToolEffect.Destructive)
                 need = new ApprovalNeed($"{def.Name} can't be undone.", Scope.Person(ctx.Speaker));
 

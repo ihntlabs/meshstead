@@ -21,8 +21,20 @@ public sealed record ToolResult(ToolOutcome Outcome, string Content, Visibility 
 /// <summary>
 /// Why a call must be approved before it runs, and what it acts on. <see cref="Target"/> is the scope of
 /// the stored resource the call changes, resolved by the tool itself; who may approve follows from it.
+/// A need made with <see cref="Fails"/> says instead that the call can't go ahead at all.
 /// </summary>
-public sealed record ApprovalNeed(string Reason, Scope Target);
+public sealed record ApprovalNeed(string Reason, Scope Target)
+{
+    /// <summary>
+    /// When set, the call can't go ahead (there is nothing to act on, or its arguments won't do), and this is why.
+    /// The call is then answered as failed with this message: it is not run and nobody is asked to approve it.
+    /// <see cref="Target"/> means nothing on such a need.
+    /// </summary>
+    public string? Failure { get; private init; }
+
+    /// <summary>Declines the call before anyone is asked: it fails with <paramref name="message"/> and does not run.</summary>
+    public static ApprovalNeed Fails(string message) => new(message, default) { Failure = message };
+}
 
 public interface ITool
 {
