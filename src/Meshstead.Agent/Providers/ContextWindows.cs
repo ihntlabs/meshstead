@@ -93,13 +93,14 @@ public sealed partial class ContextWindows
 
     // After the phrase and a short gap, the first run of digits (commas allowed) and only that. A number further on
     // ("…is 512 tokens. You requested 70000") is not the limit.
-    [GeneratedRegex(@"(?:maximum context length is|context length of|context window of|maximum of)\D{0,16}?(?<n>\d[\d,]*)",
+    [GeneratedRegex(@"(?:maximum context length is|context length of|context window of|maximum of|context size)\D{0,16}?(?<n>\d[\d,]*)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex OverflowLimit();
 
     /// <summary>
     /// The limit an overflow error states: the first integer after <c>maximum context length is</c>,
-    /// <c>context length of</c>, <c>context window of</c> or <c>maximum of</c> (ignoring case), when it has 4 to 8
+    /// <c>context length of</c>, <c>context window of</c>, <c>maximum of</c> or <c>context size</c> (llama.cpp's server
+    /// says "exceeds the available context size (8192 tokens)") (ignoring case), when it has 4 to 8
     /// digits (commas allowed). A first integer of another length is not taken, and no later number stands in for
     /// it. Null when there is none.
     /// </summary>

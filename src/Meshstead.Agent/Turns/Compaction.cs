@@ -42,6 +42,19 @@ public static class CompactionPolicy
     /// </summary>
     public static bool ShouldCompact(long? lastInputTokens, int addedTokens, int window, double threshold) =>
         (lastInputTokens ?? 0) + addedTokens >= window * threshold;
+
+    /// <summary>
+    /// What a summary call may use within the summarizer's <paramref name="window"/>. The summary gets
+    /// <paramref name="maxSummaryTokens"/>, or a quarter of the window when that is less, so a small window still
+    /// leaves room to read. The input gets what is left after the instructions and the summary, at four characters a
+    /// token with a tenth to spare, and never more than <paramref name="maxInputChars"/>.
+    /// </summary>
+    public static (int SummaryTokens, int InputChars) SummarizerBudget(int window, int maxSummaryTokens, int maxInputChars)
+    {
+        var summaryTokens = Math.Max(1, Math.Min(maxSummaryTokens, window / 4));
+        var room = window - summaryTokens - Estimate(SummaryPrompt.For(summaryTokens));
+        return (summaryTokens, Math.Max(0, Math.Min(maxInputChars, (int)(4 * room * 0.9))));
+    }
 }
 
 /// <summary>
@@ -94,12 +107,24 @@ public static class CompactionPlan
 /// </summary>
 public static class CompactionInput
 {
-    /// <summary>The thread version a woven entry sits at: the message's, or the version that decided the step.</summary>
-    public static long VersionOf(PromptEntry entry) => entry.Message?.Version ?? entry.Step!.Version;
+    /// <summary>
+    /// Where each woven entry sits, for compaction: a message at its own version, and a step at the version of the
+    /// message it answers. A step can be decided after a later person's message (its turn was still working when that
+    /// message came); placed by its own version, a cut before that message would leave the step out of the summary,
+    /// and the reader would leave it out of the tail too. A step whose message is not in the history keeps its own.
+    /// </summary>
+    public static Func<PromptEntry, long> Versions(IReadOnlyList<PromptEntry> woven)
+    {
+        var messages = woven.Select(e => e.Message).OfType<MessageRecord>().GroupBy(m => m.Id).ToDictionary(g => g.Key, g => g.First().Version);
+        return e => e.Message?.Version ?? (messages.TryGetValue(e.Step!.InReplyTo, out var asked) ? asked : e.Step.Version);
+    }
 
     /// <summary>Each entry as compaction sees it. A person's message starts an exchange; nothing else does.</summary>
-    public static List<PromptItem> Items(IReadOnlyList<PromptEntry> woven) =>
-        woven.Select(e => new PromptItem(VersionOf(e), Tokens(e), e.Message is { AuthorKind: AuthorKind.Person })).ToList();
+    public static List<PromptItem> Items(IReadOnlyList<PromptEntry> woven)
+    {
+        var version = Versions(woven);
+        return woven.Select(e => new PromptItem(version(e), Tokens(e), e.Message is { AuthorKind: AuthorKind.Person })).ToList();
+    }
 
     /// <summary>A rough size of one entry: its text, and for a step every call's arguments and result.</summary>
     public static int Tokens(PromptEntry entry)
@@ -127,26 +152,28 @@ public static class CompactionInput
     /// </summary>
     public static int? AddedSince(IReadOnlyList<PromptEntry> woven, string agent)
     {
+        var version = Versions(woven);
         var anchor = woven
             .Where(e => e.Message is { AuthorKind: AuthorKind.Agent } m ? m.AuthorId == agent : e.Step?.Agent == agent)
-            .Select(VersionOf)
+            .Select(version)
             .DefaultIfEmpty(-1)
             .Max();
         if (anchor < 0) return null;
-        return woven.Where(e => VersionOf(e) >= anchor).Sum(Tokens);
+        return woven.Where(e => version(e) >= anchor).Sum(Tokens);
     }
 
     /// <summary>
     /// The summarizer's input: the summary being folded in, then every entry up to <paramref name="upTo"/> as a
     /// <c>[Name] text</c> line. Tool results are never sent: each call shows as its name and arguments, then
-    /// <see cref="SummaryPrompt.ClearedOutput"/>. When the lines pass <paramref name="maxChars"/>, the oldest go first.
+    /// <see cref="SummaryPrompt.ClearedOutput"/>. When the lines pass <paramref name="maxChars"/>, the oldest go first;
+    /// the summary folded in is kept while it fits, since it stands for everything older.
     /// </summary>
     public static string Lines(IReadOnlyList<PromptEntry> woven, long upTo, string? previous, Func<MessageRecord, string> author,
         string agentName, int maxChars)
     {
+        var version = Versions(woven);
         var lines = new List<string>();
-        if (previous is not null) lines.Add(SummaryPrompt.EarlierSummary + previous);
-        foreach (var entry in woven.Where(e => VersionOf(e) <= upTo))
+        foreach (var entry in woven.Where(e => version(e) <= upTo))
         {
             if (entry.Message is { } m)
             {
@@ -159,15 +186,21 @@ public static class CompactionInput
                 lines.Add($"[{agentName} called {call.Tool}] {call.ArgumentsJson} {SummaryPrompt.ClearedOutput}");
         }
 
-        // Keep the newest lines that fit.
+        // The summary folded in first, when it fits; then the newest lines that fit after it.
+        var earlier = previous is null ? null : SummaryPrompt.EarlierSummary + previous;
+        var budget = maxChars;
+        if (earlier is not null && earlier.Length + 1 <= budget) budget -= earlier.Length + 1;
+        else earlier = null;
+
         var kept = new List<string>();
         var used = 0;
         for (var i = lines.Count - 1; i >= 0; i--)
         {
             used += lines[i].Length + 1;
-            if (used > maxChars) break;
+            if (used > budget) break;
             kept.Add(lines[i]);
         }
+        if (earlier is not null) kept.Add(earlier);
         kept.Reverse();
         return string.Join("\n", kept);
     }
@@ -177,8 +210,10 @@ public static class CompactionInput
     /// the steps up to it (cleared from the input, but their content may still show through the conversation), and
     /// the summary being folded in.
     /// </summary>
-    public static List<string> Tags(IReadOnlyList<PromptEntry> woven, long upTo, IEnumerable<string>? previous) =>
-        woven.Where(e => VersionOf(e) <= upTo)
+    public static List<string> Tags(IReadOnlyList<PromptEntry> woven, long upTo, IEnumerable<string>? previous)
+    {
+        var version = Versions(woven);
+        return woven.Where(e => version(e) <= upTo)
             .SelectMany(e => e.Message?.Tags ?? e.Step!.Calls
                 .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
                 .SelectMany(c => c.Tags))
@@ -186,4 +221,5 @@ public static class CompactionInput
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToList();
+    }
 }

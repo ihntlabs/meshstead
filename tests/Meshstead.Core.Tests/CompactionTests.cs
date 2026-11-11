@@ -80,13 +80,18 @@ public class CompactionTests
         CompactionPlan.Boundary([], triggerVersion: 1, tailBudget: 10).ShouldBeNull();
     }
 
-    private static PromptEntry Said(long version, string text, string author = "jeff") =>
-        new(new MessageRecord { Version = version, Text = text, AuthorKind = AuthorKind.Person, AuthorId = author }, null);
+    private static Guid IdOf(long version) => new($"00000000-0000-0000-0000-{version:000000000000}");
 
-    private static PromptEntry Looked(long version, string content, params string[] tags) =>
+    private static PromptEntry Said(long version, string text, string author = "jeff") =>
+        new(new MessageRecord { Id = IdOf(version), Version = version, Text = text, AuthorKind = AuthorKind.Person, AuthorId = author }, null);
+
+    private static PromptEntry Looked(long version, string content, params string[] tags) => LookedFor(version, null, content, tags);
+
+    /// <summary>A step decided at <paramref name="version"/>, answering the message at <paramref name="inReplyTo"/>.</summary>
+    private static PromptEntry LookedFor(long version, long? inReplyTo, string content, params string[] tags) =>
         new(null, new TurnStepRecord
         {
-            Version = version, Agent = "jules", Text = "looking",
+            Version = version, Agent = "jules", Text = "looking", InReplyTo = inReplyTo is { } q ? IdOf(q) : Guid.Empty,
             Calls = [new StepCall { CallId = "c1", Tool = "work_tool", ArgumentsJson = "{}", State = StepCallState.Done, Content = content, Tags = [.. tags] }],
         });
 
@@ -100,9 +105,13 @@ public class CompactionTests
             "[Earlier summary] SUMMARY-0", "[Jeff] oldest words", "[Jules] looking",
             "[Jules called work_tool] {} [tool output cleared]", "[Jeff] middle words", "[Jeff] newest words"]);
 
-        // Room for the newest two lines only: the summary folded in and the oldest lines go first.
-        var some = CompactionInput.Lines(woven, upTo: 4, previous: "SUMMARY-0", _ => "Jeff", "Jules", maxChars: 40);
-        some.Split('\n').ShouldBe(["[Jeff] middle words", "[Jeff] newest words"]);
+        // Room for the summary folded in and the newest line: the oldest lines go first, the summary last.
+        var some = CompactionInput.Lines(woven, upTo: 4, previous: "SUMMARY-0", _ => "Jeff", "Jules", maxChars: 48);
+        some.Split('\n').ShouldBe(["[Earlier summary] SUMMARY-0", "[Jeff] newest words"]);
+
+        // No room even for the summary: the newest lines that fit.
+        var tiny = CompactionInput.Lines(woven, upTo: 4, previous: "SUMMARY-0", _ => "Jeff", "Jules", maxChars: 20);
+        tiny.Split('\n').ShouldBe(["[Jeff] newest words"]);
     }
 
     [Fact]
@@ -115,5 +124,37 @@ public class CompactionTests
         ];
 
         CompactionInput.Tags(woven, upTo: 2, previous: ["school"]).ShouldBe(["employer", "health", "school"]);
+    }
+
+    [Fact]
+    public void a_step_decided_after_a_later_message_stays_with_its_question()
+    {
+        // M3's turn was still working when M4 arrived, so its step was decided after M4. For compaction it belongs
+        // with M3: a cut before M4 summarises it with its question, rather than leaving it out of both summary and tail.
+        List<PromptEntry> woven = [Said(1, "first"), Said(3, "the question"), LookedFor(5, inReplyTo: 3, "bonus 9000", "employer"), Said(4, "a later message")];
+
+        var items = CompactionInput.Items(woven);
+        items[2].Version.ShouldBe(3);
+        var upTo = CompactionPlan.Boundary(items, triggerVersion: 4, tailBudget: 5).ShouldNotBeNull();
+
+        upTo.ShouldBe(3);
+        CompactionInput.Lines(woven, upTo, null, _ => "Jeff", "Jules", 10_000).ShouldContain("[Jules called work_tool]");
+        CompactionInput.Tags(woven, upTo, null).ShouldContain("employer");
+    }
+
+    [Fact]
+    public void the_summarizer_is_sized_to_its_own_window()
+    {
+        // 4 characters a token, less the instructions and the summary's own room, with a tenth to spare.
+        var big = CompactionPolicy.SummarizerBudget(window: 32_000, maxSummaryTokens: 2_000, maxInputChars: 120_000);
+        big.SummaryTokens.ShouldBe(2_000);
+        big.InputChars.ShouldBe(Math.Min(120_000, (int)(4 * (32_000 - 2_000 - CompactionPolicy.Estimate(SummaryPrompt.For(2_000))) * 0.9)));
+        CompactionPolicy.SummarizerBudget(200_000, 2_000, 120_000).InputChars.ShouldBe(120_000);
+
+        // A window too small for the configured summary: the summary gets a quarter of it.
+        var small = CompactionPolicy.SummarizerBudget(window: 1_000, maxSummaryTokens: 2_000, maxInputChars: 120_000);
+        small.SummaryTokens.ShouldBe(250);
+        small.InputChars.ShouldBe((int)(4 * (1_000 - 250 - CompactionPolicy.Estimate(SummaryPrompt.For(250))) * 0.9));
+        small.InputChars.ShouldBeGreaterThan(0);
     }
 }

@@ -41,7 +41,7 @@ public static class CompactThreadHandler
         CancellationToken ct)
     {
         bool Live(TurnRecord? r) => r is { Status: TurnStatus.Started, OpenCalls.Count: 0 } && r.Step == cmd.Step - 1;
-        var next = new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step, Compacted: true);
+        var next = new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Attempt, Compacted: true);
 
         LoadedTurn? loaded;
         try
@@ -72,6 +72,23 @@ public static class CompactThreadHandler
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         var tailBudget = (int)(window * compaction.TailShare);
 
+        // The summary call is sized to the model that makes it: the configured summarizer, else the agent's own model.
+        // An agent's own window setting applies only to its own model; any other is looked up as the provider reports it.
+        var provider = compaction.Provider ?? agent.Provider;
+        var model = compaction.Model ?? agent.Model;
+        var ownModel = string.Equals(provider, agent.Provider, StringComparison.OrdinalIgnoreCase) && model == agent.Model;
+        var summarizer = new AgentDefinition
+        {
+            Id = agent.Id,
+            CircleId = agent.CircleId,
+            DisplayName = agent.DisplayName,
+            Provider = provider,
+            Model = model,
+            ContextWindow = ownModel ? agent.ContextWindow : null,
+        };
+        var budget = CompactionPolicy.SummarizerBudget(
+            await windows.WindowAsync(summarizer, providers, compaction.AssumedWindow, ct), compaction.MaxSummaryTokens, compaction.MaxInputChars);
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ThreadCompacted compacted;
         try
@@ -89,19 +106,11 @@ public static class CompactThreadHandler
                 return;
             }
 
-            var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, compaction.MaxInputChars);
-            var summarizer = new AgentDefinition
-            {
-                Id = agent.Id,
-                CircleId = agent.CircleId,
-                DisplayName = agent.DisplayName,
-                Provider = compaction.Provider ?? agent.Provider,
-                Model = compaction.Model ?? agent.Model,
-            };
+            var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars);
             var client = await providers.CreateAsync(summarizer, timeout.Token);
             var response = await client.GetResponseAsync(
-                [new ChatMessage(ChatRole.System, SummaryPrompt.For(compaction.MaxSummaryTokens)), new ChatMessage(ChatRole.User, input)],
-                new ChatOptions { MaxOutputTokens = compaction.MaxSummaryTokens }, timeout.Token);
+                [new ChatMessage(ChatRole.System, SummaryPrompt.For(budget.SummaryTokens)), new ChatMessage(ChatRole.User, input)],
+                new ChatOptions { MaxOutputTokens = budget.SummaryTokens }, timeout.Token);
             var text = response.Text.Trim();
             if (text.Length == 0) throw new InvalidOperationException("The model returned an empty summary.");
 

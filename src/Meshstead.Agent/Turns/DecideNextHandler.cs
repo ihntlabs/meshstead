@@ -42,6 +42,9 @@ public static class DecideNextHandler
     /// <summary>Why a turn fails when its prompt overflows even after the thread was summarised.</summary>
     public const string ContextFull = "context: the conversation no longer fits this model, even summarized";
 
+    /// <summary>Why a step is summarised before its call: recorded on the retry event that renews its lease.</summary>
+    public const string NearTheWindow = "context: the conversation is near this model's window; summarizing it first";
+
     public static async Task Handle(
         DecideNext cmd,
         IDocumentStore store,
@@ -107,8 +110,9 @@ public static class DecideNextHandler
         string? text = null;
         List<FunctionCallContent> calls = [];
         var cutOff = false;
-        TokenUsage usage = null!;
-        List<string> sourceTags = [];
+        // Set when the model was called; null when the check below handed the step to compaction instead.
+        TokenUsage? usage = null;
+        List<string> sourceTags;
         // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
         // can't be read) fails the turn with the factory's own sentence; any other failure here (a database
         // fault) propagates to the message's retry policy, as a failed load does.
@@ -130,7 +134,6 @@ public static class DecideNextHandler
         long? lastInput;
         await using (var q = store.QuerySession())
             lastInput = (await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct))?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
-        var compactFirst = false;
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
@@ -150,10 +153,14 @@ public static class DecideNextHandler
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 
-            // Too close to the window: summarise first. With no count from the last call, everything counts as added.
+            // Too close to the window: summarise first. Two estimates, and either one is enough. The last call's count
+            // plus what was added since is exact about tokens, but only for the prompt that call sent: when the audience
+            // changes and its summary stops applying, far more goes out than was counted. The size of what will be sent
+            // now is always about this prompt. Taking whichever is larger errs towards compacting.
             var added = lastInput is null ? null : CompactionInput.AddedSince(woven, agent.Id);
-            compactFirst = !cmd.Compacted && CompactionPolicy.ShouldCompact(added is null ? null : lastInput,
-                added ?? CompactionInput.Tokens(prompt), window, compaction.Threshold);
+            var compactFirst = !cmd.Compacted && (
+                CompactionPolicy.ShouldCompact(null, CompactionInput.Tokens(prompt), window, compaction.Threshold)
+                || (added is { } since && CompactionPolicy.ShouldCompact(lastInput, since, window, compaction.Threshold)));
             if (!compactFirst)
             {
                 UsageDetails? reported;
@@ -221,7 +228,7 @@ public static class DecideNextHandler
                 {
                     logger.LogInformation("Step {Step} of turn {TurnId} overflowed; summarizing the thread first: {Reason}", cmd.Step, ctx.Turn, reason);
                     // The retry event renews the lease, which the summary and the call after it then run inside.
-                    await CompactFirstAsync(new TurnStepRetried(cmd.TurnId, cmd.Step, cmd.Attempt, reason, clock.GetUtcNow()));
+                    await CompactFirstAsync(reason);
                     return;
                 }
                 logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
@@ -249,10 +256,11 @@ public static class DecideNextHandler
             return;
         }
 
-        if (compactFirst)
+        if (usage is null)
         {
+            // No call was made: the prompt would fill the window, so the thread is summarised first.
             logger.LogInformation("Step {Step} of turn {TurnId} would fill its window; summarizing the thread first.", cmd.Step, ctx.Turn);
-            await CompactFirstAsync(null);
+            await CompactFirstAsync(NearTheWindow);
             return;
         }
 
@@ -332,16 +340,18 @@ public static class DecideNextHandler
         });
         if (!optional) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
 
-        // Hands the step to CompactThread, under the same guard as every write. The step itself is not decided yet.
-        async Task CompactFirstAsync(TurnStepRetried? renewal)
+        // Hands the step to CompactThread, under the same guard as every write. The step itself is not decided yet, so a
+        // retry event records why and renews the lease, which the summary call and the call after it then run inside.
+        async Task CompactFirstAsync(string why)
         {
+            var renewal = new TurnStepRetried(cmd.TurnId, cmd.Step, cmd.Attempt, why, clock.GetUtcNow());
             bool sent;
             try
             {
                 sent = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w =>
                 {
-                    if (renewal is not null) w.Stream.AppendOne(renewal);
-                    await w.Outbox.PublishAsync(new CompactThread(cmd.ThreadId, cmd.TurnId, cmd.Step));
+                    w.Stream.AppendOne(renewal);
+                    await w.Outbox.PublishAsync(new CompactThread(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Attempt));
                 }, CancellationToken.None);
             }
             catch (Exception e)

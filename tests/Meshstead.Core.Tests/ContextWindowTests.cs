@@ -63,6 +63,9 @@ public class ContextWindowTests
         ContextWindows.FromOverflowMessage("exceeds the context window of 32768 tokens").ShouldBe(32768);
         ContextWindows.FromOverflowMessage("the request exceeds the model's context length of 8192").ShouldBe(8192);
         ContextWindows.FromOverflowMessage("input is 9000 tokens, over the maximum of 4096").ShouldBe(4096);
+        // llama.cpp's server states the slot's size after the phrase, in brackets.
+        ContextWindows.FromOverflowMessage("request (9000 tokens) exceeds the available context size (8192 tokens), try increasing it").ShouldBe(8192);
+        ContextWindows.FromOverflowMessage("input (9000 tokens) is larger than the max context size (8192 tokens). skipping").ShouldBe(8192);
         // Three digits or nine are not a window; a number before the phrase is not the limit.
         ContextWindows.FromOverflowMessage("maximum context length is 512 tokens").ShouldBeNull();
         ContextWindows.FromOverflowMessage("maximum context length is 123456789 tokens").ShouldBeNull();

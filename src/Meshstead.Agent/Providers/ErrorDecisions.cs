@@ -36,6 +36,9 @@ public static class ErrorDecisions
         "too many tokens",
         "prompt is too long",
         "request too large",
+        // llama.cpp's server: "request (… tokens) exceeds the available context size (… tokens)", "… larger than the max
+        // context size …" (HTTP 400, exceed_context_size_error) and "Context size has been exceeded." (a decode failure).
+        "context size",
     ];
 
     /// <summary>HTTP status codes that are worth another attempt.</summary>

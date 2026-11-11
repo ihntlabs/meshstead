@@ -15,6 +15,10 @@ public class ErrorDecisionsTests
     [InlineData(408, "request timeout", ErrorDecision.Retry)]
     [InlineData(413, "payload too large", ErrorDecision.Compress)]
     [InlineData(400, "This model's maximum context length is 65536 tokens", ErrorDecision.Compress)]
+    // llama.cpp's server (tools/server/server-context.cpp): HTTP 400, type exceed_context_size_error, and a decode failure.
+    [InlineData(400, "request (9000 tokens) exceeds the available context size (8192 tokens), try increasing it", ErrorDecision.Compress)]
+    [InlineData(400, "input (9000 tokens) is larger than the max context size (8192 tokens). skipping", ErrorDecision.Compress)]
+    [InlineData(500, "Context size has been exceeded.", ErrorDecision.Compress)]
     [InlineData(400, "context_length_exceeded", ErrorDecision.Compress)]
     [InlineData(400, "Prompt is too long", ErrorDecision.Compress)]
     [InlineData(429, "too many tokens in the context window", ErrorDecision.Compress)]

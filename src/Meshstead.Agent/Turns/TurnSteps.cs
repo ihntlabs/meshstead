@@ -16,10 +16,11 @@ public sealed record DecideNext(Guid ThreadId, Guid TurnId, int Step, int Attemp
 /// <summary>
 /// Summarise the thread's older history before step <see cref="Step"/> of a turn, for that turn's audience, then
 /// hand back to <see cref="DecideNext"/> with <c>Compacted</c> set, whether or not there was anything to summarise.
-/// It runs only while the step is still due, as <see cref="DecideNext"/> does.
+/// It runs only while the step is still due, as <see cref="DecideNext"/> does. <see cref="Attempt"/> is the step's retry
+/// count, handed back unchanged so compaction never resets the step's retry budget.
 /// </summary>
 [MessageIdentity("meshstead.turn.compact.v1")]
-public sealed record CompactThread(Guid ThreadId, Guid TurnId, int Step) : IThreadMessage;
+public sealed record CompactThread(Guid ThreadId, Guid TurnId, int Step, int Attempt = 0) : IThreadMessage;
 
 /// <summary>
 /// The turn watchdog, scheduled for when a turn's lease would end. A turn still running with nothing

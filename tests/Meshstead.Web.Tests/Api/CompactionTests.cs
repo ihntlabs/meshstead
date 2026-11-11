@@ -26,6 +26,8 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync(provider: "fake");
         await f.SetContextWindowAsync(1_000);
         var seeded = await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        // A summarizer with room to read the whole old history; the agent's own window is far too small for it.
+        f.UseBigSummarizer();
         f.Model.Script(new FakeStep("SUMMARY-ONE", InputTokens: 900, OutputTokens: 40), new FakeStep("answer"));
 
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
@@ -43,14 +45,14 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
 
         f.Model.Calls.Count.ShouldBe(2);
         var summarizer = f.Model.Calls[0];
-        summarizer[0].Text.ShouldBe(SummaryPrompt.For(2_000));
+        summarizer.IsSummarizer().ShouldBeTrue();
         summarizer.Everything().ShouldContain(t => t.Contains(seeded[0]));
 
         var answer = f.Model.Calls[1];
         answer[0].Role.ShouldBe(ChatRole.System);
         answer[1].Role.ShouldBe(ChatRole.User);
+        answer[1].Text.ShouldBe(PromptBuilder.SummaryPrefix + "SUMMARY-ONE");
         answer[1].Text.ShouldStartWith("[Earlier in this conversation");
-        answer[1].Text.ShouldContain("SUMMARY-ONE");
         answer.Everything().ShouldNotContain(t => t.Contains(seeded[0]));
         // The tail is a fifth of the window: 200 tokens, which is three of the 200-character messages, never all of them.
         seeded.Count(text => answer.Everything().Any(t => t.Contains(text))).ShouldBe(3);
@@ -147,7 +149,7 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
         events.OfType<ThreadCompacted>().Count().ShouldBe(2);
         events.OfType<TurnFailed>().ShouldBeEmpty();
         f.Model.Calls.Count.ShouldBe(5);
-        f.Model.Calls[3][0].Text.ShouldBe(SummaryPrompt.For(2_000));
+        f.Model.Calls[3].IsSummarizer().ShouldBeTrue();
         f.Model.Calls[3].Everything().ShouldContain(t => t.Contains("SUMMARY-1"), "the earlier summary is folded into the new one");
     }
 
@@ -210,11 +212,12 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Calls[1].Everything().ShouldContain(t => t.Contains("bonus 9000"), "the result was there to be cleared");
 
         await f.SeedLongAsync(fam.PJThread, fam.Jeff);
+        f.UseBigSummarizer();
         f.Model.Script(new FakeStep("SUMMARY"), new FakeStep("answer"));
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "what now?");
 
         var summarizer = f.Model.Calls[2];
-        summarizer[0].Text.ShouldBe(SummaryPrompt.For(2_000));
+        summarizer.IsSummarizer().ShouldBeTrue();
         summarizer.Everything().ShouldContain(t => t.Contains("[tool output cleared]"));
         summarizer.Everything().ShouldNotContain(t => t.Contains("bonus 9000"));
         // What the cleared result carried still marks the summary.
@@ -264,6 +267,83 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task the_summarizer_input_fits_the_summarizers_window()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        var seeded = await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep("SUMMARY"), new FakeStep("answer"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        // The summarizer is the agent's own model, so its window is the agent's: 1,000 tokens.
+        var budget = CompactionPolicy.SummarizerBudget(1_000, new CompactionSettings().MaxSummaryTokens, new CompactionSettings().MaxInputChars);
+        var summarizer = f.Model.Calls[0];
+        summarizer[0].Text.ShouldBe(SummaryPrompt.For(budget.SummaryTokens));
+        var input = summarizer[1].Text;
+        input.Length.ShouldBeLessThanOrEqualTo(budget.InputChars);
+        (CompactionPolicy.Estimate(summarizer[0].Text) + CompactionPolicy.Estimate(input) + budget.SummaryTokens).ShouldBeLessThan(1_000);
+        // The newest of what is summarised is kept, the oldest dropped.
+        input.ShouldNotContain(seeded[0]);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem();
+        var newestSummarised = seeded.Last(t => !f.Model.Calls[1].Everything().Any(x => x.Contains(t)));
+        input.ShouldContain(newestSummarised);
+    }
+
+    [Fact]
+    public async Task the_check_before_a_call_renews_the_lease()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.BlockNextCall(gate);
+        f.Model.Script(new FakeStep("answer"));
+
+        // Too big to send as it is, and nothing to summarise: the check hands over to compaction, which hands back.
+        var posting = f.PostTrackedAsync(fam.Jeff, fam.PJThread, new string('y', 4_000));
+        TurnStepRetried? renewal = null;
+        for (var i = 0; i < 200 && renewal is null; i++)
+        {
+            await Task.Delay(50);
+            renewal = (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnStepRetried>().FirstOrDefault();
+        }
+
+        try
+        {
+            renewal.ShouldNotBeNull().Reason.ShouldStartWith("context:");
+            renewal.Attempt.ShouldBe(0);
+            var started = (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnStarted>().ShouldHaveSingleItem();
+            await using var q = f.Query();
+            // Held inside the model call that follows: the latest activity is the renewal, after the claim.
+            var record = (await q.LoadAsync<TurnRecord>(renewal.TurnId)).ShouldNotBeNull();
+            record.LastActivityAt.ShouldBe(renewal.At);
+            (record.LastActivityAt!.Value > started.At).ShouldBeTrue();
+        }
+        finally
+        {
+            gate.TrySetResult();
+            await posting;
+        }
+    }
+
+    [Fact]
+    public async Task a_retried_step_keeps_its_attempt_count_through_compaction()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        f.Host.Services.GetRequiredService<TurnSettings>().RetryDelays = [TimeSpan.FromHours(1)]; // played by the test
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep(Throw: new HttpRequestException("boom")), new FakeStep(Throw: new ClientResultException(Overflow)),
+            new FakeStep("SUMMARY"), new FakeStep("answer"));
+
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.GThread, "@jules what now?");
+        var played = await tracked.PlayScheduledMessagesAsync(TurnTestData.TrackingTimeout);
+
+        played.Executed.MessagesOf<CompactThread>().ShouldHaveSingleItem().Attempt.ShouldBe(1);
+        played.Executed.MessagesOf<DecideNext>().ShouldContain(d => d.Compacted && d.Attempt == 1);
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldHaveSingleItem().Text.ShouldBe("answer");
+    }
+
+    [Fact]
     public async Task a_short_thread_is_not_compacted()
     {
         var fam = await f.FamilyAsync(provider: "fake");
@@ -291,6 +371,17 @@ public static class CompactionTestData
         foreach (var text in texts) await f.SeedMessageAsync(thread, author, text);
         return texts;
     }
+
+    /// <summary>The summarizer is model "summarizer" of the fake provider, which reports a 100,000-token window.</summary>
+    public static void UseBigSummarizer(this MeshsteadFixture f)
+    {
+        f.Host.Services.GetRequiredService<CompactionSettings>().Model = "summarizer";
+        f.Model.ReportedWindows["summarizer"] = 100_000;
+    }
+
+    /// <summary>True when the call is a summarizer call: its system message is the summarizer's instructions.</summary>
+    public static bool IsSummarizer(this IList<ChatMessage> call) =>
+        call.Count > 0 && call[0].Role == ChatRole.System && call[0].Text.StartsWith(SummaryPrompt.Instructions[..60], StringComparison.Ordinal);
 
     /// <summary>Sets agent jules's context window directly on its document.</summary>
     public static async Task SetContextWindowAsync(this MeshsteadFixture f, int? window, string agent = "jules")
