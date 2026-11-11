@@ -76,6 +76,24 @@ builder.Services.AddSingleton(new TurnSettings
     ApprovalLifetime = TimeSpan.FromHours(approvalHours),
 });
 builder.Services.AddSingleton<TurnWriter>();
+// When a long thread is summarised; provider and model default to the agent's own.
+builder.Services.AddSingleton(_ =>
+{
+    var s = builder.Configuration.GetSection("Meshstead:Compaction");
+    var defaults = new CompactionSettings();
+    return new CompactionSettings
+    {
+        Threshold = s.GetValue("Threshold", defaults.Threshold),
+        AssumedWindow = s.GetValue("AssumedWindow", defaults.AssumedWindow),
+        TailShare = s.GetValue("TailShare", defaults.TailShare),
+        MaxSummaryTokens = s.GetValue("MaxSummaryTokens", defaults.MaxSummaryTokens),
+        MaxInputChars = s.GetValue("MaxInputChars", defaults.MaxInputChars),
+        Provider = s.GetValue<string?>("Provider"),
+        Model = s.GetValue<string?>("Model"),
+    };
+});
+// What overflow errors taught about models' windows; kept until restart.
+builder.Services.AddSingleton<ContextWindows>();
 builder.Services.AddMeshsteadTools();
 builder.Services.AddSingleton(_ =>
 {
@@ -126,6 +144,7 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
+        opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ToolRun>();
         opts.Schema.For<StoredProvider>();
         // Lists are found by owner (Scope) and name. One owner never has two lists of one name, which is also what
@@ -141,6 +160,8 @@ builder.Services.AddMarten(sp =>
         opts.Projections.Add(new TurnRecordProjection(), ProjectionLifecycle.Inline);
         opts.Projections.Add(new TurnStepRecordProjection(), ProjectionLifecycle.Inline);
         opts.Projections.Add(new ProviderCallRecordProjection(), ProjectionLifecycle.Inline);
+        // Inline, so the next step reads the summary its compaction just wrote.
+        opts.Projections.Add(new ThreadSummaryRecordProjection(), ProjectionLifecycle.Inline);
         return opts;
     })
     .ApplyAllDatabaseChangesOnStartup()
@@ -151,7 +172,7 @@ builder.Host.UseWolverine(opts =>
 {
     opts.Discovery.IncludeAssembly(typeof(RunTurn).Assembly);
     opts.Discovery.IncludeAssembly(typeof(ExecuteToolHandler).Assembly);
-    opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext)));
+    opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext), typeof(CompactThread)));
     // A tool's own timeout is far shorter; this is the backstop for one that ignores it.
     opts.Policies.Add(new StepTimeoutPolicy(90, typeof(ExecuteTool)));
 

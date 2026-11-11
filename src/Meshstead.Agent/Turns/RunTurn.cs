@@ -16,7 +16,6 @@ public sealed record RunTurn(Guid ThreadId, Guid TriggerMessageId, string Agent,
 public sealed class TurnSettings
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(120);
-    public const int HistoryLimit = ConversationContext.HistoryLimit;
 
     public TimeSpan Timeout { get; set; } = DefaultTimeout;
 

@@ -6,10 +6,20 @@ namespace Meshstead.Turns;
 /// <summary>
 /// Make step <see cref="Step"/> of a turn: one model call, and its outcome written to the thread stream.
 /// It runs only while the turn is running and its last decided step is <c>Step - 1</c>, so a repeat does
-/// nothing. <see cref="Attempt"/> counts the retries of this step's model call, from 0.
+/// nothing. <see cref="Attempt"/> counts the retries of this step's model call, from 0. <see cref="Compacted"/>: the
+/// step has had its one compaction attempt (<see cref="CompactThread"/>), so it does not check again, and an overflow
+/// now fails the turn.
 /// </summary>
 [MessageIdentity("meshstead.turn.decide.v1")]
-public sealed record DecideNext(Guid ThreadId, Guid TurnId, int Step, int Attempt = 0) : IThreadMessage;
+public sealed record DecideNext(Guid ThreadId, Guid TurnId, int Step, int Attempt = 0, bool Compacted = false) : IThreadMessage;
+
+/// <summary>
+/// Summarise the thread's older history before step <see cref="Step"/> of a turn, for that turn's audience, then
+/// hand back to <see cref="DecideNext"/> with <c>Compacted</c> set, whether or not there was anything to summarise.
+/// It runs only while the step is still due, as <see cref="DecideNext"/> does.
+/// </summary>
+[MessageIdentity("meshstead.turn.compact.v1")]
+public sealed record CompactThread(Guid ThreadId, Guid TurnId, int Step) : IThreadMessage;
 
 /// <summary>
 /// The turn watchdog, scheduled for when a turn's lease would end. A turn still running with nothing

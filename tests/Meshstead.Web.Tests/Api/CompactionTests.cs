@@ -1,0 +1,321 @@
+using System.ClientModel;
+using Microsoft.Extensions.AI;
+using Meshstead.Agents;
+using Meshstead.Providers;
+using Meshstead.Rooms;
+using Meshstead.Turns;
+using Wolverine.Tracking;
+
+namespace Meshstead.Web.Tests.Api;
+
+/// <summary>
+/// A long thread is summarised once, for the audience of the turn that needed it, and the turn then answers with
+/// the summary in place of the older history. One attempt per decision: it never loops.
+/// </summary>
+[Collection("meshstead")]
+public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private const string Overflow = "This model's maximum context length is 1000 tokens";
+
+    [Fact]
+    public async Task a_long_thread_is_summarized_once_and_then_answered()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        var seeded = await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep("SUMMARY-ONE", InputTokens: 900, OutputTokens: 40), new FakeStep("answer"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        var events = (await f.ThreadEventsAsync(fam.GThread)).ToList();
+        var compacted = events.OfType<ThreadCompacted>().ShouldHaveSingleItem();
+        events.IndexOf(compacted).ShouldBeLessThan(events.IndexOf(events.OfType<TurnStepDecided>().ShouldHaveSingleItem()));
+        compacted.Audience.ShouldBe(new[] { fam.Jeff, fam.Amanda }.Order().ToList());
+        compacted.BuiltWithGuest.ShouldBeFalse();
+        compacted.Text.ShouldBe("SUMMARY-ONE");
+        var trigger = (await f.MessageAsync(fam.GThread, "@jules what now?")).Version;
+        compacted.UpToVersion.ShouldBeLessThan(trigger);
+        compacted.Usage.ShouldNotBeNull().InputTokens.ShouldBe(900);
+        compacted.Usage.OutputTokens.ShouldBe(40);
+
+        f.Model.Calls.Count.ShouldBe(2);
+        var summarizer = f.Model.Calls[0];
+        summarizer[0].Text.ShouldBe(SummaryPrompt.For(2_000));
+        summarizer.Everything().ShouldContain(t => t.Contains(seeded[0]));
+
+        var answer = f.Model.Calls[1];
+        answer[0].Role.ShouldBe(ChatRole.System);
+        answer[1].Role.ShouldBe(ChatRole.User);
+        answer[1].Text.ShouldStartWith("[Earlier in this conversation");
+        answer[1].Text.ShouldContain("SUMMARY-ONE");
+        answer.Everything().ShouldNotContain(t => t.Contains(seeded[0]));
+        // The tail is a fifth of the window: 200 tokens, which is three of the 200-character messages, never all of them.
+        seeded.Count(text => answer.Everything().Any(t => t.Contains(text))).ShouldBe(3);
+        answer[^1].Text.ShouldBe("[Jeff] @jules what now?");
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldHaveSingleItem().Text.ShouldBe("answer");
+    }
+
+    [Fact]
+    public async Task the_next_turn_reuses_the_summary_and_the_same_head()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep("SUMMARY-ONE"), new FakeStep("answer"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        f.Model.Script(new FakeStep("answer two"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules and then?");
+
+        f.Model.Calls.Count.ShouldBe(3, "the second turn makes no summarizer call");
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem();
+        var first = f.Model.Calls[1];
+        var second = f.Model.Calls[2];
+        second.SystemText().ShouldBe(first.SystemText());
+        second[1].Text.ShouldBe(first[1].Text);
+        second[1].Text.ShouldStartWith("[Earlier in this conversation");
+    }
+
+    [Fact]
+    public async Task a_summary_call_is_counted_as_usage()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep("SUMMARY-ONE", InputTokens: 900, OutputTokens: 40), new FakeStep("answer"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        await using var q = f.Query();
+        var call = (await q.Query<ProviderCallRecord>().Where(c => c.ThreadId == fam.GThread && c.Purpose == "compaction").ToListAsync()).ShouldHaveSingleItem();
+        call.Provider.ShouldBe("fake");
+        call.Model.ShouldBe("m");
+        call.InputTokens.ShouldBe(900);
+        call.OutputTokens.ShouldBe(40);
+    }
+
+    [Fact]
+    public async Task an_overflow_error_compacts_and_then_answers()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep(Throw: new ClientResultException(Overflow)), new FakeStep("SUMMARY"), new FakeStep("answer"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ThreadCompacted>().ShouldHaveSingleItem();
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        (await f.AgentMessagesAsync(fam.GThread)).ShouldHaveSingleItem().Text.ShouldBe("answer");
+        f.Model.Calls.Count.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task a_reported_window_is_used_when_the_agent_has_none()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        f.Model.ReportedWindows["m"] = 1_000;
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep("SUMMARY"), new FakeStep("answer"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem();
+        f.Model.Calls.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task an_overflow_limit_lowers_the_window_for_the_next_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        f.Model.ReportedWindows["m"] = 100_000;
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep(Throw: new ClientResultException("maximum context length is 1000 tokens")),
+            new FakeStep("SUMMARY-1"), new FakeStep("answer", InputTokens: 900));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem();
+
+        // A second turn, with more said since: it compacts before it calls, with no overflow to tell it.
+        await f.SeedLongAsync(fam.GThread, fam.Amanda, count: 10, from: 100);
+        f.Model.Script(new FakeStep("SUMMARY-2"), new FakeStep("answer 2"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules and then?");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ThreadCompacted>().Count().ShouldBe(2);
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        f.Model.Calls.Count.ShouldBe(5);
+        f.Model.Calls[3][0].Text.ShouldBe(SummaryPrompt.For(2_000));
+        f.Model.Calls[3].Everything().ShouldContain(t => t.Contains("SUMMARY-1"), "the earlier summary is folded into the new one");
+    }
+
+    [Fact]
+    public async Task an_overflow_after_compacting_fails_the_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep(Throw: new ClientResultException(Overflow)), new FakeStep("SUMMARY"),
+            new FakeStep(Throw: new ClientResultException(Overflow)));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ThreadCompacted>().ShouldHaveSingleItem();
+        events.OfType<TurnFailed>().ShouldHaveSingleItem().Reason.ShouldStartWith("context:");
+        f.Model.Calls.Count.ShouldBe(3, "one compaction per decision, then the turn fails");
+    }
+
+    [Fact]
+    public async Task a_message_too_big_to_summarize_around_is_sent_anyway_once()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        f.Model.Script(new FakeStep("answer"));
+
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.PJThread, new string('y', 4_000));
+
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ThreadCompacted>().ShouldBeEmpty();
+        tracked.Executed.MessagesOf<CompactThread>().ShouldHaveSingleItem();
+        var decisions = tracked.Executed.MessagesOf<DecideNext>().ToList();
+        decisions.Count.ShouldBe(2);
+        decisions.ShouldContain(d => d.Compacted);
+        f.Model.Calls.Count.ShouldBe(1);
+        (await f.AgentMessagesAsync(fam.PJThread)).ShouldHaveSingleItem().Text.ShouldBe("answer");
+    }
+
+    [Fact]
+    public async Task a_steps_source_tags_include_the_summarys()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["danger_tool"]);
+        await f.AppendSummaryAsync(fam.PJThread, [fam.Jeff], "HEALTH-SUMMARY", ["health"]);
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "do the thing");
+
+        f.Model.Calls[0].Everything().ShouldContain(t => t.Contains("HEALTH-SUMMARY"));
+        var events = await f.ThreadEventsAsync(fam.PJThread);
+        events.OfType<TurnStepDecided>().ShouldHaveSingleItem().SourceTags.ShouldContain("health");
+        events.OfType<ApprovalRequested>().ShouldHaveSingleItem().SourceTags.ShouldContain("health");
+    }
+
+    [Fact]
+    public async Task tool_results_are_cleared_before_summarizing()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["work_tool"]);
+        await f.SetContextWindowAsync(1_000);
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "work_tool", "{}")]), new FakeStep("done"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "check work");
+        f.Model.Calls[1].Everything().ShouldContain(t => t.Contains("bonus 9000"), "the result was there to be cleared");
+
+        await f.SeedLongAsync(fam.PJThread, fam.Jeff);
+        f.Model.Script(new FakeStep("SUMMARY"), new FakeStep("answer"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "what now?");
+
+        var summarizer = f.Model.Calls[2];
+        summarizer[0].Text.ShouldBe(SummaryPrompt.For(2_000));
+        summarizer.Everything().ShouldContain(t => t.Contains("[tool output cleared]"));
+        summarizer.Everything().ShouldNotContain(t => t.Contains("bonus 9000"));
+        // What the cleared result carried still marks the summary.
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().SourceTags.ShouldContain("employer");
+    }
+
+    [Fact]
+    public async Task a_new_summary_keeps_the_tags_of_the_one_it_folds_in()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the quarterly numbers", tags: ["employer"]);
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep("SUMMARY-1"), new FakeStep("answer", InputTokens: 900));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        await f.SeedLongAsync(fam.GThread, fam.Amanda, count: 10, from: 100);
+        f.Model.Script(new FakeStep("SUMMARY-2"), new FakeStep("answer 2"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules and then?");
+
+        var summaries = (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ToList();
+        summaries.Count.ShouldBe(2);
+        summaries[0].SourceTags.ShouldContain("employer");
+        // The tagged message is not in the second summary's range; its tag comes with the summary folded in.
+        summaries[1].SourceTags.ShouldContain("employer");
+        summaries[1].UpToVersion.ShouldBeGreaterThan(summaries[0].UpToVersion);
+        // The newest summary is the one used.
+        var answer = f.Model.Calls[^1];
+        answer[1].Text.ShouldContain("SUMMARY-2");
+        answer[1].Text.ShouldNotContain("SUMMARY-1");
+    }
+
+    [Fact]
+    public async Task what_was_added_since_the_last_call_counts_on_top_of_it()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        f.Model.Script(new FakeStep("ok", InputTokens: 500));
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "first");
+
+        // 500 last time, and about 330 more since: over three quarters of 1,000, though neither is alone.
+        await f.SeedLongAsync(fam.PJThread, fam.Jeff, count: 6);
+        f.Model.Script(new FakeStep("SUMMARY"), new FakeStep("ok again"));
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "second");
+
+        tracked.Executed.MessagesOf<CompactThread>().ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task a_short_thread_is_not_compacted()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.SetContextWindowAsync(1_000);
+        f.Model.Script(new FakeStep("hello"));
+
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "hi");
+
+        tracked.Executed.MessagesOf<CompactThread>().ShouldBeEmpty();
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ThreadCompacted>().ShouldBeEmpty();
+        f.Model.Calls.ShouldHaveSingleItem()[1].Text.ShouldBe("[Jeff] hi");
+    }
+}
+
+/// <summary>Helpers for compaction tests.</summary>
+public static class CompactionTestData
+{
+    /// <summary>Seed <paramref name="i"/>'s text: 200 characters, starting with a unique tag.</summary>
+    public static string Long(int i) => $"seed-{i:000} ".PadRight(200, 'x');
+
+    /// <summary>Seeds <paramref name="count"/> 200-character messages, oldest first; returns their texts.</summary>
+    public static async Task<List<string>> SeedLongAsync(this MeshsteadFixture f, Guid thread, Guid author, int count = 40, int from = 0)
+    {
+        var texts = Enumerable.Range(from, count).Select(Long).ToList();
+        foreach (var text in texts) await f.SeedMessageAsync(thread, author, text);
+        return texts;
+    }
+
+    /// <summary>Sets agent jules's context window directly on its document.</summary>
+    public static async Task SetContextWindowAsync(this MeshsteadFixture f, int? window, string agent = "jules")
+    {
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        var definition = (await session.LoadAsync<AgentDefinition>(agent)).ShouldNotBeNull();
+        definition.ContextWindow = window;
+        session.Store(definition);
+        await session.SaveChangesAsync();
+    }
+
+    public static async Task<MessageRecord> MessageAsync(this MeshsteadFixture f, Guid thread, string text)
+    {
+        await using var q = f.Query();
+        return (await q.Query<MessageRecord>().Where(m => m.ThreadId == thread && m.Text == text).ToListAsync()).ShouldHaveSingleItem();
+    }
+
+    /// <summary>Test-only: appends a summary covering the thread so far, for <paramref name="audience"/>.</summary>
+    public static async Task AppendSummaryAsync(this MeshsteadFixture f, Guid threadId, Guid[] audience, string text, string[] tags, bool builtWithGuest = false)
+    {
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        var thread = (await session.LoadAsync<ConversationThread>(threadId)).ShouldNotBeNull();
+        var version = (await session.Events.FetchStreamStateAsync(threadId)).ShouldNotBeNull().Version;
+        session.Events.Append(threadId, new ThreadCompacted(Guid.NewGuid(), threadId, thread.RoomId, thread.CircleId, Guid.NewGuid(), "jules",
+            [.. audience.Order()], builtWithGuest, version, text, [.. tags], null, DateTimeOffset.UtcNow));
+        await session.SaveChangesAsync();
+    }
+}

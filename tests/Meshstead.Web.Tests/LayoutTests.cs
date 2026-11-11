@@ -8,8 +8,8 @@ public partial class LayoutTests
     [GeneratedRegex(@"\bWolverine(Get|Post|Put|Delete|Patch)\(")]
     private static partial Regex HttpAttribute();
 
-    // A query over message records or turn steps, typed or raw, with or without a namespace qualifier.
-    [GeneratedRegex(@"\bQuery(Async)?\s*<\s*(global::)?([\w]+\.)*(?<type>MessageRecord|TurnStepRecord)\s*>")]
+    // A query over message records, turn steps or thread summaries, typed or raw, with or without a namespace qualifier.
+    [GeneratedRegex(@"\bQuery(Async)?\s*<\s*(global::)?([\w]+\.)*(?<type>MessageRecord|TurnStepRecord|ThreadSummaryRecord)\s*>")]
     private static partial Regex MessageRecordQuery();
 
     private const string ReaderFile = "src/Meshstead.Core/Rooms/MartenConversationReader.cs";
@@ -40,15 +40,29 @@ public partial class LayoutTests
         File.Exists(Path.Combine(root, ReaderFile)).ShouldBeTrue($"{ReaderFile} moved; update this guard");
         // The pattern must recognise the reader's own queries, or the guard below passes vacuously.
         var readerQueries = MessageRecordQuery().Matches(File.ReadAllText(Path.Combine(root, ReaderFile))).Select(m => m.Groups["type"].Value).Distinct().Order(StringComparer.Ordinal);
-        readerQueries.ToList().ShouldBe(["MessageRecord", "TurnStepRecord"], customMessage: "the pattern no longer matches the reader's own queries");
+        readerQueries.ToList().ShouldBe(["MessageRecord", "ThreadSummaryRecord", "TurnStepRecord"], customMessage: "the pattern no longer matches the reader's own queries");
         var offenders = SourceFiles(root)
             .Select(f => Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/'))
             .Where(f => f != ReaderFile && MessageRecordQuery().IsMatch(File.ReadAllText(Path.Combine(root, f))))
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        offenders.ShouldBeEmpty("Message history and turn steps are read only through MartenConversationReader, which applies VisibilityPolicy. "
-            + "Load by id is fine; a query is not. These files query MessageRecord or TurnStepRecord:\n" + string.Join("\n", offenders));
+        offenders.ShouldBeEmpty("Message history, turn steps and summaries are read only through MartenConversationReader, which applies VisibilityPolicy. "
+            + "Load by id is fine; a query is not. These files query MessageRecord, TurnStepRecord or ThreadSummaryRecord:\n" + string.Join("\n", offenders));
+    }
+
+    [Fact]
+    public void single_read_path_covers_summaries()
+    {
+        // A summary is a record built for one audience: only the reader may choose which one a turn uses.
+        MessageRecordQuery().IsMatch("session.Query<ThreadSummaryRecord>()").ShouldBeTrue();
+        MessageRecordQuery().IsMatch("q.Query<Meshstead.Rooms.ThreadSummaryRecord>()").ShouldBeTrue();
+        var root = RepoRoot();
+        var readers = SourceFiles(root)
+            .Where(f => MessageRecordQuery().Matches(File.ReadAllText(f)).Any(m => m.Groups["type"].Value == "ThreadSummaryRecord"))
+            .Select(f => Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/'))
+            .ToList();
+        readers.ShouldBe([ReaderFile], "ThreadSummaryRecord is queried only by MartenConversationReader");
     }
 
     [GeneratedRegex(@"<ProjectReference Include=""[^""]*[\\/](Meshstead\.\w+)\.csproj""")]

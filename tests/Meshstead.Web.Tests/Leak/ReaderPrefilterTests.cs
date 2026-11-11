@@ -174,7 +174,7 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync();
         var oldest = await PostAsync(fam.GThread, fam.Jeff, "oldest");
-        await SeedAsync(fam.GThread, fam.Jeff, Enumerable.Range(0, ConversationContext.HistoryLimit - 1).Select(i => new Seed($"m{i}")).ToList());
+        await SeedAsync(fam.GThread, fam.Jeff, Enumerable.Range(0, MartenConversationReader.MaxLast - 1).Select(i => new Seed($"m{i}")).ToList());
         var newest = await PostAsync(fam.GThread, fam.Jeff, "newest");
         await StepAsync(fam.GThread, oldest, new Result("old", $"room:{fam.G}", Content: "old result"));
         await StepAsync(fam.GThread, newest, new Result("new", $"room:{fam.G}", Content: "new result"));
@@ -182,7 +182,7 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
 
         var context = await ReadContextAsync(fam.GThread, circle, fam.Jeff);
 
-        context.Messages.Count.ShouldBe(ConversationContext.HistoryLimit);
+        context.Messages.Count.ShouldBe(MartenConversationReader.MaxLast);
         context.Messages.ShouldNotContain(m => m.Id == oldest);
         context.Messages[^1].Id.ShouldBe(newest);
         context.Steps.ShouldHaveSingleItem().InReplyTo.ShouldBe(newest);

@@ -14,6 +14,7 @@ public class MessageNameTests
 {
     [Theory]
     [InlineData(typeof(DecideNext), "meshstead.turn.decide.v1")]
+    [InlineData(typeof(CompactThread), "meshstead.turn.compact.v1")]
     [InlineData(typeof(CheckTurn), "meshstead.turn.check.v1")]
     [InlineData(typeof(ResumeTurn), "meshstead.turn.resume.v1")]
     [InlineData(typeof(ExpireApproval), "meshstead.approval.expire.v1")]
@@ -33,6 +34,7 @@ public class MessageNameTests
             .ToList();
         // The guard would pass on an empty list.
         durable.ShouldContain(typeof(DecideNext));
+        durable.ShouldContain(typeof(CompactThread));
         durable.ShouldContain(typeof(ExecuteTool));
         durable.ShouldContain(typeof(ResumeTurn));
         durable.ShouldContain(typeof(ExpireApproval));

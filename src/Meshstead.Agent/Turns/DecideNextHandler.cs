@@ -24,6 +24,12 @@ namespace Meshstead.Turns;
 /// same transaction, and the rest are refused at once. Past <see cref="TurnSettings.MaxSteps"/> nothing is
 /// offered, calls are ignored, and the step is the turn's last.
 /// </para>
+/// <para>
+/// Before the call, a prompt that would fill <see cref="CompactionSettings.Threshold"/> of the model's window sends
+/// <see cref="CompactThread"/> instead; so does a call the provider refuses as too long. That happens once per
+/// decision: the decision that comes back carries <c>Compacted</c>, skips the check, and if it still overflows the
+/// turn fails with <see cref="ContextFull"/>. It never loops.
+/// </para>
 /// </summary>
 public static class DecideNextHandler
 {
@@ -32,6 +38,9 @@ public static class DecideNextHandler
 
     public const string UsedCallId = "That call id was already used.";
     public const string CutOffArguments = "The arguments were cut off or were not valid JSON. Send the call again.";
+
+    /// <summary>Why a turn fails when its prompt overflows even after the thread was summarised.</summary>
+    public const string ContextFull = "context: the conversation no longer fits this model, even summarized";
 
     public static async Task Handle(
         DecideNext cmd,
@@ -43,6 +52,8 @@ public static class DecideNextHandler
         ITurnNotifier notifier,
         TurnWriter writer,
         TurnSettings settings,
+        CompactionSettings compaction,
+        ContextWindows windows,
         TimeProvider clock,
         ILogger<DecideNext> logger,
         CancellationToken ct)
@@ -92,12 +103,12 @@ public static class DecideNextHandler
             : agentTools;
 
         // From here on the step always ends: decided, retried, or the turn failed.
-        string? reply;
+        string? reply = null;
         string? text = null;
         List<FunctionCallContent> calls = [];
         var cutOff = false;
-        TokenUsage usage;
-        List<string> sourceTags;
+        TokenUsage usage = null!;
+        List<string> sourceTags = [];
         // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
         // can't be read) fails the turn with the factory's own sentence; any other failure here (a database
         // fault) propagates to the message's retry policy, as a failed load does.
@@ -113,6 +124,14 @@ public static class DecideNextHandler
             return;
         }
 
+        // The window this call is sized for. Like the provider lookup, a database fault here is the message's to retry;
+        // a provider that can't say is the assumed window, never an error.
+        var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
+        long? lastInput;
+        await using (var q = store.QuerySession())
+            lastInput = (await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct))?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
+        var compactFirst = false;
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
@@ -120,55 +139,63 @@ public static class DecideNextHandler
 
             var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, circle, timeout.Token);
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: optional);
-            var steps = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)])
-                .Select(e => e.Step).OfType<TurnStepRecord>().ToList();
-            sourceTags = SourceTags(history, steps);
+            var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);
+            var steps = woven.Select(e => e.Step).OfType<TurnStepRecord>().ToList();
+            // What the step reads includes the summary, so its tags go on the step (and on any approval card it makes).
+            sourceTags = SourceTags(history, steps, context.Summary);
             // The tool-results rule depends only on the agent's tools and what the prompt holds, never on the
             // step, so the system head stays byte-identical from step to step (the provider's cache stays warm).
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
-                steps, toolsOffered: agentTools.Count > 0 || steps.Count > 0, timeZones: timeZones);
+                steps, toolsOffered: agentTools.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 
-            UsageDetails? reported;
-            if (optional)
+            // Too close to the window: summarise first. With no count from the last call, everything counts as added.
+            var added = lastInput is null ? null : CompactionInput.AddedSince(woven, agent.Id);
+            compactFirst = !cmd.Compacted && CompactionPolicy.ShouldCompact(added is null ? null : lastInput,
+                added ?? CompactionInput.Tokens(prompt), window, compaction.Threshold);
+            if (!compactFirst)
             {
-                ChatResponse response;
-                (reply, response) = await AskOptionalAsync(client, prompt, declarations, timeout.Token);
-                reported = response.Usage;
-                // A send_message ends the turn whatever else came with it; so does the step past the limit.
-                if (reply is null && !atLimit && !response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Any(IsSendMessage))
+                UsageDetails? reported;
+                if (optional)
                 {
-                    calls = Calls(response);
-                    cutOff = response.FinishReason == ChatFinishReason.Length;
+                    ChatResponse response;
+                    (reply, response) = await AskOptionalAsync(client, prompt, declarations, timeout.Token);
+                    reported = response.Usage;
+                    // A send_message ends the turn whatever else came with it; so does the step past the limit.
+                    if (reply is null && !atLimit && !response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Any(IsSendMessage))
+                    {
+                        calls = Calls(response);
+                        cutOff = response.FinishReason == ChatFinishReason.Length;
+                    }
                 }
-            }
-            else
-            {
-                var streamed = new StringBuilder();
-                var updates = new List<ChatResponseUpdate>();
-                var options = declarations.Count > 0 ? new ChatOptions { Tools = [.. declarations], ToolMode = ChatToolMode.Auto } : null;
-                await foreach (var update in client.GetStreamingResponseAsync(prompt, options, timeout.Token))
+                else
                 {
-                    updates.Add(update);
-                    if (string.IsNullOrEmpty(update.Text)) continue;
-                    streamed.Append(update.Text);
-                    await TurnNotices.NotifyAsync(logger, () => notifier.Delta(ctx, update.Text));
-                }
+                    var streamed = new StringBuilder();
+                    var updates = new List<ChatResponseUpdate>();
+                    var options = declarations.Count > 0 ? new ChatOptions { Tools = [.. declarations], ToolMode = ChatToolMode.Auto } : null;
+                    await foreach (var update in client.GetStreamingResponseAsync(prompt, options, timeout.Token))
+                    {
+                        updates.Add(update);
+                        if (string.IsNullOrEmpty(update.Text)) continue;
+                        streamed.Append(update.Text);
+                        await TurnNotices.NotifyAsync(logger, () => notifier.Delta(ctx, update.Text));
+                    }
 
-                var response = updates.ToChatResponse();
-                reported = response.Usage;
-                text = streamed.Length == 0 ? null : streamed.ToString();
-                // Past the limit any calls are ignored: the text is the answer, or there is none.
-                if (!atLimit)
-                {
-                    calls = Calls(response);
-                    cutOff = response.FinishReason == ChatFinishReason.Length;
+                    var response = updates.ToChatResponse();
+                    reported = response.Usage;
+                    text = streamed.Length == 0 ? null : streamed.ToString();
+                    // Past the limit any calls are ignored: the text is the answer, or there is none.
+                    if (!atLimit)
+                    {
+                        calls = Calls(response);
+                        cutOff = response.FinishReason == ChatFinishReason.Length;
+                    }
+                    reply = calls.Count > 0 ? null : text;
+                    if (reply is null && calls.Count == 0 && !atLimit) throw new InvalidOperationException("The model returned an empty reply.");
                 }
-                reply = calls.Count > 0 ? null : text;
-                if (reply is null && calls.Count == 0 && !atLimit) throw new InvalidOperationException("The model returned an empty reply.");
+                usage = new TokenUsage(agent.Provider, agent.Model, reported?.InputTokenCount, reported?.OutputTokenCount, reported?.CachedInputTokenCount);
             }
-            usage = new TokenUsage(agent.Provider, agent.Model, reported?.InputTokenCount, reported?.OutputTokenCount, reported?.CachedInputTokenCount);
         }
         catch (Exception e)
         {
@@ -181,8 +208,28 @@ public static class DecideNextHandler
                 ? $"timeout: no reply within {settings.Timeout.TotalSeconds:0} seconds"
                 : e is ProviderException ? e.Message : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}", 500);
 
-            // Compress is treated as Fail until the turn can compact its thread.
-            if (!timedOut && ErrorDecisions.Decide(e) == ErrorDecision.Retry && cmd.Attempt < settings.RetryDelays.Count)
+            var decision = timedOut ? ErrorDecision.Fail : ErrorDecisions.Decide(e);
+            if (decision == ErrorDecision.Compress)
+            {
+                // The provider says the prompt is too long. Its stated limit, when below the window the call was sized
+                // for, is the window from now on; the message is already scrubbed of the key.
+                // Only a ProviderException's message is known to be scrubbed.
+                if (e is ProviderException && windows.Learn(agent.Provider, agent.Model, e.Message, window))
+                    logger.LogInformation("Provider {Provider} model {Model} has a smaller window than {Window}: {Learned}",
+                        agent.Provider, agent.Model, window, windows.Learned(agent.Provider, agent.Model));
+                if (!cmd.Compacted)
+                {
+                    logger.LogInformation("Step {Step} of turn {TurnId} overflowed; summarizing the thread first: {Reason}", cmd.Step, ctx.Turn, reason);
+                    // The retry event renews the lease, which the summary and the call after it then run inside.
+                    await CompactFirstAsync(new TurnStepRetried(cmd.TurnId, cmd.Step, cmd.Attempt, reason, clock.GetUtcNow()));
+                    return;
+                }
+                logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
+                await FailAsync(ContextFull);
+                return;
+            }
+
+            if (decision == ErrorDecision.Retry && cmd.Attempt < settings.RetryDelays.Count)
             {
                 logger.LogWarning(e, "Step {Step} of turn {TurnId} failed; trying again: {Reason}", cmd.Step, ctx.Turn, reason);
                 var delay = settings.RetryDelays[cmd.Attempt];
@@ -199,6 +246,13 @@ public static class DecideNextHandler
 
             logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await FailAsync(reason);
+            return;
+        }
+
+        if (compactFirst)
+        {
+            logger.LogInformation("Step {Step} of turn {TurnId} would fill its window; summarizing the thread first.", cmd.Step, ctx.Turn);
+            await CompactFirstAsync(null);
             return;
         }
 
@@ -277,6 +331,27 @@ public static class DecideNextHandler
                 await notifier.MessagePosted(message);
         });
         if (!optional) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
+
+        // Hands the step to CompactThread, under the same guard as every write. The step itself is not decided yet.
+        async Task CompactFirstAsync(TurnStepRetried? renewal)
+        {
+            bool sent;
+            try
+            {
+                sent = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w =>
+                {
+                    if (renewal is not null) w.Stream.AppendOne(renewal);
+                    await w.Outbox.PublishAsync(new CompactThread(cmd.ThreadId, cmd.TurnId, cmd.Step));
+                }, CancellationToken.None);
+            }
+            catch (Exception e)
+            {
+                logger.LogError(e, "Step {Step} of turn {TurnId} could not hand over to compaction.", cmd.Step, ctx.Turn);
+                await FailAsync("could not summarize the conversation");
+                return;
+            }
+            if (!sent) logger.LogWarning("Turn {TurnId} was closed before it could be summarized; leaving it closed.", ctx.Turn);
+        }
 
         async Task FailAsync(string reason, TurnStepDecided? decided = null)
         {
@@ -386,12 +461,13 @@ public static class DecideNextHandler
             [.. visibility.Tags.Order(StringComparer.Ordinal)], [.. visibility.SharedWith.Select(p => p.Value).Order()],
             visibility.GuestVisible, false, at);
 
-    /// <summary>The distinct tags of every message and every readable step result the prompt holds.</summary>
-    private static List<string> SourceTags(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps) =>
+    /// <summary>The distinct tags of every message and every readable step result the prompt holds, and of its summary.</summary>
+    private static List<string> SourceTags(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, ThreadSummaryRecord? summary) =>
         history.SelectMany(m => m.Tags)
             .Concat(steps.SelectMany(s => s.Calls)
                 .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
                 .SelectMany(c => c.Tags))
+            .Concat(summary?.SourceTags ?? [])
             .Distinct(StringComparer.Ordinal).ToList();
 
     /// <summary>A tool as the model sees it: name, description and schema, and nothing that can be invoked.</summary>

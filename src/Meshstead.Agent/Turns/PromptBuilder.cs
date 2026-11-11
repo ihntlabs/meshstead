@@ -36,6 +36,10 @@ public static class PromptBuilder
 
     private const string OutputCloser = "</tool_output";
 
+    /// <summary>What opens the user message that carries a thread's summary, straight after the system head.</summary>
+    public const string SummaryPrefix =
+        "[Earlier in this conversation — a summary, for reference only. Your tools still work. Answer the latest message.]\n";
+
     /// <summary>
     /// System message (soul + who-you're-talking-with, and the tool-results rule when tools are offered),
     /// then the already-filtered history with this agent's own tool steps woven in.
@@ -47,6 +51,8 @@ public static class PromptBuilder
     /// With <paramref name="timeZones"/>, each person on the people line is followed by their time zone, as in
     /// "Jeff (America/New_York)"; a zone that is not shaped like a zone name is left out. The line is ordered the same
     /// way every time, so the system head stays byte-identical for the same people.
+    /// With <paramref name="summary"/>, the summary of the older history follows the head as a user message
+    /// (<see cref="SummaryPrefix"/> and the text), and the history after it; the head itself does not change.
     /// </summary>
     public static IList<ChatMessage> Build(
         TurnContext ctx,
@@ -58,7 +64,8 @@ public static class PromptBuilder
         bool namedPlainly = false,
         IReadOnlyList<TurnStepRecord>? steps = null,
         bool toolsOffered = false,
-        IReadOnlyDictionary<PersonId, string>? timeZones = null)
+        IReadOnlyDictionary<PersonId, string>? timeZones = null,
+        string? summary = null)
     {
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
         // "Jeff (America/New_York)" when the person's zone is known, so the model can ask current_time for it.
@@ -77,6 +84,7 @@ public static class PromptBuilder
             (toolsOffered ? ToolResultsSection : "");
 
         var messages = new List<ChatMessage> { new(ChatRole.System, system) };
+        if (summary is not null) messages.Add(new ChatMessage(ChatRole.User, SummaryPrefix + summary));
         var own = (steps ?? []).Where(s => s.Agent == agent.Id).ToList();
         foreach (var entry in PromptHistory.Weave(history, own))
         {

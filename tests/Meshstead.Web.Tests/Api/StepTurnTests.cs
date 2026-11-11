@@ -539,8 +539,8 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
             services.GetRequiredService<IDocumentStore>(), new BrokenSnapshots(),
             scope.ServiceProvider.GetRequiredService<IConversationReader>(),
             services.GetRequiredService<IAgentChatClientFactory>(), services.GetRequiredService<IToolCatalog>(), services.GetRequiredService<ITurnNotifier>(),
-            services.GetRequiredService<TurnWriter>(), Settings, TimeProvider.System,
-            NullLogger<DecideNext>.Instance, CancellationToken.None));
+            services.GetRequiredService<TurnWriter>(), Settings, services.GetRequiredService<CompactionSettings>(),
+            services.GetRequiredService<ContextWindows>(), TimeProvider.System, NullLogger<DecideNext>.Instance, CancellationToken.None));
 
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldBeEmpty();
         (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Started);
@@ -553,6 +553,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         public Task<Microsoft.Extensions.AI.IChatClient> CreateAsync(Meshstead.Agents.AgentDefinition agent, CancellationToken ct) =>
             throw new InvalidOperationException("Connection is not open");
         public Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct) => throw new InvalidOperationException("Connection is not open");
+        public Task<int?> ContextWindowAsync(string provider, string model, CancellationToken ct) => throw new InvalidOperationException("Connection is not open");
     }
 
     [Fact]
@@ -570,19 +571,20 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
             services.GetRequiredService<IDocumentStore>(), scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>(),
             scope.ServiceProvider.GetRequiredService<IConversationReader>(),
             new BrokenProviders(), services.GetRequiredService<IToolCatalog>(), services.GetRequiredService<ITurnNotifier>(),
-            services.GetRequiredService<TurnWriter>(), Settings, TimeProvider.System,
-            NullLogger<DecideNext>.Instance, CancellationToken.None));
+            services.GetRequiredService<TurnWriter>(), Settings, services.GetRequiredService<CompactionSettings>(),
+            services.GetRequiredService<ContextWindows>(), TimeProvider.System, NullLogger<DecideNext>.Instance, CancellationToken.None));
 
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldBeEmpty();
         (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Started);
     }
 
-    public static TheoryData<string> ThreadMessages => new() { nameof(RunTurn), nameof(DecideNext), nameof(CheckTurn), nameof(ToolExecuted), nameof(ToolApprovalNeeded), nameof(ResumeTurn), nameof(ExpireApproval) };
+    public static TheoryData<string> ThreadMessages => new() { nameof(RunTurn), nameof(DecideNext), nameof(CompactThread), nameof(CheckTurn), nameof(ToolExecuted), nameof(ToolApprovalNeeded), nameof(ResumeTurn), nameof(ExpireApproval) };
 
     private static Meshstead.Messages.IThreadMessage For(string type, Guid thread) => type switch
     {
         nameof(RunTurn) => new RunTurn(thread, Guid.NewGuid(), "jules"),
         nameof(DecideNext) => new DecideNext(thread, Guid.NewGuid(), 1),
+        nameof(CompactThread) => new CompactThread(thread, Guid.NewGuid(), 1),
         nameof(CheckTurn) => new CheckTurn(thread, Guid.NewGuid()),
         nameof(ToolExecuted) => new ToolExecuted(thread, Guid.NewGuid(), 1, "c1", ToolOutcome.Succeeded, "", "", [], [], false, false),
         nameof(ToolApprovalNeeded) => new ToolApprovalNeeded(thread, Guid.NewGuid(), 1, "c1", "why", ""),

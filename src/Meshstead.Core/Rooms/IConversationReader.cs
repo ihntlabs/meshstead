@@ -11,20 +11,22 @@ public interface IConversationReader
     Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, int last, CancellationToken ct);
 
     /// <summary>
-    /// What a turn may put in its prompt: the newest <see cref="ConversationContext.HistoryLimit"/> messages,
-    /// exactly as <see cref="ReadAsync"/> returns them, and the tool steps that reply to one of them. A step
-    /// comes back only when the whole audience may see the thread's room. Each call's result comes back only
-    /// when the whole audience may see that result; otherwise its content is cleared and it is marked withheld.
+    /// What a turn may put in its prompt. First the newest summary the whole audience may use: every person in the
+    /// audience is in the summary's audience, every person may see a room-scoped record carrying the summary's
+    /// source tags, and, when anyone in the audience is a guest today, the summary was built with a guest. Then the
+    /// messages after that summary (after the thread's start when there is none), at most
+    /// <see cref="MartenConversationReader.MaxLast"/> of the newest, exactly as <see cref="ReadAsync"/> returns
+    /// them, and the tool steps after the summary that reply to one of them. A summary or a step comes back only
+    /// when the whole audience may see the thread's room. Each call's result comes back only when the whole
+    /// audience may see that result; otherwise its content is cleared and it is marked withheld.
     /// </summary>
     Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, CancellationToken ct);
 }
 
 /// <summary>
-/// Messages oldest first, and the steps that reply to them in the order they were decided. Every call
-/// result a step carries is either readable by the whole audience or withheld (no content, <see cref="StepCall.Withheld"/>).
+/// Messages oldest first, and the steps that reply to them in the order they were decided, all after
+/// <see cref="Summary"/> when there is one. Every call result a step carries is either readable by the whole
+/// audience or withheld (no content, <see cref="StepCall.Withheld"/>). <see cref="Summary"/> is the summary of
+/// everything before them that this audience may use, or null.
 /// </summary>
-public sealed record ConversationContext(IReadOnlyList<MessageRecord> Messages, IReadOnlyList<TurnStepRecord> Steps)
-{
-    /// <summary>How many messages a turn's prompt holds at most.</summary>
-    public const int HistoryLimit = 50;
-}
+public sealed record ConversationContext(IReadOnlyList<MessageRecord> Messages, IReadOnlyList<TurnStepRecord> Steps, ThreadSummaryRecord? Summary = null);

@@ -50,6 +50,8 @@ public sealed class FakeChatClient : IChatClient
     public Exception? CancelledThrows { get; set; }
     /// <summary>What provider "fake" says it offers; null = any name.</summary>
     public IReadOnlyList<string>? Models { get; set; }
+    /// <summary>The context window provider "fake" reports for each model; a model not here reports none.</summary>
+    public System.Collections.Concurrent.ConcurrentDictionary<string, int> ReportedWindows { get; } = new(StringComparer.Ordinal);
 
     public IReadOnlyList<IList<ChatMessage>> Calls { get { lock (_lock) return _calls.ToList(); } }
 
@@ -75,6 +77,7 @@ public sealed class FakeChatClient : IChatClient
         Reply = _ => "ok";
         ThrowAfterChunks = null;
         Models = null;
+        ReportedWindows.Clear();
         CancelledThrows = null;
     }
 
@@ -269,4 +272,9 @@ public sealed class FakeAwareChatClientFactory(IAgentChatClientFactory inner, Fa
 
     public Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct) =>
         provider == Provider ? Task.FromResult(new ProviderModels(fake.Models)) : inner.ListModelsAsync(provider, ct);
+
+    public Task<int?> ContextWindowAsync(string provider, string model, CancellationToken ct) =>
+        provider == Provider
+            ? Task.FromResult(fake.ReportedWindows.TryGetValue(model, out var window) ? window : (int?)null)
+            : inner.ContextWindowAsync(provider, model, ct);
 }

@@ -23,6 +23,13 @@ public interface IAgentChatClientFactory
     /// any name (echo) or could not be asked, in which case <c>Error</c> says why, with the key scrubbed out.
     /// </summary>
     Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct);
+
+    /// <summary>
+    /// The context window <paramref name="provider"/> reports for <paramref name="model"/>, or null when it reports
+    /// none, takes any name (echo), or could not be asked. Never throws for a provider's failure, and never
+    /// carries the key anywhere.
+    /// </summary>
+    Task<int?> ContextWindowAsync(string provider, string model, CancellationToken ct);
 }
 
 public sealed record ProviderModels(IReadOnlyList<string>? Models, string? Error = null);

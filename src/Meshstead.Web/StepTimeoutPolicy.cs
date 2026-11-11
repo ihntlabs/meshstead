@@ -9,7 +9,8 @@ namespace Meshstead.Web;
 /// <summary>
 /// Gives the handlers of <paramref name="messageTypes"/> their own execution timeout. Without one, local
 /// queues apply Wolverine's <c>DefaultExecutionTimeout</c> (60 s) and silently cancel a step (such as a
-/// <see cref="DecideNext"/> model call) that <see cref="TurnSettings.Timeout"/> still allows to run longer.
+/// <see cref="DecideNext"/> model call, or a <see cref="CompactThread"/> summary call) that <see cref="TurnSettings.Timeout"/>
+/// still allows to run longer.
 /// </summary>
 public sealed class StepTimeoutPolicy(int seconds, params Type[] messageTypes) : IHandlerPolicy
 {

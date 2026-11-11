@@ -4,15 +4,22 @@ using Meshstead.Circles;
 namespace Meshstead.Rooms;
 
 /// <summary>
-/// The one read path for message history and turn steps (guarded by LayoutTests.single_read_path_for_message_records).
-/// SQL narrows the candidates; <see cref="VisibilityPolicy.UsableFor"/> decides every returned row and every call result.
+/// The one read path for message history, turn steps and thread summaries (guarded by
+/// LayoutTests.single_read_path_for_message_records and single_read_path_covers_summaries). SQL narrows the candidates;
+/// <see cref="VisibilityPolicy.UsableFor"/> decides every returned row, every call result and every summary.
 /// </summary>
 public sealed class MartenConversationReader(IQuerySession session) : IConversationReader
 {
+    /// <summary>The most messages one read returns, a turn's prompt included.</summary>
     public const int MaxLast = 500;
     private const int PageSize = 200;
+    private static readonly IReadOnlySet<PersonId> NoShares = new HashSet<PersonId>();
 
-    public async Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, int last, CancellationToken ct)
+    public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, int last, CancellationToken ct) =>
+        ReadAfterAsync(thread, audience, circle, last, after: null, ct);
+
+    /// <summary>As <see cref="ReadAsync"/>, keeping only messages after stream version <paramref name="after"/> when it is set.</summary>
+    private async Task<IReadOnlyList<MessageRecord>> ReadAfterAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, int last, long? after, CancellationToken ct)
     {
         if (last <= 0 || audience.Count == 0) return [];
         last = Math.Min(last, MaxLast);
@@ -29,6 +36,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             var query = session.Query<MessageRecord>()
                 .Where(m => m.ThreadId == thread.Value && (m.Scope.IsOneOf(scopes) || m.SharedWith.Any()));
             if (before is { } b) query = query.Where(m => m.Version < b);
+            if (after is { } a) query = query.Where(m => m.Version > a);
             var page = await query.OrderByDescending(m => m.Version).Take(PageSize).ToListAsync(ct);
             if (page.Count == 0) break;
 
@@ -50,25 +58,53 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
 
     public async Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, CancellationToken ct)
     {
-        var messages = await ReadAsync(thread, audience, circle, ConversationContext.HistoryLimit, ct);
-        if (messages.Count == 0) return new ConversationContext(messages, []);
+        if (audience.Count == 0) return new ConversationContext([], []);
 
-        // A step was taken in the thread's room, so it is only for an audience that is all in that room
-        // now. A thread we cannot find has no room to check against: leave its steps out.
-        var room = (await session.LoadAsync<ConversationThread>(thread.Value, ct))?.RoomId;
-        if (room is not { } roomId || !VisibilityPolicy.UsableFor(audience, Visibility.Of(Scope.Room(new RoomId(roomId))), circle))
-            return new ConversationContext(messages, []);
+        // A step and a summary were made in the thread's room, so they are only for an audience that is all in that
+        // room now. A thread we cannot find has no room to check against: leave both out.
+        var room = (await session.LoadAsync<ConversationThread>(thread.Value, ct))?.RoomId is { } r ? new RoomId(r) : (RoomId?)null;
+        var inRoom = room is { } roomId && VisibilityPolicy.UsableFor(audience, Visibility.Of(Scope.Room(roomId)), circle);
+
+        var summary = inRoom ? await UsableSummaryAsync(thread, room!.Value, audience, circle, ct) : null;
+        var after = summary?.UpToVersion;
+
+        var messages = await ReadAfterAsync(thread, audience, circle, MaxLast, after, ct);
+        if (messages.Count == 0 || !inRoom) return new ConversationContext(messages, [], summary);
 
         var replyingTo = messages.Select(m => m.Id).ToArray();
         var stored = await session.Query<TurnStepRecord>()
             .Where(s => s.ThreadId == thread.Value && s.InReplyTo.IsOneOf(replyingTo))
             .ToListAsync(ct);
 
+        // A step is decided after the message it answers, so a step answering a message after the summary is after it too.
         var steps = stored
             .OrderBy(s => s.Version).ThenBy(s => s.TurnId).ThenBy(s => s.Step)
             .Select(s => ForAudience(s, audience, circle))
             .ToList();
-        return new ConversationContext(messages, steps);
+        return new ConversationContext(messages, steps, summary);
+    }
+
+    /// <summary>
+    /// The newest summary of the thread (highest <see cref="ThreadSummaryRecord.UpToVersion"/>) this audience may
+    /// use, or null. All three must hold: everyone in the audience was in the summary's audience; everyone may see
+    /// a record of the thread's room carrying the summary's source tags (so a tag rule added later hides it); and, if
+    /// anyone in the audience is a guest today, the summary was built with a guest, because one built among members
+    /// may hold what a guest must not see. A summary of another room is never used.
+    /// </summary>
+    private async Task<ThreadSummaryRecord?> UsableSummaryAsync(ThreadId thread, RoomId room, IReadOnlySet<PersonId> audience, CircleSnapshot circle, CancellationToken ct)
+    {
+        var candidates = await session.Query<ThreadSummaryRecord>()
+            .Where(s => s.ThreadId == thread.Value)
+            .OrderByDescending(s => s.UpToVersion)
+            .ToListAsync(ct);
+
+        var guestPresent = audience.Any(p => !circle.People.TryGetValue(p, out var role) || role == CircleRole.Guest);
+        return candidates.FirstOrDefault(s =>
+            s.RoomId == room.Value
+            && audience.All(p => s.Audience.Contains(p.Value))
+            && VisibilityPolicy.UsableFor(audience,
+                new Visibility(Scope.Room(room), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), circle)
+            && (!guestPresent || s.BuiltWithGuest));
     }
 
     /// <summary>

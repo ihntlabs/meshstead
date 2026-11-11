@@ -135,6 +135,17 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         engagement.Idle = Meshstead.Addressing.EngagementSettings.DefaultIdle;
         engagement.DriftMessages = Meshstead.Addressing.EngagementSettings.DefaultDriftMessages;
         engagement.Debounce = TimeSpan.Zero; // tests that exercise the debounce set it themselves
+        var compaction = Host.Services.GetRequiredService<CompactionSettings>();
+        var defaults = new CompactionSettings();
+        compaction.Threshold = defaults.Threshold;
+        compaction.AssumedWindow = defaults.AssumedWindow;
+        compaction.TailShare = defaults.TailShare;
+        compaction.MaxSummaryTokens = defaults.MaxSummaryTokens;
+        compaction.MaxInputChars = defaults.MaxInputChars;
+        compaction.Provider = defaults.Provider;
+        compaction.Model = defaults.Model;
+        // What an overflow taught about a model's window lasts until restart; one test's lesson must not reach the next.
+        Host.Services.GetRequiredService<ContextWindows>().Clear();
         await Host.CleanAllMartenDataAsync();
         // And Wolverine's persisted envelopes: a watchdog or backstop scheduled by an earlier test must not
         // come due inside a later test's tracked session.
