@@ -1,0 +1,182 @@
+using System.Text.RegularExpressions;
+
+namespace Meshstead.Tools;
+
+/// <summary>One rule that matched a command or path.</summary>
+/// <remarks><see cref="Id"/> names the rule that matched; an approval "for this turn" or "always" covers that one rule.</remarks>
+public sealed record DangerFinding(string Id, string Reason);
+
+/// <summary>
+/// Patterns only: nothing is run and no model is asked.
+/// Every check is a generated regex with <see cref="RegexOptions.NonBacktracking"/>: a command may be
+/// 32,000 bytes of anything, and a backtracking pattern could be made to run for minutes.
+/// </summary>
+public static partial class DangerousCommands
+{
+    private const string SettingsFileId = "settings-file";
+    private const string SettingsFileReason = "This changes a settings file that other tools trust.";
+
+    /// <summary>Every rule the command matches, in table order, one finding per rule id. Empty when none.</summary>
+    public static IReadOnlyList<DangerFinding> Check(string? command)
+    {
+        if (string.IsNullOrEmpty(command))
+        {
+            return Array.Empty<DangerFinding>();
+        }
+
+        var findings = new List<DangerFinding>();
+        var reported = new HashSet<string>();
+        foreach ((string id, string reason, Regex pattern) in Rules)
+        {
+            if (pattern.IsMatch(command) && reported.Add(id))
+            {
+                findings.Add(new DangerFinding(id, reason));
+            }
+        }
+
+        return findings;
+    }
+
+    /// <summary>Why writing this workspace path should wait for a person, or null.</summary>
+    public static DangerFinding? CheckPath(string? normalizedPath)
+    {
+        if (string.IsNullOrWhiteSpace(normalizedPath))
+        {
+            return null;
+        }
+
+        // A path like `repo/.git/hooks/pre-commit` carries the hooks directory in any segment.
+        if (normalizedPath.Contains(".git/hooks/", StringComparison.Ordinal))
+        {
+            return new DangerFinding(SettingsFileId, SettingsFileReason);
+        }
+
+        string[] segments = normalizedPath.Split('/');
+        // The path itself, or its last segment, is a settings file.
+        if (segments[^1] is ".bashrc"
+            or ".bash_profile"
+            or ".profile"
+            or ".zshrc"
+            or ".gitconfig"
+            or ".netrc"
+            or ".npmrc"
+            or ".pypirc")
+        {
+            return new DangerFinding(SettingsFileId, SettingsFileReason);
+        }
+
+        // Any segment named `.ssh` is the key material directory.
+        if (segments.Any(segment => segment == ".ssh"))
+        {
+            return new DangerFinding(SettingsFileId, SettingsFileReason);
+        }
+
+        return null;
+    }
+
+    // The settings-file names rule 8 redirects into, as a regex alternation over one path token.
+    private const string SettingsNames =
+        "\\.bashrc|\\.bash_profile|\\.profile|\\.zshrc|\\.gitconfig|\\.netrc|\\.npmrc|\\.pypirc";
+
+    private static readonly (string Id, string Reason, Regex Pattern)[] Rules =
+    {
+        ("delete-all", "This deletes everything in the workspace.", DeleteAllRule()),
+        ("bulk-delete", "This deletes files in bulk.", BulkDeleteFindRule()),
+        ("bulk-delete", "This deletes files in bulk.", BulkDeleteXargsRule()),
+        ("force-push", "This overwrites history on the remote.", ForcePushRule()),
+        ("reset-hard", "This throws away uncommitted changes.", ResetHardRule()),
+        ("clean", "This deletes untracked files.", CleanRule()),
+        ("recursive-permissions", "This changes permissions on everything below a folder.", RecursivePermissionsRule()),
+        ("settings-file", SettingsFileReason, SettingsFileRule()),
+        ("overwrite-data", "This overwrites data in a way that can't be undone.", OverwriteDataRule()),
+        ("pipe-to-shell", "This runs a script straight from the network.", PipeToShellRule()),
+        ("fork-bomb", "This is a fork bomb.", ForkBombRule()),
+    };
+
+    // ---------- Rule patterns (all RegexOptions.NonBacktracking, case-sensitive) ----------
+
+    // Rule 1: `rm` with a recursive flag (in any flag cluster) whose targets include a
+    // whole-workspace path. Targets follow the flags and an optional `--`; other target
+    // words may come first.
+    private const string DeleteAllPattern =
+        @"\brm(?:\s+-{1,2}[\S]+\s+)+(?:(?:--)\s+)?(?:[\S]+\s+)*"
+        + @"(?:\.\/\*(?:\s|$)|\.\/(?:\s|$)|\.(?:\s|$)|\*(?:\s|$)|\.\.(?:\s|$)|\/\*(?:\s|$)|\/(?:\s|$)|~\/(?:\s|$)|~(?:\s|$)|\$HOME(?:\s|$)|\$PWD(?:\s|$)|\/workspace(?:\/\*|\/|(?:\s|$)))";
+
+    [GeneratedRegex(DeleteAllPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex DeleteAllRule();
+
+    // Rule 2: `find` with `-delete`, or with `-exec rm`.
+    private const string BulkDeleteFindPattern = @"\bfind\b[^\n]*?(?:\s-delete\b|-exec\s+rm\b)";
+
+    [GeneratedRegex(BulkDeleteFindPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex BulkDeleteFindRule();
+
+    // Rule 3 (shares the bulk-delete id with rule 2): `xargs` followed by `rm`.
+    private const string BulkDeleteXargsPattern = @"\bxargs\s+rm\b";
+
+    [GeneratedRegex(BulkDeleteXargsPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex BulkDeleteXargsRule();
+
+    // Rule 4: `git push` with `--force`, `--force-with-lease` or a `-f` flag.
+    private const string ForcePushPattern = @"\bgit\s+push\s+(?:--force(?:-with-lease)?|-f\b)";
+
+    [GeneratedRegex(ForcePushPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex ForcePushRule();
+
+    // Rule 5: `git reset --hard`.
+    private const string ResetHardPattern = @"\bgit\s+reset\s+--hard\b";
+
+    [GeneratedRegex(ResetHardPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex ResetHardRule();
+
+    // Rule 6: `git clean` with a flag cluster containing `f`.
+    private const string CleanPattern = @"\bgit\s+clean\s+-\S*f\S*\b";
+
+    [GeneratedRegex(CleanPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex CleanRule();
+
+    // Rule 7: `chmod` or `chown` with `-R` (in any flag cluster) or `--recursive`.
+    private const string RecursivePermissionsPattern = @"\b(?:chmod|chown)\s+(?:-\S*R\S*|--recursive\b)";
+
+    [GeneratedRegex(RecursivePermissionsPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex RecursivePermissionsRule();
+
+    // Rule 8: `>`, `>>` or `tee` (with optional `-a`) writing to a path CheckPath flags.
+    // The target is a shell token: an optional opening quote, then zero or more path
+    // segments before the flagged part, so `> sub/.npmrc`, `>> ~/.ssh/authorized_keys` and
+    // `> .git/hooks/pre-commit` all reach the check while `notes.bashrc.txt` and
+    // `ssh/config` do not.
+    private const string SettingsTokenQuote = "[\"']?";
+    private const string SettingsTokenPrefix = "(?:[^\\s\\\"'`/]+/)*";
+    private const string SettingsTokenEnd = "(?:[\\s\\\"';&|)]|$)";
+    // A settings name as the last segment, or `.ssh` as any segment.
+    private const string SettingsToken =
+        SettingsTokenQuote + SettingsTokenPrefix
+        + @"(?:\.ssh(?:/|" + SettingsTokenEnd + @")|(" + SettingsNames + @")" + SettingsTokenEnd + ")";
+    // `.git/hooks/` anywhere inside the token.
+    private const string HooksToken = SettingsTokenQuote + @"[^\s""']*?\.git/hooks/";
+    private const string SettingsFilePattern =
+        @"(?:>>|>)\s*(?:" + HooksToken + @"|" + SettingsToken + @")"
+        + @"|\btee\s+(?:-[a-zA-Z]+\s+)?(?:" + HooksToken + @"|" + SettingsToken + @")";
+
+    [GeneratedRegex(SettingsFilePattern, RegexOptions.NonBacktracking)]
+    private static partial Regex SettingsFileRule();
+
+    // Rule 9: `dd` with `of=`, `mkfs`, or `shred`.
+    private const string OverwriteDataPattern = @"\bdd\s+[^\n]*\bof=|\bmkfs\w*|\bshred\b";
+
+    [GeneratedRegex(OverwriteDataPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex OverwriteDataRule();
+
+    // Rule 10: `curl` or `wget` piped into `sh`, `bash` or `python3`.
+    private const string PipeToShellPattern = @"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|python3)\b";
+
+    [GeneratedRegex(PipeToShellPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex PipeToShellRule();
+
+    // Rule 11: the fork bomb `:(){ :|:& };:`, allowing spaces around the `&`.
+    private const string ForkBombPattern = @"\s*:\(\)\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:";
+
+    [GeneratedRegex(ForkBombPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex ForkBombRule();
+}
