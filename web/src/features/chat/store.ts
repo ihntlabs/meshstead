@@ -1,10 +1,16 @@
 import { defineStore } from 'pinia'
 import { computed, ref, shallowRef, watch } from 'vue'
+import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
+import { ApiError } from '@/shared/api/client'
 import { createHub } from '@/shared/realtime/hub'
 import * as chatApi from './api'
 import type {
   AgentSummary,
+  Approval,
+  ApprovalDecidedForYouEvent,
+  ApprovalRequestedEvent,
+  ApprovalResolvedEvent,
   ChatMessage,
   Listening,
   ListeningChangedEvent,
@@ -12,13 +18,16 @@ import type {
   Room,
   Thread,
   TimelineItem,
+  ToolFinishedEvent,
+  ToolStartedEvent,
   TurnCompletedEvent,
   TurnDeltaEvent,
   TurnFailedEvent,
+  TurnResetEvent,
   TurnStartedEvent,
 } from './types'
 
-type Typing = { turnId: string; agent: string; text: string }
+type Typing = { turnId: string; agent: string; text: string; tool?: string }
 type Failure = { turnId: string; message: string; detail?: string }
 
 /** Rooms, the open thread, and its live turn — fed by the API and the chat hub. */
@@ -31,7 +40,10 @@ export const useChat = defineStore('chat', () => {
   const currentThreadId = ref<string | null>(null)
   const messages = ref<ChatMessage[]>([])
   const typing = ref<Typing[]>([])
+  const approvals = ref<Approval[]>([])
   const failures = ref<Failure[]>([])
+  // Tool events can arrive out of order: finished call ids per turn, so a late start can't stick a line.
+  const finishedCalls = new Map<string, Set<string>>()
   const sending = ref(false)
   const loadingThread = ref(false)
   const hub = shallowRef<ReturnType<typeof createHub> | null>(null)
@@ -47,8 +59,9 @@ export const useChat = defineStore('chat', () => {
 
   const timeline = computed<TimelineItem[]>(() => [
     ...messages.value.map((m) => ({ kind: 'message' as const, key: m.messageId, message: m })),
+    ...approvals.value.map((a) => ({ kind: 'approval' as const, key: `approval:${a.turnId}:${a.callId}`, approval: a })),
     ...failures.value.map((f) => ({ kind: 'failed' as const, key: `failed:${f.turnId}`, turnId: f.turnId, message: f.message, detail: f.detail })),
-    ...typing.value.map((t) => ({ kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agentName: agentName(t.agent), text: t.text })),
+    ...typing.value.map((t) => ({ kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agentName: agentName(t.agent), text: t.text, tool: t.tool })),
   ])
 
   /** Agents listening in the open thread right now. */
@@ -85,12 +98,76 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnCompleted(e: TurnCompletedEvent) {
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
+    finishedCalls.delete(e.turnId)
   }
 
   function onTurnFailed(e: TurnFailedEvent) {
     if (!typing.value.some((t) => t.turnId === e.turnId)) return
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
+    finishedCalls.delete(e.turnId)
     failures.value.push({ turnId: e.turnId, message: e.message, detail: e.detail })
+  }
+
+  function onToolStarted(e: ToolStartedEvent) {
+    if (finishedCalls.get(e.turnId)?.has(e.callId)) return
+    const bubble = typing.value.find((t) => t.turnId === e.turnId)
+    if (bubble) {
+      // Streamed text alongside tool calls is never posted as a reply: drop it.
+      bubble.text = ''
+      bubble.tool = e.tool
+    }
+  }
+
+  function onToolFinished(e: ToolFinishedEvent) {
+    const set = finishedCalls.get(e.turnId) ?? new Set<string>()
+    set.add(e.callId)
+    finishedCalls.set(e.turnId, set)
+    const bubble = typing.value.find((t) => t.turnId === e.turnId)
+    if (bubble) bubble.tool = undefined
+  }
+
+  function onTurnReset(e: TurnResetEvent) {
+    const bubble = typing.value.find((t) => t.turnId === e.turnId)
+    if (bubble) bubble.text = ''
+  }
+
+  function onApprovalRequested(e: ApprovalRequestedEvent) {
+    if (e.threadId !== currentThreadId.value) return
+    const { threadId: _threadId, ...approval } = e
+    if (!approvals.value.some((x) => x.turnId === e.turnId && x.callId === e.callId)) approvals.value.push(approval)
+    typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
+  }
+
+  function onApprovalResolved(e: ApprovalResolvedEvent) {
+    approvals.value = approvals.value.filter((x) => !(x.turnId === e.turnId && x.callId === e.callId))
+  }
+
+  function onApprovalDecidedForYou(e: ApprovalDecidedForYouEvent) {
+    toast.info(`${e.byName} ${e.granted ? 'approved' : 'declined'} ${e.tool} for you.`)
+  }
+
+  async function approve(a: Approval) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    try {
+      await chatApi.grantApproval(threadId, a.turnId, a.callId)
+      approvals.value = approvals.value.filter((x) => !(x.turnId === a.turnId && x.callId === a.callId))
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'That could not be approved.')
+      if (currentThreadId.value === threadId) approvals.value = await chatApi.listApprovals(threadId).catch(() => approvals.value)
+    }
+  }
+
+  async function deny(a: Approval) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    try {
+      await chatApi.denyApproval(threadId, a.turnId, a.callId)
+      approvals.value = approvals.value.filter((x) => !(x.turnId === a.turnId && x.callId === a.callId))
+    } catch (e) {
+      toast.error(e instanceof ApiError ? e.message : 'That could not be declined.')
+      if (currentThreadId.value === threadId) approvals.value = await chatApi.listApprovals(threadId).catch(() => approvals.value)
+    }
   }
 
   function onListeningChanged(e: ListeningChangedEvent) {
@@ -120,6 +197,12 @@ export const useChat = defineStore('chat', () => {
         turnCompleted: onTurnCompleted as (p: never) => void,
         turnFailed: onTurnFailed as (p: never) => void,
         listeningChanged: onListeningChanged as (p: never) => void,
+        toolStarted: onToolStarted as (p: never) => void,
+        toolFinished: onToolFinished as (p: never) => void,
+        approvalRequested: onApprovalRequested as (p: never) => void,
+        approvalResolved: onApprovalResolved as (p: never) => void,
+        approvalDecidedForYou: onApprovalDecidedForYou as (p: never) => void,
+        turnReset: onTurnReset as (p: never) => void,
       },
       () => {
         // Anything said while we were away arrives with the reload.
@@ -147,8 +230,10 @@ export const useChat = defineStore('chat', () => {
     currentThreadId.value = threadId
     if (!reload) {
       typing.value = []
+      approvals.value = []
       failures.value = []
       messages.value = []
+      finishedCalls.clear()
     }
     if (previous && previous !== threadId) void hub.value?.leave(previous).catch(() => {})
     if (!threadId) return
@@ -165,6 +250,8 @@ export const useChat = defineStore('chat', () => {
         const seen = new Set(history.map((m) => m.messageId))
         messages.value = [...history, ...messages.value.filter((m) => !seen.has(m.messageId) && m.threadId === threadId)]
       }
+      const pending = await chatApi.listApprovals(threadId).catch(() => [])
+      if (currentThreadId.value === threadId) approvals.value = pending
     } finally {
       loadingThread.value = false
     }
@@ -235,7 +322,9 @@ export const useChat = defineStore('chat', () => {
     currentThreadId.value = null
     messages.value = []
     typing.value = []
+    approvals.value = []
     failures.value = []
+    finishedCalls.clear()
     listeningByThread.value = {}
   }
 
@@ -253,6 +342,7 @@ export const useChat = defineStore('chat', () => {
     rooms, people, agents, threads, currentRoomId, currentThreadId, messages, sending, loadingThread,
     currentRoom, currentThread, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
+    approvals, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     loadDirectory, openRoom, openThread, openPrivateRoom, startThread, send, sendAway,
   }
 })

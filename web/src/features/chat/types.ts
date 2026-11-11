@@ -26,7 +26,17 @@ export type TurnCompletedEvent = { turnId: string }
 /** `detail` is the provider's own error; the server sends it to admins only. */
 export type TurnFailedEvent = { turnId: string; message: string; detail?: string }
 
+export type Approval = { turnId: string; callId: string; agent: string; tool: string; arguments: string; reason: string; owner: string; ownerName: string; target: 'person' | 'room' | 'circle'; canApprove: boolean; canDeny: boolean; requestedAt: string; expiresAt: string }
+export type ApprovalRequestedEvent = Approval & { threadId: string }
+export type ApprovalResolvedEvent = { threadId: string; turnId: string; callId: string; granted: boolean; reason: string; by: string | null; byName: string | null }
+/** Sent to the owner when someone else (an admin) decided their approval. */
+export type ApprovalDecidedForYouEvent = { threadId: string; tool: string; granted: boolean; byName: string }
+export type ToolStartedEvent = { threadId: string; turnId: string; callId: string; tool: string }
+export type ToolFinishedEvent = { threadId: string; turnId: string; callId: string; outcome: 'Succeeded' | 'Failed' | 'Refused' | 'Denied' }
+export type TurnResetEvent = { turnId: string }
+
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
-  | { kind: 'typing'; key: string; turnId: string; agentName: string; text: string }
+  | { kind: 'approval'; key: string; approval: Approval }
+  | { kind: 'typing'; key: string; turnId: string; agentName: string; text: string; tool?: string }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }

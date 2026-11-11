@@ -1,5 +1,5 @@
 import { api } from '@/shared/api/client'
-import type { AgentSummary, ChatMessage, PersonSummary, Room, Thread } from './types'
+import type { AgentSummary, Approval, ChatMessage, PersonSummary, Room, Thread } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -11,3 +11,8 @@ export const readMessages = (threadId: string, last = 100) => api<ChatMessage[]>
 export const sendAway = (threadId: string, agentId: string) =>
   api(`/api/threads/${threadId}/agents/${encodeURIComponent(agentId)}/send-away`, { method: 'POST' })
 export const postMessage = (threadId: string, text: string) => api<{ messageId: string }>(`/api/threads/${threadId}/messages`, { method: 'POST', body: { text } })
+export const listApprovals = (threadId: string) => api<Approval[]>(`/api/threads/${threadId}/approvals`)
+export const grantApproval = (threadId: string, turnId: string, callId: string) =>
+  api(`/api/threads/${threadId}/approvals/${turnId}/${encodeURIComponent(callId)}/grant`, { method: 'POST' })
+export const denyApproval = (threadId: string, turnId: string, callId: string) =>
+  api(`/api/threads/${threadId}/approvals/${turnId}/${encodeURIComponent(callId)}/deny`, { method: 'POST' })

@@ -52,7 +52,7 @@ watch(
           <template v-for="item in chat.timeline" :key="item.key">
             <MessageView v-if="item.kind === 'message'" :message="item.message" />
             <TypingBubble v-else-if="item.kind === 'typing'" :agent-name="item.agentName" :text="item.text" />
-            <FailedTurn v-else :message="item.message" :detail="item.detail" />
+            <FailedTurn v-else-if="item.kind === 'failed'" :message="item.message" :detail="item.detail" />
           </template>
         </template>
       </div>
