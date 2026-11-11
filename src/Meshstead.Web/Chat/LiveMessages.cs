@@ -2,6 +2,7 @@ using Marten;
 using Microsoft.AspNetCore.SignalR;
 using Meshstead.Rooms;
 using Meshstead.Turns;
+using Wolverine;
 
 namespace Meshstead.Web.Chat;
 
@@ -24,22 +25,33 @@ public static class BroadcastMessageHandler
     }
 }
 
+/// <summary>
+/// People left a room: their connections leave its threads, and every approval they were waiting on there is
+/// declined at once ("owner-left") rather than left to lapse a day later.
+/// </summary>
 public static class RoomPeopleChangedHandler
 {
-    public static async Task Handle(RoomPeopleChanged m, IDocumentStore store, ConnectionRegistry registry, IHubContext<ChatHub> hub, RoomMembershipCache membership, CancellationToken ct)
+    public static async Task<OutgoingMessages> Handle(RoomPeopleChanged m, IDocumentStore store, ConnectionRegistry registry, IHubContext<ChatHub> hub, RoomMembershipCache membership, CancellationToken ct)
     {
         // First, so deltas stop at once; the connections below are dropped from the groups right after.
         membership.Evict(m.RoomId);
         await using var q = store.QuerySession();
-        var threads = await q.Query<ConversationThread>().Where(t => t.RoomId == m.RoomId).Select(t => t.Id).ToListAsync(ct);
+        var threads = await q.Query<ConversationThread>().Where(t => t.RoomId == m.RoomId).ToListAsync(ct);
 
         foreach (var person in m.Removed)
         foreach (var connection in registry.ConnectionsOf(new PersonId(person)))
         foreach (var thread in threads)
         {
-            registry.Leave(connection, thread);
-            await hub.Groups.RemoveFromGroupAsync(connection, ChatHub.Group(thread), ct);
+            registry.Leave(connection, thread.Id);
+            await hub.Groups.RemoveFromGroupAsync(connection, ChatHub.Group(thread.Id), ct);
         }
+
+        // The handler checks again, under the thread lock, that the owner really is gone.
+        var expire = new OutgoingMessages();
+        foreach (var thread in threads)
+        foreach (var approval in thread.PendingApprovals.Values.Where(a => m.Removed.Contains(a.Owner)))
+            expire.Add(new ExpireApproval(thread.Id, approval.TurnId, approval.CallId, Approvals.OwnerLeftReason));
+        return expire;
     }
 }
 

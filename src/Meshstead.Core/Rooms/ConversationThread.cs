@@ -68,22 +68,7 @@ public sealed class ConversationThread
     public void Apply(ThreadCompacted e) => LastInputTokens.Clear();
 
     public void Apply(ApprovalRequested e) =>
-        PendingApprovals[TurnStepRecord.CallKey(e.TurnId, e.CallId)] = new PendingApproval
-        {
-            TurnId = e.TurnId,
-            Step = e.Step,
-            CallId = e.CallId,
-            Agent = e.Agent,
-            Tool = e.Tool,
-            ArgumentsJson = e.ArgumentsJson,
-            Owner = e.Owner,
-            Target = e.Target,
-            Audience = [.. e.Audience],
-            SourceTags = [.. e.SourceTags],
-            Reason = e.Reason,
-            RequestedAt = e.At,
-            ExpiresAt = e.ExpiresAt,
-        };
+        PendingApprovals[TurnStepRecord.CallKey(e.TurnId, e.CallId)] = PendingApproval.From(e);
 
     public void Apply(ApprovalDecided e) => PendingApprovals.Remove(TurnStepRecord.CallKey(e.TurnId, e.CallId));
 
@@ -145,9 +130,30 @@ public sealed class PendingApproval
     /// <summary>Who may see the approval card.</summary>
     public List<Guid> Audience { get; set; } = [];
     public List<string> SourceTags { get; set; } = [];
+    /// <summary>The audience held a guest when the card was made, so a guest may see it (as with summaries).</summary>
+    public bool BuiltWithGuest { get; set; }
     public string Reason { get; set; } = "";
     public DateTimeOffset RequestedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
+
+    /// <summary>The pending approval an <see cref="ApprovalRequested"/> describes.</summary>
+    public static PendingApproval From(ApprovalRequested e) => new()
+    {
+        TurnId = e.TurnId,
+        Step = e.Step,
+        CallId = e.CallId,
+        Agent = e.Agent,
+        Tool = e.Tool,
+        ArgumentsJson = e.ArgumentsJson,
+        Owner = e.Owner,
+        Target = e.Target,
+        Audience = [.. e.Audience],
+        SourceTags = [.. e.SourceTags],
+        BuiltWithGuest = e.BuiltWithGuest,
+        Reason = e.Reason,
+        RequestedAt = e.At,
+        ExpiresAt = e.ExpiresAt,
+    };
 }
 
 public sealed class Engagement

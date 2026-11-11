@@ -41,6 +41,8 @@ public sealed class TurnRecord
     public long CachedInputTokens { get; set; }
     /// <summary>Times the turn summarised the thread's older history.</summary>
     public int Compactions { get; set; }
+    /// <summary>Every tag on what the turn has read: the union of its steps' source tags. An approval card quotes it.</summary>
+    public List<string> SourceTags { get; set; } = [];
 }
 
 /// <summary>A tool call a turn asked for and has not seen the end of.</summary>
@@ -56,6 +58,8 @@ public sealed class OpenCall
     public Guid? Owner { get; set; }
     /// <summary>When the approval lapses; set while <see cref="AwaitingApproval"/>.</summary>
     public DateTimeOffset? ExpiresAt { get; set; }
+    /// <summary>The call was approved and sent to run. It is never put to a person again.</summary>
+    public bool Granted { get; set; }
 }
 
 /// <summary>Inline: one <see cref="TurnRecord"/> per turn id, from every <see cref="ITurnEvent"/>.</summary>
@@ -95,6 +99,8 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.ProviderCalls++;
                 AddUsage(snapshot, d.Usage);
                 snapshot.LastActivityAt = d.At;
+                foreach (var tag in d.SourceTags ?? [])
+                    if (!snapshot.SourceTags.Contains(tag, StringComparer.Ordinal)) snapshot.SourceTags.Add(tag);
                 break;
             case TurnStepRetried r:
                 snapshot.LastActivityAt = r.At;
@@ -118,6 +124,7 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                     granted.AwaitingApproval = false;
                     granted.Owner = null;
                     granted.ExpiresAt = null;
+                    granted.Granted = true;
                 }
                 break;
             case TurnParked:

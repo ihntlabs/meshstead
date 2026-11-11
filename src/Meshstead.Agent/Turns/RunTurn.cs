@@ -42,6 +42,15 @@ public sealed class TurnSettings
     /// </summary>
     public TimeSpan ToolStartWindow { get; set; } = DefaultToolStartWindow;
 
+    /// <summary>How long an approval may wait for a person by default: a day.</summary>
+    public static readonly TimeSpan DefaultApprovalLifetime = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// How long a tool call may wait for a person's approval before it lapses and is declined
+    /// (<c>Meshstead:Approvals:ExpireHours</c>). Tests change it.
+    /// </summary>
+    public TimeSpan ApprovalLifetime { get; set; } = DefaultApprovalLifetime;
+
     /// <summary>
     /// How long a turn's lease must last: the turn's timeout plus a minute of headroom. It runs from the
     /// turn's last activity (<see cref="Meshstead.Rooms.TurnRecord.LastActivityAt"/>), not from its start.

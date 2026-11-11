@@ -1,0 +1,167 @@
+using Meshstead.Circles;
+using Meshstead.Rooms;
+
+namespace Meshstead.Core.Tests;
+
+/// <summary>
+/// Who may approve or deny an approval card (Jeff, 2026-11-10): authority follows what the action acts on.
+/// One row of the table per test. G = {Jeff (admin), Amanda, Sam}; H = {Jeff, Amanda}; K = {Amanda, Sam, Dee (admin)};
+/// Gus is a guest in G.
+/// </summary>
+public class ApprovalAuthorityTests
+{
+    private static readonly PersonId Jeff = new(Guid.NewGuid());
+    private static readonly PersonId Amanda = new(Guid.NewGuid());
+    private static readonly PersonId Sam = new(Guid.NewGuid());
+    private static readonly PersonId Dee = new(Guid.NewGuid());
+    private static readonly PersonId Gus = new(Guid.NewGuid());
+    private static readonly CircleId C = new(Guid.NewGuid());
+    private static readonly RoomId G = new(Guid.NewGuid());
+    private static readonly RoomId H = new(Guid.NewGuid());
+    private static readonly RoomId K = new(Guid.NewGuid());
+
+    private static CircleSnapshot Circle(IEnumerable<PersonId>? inG = null, params TagRule[] rules) => new(
+        C,
+        new Dictionary<PersonId, CircleRole>
+        {
+            [Jeff] = CircleRole.Admin,
+            [Amanda] = CircleRole.Member,
+            [Sam] = CircleRole.Member,
+            [Dee] = CircleRole.Admin,
+            [Gus] = CircleRole.Guest,
+        },
+        new Dictionary<RoomId, IReadOnlySet<PersonId>>
+        {
+            [G] = (inG ?? [Jeff, Amanda, Sam, Gus]).ToHashSet(),
+            [H] = new HashSet<PersonId> { Jeff, Amanda },
+            [K] = new HashSet<PersonId> { Amanda, Sam, Dee },
+        },
+        rules);
+
+    /// <summary>A card asked for by <paramref name="owner"/> in a thread of G, seen by everyone in G when it was made.</summary>
+    private static PendingApproval Card(PersonId owner, string target, string[]? tags = null, bool builtWithGuest = false, PersonId[]? audience = null) => new()
+    {
+        TurnId = Guid.NewGuid(),
+        Step = 1,
+        CallId = "c1",
+        Agent = "jules",
+        Tool = "a_tool",
+        ArgumentsJson = "{}",
+        Owner = owner.Value,
+        Target = target,
+        Audience = [.. (audience ?? [Jeff, Amanda, Sam, Gus]).Select(p => p.Value)],
+        SourceTags = [.. tags ?? []],
+        BuiltWithGuest = builtWithGuest,
+        Reason = "why",
+        RequestedAt = DateTimeOffset.UtcNow,
+        ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+    };
+
+    private static string PersonOf(PersonId p) => Scope.Person(p).ToString();
+    private static string RoomOf(RoomId r) => Scope.Room(r).ToString();
+    private static string CircleOf() => Scope.Circle(C).ToString();
+
+    private static (bool Approve, bool Deny) For(PersonId viewer, PendingApproval card, CircleSnapshot? circle = null, RoomId? threadRoom = null) =>
+        ApprovalAuthority.For(viewer, card, threadRoom ?? G, circle ?? Circle());
+
+    [Fact]
+    public void the_owner_approves_their_own_things() =>
+        For(Amanda, Card(Amanda, PersonOf(Amanda))).ShouldBe((true, true));
+
+    [Fact]
+    public void an_admin_may_deny_but_not_approve_a_persons_things() =>
+        For(Jeff, Card(Amanda, PersonOf(Amanda))).ShouldBe((false, true));
+
+    [Fact]
+    public void another_member_may_do_neither_to_a_persons_things()
+    {
+        For(Sam, Card(Amanda, PersonOf(Amanda))).ShouldBe((false, false));
+        // A person's things are theirs alone: the owner of the card cannot approve acting on someone else's.
+        For(Amanda, Card(Amanda, PersonOf(Sam))).Approve.ShouldBeFalse();
+        For(Sam, Card(Amanda, PersonOf(Sam))).Approve.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void the_asker_approves_a_rooms_things()
+    {
+        For(Amanda, Card(Amanda, RoomOf(G))).ShouldBe((true, true));
+        For(Amanda, Card(Amanda, CircleOf())).ShouldBe((true, true));
+    }
+
+    [Fact]
+    public void an_admin_in_the_room_approves_a_rooms_things()
+    {
+        For(Jeff, Card(Amanda, RoomOf(G))).ShouldBe((true, true));
+        // The circle's things: an admin in the thread's room.
+        For(Jeff, Card(Amanda, CircleOf())).ShouldBe((true, true));
+    }
+
+    [Fact]
+    public void an_admin_outside_that_room_may_do_neither()
+    {
+        // The card is in G (Jeff is there and sees it), but the room it acts on is K, which Jeff is not in.
+        For(Jeff, Card(Amanda, RoomOf(K))).ShouldBe((false, false));
+        // Dee is an admin in K, which the action acts on, but the card is in G's thread, which she is not in.
+        For(Dee, Card(Amanda, RoomOf(K))).ShouldBe((false, false));
+        // A circle's things are approved by an admin in the thread's room, and Dee is not in it.
+        For(Dee, Card(Amanda, CircleOf())).ShouldBe((false, false));
+    }
+
+    [Fact]
+    public void another_member_may_do_neither_to_a_rooms_things()
+    {
+        For(Sam, Card(Amanda, RoomOf(G))).ShouldBe((false, false));
+        For(Sam, Card(Amanda, CircleOf())).ShouldBe((false, false));
+    }
+
+    [Fact]
+    public void whoever_cannot_see_the_card_may_do_nothing()
+    {
+        // Each case for an admin, against a room's things, where the role would otherwise allow both.
+        var card = Card(Amanda, RoomOf(G));
+        For(Jeff, card).ShouldBe((true, true)); // the baseline the four cases take away
+
+        // Not in the thread's room now.
+        var jeffGone = Circle(inG: [Amanda, Sam, Gus]);
+        ApprovalAuthority.CanSeeCard(Jeff, card, G, jeffGone).ShouldBeFalse();
+        For(Jeff, card, jeffGone).ShouldBe((false, false));
+
+        // Not in the audience the card was made for (joined the room afterwards).
+        var notAudience = Card(Amanda, RoomOf(G), audience: [Amanda, Sam]);
+        ApprovalAuthority.CanSeeCard(Jeff, notAudience, G, Circle()).ShouldBeFalse();
+        For(Jeff, notAudience).ShouldBe((false, false));
+
+        // Blocked by a tag rule on what the turn read, added after the card was made.
+        var tagged = Card(Amanda, RoomOf(G), tags: ["health"]);
+        var healthWall = Circle(rules: new TagRule("health", new HashSet<PersonId> { Amanda }));
+        ApprovalAuthority.CanSeeCard(Jeff, tagged, G, Circle()).ShouldBeTrue();
+        ApprovalAuthority.CanSeeCard(Jeff, tagged, G, healthWall).ShouldBeFalse();
+        For(Jeff, tagged, healthWall).ShouldBe((false, false));
+        For(Amanda, tagged, healthWall).ShouldBe((true, true));
+
+        // A guest today, and the card was made while everyone was a member: it may quote circle content.
+        var guestTarget = Card(Gus, RoomOf(G));
+        For(Gus, guestTarget).ShouldBe((false, false));
+        ApprovalAuthority.CanSeeCard(Gus, guestTarget, G, Circle()).ShouldBeFalse();
+        var builtWithGuest = Card(Gus, RoomOf(G), builtWithGuest: true);
+        ApprovalAuthority.CanSeeCard(Gus, builtWithGuest, G, Circle()).ShouldBeTrue();
+        For(Gus, builtWithGuest).ShouldBe((true, true));
+        // A member is not held to it.
+        ApprovalAuthority.CanSeeCard(Amanda, Card(Amanda, RoomOf(G)), G, Circle()).ShouldBeTrue();
+
+        // Someone not in the circle at all.
+        For(new PersonId(Guid.NewGuid()), card).ShouldBe((false, false));
+    }
+
+    [Fact]
+    public void a_target_that_cannot_be_placed_is_never_approved()
+    {
+        string[] unplaceable = ["agent:jules", "nonsense", "", "room:not-a-guid", "person:", $"circle:{Guid.NewGuid()}"];
+        foreach (var target in unplaceable)
+        {
+            For(Amanda, Card(Amanda, target)).ShouldBe((false, true), target);
+            For(Jeff, Card(Amanda, target)).ShouldBe((false, true), target);
+            For(Sam, Card(Amanda, target)).ShouldBe((false, false), target);
+        }
+    }
+}

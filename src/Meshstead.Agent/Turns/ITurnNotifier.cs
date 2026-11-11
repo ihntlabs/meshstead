@@ -22,6 +22,16 @@ public interface ITurnNotifier
     Task ToolStarted(TurnContext ctx, string callId, string tool);
     /// <summary>A tool call that was sent to run has its result stored. Says how it ended, never what it returned.</summary>
     Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome);
+    /// <summary>
+    /// A call waits on a person's approval. Sent only to those who may see the card
+    /// (<see cref="ApprovalAuthority.CanSeeCard"/>), each with what they themselves may do with it.
+    /// </summary>
+    Task ApprovalRequested(TurnContext ctx, PendingApproval approval);
+    /// <summary>
+    /// An approval was answered (<paramref name="by"/> is null when time or the owner leaving answered it). Sent to
+    /// those who may see the card; when someone other than the owner decided, the owner is told on every connection.
+    /// </summary>
+    Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by);
 }
 
 public sealed class NullTurnNotifier : ITurnNotifier
@@ -34,6 +44,8 @@ public sealed class NullTurnNotifier : ITurnNotifier
     public Task StepRetrying(TurnContext ctx) => Task.CompletedTask;
     public Task ToolStarted(TurnContext ctx, string callId, string tool) => Task.CompletedTask;
     public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) => Task.CompletedTask;
+    public Task ApprovalRequested(TurnContext ctx, PendingApproval approval) => Task.CompletedTask;
+    public Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by) => Task.CompletedTask;
 }
 
 /// <summary>How the turn handlers send live updates: best-effort, and in the same words everywhere.</summary>

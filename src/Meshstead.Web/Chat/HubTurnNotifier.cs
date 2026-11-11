@@ -118,6 +118,78 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         if (record.AuthorKind == AuthorKind.Agent) await ListeningChanged(record.ThreadId);
     }
 
+    /// <summary>
+    /// An approval card, computed per connection: only a connection whose person may see the card
+    /// (<see cref="ApprovalAuthority.CanSeeCard"/>, against the circle as it is now) gets it, each with its own
+    /// <c>canApprove</c> and <c>canDeny</c>.
+    /// </summary>
+    public async Task ApprovalRequested(TurnContext ctx, PendingApproval approval)
+    {
+        var joined = registry.InThread(ctx.Thread.Value);
+        if (joined.Count == 0) return;
+
+        await using var q = store.QuerySession();
+        var circle = await new MartenCircleSnapshotSource(q).GetAsync(ctx.Circle, CancellationToken.None);
+        var ownerName = (await q.LoadAsync<Person>(approval.Owner))?.DisplayName ?? "Someone";
+        foreach (var (connection, person) in joined)
+        {
+            if (ApprovalView.For(person, approval, ctx.Room, circle, ownerName) is not { } view) continue;
+            await hub.Clients.Client(connection).SendAsync("approvalRequested", new
+            {
+                threadId = ctx.Thread.Value,
+                view.TurnId,
+                view.CallId,
+                view.Agent,
+                view.Tool,
+                view.Arguments,
+                view.Reason,
+                view.Owner,
+                view.OwnerName,
+                view.Target,
+                view.CanApprove,
+                view.CanDeny,
+                view.RequestedAt,
+                view.ExpiresAt,
+            });
+        }
+    }
+
+    /// <summary>
+    /// How an approval ended, to the connections whose person may see the card now. When someone other than its owner
+    /// decided it ("by X for Y"), every connection of the owner is told too, whether or not it has joined the thread.
+    /// </summary>
+    public async Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by)
+    {
+        await using var q = store.QuerySession();
+        var byName = by is { } who ? (await q.LoadAsync<Person>(who))?.DisplayName ?? "Someone" : null;
+
+        var joined = registry.InThread(ctx.Thread.Value);
+        if (joined.Count > 0)
+        {
+            var circle = await new MartenCircleSnapshotSource(q).GetAsync(ctx.Circle, CancellationToken.None);
+            var recipients = joined.Where(c => ApprovalAuthority.CanSeeCard(c.Person, approval, ctx.Room, circle)).Select(c => c.ConnectionId).ToList();
+            if (recipients.Count > 0)
+                await hub.Clients.Clients(recipients).SendAsync("approvalResolved", new
+                {
+                    threadId = ctx.Thread.Value,
+                    turnId = approval.TurnId,
+                    callId = approval.CallId,
+                    granted,
+                    reason,
+                    by,
+                    byName,
+                });
+        }
+
+        if (by is { } decider && decider != approval.Owner)
+        {
+            var owner = registry.ConnectionsOf(new PersonId(approval.Owner));
+            if (owner.Count > 0)
+                await hub.Clients.Clients(owner).SendAsync("approvalDecidedForYou",
+                    new { threadId = ctx.Thread.Value, tool = approval.Tool, granted, byName });
+        }
+    }
+
     private async Task SendAsync(Guid thread, Guid roomId, Func<PersonId, bool>? canSee, string method, object payload)
     {
         var joined = registry.InThread(thread);

@@ -16,6 +16,7 @@ public sealed class TestTools
     public BoomTool Boom { get; } = new();
     public SlowTool Slow { get; } = new();
     public DangerTool Danger { get; } = new();
+    public RoomDangerTool RoomDanger { get; } = new();
     public TargetTool Target { get; } = new();
     public WriteTool Write { get; } = new();
     public SecretTool Secret { get; } = new();
@@ -29,13 +30,15 @@ public sealed class TestTools
     public ApprovalBoomTool ApprovalBoom { get; } = new();
 
     public IEnumerable<ITool> All =>
-        [Echo, Boom, Slow, Danger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom];
+        [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom];
 
     public void Reset()
     {
         Echo.Runs = 0;
         Secret.BeforeRun = null;
         Danger.Runs = 0;
+        RoomDanger.Runs = 0;
+        RoomDanger.BeforeRun = null;
         Target.Runs = 0;
         Target.Resolves = null;
         Write.Runs = 0;
@@ -101,6 +104,24 @@ public sealed class TestTools
         {
             Interlocked.Increment(ref Runs);
             return Task.FromResult(ToolResult.Ok("done", Room(ctx)));
+        }
+    }
+
+    /// <summary>Destructive, and acts on the room it is called in: a room's things, not a person's.</summary>
+    public sealed class RoomDangerTool() : TestTool("room_danger_tool", ToolEffect.Destructive)
+    {
+        public int Runs;
+        /// <summary>When set, runs before the tool counts its run (a gate).</summary>
+        public Func<Task>? BeforeRun;
+
+        public override Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult<ApprovalNeed?>(new ApprovalNeed("room_danger_tool changes the room's things.", Scope.Room(ctx.Room)));
+
+        public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            if (BeforeRun is { } gate) await gate();
+            Interlocked.Increment(ref Runs);
+            return ToolResult.Ok("done to the room", Room(ctx));
         }
     }
 

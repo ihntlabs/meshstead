@@ -546,7 +546,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Started);
     }
 
-    public static TheoryData<string> ThreadMessages => new() { nameof(RunTurn), nameof(DecideNext), nameof(CheckTurn), nameof(ToolExecuted), nameof(ToolApprovalNeeded) };
+    public static TheoryData<string> ThreadMessages => new() { nameof(RunTurn), nameof(DecideNext), nameof(CheckTurn), nameof(ToolExecuted), nameof(ToolApprovalNeeded), nameof(ResumeTurn), nameof(ExpireApproval) };
 
     private static Meshstead.Messages.IThreadMessage For(string type, Guid thread) => type switch
     {
@@ -555,6 +555,8 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         nameof(CheckTurn) => new CheckTurn(thread, Guid.NewGuid()),
         nameof(ToolExecuted) => new ToolExecuted(thread, Guid.NewGuid(), 1, "c1", ToolOutcome.Succeeded, "", "", [], [], false, false),
         nameof(ToolApprovalNeeded) => new ToolApprovalNeeded(thread, Guid.NewGuid(), 1, "c1", "why", ""),
+        nameof(ResumeTurn) => new ResumeTurn(thread, Guid.NewGuid()),
+        nameof(ExpireApproval) => new ExpireApproval(thread, Guid.NewGuid(), "c1"),
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, null),
     };
 

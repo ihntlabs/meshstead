@@ -50,8 +50,10 @@ public sealed record ToolCallCompleted(
 
 /// <summary>
 /// A tool call needs a person's approval before it runs. <see cref="Owner"/> is the person who asked;
-/// <see cref="Target"/> is the scope, as text, of what the call acts on. <see cref="Audience"/> and
-/// <see cref="SourceTags"/> decide who may see the approval card.
+/// <see cref="Target"/> is the scope, as text, of what the call acts on, found by the tool from its own data.
+/// <see cref="Audience"/> (who the turn spoke to when it asked), <see cref="SourceTags"/> (every tag on what the
+/// turn had read) and <see cref="BuiltWithGuest"/> (whether that audience held a guest) decide who may see the
+/// approval card. An event written before <see cref="BuiltWithGuest"/> existed reads it as false: no guest sees it.
 /// </summary>
 public sealed record ApprovalRequested(
     Guid TurnId,
@@ -66,7 +68,8 @@ public sealed record ApprovalRequested(
     List<string> SourceTags,
     string Reason,
     DateTimeOffset ExpiresAt,
-    DateTimeOffset At) : ITurnStepEvent;
+    DateTimeOffset At,
+    bool BuiltWithGuest = false) : ITurnStepEvent;
 
 /// <summary>
 /// An approval was answered, by a person or by time. <see cref="OnBehalfOf"/> is the owner when someone

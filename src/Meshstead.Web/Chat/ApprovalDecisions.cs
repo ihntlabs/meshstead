@@ -1,0 +1,54 @@
+using System.Security.Claims;
+using Marten;
+using Microsoft.Extensions.Logging;
+using Meshstead.Turns;
+using Meshstead.Web.Auth;
+
+namespace Meshstead.Web.Chat;
+
+/// <summary>
+/// A person's grant or denial of an approval card, shared by the two endpoints. Authority is decided only by
+/// <see cref="Meshstead.Rooms.ApprovalAuthority"/>, under the thread lock, against the circle as it is now
+/// (<see cref="Approvals.DecideAsync"/>). 404: not in the room, no such pending approval, or a card the caller may
+/// not see. 403: they see it but may not do this. 409: it has lapsed, or (for a grant) its owner has left the room,
+/// which declines it there and then.
+/// </summary>
+internal static class ApprovalDecisions
+{
+    public static async Task<IResult> DecideAsync(bool grant, Guid threadId, Guid turnId, string callId, ClaimsPrincipal user,
+        IQuerySession session, IDocumentStore store, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
+        TimeProvider clock, ILogger logger, CancellationToken ct)
+    {
+        var caller = await session.LoadCallerAsync(user, ct);
+        if (await session.MemberThreadAsync(threadId, caller, ct) is null) return Results.NotFound();
+        var me = new PersonId(caller.Id);
+
+        var outcome = await Approvals.DecideAsync(writer, settings, clock, threadId, turnId, callId, async scene =>
+        {
+            var approval = scene.Approval;
+            var room = new RoomId(scene.Thread.RoomId);
+            if (!Meshstead.Rooms.ApprovalAuthority.CanSeeCard(me, approval, room, scene.Circle))
+                return new ApprovalVerdict(ApprovalAnswer.NotFound);
+            var (approve, deny) = Meshstead.Rooms.ApprovalAuthority.For(me, approval, room, scene.Circle);
+            if (!(grant ? approve : deny)) return new ApprovalVerdict(ApprovalAnswer.Forbidden);
+            if (approval.ExpiresAt <= scene.Now) return new ApprovalVerdict(ApprovalAnswer.Expired);
+
+            if (!grant)
+                return new ApprovalVerdict(ApprovalAnswer.Decided,
+                    ApprovalDecision.Decline(caller.Id, "denied", Approvals.Declined(caller.DisplayName)));
+            if (!scene.OwnerInRoom)
+                return new ApprovalVerdict(ApprovalAnswer.OwnerLeft, ApprovalDecision.Decline(null, Approvals.OwnerLeftReason,
+                    Approvals.OwnerLeft(await scene.NameOfAsync(approval.Owner))));
+            return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Grant(caller.Id));
+        }, ct);
+
+        await Approvals.AnnounceAsync(outcome, store, notifier, logger);
+        return outcome.Answer switch
+        {
+            ApprovalAnswer.Decided when outcome.Decision is not null => Results.NoContent(),
+            ApprovalAnswer.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
+            ApprovalAnswer.Expired or ApprovalAnswer.OwnerLeft or ApprovalAnswer.CannotRun => Results.Conflict(),
+            _ => Results.NotFound(),
+        };
+    }
+}

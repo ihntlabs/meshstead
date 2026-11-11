@@ -17,3 +17,18 @@ public sealed record DecideNext(Guid ThreadId, Guid TurnId, int Step, int Attemp
 /// </summary>
 [MessageIdentity("meshstead.turn.check.v1")]
 public sealed record CheckTurn(Guid ThreadId, Guid TurnId) : IThreadMessage;
+
+/// <summary>
+/// Carry on a parked turn whose approvals have all been answered: take the thread back and ask the model for
+/// the next step. Only a turn that is parked with no open call resumes; for any other a repeat does nothing.
+/// </summary>
+[MessageIdentity("meshstead.turn.resume.v1")]
+public sealed record ResumeTurn(Guid ThreadId, Guid TurnId) : IThreadMessage;
+
+/// <summary>
+/// Answer an approval nobody answered: scheduled for when it lapses (<see cref="Reason"/> "expired"), or sent at
+/// once when its owner leaves the room ("owner-left"). It decides only an approval that is still pending and
+/// still due for that reason; otherwise it does nothing.
+/// </summary>
+[MessageIdentity("meshstead.approval.expire.v1")]
+public sealed record ExpireApproval(Guid ThreadId, Guid TurnId, string CallId, string Reason = "expired") : IThreadMessage;

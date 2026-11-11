@@ -13,7 +13,8 @@ namespace Meshstead.Web.Tests.Api;
 /// <summary>A test client: every server event is recorded as (name, payload) in arrival order.</summary>
 public sealed class HubClient : IAsyncDisposable
 {
-    public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished", "sentinel"];
+    public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished",
+        "approvalRequested", "approvalResolved", "approvalDecidedForYou", "sentinel"];
     public static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
     private readonly ConcurrentQueue<(string Name, JsonElement Payload)> _received = new();

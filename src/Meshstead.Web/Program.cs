@@ -68,7 +68,13 @@ builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 // One configured value feeds both the turn's own timeout and Wolverine's execution timeout for DecideNext
 // (which sits 30 s above it), so the two cannot drift.
 var turnTimeoutSeconds = builder.Configuration.GetValue("Meshstead:Turns:TimeoutSeconds", (int)TurnSettings.DefaultTimeout.TotalSeconds);
-builder.Services.AddSingleton(new TurnSettings { Timeout = TimeSpan.FromSeconds(turnTimeoutSeconds) });
+// How long a tool call may wait for a person's approval before it lapses and is declined.
+var approvalHours = builder.Configuration.GetValue("Meshstead:Approvals:ExpireHours", TurnSettings.DefaultApprovalLifetime.TotalHours);
+builder.Services.AddSingleton(new TurnSettings
+{
+    Timeout = TimeSpan.FromSeconds(turnTimeoutSeconds),
+    ApprovalLifetime = TimeSpan.FromHours(approvalHours),
+});
 builder.Services.AddSingleton<TurnWriter>();
 builder.Services.AddMeshsteadTools();
 builder.Services.AddSingleton(_ =>
