@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using Marten;
 using Meshstead.Circles;
@@ -798,6 +799,27 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         // The same size at an ordinary path is no trouble: only a card has to show it.
         var plain = await ExecutedAsync(await PrivateAsync(fam, "write_file", Write("notes.txt", content)));
         plain.Outcome.ShouldBe(ToolOutcome.Succeeded);
+    }
+
+    [Fact]
+    public async Task a_settings_write_at_exactly_the_cards_limit_asks_and_one_byte_over_is_failed()
+    {
+        var fam = await FamilyAsync();
+        // Bytes, not characters: 16,000 two-byte characters are 32,000 bytes, and one more ASCII character is 32,001.
+        var exactly = new string('é', SandboxLimits.MaxCommandBytes / 2);
+        var oneOver = exactly + "a";
+        Encoding.UTF8.GetByteCount(exactly).ShouldBe(SandboxLimits.MaxCommandBytes);
+
+        var asked = (await AskAsync(fam.Jeff, fam.PJThread, Write(".zshrc", exactly))).ShouldNotBeNull();
+        asked.Reason.ShouldEndWith("\n\n.zshrc\n\n" + exactly);
+        Sandbox.Files.ShouldBeEmpty();
+
+        var other = await f.StartThreadAsync(fam.Jeff, fam.PJ);
+        (await AskAsync(fam.Jeff, other, Write(".zshrc", oneOver))).ShouldBeNull();
+        var result = (await f.ThreadEventsAsync(other)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        result.Outcome.ShouldBe(ToolOutcome.Failed);
+        result.Content.ShouldBe("This file needs approval and is too long to be shown in full: keep it under 32,000 bytes.");
+        Sandbox.Files.ShouldBeEmpty();
     }
 
     [Fact]
