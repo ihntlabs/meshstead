@@ -373,10 +373,12 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_snapshot_cut_off_mid_tar_leaves_no_partial_file()
     {
-        // Enough data that tar is still writing when the snapshot's share of a 4 s budget runs out.
-        (await Run("head -c 400M /dev/urandom > big", seconds: 120)).ExitCode.ShouldBe(0);
+        // A 20 GiB sparse file: no disk, but tar (without --sparse) reads every zero of it, so it is still writing when
+        // the snapshot's share of a 4 s budget runs out, on any machine.
+        (await Run("truncate -s 20G big")).ExitCode.ShouldBe(0);
         (await Root("true")).Exit.ShouldBe(0);
 
+        var clock = Stopwatch.StartNew();
         var run = Run("touch ran", _x, seconds: 4);
         var partialSeen = false;
         while (!run.IsCompleted)
@@ -386,6 +388,8 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         }
         var result = await run;
         result.Checkpoint.ShouldBe(CheckpointState.Failed);
+        // Removing the cut-off helper does not wait out a stop timeout: the budget, then the clearing helper.
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(4 + 6));
         partialSeen.ShouldBeTrue("control: the snapshot was cut off with its partial file written");
         (await Files()).ShouldBeEmpty();
     }
@@ -525,6 +529,7 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         host.PidsLimit.ShouldBe(settings.PidsLimit);
         host.NanoCPUs.ShouldBe(_runner.Seal.CpuLimit ? (long)(settings.Cpus * 1_000_000_000) : 0);
         inspect.Config.User.ShouldBe("0:0");
+        inspect.Config.StopSignal.ShouldBeOneOf("SIGKILL", "KILL", "9");
         inspect.Config.Image.ShouldBe(settings.Image);
         inspect.Config.Labels[SealFlags.OwnerLabel].ShouldBe(_prefix);
         inspect.Config.Labels[SealFlags.RoleLabel].ShouldBe("helper");

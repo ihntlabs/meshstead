@@ -66,6 +66,9 @@ sealed class HelperFlags(SandboxSettings settings, SealFlags seal)
             User = User,
             Cmd = [.. argv],
             WorkingDir = "/",
+            // Its command is PID 1 with no init, which ignores TERM: removing a helper mid-snapshot would otherwise wait
+            // out the engine's 10 s stop timeout. A helper has nothing to flush; a cut-off partial file is cleared after.
+            StopSignal = "SIGKILL",
             Labels = new Dictionary<string, string>
             {
                 [SealFlags.OwnerLabel] = settings.Prefix,
