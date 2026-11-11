@@ -1,0 +1,61 @@
+using System.Security.Claims;
+using Marten;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Meshstead.Providers;
+using Meshstead.Web.Auth;
+using Wolverine.Http;
+using Wolverine.Persistence;
+
+namespace Meshstead.Web.Admin;
+
+/// <summary>
+/// The body of PUT /api/admin/providers/{name}. An empty or missing <c>ApiKey</c> keeps the provider's
+/// current key; a new provider needs one.
+/// </summary>
+public sealed record PutProvider(string Kind, string? BaseUrl, string? ApiKey);
+
+public static class PutProviderEndpoint
+{
+    public static ProblemDetails Validate(string name, PutProvider cmd, ProviderDirectory directory,
+        [Entity("name", Required = false)] StoredProvider? existing)
+    {
+        if (!ProviderRules.ValidName(name))
+            return new ProblemDetails { Status = 400, Title = "A provider name is a lowercase slug: a letter, then 1-31 letters, digits or dashes." };
+        if (ProviderRules.NotConfigured(name, directory) is { } configured) return configured;
+        if (cmd.Kind != ProviderKinds.OpenAiCompatible)
+            return new ProblemDetails { Status = 400, Title = $"A provider's kind is '{ProviderKinds.OpenAiCompatible}'." };
+        if (!ProviderRules.ValidBaseUrl(cmd.BaseUrl))
+            return new ProblemDetails { Status = 400, Title = "A provider's address is an absolute http or https URL." };
+        if (Key(cmd) is null && existing is null)
+            return new ProblemDetails { Status = 400, Title = "A new provider needs an API key." };
+        return WolverineContinue.NoProblems;
+    }
+
+    /// <summary>
+    /// Saves a provider for the circle, encrypting its key. The key is never echoed back: the answer is an
+    /// empty 204, and <c>GET /api/admin/provider-settings</c> shows only whether a key is set.
+    /// </summary>
+    [Authorize(Policy = Policies.Admin)]
+    [WolverinePut("/api/admin/providers/{name}"), EmptyResponse]
+    public static async Task Put(string name, PutProvider cmd, [Entity("name", Required = false)] StoredProvider? existing,
+        ClaimsPrincipal user, IDocumentSession session, ISecretProtector protector, TimeProvider clock, CancellationToken ct)
+    {
+        var caller = await session.LoadCallerAsync(user, ct);
+        var provider = existing ?? new StoredProvider { Id = name };
+        provider.CircleId = caller.CircleId;
+        provider.Kind = cmd.Kind;
+        provider.BaseUrl = cmd.BaseUrl!.Trim();
+        if (Key(cmd) is { } key)
+        {
+            provider.ProtectedKey = protector.Protect(key);
+            provider.KeyLast4 = ProviderDirectory.Last4(key);
+        }
+        provider.UpdatedAt = clock.GetUtcNow();
+        provider.UpdatedBy = caller.Id;
+        session.Store(provider);
+    }
+
+    /// <summary>The key to save, or null to keep the current one.</summary>
+    private static string? Key(PutProvider cmd) => string.IsNullOrWhiteSpace(cmd.ApiKey) ? null : cmd.ApiKey.Trim();
+}

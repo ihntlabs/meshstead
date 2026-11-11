@@ -98,6 +98,21 @@ public static class DecideNextHandler
         var cutOff = false;
         TokenUsage usage;
         List<string> sourceTags;
+        // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
+        // can't be read) fails the turn with the factory's own sentence; any other failure here (a database
+        // fault) propagates to the message's retry policy, as a failed load does.
+        IChatClient client;
+        try
+        {
+            client = await providers.CreateAsync(agent, ct);
+        }
+        catch (ProviderException e)
+        {
+            logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, e.Message);
+            await FailAsync(Truncate(e.Message, 500));
+            return;
+        }
+
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         try
         {
@@ -114,7 +129,6 @@ public static class DecideNextHandler
                 steps, toolsOffered: agentTools.Count > 0 || steps.Count > 0, timeZones: timeZones);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
-            var client = providers.Create(agent);
 
             UsageDetails? reported;
             if (optional)
@@ -160,10 +174,12 @@ public static class DecideNextHandler
         {
             // Timed out is decided by whose token fired, not by the exception's type: an HTTP stack cancelled
             // mid-call may throw a transport error, which on its own would be retried.
+            // The provider's errors arrive as ProviderExceptions, already scrubbed of the key; their message is
+            // the reason as it stands. Anything else (the prompt's own reads, an empty reply) is named by type.
             var timedOut = timeout.IsCancellationRequested && !ct.IsCancellationRequested;
             var reason = Truncate(timedOut
                 ? $"timeout: no reply within {settings.Timeout.TotalSeconds:0} seconds"
-                : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}", 500);
+                : e is ProviderException ? e.Message : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}", 500);
 
             // Compress is treated as Fail until the turn can compact its thread.
             if (!timedOut && ErrorDecisions.Decide(e) == ErrorDecision.Retry && cmd.Attempt < settings.RetryDelays.Count)

@@ -3,23 +3,31 @@ using Meshstead.Agents;
 
 namespace Meshstead.Providers;
 
+/// <summary>
+/// Builds the chat client for an agent's provider. Every client it returns raises only
+/// <see cref="ProviderException"/>s (or cancellation), with the provider's key scrubbed out.
+/// </summary>
 public interface IAgentChatClientFactory
 {
-    /// <summary>True when <paramref name="provider"/> is configured with a supported kind.</summary>
-    bool HasProvider(string provider);
+    /// <summary>True when <paramref name="provider"/> exists, in configuration or stored, with a supported kind.</summary>
+    Task<bool> HasProviderAsync(string provider, CancellationToken ct);
 
-    IChatClient Create(AgentDefinition agent);
+    /// <summary>
+    /// The chat client for <paramref name="agent"/>'s provider and model. Throws <see cref="ProviderException"/>
+    /// when the provider is missing, of an unsupported kind, or has no usable key or address.
+    /// </summary>
+    Task<IChatClient> CreateAsync(AgentDefinition agent, CancellationToken ct);
 
     /// <summary>
     /// The model ids <paramref name="provider"/> offers. <c>Models</c> is null when the provider takes
-    /// any name (echo) or could not be asked, in which case <c>Error</c> says why.
+    /// any name (echo) or could not be asked, in which case <c>Error</c> says why, with the key scrubbed out.
     /// </summary>
     Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct);
 }
 
 public sealed record ProviderModels(IReadOnlyList<string>? Models, string? Error = null);
 
-/// <summary>One entry under <c>Meshstead:Providers:&lt;name&gt;</c>. Keys come only from configuration.</summary>
+/// <summary>One entry under <c>Meshstead:Providers:&lt;name&gt;</c>.</summary>
 public sealed record ProviderSettings(string Kind, string? BaseUrl, string? ApiKey);
 
 public static class ProviderKinds

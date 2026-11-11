@@ -36,6 +36,15 @@ public class ErrorDecisionsTests
     }
 
     [Fact]
+    public void a_provider_exception_carries_its_own_decision()
+    {
+        // Already decided from the original error by ScrubbingChatClient, which keeps only the scrubbed message.
+        ErrorDecisions.Decide(new ProviderException("HTTP 503: overloaded", ErrorDecision.Retry, 503)).ShouldBe(ErrorDecision.Retry);
+        ErrorDecisions.Decide(new ProviderException("context length exceeded", ErrorDecision.Fail, 400)).ShouldBe(ErrorDecision.Fail);
+        ErrorDecisions.Decide(new ProviderException("HTTP 401: bad key", ErrorDecision.Compress, 401)).ShouldBe(ErrorDecision.Compress);
+    }
+
+    [Fact]
     public void a_network_failure_wrapped_by_the_sdk_is_retried()
     {
         ErrorDecisions.Decide(new ClientResultException("network down", null, new HttpRequestException("connection refused"))).ShouldBe(ErrorDecision.Retry);

@@ -11,14 +11,14 @@ internal static class AgentRules
     public const int MinContextWindow = 1_000;
     public const int MaxContextWindow = 2_000_000;
 
-    public static ProblemDetails? Check(string displayName, string? soul, string provider, string model, IAgentChatClientFactory providers,
-        IReadOnlyList<string>? tools, int? contextWindow, IToolCatalog catalog)
+    public static async Task<ProblemDetails?> CheckAsync(string displayName, string? soul, string provider, string model, IAgentChatClientFactory providers,
+        IReadOnlyList<string>? tools, int? contextWindow, IToolCatalog catalog, CancellationToken ct)
     {
         if (Names.Invalid(displayName))
             return new ProblemDetails { Status = 400, Title = "A display name is required (up to 100 characters)." };
         if ((soul?.Length ?? 0) > MaxSoulLength)
             return new ProblemDetails { Status = 400, Title = "The soul is too long." };
-        if (string.IsNullOrWhiteSpace(provider) || !providers.HasProvider(provider))
+        if (string.IsNullOrWhiteSpace(provider) || !await providers.HasProviderAsync(provider, ct))
             return new ProblemDetails { Status = 400, Title = $"Unknown provider '{provider}'." };
         if (string.IsNullOrWhiteSpace(model))
             return new ProblemDetails { Status = 400, Title = "A model is required." };
