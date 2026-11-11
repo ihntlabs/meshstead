@@ -48,7 +48,7 @@ public class AddressingTests
     [Fact]
     public void bare_name_is_optional_and_engages()
     {
-        var d = Group("Carlos said it's at 3");
+        var d = Group("Carlos said it's at 3", people: ["Amanda"]);
         d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, true)]);
         d.Engage.ShouldBe(["carlos"]);
     }
@@ -79,7 +79,7 @@ public class AddressingTests
     [Fact]
     public void engaged_agent_gets_optional_turn_for_unnamed_message()
     {
-        var d = Group("how about 4?", EngagedCarlos());
+        var d = Group("how about 4?", EngagedCarlos(), people: ["Amanda"]);
         d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, false)]);
         d.Engage.ShouldBeEmpty();
         d.Ended.ShouldBeEmpty();
@@ -105,7 +105,7 @@ public class AddressingTests
         quiet.Ended.ShouldBe([new Ending("carlos", DisengageReason.Idle, last + TimeSpan.FromMinutes(60))]);
         quiet.Turns.ShouldBeEmpty();
 
-        var named = Group("carlos, 4?", engaged);
+        var named = Group("carlos, 4?", engaged, people: ["Amanda"]);
         named.Ended.ShouldBe([new Ending("carlos", DisengageReason.Idle, last + TimeSpan.FromMinutes(60))]);
         named.Engage.ShouldBe(["carlos"]);
         named.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, true)]);
@@ -118,7 +118,7 @@ public class AddressingTests
         drifted.Ended.ShouldBe([new Ending("carlos", DisengageReason.Drift, Now)]);
         drifted.Turns.ShouldBeEmpty();
 
-        var still = Group("lol", EngagedCarlos(since: 14));
+        var still = Group("lol", EngagedCarlos(since: 14), people: ["Amanda"]);
         still.Ended.ShouldBeEmpty();
         still.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, false)]);
 
@@ -138,6 +138,42 @@ public class AddressingTests
     {
         Group("@carlos hi", agents: [Sage]).Turns.ShouldBeEmpty();
         Group("hi", EngagedCarlos(), agents: [Sage]).Turns.ShouldBeEmpty(); // a stale engagement for an absent agent is ignored
+    }
+
+    [Fact]
+    public void one_person_room_with_one_listening_agent_must_answer_an_unaddressed_message()
+    {
+        // Nobody else is here to be talked to, so a message that names nobody can only be for the agent.
+        var d = Group("Are you listening?", EngagedCarlos(), people: []);
+        d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Required, false)]);
+        d.Engage.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void one_person_room_bare_name_turn_is_required_too()
+    {
+        Group("Carlos said it's at 3", people: []).Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Required, true)]);
+    }
+
+    [Fact]
+    public void room_with_two_people_keeps_the_listening_turn_optional()
+    {
+        Group("Are you listening?", EngagedCarlos(), people: ["Amanda"]).Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, false)]);
+    }
+
+    [Fact]
+    public void one_person_but_two_agents_due_a_turn_stays_optional()
+    {
+        var both = new Dictionary<string, Engagement>(EngagedCarlos()) { ["sage"] = EngagedCarlos()["carlos"] };
+        Group("Are you listening?", both, people: [], agents: [Carlos, Sage]).Turns.ShouldBe(
+            [new PlannedTurn("carlos", TurnMode.Optional, false), new PlannedTurn("sage", TurnMode.Optional, false)]);
+    }
+
+    [Fact]
+    public void one_person_with_two_agents_but_only_one_due_a_turn_is_required()
+    {
+        // Sage is in the room but not listening and not named: only Carlos gets a turn.
+        Group("Are you listening?", EngagedCarlos(), people: [], agents: [Carlos, Sage]).Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Required, false)]);
     }
 }
 
