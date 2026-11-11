@@ -28,8 +28,13 @@ public static class PromptBuilder
     /// <summary>What the model is told in place of a result some of the audience may not see.</summary>
     public const string WithheldResult = "This result can't be used here: not everyone in this conversation may see it.";
 
-    /// <summary>What the model is told about a call that has not finished.</summary>
+    /// <summary>What the model is told about a call still waiting for a person's approval.</summary>
     public const string UnfinishedResult = "Not done yet: it is waiting for approval in the app. Do not repeat this call.";
+
+    /// <summary>What the model is told about a call that was running when its turn stopped: it may or may not have acted.</summary>
+    public const string InterruptedResult = "This call did not finish and its outcome is unknown. Check before repeating it.";
+
+    private const string OutputCloser = "</tool_output";
 
     /// <summary>
     /// System message (soul + who-you're-talking-with, and the tool-results rule when tools are offered),
@@ -109,10 +114,18 @@ public static class PromptBuilder
     private static string Result(StepCall call) => call switch
     {
         { Withheld: true } => WithheldResult,
-        { State: StepCallState.Done, Content: { } content } => "<tool_output untrusted=\"true\">\n" + content + "\n</tool_output>",
+        { State: StepCallState.Done, Content: { } content } => "<tool_output untrusted=\"true\">\n" + Neutralised(content) + "\n</tool_output>",
         { State: StepCallState.Done } => WithheldResult,
-        _ => UnfinishedResult,
+        { State: StepCallState.AwaitingApproval } => UnfinishedResult,
+        _ => InterruptedResult,
     };
+
+    /// <summary>
+    /// Content with every closing tag of the wrapper (in any case) turned into <c>&lt;\/tool_output</c>, so
+    /// nothing a tool returns can end the untrusted block early and pass itself off as conversation.
+    /// </summary>
+    private static string Neutralised(string content) =>
+        content.Replace(OutputCloser, "<\\/tool_output", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The call's arguments as the model sent them. Arguments that are not a JSON object (cut off, not
