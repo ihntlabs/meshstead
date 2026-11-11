@@ -85,6 +85,35 @@ cuts a turn short first:
 Meshstead__Turns__TimeoutSeconds=120       # a turn that runs longer than this fails
 ```
 
+**Tools, approvals, model keys and long conversations.**
+
+- *Tools.* An agent uses only the tools ticked for it in Admin → Agents. The first ones are
+  `current_time`, `web_fetch`, `list_read`, `list_add`, `list_done` and `list_clear`. `web_fetch`
+  refuses addresses on your own network unless the host is listed in
+  `Meshstead__Tools__WebFetch__AllowHosts__0`.
+- *Approvals.* A tool that can't be undone, or that changes something other people can see from a
+  private conversation, waits for an approval in the app. Who may give it follows what the action
+  acts on. Your own things: only you; an admin can decline for you but never approve. A room's
+  things: whoever asked, or an admin who is in that room. Nobody sees an approval they couldn't
+  otherwise see, and when an admin decides for you, you are told. Saying “yes” in chat approves
+  nothing. An approval nobody gives expires after `Meshstead__Approvals__ExpireHours` (default 24).
+- *Model keys.* Admin → Model keys stores a provider's address and key in the database, encrypted
+  with the keys in the data volume. A key is never shown again; only its last four characters are.
+  A provider set in configuration (`Meshstead__Providers__<name>__...`) wins and can't be edited in
+  the app. Back up the data volume together with the database, or re-enter the keys after a restore.
+- *Long conversations.* When a conversation nears 75% of the model's context window, the older part
+  is replaced by a summary. Meshstead uses the window the provider reports for the model, and
+  lowers it if the provider later says the real limit is smaller. Set it per agent (Admin → Agents) to
+  override; if the provider reports nothing, Meshstead assumes 32,000 tokens. A summary is only ever used for the people it was written for.
+- *Usage.* Admin → Usage shows the tokens each agent used per day.
+
+```bash
+Meshstead__Turns__MaxSteps=12              # tool steps one message may take
+Meshstead__Approvals__ExpireHours=24       # an approval nobody gives is declined after this
+Meshstead__Compaction__Threshold=0.75      # summarize at this share of the context window
+Meshstead__Compaction__AssumedWindow=32000 # used when neither the agent nor the provider gives a window
+```
+
 **Running more than one instance.** Meshstead is built and supported as a single instance, and
 says so (`DurabilityMode.Solo`). Two things hold anyway, and two do not:
 

@@ -19,6 +19,9 @@ export const listProviderModels = (provider: string) => api<ProviderModels>(`/ap
 export const createAgent = (id: string, input: AgentInput) => api('/api/agents', { method: 'POST', body: { id, ...input } })
 export const updateAgent = (id: string, input: AgentInput) => api(`/api/agents/${encodeURIComponent(id)}`, { method: 'PUT', body: input })
 
+export type UsageRow = { day: string; agent: string; provider: string; model: string; calls: number; inputTokens: number; outputTokens: number; cachedInputTokens: number }
+export const listUsage = (days = 30) => api<UsageRow[]>(`/api/admin/usage?days=${days}`)
+
 export const listGroupRooms = () => api<Room[]>('/api/admin/rooms')
 export const createGroupRoom = (name: string, people: string[], agents: string[]) =>
   api<{ roomId: string }>('/api/rooms', { method: 'POST', body: { name, people, agents } })

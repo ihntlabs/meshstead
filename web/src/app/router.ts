@@ -23,6 +23,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/admin/people', name: 'admin-people', component: () => import('@/features/admin/pages/PeoplePage.vue'), meta: { admin: true } },
       { path: '/admin/agents', name: 'admin-agents', component: () => import('@/features/admin/pages/AgentsPage.vue'), meta: { admin: true } },
       { path: '/admin/rooms', name: 'admin-rooms', component: () => import('@/features/admin/pages/RoomsAdminPage.vue'), meta: { admin: true } },
+      { path: '/admin/usage', name: 'admin-usage', component: () => import('@/features/admin/pages/UsagePage.vue'), meta: { admin: true } },
       { path: '/signin', name: 'signin', component: () => import('@/features/auth/pages/SignInPage.vue'), meta: { public: true } },
       { path: '/register', name: 'register', component: () => import('@/features/auth/pages/RegisterPage.vue'), meta: { public: true } },
       { path: '/setup', name: 'setup', component: () => import('@/features/setup/pages/SetupPage.vue'), meta: { public: true } },
