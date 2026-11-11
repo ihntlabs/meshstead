@@ -46,10 +46,12 @@ model receives two tools, `send_message(text)` and `stay_quiet()`. Silence is ex
 speech: `send_message` posts its text; failing that, plain text in the response is posted; a
 `stay_quiet` call (or nothing at all) is silence, recorded as `TurnPassed`. If `stay_quiet` and text
 come together, the agent stays quiet and the text is kept, for admins' eyes only, on the step event's
-`UnpostedText`. Optional turns show **no** typing bubble — nobody sees anything unless the agent
+`UnpostedText`; so is text written beside read-only tool calls ("let me check"), which is never a reply.
+On the step past the tool-step limit calls are ignored and plain text is the reply. Optional turns show **no** typing bubble — nobody sees anything unless the agent
 speaks. (Revised 2026-11-11: plain text used to be discarded as a pass, which dropped real answers.)
 When the speaker is the only person in a group room and exactly one agent is due a turn, that turn
-is Required: nobody else is there for the message to be meant for. A
+is Required: nobody else is there for the message to be meant for. Like an `@mention`, that turn
+is not debounced: it runs at once. A
 provider error or timeout in an Optional turn is `TurnFailed` and reaches **admins only** (with the
 provider detail); others see nothing, since nobody asked.
 

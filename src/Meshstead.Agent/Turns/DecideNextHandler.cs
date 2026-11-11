@@ -110,7 +110,7 @@ public static class DecideNextHandler
         // From here on the step always ends: decided, retried, or the turn failed.
         string? reply = null;
         string? text = null;
-        // Text an optional turn wrote but did not post (alongside stay_quiet); kept on the step, never shown or sent on.
+        // Text an optional turn wrote but did not post (beside stay_quiet or beside read-only calls); kept on the step, never shown or sent on.
         string? unposted = null;
         List<FunctionCallContent> calls = [];
         var cutOff = false;
@@ -170,12 +170,12 @@ public static class DecideNextHandler
                 UsageDetails? reported;
                 if (optional)
                 {
-                    var answer = await AskOptionalAsync(client, prompt, declarations, timeout.Token);
+                    // The step past the limit ignores any calls: it is the turn's last, so its plain text is the reply.
+                    var answer = await AskOptionalAsync(client, prompt, declarations, callsAllowed: !atLimit, timeout.Token);
                     reply = answer.Reply;
                     unposted = answer.Unposted;
                     reported = answer.Response.Usage;
-                    // The step past the limit ignores any calls: it is the turn's last.
-                    if (!atLimit && answer.Calls.Count > 0)
+                    if (answer.Calls.Count > 0)
                     {
                         calls = answer.Calls;
                         cutOff = answer.Response.FinishReason == ChatFinishReason.Length;
@@ -278,7 +278,7 @@ public static class DecideNextHandler
 
         if (calls.Count > 0)
         {
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, calls, cutOff, offered, usage, sourceTags, now,
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, usage, sourceTags, now,
                 Live, writer, notifier, settings, logger, ct, FailAsync);
             return;
         }
@@ -408,13 +408,13 @@ public static class DecideNextHandler
     /// not offered; every other call goes on the outbox to the tools queue, committed with the decision. When
     /// nothing is left running (every call refused) the next step is sent in the same write.
     /// </summary>
-    private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text,
+    private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, TokenUsage usage, List<string> sourceTags,
         DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail)
     {
         var requested = calls.Select(c => new RequestedCall(c.CallId, c.Name, ArgumentsJson(c))).ToList();
-        var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, requested, usage, sourceTags, now);
+        var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, requested, usage, sourceTags, now, unposted);
         var offeredNames = offered.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         var repeated = requested.GroupBy(c => c.CallId, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.Ordinal);
@@ -530,12 +530,13 @@ public static class DecideNextHandler
     /// One non-streamed call offering <paramref name="tools"/>, <c>send_message</c> and <c>stay_quiet</c>. Silence is
     /// explicit and text is speech: a <c>send_message</c> call's text is the reply; failing that a <c>stay_quiet</c>
     /// call is silence (the explicit signal wins over any text, which is kept as <see cref="OptionalAnswer.Unposted"/>);
-    /// failing that, calls to the agent's own read-only tools are returned to run; and otherwise the response's plain
-    /// text is the reply, or nothing is. Neither <c>send_message</c> nor <c>stay_quiet</c> is ever run: Meshstead reads
+    /// failing that, when <paramref name="callsAllowed"/>, calls to the agent's own read-only tools are returned to run
+    /// (text beside them is not a reply; it is kept as <see cref="OptionalAnswer.Unposted"/>); and otherwise the
+    /// response's plain text is the reply, or nothing is. Neither <c>send_message</c> nor <c>stay_quiet</c> is ever run: Meshstead reads
     /// the calls itself, and calls it asked for in the same response as one of them are dropped.
     /// </summary>
     private static async Task<OptionalAnswer> AskOptionalAsync(IChatClient client, IList<ChatMessage> prompt,
-        IReadOnlyList<AIFunctionDeclaration> tools, CancellationToken ct)
+        IReadOnlyList<AIFunctionDeclaration> tools, bool callsAllowed, CancellationToken ct)
     {
         var response = await client.GetResponseAsync(prompt, new ChatOptions { Tools = [.. tools, SendMessage, StayQuiet], ToolMode = ChatToolMode.Auto }, ct);
         var all = Calls(response);
@@ -546,7 +547,7 @@ public static class DecideNextHandler
 
         if (!string.IsNullOrWhiteSpace(said)) return new OptionalAnswer(said, null, [], response);
         if (all.Any(IsStayQuiet)) return new OptionalAnswer(null, plainText, [], response);
-        if (send is null && all.Count > 0) return new OptionalAnswer(null, null, all, response);
+        if (send is null && all.Count > 0 && callsAllowed) return new OptionalAnswer(null, plainText, all, response);
         return new OptionalAnswer(plainText, null, [], response);
     }
 
