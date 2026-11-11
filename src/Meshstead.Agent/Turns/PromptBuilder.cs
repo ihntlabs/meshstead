@@ -9,14 +9,19 @@ public static class PromptBuilder
 {
     private const string Unknown = "Someone";
 
-    /// <summary>The tool an agent calls to speak on an optional turn.</summary>
+    /// <summary>The tool an agent calls to speak on an optional turn, as well as writing plain text.</summary>
     public const string SendMessageTool = "send_message";
 
+    /// <summary>The tool an agent calls to say nothing on an optional turn. It is never run, and never a step in history.</summary>
+    public const string StayQuietTool = "stay_quiet";
+
     private const string ListeningNote =
-        "## Listening, not asked\n" +
-        "You're listening in a group conversation, and this message wasn't addressed to you. Most messages here are people talking to each other. " +
-        "Stay quiet unless someone is asking you something or you have something they clearly need. " +
-        "To say something, call " + SendMessageTool + " with your message. If you don't call it, you stay quiet, and that's usually right.";
+        "## Listening\n" +
+        "You're listening in this conversation; this message didn't name you. Answer when it's for you or you have something they clearly need; otherwise stay quiet. " +
+        "Write your reply to speak, or call " + StayQuietTool + " to say nothing.";
+
+    private const string OwnReplyNote =
+        " The message before this one was yours; a reply to it is usually meant for you.";
 
     private const string NamedNote =
         "\nYou were mentioned by name, but people may be talking about you rather than to you.";
@@ -67,6 +72,7 @@ public static class PromptBuilder
         IReadOnlyDictionary<PersonId, string>? timeZones = null,
         string? summary = null)
     {
+        bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
         // "Jeff (America/New_York)" when the person's zone is known, so the model can ask current_time for it.
         string Listed(PersonId p) => timeZones is not null && timeZones.TryGetValue(p, out var z) && IsZoneName(z) ? $"{Name(p)} ({z})" : Name(p);
@@ -105,7 +111,10 @@ public static class PromptBuilder
         }
         // Per-turn guidance goes last, so the system head stays byte-stable across the session.
         if (mode == TurnMode.Optional)
-            messages.Add(new ChatMessage(ChatRole.System, ListeningNote + (namedPlainly ? NamedNote : "")));
+        {
+            var followsOwnReply = history.Count >= 2 && !IsOwn(history[^1]) && IsOwn(history[^2]);
+            messages.Add(new ChatMessage(ChatRole.System, ListeningNote + (followsOwnReply ? OwnReplyNote : "") + (namedPlainly ? NamedNote : "")));
+        }
         return messages;
     }
 

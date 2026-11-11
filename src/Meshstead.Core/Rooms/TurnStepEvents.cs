@@ -26,6 +26,9 @@ public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJ
 /// of them must have ended: <see cref="At"/> plus the start window, the longest budget among them, and a margin. The
 /// turn's lease runs at least that long (<c>TurnLease</c>). Null for a step without calls, and on every event written
 /// before it existed.
+/// <see cref="UnpostedText"/> is text an optional (listening) turn produced but did not post because the model also
+/// chose to stay quiet; it is kept so the data shows it, and it is never read back into a prompt, a projection or a
+/// payload. An event written before it existed reads it as null.
 /// </summary>
 public sealed record TurnStepDecided(
     Guid TurnId,
@@ -37,7 +40,8 @@ public sealed record TurnStepDecided(
     TokenUsage? Usage,
     List<string> SourceTags,
     DateTimeOffset At,
-    DateTimeOffset? CallsEndBy = null) : ITurnStepEvent;
+    DateTimeOffset? CallsEndBy = null,
+    string? UnpostedText = null) : ITurnStepEvent;
 
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;

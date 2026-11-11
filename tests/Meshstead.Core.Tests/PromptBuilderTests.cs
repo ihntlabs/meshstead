@@ -36,12 +36,45 @@ public class PromptBuilderTests
         var named = PromptBuilder.Build(ctx, Jules, Names, history, mode: TurnMode.Optional, namedPlainly: true);
 
         optional[0].Text.ShouldBe(required[0].Text); // the system head stays byte-stable
-        required.ShouldNotContain(m => m.Text.StartsWith("## Listening, not asked"));
+        required.ShouldNotContain(m => m.Text.StartsWith("## Listening"));
         optional[^1].Role.ShouldBe(ChatRole.System);
-        optional[^1].Text.ShouldStartWith("## Listening, not asked");
-        optional[^1].Text.ShouldContain("send_message");
+        optional[^1].Text.ShouldBe(
+            "## Listening\nYou're listening in this conversation; this message didn't name you. Answer when it's for you or you have something they clearly need; " +
+            "otherwise stay quiet. Write your reply to speak, or call stay_quiet to say nothing.");
+        named[^1].Text.ShouldStartWith(optional[^1].Text);
         named[^1].Text.ShouldContain("talking about you");
         optional[^1].Text.ShouldNotContain("talking about you");
+    }
+
+    [Fact]
+    public void listening_note_does_not_claim_what_it_cannot_know()
+    {
+        var history = new List<MessageRecord> { Msg(AuthorKind.Person, Jeff.Value.ToString(), "Are you listening?") };
+
+        var note = PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, history, mode: TurnMode.Optional)[^1].Text;
+
+        note.ShouldNotContain("wasn't addressed to you");
+        note.ShouldNotContain("Most messages here are people talking to each other");
+        note.ShouldNotContain("that's usually right");
+    }
+
+    [Fact]
+    public void the_note_says_the_previous_message_was_yours_only_when_it_was()
+    {
+        const string Sentence = "The message before this one was yours; a reply to it is usually meant for you.";
+        var ctx = Ctx(Jeff, Jeff);
+        string Note(params MessageRecord[] history) => PromptBuilder.Build(ctx, Jules, Names, [.. history], mode: TurnMode.Optional)[^1].Text;
+        var ask = Msg(AuthorKind.Person, Jeff.Value.ToString(), "hello");
+        var mine = Msg(AuthorKind.Agent, "jules", "hi Jeff");
+        var theirs = Msg(AuthorKind.Agent, "sage", "hi Jeff");
+        var follow = Msg(AuthorKind.Person, Jeff.Value.ToString(), "Are you listening?");
+
+        Note(ask, mine, follow).ShouldContain(Sentence);
+        Note(ask, follow).ShouldNotContain(Sentence);          // the one before was a person's
+        Note(ask, theirs, follow).ShouldNotContain(Sentence);  // ...or another agent's
+        Note(follow).ShouldNotContain(Sentence);               // there is no message before
+        Note(mine, ask, follow).ShouldNotContain(Sentence);    // yours, but not the one right before
+        Note(ask, mine, follow).ShouldNotContain("wasn't addressed to you");
     }
 
     [Fact]
