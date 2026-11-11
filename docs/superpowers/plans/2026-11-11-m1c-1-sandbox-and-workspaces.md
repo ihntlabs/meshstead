@@ -390,7 +390,7 @@ public interface ISandboxRunner
 
 - [ ] **Step 1: Write the failing tests** (real Podman):
   - `the_first_change_of_a_turn_makes_a_checkpoint_and_later_ones_do_not` (`Created`, then `Existing` for the same id).
-  - `the_checkpoint_volume_is_created_writable` (the very first snapshot of a brand-new workspace is `Created`, not `Failed`).
+  - `a_brand_new_workspace_first_seen_by_a_helper_stays_the_sandbox_users` (a helper mounting a brand-new workspace first leaves it owned by 10001) and `a_checkpoint_volume_owned_by_namespace_root_is_still_written` (the first snapshot into a root-owned 0755 checkpoint volume is `Created`, not `Failed`).
   - `restore_brings_back_deleted_and_changed_files_and_removes_new_ones` (files, an empty folder, a file mode `+x`, ownership by 10001 and a symlink all come back as they were).
   - `a_workspace_made_unreadable_is_still_checkpointed_and_restored` (`chmod 000 f; chmod 500 d; chmod 000 d/inner` before the checkpoint → `Created`; delete everything; restore → the files are back with those same modes; and a second scenario where the `chmod`s happen *after* the checkpoint → the restore, with its "before undo" snapshot, still succeeds).
   - `a_workspace_with_its_own_git_repository_comes_back_whole` (`git init`, commit, checkpoint, `rm -rf .git`, restore → `git log` works).

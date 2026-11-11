@@ -224,7 +224,7 @@ sealed class Checkpoints(
     /// <summary>
     /// Both volumes, labelled as the workspace's, so a helper's mount never makes one unlabelled. A brand-new workspace
     /// volume may be mounted first by the helper: Podman (4.9 and 5.7) still gives it the image's ownership of
-    /// /workspace, which <c>the_checkpoint_volume_is_created_writable</c> checks.
+    /// /workspace, which <c>a_brand_new_workspace_first_seen_by_a_helper_stays_the_sandbox_users</c> checks.
     /// </summary>
     private async Task PrepareVolumesAsync(string workspace, CancellationToken ct)
     {
