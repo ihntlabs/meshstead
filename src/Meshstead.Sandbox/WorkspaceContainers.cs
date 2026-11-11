@@ -17,7 +17,7 @@ namespace Meshstead.Sandbox;
 /// <see cref="PreemptAsync"/>.
 /// </para>
 /// </summary>
-sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings, SealFlags seal, TimeProvider time, ILogger log)
+sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings, SealFlags seal, IRunnerDelays delays, TimeProvider time, ILogger log)
 {
     /// <summary>
     /// A removal's own bound. Removal is cleanup that must happen even when the request that needed it was cancelled, so
@@ -161,9 +161,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             {
                 bool due;
                 lock (w) due = w.InFlight == 0 && w.HoldingOut == 0 && time.GetUtcNow() - w.LastUse > idle;
-                if (!due) continue;
-                await RemoveAsync(container.ID);
-                reaped++;
+                if (due && await TryRemoveAsync(container.ID, key)) reaped++;
             }
             finally
             {
@@ -176,13 +174,37 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
 
     /// <summary>
     /// Removes every container labelled as this prefix's, workspace or helper, running or not. For the service's start
-    /// only: the times of last use died with the previous process, so every such container is an orphan.
+    /// only: the times of last use died with the previous process, so every such container is an orphan. One that
+    /// cannot be removed is logged and left (it does not stop the service starting); the next start tries again, and a
+    /// workspace container among them is replaced or reaped like any other.
     /// </summary>
     public async Task ReapOrphansAsync(CancellationToken ct)
     {
-        var orphans = await OwnedAsync(ct);
-        foreach (var container in orphans) await RemoveAsync(container.ID);
-        if (orphans.Count > 0) log.LogInformation("Removed {Count} containers left by an earlier start", orphans.Count);
+        var removed = 0;
+        foreach (var container in await OwnedAsync(ct))
+        {
+            var key = container.Labels.TryGetValue(SealFlags.WorkspaceLabel, out var label) && WorkspaceKey.IsValid(label) ? label : null;
+            if (await TryRemoveAsync(container.ID, key)) removed++;
+        }
+        if (removed > 0) log.LogInformation("Removed {Count} containers left by an earlier start", removed);
+    }
+
+    /// <summary>
+    /// One container of a reap pass: true only when it is confirmed gone. A removal the engine refuses or does not
+    /// answer is logged (the workspace key and the exception type) and left for the next pass; it never stops the pass.
+    /// </summary>
+    private async Task<bool> TryRemoveAsync(string id, string? workspace)
+    {
+        try
+        {
+            if (await RemoveAsync(id)) return true;
+            log.LogWarning("Could not remove the container for {Workspace}: the engine did not answer", workspace ?? "(no workspace)");
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("Could not remove the container for {Workspace}: {ExceptionType}", workspace ?? "(no workspace)", e.GetType().Name);
+        }
+        return false;
     }
 
     private Workspace For(string workspace)
@@ -204,11 +226,15 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                 continue;
             }
 
+            await delays.BeforeWorkspaceLockAsync().WaitAsync(ct);
             await w.Container.WaitAsync(ct);
             try
             {
-                bool busy;
-                lock (w) busy = w.InFlight > 0;
+                bool busy, holding;
+                lock (w) (busy, holding) = (w.InFlight > 0, w.HoldingOut > 0);
+                // A preempt may have come and gone with the lock between the check above and here, and be running its
+                // work now: making a container on the volume then would run beside a restore. Wait for it instead.
+                if (holding) continue;
                 var id = await EnsureLockedAsync(workspace, busy, ct);
                 lock (w)
                 {

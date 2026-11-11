@@ -79,7 +79,7 @@ sealed class PodmanSandboxRunner(
             log.LogWarning(CpuNotEnforced);
         }
         _seal = new SealFlags(_settings, info.CpuLimit);
-        _containers = new WorkspaceContainers(docker, _settings, _seal, time, log);
+        _containers = new WorkspaceContainers(docker, _settings, _seal, delays, time, log);
     }
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;

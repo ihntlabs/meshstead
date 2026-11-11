@@ -1,6 +1,6 @@
 namespace Meshstead.Sandbox.Tests.Api;
 
-/// <summary>Test-only clock: time moves only on <see cref="Advance"/>, which fires every timer that has come due.</summary>
+/// <summary>Test-only clock: time moves only on <see cref="Advance"/>, which fires every timer that has come due (a periodic timer once per step, then due again a period later).</summary>
 public sealed class ManualTime : TimeProvider
 {
     private readonly object _gate = new();
@@ -23,7 +23,9 @@ public sealed class ManualTime : TimeProvider
         {
             _now += by;
             due = _timers.Where(t => t.Due <= _now).ToList();
-            foreach (var t in due) _timers.Remove(t);
+            foreach (var t in due)
+                if (t.Period > TimeSpan.Zero) t.Reschedule();
+                else _timers.Remove(t);
         }
         foreach (var t in due) t.Fire();
     }
@@ -31,14 +33,17 @@ public sealed class ManualTime : TimeProvider
     private sealed class Timer(ManualTime time, TimerCallback callback, object? state) : ITimer
     {
         public DateTimeOffset Due { get; private set; }
+        public TimeSpan Period { get; private set; }
+
+        /// <summary>Under the clock's gate: a periodic timer that has fired is due again a period later.</summary>
+        public void Reschedule() => Due += Period;
 
         public bool Change(TimeSpan dueTime, TimeSpan period)
         {
-            if (period != Timeout.InfiniteTimeSpan && period != TimeSpan.Zero)
-                throw new NotSupportedException("ManualTime supports one-shot timers only.");
             lock (time._gate)
             {
                 time._timers.Remove(this);
+                Period = period == Timeout.InfiniteTimeSpan ? TimeSpan.Zero : period;
                 if (dueTime == Timeout.InfiniteTimeSpan) return true;
                 Due = time._now + dueTime;
                 time._timers.Add(this);

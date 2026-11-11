@@ -1,9 +1,11 @@
 // Docker.DotNet's models mark every field nullable; these tests assert on what the engine returned.
 #nullable disable warnings
 using System.Diagnostics;
+using System.Net.Http.Json;
 using Docker.DotNet;
 using Docker.DotNet.Models;
 using Meshstead.Sandbox.Protocol;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Meshstead.Sandbox.Tests.Seal;
 
@@ -163,6 +165,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [InlineData("writable root")]
     [InlineData("user 0")]
     [InlineData("a second mount")]
+    [InlineData("stopped")]
     public async Task a_container_whose_seal_was_changed_is_replaced_not_reused(string change)
     {
         (await Run(_key, "echo kept > kept.txt")).ExitCode.ShouldBe(0);
@@ -179,7 +182,17 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         var parameters = _runner.Seal.For(_key, imagePath);
         Tamper(parameters, change);
         var tampered = await StartByHand(parameters);
-        _runner.Seal.Matches(await Inspect(tampered), _key).ShouldBeFalse("the hand-made change is not one the seal sees");
+        if (change == "stopped")
+        {
+            // Every flag still matches; only its state differs.
+            await podman.Docker.Containers.KillContainerAsync(tampered, new ContainerKillParameters { Signal = "KILL" });
+            await WaitUntilAsync(async () => !(await Inspect(tampered)).State.Running);
+            _runner.Seal.Matches(await Inspect(tampered), _key).ShouldBeTrue();
+        }
+        else
+        {
+            _runner.Seal.Matches(await Inspect(tampered), _key).ShouldBeFalse("the hand-made change is not one the seal sees");
+        }
 
         var run = await Run(_key, "id -u; ls /sys/class/net; cat kept.txt");
         run.ExitCode.ShouldBe(0, run.Stderr);
@@ -201,6 +214,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
             case "a second mount":
                 p.HostConfig.Mounts = [.. p.HostConfig.Mounts, new Mount { Type = "volume", Source = $"{_prefix}-extra", Target = "/extra" }];
                 break;
+            case "stopped": break;   // made with the seal flags, then stopped by hand
             default: throw new ArgumentOutOfRangeException(nameof(change), change, null);
         }
     }
@@ -373,7 +387,107 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         }
     }
 
+    // ---- the reaper's interval, a restart, and a preempt racing a command -------------------------------------
+
+    [Fact]
+    public async Task the_idle_reaper_reaps_an_idle_workspace_every_thirty_seconds()
+    {
+        // The reaper's own clock fires its timer; the runner's clock says how long the workspace has been idle.
+        var ticks = new Api.ManualTime();
+        var reaper = new IdleReaper(_runner, ticks, NullLogger<IdleReaper>.Instance);
+        await reaper.StartAsync(CancellationToken.None);
+        try
+        {
+            (await Run(_key, "true")).ExitCode.ShouldBe(0);
+            _clock.Advance(PastIdle);
+            // Control: idle, but the reaper's 30 s have not come round, so the container is still there.
+            ticks.Advance(TimeSpan.FromSeconds(29));
+            await Task.Delay(TimeSpan.FromSeconds(1));
+            (await ContainersOf(_key)).ShouldHaveSingleItem();
+
+            ticks.Advance(TimeSpan.FromSeconds(1));
+            await WaitUntilAsync(async () => (await ContainersOf(_key)).Count == 0);
+        }
+        finally
+        {
+            await reaper.StopAsync(CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task a_workspace_used_again_after_the_service_restarts_has_only_its_own_volume()
+    {
+        (await Run(_key, "echo kept > /workspace/w.txt; echo gone > /tmp/t.txt")).ExitCode.ShouldBe(0);
+        (await Run(_key, "cat /tmp/t.txt")).Stdout.ShouldBe("gone\n");   // control: /tmp holds it before the restart
+
+        await using var host = await podman.StartHostAsync(_prefix);
+        var response = await PodmanFixture.Client(host).PostAsJsonAsync($"/v1/workspaces/{_key}/runs",
+            new RunRequest("ls -A /tmp; cat /workspace/w.txt", null, 30));
+        var result = await response.Content.ReadFromJsonAsync<RunResult>();
+        result.ExitCode.ShouldBe(0, result.Stderr);
+        result.Stdout.ShouldBe("kept\n");
+        var mount = (await Inspect((await ContainersOf(_key)).ShouldHaveSingleItem().ID)).Mounts.ShouldHaveSingleItem();
+        mount.Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, _key));
+    }
+
+    [Fact]
+    public async Task a_preempt_never_works_beside_a_container_made_by_a_command_already_on_its_way()
+    {
+        // The command passes the hold check before the preempt is called, and reaches the key's lock only after the
+        // preempt has removed the container and let the lock go.
+        var pause = new PauseBeforeLock();
+        var runner = await podman.StartRunnerAsync(_prefix, pause, time: _clock);
+        await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        pause.Arm();
+        var command = PodmanFixture.Bash(runner, _key, "echo ran");
+        await pause.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        IList<ContainerListResponse> during = null;
+        await runner.Containers.PreemptAsync(_key, async () =>
+        {
+            pause.Release();
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            during = await ContainersOf(_key);
+            return 0;
+        }, CancellationToken.None);
+        during.ShouldBeEmpty("a container was made while the preempt's work ran");
+
+        // Control: the command was held, not lost; it runs once the preempt has returned.
+        var result = await command.WaitAsync(TimeSpan.FromSeconds(30));
+        result.ExitCode.ShouldBe(0, result.Stderr);
+        result.Stdout.ShouldBe("ran\n");
+    }
+
+    /// <summary>Once armed, holds the next command between its hold check and the key's lock until released.</summary>
+    private sealed class PauseBeforeLock : IRunnerDelays
+    {
+        private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _armed;
+        public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public void Arm() => Interlocked.Exchange(ref _armed, 1);
+        public void Release() => _gate.TrySetResult();
+        public Task BeforeContainerReadyAsync() => Task.CompletedTask;
+        public Task BeforeSnapshotAsync() => Task.CompletedTask;
+
+        public Task BeforeWorkspaceLockAsync()
+        {
+            if (Interlocked.Exchange(ref _armed, 0) == 0) return Task.CompletedTask;
+            Reached.TrySetResult();
+            return _gate.Task;
+        }
+    }
+
     // ---- helpers --------------------------------------------------------------------------------------------
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            if (await condition()) return;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException("The condition did not become true within 10 s.");
+    }
 
     private Task<RunResult> Run(string key, string command, int seconds = 30, CancellationToken ct = default) =>
         PodmanFixture.Bash(_runner, key, command, seconds, ct: ct);

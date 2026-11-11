@@ -1,8 +1,11 @@
 using System.Diagnostics;
+using System.Net;
 using System.Reflection;
 using Docker.DotNet;
 using Docker.DotNet.Handler.Abstractions;
+using Docker.DotNet.Models;
 using Meshstead.Sandbox.Protocol;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Meshstead.Sandbox.Tests.Seal;
 
@@ -137,6 +140,70 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         throw new TimeoutException($"No process matching {pattern} started.");
     }
 
+    // ---- one removal that fails does not stop the others ----------------------------------------------------
+
+    [Fact]
+    public async Task one_container_that_cannot_be_removed_does_not_stop_the_idle_reap_of_the_others()
+    {
+        var clock = new ManualTimeProvider();
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock);
+        var faulted = await runner.Containers.EnsureAsync(PodmanFixture.NewKey(), CancellationToken.None);
+        var stalled = await runner.Containers.EnsureAsync(PodmanFixture.NewKey(), CancellationToken.None);
+        var removable = await runner.Containers.EnsureAsync(PodmanFixture.NewKey(), CancellationToken.None);
+        docker.FaultRemove(faulted);
+        docker.StallRemove(stalled);
+
+        clock.Advance(TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1));
+        var reaped = await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung);
+        reaped.ShouldBe(1, "only the confirmed removal counts");
+        (await Exists(removable)).ShouldBeFalse();   // control: the one the engine removes goes
+        (await Exists(faulted)).ShouldBeTrue();
+        (await Exists(stalled)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task an_orphan_that_cannot_be_removed_does_not_stop_the_service_starting()
+    {
+        var bad = await StartOrphanAsync($"{_prefix}-orphan-bad");
+        var good = await StartOrphanAsync($"{_prefix}-orphan-good");
+        var docker = new StallingDocker(podman.Docker);
+        docker.FaultRemove(bad);
+
+        await using var host = await podman.StartHostAsync(_prefix,
+            b => b.Services.Replace(ServiceDescriptor.Singleton<IDockerClient>(docker)));
+        (await host.Server.CreateClient().GetAsync("/health")).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Exists(good)).ShouldBeFalse();   // control: the other orphan was removed
+        (await Exists(bad)).ShouldBeTrue();
+    }
+
+    private async Task<string> StartOrphanAsync(string name)
+    {
+        var created = await podman.Docker.Containers.CreateContainerAsync(new CreateContainerParameters
+        {
+            Name = name,
+            Image = PodmanFixture.Image,
+            Cmd = ["tail", "-f", "/dev/null"],
+            Labels = new Dictionary<string, string> { [SealFlags.OwnerLabel] = _prefix, [SealFlags.RoleLabel] = SealFlags.WorkspaceRole },
+            HostConfig = new HostConfig { NetworkMode = "none", Init = true },
+        });
+        await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());
+        return created.ID;
+    }
+
+    private async Task<bool> Exists(string id)
+    {
+        try
+        {
+            await podman.Docker.Containers.InspectContainerAsync(id);
+            return true;
+        }
+        catch (DockerContainerNotFoundException)
+        {
+            return false;
+        }
+    }
+
     [Fact]
     public async Task a_preempt_whose_remove_stalls_does_not_run_its_work()
     {
@@ -192,7 +259,28 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         {
             this.inner = inner;
             _exec = Stalling<IExecOperations>.Wrap(inner.Exec, Stalled);
-            _containers = Stalling<IContainerOperations>.Wrap(inner.Containers, Stalled);
+            _containers = Stalling<IContainerOperations>.Wrap(inner.Containers, Stalled, RemoveFault);
+        }
+
+        private readonly HashSet<string> _faultRemove = [];
+        private readonly HashSet<string> _stallRemove = [];
+
+        /// <summary>Removing this container (by id) fails with an engine error.</summary>
+        public void FaultRemove(string id) { lock (_stalled) _faultRemove.Add(id); }
+
+        /// <summary>Removing this container (by id) never answers until its token is cancelled.</summary>
+        public void StallRemove(string id) { lock (_stalled) _stallRemove.Add(id); }
+
+        private object? RemoveFault(MethodInfo method, object?[]? args)
+        {
+            if (method.Name != nameof(IContainerOperations.RemoveContainerAsync) || args?[0] is not string id) return null;
+            var ct = args.OfType<CancellationToken>().LastOrDefault();
+            lock (_stalled)
+            {
+                if (_faultRemove.Contains(id)) return Task.FromException(new DockerApiException(HttpStatusCode.InternalServerError, "fault"));
+                if (_stallRemove.Contains(id)) return Task.Delay(Timeout.Infinite, ct);
+            }
+            return null;
         }
 
         private HashSet<string> Stalled() { lock (_stalled) return [.. _stalled]; }
@@ -220,18 +308,22 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     {
         private T _inner = null!;
         private Func<HashSet<string>> _stalled = null!;
+        private Func<MethodInfo, object?[]?, object?>? _intercept;
 
-        public static T Wrap(T inner, Func<HashSet<string>> stalled)
+        /// <param name="intercept">Answers a call in place of the engine when it returns non-null.</param>
+        public static T Wrap(T inner, Func<HashSet<string>> stalled, Func<MethodInfo, object?[]?, object?>? intercept = null)
         {
             var proxy = Create<T, Stalling<T>>();
             var self = (Stalling<T>)(object)proxy;
             self._inner = inner;
             self._stalled = stalled;
+            self._intercept = intercept;
             return proxy;
         }
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
+            if (_intercept?.Invoke(method!, args) is { } answer) return answer;
             if (method!.Name == nameof(IExecOperations.StartContainerExecAsync) && _stalled().Contains(HangStream))
                 return HangAsync((Task<MultiplexedStream>)method.Invoke(_inner, args)!);
             if (!_stalled().Contains(method.Name)) return method.Invoke(_inner, args);
