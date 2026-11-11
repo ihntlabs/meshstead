@@ -89,24 +89,42 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     {
         await using var postgres = new PostgreSqlBuilder("postgres:17-alpine").Build();
         await postgres.StartAsync();
-        var ip = OwnAddress();
-        var port = postgres.GetMappedPublicPort(5432);
-        var probe = $"python3 -c \"import socket; socket.create_connection(('{ip}', {port}), 3)\"";
+        var port = postgres.GetMappedPublicPort(5432).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // Where Postgres's published port is reachable from a container on Podman's default network:
+        // host.containers.internal maps to the host under both slirp4netns (Podman 4) and pasta (Podman 5), where the
+        // host's own address would be the container itself; the host's address is the slirp4netns fallback.
+        string[] targets = ["host.containers.internal", OwnAddress()];
 
-        var run = await PodmanFixture.Bash(_runner, PodmanFixture.NewKey(), probe);
+        var run = await _runner.RunAsync(new RunSpec(PodmanFixture.NewKey(), ["python3", "-c", Probe, port, .. targets], null,
+            TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, null), CancellationToken.None);
         run.ExitCode.ShouldNotBe(0, run.Stderr);
+        run.Stdout.Trim().ShouldBeEmpty("reached from a workspace run");
 
-        // Control: the same probe, same image, Podman's default network.
+        // Control: the same probe, same image, Podman's default network: at least one target answers.
         var control = await podman.Docker.Containers.CreateContainerAsync(new CreateContainerParameters
         {
             Name = $"{_prefix}-control-network",
             Image = PodmanFixture.Image,
-            Cmd = ["python3", "-c", $"import socket; socket.create_connection(('{ip}', {port}), 3)"],
+            Cmd = ["python3", "-c", Probe, port, .. targets],
         });
         await podman.Docker.Containers.StartContainerAsync(control.ID, new ContainerStartParameters());
         var exit = await podman.Docker.Containers.WaitContainerAsync(control.ID);
-        exit.StatusCode.ShouldBe(0, "the control could not reach Postgres either, so this test proves nothing");
+        exit.StatusCode.ShouldBe(0, "the control could not reach Postgres at any target either, so this test proves nothing");
     }
+
+    /// <summary>Tries each target (argv after the port); prints the ones that answered; exits 0 only if one did.</summary>
+    private const string Probe = """
+        import socket, sys
+        reached = []
+        for host in sys.argv[2:]:
+            try:
+                socket.create_connection((host, int(sys.argv[1])), 3).close()
+                reached.append(host)
+            except OSError as e:
+                print(host, e, file=sys.stderr)
+        print(" ".join(reached))
+        sys.exit(0 if reached else 1)
+        """;
 
     [Fact]
     public async Task a_run_has_only_loopback()

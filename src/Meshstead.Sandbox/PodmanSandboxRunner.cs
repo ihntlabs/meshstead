@@ -44,6 +44,8 @@ sealed class PodmanSandboxRunner(
     private static readonly TimeSpan Backstop = TimeSpan.FromSeconds(10);
     /// <summary>How long an abandoned command's process group has to end before its container is removed.</summary>
     private static readonly TimeSpan AbandonGrace = TimeSpan.FromSeconds(5);
+    /// <summary>How long the engine has to report a finished exec's exit code.</summary>
+    private static readonly TimeSpan ExitCodeWait = TimeSpan.FromSeconds(5);
 
     private static readonly string Version =
         typeof(PodmanSandboxRunner).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
@@ -77,7 +79,7 @@ sealed class PodmanSandboxRunner(
             log.LogWarning(CpuNotEnforced);
         }
         _seal = new SealFlags(_settings, info.CpuLimit);
-        _containers = new WorkspaceContainers(docker, _settings, _seal, log);
+        _containers = new WorkspaceContainers(docker, _settings, _seal, time, log);
     }
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
@@ -108,57 +110,82 @@ sealed class PodmanSandboxRunner(
     {
         var containers = Containers;
         var start = time.GetTimestamp();
+        // Every engine call on the run path is bounded by one of these two, each linked to the core's cancellation:
+        // the budget until the command may have started, the budget plus the backstop from then on.
+        using var budget = new CancellationTokenSource(spec.Timeout, time);
+        using var deadline = new CancellationTokenSource(spec.Timeout + Backstop, time);
+        using var untilBudget = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
+        using var untilDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
 
         // Getting the container ready counts against the request's budget; running out of it here starts nothing.
         string id;
-        using (var budget = new CancellationTokenSource(spec.Timeout, time))
-        using (var ready = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token))
+        try
         {
-            try
-            {
-                await delays.BeforeContainerReadyAsync().WaitAsync(ready.Token);
-                id = await containers.EnsureAsync(spec.Workspace, ready.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
-            {
-                return NotStarted();
-            }
+            await delays.BeforeContainerReadyAsync().WaitAsync(untilBudget.Token);
+            id = await containers.EnsureAsync(spec.Workspace, untilBudget.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
+        {
+            return NotStarted();
         }
 
         // Task 5 makes the checkpoint here, against the same budget.
         var left = spec.Timeout - time.GetElapsedTime(start);
         if (left < MinimumCommandTime) return NotStarted();
         ct.ThrowIfCancellationRequested();
-        return await ExecAsync(spec, id, left, ct);
+        return await ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token);
     }
 
     private static RunResult NotStarted() => new(TimeoutExit, "", "", TimedOut: true, OutputCut: false);
 
-    private async Task<RunResult> ExecAsync(RunSpec spec, string id, TimeSpan left, CancellationToken ct)
+    /// <param name="untilBudget">The request's budget (and the core's cancellation): nothing has started yet.</param>
+    /// <param name="untilDeadline">The budget plus the backstop (and the core's cancellation): the command may be running.</param>
+    private async Task<RunResult> ExecAsync(RunSpec spec, string id, TimeSpan left, CancellationToken ct,
+        CancellationToken untilBudget, CancellationToken untilDeadline)
     {
         List<string> argv = ["sh", "-c", Wrapper, Seconds(left), .. spec.Argv];
         // No Env here: an exec gets the container's environment, which the seal fixes to exactly four variables.
-        var exec = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+        ContainerExecCreateResponse exec;
+        try
         {
-            AttachStdin = true,
-            AttachStdout = true,
-            AttachStderr = true,
-            User = SealFlags.User,
-            WorkingDir = SealFlags.WorkspacePath,
-            Cmd = argv,
-        }, CancellationToken.None);
+            exec = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+            {
+                AttachStdin = true,
+                AttachStdout = true,
+                AttachStderr = true,
+                User = SealFlags.User,
+                WorkingDir = SealFlags.WorkspacePath,
+                Cmd = argv,
+            }, untilBudget);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return NotStarted();   // a created exec that was never started runs nothing
+        }
 
         var started = time.GetTimestamp();
-        using var stream = await docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters(), CancellationToken.None);
+        MultiplexedStream startedStream;
+        try
+        {
+            startedStream = await docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters(), untilDeadline);
+        }
+        catch (OperationCanceledException)
+        {
+            // The engine may have started the command without answering; with no process group to kill, only removing
+            // the container is sure to end it.
+            log.LogWarning("Starting a command in {Workspace} got no answer; removing the container", spec.Workspace);
+            await Containers.RemoveAsync(id);
+            if (ct.IsCancellationRequested) throw new OperationCanceledException("The request was abandoned.", ct);
+            return NotStarted() with { ExitCode = KilledExit };
+        }
+        using var stream = startedStream;
         var output = new CapturedOutput(spec.MaxOutputBytes);
         var pumping = PumpAsync(stream, output);
         _ = FeedAsync(stream, spec.Stdin);
 
-        using var backstop = new CancellationTokenSource(left + Backstop, time);
-        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct, backstop.Token);
         try
         {
-            await pumping.WaitAsync(waiting.Token);
+            await pumping.WaitAsync(untilDeadline);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -188,7 +215,8 @@ sealed class PodmanSandboxRunner(
         {
             try
             {
-                await KillGroupAsync(id, group).WaitAsync(AbandonGrace, time);
+                using var bound = new CancellationTokenSource(AbandonGrace, time);
+                await KillGroupAsync(id, group, bound.Token).WaitAsync(bound.Token);
             }
             catch (Exception e)
             {
@@ -205,7 +233,7 @@ sealed class PodmanSandboxRunner(
         await SettleAsync(pumping, stream);
     }
 
-    private async Task KillGroupAsync(string id, int group)
+    private async Task KillGroupAsync(string id, int group, CancellationToken bound)
     {
         var kill = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
         {
@@ -213,27 +241,39 @@ sealed class PodmanSandboxRunner(
             AttachStderr = true,
             User = SealFlags.User,
             Cmd = ["/usr/bin/kill", "-KILL", "--", "-" + group.ToString(CultureInfo.InvariantCulture)],
-        }, CancellationToken.None);
-        using var stream = await docker.Exec.StartContainerExecAsync(kill.ID, new ContainerExecStartParameters(), CancellationToken.None);
-        await stream.ReadOutputToEndAsync(CancellationToken.None);
+        }, bound);
+        using var stream = await docker.Exec.StartContainerExecAsync(kill.ID, new ContainerExecStartParameters(), bound);
+        await stream.ReadOutputToEndAsync(bound);
     }
 
     /// <summary>The exec's exit code once the engine has recorded it; null when the exec is gone (its container was removed).</summary>
     private async Task<int?> ExitCodeAsync(string execId)
     {
+        using var bound = new CancellationTokenSource(ExitCodeWait, time);
         for (var attempt = 0; attempt < 40; attempt++)
         {
             ContainerExecInspectResponse inspect;
             try
             {
-                inspect = await docker.Exec.InspectContainerExecAsync(execId, CancellationToken.None);
+                inspect = await docker.Exec.InspectContainerExecAsync(execId, bound.Token);
             }
             catch (DockerApiException)
             {
                 return null;
             }
+            catch (OperationCanceledException)
+            {
+                return null;   // the engine has stopped answering: the exit code is unknown
+            }
             if (!inspect.Running) return inspect.ExitCode is { } code ? (int)code : null;
-            await Task.Delay(TimeSpan.FromMilliseconds(50), time);
+            try
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(50), time, bound.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return null;
+            }
         }
         return null;
     }

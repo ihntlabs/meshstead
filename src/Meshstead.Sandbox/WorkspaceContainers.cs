@@ -9,8 +9,15 @@ namespace Meshstead.Sandbox;
 /// One container per workspace, named from the key alone (<see cref="SandboxNames.Container"/>), with the key's own
 /// volume as its only mount. No code path takes a container id from anywhere but <see cref="EnsureAsync"/>.
 /// </summary>
-sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings, SealFlags seal, ILogger log)
+sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings, SealFlags seal, TimeProvider time, ILogger log)
 {
+    /// <summary>
+    /// A removal's own bound. Removal is cleanup that must happen even when the request that needed it was cancelled, so
+    /// it does not take the request's token; it gets this fixed time instead, and gives up (logged) when the engine
+    /// does not answer.
+    /// </summary>
+    public static readonly TimeSpan RemoveTimeout = TimeSpan.FromSeconds(10);
+
     /// <summary>The id of the workspace's running container, creating and starting it when there is none.</summary>
     public async Task<string> EnsureAsync(string workspace, CancellationToken ct)
     {
@@ -42,15 +49,20 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         return created.ID;
     }
 
-    /// <summary>Removes the container, ending whatever runs in it. The volume stays.</summary>
+    /// <summary>Removes the container, ending whatever runs in it. The volume stays. Never takes longer than <see cref="RemoveTimeout"/>.</summary>
     public async Task RemoveAsync(string id)
     {
+        using var bound = new CancellationTokenSource(RemoveTimeout, time);
         try
         {
-            await docker.Containers.RemoveContainerAsync(id, new ContainerRemoveParameters { Force = true }, CancellationToken.None);
+            await docker.Containers.RemoveContainerAsync(id, new ContainerRemoveParameters { Force = true }, bound.Token);
         }
         catch (DockerContainerNotFoundException)
         {
+        }
+        catch (OperationCanceledException) when (bound.IsCancellationRequested)
+        {
+            log.LogWarning("The engine did not remove container {ContainerId} within {Seconds} s", id[..Math.Min(12, id.Length)], RemoveTimeout.TotalSeconds);
         }
     }
 
