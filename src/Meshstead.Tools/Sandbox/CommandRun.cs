@@ -86,9 +86,14 @@ internal static class CommandRun
     /// workspace) always. With two or more it can only be approved once. The caller bounds <paramref name="shown"/>:
     /// <c>terminal</c> refuses a command over 32,000 bytes, and <c>execute_code</c> refuses dangerous code over that.
     /// </summary>
-    public static ApprovalNeed? Danger(TurnContext ctx, string shown)
+    public static ApprovalNeed? Danger(TurnContext ctx, string shown) => Need(ctx, DangerousCommands.Check(shown), shown);
+
+    /// <summary>
+    /// The card for <paramref name="findings"/> (null when there are none), as <see cref="Danger"/> makes it: what a
+    /// change to the workspace shows, and whatever else is checked by name (a path, say), go through the same words and keys.
+    /// </summary>
+    public static ApprovalNeed? Need(TurnContext ctx, IReadOnlyList<DangerFinding> findings, string shown)
     {
-        var findings = DangerousCommands.Check(shown);
         if (findings.Count == 0) return null;
         var workspace = Workspaces.For(ctx);
         var reason = string.Join("\n", findings.Select(f => f.Reason)) + "\n\n" + shown;
@@ -158,17 +163,17 @@ internal static class CommandRun
             lines.Add(stderr);
         }
         if (result.OutputCut) lines.Add("[output cut]");
-        switch (result.Checkpoint)
-        {
-            case CheckpointState.Failed:
-                lines.Add("[No undo point could be made for this turn.]");
-                break;
-            case CheckpointState.CreatedWhileBusy:
-                lines.Add("[The undo point was taken while another command was running.]");
-                break;
-        }
+        if (UndoNote(result.Checkpoint) is { } note) lines.Add(note);
         return string.Join("\n", lines);
     }
+
+    /// <summary>What to tell the model about a turn's undo point when it is not what it should be, or null.</summary>
+    public static string? UndoNote(CheckpointState state) => state switch
+    {
+        CheckpointState.Failed => "[No undo point could be made for this turn.]",
+        CheckpointState.CreatedWhileBusy => "[The undo point was taken while another command was running.]",
+        _ => null,
+    };
 
     private static string WithoutFinalNewline(string? text)
     {
