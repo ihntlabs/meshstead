@@ -1,0 +1,72 @@
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import ProvidersPage from '@/features/admin/pages/ProvidersPage.vue'
+import { flush, stubApi } from './helpers'
+
+const stored = { name: 'deepseek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', source: 'stored', keySet: true, keyLast4: '7890', keyUnreadable: false }
+const configured = { ...stored, name: 'local', source: 'config', keyLast4: null }
+
+async function mountPage(providers: unknown[]) {
+  const stub = stubApi({
+    'GET /api/admin/provider-settings': { status: 200, body: providers },
+    'PUT /api/admin/providers/deepseek': { status: 204 },
+    // The page sits inside the app shell, which loads the room directory.
+    'GET /api/rooms': { status: 200, body: [] },
+    'GET /api/people': { status: 200, body: [] },
+    'GET /api/agents': { status: 200, body: [] },
+  })
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const wrapper = mount(ProvidersPage, { global: { plugins: [pinia] }, attachTo: document.body })
+  for (let i = 0; i < 4; i++) await flush()
+  return { wrapper, ...stub }
+}
+
+describe('ProvidersPage', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    document.body.innerHTML = ''
+  })
+
+  it('shows_the_last_four_and_never_a_key', async () => {
+    const { wrapper } = await mountPage([stored])
+
+    const key = wrapper.get('input#provider-key').element as HTMLInputElement
+    expect(key.value).toBe('')
+    expect(key.type).toBe('password')
+    expect(key.placeholder).toBe('•••• 7890')
+    expect(wrapper.text()).toContain('Leave empty to keep the current key.')
+  })
+
+  it('saving_sends_null_when_the_key_is_left_empty', async () => {
+    const { wrapper, fetchMock } = await mountPage([stored])
+
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', apiKey: null })
+  })
+
+  it('a_typed_key_is_sent_and_then_cleared', async () => {
+    const { wrapper, fetchMock } = await mountPage([stored])
+
+    await wrapper.get('input#provider-key').setValue('sk-new')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    const body = JSON.parse(put![1]!.body as string)
+    expect(body.apiKey).toBe('sk-new')
+    expect((wrapper.get('input#provider-key').element as HTMLInputElement).value).toBe('')
+  })
+
+  it('a_configured_provider_is_read_only', async () => {
+    const { wrapper } = await mountPage([configured])
+
+    expect(wrapper.get('input#provider-base-url').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain("Set in the server's configuration. Change it there.")
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(false)
+  })
+})

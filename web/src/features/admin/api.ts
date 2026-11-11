@@ -16,6 +16,12 @@ export const listTools = () => api<ToolInfo[]>('/api/admin/tools')
 /** `models` is null when the provider takes any name (echo) or couldn't be asked (`error` says why). */
 export type ProviderModels = { models: string[] | null; error?: string | null }
 export const listProviderModels = (provider: string) => api<ProviderModels>(`/api/admin/providers/${encodeURIComponent(provider)}/models`)
+
+export type ProviderSetting = { name: string; kind: string; baseUrl: string | null; source: 'config' | 'stored'; keySet: boolean; keyLast4: string | null; keyUnreadable: boolean }
+export const listProviderSettings = () => api<ProviderSetting[]>('/api/admin/provider-settings')
+export const saveProvider = (name: string, input: { kind: string; baseUrl: string | null; apiKey: string | null }) =>
+  api(`/api/admin/providers/${encodeURIComponent(name)}`, { method: 'PUT', body: input })
+export const deleteProvider = (name: string) => api(`/api/admin/providers/${encodeURIComponent(name)}`, { method: 'DELETE' })
 export const createAgent = (id: string, input: AgentInput) => api('/api/agents', { method: 'POST', body: { id, ...input } })
 export const updateAgent = (id: string, input: AgentInput) => api(`/api/agents/${encodeURIComponent(id)}`, { method: 'PUT', body: input })
 
