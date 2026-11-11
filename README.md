@@ -105,7 +105,8 @@ Meshstead__Turns__TimeoutSeconds=120       # a turn that runs longer than this f
 - *Long conversations.* When a conversation nears 75% of the model's context window, the older part
   is replaced by a summary. Meshstead uses the window the provider reports for the model, and
   lowers it if the provider later says the real limit is smaller. Set it per agent (Admin → Agents) to
-  override; if the provider reports nothing, Meshstead assumes 32,000 tokens. A summary is only ever used for the people it was written for.
+  override what the provider reports; a smaller limit the provider states when it refuses a prompt still
+  wins over the setting until a restart. If the provider reports nothing, Meshstead assumes 32,000 tokens. A summary is only ever used for the people it was written for.
 - *Usage.* Admin → Usage shows the tokens each agent used per day.
 
 ```bash

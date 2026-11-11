@@ -7,24 +7,29 @@ using Meshstead.Agents;
 namespace Meshstead.Providers;
 
 /// <summary>
-/// How big a model's context window is. The agent's own setting wins; then a limit an overflow error taught (kept in
-/// memory until the process restarts); then what the provider reports; then the assumed default. A learned limit is
-/// kept only when it is below the window that was in use, so it can only shrink the window, never grow it.
-/// A singleton.
+/// How big a model's context window is. The agent's own setting and a limit an overflow error taught (kept in memory
+/// until the process restarts) come first, and when both are known the smaller wins: the server refusing a prompt as
+/// too long is its ground truth, which a setting can lower but not raise. Then what the provider reports; then the
+/// assumed default. A learned limit is kept only when it is below the window that was in use, so it can only shrink
+/// the window, never grow it. A singleton.
 /// </summary>
 public sealed partial class ContextWindows
 {
     private readonly ConcurrentDictionary<(string Provider, string Model), int> learned = new();
 
     /// <summary>
-    /// The window for <paramref name="agent"/>: its <see cref="AgentDefinition.ContextWindow"/>, else a learned limit,
-    /// else what its provider reports, else <paramref name="assumed"/>. The provider is asked only when needed.
+    /// The window for <paramref name="agent"/>: the smaller of its <see cref="AgentDefinition.ContextWindow"/> and a
+    /// learned limit, whichever of them is known; else what its provider reports, else <paramref name="assumed"/>.
+    /// The provider is asked only when needed.
     /// </summary>
-    public async Task<int> WindowAsync(AgentDefinition agent, IAgentChatClientFactory providers, int assumed, CancellationToken ct) =>
-        agent.ContextWindow
-        ?? Learned(agent.Provider, agent.Model)
-        ?? await providers.ContextWindowAsync(agent.Provider, agent.Model, ct)
-        ?? assumed;
+    public async Task<int> WindowAsync(AgentDefinition agent, IAgentChatClientFactory providers, int assumed, CancellationToken ct)
+    {
+        var learnedLimit = Learned(agent.Provider, agent.Model);
+        if (agent.ContextWindow is { } set) return learnedLimit is { } limit ? Math.Min(set, limit) : set;
+        return learnedLimit
+            ?? await providers.ContextWindowAsync(agent.Provider, agent.Model, ct)
+            ?? assumed;
+    }
 
     /// <summary>The limit an overflow taught for this provider and model, or null.</summary>
     public int? Learned(string provider, string model) =>

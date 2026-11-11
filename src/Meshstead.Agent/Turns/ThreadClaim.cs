@@ -23,8 +23,8 @@ public sealed record ClaimResult(ClaimOutcome Outcome, TimeSpan Delay, IReadOnly
 /// Claims a thread for a turn, or decides it must not run (yet). Everything is read and written through
 /// <see cref="TurnWriter"/>, under the thread stream's exclusive lock, so no two claims for one thread
 /// interleave, on this node or any other. Each outcome commits once. A turn that finds the thread held by
-/// another joins the thread's waiting line (<see cref="TurnWaiting"/>, once) and is handed the thread by
-/// <see cref="TurnWriter"/> the moment it frees; its own scheduled retry is only a backstop. A parked turn resuming
+/// another, or free with another turn first in its waiting line, joins that line (<see cref="TurnWaiting"/>, once)
+/// and is handed the thread by <see cref="TurnWriter"/> when its turn comes; its own scheduled retry is only a backstop. A parked turn resuming
 /// behind a busy thread waits in the same line, marked as a resume.
 /// A turn's lease runs from its last activity. A turn parked on an approval is not holding the thread and is
 /// never closed as interrupted: it is waiting on a person, not on a runner.
@@ -125,6 +125,17 @@ public static class ThreadClaim
                 w.Stream.AppendOne(new TurnSkipped(turn, cmd.Agent, cmd.TriggerMessageId, reason));
                 return new ClaimResult(ClaimOutcome.Done, TimeSpan.Zero, interrupted);
             }
+        }
+
+        // A free thread with turns waiting is the first one's: the write that freed it handed it a RunTurn (TurnWriter),
+        // which may still be queued behind this one. A turn that is not first joins the line instead of jumping it; the
+        // turn ahead hands the thread on when it ends, and the retry is only a backstop.
+        if (thread?.Waiting.FirstOrDefault() is { } first && first.TurnId != turn)
+        {
+            logger.LogInformation("Turn {TurnId} waits: turn {First} is first in line for the thread.", turn, first.TurnId);
+            if (thread.Waiting.All(q => q.TurnId != turn))
+                w.Stream.AppendOne(new TurnWaiting(turn, cmd.TriggerMessageId, cmd.Agent, cmd.Mode, cmd.NamedPlainly, now));
+            return new ClaimResult(ClaimOutcome.RetryAfter, lease, interrupted);
         }
 
         await onTaken(w);

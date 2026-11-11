@@ -109,7 +109,7 @@ public class ContextWindowTests
     private static AgentDefinition Agent(int? window = null) => new() { Id = "jules", Provider = "halo", Model = "m", ContextWindow = window };
 
     [Fact]
-    public async Task the_agents_setting_wins_then_an_overflow_then_the_provider_then_the_default()
+    public async Task the_smaller_of_the_agents_setting_and_an_overflow_then_the_provider_then_the_default()
     {
         var windows = new ContextWindows();
         var provider = new Reporting(100_000);
@@ -120,9 +120,12 @@ public class ContextWindowTests
         windows.Learn("halo", "m", "maximum context length is 50000 tokens", inUse: 100_000).ShouldBeTrue();
         (await windows.WindowAsync(Agent(), provider, assumed: 32_000, default)).ShouldBe(50_000);
 
-        // The agent's setting is never overruled, not by the provider and not by what an overflow taught.
+        // The agent's setting overrules the provider, which is not asked at all...
         provider.Asked = 0;
-        (await windows.WindowAsync(Agent(200_000), provider, assumed: 32_000, default)).ShouldBe(200_000);
+        (await windows.WindowAsync(Agent(40_000), provider, assumed: 32_000, default)).ShouldBe(40_000);
+        provider.Asked.ShouldBe(0);
+        // ...but not what an overflow taught: the server's own refusal is the ground truth, so a larger setting gives way.
+        (await windows.WindowAsync(Agent(200_000), provider, assumed: 32_000, default)).ShouldBe(50_000);
         provider.Asked.ShouldBe(0);
     }
 

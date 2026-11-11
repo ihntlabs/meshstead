@@ -34,10 +34,13 @@ public sealed class TurnSettings
     /// <summary>How long after a decision its tool calls may still start. Past it, a call that changes anything is not run.</summary>
     public static readonly TimeSpan DefaultToolStartWindow = TimeSpan.FromSeconds(60);
 
+    /// <summary>The tools queue's execution limit: the longest one tool call's handler may run.</summary>
+    public static readonly TimeSpan ToolExecutionLimit = TimeSpan.FromSeconds(90);
+
     /// <summary>
-    /// How long a step's tool calls have to start, from the decision that asked for them. It plus the tools
-    /// queue's 90 s execution limit must stay inside the lease, so no call can start after its turn could have
-    /// been closed as interrupted. Tests shorten it.
+    /// How long a step's tool calls have to start, from the decision that asked for them. It plus
+    /// <see cref="ToolExecutionLimit"/> must stay inside the lease, so no call can start after its turn could have
+    /// been closed as interrupted (<see cref="LeaseProblem"/>; the host checks it at startup). Tests shorten it.
     /// </summary>
     public TimeSpan ToolStartWindow { get; set; } = DefaultToolStartWindow;
 
@@ -55,4 +58,19 @@ public sealed class TurnSettings
     /// turn's last activity (<see cref="Meshstead.Rooms.TurnRecord.LastActivityAt"/>), not from its start.
     /// </summary>
     public static TimeSpan Lease(TimeSpan timeout) => timeout + TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Why these limits cannot hold the lease invariant (a tool call that starts as late as
+    /// <see cref="ToolStartWindow"/> allows, and runs for <see cref="ToolExecutionLimit"/>, ends inside
+    /// <see cref="Lease"/>), or that <see cref="MaxSteps"/> is below 1; null when neither.
+    /// </summary>
+    public string? LeaseProblem()
+    {
+        if (MaxSteps < 1) return $"MaxSteps is {MaxSteps}; it must be at least 1.";
+        if (ToolStartWindow + ToolExecutionLimit < Lease(Timeout)) return null;
+        var least = (int)Math.Floor((ToolStartWindow + ToolExecutionLimit - Lease(TimeSpan.Zero)).TotalSeconds) + 1;
+        return $"the timeout is {Timeout.TotalSeconds:0} s; it must be at least {least} s. A tool call may start up to "
+            + $"{ToolStartWindow.TotalSeconds:0} s after the step that asked for it and run for up to {ToolExecutionLimit.TotalSeconds:0} s, "
+            + "and it must end inside the turn's lease (the timeout plus 60 s), or it could still be running after its turn was closed as interrupted.";
+    }
 }

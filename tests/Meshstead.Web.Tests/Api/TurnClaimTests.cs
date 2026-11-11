@@ -50,6 +50,47 @@ public class TurnClaimTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_new_turn_does_not_jump_the_waiting_line_of_a_free_thread()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var triggerH = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "holder");
+        var triggerX = await f.SeedMessageAsync(fam.GThread, fam.Amanda, "first in line");
+        var triggerY = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "came later");
+        // H held the thread and X waited behind it. H has just ended, and its hand-off RunTurn for X is still queued
+        // behind a RunTurn for Y that was already there: the thread is free, and X is first in line.
+        await AppendAsync(fam.GThread,
+            new TurnStarted(TurnFor(triggerH), fam.Jeff, "jules", triggerH, At: DateTimeOffset.UtcNow),
+            new TurnWaiting(TurnFor(triggerX), triggerX, "jules", TurnMode.Required, false, DateTimeOffset.UtcNow),
+            new TurnCompleted(TurnFor(triggerH)));
+
+        var tracked = await f.Host.InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, triggerY, "jules"));
+
+        // Y joins the line, once, behind X, instead of taking the thread.
+        f.Model.Calls.ShouldBeEmpty();
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnStarted>().ShouldNotContain(s => s.TurnId == TurnFor(triggerY));
+        events.OfType<TurnWaiting>().Where(w => w.TurnId == TurnFor(triggerY)).ShouldHaveSingleItem();
+        await using (var q = f.Query())
+            (await q.LoadAsync<ConversationThread>(fam.GThread))!.Waiting.Select(w => w.TurnId).ShouldBe([TurnFor(triggerX), TurnFor(triggerY)]);
+        // Its own retry is still there as a backstop.
+        tracked.Scheduled.Envelopes().ShouldHaveSingleItem().Message.ShouldBeOfType<RunTurn>().TriggerMessageId.ShouldBe(triggerY);
+
+        // A repeat of Y's start (its backstop, say) still does not jump the line, and does not queue twice.
+        await f.Host.InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, triggerY, "jules"));
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnWaiting>().Count(w => w.TurnId == TurnFor(triggerY)).ShouldBe(1);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().ShouldNotContain(s => s.TurnId == TurnFor(triggerY));
+
+        // X's hand-off arrives: X runs, and hands the thread to Y when it ends.
+        f.Model.Reply = n => $"answer {n}";
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).IncludeExternalTransports()
+            .InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, triggerX, "jules"));
+
+        var started = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Select(s => s.TurnId).ToList();
+        started.ShouldBe([TurnFor(triggerH), TurnFor(triggerX), TurnFor(triggerY)]);
+        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.InReplyTo).ShouldBe([triggerX, triggerY]);
+    }
+
+    [Fact]
     public async Task a_stale_active_turn_is_closed_and_the_next_one_runs()
     {
         var fam = await f.FamilyAsync(provider: "fake");

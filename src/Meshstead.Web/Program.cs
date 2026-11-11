@@ -37,6 +37,8 @@ builder.Services.AddWolverineHttp();
 // Required; the singleton is built when the host starts, so a missing value stops startup with its message.
 builder.Services.AddSingleton(sp => PublicUrl.Read(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddHostedService<PublicUrlCheck>();
+// Likewise the turn limits: a timeout too short for a tool call to end inside its turn's lease stops startup.
+builder.Services.AddHostedService<TurnSettingsCheck>();
 
 // TLS ends at Traefik on another LAN host. Trust X-Forwarded-* only from the addresses in
 // Meshstead:Proxy:KnownProxies — not even loopback by default.
@@ -67,14 +69,9 @@ builder.Services.AddScoped<ICircleSnapshotSource, MartenCircleSnapshotSource>();
 builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 // One configured value feeds both the turn's own timeout and Wolverine's execution timeout for DecideNext
 // (which sits 30 s above it), so the two cannot drift.
-var turnTimeoutSeconds = builder.Configuration.GetValue("Meshstead:Turns:TimeoutSeconds", (int)TurnSettings.DefaultTimeout.TotalSeconds);
-// How long a tool call may wait for a person's approval before it lapses and is declined.
-var approvalHours = builder.Configuration.GetValue("Meshstead:Approvals:ExpireHours", TurnSettings.DefaultApprovalLifetime.TotalHours);
-builder.Services.AddSingleton(new TurnSettings
-{
-    Timeout = TimeSpan.FromSeconds(turnTimeoutSeconds),
-    ApprovalLifetime = TimeSpan.FromHours(approvalHours),
-});
+var turnSettings = TurnConfiguration.Read(builder.Configuration);
+var turnTimeoutSeconds = (int)turnSettings.Timeout.TotalSeconds;
+builder.Services.AddSingleton(turnSettings);
 builder.Services.AddSingleton<TurnWriter>();
 // When a long thread is summarised; provider and model default to the agent's own.
 builder.Services.AddSingleton(_ =>
@@ -174,7 +171,7 @@ builder.Host.UseWolverine(opts =>
     opts.Discovery.IncludeAssembly(typeof(ExecuteToolHandler).Assembly);
     opts.Policies.Add(new StepTimeoutPolicy(turnTimeoutSeconds + 30, typeof(DecideNext), typeof(CompactThread)));
     // A tool's own timeout is far shorter; this is the backstop for one that ignores it.
-    opts.Policies.Add(new StepTimeoutPolicy(90, typeof(ExecuteTool)));
+    opts.Policies.Add(new StepTimeoutPolicy((int)TurnSettings.ToolExecutionLimit.TotalSeconds, typeof(ExecuteTool)));
 
     // One node. Turns are safe on any number of nodes (each claims its thread under the stream lock),
     // but ordering and live updates are not: see the README, "Running more than one instance".
