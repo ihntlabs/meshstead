@@ -1,0 +1,201 @@
+using System.Diagnostics;
+using System.Text;
+using Docker.DotNet.Models;
+using Meshstead.Sandbox.Protocol;
+
+namespace Meshstead.Sandbox.Tests.Seal;
+
+/// <summary>Time, process, output and memory limits on a command, on real rootless Podman.</summary>
+[Collection("podman")]
+public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
+{
+    private readonly string _prefix = podman.NewPrefix();
+    private readonly string _key = PodmanFixture.NewKey();
+    private PodmanSandboxRunner _runner = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        _runner = await podman.StartRunnerAsync(_prefix);
+        (await Run("true")).ExitCode.ShouldBe(0);   // the container exists before any timed command starts
+    }
+
+    public async ValueTask DisposeAsync() => await podman.RemoveAllAsync(_prefix);
+
+    [Fact]
+    public async Task a_command_over_its_time_is_killed_and_its_children_too()
+    {
+        var clock = Stopwatch.StartNew();
+        var running = Run("(sleep 3011 &) ; sleep 3011", seconds: 2);
+
+        // Control: while it runs, both sleeps are there to be found.
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        (await Count("sleep 3011")).ShouldBe(2);
+
+        var result = await running;
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
+        result.TimedOut.ShouldBeTrue();
+        (await Count("sleep 3011")).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task a_command_that_ignores_term_is_still_stopped()
+    {
+        var clock = Stopwatch.StartNew();
+        var running = Run("trap '' TERM; sleep 3012", seconds: 2);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        (await Count("sleep 3012")).ShouldBe(1);   // control
+
+        var result = await running;
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
+        result.TimedOut.ShouldBeTrue();
+        (await Count("sleep 3012")).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task a_request_abandoned_by_the_core_stops_its_command()
+    {
+        using var abandon = new CancellationTokenSource();
+        var clock = Stopwatch.StartNew();
+        var running = Run("sleep 3013", seconds: 300, ct: abandon.Token);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        (await Count("sleep 3013")).ShouldBe(1);   // control
+
+        abandon.CancelAfter(TimeSpan.FromSeconds(1));
+        await Should.ThrowAsync<OperationCanceledException>(() => running);
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
+        (await Count("sleep 3013")).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task the_command_gets_only_what_is_left_of_the_budget()
+    {
+        var slow = await podman.StartRunnerAsync(_prefix, new SlowStart(TimeSpan.FromSeconds(3)));
+        var clock = Stopwatch.StartNew();
+        var result = await PodmanFixture.Bash(slow, _key, "sleep 3014", seconds: 5);
+        clock.Stop();
+
+        result.TimedOut.ShouldBeTrue();
+        clock.Elapsed.ShouldBeGreaterThan(TimeSpan.FromSeconds(4.5));   // control: the command did run for what was left
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(7));        // about 5, not 3 + 5
+    }
+
+    [Fact]
+    public async Task a_budget_used_up_before_the_container_is_ready_starts_nothing()
+    {
+        var slow = await podman.StartRunnerAsync(_prefix, new SlowStart(TimeSpan.FromSeconds(3)));
+        var result = await PodmanFixture.Bash(slow, _key, "touch started", seconds: 2);
+        result.TimedOut.ShouldBeTrue();
+        (await Run("test -e started")).ExitCode.ShouldBe(1);
+        // Control: with a budget that outlasts the delay, it runs.
+        (await PodmanFixture.Bash(slow, _key, "touch started", seconds: 10)).ExitCode.ShouldBe(0);
+        (await Run("test -e started")).ExitCode.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task a_fork_bomb_is_stopped_by_the_pid_limit()
+    {
+        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var clock = Stopwatch.StartNew();
+        await Run(":(){ :|:& };:", seconds: 10);
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(12));
+
+        // Control: the bomb outlived its command (its first shell returns at once) and holds the container at its limit,
+        // where nothing more can start. A model's next call comes seconds later; give the bomb that long to fill it.
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        var pids = await Pids(id);
+        pids.ShouldBeGreaterThan(podman.Settings(_prefix).PidsLimit / 2);
+        pids.ShouldBeLessThanOrEqualTo(podman.Settings(_prefix).PidsLimit);
+
+        var after = await Run("echo ok");
+        after.ExitCode.ShouldBe(0, after.Stderr);
+        after.Stdout.ShouldBe("ok\n");
+        var replaced = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        replaced.ShouldNotBe(id, "the bombed container was reused");
+        (await Pids(replaced)).ShouldBeLessThan(16);   // the bomb did not come along
+    }
+
+    private async Task<long> Pids(string id)
+    {
+        var stats = new LastStats();
+        await podman.Docker.Containers.GetContainerStatsAsync(id, new ContainerStatsParameters { Stream = false, OneShot = true }, stats);
+        return (long)(stats.Value!.PidsStats!.Current ?? 0);
+    }
+
+    private sealed class LastStats : IProgress<ContainerStatsResponse>
+    {
+        public ContainerStatsResponse? Value { get; private set; }
+        public void Report(ContainerStatsResponse value) => Value = value;
+    }
+
+    [Fact]
+    public async Task output_is_cut_at_the_cap()
+    {
+        var result = await Run("yes | head -c 3000000");
+        result.ExitCode.ShouldBe(0);
+        Encoding.UTF8.GetByteCount(result.Stdout).ShouldBe(SandboxLimits.MaxOutputBytes);
+        result.OutputCut.ShouldBeTrue();
+        result.Stdout.ShouldStartWith("y\ny\n");   // the process-group line is not part of the output
+
+        // Control: output at the cap is not cut.
+        var exact = await Run($"yes | head -c {SandboxLimits.MaxOutputBytes}");
+        Encoding.UTF8.GetByteCount(exact.Stdout).ShouldBe(SandboxLimits.MaxOutputBytes);
+        exact.OutputCut.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task stderr_is_cut_at_its_own_cap()
+    {
+        var result = await Run("yes | head -c 3000000 >&2; echo out");
+        result.Stdout.ShouldBe("out\n");
+        Encoding.UTF8.GetByteCount(result.Stderr).ShouldBe(SandboxLimits.MaxOutputBytes);
+        result.OutputCut.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task output_that_is_not_utf8_is_replaced_not_thrown()
+    {
+        var result = await Run("head -c 100000 /dev/urandom");
+        result.ExitCode.ShouldBe(0);
+        result.Stdout.ShouldContain('�');
+        // Control: UTF-8 comes back as written, NULs included.
+        var text = await Run("printf 'h\\303\\251\\000z'");
+        text.Stdout.ShouldBe("hé\0z");
+    }
+
+    [Fact]
+    public async Task memory_over_the_limit_kills_the_command_not_the_service()
+    {
+        var result = await Run("python3 -c \"x = bytearray(2_000_000_000)\"", seconds: 60);
+        result.ExitCode.ShouldNotBe(0);
+        result.TimedOut.ShouldBeFalse();
+        // Control: well under the limit, the same allocation works.
+        (await Run("python3 -c \"x = bytearray(200_000_000)\"", seconds: 60)).ExitCode.ShouldBe(0);
+        (await Run("echo ok")).Stdout.ShouldBe("ok\n");
+    }
+
+    [Fact]
+    public async Task an_exit_code_is_returned_as_it_is_and_is_not_a_timeout()
+    {
+        var result = await Run("exit 137");
+        result.ExitCode.ShouldBe(137);
+        result.TimedOut.ShouldBeFalse();
+        (await Run("exit 124")).TimedOut.ShouldBeFalse();
+    }
+
+    private Task<RunResult> Run(string command, int seconds = 30, CancellationToken ct = default) =>
+        PodmanFixture.Bash(_runner, _key, command, seconds, ct: ct);
+
+    /// <summary>How many processes in the workspace's container have exactly this command line.</summary>
+    private async Task<int> Count(string commandLine)
+    {
+        var result = await Run($"pgrep -f '^{commandLine}$' | wc -l");
+        result.ExitCode.ShouldBe(0, result.Stderr);
+        return int.Parse(result.Stdout.Trim());
+    }
+
+    private sealed class SlowStart(TimeSpan delay) : IRunnerDelays
+    {
+        public Task BeforeContainerReadyAsync() => Task.Delay(delay);
+        public Task BeforeSnapshotAsync() => Task.CompletedTask;
+    }
+}

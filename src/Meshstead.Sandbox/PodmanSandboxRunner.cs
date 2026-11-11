@@ -1,0 +1,357 @@
+using System.Globalization;
+using System.Reflection;
+using System.Text;
+using Docker.DotNet;
+using Docker.DotNet.Models;
+using Meshstead.Sandbox.Protocol;
+using Microsoft.Extensions.Options;
+
+namespace Meshstead.Sandbox;
+
+/// <summary>
+/// Runs commands as execs in the workspace's sealed container on rootless Podman, through the engine's
+/// Docker-compatible API. Its startup checks (as a hosted service) refuse any engine but rootless Podman that can apply
+/// the memory and pids limits. Nothing a command carries, and nothing it prints, is logged.
+/// </summary>
+sealed class PodmanSandboxRunner(
+    IDockerClient docker,
+    IOptions<SandboxSettings> options,
+    IEngineInfo engine,
+    IRunnerDelays delays,
+    TimeProvider time,
+    ILogger<PodmanSandboxRunner> log) : ISandboxRunner, IHostedService
+{
+    public const string Unreachable =
+        "The container engine at Sandbox:Endpoint can't be reached. The sandbox needs rootless Podman's API socket: as the sandbox user, run systemctl --user enable --now podman.socket, and set Sandbox:Endpoint to that socket (unix:///run/user/<uid>/podman/podman.sock).";
+    public const string NotPodman =
+        "The engine at Sandbox:Endpoint is not Podman. The sandbox runs only on rootless Podman: install it (Debian/Ubuntu: sudo apt install podman uidmap passt), run systemctl --user enable --now podman.socket as the sandbox user, and set Sandbox:Endpoint to that socket.";
+    public const string NotRootless =
+        "Podman at Sandbox:Endpoint runs as root. The sandbox runs only on rootless Podman: set Sandbox:Endpoint to the sandbox user's own socket (as that user: systemctl --user enable --now podman.socket; unix:///run/user/<uid>/podman/podman.sock).";
+    public const string NoLimits =
+        "Rootless Podman can't apply the sandbox's memory and pids limits: the cgroup controllers are not delegated to the sandbox user. Delegate them (a systemd drop-in for user@.service with Delegate=memory pids cpu), then log the sandbox user in again.";
+    public const string CpuNotEnforced = "The CPU limit is not enforced: the cpu controller is not delegated to the sandbox user.";
+
+    /// <summary>
+    /// Prints the process group id as seen inside the container, then becomes GNU timeout, which makes itself the leader
+    /// of a new process group and signals that whole group: <c>$0</c> is the time left, <c>"$@"</c> the command.
+    /// </summary>
+    internal const string Wrapper = "echo $$; exec timeout --signal=TERM --kill-after=2 \"$0\" \"$@\"";
+    /// <summary>How GNU timeout ends when its TERM worked (124) or its KILL was needed (128 + 9).</summary>
+    private const int TimeoutExit = 124, KilledExit = 137;
+    /// <summary>A command given less than this is not started: timeout reads a duration of 0 as "no limit".</summary>
+    private static readonly TimeSpan MinimumCommandTime = TimeSpan.FromMilliseconds(10);
+    /// <summary>How long after its timeout an exec may still be running before its container is removed.</summary>
+    private static readonly TimeSpan Backstop = TimeSpan.FromSeconds(10);
+    /// <summary>How long an abandoned command's process group has to end before its container is removed.</summary>
+    private static readonly TimeSpan AbandonGrace = TimeSpan.FromSeconds(5);
+
+    private static readonly string Version =
+        typeof(PodmanSandboxRunner).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+
+    private readonly SandboxSettings _settings = options.Value;
+    private IReadOnlyList<string> _warnings = [];
+    private SealFlags? _seal;
+    private WorkspaceContainers? _containers;
+
+    internal SealFlags Seal => _seal ?? throw new InvalidOperationException("The sandbox runner has not started.");
+    internal WorkspaceContainers Containers => _containers ?? throw new InvalidOperationException("The sandbox runner has not started.");
+
+    /// <summary>The startup checks. Each failure stops the host with a message that names the fix.</summary>
+    public async Task StartAsync(CancellationToken ct)
+    {
+        EngineInfo info;
+        try
+        {
+            info = await engine.GetAsync(ct);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException(Unreachable, e);
+        }
+        if (!info.IsPodman) throw new InvalidOperationException(NotPodman);
+        if (!info.Rootless) throw new InvalidOperationException(NotRootless);
+        if (!info.MemoryLimit || !info.PidsLimit) throw new InvalidOperationException(NoLimits);
+        if (!info.CpuLimit)
+        {
+            _warnings = [CpuNotEnforced];
+            log.LogWarning(CpuNotEnforced);
+        }
+        _seal = new SealFlags(_settings, info.CpuLimit);
+        _containers = new WorkspaceContainers(docker, _settings, _seal, log);
+    }
+
+    public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
+
+    public async Task<SandboxStatus> StatusAsync(CancellationToken ct)
+    {
+        bool present;
+        try
+        {
+            await docker.Images.InspectImageAsync(_settings.Image, ct);
+            present = true;
+        }
+        catch (DockerImageNotFoundException)
+        {
+            present = false;
+        }
+        catch (DockerApiException e) when (e.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            present = false;
+        }
+        return new SandboxStatus(Version, present, _warnings);
+    }
+
+    /// <summary>Checkpoints arrive in Task 5; until then there is none to restore.</summary>
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => Task.FromResult(false);
+
+    public async Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct)
+    {
+        var containers = Containers;
+        var start = time.GetTimestamp();
+
+        // Getting the container ready counts against the request's budget; running out of it here starts nothing.
+        string id;
+        using (var budget = new CancellationTokenSource(spec.Timeout, time))
+        using (var ready = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token))
+        {
+            try
+            {
+                await delays.BeforeContainerReadyAsync().WaitAsync(ready.Token);
+                id = await containers.EnsureAsync(spec.Workspace, ready.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && budget.IsCancellationRequested)
+            {
+                return NotStarted();
+            }
+        }
+
+        // Task 5 makes the checkpoint here, against the same budget.
+        var left = spec.Timeout - time.GetElapsedTime(start);
+        if (left < MinimumCommandTime) return NotStarted();
+        ct.ThrowIfCancellationRequested();
+        return await ExecAsync(spec, id, left, ct);
+    }
+
+    private static RunResult NotStarted() => new(TimeoutExit, "", "", TimedOut: true, OutputCut: false);
+
+    private async Task<RunResult> ExecAsync(RunSpec spec, string id, TimeSpan left, CancellationToken ct)
+    {
+        List<string> argv = ["sh", "-c", Wrapper, Seconds(left), .. spec.Argv];
+        // No Env here: an exec gets the container's environment, which the seal fixes to exactly four variables.
+        var exec = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+        {
+            AttachStdin = true,
+            AttachStdout = true,
+            AttachStderr = true,
+            User = SealFlags.User,
+            WorkingDir = SealFlags.WorkspacePath,
+            Cmd = argv,
+        }, CancellationToken.None);
+
+        var started = time.GetTimestamp();
+        using var stream = await docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters(), CancellationToken.None);
+        var output = new CapturedOutput(spec.MaxOutputBytes);
+        var pumping = PumpAsync(stream, output);
+        _ = FeedAsync(stream, spec.Stdin);
+
+        using var backstop = new CancellationTokenSource(left + Backstop, time);
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct, backstop.Token);
+        try
+        {
+            await pumping.WaitAsync(waiting.Token);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            await AbandonAsync(spec.Workspace, id, output, pumping, stream);
+            throw new OperationCanceledException("The request was abandoned.", ct);
+        }
+        catch (OperationCanceledException)
+        {
+            log.LogWarning("A command in {Workspace} outlived its timeout; removing the container", spec.Workspace);
+            await Containers.RemoveAsync(id);
+            await SettleAsync(pumping, stream);
+            return output.Result(KilledExit, timedOut: true);
+        }
+
+        var ran = time.GetElapsedTime(started);
+        var exit = await ExitCodeAsync(exec.ID);
+        // Decided by the clock: a command the memory limit killed also ends 137, and one may exit 124 by itself.
+        var timedOut = ran >= left && exit is TimeoutExit or KilledExit;
+        return output.Result(exit ?? -1, timedOut);
+    }
+
+    /// <summary>Kills the command's process group; if that does not end it within the grace, removes the container.</summary>
+    private async Task AbandonAsync(string workspace, string id, CapturedOutput output, Task pumping, MultiplexedStream stream)
+    {
+        var grace = Task.Delay(AbandonGrace, time);
+        if (output.ProcessGroup is { } group)
+        {
+            try
+            {
+                await KillGroupAsync(id, group).WaitAsync(AbandonGrace, time);
+            }
+            catch (Exception e)
+            {
+                log.LogWarning("Could not kill an abandoned command in {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
+            }
+        }
+        if (await Task.WhenAny(pumping, grace) == pumping)
+        {
+            log.LogInformation("Stopped an abandoned command in {Workspace}", workspace);
+            return;
+        }
+        log.LogWarning("An abandoned command in {Workspace} did not stop; removing the container", workspace);
+        await Containers.RemoveAsync(id);
+        await SettleAsync(pumping, stream);
+    }
+
+    private async Task KillGroupAsync(string id, int group)
+    {
+        var kill = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+        {
+            AttachStdout = true,
+            AttachStderr = true,
+            User = SealFlags.User,
+            Cmd = ["/usr/bin/kill", "-KILL", "--", "-" + group.ToString(CultureInfo.InvariantCulture)],
+        }, CancellationToken.None);
+        using var stream = await docker.Exec.StartContainerExecAsync(kill.ID, new ContainerExecStartParameters(), CancellationToken.None);
+        await stream.ReadOutputToEndAsync(CancellationToken.None);
+    }
+
+    /// <summary>The exec's exit code once the engine has recorded it; null when the exec is gone (its container was removed).</summary>
+    private async Task<int?> ExitCodeAsync(string execId)
+    {
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            ContainerExecInspectResponse inspect;
+            try
+            {
+                inspect = await docker.Exec.InspectContainerExecAsync(execId, CancellationToken.None);
+            }
+            catch (DockerApiException)
+            {
+                return null;
+            }
+            if (!inspect.Running) return inspect.ExitCode is { } code ? (int)code : null;
+            await Task.Delay(TimeSpan.FromMilliseconds(50), time);
+        }
+        return null;
+    }
+
+    /// <summary>Reads both streams to the end. Never throws: a broken stream is the end of the output.</summary>
+    private static async Task PumpAsync(MultiplexedStream stream, CapturedOutput output)
+    {
+        var buffer = new byte[81920];
+        try
+        {
+            while (true)
+            {
+                var read = await stream.ReadOutputAsync(buffer, 0, buffer.Length, CancellationToken.None);
+                if (read.EOF) return;
+                output.Add(read.Target, buffer.AsSpan(0, read.Count));
+            }
+        }
+        catch (Exception)
+        {
+            // The stream was closed under us (container removed, stream disposed): what was read is the output.
+        }
+    }
+
+    /// <summary>Writes stdin and closes it, so the command sees its end. A command that never reads it does not hold the run.</summary>
+    private static async Task FeedAsync(MultiplexedStream stream, string? stdin)
+    {
+        try
+        {
+            if (!string.IsNullOrEmpty(stdin))
+            {
+                var bytes = Encoding.UTF8.GetBytes(stdin);
+                await stream.WriteAsync(bytes, 0, bytes.Length, CancellationToken.None);
+            }
+            stream.CloseWrite();
+        }
+        catch (Exception)
+        {
+            // The command ended without reading all of it.
+        }
+    }
+
+    /// <summary>
+    /// Gives the reader a moment to see the end of a stream whose container was just removed; if it does not, closes
+    /// the stream under it. Either way the reader has stopped when this returns, so the output can be read.
+    /// </summary>
+    private async Task SettleAsync(Task pumping, MultiplexedStream stream)
+    {
+        try
+        {
+            await pumping.WaitAsync(AbandonGrace, time);
+        }
+        catch (TimeoutException)
+        {
+            stream.Dispose();
+            await pumping;
+        }
+    }
+
+    private static string Seconds(TimeSpan left) =>
+        Math.Round(left.TotalSeconds, 3, MidpointRounding.ToZero).ToString("0.###", CultureInfo.InvariantCulture) + "s";
+
+    /// <summary>
+    /// Both output streams, each kept up to its cap and drained past it (so the command never blocks on a full pipe).
+    /// The first line of stdout is the process group id the wrapper prints; it is read off before any output is kept.
+    /// </summary>
+    private sealed class CapturedOutput(int max)
+    {
+        private const int MaxGroupLine = 32;
+        private readonly MemoryStream _stdout = new();
+        private readonly MemoryStream _stderr = new();
+        private readonly List<byte> _groupLine = [];
+        private bool _groupRead;
+        private bool _stdoutCut, _stderrCut;
+        private volatile object? _group;
+
+        public int? ProcessGroup => _group as int?;
+
+        public void Add(MultiplexedStream.TargetStream target, ReadOnlySpan<byte> data)
+        {
+            if (target == MultiplexedStream.TargetStream.StandardError)
+            {
+                Keep(_stderr, ref _stderrCut, data);
+                return;
+            }
+            if (!_groupRead)
+            {
+                var newline = data.IndexOf((byte)'\n');
+                var part = newline < 0 ? data : data[..newline];
+                if (_groupLine.Count + part.Length > MaxGroupLine)
+                {
+                    // Not the wrapper's line: keep it all as output, with no group to kill.
+                    _groupRead = true;
+                    Keep(_stdout, ref _stdoutCut, [.. _groupLine]);
+                    Keep(_stdout, ref _stdoutCut, data);
+                    return;
+                }
+                _groupLine.AddRange(part);
+                if (newline < 0) return;
+                _groupRead = true;
+                if (int.TryParse(Encoding.ASCII.GetString([.. _groupLine]), NumberStyles.None, CultureInfo.InvariantCulture, out var group) && group > 1)
+                    _group = group;
+                data = data[(newline + 1)..];
+            }
+            Keep(_stdout, ref _stdoutCut, data);
+        }
+
+        private void Keep(MemoryStream into, ref bool cut, ReadOnlySpan<byte> data)
+        {
+            var room = max - (int)into.Length;
+            if (data.Length > room) cut = true;
+            if (room > 0) into.Write(data[..Math.Min(room, data.Length)]);
+        }
+
+        public RunResult Result(int exitCode, bool timedOut) => new(
+            exitCode,
+            OutputText.Decode(_stdout.GetBuffer().AsSpan(0, (int)_stdout.Length), _stdoutCut),
+            OutputText.Decode(_stderr.GetBuffer().AsSpan(0, (int)_stderr.Length), _stderrCut),
+            timedOut,
+            _stdoutCut || _stderrCut);
+    }
+}

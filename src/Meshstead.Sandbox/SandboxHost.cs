@@ -1,4 +1,6 @@
+using Docker.DotNet;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Meshstead.Sandbox;
 
@@ -37,6 +39,24 @@ public static class SandboxHost
         SandboxApi.Map(app);
     }
 
-    // Task 3 registers the Podman runner here, with its engine checks (and Task 4 the idle reaper).
-    private static void AddEngineRunner(WebApplicationBuilder builder) { }
+    /// <summary>
+    /// The Podman runner, its engine and its startup checks (Task 4 adds the idle reaper). Registered only here, so a
+    /// test host with its own runner needs no engine. A test may replace <see cref="IEngineInfo"/> or
+    /// <see cref="IRunnerDelays"/> after this has run.
+    /// </summary>
+    private static void AddEngineRunner(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        services.TryAddSingleton<IEngineInfo, PodmanEngineInfo>();
+        services.TryAddSingleton<IRunnerDelays, NoRunnerDelays>();
+        services.TryAddSingleton<IDockerClient>(sp => new DockerClientBuilder()
+            .WithEndpoint(new Uri(sp.GetRequiredService<IOptions<SandboxSettings>>().Value.Endpoint))
+            // A command runs for minutes; each call is bounded by its own token, not by an HTTP timeout.
+            .WithTimeout(Timeout.InfiniteTimeSpan)
+            .Build());
+        services.AddSingleton<PodmanSandboxRunner>();
+        services.AddSingleton<ISandboxRunner>(sp => sp.GetRequiredService<PodmanSandboxRunner>());
+        // The runner's StartAsync is the engine check: the host does not start on anything but rootless Podman.
+        services.AddHostedService(sp => sp.GetRequiredService<PodmanSandboxRunner>());
+    }
 }

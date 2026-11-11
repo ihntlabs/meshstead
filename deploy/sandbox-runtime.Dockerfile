@@ -1,0 +1,24 @@
+# The image every workspace container runs. Built for the host's own architecture (arm64 or amd64): the base is a
+# multi-arch manifest and every package comes from Debian, so nothing here is pinned to one architecture.
+#
+#   podman build -f deploy/sandbox-runtime.Dockerfile -t localhost/meshstead-sandbox-runtime:local deploy
+#
+# The sandbox service creates each container from it with its own flags (no network, read-only root, every
+# capability dropped, user 10001:10001, one volume at /workspace); nothing in this file loosens them.
+FROM docker.io/library/debian:bookworm-slim
+
+# procps gives pgrep and ps, which agents (and the seal suite) use to see what is still running.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash coreutils findutils tar gzip python3 python3-venv python3-pip nodejs npm git curl jq ca-certificates procps \
+ && rm -rf /var/lib/apt/lists/*
+
+# The sandbox user. A new named volume mounted at /workspace takes this folder's ownership the first time.
+RUN groupadd --gid 10001 agent \
+ && useradd --uid 10001 --gid 10001 --home-dir /workspace --no-create-home --shell /bin/bash agent \
+ && mkdir /workspace \
+ && chown 10001:10001 /workspace \
+ && printf 'meshstead-sandbox-runtime\n' > /etc/meshstead-sandbox-image
+
+USER 10001:10001
+WORKDIR /workspace

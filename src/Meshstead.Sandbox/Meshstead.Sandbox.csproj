@@ -6,6 +6,9 @@
     <ProjectReference Include="..\Meshstead.SandboxProtocol\Meshstead.SandboxProtocol.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Docker.DotNet.Enhanced" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Meshstead.Sandbox.Tests" />
   </ItemGroup>
 </Project>
