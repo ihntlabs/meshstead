@@ -2,6 +2,10 @@
 #   cd /srv/meshstead && docker compose up -d --build
 # The project name decides the volume names (<name>_core-data, <name>_pg-data). An install that was
 # called Porchlight keeps its data by setting COMPOSE_PROJECT_NAME=porchlight in deploy/.env (README).
+# Networks: postgres sits on `db` and the sandbox service on `sandbox`, both internal (no route out); only core is on
+# the default network too (it publishes 8780 and calls model providers). The sandbox service holds only the socket of
+# a rootless Podman that belongs to an unprivileged host user (README, "The sandbox"); workspace containers live there,
+# not in Docker.
 name: ${COMPOSE_PROJECT_NAME:-meshstead}
 
 services:
@@ -19,7 +23,10 @@ services:
     volumes:
       - core-data:/data
     env_file: .env
+    networks: [default, db, sandbox]
     environment:
+      Meshstead__Sandbox__Url: "http://sandbox:8090"
+      Meshstead__Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:?set MESHSTEAD_SANDBOX_TOKEN in .env}"
       ConnectionStrings__Meshstead: "Host=postgres;Port=5432;Database=${MESHSTEAD_DB:-meshstead};Username=${MESHSTEAD_DB_USER:-meshstead};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
     depends_on:
       postgres:
@@ -37,6 +44,7 @@ services:
   postgres:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
+    networks: [db]
     environment:
       POSTGRES_USER: "${MESHSTEAD_DB_USER:-meshstead}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
@@ -50,6 +58,51 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+
+  sandbox:
+    build:
+      context: ..
+      dockerfile: deploy/sandbox.Dockerfile
+    image: meshstead-sandbox:local
+    restart: unless-stopped
+    # dotnet as PID 1 ignores its own abort: a failed start (Podman unreachable) would spin instead of exiting and
+    # being restarted. An init process as PID 1 lets it exit.
+    init: true
+    # The host user that owns the Podman socket: the container can use that socket and nothing else of the host's.
+    user: "${MESHSTEAD_SANDBOX_UID:?set MESHSTEAD_SANDBOX_UID in .env}:${MESHSTEAD_SANDBOX_GID:?set MESHSTEAD_SANDBOX_GID in .env}"
+    networks: [sandbox]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      # Long form, so a missing socket fails the start: the short form would create a root-owned directory in its place.
+      - type: bind
+        source: "${MESHSTEAD_PODMAN_SOCK:?set MESHSTEAD_PODMAN_SOCK in .env}"
+        target: /run/podman/podman.sock
+        bind:
+          create_host_path: false
+    # No env_file: the sandbox gets its token and its engine, nothing of the database's or the providers'.
+    environment:
+      Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:?set MESHSTEAD_SANDBOX_TOKEN in .env}"
+      Sandbox__Endpoint: "unix:///run/podman/podman.sock"
+      ASPNETCORE_URLS: "http://+:8090"
+    cpus: 1
+    mem_limit: 512m
+    healthcheck:
+      # As core's: bash /dev/tcp, since the image has no curl. /health needs no token.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8090 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '^ok' <&3"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+networks:
+  db:
+    internal: true
+  sandbox:
+    internal: true
 
 volumes:
   core-data:
