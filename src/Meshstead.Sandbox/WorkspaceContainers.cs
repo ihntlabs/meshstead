@@ -26,6 +26,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// </summary>
     public static readonly TimeSpan RemoveTimeout = TimeSpan.FromSeconds(10);
 
+    public const string PreemptFailed = "The workspace's container could not be removed, so nothing was done in its place.";
+
     /// <summary>One entry per workspace key used since the service started (a few fields each; never removed, so a key always has one lock).</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Workspace> _workspaces = new(StringComparer.Ordinal);
 
@@ -98,7 +100,9 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// <summary>
     /// For a restore. Holds new commands out and does not wait for those in flight: it removes the workspace's
     /// container, which ends them (their calls answer as failed or timed out), then runs <paramref name="work"/> with
-    /// no container there. Commands held out start, in a new container, when it returns.
+    /// no container there. Commands held out start, in a new container, when it returns. When the container cannot be
+    /// confirmed gone (the engine does not answer the removal, or refuses it), <paramref name="work"/> is not run and
+    /// this throws.
     /// </summary>
     public async Task<T> PreemptAsync<T>(string workspace, Func<Task<T>> work, CancellationToken ct)
     {
@@ -115,7 +119,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                     if (await InspectAsync(SandboxNames.Container(settings.Prefix, workspace), ct) is { } existing)
                     {
                         log.LogInformation("Removing the container for {Workspace}, ending what runs in it", workspace);
-                        await RemoveAsync(existing.ID);
+                        // The work (a restore) must never run while the old container could still write the volume.
+                        if (!await RemoveAsync(existing.ID)) throw new InvalidOperationException(PreemptFailed);
                     }
                 }
                 finally
@@ -337,19 +342,57 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     }
 
     /// <summary>Removes the container, ending whatever runs in it. The volume stays. Never takes longer than <see cref="RemoveTimeout"/>.</summary>
-    public async Task RemoveAsync(string id)
+    /// <returns>True when the container is gone (removed, or already not there); false when the engine did not answer in time.</returns>
+    public async Task<bool> RemoveAsync(string id)
     {
         using var bound = new CancellationTokenSource(RemoveTimeout, time);
         try
         {
             await docker.Containers.RemoveContainerAsync(id, new ContainerRemoveParameters { Force = true }, bound.Token);
+            return true;
         }
         catch (DockerContainerNotFoundException)
         {
+            return true;
         }
         catch (OperationCanceledException) when (bound.IsCancellationRequested)
         {
             log.LogWarning("The engine did not remove container {ContainerId} within {Seconds} s", id[..Math.Min(12, id.Length)], RemoveTimeout.TotalSeconds);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The fallback for a command that could not be stopped on its own (its process group killed, or none known):
+    /// removes the container only when that command, counted in flight by <see cref="UseAsync"/>, is the only one in
+    /// it, decided under the key's lock so no command can join in the meantime. With other commands in flight the
+    /// container stays; a leftover runaway is caught by the pids check or the idle reap once the workspace is quiet.
+    /// Waiting for the lock is bounded by <see cref="RemoveTimeout"/> (a lock held that long means a command is getting
+    /// ready, so the workspace is not quiet).
+    /// </summary>
+    /// <returns>True when the container was removed.</returns>
+    public async Task<bool> RemoveIfAloneAsync(string workspace, string id)
+    {
+        var w = For(workspace);
+        if (!await w.Container.WaitAsync(RemoveTimeout))
+        {
+            log.LogWarning("The container for {Workspace} is busy; leaving it", workspace);
+            return false;
+        }
+        try
+        {
+            int inFlight;
+            lock (w) inFlight = w.InFlight;
+            if (inFlight > 1)
+            {
+                log.LogWarning("Leaving the container for {Workspace}: {Others} other commands run in it", workspace, inFlight - 1);
+                return false;
+            }
+            return await RemoveAsync(id);
+        }
+        finally
+        {
+            w.Container.Release();
         }
     }
 

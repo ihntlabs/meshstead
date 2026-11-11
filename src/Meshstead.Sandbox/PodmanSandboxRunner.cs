@@ -176,9 +176,9 @@ sealed class PodmanSandboxRunner(
         catch (OperationCanceledException)
         {
             // The engine may have started the command without answering; with no process group to kill, only removing
-            // the container is sure to end it.
-            log.LogWarning("Starting a command in {Workspace} got no answer; removing the container", spec.Workspace);
-            await Containers.RemoveAsync(id);
+            // the container is sure to end it, and that is done only when no other command runs in it.
+            log.LogWarning("Starting a command in {Workspace} got no answer", spec.Workspace);
+            await Containers.RemoveIfAloneAsync(spec.Workspace, id);
             if (ct.IsCancellationRequested) throw new OperationCanceledException("The request was abandoned.", ct);
             return NotStarted() with { ExitCode = KilledExit };
         }
@@ -198,8 +198,9 @@ sealed class PodmanSandboxRunner(
         }
         catch (OperationCanceledException)
         {
-            log.LogWarning("A command in {Workspace} outlived its timeout; removing the container", spec.Workspace);
-            await Containers.RemoveAsync(id);
+            log.LogWarning("A command in {Workspace} outlived its timeout", spec.Workspace);
+            await KillGroupAsync(spec.Workspace, id, output);
+            await Containers.RemoveIfAloneAsync(spec.Workspace, id);
             await SettleAsync(pumping, stream);
             return output.Result(KilledExit, timedOut: true);
         }
@@ -211,30 +212,37 @@ sealed class PodmanSandboxRunner(
         return output.Result(exit ?? -1, timedOut);
     }
 
-    /// <summary>Kills the command's process group; if that does not end it within the grace, removes the container.</summary>
+    /// <summary>
+    /// Kills the command's process group; if that does not end it within the grace, removes the container, but only
+    /// when no other command runs in it.
+    /// </summary>
     private async Task AbandonAsync(string workspace, string id, CapturedOutput output, Task pumping, MultiplexedStream stream)
     {
         var grace = Task.Delay(AbandonGrace, time);
-        if (output.ProcessGroup is { } group)
-        {
-            try
-            {
-                using var bound = new CancellationTokenSource(AbandonGrace, time);
-                await KillGroupAsync(id, group, bound.Token).WaitAsync(bound.Token);
-            }
-            catch (Exception e)
-            {
-                log.LogWarning("Could not kill an abandoned command in {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
-            }
-        }
+        await KillGroupAsync(workspace, id, output);
         if (await Task.WhenAny(pumping, grace) == pumping)
         {
             log.LogInformation("Stopped an abandoned command in {Workspace}", workspace);
             return;
         }
-        log.LogWarning("An abandoned command in {Workspace} did not stop; removing the container", workspace);
-        await Containers.RemoveAsync(id);
+        log.LogWarning("An abandoned command in {Workspace} did not stop", workspace);
+        await Containers.RemoveIfAloneAsync(workspace, id);
         await SettleAsync(pumping, stream);
+    }
+
+    /// <summary>Kills this command's process group, when it is known; never throws, and never takes longer than the abandon grace.</summary>
+    private async Task KillGroupAsync(string workspace, string id, CapturedOutput output)
+    {
+        if (output.ProcessGroup is not { } group) return;
+        try
+        {
+            using var bound = new CancellationTokenSource(AbandonGrace, time);
+            await KillGroupAsync(id, group, bound.Token).WaitAsync(bound.Token);
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("Could not kill a command's process group in {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
+        }
     }
 
     private async Task KillGroupAsync(string id, int group, CancellationToken bound)

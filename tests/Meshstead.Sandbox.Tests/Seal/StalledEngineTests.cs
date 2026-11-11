@@ -64,6 +64,105 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(2 + 10 + 10 + 3));   // budget, backstop, the removal's own bound
     }
 
+    // ---- a stuck command and the other commands in its workspace --------------------------------------------
+    //
+    // The fallback removals (exec start unanswered; a stream that outlives the backstop; an abandoned command whose
+    // stream does not end within the grace) are reached here by a stalled engine. With a real engine the stream ends
+    // when the exec's own process does, which GNU timeout and the group kill make sure of.
+
+    /// <summary>The ways a command gets stuck, each reaching one fallback removal.</summary>
+    public static TheoryData<string> Stuck => ["start stalls", "start stalls, abandoned", "stream hangs", "stream hangs, abandoned"];
+
+    [Theory]
+    [MemberData(nameof(Stuck))]
+    public async Task a_stuck_command_does_not_end_the_other_commands(string stuck)
+    {
+        var (runner, docker, id) = await UnarmedRunner();
+        var sibling = PodmanFixture.Bash(runner, _key, "sleep 25; echo done", seconds: 60);
+        await WaitForAsync(id, "^sleep 25$");   // its exec has started: the stall below does not reach it
+
+        await RunStuck(runner, docker, stuck);
+        var result = await sibling.WaitAsync(Hung);
+        result.ExitCode.ShouldBe(0, result.Stderr);
+        result.Stdout.ShouldBe("done\n");
+        (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeTrue();
+    }
+
+    [Theory]
+    [MemberData(nameof(Stuck))]
+    public async Task a_stuck_command_with_no_other_command_still_removes_the_container(string stuck)
+    {
+        // Control for the test above: alone, the fallback removal happens where Task 3 put it.
+        var (runner, docker, id) = await UnarmedRunner();
+        await RunStuck(runner, docker, stuck);
+        await Should.ThrowAsync<DockerContainerNotFoundException>(() => podman.Docker.Containers.InspectContainerAsync(id));
+    }
+
+    private async Task RunStuck(PodmanSandboxRunner runner, StallingDocker docker, string stuck)
+    {
+        docker.Stall([stuck.StartsWith("start", StringComparison.Ordinal) ? nameof(IExecOperations.StartContainerExecAsync) : HangStream]);
+        if (stuck.EndsWith("abandoned", StringComparison.Ordinal))
+        {
+            using var abandon = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await Should.ThrowAsync<OperationCanceledException>(() =>
+                PodmanFixture.Bash(runner, _key, "sleep 3045", seconds: 300, ct: abandon.Token).WaitAsync(Hung));
+        }
+        else
+        {
+            (await PodmanFixture.Bash(runner, _key, "sleep 3045", seconds: 2).WaitAsync(Hung)).TimedOut.ShouldBeTrue();
+        }
+    }
+
+    /// <summary>A runner whose container exists and whose engine stalls nothing until the test arms it.</summary>
+    private async Task<(PodmanSandboxRunner, StallingDocker, string)> UnarmedRunner()
+    {
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        return (runner, docker, await runner.Containers.EnsureAsync(_key, CancellationToken.None));
+    }
+
+    private async Task WaitForAsync(string id, string pattern)
+    {
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var exec = await podman.Docker.Exec.CreateContainerExecAsync(id, new Docker.DotNet.Models.ContainerExecCreateParameters
+            {
+                AttachStdout = true, AttachStderr = true, User = SealFlags.User, Cmd = ["pgrep", "-f", pattern],
+            });
+            using (var stream = await podman.Docker.Exec.StartContainerExecAsync(exec.ID, new Docker.DotNet.Models.ContainerExecStartParameters()))
+                await stream.ReadOutputToEndAsync(CancellationToken.None);
+            await Task.Delay(100);
+            if ((await podman.Docker.Exec.InspectContainerExecAsync(exec.ID)).ExitCode == 0) return;
+        }
+        throw new TimeoutException($"No process matching {pattern} started.");
+    }
+
+    [Fact]
+    public async Task a_preempt_whose_remove_stalls_does_not_run_its_work()
+    {
+        // A restore must never run while the old container could still write the volume.
+        var runner = await Runner(nameof(IContainerOperations.RemoveContainerAsync));
+        var ran = false;
+        var clock = Stopwatch.StartNew();
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
+            runner.Containers.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung));
+        ran.ShouldBeFalse();
+        ex.Message.ShouldContain("could not be removed");
+        clock.Elapsed.ShouldBeLessThan(WorkspaceContainers.RemoveTimeout + TimeSpan.FromSeconds(5));
+        // The failed preempt holds nothing out afterwards.
+        (await PodmanFixture.Bash(runner, _key, "echo ran", seconds: 10).WaitAsync(Hung)).Stdout.ShouldBe("ran\n");
+    }
+
+    [Fact]
+    public async Task the_same_runner_without_a_stall_preempts()
+    {
+        // Control: the stalling wrapper, with nothing stalled, removes the container and runs the work.
+        var runner = await Runner();
+        var ran = false;
+        await runner.Containers.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung);
+        ran.ShouldBeTrue();
+    }
+
     [Fact]
     public async Task the_same_runner_without_a_stall_runs()
     {
@@ -133,7 +232,9 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
 
         protected override object? Invoke(MethodInfo? method, object?[]? args)
         {
-            if (!_stalled().Contains(method!.Name)) return method.Invoke(_inner, args);
+            if (method!.Name == nameof(IExecOperations.StartContainerExecAsync) && _stalled().Contains(HangStream))
+                return HangAsync((Task<MultiplexedStream>)method.Invoke(_inner, args)!);
+            if (!_stalled().Contains(method.Name)) return method.Invoke(_inner, args);
             var ct = args!.OfType<CancellationToken>().LastOrDefault();
             var type = method.ReturnType;
             if (type == typeof(Task)) return Never(ct);
@@ -143,10 +244,51 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
 
         private static async Task Never(CancellationToken ct) => await Task.Delay(Timeout.Infinite, ct);
 
+        /// <summary>The exec really starts; the stream handed back never ends until it is disposed.</summary>
+        private static async Task<MultiplexedStream> HangAsync(Task<MultiplexedStream> started) =>
+            new(new HungStream(await started), multiplexed: true);
+
         private static async Task<TResult> NeverOf<TResult>(CancellationToken ct)
         {
             await Task.Delay(Timeout.Infinite, ct);
             throw new InvalidOperationException("unreachable");
         }
+    }
+
+    /// <summary>Stalled-set entry: the exec's output stream is replaced by one that never ends.</summary>
+    private const string HangStream = "hang the exec's stream";
+
+    /// <summary>Reads wait until it is disposed, then see the end; writes are dropped. Disposing it disposes the real stream.</summary>
+    private sealed class HungStream(MultiplexedStream real) : Stream
+    {
+        private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+        {
+            await _disposed.Task.WaitAsync(ct);
+            return 0;
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default) =>
+            new(ReadAsync([], 0, 0, ct));
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken ct) => Task.CompletedTask;
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _disposed.TrySetResult()) real.Dispose();
+            base.Dispose(disposing);
+        }
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) { }
     }
 }
