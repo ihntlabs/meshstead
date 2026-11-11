@@ -51,6 +51,20 @@ public sealed record ApprovalNeed(string Reason, Scope Target)
     /// </summary>
     public string? Failure { get; private init; }
 
+    /// <summary>
+    /// What "allow for this turn" would cover. Null: the card does not offer it. Carried, and not yet acted on (Task 18).
+    /// </summary>
+    public string? TurnKey { get; init; }
+
+    /// <summary>
+    /// The narrowest thing "always allow" would cover; never the whole tool. Null: this can never be standing-approved.
+    /// Carried, and not yet acted on (Task 19).
+    /// </summary>
+    public string? StandingKey { get; init; }
+
+    /// <summary>One line, shown beside the standing rule in the person's settings (Task 19).</summary>
+    public string? StandingLabel { get; init; }
+
     /// <summary>Declines the call before anyone is asked: it fails with <paramref name="message"/> and does not run.</summary>
     public static ApprovalNeed Fails(string message) => new(message, default) { Failure = message };
 }
