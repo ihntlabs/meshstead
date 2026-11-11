@@ -83,17 +83,13 @@ internal static class CommandRun
     /// danger the card does not name, or a part of the command it does not show. The target is the workspace's scope, so
     /// in a person's workspace only that person approves; in a room's, the asker or an admin in that room.
     /// With exactly one danger the need may be widened to that one rule: for the turn, and (only in a person's own
-    /// workspace) always. With two or more it can only be approved once.
+    /// workspace) always. With two or more it can only be approved once. The caller bounds <paramref name="shown"/>:
+    /// <c>terminal</c> refuses a command over 32,000 bytes, and <c>execute_code</c> refuses dangerous code over that.
     /// </summary>
     public static ApprovalNeed? Danger(TurnContext ctx, string shown)
     {
         var findings = DangerousCommands.Check(shown);
         if (findings.Count == 0) return null;
-        // A command is already within this; bash code may not be, and the card must show all of it.
-        if (OverBytes(shown, SandboxLimits.MaxCommandBytes))
-            return ApprovalNeed.Fails(
-                $"This code needs approval and is too long to be shown in full: keep it under {Bytes(SandboxLimits.MaxCommandBytes)} bytes.");
-
         var workspace = Workspaces.For(ctx);
         var reason = string.Join("\n", findings.Select(f => f.Reason)) + "\n\n" + shown;
         if (findings.Count > 1) return new ApprovalNeed(reason, workspace.Scope);

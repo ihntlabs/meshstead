@@ -333,6 +333,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
 
         terminal.Outcome.ShouldBe(ToolOutcome.Failed);
         terminal.Content.ShouldBe("terminal waited too long to start and was not run.");
+        code.Outcome.ShouldBe(ToolOutcome.Failed);
         code.Content.ShouldBe("execute_code waited too long to start and was not run.");
         Sandbox.Runs.ShouldBeEmpty();
     }

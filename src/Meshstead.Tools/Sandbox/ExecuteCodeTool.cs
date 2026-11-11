@@ -32,7 +32,13 @@ public sealed class ExecuteCodeTool : ITool
     {
         if (await Workspaces.GuardAsync(ctx, services, ct) is { } refused) return refused;
         if (!TryRead(call, services, out var program, out var error)) return ApprovalNeed.Fails(error);
-        return program.Language == "bash" ? CommandRun.Danger(ctx, program.Code) : null;
+        if (program.Language != "bash") return null;
+        var need = CommandRun.Danger(ctx, program.Code);
+        // Code is stdin and may be far longer than a command; a card must still show all of it.
+        if (need is not null && CommandRun.OverBytes(program.Code, SandboxLimits.MaxCommandBytes))
+            return ApprovalNeed.Fails(
+                $"This code needs approval and is too long to be shown in full: keep it under {CommandRun.Bytes(SandboxLimits.MaxCommandBytes)} bytes.");
+        return need;
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)

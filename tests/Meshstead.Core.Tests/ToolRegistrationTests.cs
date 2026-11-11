@@ -10,8 +10,6 @@ namespace Meshstead.Core.Tests;
 /// </summary>
 public class ToolRegistrationTests
 {
-    private static readonly string[] SandboxTools = ["execute_code", "terminal"];
-
     private static List<Type?> ToolTypes(params (string Key, string Value)[] settings)
     {
         var config = new ConfigurationBuilder()
@@ -39,7 +37,7 @@ public class ToolRegistrationTests
         types.ShouldContain(typeof(TerminalTool));
         types.ShouldContain(typeof(ExecuteCodeTool));
         types.Count(t => t == typeof(TerminalTool)).ShouldBe(1);
-        new TerminalTool().Definition.Name.ShouldBe(SandboxTools[1]);
-        new ExecuteCodeTool().Definition.Name.ShouldBe(SandboxTools[0]);
+        new TerminalTool().Definition.Name.ShouldBe("terminal");
+        new ExecuteCodeTool().Definition.Name.ShouldBe("execute_code");
     }
 }
