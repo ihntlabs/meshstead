@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Providers;
+using Meshstead.Tools;
 using Meshstead.Web.Setup;
 
 namespace Meshstead.Web.Admin;
@@ -7,8 +8,11 @@ namespace Meshstead.Web.Admin;
 internal static class AgentRules
 {
     public const int MaxSoulLength = 100_000;
+    public const int MinContextWindow = 1_000;
+    public const int MaxContextWindow = 2_000_000;
 
-    public static ProblemDetails? Check(string displayName, string? soul, string provider, string model, IAgentChatClientFactory providers)
+    public static ProblemDetails? Check(string displayName, string? soul, string provider, string model, IAgentChatClientFactory providers,
+        IReadOnlyList<string>? tools, int? contextWindow, IToolCatalog catalog)
     {
         if (Names.Invalid(displayName))
             return new ProblemDetails { Status = 400, Title = "A display name is required (up to 100 characters)." };
@@ -18,8 +22,18 @@ internal static class AgentRules
             return new ProblemDetails { Status = 400, Title = $"Unknown provider '{provider}'." };
         if (string.IsNullOrWhiteSpace(model))
             return new ProblemDetails { Status = 400, Title = "A model is required." };
+        if (contextWindow is < MinContextWindow or > MaxContextWindow)
+            return new ProblemDetails { Status = 400, Title = "A context window is between 1,000 and 2,000,000 tokens." };
+        var known = catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var name in tools ?? [])
+            if (name is null || !known.Contains(name))
+                return new ProblemDetails { Status = 400, Title = $"There is no tool named '{name}'." };
         return null;
     }
+
+    /// <summary>The tool names to store: each once, in ordinal order, whatever order and repeats the caller sent.</summary>
+    public static List<string> StoredTools(IEnumerable<string>? tools) =>
+        (tools ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
 
     /// <summary>
     /// Refuses a model the provider says it doesn't offer. When the provider can't be asked, the save

@@ -19,7 +19,7 @@ public static class ListAgentsEndpoint
             .ToListAsync(ct);
         var admin = caller.Role == CircleRole.Admin;
         return agents
-            .Select(a => admin ? new AgentView(a.Id, a.DisplayName, a.Soul, a.Provider, a.Model) : new AgentView(a.Id, a.DisplayName))
+            .Select(a => admin ? new AgentView(a.Id, a.DisplayName, a.Soul, a.Provider, a.Model, a.Tools, a.ContextWindow) : new AgentView(a.Id, a.DisplayName))
             .ToList();
     }
 }

@@ -14,11 +14,12 @@ public sealed record Family(Guid Jeff, Guid Amanda, Guid Gus, Guid G, Guid PJ, G
 
 public static class RoomTestData
 {
-    public static async Task CreateAgentAsync(this MeshsteadFixture f, Guid admin, string id = "jules", string provider = "echo", string displayName = "Jules", string soul = "# Jules") =>
+    public static async Task CreateAgentAsync(this MeshsteadFixture f, Guid admin, string id = "jules", string provider = "echo", string displayName = "Jules", string soul = "# Jules",
+        string[]? tools = null, int? contextWindow = null) =>
         await f.Host.Scenario(s =>
         {
             s.AsPerson(admin);
-            s.Post.Json(new { id, displayName, soul, provider, model = "m" }).ToUrl("/api/agents");
+            s.Post.Json(new { id, displayName, soul, provider, model = "m", tools, contextWindow }).ToUrl("/api/agents");
             s.StatusCodeShouldBe(201);
         });
 

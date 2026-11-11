@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Meshstead.Agents;
 using Meshstead.Providers;
@@ -140,6 +141,188 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
 
         var asAdmin = await (await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Get.Url("/api/agents"); })).ReadAsTextAsync();
         asAdmin.ShouldContain("Warm and direct");
+    }
+
+    private async Task<JsonElement> AgentAsDoc(Guid person, string id = "jules")
+    {
+        var body = await (await f.Host.Scenario(s => { s.AsPerson(person); s.Get.Url("/api/agents"); })).ReadAsTextAsync();
+        return JsonDocument.Parse(body).RootElement.EnumerateArray().Single(a => a.GetProperty("id").GetString() == id).Clone();
+    }
+
+    [Fact]
+    public async Task an_agent_starts_with_no_tools()
+    {
+        var setup = await f.SetupCircleAsync();
+        await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
+
+        await using (var q = f.Query())
+        {
+            var agent = (await q.LoadAsync<AgentDefinition>("jules"))!;
+            agent.Tools.ShouldBeEmpty();
+            agent.ContextWindow.ShouldBeNull();
+        }
+
+        var view = await AgentAsDoc(setup.PersonId);
+        view.GetProperty("tools").GetArrayLength().ShouldBe(0);
+        // No window set: the view leaves it out (or null). Either way it is not a number.
+        (!view.TryGetProperty("contextWindow", out var window) || window.ValueKind == JsonValueKind.Null).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task a_stored_agent_with_no_tools_field_loads_with_an_empty_list()
+    {
+        // Agents saved before tool lists existed have no "Tools" in their document.
+        var setup = await f.SetupCircleAsync();
+        await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
+        var store = f.Host.Services.GetRequiredService<Marten.IDocumentStore>();
+        await using (var session = store.LightweightSession())
+        {
+            var table = $"{((Marten.DocumentStore)store).Options.DatabaseSchemaName}.mt_doc_agentdefinition";
+            session.QueueSqlCommand($"update {table} set data = data - 'Tools' - 'ContextWindow'");
+            await session.SaveChangesAsync();
+        }
+        await using var q = f.Query();
+        var agent = (await q.LoadAsync<AgentDefinition>("jules"))!;
+        agent.Tools.ShouldNotBeNull();
+        agent.Tools.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_admin_sets_an_agents_tools_and_window()
+    {
+        var setup = await f.SetupCircleAsync();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1",
+                tools = new[] { "echo_tool", "danger_tool", "echo_tool" }, contextWindow = 64_000 }).ToUrl("/api/agents");
+            s.StatusCodeShouldBe(201);
+        });
+
+        await using (var q = f.Query())
+        {
+            var agent = (await q.LoadAsync<AgentDefinition>("jules"))!;
+            agent.Tools.ShouldBe(["danger_tool", "echo_tool"]); // distinct, ordinal order, not as given
+            agent.ContextWindow.ShouldBe(64_000);
+        }
+        var view = await AgentAsDoc(setup.PersonId);
+        view.GetProperty("tools").EnumerateArray().Select(t => t.GetString()).ShouldBe(["danger_tool", "echo_tool"]);
+        view.GetProperty("contextWindow").GetInt32().ShouldBe(64_000);
+
+        // An update replaces both, and an update that omits them clears them.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1",
+                tools = new[] { "echo_tool" }, contextWindow = 1_000 }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(204);
+        });
+        await using (var q = f.Query())
+        {
+            var agent = (await q.LoadAsync<AgentDefinition>("jules"))!;
+            agent.Tools.ShouldBe(["echo_tool"]);
+            agent.ContextWindow.ShouldBe(1_000);
+        }
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1" }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(204);
+        });
+        await using (var q = f.Query())
+        {
+            var agent = (await q.LoadAsync<AgentDefinition>("jules"))!;
+            agent.Tools.ShouldBeEmpty();
+            agent.ContextWindow.ShouldBeNull();
+        }
+    }
+
+    [Fact]
+    public async Task an_unknown_tool_on_an_agent_is_rejected()
+    {
+        var setup = await f.SetupCircleAsync();
+        var created = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", tools = new[] { "echo_tool", "no_such_tool" } }).ToUrl("/api/agents");
+            s.StatusCodeShouldBe(400);
+        });
+        (await created.ReadAsTextAsync()).ShouldContain("There is no tool named 'no_such_tool'.");
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules")).ShouldBeNull();
+
+        await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
+        var updated = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", tools = new[] { "no_such_tool" } }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(400);
+        });
+        (await updated.ReadAsTextAsync()).ShouldContain("There is no tool named 'no_such_tool'.");
+        await using var q2 = f.Query();
+        (await q2.LoadAsync<AgentDefinition>("jules"))!.Tools.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(999)]
+    [InlineData(2_000_001)]
+    public async Task a_context_window_out_of_range_is_rejected(int window)
+    {
+        var setup = await f.SetupCircleAsync();
+        var created = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", contextWindow = window }).ToUrl("/api/agents");
+            s.StatusCodeShouldBe(400);
+        });
+        (await created.ReadAsTextAsync()).ShouldContain("A context window is between 1,000 and 2,000,000 tokens.");
+
+        await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
+        var updated = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", contextWindow = window }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(400);
+        });
+        (await updated.ReadAsTextAsync()).ShouldContain("A context window is between 1,000 and 2,000,000 tokens.");
+        await using var q = f.Query();
+        (await q.LoadAsync<AgentDefinition>("jules"))!.ContextWindow.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task members_do_not_see_an_agents_tools()
+    {
+        var setup = await f.SetupCircleAsync();
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
+        await f.CreateAgentAsync(setup.PersonId, tools: ["echo_tool"], contextWindow: 64_000);
+
+        var asMember = await (await f.Host.Scenario(s => { s.AsPerson(amanda.PersonId); s.Get.Url("/api/agents"); })).ReadAsTextAsync();
+        asMember.ShouldContain("\"id\":\"jules\"");
+        asMember.ShouldNotContain("echo_tool");
+        asMember.ShouldNotContain("tools");
+        asMember.ShouldNotContain("contextWindow");
+
+        var asAdmin = await AgentAsDoc(setup.PersonId);
+        asAdmin.GetProperty("tools").EnumerateArray().Select(t => t.GetString()).ShouldBe(["echo_tool"]);
+    }
+
+    [Fact]
+    public async Task admin_lists_tools_and_members_cannot()
+    {
+        var setup = await f.SetupCircleAsync();
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
+
+        var listed = await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Get.Url("/api/admin/tools"); });
+        var tools = JsonDocument.Parse(await listed.ReadAsTextAsync()).RootElement.EnumerateArray().ToList();
+        var names = tools.Select(t => t.GetProperty("name").GetString()!).ToList();
+        names.ShouldBe(names.Order(StringComparer.Ordinal).ToList());
+        var echo = tools.Single(t => t.GetProperty("name").GetString() == "echo_tool");
+        echo.GetProperty("effect").GetString().ShouldBe("Read");
+        echo.GetProperty("description").GetString().ShouldNotBeNullOrWhiteSpace();
+        tools.Single(t => t.GetProperty("name").GetString() == "danger_tool").GetProperty("effect").GetString().ShouldBe("Destructive");
+        echo.TryGetProperty("parametersSchema", out _).ShouldBeFalse(); // the picker needs name, description and effect only
+
+        await f.Host.Scenario(s => { s.AsPerson(amanda.PersonId); s.Get.Url("/api/admin/tools"); s.StatusCodeShouldBe(403); });
     }
 }
 
