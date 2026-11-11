@@ -159,7 +159,21 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         compaction.Model = defaults.Model;
         // What an overflow taught about a model's window lasts until restart; one test's lesson must not reach the next.
         Host.Services.GetRequiredService<ContextWindows>().Clear();
-        await Host.CleanAllMartenDataAsync();
+        // An earlier test's background work (a watchdog, a tool finishing) can still be writing while this wipes
+        // every table, and Postgres then picks one side as a deadlock (40P01). Only this reset retries; app code never
+        // runs it.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await Host.CleanAllMartenDataAsync();
+                break;
+            }
+            catch (Npgsql.PostgresException e) when (e.SqlState == Npgsql.PostgresErrorCodes.DeadlockDetected && attempt < 5)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt));
+            }
+        }
         // And Wolverine's persisted envelopes: a watchdog or backstop scheduled by an earlier test must not
         // come due inside a later test's tracked session.
         await Host.GetRuntime().Storage.Admin.ClearAllAsync();
