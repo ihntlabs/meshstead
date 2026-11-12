@@ -29,12 +29,15 @@ public static class StandingRules
 
     /// <summary>
     /// The active rule of <paramref name="owner"/>'s that covers a call with this tool, target and key in
-    /// <paramref name="circleId"/>, or null. One load by id, never a query.
+    /// <paramref name="circleId"/>, or null. One fetch by id, never a query. The rule's stream is held for the rest of the
+    /// write (<c>FetchForExclusiveWriting</c>), so a revoke and a use of the rule happen one after the other: a revoke
+    /// committing while the rule is used waits for that use, and a use that comes after a revoke finds it revoked. The lock
+    /// order stays thread, then rule; a revoke takes only the rule.
     /// </summary>
-    public static async Task<StandingApprovalRule?> FindAsync(IQuerySession session, Guid circleId, Guid owner, string tool, string target,
+    public static async Task<StandingApprovalRule?> FindAsync(IDocumentSession session, Guid circleId, Guid owner, string tool, string target,
         string key, CancellationToken ct)
     {
-        var rule = await session.LoadAsync<StandingApprovalRule>(StandingApprovals.IdFor(owner, tool, target, key), ct);
+        var rule = (await session.Events.FetchForExclusiveWriting<StandingApprovalRule>(StandingApprovals.IdFor(owner, tool, target, key), ct)).Aggregate;
         return rule is not null && rule.CircleId == circleId && rule.Covers(owner, tool, target, key) ? rule : null;
     }
 }

@@ -465,6 +465,33 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_revoke_waits_for_a_use_of_the_rule_already_under_way()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
+        // As the rule's grant commits, Jeff takes the rule back. The use holds the rule while it commits, so the revoke
+        // must wait for it; it then goes through, and the next call asks.
+        Task<int>? revoke = null;
+        var waitedOut = false;
+        f.CommitFailure.Arm(async (e, ct) =>
+        {
+            if (revoke is not null || e is not ApprovalDecided { Mode: ApprovalModes.StandingRule }) return false;
+            revoke = Task.Run(() => SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/me/standing-approvals/{rule}"), ct);
+            waitedOut = await Task.WhenAny(revoke, Task.Delay(TimeSpan.FromSeconds(2), ct)) != revoke;
+            return false;
+        });
+
+        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Again.", new FakeStep(Calls: [Fetch("c1", OnC2)])));
+
+        waitedOut.ShouldBeTrue("the revoke went through while the rule was being used");
+        (await revoke!).ShouldBe(204);
+        turn.OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.StandingRule);
+        Fetches(OnC2).ShouldBe(1);
+        (await RuleAsync(rule))!.Active.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task revoking_leaves_a_waiting_card_alone()
     {
         var fam = await FamilyAsync();
