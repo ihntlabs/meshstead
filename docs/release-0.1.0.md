@@ -20,8 +20,11 @@ harness themselves and are comfortable with Docker. It is deliberately small: ev
   `read_file`, `write_file`, `list_files`, run in a rootless container with no network, a read-only
   system, dropped capabilities and resource limits.
 - Undo and redo of a turn's file changes, from checkpoints the workspace itself cannot touch.
-- Private workspace output stays private: it never reaches a group room.
-- Long commands (up to ten minutes) keep their turn alive; a stopped command ends with all its children.
+- Private workspace output stays private: what a turn reads from a person's own workspace goes only to the people
+  that turn spoke to. A known gap: a group turn that read something private can still write it into the room's
+  workspace.
+- Long commands (up to ten minutes) keep their turn alive; a stopped command ends with its children, except a child
+  that left its process group (one that calls `setsid`, say), which runs until the workspace's idle stop.
 
 **Running it**
 - Docker Compose: core, Postgres, and the optional sandbox service. Without the sandbox, the app runs and

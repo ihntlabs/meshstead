@@ -726,8 +726,9 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         var need = (await NeedAsync(fam.PJThread, fam.Jeff, Write(".ssh/config", "x"), fam.Jeff)).ShouldNotBeNull();
         need.Failure.ShouldBeNull();
         need.TurnKey.ShouldBe("danger:settings-file");
+        need.TurnLabel.ShouldBe("This changes a settings file that other tools trust, for any file it writes in the rest of this reply");
         need.StandingKey.ShouldBe("danger:settings-file");
-        need.StandingLabel.ShouldBe($"{SettingsReason} (in this workspace)");
+        need.StandingLabel.ShouldBe($"{SettingsReason} (in your own workspaces, with any agent)");
     }
 
     [Fact]

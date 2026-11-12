@@ -25,9 +25,10 @@ public static class ListStandingApprovalsEndpoint
         var takenBack = mine.Where(r => r is { RevokedAt: { } at, RevokedBy: { } by } && by != caller.Id && at >= since)
             .OrderByDescending(r => r.RevokedAt).ToList();
 
+        // A room is named only while the caller is in it: one they have left reads "A room", whatever it is called now.
         var roomIds = StandingApprovalView.RoomsOf(mine);
         var rooms = roomIds.Length == 0 ? new Dictionary<Guid, string>()
-            : (await session.LoadManyAsync<Room>(ct, roomIds)).ToDictionary(r => r.Id, r => r.Name);
+            : (await session.LoadManyAsync<Room>(ct, roomIds)).Where(r => r.People.Contains(caller.Id)).ToDictionary(r => r.Id, r => r.Name);
         var byIds = takenBack.Select(r => r.RevokedBy!.Value).Distinct().ToArray();
         var names = byIds.Length == 0 ? new Dictionary<Guid, string>()
             : (await session.LoadManyAsync<Person>(ct, byIds)).ToDictionary(p => p.Id, p => p.DisplayName);

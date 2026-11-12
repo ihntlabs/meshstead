@@ -53,8 +53,10 @@ public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string C
 /// same list and asks the same question; a message from before it existed reads it as null.
 /// <see cref="TurnKey"/>, <see cref="StandingKey"/> and <see cref="StandingLabel"/> are the need's (<c>ApprovalNeed</c>): what
 /// "allow for this turn" and "always allow" would cover. A message from before they existed reads them as null, so its card
-/// offers only "approve once" and "don't allow".
+/// offers only "approve once" and "don't allow". <see cref="TurnLabel"/> is the need's words for what the turn would cover;
+/// null on a message from before it existed.
 /// </summary>
 [MessageIdentity("meshstead.tool.approval-needed.v1")]
 public sealed record ToolApprovalNeeded(Guid ThreadId, Guid TurnId, int Step, string CallId, string Reason, string Target,
-    List<string>? SeenUrls = null, string? TurnKey = null, string? StandingKey = null, string? StandingLabel = null) : IThreadMessage;
+    List<string>? SeenUrls = null, string? TurnKey = null, string? StandingKey = null, string? StandingLabel = null,
+    string? TurnLabel = null) : IThreadMessage;

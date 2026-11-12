@@ -27,6 +27,7 @@ const a1 = {
   canAllowTurn: false,
   canAlwaysAllow: false,
   standingLabel: null as string | null,
+  turnLabel: null as string | null,
 }
 const a2 = { ...a1, turnId: 'u2', callId: 'c2' }
 
@@ -73,7 +74,7 @@ describe('Conversation', () => {
   })
 
   it('allow_for_this_reply_and_always_allow_reach_the_store_with_their_modes', async () => {
-    const wide = { ...a1, canAllowTurn: true, canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }
+    const wide = { ...a1, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }
     const { pinia, chat } = withStore([wide])
     const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
     const approveSpy = vi.spyOn(chat, 'approve').mockResolvedValue(undefined)

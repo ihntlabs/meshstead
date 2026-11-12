@@ -17,6 +17,7 @@ const a = {
   canAllowTurn: false,
   canAlwaysAllow: false,
   standingLabel: null,
+  turnLabel: null as string | null,
   requestedAt: '2026-11-10T12:00:00Z',
   expiresAt: '2026-11-11T12:00:00Z',
 }
@@ -36,11 +37,28 @@ describe('ApprovalCard', () => {
     const hidden = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
     expect(hidden.find('[data-approve-turn]').exists()).toBe(false)
 
-    const shown = mount(ApprovalCard, { props: { approval: { ...a, canAllowTurn: true }, agentName: 'Jules' } })
+    const shown = mount(ApprovalCard, { props: { approval: { ...a, canAllowTurn: true, turnLabel: 'Delete a list named “Shopping” again, for the rest of this reply' }, agentName: 'Jules' } })
     const turn = shown.get('[data-approve-turn]')
     expect(turn.text()).toBe('Allow for this reply')
     await turn.trigger('click')
     expect(shown.emitted('approveTurn')).toEqual([[]])
+  })
+
+  it('allow_for_this_reply_says_what_it_covers', () => {
+    const label = 'Fetch any address the agent writes itself, for the rest of this reply'
+    const none = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
+    expect(none.find('[data-turn-label]').exists()).toBe(false)
+
+    const shown = mount(ApprovalCard, { props: { approval: { ...a, canAllowTurn: true, turnLabel: label }, agentName: 'Jules' } })
+    expect(shown.get('[data-turn-label]').text()).toBe(`Allow for this reply: ${label}.`)
+  })
+
+  it('allow_for_this_reply_is_not_offered_without_a_label', () => {
+    // A card from before the label existed: it offers once and deny, never a turn grant whose reach it can't name.
+    const old = mount(ApprovalCard, { props: { approval: { ...a, canAllowTurn: true, turnLabel: null }, agentName: 'Jules' } })
+    expect(old.find('[data-approve-turn]').exists()).toBe(false)
+    expect(old.find('[data-turn-label]').exists()).toBe(false)
+    expect(old.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Don't allow"])
   })
 
   it('always_allow_is_offered_only_when_the_card_allows_it_and_sends_mode_always', async () => {
@@ -81,7 +99,7 @@ describe('ApprovalCard', () => {
 
   it('the_buttons_read_in_order_with_decline_last', () => {
     const wrapper = mount(ApprovalCard, {
-      props: { approval: { ...a, canAllowTurn: true, canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }, agentName: 'Jules' },
+      props: { approval: { ...a, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }, agentName: 'Jules' },
     })
     expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Approve once', 'Allow for this reply', 'Always allow', "Don't allow"])
   })
@@ -91,6 +109,16 @@ describe('ApprovalCard', () => {
     const deny = wrapper.findAll('button').find((b) => b.text() === "Don't allow")!
     await deny.trigger('click')
     expect(wrapper.emitted('deny')).toHaveLength(1)
+  })
+
+  it('a_multi_line_command_in_the_reason_keeps_its_lines', () => {
+    // "echo tidy" then "rm -rf ." must not read as one harmless echo under the danger it names.
+    const reason = 'This deletes everything in the workspace.\n\necho tidy\nrm -rf .'
+    const w = mount(ApprovalCard, { props: { approval: { ...a, tool: 'terminal', reason }, agentName: 'Jules' } })
+    const shown = w.get('[data-reason]')
+    expect(shown.text()).toBe(reason)
+    // Its newlines are laid out as lines: the element keeps white space as written.
+    expect(shown.classes()).toContain('whitespace-pre-wrap')
   })
 
   it('arguments_are_pretty_printed', () => {

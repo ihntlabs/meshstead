@@ -74,6 +74,8 @@ public sealed record ToolCallCompleted(
 /// with it; an event written before it existed reads it as null.
 /// <see cref="TurnKey"/>, <see cref="StandingKey"/> and <see cref="StandingLabel"/> are what "allow for this turn" and "always
 /// allow" would cover (Task 18); null where the card does not offer them, and on every event written before they existed.
+/// <see cref="TurnLabel"/> is the words for what "allow for this turn" covers; null on an event written before it existed,
+/// whose card then does not offer the turn.
 /// </summary>
 public sealed record ApprovalRequested(
     Guid TurnId,
@@ -93,7 +95,8 @@ public sealed record ApprovalRequested(
     List<string>? SeenUrls = null,
     string? TurnKey = null,
     string? StandingKey = null,
-    string? StandingLabel = null) : ITurnStepEvent;
+    string? StandingLabel = null,
+    string? TurnLabel = null) : ITurnStepEvent;
 
 /// <summary>
 /// An approval was answered, by a person or by time. <see cref="OnBehalfOf"/> is the owner when someone

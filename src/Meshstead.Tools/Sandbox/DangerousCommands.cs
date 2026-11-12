@@ -122,8 +122,13 @@ public static partial class DangerousCommands
     [GeneratedRegex(BulkDeleteXargsPattern, RegexOptions.NonBacktracking)]
     private static partial Regex BulkDeleteXargsRule();
 
-    // Rule 4: `git push` with `--force`, `--force-with-lease` or a `-f` flag.
-    private const string ForcePushPattern = @"\bgit\s+push\s+(?:--force(?:-with-lease)?|-f\b)";
+    // Rule 4: `git push` (after any of git's own options) with, anywhere in the same command, `--force`,
+    // `--force-with-lease` (with or without a value), a short-flag cluster holding `f` (`-f`, `-uf`), or a forced
+    // refspec (`+main`). Words are split by spaces and tabs only, so the next line or the command after `;`, `&` or `|`
+    // is not this push's: `git push origin main; rm -f x` is not a force push.
+    private const string ForcePushPattern =
+        @"\bgit(?:[ \t]+-[^\s;&|]+(?:[ \t]+[^\s;&|-][^\s;&|]*)?)*[ \t]+push(?:[ \t]+[^\s;&|]+)*[ \t]+"
+        + @"(?:--force(?:-with-lease(?:=[^\s;&|]*)?)?|-[A-Za-z]*f[A-Za-z]*|\+[^\s;&|]+)(?:[\s;&|)'""`]|$)";
 
     [GeneratedRegex(ForcePushPattern, RegexOptions.NonBacktracking)]
     private static partial Regex ForcePushRule();

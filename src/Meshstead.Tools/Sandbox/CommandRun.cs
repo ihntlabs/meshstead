@@ -92,10 +92,18 @@ internal static class CommandRun
     public static ApprovalNeed? Danger(TurnContext ctx, string shown) => Need(ctx, DangerousCommands.Check(shown), shown);
 
     /// <summary>
+    /// What "allow for this turn" covers on a card for <paramref name="finding"/>: that one danger, in <paramref name="what"/>
+    /// the rest of the turn runs, not only what the card shows.
+    /// </summary>
+    public static string TurnLabelFor(DangerFinding finding, string what = "any command") =>
+        $"{finding.Reason.TrimEnd('.')}, for {what} in the rest of this reply";
+
+    /// <summary>
     /// The card for <paramref name="findings"/> (null when there are none), as <see cref="Danger"/> makes it: what a
     /// change to the workspace shows, and whatever else is checked by name (a path, say), go through the same words and keys.
     /// </summary>
-    public static ApprovalNeed? Need(TurnContext ctx, IReadOnlyList<DangerFinding> findings, string shown)
+    /// <paramref name="what"/> names what the turn would cover, in the card's words ("any command").
+    public static ApprovalNeed? Need(TurnContext ctx, IReadOnlyList<DangerFinding> findings, string shown, string what = "any command")
     {
         if (findings.Count == 0) return null;
         var workspace = Workspaces.For(ctx);
@@ -108,8 +116,9 @@ internal static class CommandRun
         return new ApprovalNeed(reason, workspace.Scope)
         {
             TurnKey = key,
+            TurnLabel = TurnLabelFor(only, what),
             StandingKey = own ? key : null,
-            StandingLabel = own ? only.Reason + " (in this workspace)" : null,
+            StandingLabel = own ? only.Reason + " (in your own workspaces, with any agent)" : null,
         };
     }
 

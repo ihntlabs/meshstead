@@ -364,18 +364,19 @@ public class ToolContractTests
             foreach (var name in added) json.ShouldContain($"\"{name}\"", Case.Insensitive);
             return marten.FromJson<T>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, added))));
         }
-        string[] keys = ["TurnKey", "StandingKey", "StandingLabel"];
+        string[] keys = ["TurnKey", "StandingKey", "StandingLabel", "TurnLabel"];
 
         // The card's event, and the thread's pending approval made from it: no widening offered.
         var asked = ReadStored(new ApprovalRequested(Guid.NewGuid(), 1, "c1", "jules", "terminal", "{}", Guid.NewGuid(), "person:x", [], [],
-            "why", now.AddHours(1), now, true, ["https://a.example/"], "danger:clean", "danger:clean", "Clean (in this workspace)"), keys);
-        (asked.TurnKey, asked.StandingKey, asked.StandingLabel).ShouldBe((null, null, null));
+            "why", now.AddHours(1), now, true, ["https://a.example/"], "danger:clean", "danger:clean", "Clean (in your own workspaces, with any agent)",
+            "Clean, for any command in the rest of this reply"), keys);
+        (asked.TurnKey, asked.StandingKey, asked.StandingLabel, asked.TurnLabel).ShouldBe((null, null, null, null));
         asked.SeenUrls.ShouldBe(["https://a.example/"]);
         asked.Reason.ShouldBe("why");
         var pending = PendingApproval.From(asked);
-        (pending.TurnKey, pending.StandingKey, pending.StandingLabel).ShouldBe((null, null, null));
-        var stored = ReadStored(new PendingApproval { CallId = "c1", TurnKey = "k", StandingKey = "s", StandingLabel = "l" }, keys);
-        (stored.TurnKey, stored.StandingKey, stored.StandingLabel).ShouldBe((null, null, null));
+        (pending.TurnKey, pending.StandingKey, pending.StandingLabel, pending.TurnLabel).ShouldBe((null, null, null, null));
+        var stored = ReadStored(new PendingApproval { CallId = "c1", TurnKey = "k", StandingKey = "s", StandingLabel = "l", TurnLabel = "t" }, keys);
+        (stored.TurnKey, stored.StandingKey, stored.StandingLabel, stored.TurnLabel).ShouldBe((null, null, null, null));
         stored.CallId.ShouldBe("c1");
 
         // The decision: approved once, by no rule, allowing nothing.
@@ -411,8 +412,9 @@ public class ToolContractTests
             return wolverine.ReadFromData(typeof(T), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, added)) }).ShouldBeOfType<T>();
         }
         var needed = ReadSent(new ToolApprovalNeeded(Guid.NewGuid(), Guid.NewGuid(), 1, "c1", "why", "person:x", ["https://a.example/"],
-            "composed-urls", "composed-urls:host:a.example", "Fetch addresses the agent writes itself on a.example"), keys);
-        (needed.TurnKey, needed.StandingKey, needed.StandingLabel).ShouldBe((null, null, null));
+            "composed-urls", "composed-urls:host:a.example", "Fetch addresses the agent writes itself on a.example",
+            "Fetch any address the agent writes itself, for the rest of this reply"), keys);
+        (needed.TurnKey, needed.StandingKey, needed.StandingLabel, needed.TurnLabel).ShouldBe((null, null, null, null));
         (needed.Reason, needed.Target).ShouldBe(("why", "person:x"));
         needed.SeenUrls.ShouldBe(["https://a.example/"]);
 

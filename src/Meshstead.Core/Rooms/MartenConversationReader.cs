@@ -83,8 +83,12 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             .Select(s => ForAudience(s, audience, circle, s.TurnId == liveTurn?.Value))
             .ToList();
         // A step whose prompt held what this audience may not see loses what it said and asked, as a withheld call's does.
-        var withheld = StepWithholding.Apply(steps, s => s.SourceTags.Count > 0 && !VisibilityPolicy.UsableFor(audience,
-            new Visibility(Scope.Room(room!.Value), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), circle),
+        // So does a step that read something private with a call not yet done: until it is, nothing says who its result is
+        // for, and what it asked was written from what it read. The turn being decided keeps its own (it is that audience's).
+        var withheld = StepWithholding.Apply(steps, s =>
+            (s.SourceTags.Count > 0 && !VisibilityPolicy.UsableFor(audience,
+                new Visibility(Scope.Room(room!.Value), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), circle))
+            || (s.ReadPrivate && s.TurnId != liveTurn?.Value && s.Calls.Any(c => c.State != StepCallState.Done)),
             exempt: s => s.TurnId == liveTurn?.Value);
         return new ConversationContext(messages, withheld, summary);
     }

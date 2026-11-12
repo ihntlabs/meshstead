@@ -27,7 +27,7 @@ public sealed record StandingApprovalRevoked(Guid RuleId, Guid By, DateTimeOffse
 /// </para>
 /// <para>
 /// A host rule (web_fetch's <c>composed-urls:host:</c> key) covers that host only, on any port or scheme: what a person means
-/// by "always allow this site" (Jeff, 2026-11-12). Its key is the host alone, and a redirect off that host is not followed.
+/// by "always allow this site". Its key is the host alone, and a redirect off that host is not followed.
 /// </para>
 /// </summary>
 public sealed class StandingApprovalRule

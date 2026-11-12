@@ -28,6 +28,9 @@ public static class ExecuteToolHandler
     /// </summary>
     public static string DestructiveTurnKey(string tool) => "destructive:" + tool;
 
+    /// <summary>The words for what <see cref="DestructiveTurnKey"/> covers, as the card shows them.</summary>
+    public static string DestructiveTurnLabel(string tool) => $"Run {tool} again, on the same things, for the rest of this reply";
+
     /// <summary>
     /// Which of <paramref name="need"/>'s keys a call widened with <paramref name="mode"/> must still match: the turn key for a
     /// grant for the turn, the standing key for "always" and a standing rule. Null (never matched) for any other mode, or none.
@@ -110,15 +113,19 @@ public static class ExecuteToolHandler
             // The tool declined the call: answered as failed, approved or not, before any card or claim.
             if (need?.Failure is { } failure)
                 return Reply(cmd, ToolOutcome.Failed, failure, room);
-            // A destructive tool may be allowed for the turn, never always (Jeff, 2026-11-11).
+            // A destructive tool may be allowed for the turn, never always.
             if (need is null && def.Effect == ToolEffect.Destructive)
-                need = new ApprovalNeed($"{def.Name} can't be undone.", Scope.Person(ctx.Speaker)) { TurnKey = DestructiveTurnKey(def.Name) };
+                need = new ApprovalNeed($"{def.Name} can't be undone.", Scope.Person(ctx.Speaker))
+                {
+                    TurnKey = DestructiveTurnKey(def.Name),
+                    TurnLabel = DestructiveTurnLabel(def.Name),
+                };
 
             if (!cmd.Approved)
             {
                 if (need is not null)
                     return new ToolApprovalNeeded(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, need.Reason, need.Target.ToString(),
-                        cmd.SeenUrls, need.TurnKey, need.StandingKey, need.StandingLabel);
+                        cmd.SeenUrls, need.TurnKey, need.StandingKey, need.StandingLabel, need.TurnLabel);
             }
             else if (need is null || !Scope.TryParse(cmd.ApprovedTarget, out var approved) || approved != need.Target
                      || (cmd.ApprovedKey is { } key && key != KeyOf(need, cmd.ApprovedMode)))

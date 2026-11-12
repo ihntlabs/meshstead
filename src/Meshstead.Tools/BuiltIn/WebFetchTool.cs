@@ -110,6 +110,9 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     /// <summary>What "allow for this turn" covers on a composed address: every composed address in the turn.</summary>
     public const string ComposedTurnKey = "composed-urls";
 
+    /// <summary>What the card says "allow for this turn" covers on a composed address.</summary>
+    public const string ComposedTurnLabel = "Fetch any address the agent writes itself, for the rest of this reply";
+
     /// <summary>What a standing rule for composed addresses on one host is keyed by, before the host (<see cref="ApprovalNeededAsync"/>).</summary>
     public const string ComposedHostKeyPrefix = "composed-urls:host:";
 
@@ -176,6 +179,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         return new ApprovalNeed(ComposedReason + url, Scope.Person(ctx.Speaker))
         {
             TurnKey = ComposedTurnKey,
+            TurnLabel = ComposedTurnLabel,
             StandingKey = ComposedHostKeyPrefix + host,
             StandingLabel = $"Fetch addresses the agent writes itself on {host}",
         };

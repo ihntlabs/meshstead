@@ -3,7 +3,7 @@ using Meshstead.Circles;
 namespace Meshstead.Rooms;
 
 /// <summary>
-/// Who may see, approve and deny an approval card: the one place it is decided (Jeff, 2026-11-10). Authority
+/// Who may see, approve and deny an approval card: the one place it is decided. Authority
 /// follows what the action acts on (the card's <see cref="PendingApproval.Target"/>, found by the tool on the
 /// server), plus roles. A person's own things: only that person approves; they or an admin may deny. A room's or
 /// the circle's things: the person who asked, or an admin who is in that room, may do either. Nobody acts on a

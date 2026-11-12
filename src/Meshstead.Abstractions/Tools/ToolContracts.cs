@@ -72,6 +72,12 @@ public sealed record ApprovalNeed(string Reason, Scope Target)
     /// <summary>One line, shown beside the standing rule in the person's settings (Task 19).</summary>
     public string? StandingLabel { get; init; }
 
+    /// <summary>
+    /// Fixed words saying what "allow for this turn" covers: every later call the <see cref="TurnKey"/> matches, not only
+    /// the one on the card. Set with a turn key; a card with no label does not offer the turn.
+    /// </summary>
+    public string? TurnLabel { get; init; }
+
     /// <summary>Declines the call before anyone is asked: it fails with <paramref name="message"/> and does not run.</summary>
     public static ApprovalNeed Fails(string message) => new(message, default) { Failure = message };
 }
