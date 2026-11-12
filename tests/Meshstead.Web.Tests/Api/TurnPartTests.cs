@@ -611,6 +611,25 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_reply_that_did_not_succeed_adds_no_parts()
+    {
+        var (s, turn) = await RunningTurnAsync();
+        var failed = ArtifactIds.New();
+
+        await HandleAsync(new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Failed, "it broke", $"room:{s.Room}", [], [], false, false, [Output(failed)]));
+
+        var events = await f.ThreadEventsAsync(s.Thread);
+        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Failed);
+        events.OfType<TurnPartAdded>().ShouldBeEmpty();
+        (await AllAsync()).ShouldBeEmpty();
+
+        // Control: the turn's other call, succeeding, is written with its part.
+        var shown = ArtifactIds.New();
+        await HandleAsync(new ToolExecuted(s.Thread, turn, 1, "c2", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], [], false, false, [Output(shown)]));
+        (await f.ThreadEventsAsync(s.Thread)).OfType<TurnPartAdded>().Select(e => e.PartId).ShouldBe([shown]);
+    }
+
+    [Fact]
     public async Task a_repeated_part_in_one_reply_is_added_once_and_a_long_summary_is_cut()
     {
         var (s, turn) = await RunningTurnAsync();

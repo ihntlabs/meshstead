@@ -56,8 +56,9 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
 
     /// <summary>
     /// A part (a shared file) stored after its call's result. Computed per connection at send time: the connection's person must be
-    /// in the room now (<see cref="SendAsync"/>) and pass <see cref="VisibilityPolicy.CanSee"/> for the part's own visibility, the
-    /// final visibility of the result that carried it, against the org as it is now. Only a part the projection accepts
+    /// in the room now (<see cref="SendAsync"/>) and pass <see cref="ChatArtifactStore.CanSee(PersonId, Visibility, bool, OrgSnapshot)"/>
+    /// for the part's own visibility (the final visibility of the result that carried it) and its
+    /// <see cref="TurnPartAdded.WrittenWithoutGuest"/>, against the org as it is now: what a fetch and a reload would decide. Only a part the projection accepts
     /// (<see cref="ChatArtifact.Accepts"/>) is sent. Carries what the chat draws, never the bytes.
     /// </summary>
     public async Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq)
@@ -70,7 +71,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             org = await new MartenOrgSnapshotSource(q).GetAsync(ctx.Org, CancellationToken.None);
         var visibility = RecordVisibility.From(part.Scope, part.Tags, part.SharedWith, part.GuestVisible);
 
-        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => VisibilityPolicy.CanSee(p, visibility, org), "turnPart",
+        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => ChatArtifactStore.CanSee(p, visibility, part.WrittenWithoutGuest, org), "turnPart",
             TurnPartView.From(ctx.Thread.Value, part, seq));
     }
 

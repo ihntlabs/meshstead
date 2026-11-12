@@ -7,7 +7,7 @@ namespace Meshstead.Artifacts;
 /// <summary>
 /// The one place <see cref="ChatArtifact"/> is read. A viewer gets a file only when all of these hold, against the org as
 /// it is now: the thread is in that org and the viewer is in its room; the file is in that thread; and
-/// <see cref="VisibilityPolicy.CanSee"/> lets them see it. The room check is the store's own: <c>CanSee</c> alone lets a
+/// <see cref="CanSee(PersonId, Visibility, bool, OrgSnapshot)"/> lets them see it. The room check is the store's own: <c>CanSee</c> alone lets a
 /// room-scoped record through to anyone it is shared with, and a person-scoped one through to its owner after they leave.
 /// A missing id, an id from another thread, a thread they are not in, one they may not see and text that is not an id
 /// all answer null (or nothing in a list), and are never told apart: the id is not a capability. The HTTP routes check the
@@ -20,7 +20,7 @@ public sealed class ChatArtifactStore(IQuerySession session)
     {
         if (!ArtifactIds.IsValid(id) || !await InThreadRoomAsync(threadId, viewer, org, ct)) return null;
         var artifact = await session.LoadAsync<ChatArtifact>(id, ct);
-        return artifact is not null && artifact.ThreadId == threadId && VisibilityPolicy.CanSee(viewer, VisibilityOf(artifact), org)
+        return artifact is not null && artifact.ThreadId == threadId && CanSee(viewer, artifact, org)
             ? artifact
             : null;
     }
@@ -30,7 +30,7 @@ public sealed class ChatArtifactStore(IQuerySession session)
     {
         if (!await InThreadRoomAsync(threadId, viewer, org, ct)) return [];
         var all = await session.Query<ChatArtifact>().Where(a => a.ThreadId == threadId).OrderBy(a => a.Seq).ToListAsync(ct);
-        return [.. all.Where(a => VisibilityPolicy.CanSee(viewer, VisibilityOf(a), org))];
+        return [.. all.Where(a => CanSee(viewer, a, org))];
     }
 
     /// <summary>
@@ -66,6 +66,20 @@ public sealed class ChatArtifactStore(IQuerySession session)
             && org.RoomMembers.TryGetValue(new RoomId(thread.RoomId), out var members)
             && members.Contains(viewer);
     }
+
+    /// <summary>
+    /// Whether <paramref name="viewer"/> may see a part with <paramref name="visibility"/>, against <paramref name="org"/> as it is
+    /// now: <see cref="VisibilityPolicy.CanSee"/>, and, for a part <paramref name="writtenWithoutGuest"/>
+    /// (<see cref="TurnPartAdded.WrittenWithoutGuest"/>), not a guest unless the org lets guests see such files
+    /// (<see cref="OrgSnapshot.GuestsSeeEarlierFiles"/>). The one rule for a file: the reads here and the hub's live part
+    /// both ask it. It only ever narrows <c>CanSee</c>.
+    /// </summary>
+    public static bool CanSee(PersonId viewer, Visibility visibility, bool writtenWithoutGuest, OrgSnapshot org) =>
+        VisibilityPolicy.CanSee(viewer, visibility, org)
+        && !(writtenWithoutGuest && !org.GuestsSeeEarlierFiles && org.People.TryGetValue(viewer, out var role) && role == OrgRole.Guest);
+
+    private static bool CanSee(PersonId viewer, ChatArtifact artifact, OrgSnapshot org) =>
+        CanSee(viewer, VisibilityOf(artifact), artifact.WrittenWithoutGuest, org);
 
     /// <summary>Who may see <paramref name="artifact"/>, from its stored fields. A scope that can't be read is visible to nobody.</summary>
     public static Visibility VisibilityOf(ChatArtifact artifact) =>

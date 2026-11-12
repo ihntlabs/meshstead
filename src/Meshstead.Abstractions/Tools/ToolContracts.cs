@@ -56,9 +56,11 @@ public abstract record ToolOutput;
 /// <summary>
 /// A file the tool has already stored under <see cref="ArtifactId"/> for the call's thread (<c>IArtifactFileStore</c>).
 /// <see cref="Title"/> is the tool's suggestion. Its type, size, hash and provenance are worked out by the server from the
-/// stored bytes and the tool's name, never taken from the tool.
+/// stored bytes and the tool's name, never taken from the tool. <see cref="WrittenWithoutGuest"/> is the one thing the tool
+/// says about who may see it: true when the file came from somewhere written while no guest was there, so that a guest is
+/// not shown it (it can only narrow the result's visibility, never widen it).
 /// </summary>
-public sealed record FileOutput(string ArtifactId, string Title) : ToolOutput;
+public sealed record FileOutput(string ArtifactId, string Title, bool WrittenWithoutGuest = false) : ToolOutput;
 
 /// <summary>
 /// Why a call must be approved before it runs, and what it acts on. <see cref="Target"/> is the scope of

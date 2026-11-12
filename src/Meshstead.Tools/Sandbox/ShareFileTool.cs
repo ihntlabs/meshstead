@@ -16,7 +16,8 @@ namespace Meshstead.Tools;
 /// The steps are in this order: the path (<c>outputs/</c> is this tool's rule, not the sandbox's: the sandbox's export route
 /// prefixes <c>outputs/</c> itself, so only the check here refuses <c>notes.txt</c>), the guest rule, the limits, the export,
 /// the copy, then the workspace's visibility and the guest rule again. The visibility is always read after the sandbox call
-/// and is exactly who may see the file's part. Anything that goes wrong after the bytes are kept deletes them.
+/// and is exactly who may see the file's part; so is whether the workspace was written without a guest, which the part
+/// carries (<see cref="FileOutput.WrittenWithoutGuest"/>) so that a guest who joins the room later is not shown it. Anything that goes wrong after the bytes are kept deletes them.
 /// </para>
 /// <para>
 /// The copy is bounded by the call's own token, which the host cancels at <see cref="ToolLimits.Ordinary"/> (60 s): the
@@ -119,10 +120,12 @@ public sealed class ShareFileTool : ITool
                 var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
                 // Checked again: a write without a guest may have landed while the file was copied.
                 if (await Workspaces.GuestBlockedAsync(workspace, services, ct)) return ToolResult.Fail(Workspaces.GuestText, visibility);
+                // Read after the copy, like the visibility: a guest who joins later is not shown what the agent would not show them.
+                var withoutGuest = await Workspaces.WrittenWithoutGuestAsync(workspace, services, ct);
 
                 var shown = ArtifactTitles.Clean(title, path[(path.LastIndexOf('/') + 1)..]);
                 var result = ToolResult.Ok($"Shared as '{shown}'. It shows in the chat; don't link it.", visibility)
-                    with { Outputs = [new FileOutput(id, shown)] };
+                    with { Outputs = [new FileOutput(id, shown, withoutGuest)] };
                 kept = true;
                 return result;
             }

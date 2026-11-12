@@ -174,6 +174,10 @@ public sealed record ThreadCompacted(
 /// <see cref="PartId"/> names it; for a file it is the artifact id. <see cref="Summary"/> is what a reader that does not know
 /// the kind or its version draws. <see cref="Scope"/>, <see cref="Tags"/>, <see cref="SharedWith"/> and
 /// <see cref="GuestVisible"/> are the final visibility of the result that carried it: a part is never wider than its result.
+/// <see cref="WrittenWithoutGuest"/> is true when what the part shows came from somewhere written while no guest was there
+/// (a shared room's workspace, say): a guest is then not shown it, unless the org lets guests see such files
+/// (<c>Organization.GuestsSeeEarlierFiles</c>). It narrows the visibility above and never widens it. An event written before
+/// it existed reads it as false.
 /// <para>Versioning under Marten:</para>
 /// <list type="bullet">
 /// <item>The stored name <c>turn_part_added</c> never changes. If this class is ever renamed, it is mapped with
@@ -200,7 +204,8 @@ public sealed record TurnPartAdded(
     List<string> Tags,
     List<Guid> SharedWith,
     bool GuestVisible,
-    DateTimeOffset At) : ITurnStepEvent;
+    DateTimeOffset At,
+    bool WrittenWithoutGuest = false) : ITurnStepEvent;
 
 /// <summary>
 /// The kinds of part a tool result can carry (<c>TurnPartAdded.Kind</c>), each with the version of its data. A kind's

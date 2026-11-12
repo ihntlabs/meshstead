@@ -204,6 +204,15 @@ public static class Workspaces
         await GuestBlockedAsync(workspace, services, ReadFailedText, ct);
 
     /// <summary>
+    /// True when the workspace holds files written by a turn that had no guest (the fact <see cref="GuestBlockedAsync(Workspace, IServiceProvider, CancellationToken)"/>
+    /// checks against a guest audience), whoever this call's audience is. <c>share_file</c> marks its part with it, so a guest who
+    /// joins later is not shown the file either. A record that can't be read throws a <see cref="WorkspaceRecordException"/>
+    /// saying <see cref="ReadFailedText"/>.
+    /// </summary>
+    public static async Task<bool> WrittenWithoutGuestAsync(Workspace workspace, IServiceProvider services, CancellationToken ct) =>
+        (await LoadAsync(workspace, services, ct))?.WrittenWithoutGuest == true;
+
+    /// <summary>
     /// <see cref="GuestBlockedAsync(Workspace, IServiceProvider, CancellationToken)"/>, checked by a changing tool before
     /// anything runs (and before an approval is asked for): a record that can't be read says <see cref="NothingRunText"/>.
     /// </summary>

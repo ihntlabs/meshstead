@@ -78,7 +78,13 @@ public static class ToolOutputChecks
             {
                 reason = "its bytes were not found";
             }
-            else if (claimed is null || claimed.Contains(file.ArtifactId))
+            else if (claimed is null)
+            {
+                // Whether the id is taken could not be told: not shown and not deleted, and the model is not told it is taken.
+                if (!notes.Contains(Unchecked)) notes.Add(Unchecked);
+                continue;
+            }
+            else if (claimed.Contains(file.ArtifactId))
             {
                 notes.Add($"The file '{title}' was not shown: {AlreadyUsed}.");
                 continue;
@@ -94,7 +100,8 @@ public static class ToolOutputChecks
 
             if (data is not null)
             {
-                parts.Add(new PartOutput(data.ArtifactId, TurnPartKinds.File, TurnPartKinds.FileVersion, data.Summary(), data.ToJson()));
+                parts.Add(new PartOutput(data.ArtifactId, TurnPartKinds.File, TurnPartKinds.FileVersion, data.Summary(), data.ToJson(),
+                    file.WrittenWithoutGuest));
                 continue;
             }
 

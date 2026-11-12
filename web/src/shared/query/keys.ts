@@ -37,6 +37,8 @@ export const keys = {
     root: () => ['rooms'] as const,
     /** The shared rooms, for the admin list of them. */
     all: () => ['rooms', 'all'] as const,
+    /** The org's shared-room settings. */
+    settings: () => ['rooms', 'settings'] as const,
   },
   usage: {
     /** Every usage query. */

@@ -33,11 +33,14 @@ public static class ToolExecutedHandler
 
     /// <summary>
     /// The parts of <paramref name="msg"/> as events, in order: each for exactly the result's final visibility (never wider
-    /// than its result), one with no id or the id of one before it skipped, and each summary cut to <see cref="MaxSummaryChars"/>.
+    /// than its result) and the part's own <see cref="PartOutput.WrittenWithoutGuest"/>, one with no id or the id of one before
+    /// it skipped, and each summary cut to <see cref="MaxSummaryChars"/>. Only a result that succeeded shows anything: the tools
+    /// module sends none otherwise, and parts on any other outcome are dropped here too.
     /// </summary>
     internal static List<TurnPartAdded> PartsOf(ToolExecuted msg, DateTimeOffset now)
     {
         var parts = new List<TurnPartAdded>();
+        if (msg.Outcome != ToolOutcome.Succeeded) return parts;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var p in msg.Parts ?? [])
         {
@@ -46,7 +49,7 @@ public static class ToolExecutedHandler
             var summary = p.Summary ?? "";
             if (summary.Length > MaxSummaryChars) summary = summary[..TextCuts.End(summary, MaxSummaryChars)];
             parts.Add(new TurnPartAdded(msg.TurnId, msg.Step, id, p.Kind, p.KindVersion, msg.CallId, summary, p.DataJson,
-                msg.Scope, [.. msg.Tags], [.. msg.SharedWith], msg.GuestVisible, now));
+                msg.Scope, [.. msg.Tags], [.. msg.SharedWith], msg.GuestVisible, now, p.WrittenWithoutGuest));
         }
 
         return parts;

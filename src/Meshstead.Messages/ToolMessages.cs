@@ -46,9 +46,10 @@ public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall 
 /// One part a tool result carries into the chat, as the tools module checked it: <see cref="PartId"/> is its id (a file's
 /// artifact id), <see cref="Kind"/> and <see cref="KindVersion"/> say what <see cref="DataJson"/> holds
 /// (<c>TurnPartKinds</c>), and <see cref="Summary"/> is what the model reads for it. It has no visibility of its own: it
-/// takes its <see cref="ToolExecuted"/>'s.
+/// takes its <see cref="ToolExecuted"/>'s, narrowed by <see cref="WrittenWithoutGuest"/> (the tool's <c>FileOutput</c>'s:
+/// a guest is not shown it). A message from before it existed reads it as false.
 /// </summary>
-public sealed record PartOutput(string PartId, string Kind, int KindVersion, string Summary, string DataJson);
+public sealed record PartOutput(string PartId, string Kind, int KindVersion, string Summary, string DataJson, bool WrittenWithoutGuest = false);
 
 /// <summary>
 /// Tools → Agent: the call finished (or was refused). <see cref="Parts"/> is what the result shows in the chat besides its

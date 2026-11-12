@@ -155,6 +155,8 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
             ("Outputs/notes.txt", OnlyOutputs),
             ("../outputs/notes.txt", "The path can't go above the workspace."),
             ("outputs/../notes.txt", "The path can't go above the workspace."),
+            ("/outputs/notes.txt", "The path must be inside the workspace: give it without a leading slash."),
+            ("outputs\\notes.txt", "The path has a character that isn't allowed."),
         };
         foreach (var (path, answer) in cases)
         {
@@ -446,6 +448,37 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_file_from_a_workspace_written_without_a_guest_is_marked_so()
+    {
+        var fam = await FamilyAsync();
+        var key = WorkspaceKey.ForRoom(fam.G);
+        Put(key, "outputs/plan.txt", "the plan"u8.ToArray());
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Store(new WorkspaceTaint { Id = key, Tags = [], WrittenWithoutGuest = true });
+            await session.SaveChangesAsync();
+        }
+
+        // No guest is listening, so it is shared, room-scoped; the part carries the mark, so a guest added later is not shown it.
+        var marked = await ExecutedAsync(await RoomAsync(fam, Share("outputs/plan.txt"), guest: false));
+        marked.Outcome.ShouldBe(ToolOutcome.Succeeded, marked.Content);
+        marked.Scope.ShouldBe($"room:{fam.G}");
+        marked.Parts.ShouldNotBeNull().ShouldHaveSingleItem().WrittenWithoutGuest.ShouldBeTrue();
+
+        // Control: a workspace a guest was in when it was written shares unmarked.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var taint = (await session.LoadAsync<WorkspaceTaint>(key)).ShouldNotBeNull();
+            taint.WrittenWithoutGuest = false;
+            session.Store(taint);
+            await session.SaveChangesAsync();
+        }
+        var unmarked = await ExecutedAsync(await RoomAsync(fam, Share("outputs/plan.txt"), guest: true));
+        unmarked.Outcome.ShouldBe(ToolOutcome.Succeeded, unmarked.Content);
+        unmarked.Parts.ShouldNotBeNull().ShouldHaveSingleItem().WrittenWithoutGuest.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task a_write_without_a_guest_landing_during_the_copy_keeps_the_file_from_a_guest_and_deletes_it()
     {
         var fam = await FamilyAsync();
@@ -476,9 +509,9 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         Put(JeffsKey(fam), "outputs/charts/q3.png", Png(500));
 
-        var named = await ExecutedAsync(await PrivateAsync(fam, Share("outputs/charts/q3.png", "  Q3/results‮.png\n")));
+        var named = await ExecutedAsync(await PrivateAsync(fam, Share("outputs/charts/q3.png", "  Q3/results\u202E.png\n")));
         var unnamed = await ExecutedAsync(await PrivateAsync(fam, Share("outputs/charts/q3.png")));
-        var blank = await ExecutedAsync(await PrivateAsync(fam, Share("outputs/charts/q3.png", " ​ ")));
+        var blank = await ExecutedAsync(await PrivateAsync(fam, Share("outputs/charts/q3.png", " \u200B ")));
         var notText = await ExecutedAsync(await PrivateAsync(fam, """{"path":"outputs/charts/q3.png","title":42,"workspace":"other"}"""));
 
         named.Content.ShouldBe(Shared("Q3-results.png"));

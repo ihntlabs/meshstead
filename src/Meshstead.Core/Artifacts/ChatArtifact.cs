@@ -42,6 +42,8 @@ public sealed class ChatArtifact
     public List<string> Tags { get; set; } = [];
     public List<Guid> SharedWith { get; set; } = [];
     public bool GuestVisible { get; set; }
+    /// <summary>The part's <see cref="TurnPartAdded.WrittenWithoutGuest"/>: a guest is not shown it unless the org allows it.</summary>
+    public bool WrittenWithoutGuest { get; set; }
     public DateTimeOffset At { get; set; }
 
     /// <summary>
@@ -95,6 +97,7 @@ public sealed partial class ChatArtifactProjection : MultiStreamProjection<ChatA
             Tags = [.. part.Tags ?? []],
             SharedWith = [.. part.SharedWith ?? []],
             GuestVisible = part.GuestVisible,
+            WrittenWithoutGuest = part.WrittenWithoutGuest,
             At = part.At,
         };
     }

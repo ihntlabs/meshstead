@@ -819,4 +819,57 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         var current = wolverine.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ToolExecuted>();
         current.Parts.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(part);
     }
+
+    [Fact]
+    public void a_part_from_before_the_mark_reads_as_unmarked()
+    {
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var part = new PartOutput(ArtifactIds.New(), TurnPartKinds.File, TurnPartKinds.FileVersion, "File: a.txt, 1 bytes, fetched by x", "{}",
+            WrittenWithoutGuest: true);
+        var message = new ToolExecuted(_thread, _turn, 2, "c1", ToolOutcome.Succeeded, "done", RoomScope, [], [], false, false, [part]);
+        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
+
+        // As a message from before the mark existed: the part has no such property.
+        var node = JsonNode.Parse(json)!.AsObject();
+        var parts = node.Single(p => p.Key.Equals("Parts", StringComparison.OrdinalIgnoreCase)).Value!.AsArray();
+        var onPart = parts[0]!.AsObject();
+        onPart.Remove(onPart.Select(p => p.Key).Single(k => k.Equals("WrittenWithoutGuest", StringComparison.OrdinalIgnoreCase)));
+        var old = wolverine.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(node.ToJsonString()) })
+            .ShouldBeOfType<ToolExecuted>();
+        old.Parts.ShouldNotBeNull().ShouldHaveSingleItem().WrittenWithoutGuest.ShouldBeFalse();
+
+        // Control: today's message keeps the mark.
+        var current = wolverine.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ToolExecuted>();
+        current.Parts.ShouldNotBeNull().ShouldHaveSingleItem().WrittenWithoutGuest.ShouldBeTrue();
+    }
+
+    /// <summary>A query session that fails whatever it is asked, as a database that can't be reached does.</summary>
+    public class FailingQuerySession : System.Reflection.DispatchProxy
+    {
+        protected override object? Invoke(System.Reflection.MethodInfo? targetMethod, object?[]? args) =>
+            throw new InvalidOperationException("The database can't be reached.");
+    }
+
+    [Fact]
+    public async Task a_file_whose_id_could_not_be_checked_is_not_said_to_name_another()
+    {
+        var id = await StoreAsync(_thread, "fresh");
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddLogging()
+            .AddSingleton(f.Host.Services.GetRequiredService<ArtifactSettings>())
+            .AddSingleton(f.Host.Services.GetRequiredService<IArtifactFileStore>())
+            .AddSingleton(new ChatArtifactStore(System.Reflection.DispatchProxy.Create<IQuerySession, FailingQuerySession>()))
+            .BuildServiceProvider();
+        var tool = new ToolDefinition("file_tool", "", "{}", ToolEffect.Read, TimeSpan.FromSeconds(10));
+
+        var (parts, notes) = await ToolOutputChecks.CheckAsync([new FileOutput(id, "fresh.txt"), new FileOutput(ArtifactIds.New(), "other.txt")],
+            Call("file_tool"), tool, services, CancellationToken.None);
+
+        parts.ShouldBeEmpty();
+        // Said once, and never that its id is taken: that was not found out.
+        notes.ShouldBe(ToolOutputChecks.Unchecked);
+        notes.ShouldNotContain(ToolOutputChecks.AlreadyUsed);
+        // Not deleted either: whether they are another part's bytes could not be told.
+        (await HasBytesAsync(_thread, id)).ShouldBeTrue();
+    }
 }
