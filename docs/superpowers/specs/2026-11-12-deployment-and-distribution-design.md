@@ -448,3 +448,10 @@ self-host. Deleting a cell leaves no volume, database, DNS record or secret.
 - The smoke request the health gate uses, and its time limits.
 - Which DNS providers the published Caddy image includes.
 - The answer-file format shared by templates and the control plane.
+
+## Decided (owner, 2026-11-12)
+1. The CLI is a .NET native (ahead-of-time) binary, subject to D2.
+2. **Podman only.** The installer targets rootless Podman for the stack as well as the sandbox, ideally with Quadlet systemd units, so no Docker. Letting the hoster choose an engine is rejected as too complex. This must be proved first: the whole stack runs as rootless Quadlet units, starts on boot, and keeps its health checks and backups. Fallback, only if that fails: Docker Compose for the stack in 0.2.
+3. Supported hosts for now: Debian and Ubuntu LTS on amd64 and arm64.
+4. Update notices are off by default. When on, they fetch only the public manifest.
+5. Everything inside a cell is open source, single sign-on included. The control plane is a separate repository; its licence is still to be chosen.
