@@ -55,6 +55,7 @@ public class ModelLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
         var call = f.Model.Calls.ShouldHaveSingleItem();
         call.AllText().ShouldContain(t => t.Contains("4242"));
-        call.SystemText().ShouldEndWith("People in this conversation: Jeff (America/New_York).");
+        call.TailText().ShouldContain("You are talking with Jeff. Also here: nobody else.");
+        call.TailText().ShouldContain("in America/New_York, Jeff's time zone.");
     }
 }

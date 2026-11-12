@@ -35,6 +35,8 @@ public static class TurnTestData
     }
 
     public static string SystemText(this IList<ChatMessage> call) => call.First(m => m.Role == ChatRole.System).Text;
+    /// <summary>The per-turn "This turn" note: the last system message that opens with it (a step-limit note may follow it).</summary>
+    public static string TailText(this IList<ChatMessage> call) => call.Last(m => m.Role == ChatRole.System && m.Text.StartsWith("## This turn\n", StringComparison.Ordinal)).Text;
     public static IEnumerable<string> AllText(this IList<ChatMessage> call) => call.Select(m => m.Text);
 
     /// <summary>

@@ -61,6 +61,24 @@ public class EchoChatClientTests
     }
 
     [Fact]
+    public async Task system_notes_after_the_conversation_do_not_hide_what_it_ends_with()
+    {
+        // The per-turn "This turn" note (and a step-limit note) are system messages after the last real message.
+        var messages = Said("""[Jeff] !tool echo_tool {"text":"hi"}""");
+        messages.Add(new ChatMessage(ChatRole.Assistant, [new FunctionCallContent("echo-1", "echo_tool")]));
+        messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent("echo-1", "the result")]));
+        messages.Add(new ChatMessage(ChatRole.System, "## This turn\nYou are talking with Jeff."));
+
+        var response = await Echo.GetResponseAsync(messages, Offering("echo_tool"));
+
+        response.Text.ShouldBe("echo: the result");
+        response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ShouldBeEmpty();
+
+        // And a plain message followed by the note still echoes that message, not the note.
+        (await Echo.GetResponseAsync([.. Said("[Jeff] hello"), new ChatMessage(ChatRole.System, "## This turn\nx")], null)).Text.ShouldBe("echo: [Jeff] hello");
+    }
+
+    [Fact]
     public async Task streaming_a_call_finishes_with_tool_calls()
     {
         var updates = new List<ChatResponseUpdate>();

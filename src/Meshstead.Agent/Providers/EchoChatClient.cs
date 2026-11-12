@@ -7,7 +7,8 @@ namespace Meshstead.Providers;
 /// <summary>
 /// A dev provider. It streams back <c>"echo: " + last user message</c>. When the conversation's last message is
 /// a tool result it answers <c>"echo: " + that result</c>; when the last user message ends with
-/// <c>!tool &lt;name&gt; &lt;json&gt;</c> and that tool is offered, it answers with that one call.
+/// <c>!tool &lt;name&gt; &lt;json&gt;</c> and that tool is offered, it answers with that one call. System messages
+/// after the conversation (the per-turn note) are not part of it.
 /// </summary>
 public sealed class EchoChatClient : IChatClient
 {
@@ -15,7 +16,11 @@ public sealed class EchoChatClient : IChatClient
 
     private static ChatMessage Answer(IEnumerable<ChatMessage> messages, ChatOptions? options)
     {
-        var list = messages as IList<ChatMessage> ?? messages.ToList();
+        var all = messages as IList<ChatMessage> ?? messages.ToList();
+        // The per-turn note (and a step-limit note) are system messages after the conversation: it ends where they begin.
+        var end = all.Count;
+        while (end > 0 && all[end - 1].Role == ChatRole.System) end--;
+        var list = all.Take(end).ToList();
         if (list.Count > 0 && list[^1].Contents.OfType<FunctionResultContent>().LastOrDefault() is { } result)
             return new ChatMessage(ChatRole.Assistant, "echo: " + result.Result);
 

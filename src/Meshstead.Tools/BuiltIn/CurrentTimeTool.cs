@@ -15,7 +15,7 @@ public sealed partial class CurrentTimeTool(TimeProvider clock) : ITool
     public ToolDefinition Definition { get; } = new(
         Name,
         "The current date, time and day of the week. Pass time_zone, an IANA time zone name such as America/New_York, " +
-        "to get it in that zone; the people line of the conversation says each person's zone. Without one it is UTC.",
+        "to get it in that zone; the \"This turn\" note says each person's zone. Without one it is UTC.",
         """{"type":"object","properties":{"time_zone":{"type":"string","description":"An IANA time zone name, such as America/New_York. UTC if left out."}}}""",
         ToolEffect.Read,
         TimeSpan.FromSeconds(5));

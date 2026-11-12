@@ -164,11 +164,12 @@ public static class DecideNextHandler
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
             seenUrls = UrlProvenance.Sources(history, steps, catalog);
-            // The tool-results rule depends only on the agent's tools and what the prompt holds, never on the
-            // step, so the system head stays byte-identical from step to step (the provider's cache stays warm).
+            // The head depends only on the agent, its tools and whether any tool is offered, never on the step, so it stays
+            // byte-identical from step to step (the provider's cache stays warm). The tail's time is the turn's start, the
+            // same for every step.
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
                 steps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
-                ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName);
+                ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow());
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 

@@ -56,7 +56,8 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
         answer.Everything().ShouldNotContain(t => t.Contains(seeded[0]));
         // The tail is a fifth of the window: 200 tokens, which is three of the 200-character messages, never all of them.
         seeded.Count(text => answer.Everything().Any(t => t.Contains(text))).ShouldBe(3);
-        answer[^1].Text.ShouldBe("[Jeff] @jules what now?");
+        answer[^2].Text.ShouldBe("[Jeff] @jules what now?");
+        answer[^1].Text.ShouldStartWith("## This turn\nYou are talking with Jeff."); // the tail follows the latest message
         (await f.AgentMessagesAsync(fam.GThread)).ShouldHaveSingleItem().Text.ShouldBe("answer");
     }
 
@@ -382,7 +383,8 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
         call.ShouldBeGreaterThan(trigger, "the resumed prompt lost its own step");
         result.ShouldBeGreaterThan(call, "the resumed prompt lost the approved tool's result");
         resumed[result].Contents.OfType<FunctionResultContent>().Single(r => r.CallId == "c1").Result!.ToString()!.ShouldContain("done");
-        result.ShouldBe(resumed.Count - 1, "the prompt ends with the trigger, its step and the result");
+        result.ShouldBe(resumed.Count - 2, "the prompt ends with the trigger, its step, the result and the tail");
+        resumed[^1].Text.ShouldStartWith("## This turn\nYou are talking with Amanda.");
         resumed.Everything().ShouldContain(t => t.Contains("SUMMARY-B"));
         (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["answer B", "all done"]);
 

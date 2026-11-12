@@ -158,12 +158,14 @@ public class TurnTests(MeshsteadFixture f) : IAsyncLifetime
         replies.Select(m => m.TurnId).ShouldBe([t1.TurnId, t2.TurnId]);
         f.Model.Calls.Count.ShouldBe(2);
 
-        // Each turn answers its own trigger: the trigger is the last message the model sees,
+        // Each turn answers its own trigger: the trigger is the last message the model sees before the tail,
         // and turn 2 sees reply 1 directly after the message it answered.
-        f.Model.Calls[0].Last().Text.ShouldBe("[Jeff] @jules first");
+        f.Model.Calls[0][^2].Text.ShouldBe("[Jeff] @jules first");
+        f.Model.Calls[0].TailText().ShouldStartWith("## This turn\nYou are talking with Jeff.");
         f.Model.Calls[0].AllText().ShouldNotContain("[Amanda] @jules second");
         var second = f.Model.Calls[1].Select(m => m.Text).ToList();
-        second[^1].ShouldBe("[Amanda] @jules second");
+        second[^2].ShouldBe("[Amanda] @jules second");
+        f.Model.Calls[1].TailText().ShouldStartWith("## This turn\nYou are talking with Amanda.");
         second.IndexOf("reply 1").ShouldBe(second.IndexOf("[Jeff] @jules first") + 1);
     }
 }
