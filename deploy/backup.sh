@@ -6,6 +6,8 @@
 # Off-box copy: set MESHSTEAD_BACKUP_OFFBOX to an rsync destination (e.g. user@nas:/backups/meshstead/).
 # An install that was called Porchlight may still set PORCHLIGHT_BACKUP_DIR / PORCHLIGHT_BACKUP_OFFBOX; they are
 # honoured until you rename them.
+# Each of the three is made on its own: one that fails leaves no half-written file, and does not stop the others, the
+# prune or the off-box copy of what was made. The script then exits non-zero, so cron's mail or the log says so.
 set -euo pipefail
 # The dump and the key ring are secrets (the dump holds encrypted keys, the key ring decrypts them), and the shared
 # files are the users': all three are readable by this user only.
@@ -18,30 +20,57 @@ day="$(date +%F)"
 file="$dir/meshstead-$day.dump"
 keys="$dir/meshstead-keys-$day.tar.gz"
 artifacts="$dir/meshstead-artifacts-$day.tar.gz"
+failed=0
+made=()
+
+# Runs the rest of the line with its stdout written to <target>.partial, then renames it to <target>. On failure the
+# partial is removed, the failure is logged and counted, and the script goes on.
+write() {
+  local target="$1"
+  shift
+  if "$@" > "$target.partial"; then
+    mv "$target.partial" "$target"
+    made+=("$target")
+    echo "$(date -Is) wrote $target ($(du -h "$target" | cut -f1))"
+  else
+    local status=$?
+    rm -f "$target.partial"
+    failed=1
+    echo "$(date -Is) FAILED to write $target (exit $status); nothing was kept for it" >&2
+  fi
+}
 
 # The database name and user are whatever the postgres container was created with (MESHSTEAD_DB and
 # MESHSTEAD_DB_USER in deploy/.env), so ask the container rather than assume them.
-docker compose -f "$here/compose.yaml" exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$file.partial"
-mv "$file.partial" "$file"
-echo "$(date -Is) wrote $file ($(du -h "$file" | cut -f1))"
+write "$file" docker compose -f "$here/compose.yaml" exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc'
 
 # The key ring lives in the core service's data volume (<DataDir>/keys, DataDir=/data). A one-off container of the
 # same service mounts that volume, so this works whether or not the app is running; it only reads.
-docker compose -f "$here/compose.yaml" run --rm --no-deps -T --entrypoint tar core -C /data -czf - keys > "$keys.partial"
-mv "$keys.partial" "$keys"
-echo "$(date -Is) wrote $keys ($(du -h "$keys" | cut -f1))"
+write "$keys" docker compose -f "$here/compose.yaml" run --rm --no-deps -T --entrypoint tar core -C /data -czf - keys
 
 # The shared files live in the core service's data volume (/data/artifacts), so the same kind of one-off container
-# carries them out; it creates the folder first, so an install that has shared nothing yet still gets an archive.
-docker compose -f "$here/compose.yaml" run --rm --no-deps -T --entrypoint sh core -c 'mkdir -p /data/artifacts && tar -C /data -czf - artifacts' > "$artifacts.partial"
-mv "$artifacts.partial" "$artifacts"
-echo "$(date -Is) wrote $artifacts ($(du -h "$artifacts" | cut -f1))"
+# carries them out; it creates the folder first (owner-only, as the app makes it), so an install that has shared nothing
+# yet still gets an archive. The app may be sharing a file meanwhile: a file still being written (<id>.partial) is left
+# out, and GNU tar's exit 1 (a file changed or went while it was read) still leaves a whole archive of the rest, so only
+# an exit above 1 is a failure.
+write "$artifacts" docker compose -f "$here/compose.yaml" run --rm --no-deps -T --entrypoint sh core -c \
+  'mkdir -m 0700 -p /data/artifacts && { tar --exclude="*.partial" -C /data -czf - artifacts; status=$?; [ "$status" -le 1 ] || exit "$status"; }'
 
-find "$dir" \( -name 'meshstead-*.dump' -o -name 'meshstead-keys-*.tar.gz' -o -name 'meshstead-artifacts-*.tar.gz' \) -mtime +14 -delete
+# Whatever failed above, the old ones are still pruned and what was made is still copied off the box.
+find "$dir" \( -name 'meshstead-*.dump' -o -name 'meshstead-keys-*.tar.gz' -o -name 'meshstead-artifacts-*.tar.gz' \) -mtime +14 -delete \
+  || { failed=1; echo "$(date -Is) FAILED to prune old backups" >&2; }
 
 if [[ -n "$offbox" ]]; then
-  rsync -a "$file" "$keys" "$artifacts" "$offbox"
-  echo "$(date -Is) copied to $offbox"
+  if (( ${#made[@]} == 0 )); then
+    echo "$(date -Is) nothing to copy to $offbox" >&2
+  elif rsync -a "${made[@]}" "$offbox"; then
+    echo "$(date -Is) copied ${#made[@]} file(s) to $offbox"
+  else
+    failed=1
+    echo "$(date -Is) FAILED to copy to $offbox" >&2
+  fi
 else
   echo "$(date -Is) no off-box copy: MESHSTEAD_BACKUP_OFFBOX is not set"
 fi
+
+exit "$failed"
