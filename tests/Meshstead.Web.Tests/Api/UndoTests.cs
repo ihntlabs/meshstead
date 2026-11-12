@@ -390,6 +390,28 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_second_interrupted_undo_keeps_the_copy_it_made()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var w = await RoomWriteAsync(fam, "a.txt", "w");
+        f.CommitFailure.ArmUpdate(d => d is WorkspaceCheckpoint { UndoneAt: not null });
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(500);
+        f.CommitFailure.Disarm();
+        await RoomWriteAsync(fam, "n.txt", "n", speaker: fam.Amanda);
+        // The second undo makes a fresh copy, which holds N's work; it is interrupted too.
+        f.CommitFailure.ArmUpdate(d => d is WorkspaceCheckpoint { UndoneAt: not null });
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(500);
+        f.CommitFailure.Disarm();
+
+        // Nothing has changed since the second undo began: its copy is the one to keep.
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+        Sandbox.ReplaceCopyAsked.ShouldBe([true, true, false]);
+        (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+
+        RoomFiles(fam).ShouldBe(new Dictionary<string, string> { ["n.txt"] = "n" });
+    }
+
+    [Fact]
     public async Task a_leftover_copy_is_replaced_by_the_next_undo()
     {
         var fam = await f.CheckpointFamilyAsync();

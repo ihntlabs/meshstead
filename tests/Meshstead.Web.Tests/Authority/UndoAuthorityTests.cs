@@ -178,7 +178,7 @@ public class UndoAuthorityTests(MeshsteadFixture f) : IAsyncLifetime
 
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff }).ToUrl($"/api/rooms/{study}/people"); s.StatusCodeShouldBe(204); });
 
-        (await f.UndoAsync(fam.Amanda, paThread, w)).ShouldBe((409, "Another turn in this workspace is still running."));
+        (await f.UndoAsync(fam.Amanda, paThread, w)).ShouldBe((409, "Something is still changing these files."));
         Sandbox.Restores.ShouldBeEmpty();
     }
 

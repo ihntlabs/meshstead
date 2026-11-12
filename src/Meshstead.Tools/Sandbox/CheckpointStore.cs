@@ -210,7 +210,8 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         // not trusted.
         var replaceCopy = target.UndoStartedAt is not { } interrupted || workspace.Any(c => LastChange(c) > interrupted);
         var started = Next(workspace);
-        await StampAsync([target.Id], c => c.UndoStartedAt ??= started);
+        // A copy made afresh supersedes the interrupted one: this undo's start is what later changes are measured from.
+        await StampAsync([target.Id], c => c.UndoStartedAt = replaceCopy ? started : c.UndoStartedAt ?? started);
         var restored = await RestoreAsync(target.Workspace, target.Id, replaceCopy);
         if (restored.Kind is Restore.Gone or Restore.Failed)
         {
