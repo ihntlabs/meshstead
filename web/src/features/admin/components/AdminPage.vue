@@ -5,8 +5,12 @@ import AppShell from '@/app/AppShell.vue'
 import NavButton from '@/app/NavButton.vue'
 import { Button } from '@/shared/ui/button'
 
-defineProps<{ title: string; description: string }>()
+const props = withDefaults(defineProps<{ title: string; description: string; back?: 'settings' | 'chats' }>(), { back: 'settings' })
 const router = useRouter()
+
+// On a settings or admin page the sidebar already shows the settings menu, so the phone's back
+// button lands on /settings; the settings index itself goes straight back to the chats.
+const backTo = props.back === 'chats' ? '/' : '/settings'
 </script>
 
 <template>
@@ -15,7 +19,7 @@ const router = useRouter()
       <div class="page-in mx-auto flex w-full max-w-3xl flex-col gap-7 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-10 sm:px-8 lg:pt-10">
         <header class="flex flex-col gap-3">
           <div class="-mx-2 flex items-center justify-between lg:hidden">
-            <Button variant="ghost" size="icon" class="rounded-pill" aria-label="Back to rooms" @click="router.push('/')"><ArrowLeft /></Button>
+            <Button variant="ghost" size="icon" class="rounded-pill" :aria-label="back === 'chats' ? 'Back to rooms' : 'Back to settings'" @click="router.push(backTo)"><ArrowLeft /></Button>
             <NavButton />
           </div>
           <div class="flex flex-col gap-1.5">
