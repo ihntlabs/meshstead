@@ -234,4 +234,40 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.WorkTagRuleAsync(fam.Jeff);
         (await f.ReadArtifactAsync(group, id, offset: 16_000)).Content.ShouldBe(NoArtifact);
     }
+
+    [Fact]
+    public async Task a_spill_after_a_private_read_shared_with_both_keeps_the_share_and_no_one_else_reads_it()
+    {
+        var fam = await FamilyAsync();
+        var circle = await f.CircleOfAsync(fam.Jeff);
+        var lee = (await f.AddPersonAsync(fam.Jeff, "Lee")).PersonId;
+        // A private record of Jeff's, shared with Amanda: both of the family room may see it, and nobody else.
+        var shared = await f.SeedArtifactAsync(circle, $"person:{fam.Jeff}", "shared-5353", sharedWith: [fam.Amanda]);
+        f.Model.Script(
+            new FakeStep(Calls: [new FakeCall("c1", "artifact_read", ReadArgs(shared.Id))]),
+            new FakeStep(Calls: [new FakeCall("c2", "echo_tool", Echo(LongWith("spill-5454")))]),
+            new FakeStep("done"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules read it and pass it on");
+
+        var spilled = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
+        var id = ToolRun.IdFor(spilled.TurnId, "c2");
+        spilled.Content.ShouldEndWith($"saved as artifact {id}.]");
+        var artifact = (await f.AllArtifactsAsync()).Single(a => a.Id == id);
+        // Narrowed to the turn's audience: Jeff's, shared with Amanda; and the answer says the same.
+        artifact.Scope.ShouldBe($"person:{fam.Jeff}");
+        artifact.SharedWith.ShouldBe([fam.Amanda]);
+        spilled.Scope.ShouldBe(artifact.Scope);
+        spilled.SharedWith.ShouldBe(artifact.SharedWith);
+
+        // Control: each of the two reads it, together and alone.
+        var group = new Where(circle, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
+        (await f.ReadArtifactAsync(group, id, offset: 16_000)).Content.ShouldContain("spill-5454");
+        var amandaAlone = new Where(circle, await f.PrivateRoomAsync(fam.Amanda), fam.Amanda, [fam.Amanda]);
+        (await f.ReadArtifactAsync(amandaAlone, id, offset: 16_000)).Content.ShouldContain("spill-5454");
+
+        // Outside the share: another member, and the guest.
+        (await f.ReadArtifactAsync(group with { Speaker = lee, Audience = [lee] }, id)).Content.ShouldBe(NoArtifact);
+        (await f.ReadArtifactAsync(group with { Speaker = fam.Gus, Audience = [fam.Gus] }, id)).Content.ShouldBe(NoArtifact);
+        (await f.ReadArtifactAsync(group with { Audience = [fam.Jeff, fam.Amanda, lee] }, id)).Content.ShouldBe(NoArtifact);
+    }
 }

@@ -18,7 +18,7 @@ public static class ArtifactTestData
 
     /// <summary>Test-only: stores an artifact straight into the store, bypassing the spill.</summary>
     public static async Task<Artifact> SeedArtifactAsync(this MeshsteadFixture f, Guid circle, string scope, string text,
-        string[]? tags = null, string? id = null)
+        string[]? tags = null, string? id = null, Guid[]? sharedWith = null)
     {
         var artifact = new Artifact
         {
@@ -28,6 +28,7 @@ public static class ArtifactTestData
             Name = "seeded",
             Scope = scope,
             Tags = [.. tags ?? []],
+            SharedWith = [.. sharedWith ?? []],
             Text = text,
             Length = text.Length,
             CreatedInTurn = Guid.NewGuid(),
