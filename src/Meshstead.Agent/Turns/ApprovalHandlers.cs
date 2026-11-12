@@ -137,10 +137,11 @@ public static class Approvals
 
             if (decision.Granted)
             {
-                // A grant reaches only as far as the card offers: for the turn, its turn key; always, its standing key.
+                // A grant reaches only as far as the card offers: for the turn, its turn key; always, its standing key. A card
+                // with no words for what the turn covers (one from before they existed) does not offer the turn.
                 var key = decision.Mode switch
                 {
-                    ApprovalMode.Turn => pending.TurnKey,
+                    ApprovalMode.Turn => pending.TurnLabel is null ? null : pending.TurnKey,
                     ApprovalMode.Always => pending.StandingKey,
                     _ => null,
                 };

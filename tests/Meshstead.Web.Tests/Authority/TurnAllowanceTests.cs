@@ -357,6 +357,34 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_card_from_before_turn_labels_is_not_allowed_for_the_turn_but_is_approved_once()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.", new FakeStep(Calls: [Fetch("c1", OnC)]));
+        var asked = Asked(events, "c1");
+        // The shape an older card has: a turn key, and no words for what it covers.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var thread = (await session.LoadAsync<ConversationThread>(fam.PJThread))!;
+            var pending = thread.PendingApprovals.Values.Single();
+            (pending.TurnKey, pending.TurnLabel).ShouldBe((WebFetchTool.ComposedTurnKey, WebFetchTool.ComposedTurnLabel));
+            pending.TurnLabel = null;
+            session.Store(thread);
+            await session.SaveChangesAsync();
+        }
+
+        var turn = await DecideTrackedAsync(fam.Jeff, fam.PJThread, asked, mode: "turn");
+        turn.Status.ShouldBe(400);
+        Title(turn.Body).ShouldBe(CantWiden);
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalDecided>().ShouldBeEmpty();
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, asked)).ShouldBe(204);
+        var decided = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        (decided.Granted, decided.Mode, decided.AllowKey).ShouldBe((true, ApprovalModes.Once, null));
+    }
+
+    [Fact]
     public async Task a_destructive_tool_that_names_no_need_is_keyed_by_its_name()
     {
         var fam = await FamilyAsync();
