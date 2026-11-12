@@ -2,9 +2,13 @@
 import { Users } from '@lucide/vue'
 import { computed } from 'vue'
 import { cn } from '@/shared/lib/utils'
+import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { useChat } from '../store'
+import type { Room } from '../types'
 
+/** `loading`: the directory is being fetched for the first time, so the list shows its skeleton. */
+defineProps<{ loading?: boolean }>()
 const emit = defineEmits<{ openRoom: [roomId: string]; openAgent: [agentId: string] }>()
 const chat = useChat()
 
@@ -13,34 +17,70 @@ const groupRooms = computed(() => chat.rooms.filter((r) => r.kind === 'Group'))
 /** Agents you haven't talked with privately yet: one tap opens that room. */
 const newAgents = computed(() => chat.agents.filter((a) => !privateRooms.value.some((r) => r.agents.includes(a.id))))
 
+/** An agent is answering in the open conversation, which belongs to this room. */
+const working = (room: Room) => chat.answering && room.id === chat.currentRoomId
+/** Who is in a shared room: people first, then its agents. */
+const members = (room: Room) => [...room.people.map(chat.personName), ...room.agents.map(chat.agentName)].join(', ')
+
 const itemClass = (active: boolean) =>
   cn(
-    'flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors',
+    'room-item flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-[background-color,box-shadow]',
     active ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground shadow-soft' : 'text-sidebar-foreground hover:bg-sidebar-accent/70',
   )
 </script>
 
 <template>
-  <nav class="flex flex-col gap-6" aria-label="Rooms">
+  <div v-if="loading && !chat.rooms.length && !chat.agents.length" class="flex flex-col gap-3 px-2.5 pt-1" aria-busy="true" aria-label="Loading rooms">
+    <Skeleton class="h-3 w-20" />
+    <div v-for="n in 3" :key="n" class="flex items-center gap-3 py-1">
+      <Skeleton class="size-9 rounded-agent" />
+      <Skeleton class="h-4" :style="{ width: `${7 + n * 2}rem` }" />
+    </div>
+  </div>
+  <nav v-else class="flex flex-col gap-6" aria-label="Rooms">
     <section class="flex flex-col gap-1">
       <h2 class="px-3 pb-1 text-[0.8125rem] font-semibold text-muted-foreground">Just you and</h2>
-      <button v-for="room in privateRooms" :key="room.id" :class="itemClass(room.id === chat.currentRoomId)" @click="emit('openRoom', room.id)">
-        <SpeakerAvatar :name="room.name" agent size="sm" />
-        <span class="truncate">{{ room.name }}</span>
-      </button>
+      <!-- Status sits beside each button, not in its name: the name stays the room's name. -->
+      <div v-for="room in privateRooms" :key="room.id" class="relative">
+        <button
+          :class="itemClass(room.id === chat.currentRoomId)"
+          :aria-current="room.id === chat.currentRoomId ? 'page' : undefined"
+          :aria-describedby="working(room) ? `room-status-${room.id}` : undefined"
+          @click="emit('openRoom', room.id)"
+        >
+          <SpeakerAvatar :name="room.name" agent :working="working(room)" />
+          <span class="min-w-0 flex-1 truncate">{{ room.name }}</span>
+          <span v-if="working(room)" class="text-xs font-normal text-muted-foreground" aria-hidden="true">answering</span>
+        </button>
+        <span v-if="working(room)" :id="`room-status-${room.id}`" class="sr-only">Answering now</span>
+      </div>
       <button v-for="agent in newAgents" :key="agent.id" :class="itemClass(false)" @click="emit('openAgent', agent.id)">
-        <SpeakerAvatar :name="agent.displayName" agent size="sm" />
-        <span class="truncate">{{ agent.displayName }}</span>
+        <SpeakerAvatar :name="agent.displayName" agent />
+        <span class="min-w-0 flex-1 truncate">{{ agent.displayName }}</span>
       </button>
       <p v-if="!privateRooms.length && !newAgents.length" class="px-3 text-sm text-muted-foreground">No agents yet.</p>
     </section>
 
     <section v-if="groupRooms.length" class="flex flex-col gap-1">
       <h2 class="px-3 pb-1 text-[0.8125rem] font-semibold text-muted-foreground">Together</h2>
-      <button v-for="room in groupRooms" :key="room.id" :class="itemClass(room.id === chat.currentRoomId)" @click="emit('openRoom', room.id)">
-        <span class="grid size-7 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground" aria-hidden="true"><Users class="size-4" /></span>
-        <span class="truncate">{{ room.name }}</span>
-      </button>
+      <div v-for="room in groupRooms" :key="room.id" class="relative">
+        <button
+          :class="itemClass(room.id === chat.currentRoomId)"
+          :aria-current="room.id === chat.currentRoomId ? 'page' : undefined"
+          :aria-describedby="`room-status-${room.id}`"
+          @click="emit('openRoom', room.id)"
+        >
+          <span class="relative grid size-9 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground" aria-hidden="true">
+            <Users class="size-[1.125rem]" />
+            <Transition name="ember"><span v-if="working(room)" class="ember" /></Transition>
+          </span>
+          <span class="flex min-w-0 flex-1 flex-col">
+            <span class="truncate">{{ room.name }}</span>
+            <span class="truncate text-xs font-normal text-muted-foreground" aria-hidden="true">{{ working(room) ? 'An agent is answering' : members(room) }}</span>
+          </span>
+        </button>
+        <span :id="`room-status-${room.id}`" class="sr-only">{{ working(room) ? 'An agent is answering now. ' : '' }}With {{ members(room) }}</span>
+      </div>
     </section>
   </nav>
 </template>
