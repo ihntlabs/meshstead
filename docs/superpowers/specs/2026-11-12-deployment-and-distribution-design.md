@@ -71,6 +71,10 @@ the lab's developer domain. They are fixed now because installs will call some o
 | The installer | `https://get.ihnt.dev/meshstead` | stable |
 | The release manifests (§1) and update notices (§8 decision 4) | `https://updates.ihnt.dev/meshstead/` (latest at `manifest.json`, each version at `<version>/manifest.json`) | **never moves**: every install reads it |
 
+Source and packages live under the lab's accounts: the repository at `github.com/ihntlabs/meshstead`, images at
+`ghcr.io/ihntlabs/meshstead-<image>`, npm packages under `@ihntlabs/`, and NuGet packages under a reserved
+`Meshstead.*` prefix owned by the `ihntlabs` account (prefix reservation to be requested before the first publish).
+
 The CLI and the core take the manifest base from one constant beside `ProductAttribution`, overridable for
 forks and air-gapped mirrors. The next product follows the same pattern (`<product>.ihnt.dev`,
 `get.ihnt.dev/<product>`, `updates.ihnt.dev/<product>/`).
