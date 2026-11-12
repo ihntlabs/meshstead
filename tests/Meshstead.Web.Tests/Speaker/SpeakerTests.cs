@@ -20,6 +20,16 @@ public class SpeakerTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task the_agent_is_told_its_own_name_and_org_before_its_soul()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@jules what's your name?");
+
+        // Its soul is "# Jules"; the name line comes from the agent and org as stored, not from the soul.
+        f.Model.Calls.ShouldHaveSingleItem().SystemText().ShouldStartWith("You are Jules (agent id `jules`), an agent in Johnsons.\n\n");
+    }
+
+    [Fact]
     public async Task turn_started_records_the_authenticated_speaker()
     {
         var fam = await f.FamilyAsync(provider: "fake");
