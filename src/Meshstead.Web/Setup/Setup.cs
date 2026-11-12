@@ -14,7 +14,7 @@ public static class SetupEndpoint
 {
     public static async Task<ProblemDetails> ValidateAsync(SetupOrg cmd, IQuerySession session, SetupToken token, CancellationToken ct)
     {
-        if (await session.Query<Org>().AnyAsync(ct))
+        if (await session.Query<Organization>().AnyAsync(ct))
             return new ProblemDetails { Status = 409, Title = "Setup has already been completed." };
         if (!token.Matches(cmd.Token))
             return new ProblemDetails { Status = 403, Title = "The setup token is not valid." };
@@ -27,7 +27,7 @@ public static class SetupEndpoint
     [WolverinePost("/api/setup")]
     public static SetupCompleted Post(SetupOrg cmd, IDocumentSession session, SetupToken token, TimeProvider clock)
     {
-        var org = new Org { Id = Guid.NewGuid(), Name = cmd.OrgName.Trim(), Preset = VisibilityPreset.Open };
+        var org = new Organization { Id = Guid.NewGuid(), Name = cmd.OrgName.Trim(), Preset = VisibilityPreset.Open };
         var admin = new Person
         {
             Id = Guid.NewGuid(),

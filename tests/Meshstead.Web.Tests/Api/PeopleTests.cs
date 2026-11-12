@@ -115,7 +115,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(403);
         });
         await using (var q = f.Query())
-            (await q.Query<Orgs.Org>().SingleAsync()).TagRules.ShouldBeEmpty();
+            (await q.Query<Organization>().SingleAsync()).TagRules.ShouldBeEmpty();
 
         await f.Host.Scenario(s =>
         {
@@ -125,7 +125,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         });
         await using (var q = f.Query())
         {
-            var rule = (await q.Query<Orgs.Org>().SingleAsync()).TagRules.ShouldHaveSingleItem();
+            var rule = (await q.Query<Organization>().SingleAsync()).TagRules.ShouldHaveSingleItem();
             rule.Tag.ShouldBe("work");
             rule.VisibleOnlyTo.ShouldBe([setup.PersonId]);
         }
@@ -145,7 +145,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         });
 
         await using var q = f.Query();
-        var orgId = (await q.Query<Orgs.Org>().SingleAsync()).Id;
+        var orgId = (await q.Query<Organization>().SingleAsync()).Id;
         using var scope = f.Host.Services.CreateScope();
         var source = scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>();
         var snap = await source.GetAsync(new OrgId(orgId), CancellationToken.None);

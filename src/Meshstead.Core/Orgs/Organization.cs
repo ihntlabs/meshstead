@@ -3,7 +3,7 @@ namespace Meshstead.Orgs;
 public enum VisibilityPreset { Open, PrivateByDefault, Roommates }
 
 /// <summary>Everyone sharing an install: the top level (a household, a team). v1 serves one org per install.</summary>
-public sealed class Org
+public sealed class Organization
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "";

@@ -58,7 +58,7 @@ public class StoredEnumTests
     public void org_role_numbers_never_change(OrgRole value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
-    [InlineData(VisibilityPreset.Open, 0)] // Org
+    [InlineData(VisibilityPreset.Open, 0)] // Organization
     [InlineData(VisibilityPreset.PrivateByDefault, 1)]
     [InlineData(VisibilityPreset.Roommates, 2)]
     public void visibility_preset_numbers_never_change(VisibilityPreset value, int stored) => ((int)value).ShouldBe(stored);

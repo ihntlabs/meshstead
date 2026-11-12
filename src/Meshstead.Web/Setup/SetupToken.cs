@@ -76,7 +76,7 @@ public sealed class SetupTokenStartup(SetupToken token, IDocumentStore store) : 
     public async Task StartAsync(CancellationToken ct)
     {
         await using var session = store.QuerySession();
-        if (!await session.Query<Org>().AnyAsync(ct)) token.Issue();
+        if (!await session.Query<Organization>().AnyAsync(ct)) token.Issue();
     }
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;

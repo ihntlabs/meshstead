@@ -11,7 +11,7 @@ public static class MeEndpoint
     public static async Task<MeResponse> Get(ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
     {
         var person = await session.LoadCallerAsync(user, ct);
-        var org = await session.LoadAsync<Org>(person.OrgId, ct);
+        var org = await session.LoadAsync<Organization>(person.OrgId, ct);
         return new MeResponse(person.Id, person.DisplayName, person.Role, org?.Name ?? "");
     }
 }

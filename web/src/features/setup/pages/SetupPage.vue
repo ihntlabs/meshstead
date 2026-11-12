@@ -74,7 +74,7 @@ async function submit() {
       <FieldGroup v-if="!inviteCode">
         <Field>
           <FieldLabel for="org">What should we call your organization or household?</FieldLabel>
-          <Input id="org" v-model="orgName" placeholder="The Johnsons" maxlength="100" required />
+          <Input id="org" v-model="orgName" placeholder="Maple Street, or Acme Ltd" maxlength="100" required />
         </Field>
         <Field>
           <FieldLabel for="name">Your name</FieldLabel>

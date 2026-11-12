@@ -27,7 +27,7 @@ public static class PutTagRulesEndpoint
     public static async Task Put(List<TagRuleInput> rules, ClaimsPrincipal user, IDocumentSession session, CancellationToken ct)
     {
         var caller = await session.LoadCallerAsync(user, ct);
-        var org = await session.LoadAsync<Org>(caller.OrgId, ct)
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct)
             ?? throw new InvalidOperationException("The caller's org does not exist.");
 
         org.TagRules = rules

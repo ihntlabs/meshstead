@@ -182,7 +182,7 @@ public class RoomTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync();
         await using var q = f.Query();
-        var org = (await q.Query<Meshstead.Orgs.Org>().SingleAsync()).Id;
+        var org = (await q.Query<Meshstead.Orgs.Organization>().SingleAsync()).Id;
         using var scope = f.Host.Services.CreateScope();
         var snap = await scope.ServiceProvider.GetRequiredService<Meshstead.Orgs.IOrgSnapshotSource>().GetAsync(new OrgId(org), CancellationToken.None);
         snap.RoomMembers[new RoomId(fam.G)].ShouldBe(new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) });

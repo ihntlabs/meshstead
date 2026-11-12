@@ -16,7 +16,7 @@ public class SetupTests(MeshsteadFixture f) : IAsyncLifetime
         var setup = await f.SetupOrgAsync("Jeff", "Johnsons");
 
         await using var q = f.Query();
-        var org = (await q.Query<Orgs.Org>().ToListAsync()).ShouldHaveSingleItem();
+        var org = (await q.Query<Organization>().ToListAsync()).ShouldHaveSingleItem();
         org.Name.ShouldBe("Johnsons");
         org.Preset.ShouldBe(VisibilityPreset.Open);
 
@@ -44,7 +44,7 @@ public class SetupTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(403);
         });
         await using var q = f.Query();
-        (await q.Query<Orgs.Org>().AnyAsync()).ShouldBeFalse();
+        (await q.Query<Organization>().AnyAsync()).ShouldBeFalse();
     }
 
     [Fact]
@@ -57,6 +57,6 @@ public class SetupTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(409);
         });
         await using var q = f.Query();
-        (await q.Query<Orgs.Org>().CountAsync()).ShouldBe(1);
+        (await q.Query<Organization>().CountAsync()).ShouldBe(1);
     }
 }

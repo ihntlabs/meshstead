@@ -29,7 +29,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
         agent.Soul.ShouldContain("Warm and direct.");
         agent.Provider.ShouldBe("echo");
         agent.Model.ShouldBe("echo-1");
-        (await q.Query<Meshstead.Orgs.Org>().SingleAsync()).Id.ShouldBe(agent.OrgId);
+        (await q.Query<Meshstead.Orgs.Organization>().SingleAsync()).Id.ShouldBe(agent.OrgId);
     }
 
     [Fact]

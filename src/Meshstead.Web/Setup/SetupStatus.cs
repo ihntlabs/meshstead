@@ -12,5 +12,5 @@ public static class SetupStatusEndpoint
     [AllowAnonymous]
     [WolverineGet("/api/setup/status")]
     public static async Task<SetupStatus> Get(IQuerySession session, CancellationToken ct) =>
-        new(!await session.Query<Org>().AnyAsync(ct));
+        new(!await session.Query<Organization>().AnyAsync(ct));
 }

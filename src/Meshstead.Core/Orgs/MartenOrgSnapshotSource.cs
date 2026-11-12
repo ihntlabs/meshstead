@@ -3,12 +3,12 @@ using Meshstead.Rooms;
 
 namespace Meshstead.Orgs;
 
-/// <summary>Builds an <see cref="OrgSnapshot"/> from the current Org, Person and Room documents.</summary>
+/// <summary>Builds an <see cref="OrgSnapshot"/> from the current Organization, Person and Room documents.</summary>
 public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapshotSource
 {
     public async Task<OrgSnapshot> GetAsync(OrgId id, CancellationToken ct)
     {
-        var org = await session.LoadAsync<Org>(id.Value, ct);
+        var org = await session.LoadAsync<Organization>(id.Value, ct);
         if (org is null)
         {
             // Unknown org: nobody is in it, so nothing is visible.
