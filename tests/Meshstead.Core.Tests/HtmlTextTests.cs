@@ -15,4 +15,68 @@ public class HtmlTextTests
     [InlineData("1 < 2 and 3 > 2", "1 < 2 and 3 > 2")]
     [InlineData("<!doctype html><title>Page</title><div>Body</div>", "Page\nBody")]
     public void html_becomes_its_text(string html, string text) => HtmlText.From(html).ShouldBe(text);
+
+    [Fact]
+    public void links_are_resolved_against_the_page()
+    {
+        var html = """<a href="/a">a</a><a href='b?x=1'>b</a><A HREF=c>c</A>""";
+
+        HtmlText.Links(html, new Uri("https://x.example/dir/page"))
+            .ShouldBe(["https://x.example/a", "https://x.example/dir/b?x=1", "https://x.example/dir/c"]);
+    }
+
+    [Fact]
+    public void entities_in_a_link_are_decoded()
+    {
+        var html = """<a href="/a?x=1&amp;y=2">a</a>""";
+
+        HtmlText.Links(html, new Uri("https://x.example/dir/page"))
+            .ShouldBe(["https://x.example/a?x=1&y=2"]);
+    }
+
+    [Fact]
+    public void other_schemes_and_broken_links_are_left_out()
+    {
+        var html = """<a href="mailto:x@y.example">m</a><a href="javascript:alert(1)">j</a><a href="tel:+123">t</a><a href="http://">b</a>""";
+
+        HtmlText.Links(html, new Uri("https://x.example/")).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_link_listed_twice_appears_once()
+    {
+        var html = """<a href="/a">one</a><A HREF="/a">two</A>""";
+
+        HtmlText.Links(html, new Uri("https://x.example/")).ShouldBe(["https://x.example/a"]);
+    }
+
+    [Fact]
+    public void only_the_first_hundred_are_kept()
+    {
+        var html = string.Concat(Enumerable.Range(1, 150).Select(i => $"""<a href="/l{i}">"""));
+
+        HtmlText.Links(html, new Uri("https://x.example/"))
+            .ShouldBe(Enumerable.Range(1, 100).Select(i => $"https://x.example/l{i}").ToArray());
+    }
+
+    [Fact]
+    public void a_link_that_carries_a_key_shape_is_left_out()
+    {
+        var html = $"""<a href="https://x.example/?t=sk-{new string('a', 24)}">s</a>""";
+
+        HtmlText.Links(html, new Uri("https://x.example/")).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void a_hostile_page_of_unclosed_anchor_tags_is_read_quickly()
+    {
+        var html = string.Concat(Enumerable.Repeat("<a ", 500_000)); // 2,000,000 characters
+        var page = new Uri("https://x.example/");
+
+        var started = DateTimeOffset.UtcNow;
+        var links = HtmlText.Links(html, page);
+        (DateTimeOffset.UtcNow - started).ShouldBeLessThan(TimeSpan.FromSeconds(1));
+
+        links.ShouldBeEmpty();
+    }
 }

@@ -58,6 +58,61 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_page_with_links_lists_them_before_its_text()
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        // The fixture's web speaks plain HTTP, so the page is fetched over http; its link is an https address.
+        Net.Web.Page("ok.example", "/", "text/html; charset=utf-8", """<p>Hello <a href="https://ok.example/more">more</a></p>""");
+
+        var reply = await FetchAsync("http://ok.example/");
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldBe("Links:\nhttps://ok.example/more\n\nText:\nHello more");
+    }
+
+    [Fact]
+    public async Task links_are_resolved_against_the_address_after_a_redirect()
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Resolver.Answer("www.ok.example", "93.184.216.35");
+        Net.Web.Redirect("ok.example", "/start", "http://www.ok.example/page");
+        Net.Web.Page("www.ok.example", "/page", "text/html", """<p><a href="/more">m</a></p>""");
+
+        var reply = await FetchAsync("http://ok.example/start");
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldBe("Links:\nhttp://www.ok.example/more\n\nText:\nm");
+    }
+
+    [Fact]
+    public async Task the_links_block_never_exceeds_six_thousand_characters()
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        var html = string.Concat(Enumerable.Range(0, 150).Select(i => $"""<a href="/pad/{new string('a', 40)}/{i}">"""));
+        Net.Web.Page("ok.example", "/many", "text/html", html);
+
+        var reply = await FetchAsync("http://ok.example/many");
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldStartWith("Links:\n");
+        var block = reply.Content[..reply.Content.IndexOf("Text:\n", StringComparison.Ordinal)];
+        block.Length.ShouldBeLessThanOrEqualTo(WebFetchTool.MaxLinksChars);
+    }
+
+    [Fact]
+    public async Task a_cut_page_says_so_before_its_links()
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        var body = $"""<p><a href="/more">more</a></p>{new string('a', WebFetchTool.MaxBytes)}""";
+        Net.Web.Page("ok.example", "/cut", "text/html; charset=utf-8", body);
+
+        var reply = await FetchAsync("http://ok.example/cut");
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldStartWith(WebFetchTool.CutNotice + "Links:\nhttp://ok.example/more\n\nText:\nmore");
+    }
+
+    [Fact]
     public async Task web_fetch_returns_plain_text_as_it_is()
     {
         Net.Resolver.Answer("ok.example", "93.184.216.34");
