@@ -136,7 +136,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         Text(card, "standingKey").ShouldBe("composed-urls:host:c.example");
         Text(card, "standingLabel").ShouldBe("Fetch addresses the agent writes itself on c.example");
         Flag(card, "canAllowTurn").ShouldBeTrue();
-        Flag(card, "canAlwaysAllow").ShouldBeFalse("always comes with Task 19");
+        Flag(card, "canAlwaysAllow").ShouldBeTrue("his own card, with a standing key (Task 19)");
         (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().TurnKey.ShouldBe("composed-urls");
     }
 
@@ -158,7 +158,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         var sent = await jeff.WaitForAsync((n, _) => n == "approvalRequested");
         sent.GetProperty("turnKey").GetString().ShouldBe("composed-urls");
         sent.GetProperty("canAllowTurn").GetBoolean().ShouldBeTrue();
-        sent.GetProperty("canAlwaysAllow").GetBoolean().ShouldBeFalse();
+        sent.GetProperty("canAlwaysAllow").GetBoolean().ShouldBeTrue();
         sent.GetProperty("standingKey").GetString().ShouldBe("composed-urls:host:c.example");
         sent.GetProperty("standingLabel").GetString().ShouldBe("Fetch addresses the agent writes itself on c.example");
 

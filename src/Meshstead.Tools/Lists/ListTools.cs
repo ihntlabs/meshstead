@@ -36,6 +36,17 @@ public static class ListTools
         ? $"This changes “{name}”, a list other people can see, from a private conversation."
         : $"This changes “{name}”, a list that belongs to another room.";
 
+    /// <summary>
+    /// The need to change <paramref name="list"/>, a list that is not this conversation's own (<see cref="SharedReason"/>). It may
+    /// be always allowed for that one list, by its id; it is not offered for the turn. The label is fixed words and the list's
+    /// stored name, never what the call asked for.
+    /// </summary>
+    internal static ApprovalNeed SharedNeed(SharedList list, TurnContext ctx, Scope target) => new(SharedReason(list.Name, ctx), target)
+    {
+        StandingKey = "list:" + list.Id,
+        StandingLabel = $"Change the list “{list.Name}”",
+    };
+
     /// <summary>The approval reason for deleting a list.</summary>
     public static string ClearReason(string name) => $"This deletes “{name}” and everything on it. It can't be undone.";
 
@@ -262,7 +273,7 @@ public sealed class ListAddTool(TimeProvider clock) : ITool
         var home = ListStore.HomeScope(ctx);
         var target = lookup.List is { } list ? ListStore.ScopeOf(list) : home;
         store.RememberChecked(call.CallId, target);
-        return target == home ? null : new ApprovalNeed(ListTools.SharedReason(lookup.List!.Name, ctx), target);
+        return target == home ? null : ListTools.SharedNeed(lookup.List!, ctx, target);
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
@@ -314,7 +325,7 @@ public sealed class ListDoneTool(TimeProvider clock) : ITool
 
         var target = ListStore.ScopeOf(list);
         store.RememberChecked(call.CallId, target);
-        return target == ListStore.HomeScope(ctx) ? null : new ApprovalNeed(ListTools.SharedReason(list.Name, ctx), target);
+        return target == ListStore.HomeScope(ctx) ? null : ListTools.SharedNeed(list, ctx, target);
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)

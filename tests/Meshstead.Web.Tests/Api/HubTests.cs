@@ -14,7 +14,7 @@ namespace Meshstead.Web.Tests.Api;
 public sealed class HubClient : IAsyncDisposable
 {
     public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished",
-        "approvalRequested", "approvalResolved", "approvalDecidedForYou", "sentinel"];
+        "approvalRequested", "approvalResolved", "approvalDecidedForYou", "standingApprovalTakenBack", "sentinel"];
     public static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
     private readonly ConcurrentQueue<(string Name, JsonElement Payload)> _received = new();

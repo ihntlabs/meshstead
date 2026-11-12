@@ -196,6 +196,17 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         }
     }
 
+    /// <summary>
+    /// Tells every connection of a rule's owner that someone else took it back, so an open settings page reloads. The rule's
+    /// id only: what it covered is read back from <c>GET /api/me/standing-approvals</c>, which keeps the notice.
+    /// </summary>
+    public async Task StandingApprovalTakenBack(Guid owner, Guid ruleId)
+    {
+        var connections = registry.ConnectionsOf(new PersonId(owner));
+        if (connections.Count > 0)
+            await hub.Clients.Clients(connections).SendAsync("standingApprovalTakenBack", new { ruleId });
+    }
+
     private async Task SendAsync(Guid thread, Guid roomId, Func<PersonId, bool>? canSee, string method, object payload)
     {
         var joined = registry.InThread(thread);

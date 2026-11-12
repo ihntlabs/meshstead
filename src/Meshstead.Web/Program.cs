@@ -162,7 +162,12 @@ builder.Services.AddMarten(sp =>
             .UniqueIndex(l => l.CircleId, l => l.Scope, l => l.NameKey)
             .UseOptimisticConcurrency(true);
 
+        // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
+        opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.CircleId);
+
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
+        // Inline, so the turn that uses a rule, and the write that revokes it, read it current.
+        opts.Projections.Snapshot<StandingApprovalRule>(SnapshotLifecycle.Inline);
         opts.Projections.Add(new MessageRecordProjection(), ProjectionLifecycle.Inline);
         // Inline, so a turn reads its own record current while it holds the thread lock (TurnWriter).
         opts.Projections.Add(new TurnRecordProjection(), ProjectionLifecycle.Inline);

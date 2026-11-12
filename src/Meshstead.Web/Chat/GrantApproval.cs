@@ -11,7 +11,8 @@ public static class GrantApprovalEndpoint
     /// <summary>
     /// Approves a waiting tool call: it is sent to run, as its owner, for exactly what was approved. <paramref name="mode"/>
     /// is how far the approval reaches: <c>once</c> (when absent), <c>turn</c> (this call and the turn's later calls with the
-    /// same tool, target and turn key) or <c>always</c> (Task 19; until then answered 400). 204, 400 for any other mode, or see
+    /// same tool, target and turn key) or <c>always</c> (this call, and a standing rule for the asker's later calls with the same
+    /// tool, target and standing key). 204, 400 for any other mode, or see
     /// <see cref="ApprovalDecisions"/> for 400, 403, 404 and 409.
     /// </summary>
     [WolverinePost("/api/threads/{threadId}/approvals/{turnId}/{callId}/grant")]

@@ -32,6 +32,11 @@ public interface ITurnNotifier
     /// those who may see the card; when someone other than the owner decided, the owner is told on every connection.
     /// </summary>
     Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by);
+    /// <summary>
+    /// Someone other than its owner took back <paramref name="owner"/>'s standing rule <paramref name="ruleId"/>. Sent to every
+    /// connection of the owner, with the rule's id only.
+    /// </summary>
+    Task StandingApprovalTakenBack(Guid owner, Guid ruleId);
 }
 
 public sealed class NullTurnNotifier : ITurnNotifier
@@ -46,6 +51,7 @@ public sealed class NullTurnNotifier : ITurnNotifier
     public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) => Task.CompletedTask;
     public Task ApprovalRequested(TurnContext ctx, PendingApproval approval) => Task.CompletedTask;
     public Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by) => Task.CompletedTask;
+    public Task StandingApprovalTakenBack(Guid owner, Guid ruleId) => Task.CompletedTask;
 }
 
 /// <summary>How the turn handlers send live updates: best-effort, and in the same words everywhere.</summary>
