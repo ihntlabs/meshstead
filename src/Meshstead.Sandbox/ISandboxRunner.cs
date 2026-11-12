@@ -13,6 +13,14 @@ public interface ISandboxRunner
     /// <summary>As <see cref="RunAsync"/>, with stdout kept as the bytes the command wrote (up to the spec's output cap), not decoded.</summary>
     Task<RawRunResult> RunRawAsync(RunSpec spec, CancellationToken ct);
     /// <summary>
+    /// As <see cref="RunAsync"/>, with stdout handed to <paramref name="onStdout"/> piece by piece as the command writes it,
+    /// each piece taken before the next is read, and nothing kept (the spec's output cap does not apply to it). Stderr is
+    /// discarded. The memory handed over is valid only until the returned task completes. The timeout, the process-group
+    /// kill and the in-flight accounting are <see cref="RunAsync"/>'s. When <paramref name="onStdout"/> throws, the command is
+    /// ended and this throws <see cref="OperationCanceledException"/>.
+    /// </summary>
+    Task<StreamedRunEnd> RunStreamedAsync(RunSpec spec, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> onStdout, CancellationToken ct);
+    /// <summary>
     /// False when there is no such checkpoint. <paramref name="replaceCopy"/>: save the files as they are now as the
     /// "before undo" copy even when one is there already; otherwise one already there is kept.
     /// </summary>
@@ -46,6 +54,13 @@ public interface ISandboxRunner
 /// decoded <see cref="RunResult"/> would replace invalid UTF-8. Everything else is as in <see cref="RunResult"/>.
 /// </summary>
 public sealed record RawRunResult(int ExitCode, ReadOnlyMemory<byte> Stdout, string Stderr, RunEnd End, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None)
+{
+    /// <summary>As <see cref="RunResult.TimedOut"/>.</summary>
+    public bool TimedOut => End is RunEnd.TimedOut or RunEnd.NotStarted or RunEnd.Unanswered;
+}
+
+/// <summary>How a streamed run ended, and how many bytes of stdout <see cref="ISandboxRunner.RunStreamedAsync"/> handed on.</summary>
+public sealed record StreamedRunEnd(int ExitCode, RunEnd End, long Bytes)
 {
     /// <summary>As <see cref="RunResult.TimedOut"/>.</summary>
     public bool TimedOut => End is RunEnd.TimedOut or RunEnd.NotStarted or RunEnd.Unanswered;

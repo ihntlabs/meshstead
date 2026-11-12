@@ -63,6 +63,8 @@ static class SandboxApi
             Lifecycle("Delete", key, runner.DeleteWorkspaceAsync, log, aborted));
         v1.MapPost("/workspaces/{key}/checkpoints/delete", (string key, [FromBody] DeleteCheckpointsRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
             DeleteCheckpoints(key, request, runner, log, aborted));
+        v1.MapGet("/workspaces/{key}/zip", (string key, HttpContext http, ISandboxRunner runner, IOptions<SandboxSettings> settings) =>
+            Zip(key, http, runner, settings.Value, log, time));
     }
 
     private static async Task<IResult> Status(ISandboxRunner runner, ILogger log, CancellationToken aborted)
@@ -258,6 +260,109 @@ static class SandboxApi
         // One byte more or fewer than the size it reported: the file grew or shrank under the copy.
         if (bytes.Length != size) return BadRequest(Changed);
         return TypedResults.Bytes(bytes, "application/octet-stream");
+    }
+
+    /// <summary>The zip of a workspace with no files: only the end-of-central-directory record.</summary>
+    private static readonly byte[] EmptyZip = [0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    /// <summary>
+    /// The whole workspace as one zip, through <see cref="ZipArgv"/>: a command in the workspace's container, never a read
+    /// of the service's own filesystem, and no link followed. The bytes are passed on as the command writes them, a piece at
+    /// a time, with no length: nothing is kept beyond the piece in hand and nothing is written to disk.
+    /// <para>
+    /// The workspace is counted first (<see cref="ISandboxRunner.UsageAsync"/>): more than the most is a 400 before anything
+    /// is zipped, and a workspace with no files (or no volume, which the count does not create) is an empty zip, with
+    /// nothing run. A zip that fails before its first byte is a problem answer. One that fails after it (a non-zero exit,
+    /// the most overrun, the 600 s budget, the runner failing) breaks the connection, so the caller never holds a zip that
+    /// looks whole: a stream that ends without its last chunk is the only way to say so once the 200 has gone.
+    /// </para>
+    /// </summary>
+    private static async Task<IResult> Zip(string key, HttpContext http, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        var aborted = http.RequestAborted;
+        var most = settings.ZipLimit;
+        var start = time.GetTimestamp();
+        var whole = TimeSpan.FromSeconds(SandboxLimits.ZipSeconds);
+        // The API's own deadline, past the runner's (which ends the command itself): a runner that never answers still ends
+        // the request.
+        using var deadline = new CancellationTokenSource(whole + PodmanSandboxRunner.Backstop, time);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(aborted, deadline.Token);
+
+        WorkspaceUsage usage;
+        try
+        {
+            usage = await runner.UsageAsync(key, budget.Token);
+        }
+        catch (Exception ex)
+        {
+            if (ex is OperationCanceledException && !aborted.IsCancellationRequested)
+            {
+                log.LogWarning("Zip of {Workspace} ran out of time while counting", key);
+                return Problem(StatusCodes.Status500InternalServerError, TookTooLong);
+            }
+            return Failed("Zip", key, ex, log, aborted);
+        }
+        if (usage.Bytes > most)
+        {
+            log.LogInformation("Zip of {Workspace} refused: {Bytes} bytes, over {Most}", key, usage.Bytes, most);
+            return BadRequest(LifecycleProblems.ZipTooLarge);
+        }
+        if (usage is { Files: 0, Cut: false })
+        {
+            log.LogInformation("Zip of {Workspace}: no files", key);
+            // As every zip is answered: streamed, with no length.
+            http.Response.StatusCode = StatusCodes.Status200OK;
+            http.Response.ContentType = "application/zip";
+            await http.Response.Body.WriteAsync(EmptyZip, aborted);
+            return Results.Empty;
+        }
+
+        var spec = new RunSpec(key, ZipArgv.For(most), null, whole - time.GetElapsedTime(start), 0, null);
+        var started = false;
+        async ValueTask Send(ReadOnlyMemory<byte> piece, CancellationToken ct)
+        {
+            if (!started)
+            {
+                started = true;
+                http.Response.StatusCode = StatusCodes.Status200OK;
+                http.Response.ContentType = "application/zip";
+            }
+            await http.Response.Body.WriteAsync(piece, ct);
+        }
+
+        StreamedRunEnd end;
+        try
+        {
+            end = await runner.RunStreamedAsync(spec, Send, budget.Token);
+        }
+        catch (Exception ex)
+        {
+            if (started)
+            {
+                log.LogWarning("Zip of {Workspace} broke off after it started: {ExceptionType}", key, ex.GetType().Name);
+                http.Abort();
+                return Results.Empty;
+            }
+            if (ex is OperationCanceledException && !aborted.IsCancellationRequested)
+            {
+                log.LogWarning("Zip of {Workspace} ran out of time", key);
+                return Problem(StatusCodes.Status500InternalServerError, TookTooLong);
+            }
+            return Failed("Zip", key, ex, log, aborted);
+        }
+        log.LogInformation("Zip of {Workspace}: exit {ExitCode}, ended {End}, {Bytes} bytes", key, end.ExitCode, end.End, end.Bytes);
+
+        // Whole: the script reached the end of its walk and closed the archive, and every byte of it was passed on.
+        if (end is { End: RunEnd.Exited, ExitCode: 0 } && started) return Results.Empty;
+        if (started)
+        {
+            http.Abort();
+            return Results.Empty;
+        }
+        if (end.TimedOut) return Problem(StatusCodes.Status500InternalServerError, TookTooLong);
+        if (end is { End: RunEnd.Exited, ExitCode: ZipArgv.TooLarge }) return BadRequest(LifecycleProblems.ZipTooLarge);
+        return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
     }
 
     /// <summary>Always 200 for a valid key: a fingerprint that can't be taken is a null value, not an error.</summary>

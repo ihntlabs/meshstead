@@ -1005,6 +1005,166 @@ public class SandboxApiTests
         (runner.Usages.Count + runner.Stops.Count + runner.Deletes.Count + runner.CheckpointDeletes.Count).ShouldBe(NewRoutes().Count);
     }
 
+    // ---- the zip --------------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task zip_needs_the_token_and_a_valid_key()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        foreach (var auth in new[] { null, "Bearer wrong-token", "Bearer " + Token[..^1], Token, "Basic " + Token })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/zip");
+            if (auth is not null) request.Headers.TryAddWithoutValidation("Authorization", auth);
+            using var response = await host.Server.CreateClient().SendAsync(request);
+            response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, $"with '{auth}'");
+            (await response.Content.ReadAsStringAsync()).ShouldBeEmpty();
+        }
+        foreach (var key in new[] { "x", "r-123", "..%2Fr-0123456789abcdef0123456789abcdef", "r-0123456789abcdef0123456789abcdef-ckpt" })
+            await ShouldBe400(Client(host).GetAsync($"/v1/workspaces/{key}/zip"), "That is not a workspace key.");
+        runner.SawAnything.ShouldBeFalse();
+
+        // Control: with the token and a valid key it is taken, and asks the runner how large the workspace is.
+        using var taken = await Client(host).GetAsync($"/v1/workspaces/{Key}/zip");
+        taken.StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.Usages.ShouldHaveSingleItem().ShouldBe(Key);
+    }
+
+    [Fact]
+    public async Task a_workspace_with_no_files_is_an_empty_zip_and_runs_nothing()
+    {
+        var runner = new FakeRunner { Usage = new WorkspaceUsage(0, 0, false) };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync($"/v1/workspaces/{Key}/zip");
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.MediaType.ShouldBe("application/zip");
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(await response.Content.ReadAsByteArrayAsync()));
+        zip.Entries.ShouldBeEmpty();
+        runner.Runs.ShouldBeEmpty();
+
+        // Control: a count that was cut short may have missed files, so the zip runs.
+        runner.Usage = new WorkspaceUsage(0, 0, true);
+        (await Client(host).GetAsync($"/v1/workspaces/{Key}/zip")).Dispose();
+        runner.Runs.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task a_workspace_over_the_most_is_refused_before_anything_is_zipped()
+    {
+        var runner = new FakeRunner { Usage = new WorkspaceUsage(1, SandboxLimits.MaxZipBytes + 1, false) };
+        await using var host = await Start(runner);
+
+        await ShouldBe400(Client(host).GetAsync($"/v1/workspaces/{Key}/zip"), LifecycleProblems.ZipTooLarge);
+        runner.Runs.ShouldBeEmpty();
+
+        // Control: exactly the most is zipped, by the fixed argv with the most as its one number, within the 600 s budget.
+        runner.Usage = new WorkspaceUsage(1, SandboxLimits.MaxZipBytes, true);
+        runner.OnRunStreamed = async (_, send, ct) =>
+        {
+            await send(new byte[] { 1, 2, 3 }, ct);
+            return new StreamedRunEnd(0, RunEnd.Exited, 3);
+        };
+        using var response = await Client(host).GetAsync($"/v1/workspaces/{Key}/zip");
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var spec = runner.OnlyRun;
+        spec.Workspace.ShouldBe(Key);
+        spec.Argv.ShouldBe(ZipArgv.For(SandboxLimits.MaxZipBytes));
+        spec.Argv.ShouldBe(["/usr/bin/python3", "-I", "-S", "-c", ZipArgv.Script, "2147483648"]);
+        spec.Stdin.ShouldBeNull();
+        spec.Checkpoint.ShouldBeNull();
+        spec.Timeout.ShouldBeLessThanOrEqualTo(TimeSpan.FromSeconds(SandboxLimits.ZipSeconds));
+        spec.Timeout.ShouldBeGreaterThan(TimeSpan.FromSeconds(SandboxLimits.ZipSeconds - 30));
+    }
+
+    [Theory]
+    [InlineData(ZipArgv.TooLarge, RunEnd.Exited, 400, LifecycleProblems.ZipTooLarge)]
+    [InlineData(1, RunEnd.Exited, 500, SandboxApi.OperationFailed)]
+    [InlineData(0, RunEnd.Exited, 500, SandboxApi.OperationFailed)]   // exit 0 with no bytes is not a zip
+    [InlineData(137, RunEnd.OutOfMemory, 500, SandboxApi.OperationFailed)]
+    [InlineData(-1, RunEnd.Lost, 500, SandboxApi.OperationFailed)]
+    [InlineData(137, RunEnd.TimedOut, 500, SandboxApi.TookTooLong)]
+    [InlineData(-1, RunEnd.NotStarted, 500, SandboxApi.TookTooLong)]
+    public async Task a_zip_that_fails_before_its_first_byte_is_a_problem_answer(int exit, RunEnd end, int status, string title)
+    {
+        var runner = new FakeRunner
+        {
+            Usage = new WorkspaceUsage(1, 10, false),
+            OnRunStreamed = (_, _, _) => Task.FromResult(new StreamedRunEnd(exit, end, 0)),
+        };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync($"/v1/workspaces/{Key}/zip");
+        ((int)response.StatusCode).ShouldBe(status);
+        (await Problem(response)).Title.ShouldBe(title);
+    }
+
+    [Theory]
+    [InlineData(ZipArgv.TooLarge, RunEnd.Exited)]
+    [InlineData(1, RunEnd.Exited)]
+    [InlineData(137, RunEnd.OutOfMemory)]
+    [InlineData(137, RunEnd.TimedOut)]
+    [InlineData(0, RunEnd.Lost)]
+    public async Task a_zip_that_fails_after_its_first_byte_breaks_the_connection(int exit, RunEnd end)
+    {
+        var runner = new FakeRunner
+        {
+            Usage = new WorkspaceUsage(1, 10, false),
+            OnRunStreamed = async (_, send, ct) =>
+            {
+                await send("PK\u0003\u0004 the first bytes"u8.ToArray(), ct);
+                return new StreamedRunEnd(exit, end, 22);
+            },
+        };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync($"/v1/workspaces/{Key}/zip", HttpCompletionOption.ResponseHeadersRead);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        await Should.ThrowAsync<Exception>(() => response.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task a_zip_whose_runner_throws_after_its_first_byte_breaks_the_connection()
+    {
+        var runner = new FakeRunner
+        {
+            Usage = new WorkspaceUsage(1, 10, false),
+            OnRunStreamed = async (_, send, ct) =>
+            {
+                await send("PK\u0003\u0004"u8.ToArray(), ct);
+                throw new InvalidOperationException("the engine went away");
+            },
+        };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync($"/v1/workspaces/{Key}/zip", HttpCompletionOption.ResponseHeadersRead);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        await Should.ThrowAsync<Exception>(() => response.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task a_zip_that_ends_well_is_every_byte_streamed_with_no_length()
+    {
+        var pieces = new[] { "PK\u0003\u0004 one "u8.ToArray(), "two "u8.ToArray(), "three"u8.ToArray() };
+        var runner = new FakeRunner
+        {
+            Usage = new WorkspaceUsage(1, 10, false),
+            OnRunStreamed = async (_, send, ct) =>
+            {
+                foreach (var piece in pieces) await send(piece, ct);
+                return new StreamedRunEnd(0, RunEnd.Exited, pieces.Sum(p => p.Length));
+            },
+        };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync($"/v1/workspaces/{Key}/zip", HttpCompletionOption.ResponseHeadersRead);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.MediaType.ShouldBe("application/zip");
+        response.Content.Headers.ContentLength.ShouldBeNull();
+        (await response.Content.ReadAsByteArrayAsync()).ShouldBe(pieces.SelectMany(p => p).ToArray());
+    }
+
     // ---- helpers ---------------------------------------------------------------------------------------------
 
     private static List<Func<HttpRequestMessage>> AllRoutes() =>

@@ -140,7 +140,24 @@ sealed class PodmanSandboxRunner(
 
     public async Task<RawRunResult> RunRawAsync(RunSpec spec, CancellationToken ct) => (await RunToEndAsync(spec, ct)).Raw();
 
-    private async Task<Ended> RunToEndAsync(RunSpec spec, CancellationToken ct)
+    /// <summary>
+    /// As <see cref="RunAsync"/>, with each piece of stdout handed to <paramref name="onStdout"/> as it is read, before the
+    /// next is read: nothing is kept, so the command waits on a full pipe while the receiver is slow. Stderr is discarded.
+    /// When <paramref name="onStdout"/> throws, the command is ended as an abandoned one is and this throws
+    /// <see cref="OperationCanceledException"/>: a receiver that has failed is never told the run ended well.
+    /// </summary>
+    public async Task<StreamedRunEnd> RunStreamedAsync(RunSpec spec, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> onStdout, CancellationToken ct)
+    {
+        // A receiver that fails ends the run through the same token the core's own abandon uses.
+        using var broken = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var sink = new StdoutSink(onStdout, broken);
+        var ended = await RunToEndAsync(spec, broken.Token, sink);
+        // It failed on the last piece, after the command had already ended.
+        if (sink.Broken) throw new OperationCanceledException("The output could not be delivered.");
+        return new StreamedRunEnd(ended.ExitCode, ended.End, sink.Bytes);
+    }
+
+    private async Task<Ended> RunToEndAsync(RunSpec spec, CancellationToken ct, StdoutSink? sink = null)
     {
         var containers = Containers;
         var start = time.GetTimestamp();
@@ -188,7 +205,7 @@ sealed class PodmanSandboxRunner(
                 if (left < MinimumCommandTime) return Task.FromResult(NotStarted());
                 ct.ThrowIfCancellationRequested();
                 started = true;
-                return ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token);
+                return ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token, sink);
             }, untilBudget.Token);
             return result with { Checkpoint = checkpoint, Fingerprint = fingerprint };
         }
@@ -309,8 +326,9 @@ sealed class PodmanSandboxRunner(
 
     /// <param name="untilBudget">The request's budget (and the core's cancellation): nothing has started yet.</param>
     /// <param name="untilDeadline">The budget plus the backstop (and the core's cancellation): the command may be running.</param>
+    /// <param name="sink">When given, stdout goes there as it is read instead of being kept, and stderr is discarded.</param>
     private async Task<Ended> ExecAsync(RunSpec spec, string id, TimeSpan left, CancellationToken ct,
-        CancellationToken untilBudget, CancellationToken untilDeadline)
+        CancellationToken untilBudget, CancellationToken untilDeadline, StdoutSink? sink = null)
     {
         List<string> argv = ["sh", "-c", Wrapper, Seconds(left), .. spec.Argv];
         // No Env here: an exec gets the container's environment, which the seal fixes to exactly four variables.
@@ -348,7 +366,7 @@ sealed class PodmanSandboxRunner(
             return new Ended(null, -1, RunEnd.Unanswered);
         }
         using var stream = startedStream;
-        var output = new CapturedOutput(spec.MaxOutputBytes);
+        var output = new CapturedOutput(spec.MaxOutputBytes, sink);
         var pumping = PumpAsync(stream, output);
         _ = FeedAsync(stream, spec.Stdin);
 
@@ -540,7 +558,7 @@ sealed class PodmanSandboxRunner(
             {
                 var read = await stream.ReadOutputAsync(buffer, 0, buffer.Length, CancellationToken.None);
                 if (read.EOF) return;
-                output.Add(read.Target, buffer.AsSpan(0, read.Count));
+                await output.AddAsync(read.Target, buffer.AsMemory(0, read.Count));
             }
         }
         catch (Exception)
@@ -588,12 +606,51 @@ sealed class PodmanSandboxRunner(
         Math.Round(left.TotalSeconds, 3, MidpointRounding.ToZero).ToString("0.###", CultureInfo.InvariantCulture) + "s";
 
     /// <summary>
+    /// Where a streamed run's stdout goes, one piece at a time. A piece is handed on only once the one before it was taken.
+    /// The first failure stops the handing on (the rest is drained and dropped, so the command never blocks on the pipe)
+    /// and cancels <paramref name="broken"/>, which ends the command. Never throws.
+    /// </summary>
+    private sealed class StdoutSink(Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> onStdout, CancellationTokenSource broken)
+    {
+        private long _bytes;
+        private volatile bool _broken;
+
+        /// <summary>The bytes the receiver took.</summary>
+        public long Bytes => Interlocked.Read(ref _bytes);
+        public bool Broken => _broken;
+
+        /// <summary>The memory is the reader's buffer: it is valid only until this returns.</summary>
+        public async ValueTask SendAsync(ReadOnlyMemory<byte> data)
+        {
+            if (_broken || data.IsEmpty) return;
+            try
+            {
+                await onStdout(data, broken.Token);
+                Interlocked.Add(ref _bytes, data.Length);
+            }
+            catch (Exception)
+            {
+                _broken = true;
+                try
+                {
+                    broken.Cancel();
+                }
+                catch (Exception)
+                {
+                    // A callback on the token failed; the token is cancelled all the same.
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Both output streams, each kept up to its cap and drained past it (so the command never blocks on a full pipe).
     /// The first line of stdout is the process group id and the count of memory kills the wrapper prints; it is read off
     /// before any output is kept. Stderr is kept up to the same cap, but never more than <see cref="MaxStderr"/>: an
-    /// export's cap is far larger than any complaint it may print.
+    /// export's cap is far larger than any complaint it may print. With a <paramref name="sink"/>, stdout after that line
+    /// goes to it instead of being kept, and stderr is dropped.
     /// </summary>
-    private sealed class CapturedOutput(int max)
+    private sealed class CapturedOutput(int max, StdoutSink? sink = null)
     {
         private const int MaxGroupLine = 32;
         /// <summary>Above every cap but an export's (a read's is 1,000,022 bytes), so no other run keeps less stderr than before.</summary>
@@ -611,32 +668,39 @@ sealed class PodmanSandboxRunner(
         /// <summary>The container's count of memory kills when the command started, or null when the wrapper could not read it.</summary>
         public long? MemoryKillsBefore => _memoryKills as long?;
 
-        public void Add(MultiplexedStream.TargetStream target, ReadOnlySpan<byte> data)
+        public async ValueTask AddAsync(MultiplexedStream.TargetStream target, ReadOnlyMemory<byte> data)
         {
             if (target == MultiplexedStream.TargetStream.StandardError)
             {
-                Keep(_stderr, ref _stderrCut, data, _maxStderr);
+                if (sink is null) Keep(_stderr, ref _stderrCut, data.Span, _maxStderr);
                 return;
             }
             if (!_groupRead)
             {
-                var newline = data.IndexOf((byte)'\n');
+                var newline = data.Span.IndexOf((byte)'\n');
                 var part = newline < 0 ? data : data[..newline];
                 if (_groupLine.Count + part.Length > MaxGroupLine)
                 {
                     // Not the wrapper's line: keep it all as output, with no group to kill.
                     _groupRead = true;
-                    Keep(_stdout, ref _stdoutCut, [.. _groupLine], max);
-                    Keep(_stdout, ref _stdoutCut, data, max);
+                    await StdoutAsync(_groupLine.ToArray());
+                    await StdoutAsync(data);
                     return;
                 }
-                _groupLine.AddRange(part);
+                _groupLine.AddRange(part.Span);
                 if (newline < 0) return;
                 _groupRead = true;
                 ReadGroupLine(Encoding.ASCII.GetString([.. _groupLine]));
                 data = data[(newline + 1)..];
             }
-            Keep(_stdout, ref _stdoutCut, data, max);
+            await StdoutAsync(data);
+        }
+
+        private ValueTask StdoutAsync(ReadOnlyMemory<byte> data)
+        {
+            if (sink is not null) return sink.SendAsync(data);
+            Keep(_stdout, ref _stdoutCut, data.Span, max);
+            return ValueTask.CompletedTask;
         }
 
         /// <summary>The wrapper's line: the group id, a space, and the count of memory kills (empty when unread).</summary>

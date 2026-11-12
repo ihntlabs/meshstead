@@ -49,6 +49,19 @@ public sealed class FakeRunner : ISandboxRunner
         return Task.FromResult(OnRunRaw?.Invoke(spec) ?? new RawRunResult(0, ReadOnlyMemory<byte>.Empty, "", RunEnd.Exited, false));
     }
 
+    /// <summary>
+    /// What <see cref="RunStreamedAsync"/> does with the receiver it is given; without it, exit 0 and nothing written.
+    /// Streamed runs are recorded in <see cref="Runs"/> too.
+    /// </summary>
+    public Func<RunSpec, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>, CancellationToken, Task<StreamedRunEnd>>? OnRunStreamed { get; set; }
+
+    public Task<StreamedRunEnd> RunStreamedAsync(RunSpec spec, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> onStdout, CancellationToken ct)
+    {
+        Runs.Enqueue(spec);
+        if (Throws is not null) throw Throws;
+        return OnRunStreamed?.Invoke(spec, onStdout, ct) ?? Task.FromResult(new StreamedRunEnd(0, RunEnd.Exited, 0));
+    }
+
     public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct)
     {
         Restores.Enqueue((workspace, checkpoint));
