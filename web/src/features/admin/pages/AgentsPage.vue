@@ -94,6 +94,8 @@ function toggleTool(name: string) {
 }
 
 async function save() {
+  // The disabled button stops a click; this stops an Enter-key submit too.
+  if (commandSecondsInvalid.value) return
   busy.value = true
   const { id, ...rest } = form.value
   const input = { displayName: rest.displayName, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }

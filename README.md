@@ -367,9 +367,9 @@ stopped after five idle minutes.
 
 6. In `deploy/.env`: `MESHSTEAD_SANDBOX_TOKEN` (`openssl rand -hex 32`), `MESHSTEAD_SANDBOX_UID` and
    `MESHSTEAD_SANDBOX_GID` (`id -u meshstead-sandbox`, `id -g meshstead-sandbox`), and
-   `MESHSTEAD_PODMAN_DIR=/run/user/<that uid>/podman`. Write those four values first, then check with
+   `MESHSTEAD_PODMAN_DIR=/run/user/<that uid>/podman` (the folder that holds the socket; it is mounted at `/run/podman`, and replaces the `MESHSTEAD_PODMAN_SOCK` of earlier previews). Write those four values first, then check with
    `docker compose config -q`, then `up`: every compose command, including `backup.sh`, fails until they exist. A
-   `compose.override.yaml`, if you have one, is merged automatically — the seal tests don't see it.
+   `compose.override.yaml`, if you have one, is merged automatically when you run `docker compose` without `-f` — the seal tests don't see it, and the boot unit and `backup.sh`, which pass `-f compose.yaml`, don't use it.
 
 7. `docker compose up -d --build`; open Admin → Sandbox; then tick `terminal`, `execute_code`, `read_file`,
    `write_file`, `list_files` and `artifact_read` for an agent.
@@ -397,8 +397,8 @@ stopped after five idle minutes.
 not the database, not the core's files. It accepts requests only from `core`, on a network nothing else is on,
 behind the token. **Holding the socket means everything that user can do**, including starting a container with the
 host's network or mounting any file that user can read. So keep that user poor: `chmod 600 deploy/.env` and
-`chmod 700 deploy` (the deploy files are owned by the deploy service user, not your login user, so
-`meshstead-sandbox` cannot read the Postgres password), give `meshstead-sandbox` no group memberships and no sudo,
+`chmod 700 deploy`, run as the service user that owns the deploy files (not your login user), so
+`meshstead-sandbox` cannot read the Postgres password, give `meshstead-sandbox` no group memberships and no sudo,
 and keep nothing readable by "other" that you would not hand to an agent.
 
 **Workspaces:** one per person per agent, and one per group room, as Podman volumes named `meshstead-ws-…` in the

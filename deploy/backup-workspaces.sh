@@ -15,19 +15,30 @@ mkdir -p "$dest"
 vols="$(podman volume ls --format '{{.Name}}')" || { echo "podman volume ls failed" >&2; exit 1; }
 backed_up=0
 matched=0
+failed=0
 while IFS= read -r v; do
   case "$v" in
     meshstead-ws-p-*|meshstead-ws-r-*) ;; # workspaces
     *) continue ;; # undo copies (meshstead-ws-ckpt-…) and everything else are not backed up
   esac
   matched=1
-  podman volume export "$v" | gzip > "$dest/$v.tar.gz.partial"
-  mv "$dest/$v.tar.gz.partial" "$dest/$v.tar.gz"
-  backed_up=1
-  echo "$(date -Is) wrote $dest/$v.tar.gz ($(du -h "$dest/$v.tar.gz" | cut -f1))"
+  # One volume failing must not stop the others: note it, carry on, and fail the run at the end.
+  if podman volume export "$v" | gzip > "$dest/$v.tar.gz.partial"; then
+    mv "$dest/$v.tar.gz.partial" "$dest/$v.tar.gz"
+    backed_up=1
+    echo "$(date -Is) wrote $dest/$v.tar.gz ($(du -h "$dest/$v.tar.gz" | cut -f1))"
+  else
+    rm -f "$dest/$v.tar.gz.partial"
+    echo "$(date -Is) could not export $v" >&2
+    failed=1
+  fi
 done <<< "$vols"
-# Retention runs only after a run that wrote something, or an engine that listed no workspaces — never after a
-# failure, which exits above before reaching it.
+if ((failed)); then
+  echo "$(date -Is) some workspaces were not backed up; old backups are kept" >&2
+  exit 1
+fi
+# Retention runs only after a run in which every workspace was written, or an engine that listed none — never after
+# a failure, which exits above before reaching it.
 if ((backed_up)) || ((matched == 0)); then
-  find "$base" -maxdepth 1 -type d -name 'meshstead-ws-*' -mtime +14 -exec rm -rf {} +
+  find "$base" -mindepth 1 -maxdepth 1 -type d -name 'meshstead-ws-*' -mtime +14 -exec rm -rf {} +
 fi

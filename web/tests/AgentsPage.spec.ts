@@ -1,4 +1,4 @@
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AgentsPage from '@/features/admin/pages/AgentsPage.vue'
@@ -105,6 +105,9 @@ describe('AgentsPage', () => {
       expect(wrapper.text()).toContain('Between 30 and 600.')
       expect((wrapper.get('button[type=submit]').element as HTMLButtonElement).disabled).toBe(true)
     }
+    // Submitting anyway (Enter in a field) still saves nothing.
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
     expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
 
     await wrapper.get('[data-command-seconds]').setValue('300')
