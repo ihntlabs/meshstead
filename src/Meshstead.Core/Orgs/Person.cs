@@ -9,4 +9,6 @@ public sealed class Person
     public OrgRole Role { get; set; } = OrgRole.Member;
     public string TimeZone { get; set; } = "America/New_York";
     public bool HasLogin { get; set; }
+    /// <summary>When the person was added. Null for people from before it was kept, who sort first.</summary>
+    public DateTimeOffset? CreatedAt { get; set; }
 }

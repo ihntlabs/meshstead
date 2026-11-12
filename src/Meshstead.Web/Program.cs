@@ -155,7 +155,8 @@ builder.Services.AddMarten(sp =>
 
         opts.Schema.For<Person>().Index(p => p.OrgId);
         opts.Schema.For<Invite>().Index(i => i.PersonId);
-        opts.Schema.For<Room>().Index(r => r.OrgId);
+        // Leave, the people list and a transfer can race; the loser gets a 409, never a last write that puts someone back.
+        opts.Schema.For<Room>().Index(r => r.OrgId).UseOptimisticConcurrency(true);
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
@@ -257,6 +258,8 @@ builder.Services.CritterStackDefaults(x =>
 
 // After Marten's own startup work, so the schema exists before we look for an org.
 builder.Services.AddHostedService<SetupTokenStartup>();
+// Also after Marten: gives rooms from before ownership an owner. Idempotent.
+builder.Services.AddHostedService<RoomUpgradeStartup>();
 
 var app = builder.Build();
 

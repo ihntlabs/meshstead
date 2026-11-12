@@ -35,6 +35,7 @@ public static class CreatePersonEndpoint
             OrgId = caller.OrgId,
             DisplayName = cmd.DisplayName.Trim(),
             Role = cmd.Role,
+            CreatedAt = clock.GetUtcNow(),
         };
         var invite = Invite.Issue(person.Id, clock.GetUtcNow());
         session.Insert(person);

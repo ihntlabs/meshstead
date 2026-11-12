@@ -15,6 +15,21 @@ public sealed class Room
     public List<Guid> People { get; set; } = [];
     public List<string> Agents { get; set; } = [];
 
+    /// <summary>
+    /// Who looks after a shared room. Always null for a private room. Null on a shared room only until the startup
+    /// upgrade gives it one. May be an admin who is not in <see cref="People"/> (the fallback owner).
+    /// </summary>
+    public Guid? Owner { get; set; }
+    /// <summary>When each listed person joined; list order is seniority for rooms from before dates were kept.</summary>
+    public Dictionary<Guid, DateTimeOffset> JoinedAt { get; set; } = [];
+    public DateTimeOffset? ArchivedAt { get; set; }
+    public Guid? ArchivedBy { get; set; }
+    /// <summary>Set when the room's deletion has begun; it is gone to everyone from then.</summary>
+    public DateTimeOffset? DeletingAt { get; set; }
+
+    public bool Archived => ArchivedAt is not null;
+    public bool Gone => DeletingAt is not null;
+
     public bool HasMember(PersonId person) => People.Contains(person.Value);
 
     /// <summary>
