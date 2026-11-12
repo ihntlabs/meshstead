@@ -150,13 +150,16 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         return await q.LoadAsync<StandingApprovalRule>(rule);
     }
 
-    /// <summary>Whether some other connection to the database is waiting on a lock, in a statement on the streams table.</summary>
+    /// <summary>
+    /// Whether some other connection to the database is waiting on a lock in the revoke's own statement: the version-checked
+    /// update of a stream's row, which is where a revoke waits for a use. No other wait matches it.
+    /// </summary>
     private async Task<bool> StreamLockWaitedOnAsync(CancellationToken ct)
     {
         await using var q = f.Query();
         var waiting = await q.QueryAsync<int>(
             "select count(*)::int from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() "
-            + "and wait_event_type = 'Lock' and query ilike '%mt_streams%'", ct);
+            + "and wait_event_type = 'Lock' and query ilike 'update %mt_streams set version = % where id = % and version = %'", ct);
         return waiting.Single() > 0;
     }
 
