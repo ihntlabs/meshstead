@@ -12,11 +12,11 @@ public class ArtifactTitleTests
         crlf.ShouldNotContain('\n');
         crlf.ShouldBe("aSet-Cookie: x");
 
-        ArtifactTitles.Clean("x‮gnp.exe", "f.txt").ShouldNotContain('‮');
-        ArtifactTitles.Clean("x‮gnp.exe", "f.txt").ShouldBe("xgnp.exe");
+        ArtifactTitles.Clean("x\u202Egnp.exe", "f.txt").ShouldNotContain('\u202E');
+        ArtifactTitles.Clean("x\u202Egnp.exe", "f.txt").ShouldBe("xgnp.exe");
 
         // C1 controls and each of the hidden ranges.
-        foreach (var c in new[] { '\u0085', '\u009F', '​', '‏', '‪', '‭', '⁠', '⁤', '⁦', '⁩', '﻿', '\0', '\u007F' })
+        foreach (var c in new[] { '\u0085', '\u009F', '\u200B', '\u200F', '\u202A', '\u202D', '\u2060', '\u2064', '\u2066', '\u2069', '\u2028', '\u2029', '\uFEFF', '\0', '\u007F' })
         {
             ArtifactTitles.Clean($"a{c}b", "f.txt").ShouldBe("ab", $"U+{(int)c:X4}");
         }
@@ -34,10 +34,10 @@ public class ArtifactTitleTests
     {
         ArtifactTitles.Clean(null, "plot.png").ShouldBe("plot.png");
         ArtifactTitles.Clean("   ", "plot.png").ShouldBe("plot.png");
-        ArtifactTitles.Clean("​‮", "plot.png").ShouldBe("plot.png");
+        ArtifactTitles.Clean("\u200B\u202E", "plot.png").ShouldBe("plot.png");
         ArtifactTitles.Clean("", "a\r\nb/c.png").ShouldBe("ab-c.png");
         ArtifactTitles.Clean(null, "").ShouldBe("file");
-        ArtifactTitles.Clean(null, " ​ ").ShouldBe("file");
+        ArtifactTitles.Clean(null, " \u200B ").ShouldBe("file");
     }
 
     [Fact]
@@ -51,5 +51,17 @@ public class ArtifactTitleTests
         var clean = ArtifactTitles.Clean(title, "f");
         clean.ShouldBe(new string('a', 119));
         char.IsHighSurrogate(clean[^1]).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void a_title_never_ends_in_whitespace_after_the_cut()
+    {
+        // A space falls at the cut: 119 letters, a space, then more text.
+        var clean = ArtifactTitles.Clean(new string('a', 119) + " b" + new string('c', 50), "f");
+        clean.ShouldBe(new string('a', 119));
+        clean.ShouldNotEndWith(" ");
+
+        // Whitespace that is already inside a short title is kept in the middle.
+        ArtifactTitles.Clean("  a b  ", "f").ShouldBe("a b");
     }
 }

@@ -101,7 +101,7 @@ public class MediaSnifferTests
     [InlineData("<SVG xmlns=\"http://www.w3.org/2000/svg\"/>")]
     public void svg_and_xml_are_source_text(string text)
     {
-        foreach (var prefix in new[] { "", "﻿", "  \r\n\t", "﻿  \n" })
+        foreach (var prefix in new[] { "", "\uFEFF", "  \r\n\t", "\uFEFF  \n" })
         {
             var sniffed = Sniff(Encoding.UTF8.GetBytes(prefix + text));
             sniffed.MediaType.ShouldBe("text/plain", $"prefix {prefix.Length}");
@@ -117,6 +117,18 @@ public class MediaSnifferTests
         bytes.AddRange("<html><script>alert(1)</script></html>"u8.ToArray());
         var sniffed = Sniff([.. bytes]);
         sniffed.MediaType.ShouldBe("image/png");
+        sniffed.Display.ShouldBe(FileDisplay.Image);
+        sniffed.Source.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("GIF89a<html><script>alert(1)</script></html>")]
+    [InlineData("GIF87a{\"a\":1}")]
+    public void a_header_whose_rest_is_valid_text_is_still_an_image(string text)
+    {
+        // Valid ASCII throughout, so the text checks would pass if they were asked first: the magic bytes win.
+        var sniffed = Sniff(Encoding.UTF8.GetBytes(text));
+        sniffed.MediaType.ShouldBe("image/gif");
         sniffed.Display.ShouldBe(FileDisplay.Image);
         sniffed.Source.ShouldBeFalse();
     }

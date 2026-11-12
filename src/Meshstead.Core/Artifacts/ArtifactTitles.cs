@@ -48,14 +48,16 @@ public static class ArtifactTitles
         }
 
         var clean = builder.ToString().Trim();
-        return clean.Length <= MaxLength ? clean : clean[..TextCuts.End(clean, MaxLength)];
+        // Trimmed again: the cut can leave a space at the end.
+        return clean.Length <= MaxLength ? clean : clean[..TextCuts.End(clean, MaxLength)].TrimEnd();
     }
 
-    // Zero-width marks, direction marks and overrides, invisible operators and isolates, and the byte-order mark.
+    // Zero-width marks, direction marks and overrides, invisible operators and isolates, the line and paragraph separators, and the byte-order mark.
     private static bool IsHiddenMark(char c) =>
-        c is >= '​' and <= '‏'
-            or >= '‪' and <= '‮'
-            or >= '⁠' and <= '⁤'
-            or >= '⁦' and <= '⁩'
-            or '﻿';
+        c is >= '\u200B' and <= '\u200F'
+            or >= '\u202A' and <= '\u202E'
+            or >= '\u2060' and <= '\u2064'
+            or >= '\u2066' and <= '\u2069'
+            or '\u2028' or '\u2029'
+            or '\uFEFF';
 }

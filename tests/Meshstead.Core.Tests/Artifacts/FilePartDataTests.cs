@@ -63,7 +63,7 @@ public class FilePartDataTests
     [Fact]
     public void json_round_trips_and_garbage_is_null()
     {
-        var part = Part(provenance: FileProvenance.FromTool("web_fetch")) with { Display = FileDisplay.Download, Source = true };
+        var part = Part(provenance: FileProvenance.FromTool("web_fetch")) with { MediaType = "text/plain", Display = FileDisplay.Text, Source = true };
         var json = part.ToJson();
 
         FilePartData.TryParse(json).ShouldBe(part);
@@ -72,7 +72,7 @@ public class FilePartDataTests
         {
             var root = doc.RootElement;
             root.GetProperty("artifactId").GetString().ShouldBe(part.ArtifactId);
-            root.GetProperty("display").GetString().ShouldBe("download");
+            root.GetProperty("display").GetString().ShouldBe("text");
             root.GetProperty("source").GetBoolean().ShouldBeTrue();
             root.GetProperty("provenance").GetProperty("class").GetString().ShouldBe("supplied");
         }
@@ -93,6 +93,60 @@ public class FilePartDataTests
         FilePartData.TryParse(json.Replace("\"display\":\"image\"", "\"display\":0")).ShouldBeNull();
         FilePartData.TryParse(json.Replace("\"provenance\":", "\"other\":")).ShouldBeNull();
         FilePartData.TryParse((good with { Size = -1 }).ToJson()).ShouldBeNull();
+    }
+
+    [Fact]
+    public void a_part_is_accepted_only_as_the_sniffer_could_have_made_it()
+    {
+        var png = Part();
+
+        // Controls: what the sniffer emits round-trips, for every type it can produce.
+        FilePartData.TryParse(png.ToJson()).ShouldBe(png);
+        FilePartData.TryParse((png with { Display = FileDisplay.Download }).ToJson()).ShouldNotBeNull();
+        foreach (var type in new[] { "image/jpeg", "image/gif", "image/webp" })
+        {
+            FilePartData.TryParse((png with { MediaType = type }).ToJson()).ShouldNotBeNull(type);
+        }
+
+        var text = png with { MediaType = "text/plain", Display = FileDisplay.Text, Source = true };
+        FilePartData.TryParse(text.ToJson()).ShouldBe(text);
+        var json = png with { MediaType = "application/json", Display = FileDisplay.Text };
+        FilePartData.TryParse(json.ToJson()).ShouldBe(json);
+        var binary = png with { MediaType = "application/octet-stream", Display = FileDisplay.Download };
+        FilePartData.TryParse(binary.ToJson()).ShouldBe(binary);
+
+        // A type the sniffer never emits, however it is shown.
+        foreach (var display in Enum.GetValues<FileDisplay>())
+        {
+            FilePartData.TryParse((png with { MediaType = "text/html", Display = display }).ToJson()).ShouldBeNull($"text/html {display}");
+            FilePartData.TryParse((png with { MediaType = "image/svg+xml", Display = display }).ToJson()).ShouldBeNull($"svg {display}");
+        }
+
+        // A display the type could not have, and a source flag where it does not belong.
+        FilePartData.TryParse((png with { Display = FileDisplay.Text }).ToJson()).ShouldBeNull("png as text");
+        FilePartData.TryParse((png with { MediaType = "text/plain" }).ToJson()).ShouldBeNull("text as image");
+        FilePartData.TryParse((text with { Display = FileDisplay.Download }).ToJson()).ShouldBeNull("text as download");
+        FilePartData.TryParse((json with { Display = FileDisplay.Image }).ToJson()).ShouldBeNull("json as image");
+        FilePartData.TryParse((binary with { Display = FileDisplay.Text }).ToJson()).ShouldBeNull("binary as text");
+        FilePartData.TryParse((png with { Source = true }).ToJson()).ShouldBeNull("png as source");
+        FilePartData.TryParse((json with { Source = true }).ToJson()).ShouldBeNull("json as source");
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("abc")]
+    [InlineData("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    [InlineData("gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg")]
+    public void a_part_with_a_bad_hash_is_null(string sha) =>
+        FilePartData.TryParse((Part() with { Sha256 = sha }).ToJson()).ShouldBeNull();
+
+    [Fact]
+    public void a_part_needs_a_title_of_at_most_120_characters()
+    {
+        FilePartData.TryParse(Part(title: new string('t', 120)).ToJson()).ShouldNotBeNull();
+        FilePartData.TryParse(Part(title: new string('t', 121)).ToJson()).ShouldBeNull();
+        FilePartData.TryParse(Part(title: "").ToJson()).ShouldBeNull();
     }
 
     [Fact]

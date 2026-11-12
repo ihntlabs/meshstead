@@ -89,11 +89,25 @@ public sealed record FilePartData(
         return summary.Length <= MaxSummaryChars ? summary : summary[..TextCuts.End(summary, MaxSummaryChars)];
     }
 
+    // TryParse is the gate between stored data and what is served, so a part is accepted only as a sniff could have made
+    // it: a media type MediaSniffer emits, shown the way MediaSniffer would show it.
     private static bool IsWellFormed(FilePartData data) =>
         ArtifactIds.IsValid(data.ArtifactId)
-        && Enum.IsDefined(data.Display)
+        && data.Title is { Length: > 0 and <= ArtifactTitles.MaxLength }
         && data.Size >= 0
-        && data.Title is not null && data.MediaType is not null && data.Sha256 is not null
-        && data.Provenance is not null && data.Provenance.Class is not null && data.Provenance.By is not null
-        && data.Provenance.Label is not null;
+        && IsSha256(data.Sha256)
+        && IsShownAsSniffed(data)
+        && data.Provenance is { Class: not null, By: not null, Label: not null };
+
+    private static bool IsShownAsSniffed(FilePartData data) => data.MediaType switch
+    {
+        "image/png" or "image/jpeg" or "image/gif" or "image/webp" => data.Display is FileDisplay.Image or FileDisplay.Download && !data.Source,
+        "text/plain" => data.Display == FileDisplay.Text,
+        "application/json" => data.Display == FileDisplay.Text && !data.Source,
+        "application/octet-stream" => data.Display == FileDisplay.Download && !data.Source,
+        _ => false,
+    };
+
+    private static bool IsSha256(string? hash) =>
+        hash is { Length: 64 } && hash.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 }
