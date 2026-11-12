@@ -49,7 +49,7 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         Call(await OrgAsync(fam.PJThread), fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], tool, args, turn, callId, startBy);
 
     /// <summary>A call by <paramref name="speaker"/> in the family room: Jeff and Amanda are listening, so it is the room's workspace.</summary>
-    private async Task<ExecuteTool> GroupAsync(Family fam, Guid speaker, string tool, string args) =>
+    private async Task<ExecuteTool> SharedRoomAsync(Family fam, Guid speaker, string tool, string args) =>
         Call(await OrgAsync(fam.GThread), fam.G, fam.GThread, speaker, [.. new[] { fam.Jeff, fam.Amanda, speaker }.Distinct()], tool, args);
 
     private async Task<ToolExecuted> ExecutedAsync(ExecuteTool cmd)
@@ -311,12 +311,12 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         var room = WorkspaceKey.ForRoom(fam.G);
-        (await ExecutedAsync(await GroupAsync(fam, fam.Jeff, "write_file", Write("plan.txt", "pizza on friday")))).Outcome
+        (await ExecutedAsync(await SharedRoomAsync(fam, fam.Jeff, "write_file", Write("plan.txt", "pizza on friday")))).Outcome
             .ShouldBe(ToolOutcome.Succeeded);
 
-        var write = await ExecutedAsync(await GroupAsync(fam, fam.Gus, "write_file", Write("plan.txt", "defaced")));
-        var read = await ExecutedAsync(await GroupAsync(fam, fam.Gus, "read_file", Path("plan.txt")));
-        var list = await ExecutedAsync(await GroupAsync(fam, fam.Gus, "list_files", "{}"));
+        var write = await ExecutedAsync(await SharedRoomAsync(fam, fam.Gus, "write_file", Write("plan.txt", "defaced")));
+        var read = await ExecutedAsync(await SharedRoomAsync(fam, fam.Gus, "read_file", Path("plan.txt")));
+        var list = await ExecutedAsync(await SharedRoomAsync(fam, fam.Gus, "list_files", "{}"));
 
         write.Outcome.ShouldBe(ToolOutcome.Failed);
         write.Content.ShouldBe("Guests can't use the workspace.");
@@ -647,9 +647,9 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
 
-        var written = await ExecutedAsync(await GroupAsync(fam, fam.Amanda, "write_file", Write("a.txt", "x")));
-        var read = await ExecutedAsync(await GroupAsync(fam, fam.Amanda, "read_file", Path("a.txt")));
-        var listed = await ExecutedAsync(await GroupAsync(fam, fam.Amanda, "list_files", "{}"));
+        var written = await ExecutedAsync(await SharedRoomAsync(fam, fam.Amanda, "write_file", Write("a.txt", "x")));
+        var read = await ExecutedAsync(await SharedRoomAsync(fam, fam.Amanda, "read_file", Path("a.txt")));
+        var listed = await ExecutedAsync(await SharedRoomAsync(fam, fam.Amanda, "list_files", "{}"));
         var mine = await ExecutedAsync(await PrivateAsync(fam, "write_file", Write("a.txt", "x")));
 
         foreach (var reply in new[] { written, read, listed })

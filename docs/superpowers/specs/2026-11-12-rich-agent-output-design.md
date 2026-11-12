@@ -466,7 +466,7 @@ Server tests run against real Postgres, in the leak suite's style. Each has a co
 - `a_link_in_outputs_that_points_outside_is_not_followed` (control: a regular file beside it is shared).
 - `a_shared_file_survives_its_workspace_being_reset`.
 - `a_removed_member_cannot_fetch_a_rooms_file` (control: they could a moment before).
-- `a_file_from_a_private_workspace_never_appears_in_a_group_room`.
+- `a_file_from_a_private_workspace_never_appears_in_a_shared_room`.
 - `an_artifact_id_from_another_thread_fetches_nothing` (control: its own thread serves it).
 - `a_card_that_fails_its_schema_is_not_stored_or_sent` (control: a valid one is both).
 - `a_stored_turn_part_added_payload_from_0_2_still_reads` (a pasted JSON fixture, not a round trip).
@@ -478,7 +478,7 @@ Server tests run against real Postgres, in the leak suite's style. Each has a co
 - `a_secret_in_tool_output_is_in_no_event_document_or_hub_payload` (control: an ordinary word is in all
   three).
 - `a_secret_split_across_two_deltas_is_never_sent`.
-- `reasoning_is_not_stored_or_sent_in_a_group_room` (control: it is stored in a private chat).
+- `reasoning_is_not_stored_or_sent_in_a_shared_room` (control: it is stored in a private chat).
 - `a_message_from_someone_else_does_not_steer_the_speakers_turn` (control: the speaker's does).
 - `a_person_who_joins_mid_run_sees_the_same_parts_as_one_who_watched`.
 - `an_old_thread_gets_a_step_log_when_the_projection_is_rebuilt`.

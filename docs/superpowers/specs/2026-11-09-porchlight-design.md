@@ -1,5 +1,8 @@
 # Porchlight: a clean, multi-user agent platform (design)
 
+> **Renamed 2026-11-12:** circle → org; group rooms → shared rooms; "group" is reserved for a planned nestable
+> subdivision with flat membership. The text below keeps the old words.
+
 *Date: 2026-11-09. Owner: Jeff Johnson. License: MIT. Built from a brainstorming session that
 started with the Hometend spec (`~/source/hometend`), went through a legal review of minors,
 COPPA and AI-chatbot law, and then an inventory of Jeff's live Hermes install. It ended here.

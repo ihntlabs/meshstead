@@ -8,7 +8,7 @@ import { useChat } from '../store'
 
 const chat = useChat()
 
-/** In a group thread nobody is listening in: how to call an agent in. */
+/** In a shared room's thread nobody is listening in: how to call an agent in. */
 const hint = computed(() => {
   const room = chat.currentRoom
   if (!room || room.kind !== 'Shared' || chat.listening.length || !room.agents.length) return null

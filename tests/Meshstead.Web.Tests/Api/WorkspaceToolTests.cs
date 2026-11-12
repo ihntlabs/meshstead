@@ -10,7 +10,7 @@ namespace Meshstead.Web.Tests.Api;
 /// <summary>
 /// <c>terminal</c> and <c>execute_code</c> through the host: <see cref="ExecuteTool"/> in, <see cref="ToolExecuted"/> out,
 /// with <see cref="FakeSandbox"/> as the sandbox. Where a command runs comes from the turn alone: one person's turn runs in
-/// that person's workspace for the agent, a group's in the room's. Unless a test says otherwise a call carries the budget
+/// that person's workspace for the agent, a shared room's in the room's. Unless a test says otherwise a call carries the budget
 /// of an agent with no command time set (210 s).
 /// </summary>
 [Collection("meshstead")]
@@ -45,7 +45,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         int? budget = 210, DateTimeOffset? startBy = null) =>
         Call(await OrgAsync(fam.PJThread), fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], tool, args, turn, callId, budget, startBy);
 
-    private async Task<ExecuteTool> GroupCallAsync(Family fam, string args, string tool = "terminal") =>
+    private async Task<ExecuteTool> SharedRoomCallAsync(Family fam, string args, string tool = "terminal") =>
         Call(await OrgAsync(fam.GThread), fam.G, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], tool, args);
 
     /// <summary>Runs the message on the host and returns the one reply it cascaded.</summary>
@@ -98,7 +98,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
 
-        (await ExecutedAsync(await GroupCallAsync(fam, Ls))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await ExecutedAsync(await SharedRoomCallAsync(fam, Ls))).Outcome.ShouldBe(ToolOutcome.Succeeded);
 
         var workspace = Sandbox.Runs.ShouldHaveSingleItem().Workspace;
         workspace.ShouldBe(WorkspaceKey.ForRoom(fam.G));
@@ -168,7 +168,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
 
         var mine = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
-        var ours = await ExecutedAsync(await GroupCallAsync(fam, Ls));
+        var ours = await ExecutedAsync(await SharedRoomCallAsync(fam, Ls));
         var code = await ExecutedAsync(await PrivateCallAsync(fam, """{"language":"node","code":"1"}""", tool: "execute_code", callId: "c2"));
 
         mine.Scope.ShouldBe($"person:{fam.Jeff}");

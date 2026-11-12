@@ -9,7 +9,7 @@ public class AdminListTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
-    public async Task admin_lists_every_group_room_including_ones_they_are_not_in()
+    public async Task admin_lists_every_shared_room_including_ones_they_are_not_in()
     {
         var fam = await f.FamilyAsync();
         var kidsRoom = await f.CreateSharedRoomAsync(fam.Jeff, "Kids", [fam.Amanda], ["jules"]);

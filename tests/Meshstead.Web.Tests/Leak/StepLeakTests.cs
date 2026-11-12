@@ -45,7 +45,7 @@ public class StepLeakTests(MeshsteadFixture f) : IAsyncLifetime
         prompt.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ToList();
 
     [Fact]
-    public async Task a_steps_narration_beside_a_withheld_call_never_reaches_a_later_group_prompt()
+    public async Task a_steps_narration_beside_a_withheld_call_never_reaches_a_later_shared_room_prompt()
     {
         var (fam, room, thread) = await WorkbenchAsync();
         f.Model.Script(new FakeStep("Reading your token-6161 notes.", Calls: [new FakeCall("c1", "terminal", Command("cat notes.txt"))]), new FakeStep("done"));

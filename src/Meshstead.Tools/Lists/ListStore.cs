@@ -9,7 +9,7 @@ namespace Meshstead.Tools;
 /// <summary>
 /// The one place lists are read and written. A turn sees only the lists that everyone it speaks to may see
 /// (<see cref="VisibilityPolicy.UsableFor"/> against the org as it is now), and a list is always found by name
-/// among those. People and rooms reach it only as a <see cref="OrgSnapshot"/>: it never loads a room or a person.
+/// among those. People and rooms reach it only as an <see cref="OrgSnapshot"/>: it never loads a room or a person.
 /// Registered scoped: one per tool call.
 /// <para>
 /// A list is shared storage, like a workspace (Task 12d): every change records on the list the tags of what the changing

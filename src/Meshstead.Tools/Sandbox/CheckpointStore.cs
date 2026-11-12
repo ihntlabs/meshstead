@@ -39,7 +39,7 @@ public delegate Task<IReadOnlySet<Guid>> RunningTurns(IReadOnlyCollection<Guid> 
 /// The one place checkpoint records are read and written: the record a changing call leaves before the sandbox is
 /// called (and moves on at each later change), what became of its undo point, and the undo and redo of a turn's changes.
 /// Who may do what is <see cref="CheckpointAuthority"/>'s, judged against the org as it is when the workspace is held;
-/// people and rooms reach it only as a <see cref="OrgSnapshot"/>. Turn records are not its to read: whether a turn is
+/// people and rooms reach it only as an <see cref="OrgSnapshot"/>. Turn records are not its to read: whether a turn is
 /// still going is asked of the caller (<see cref="RunningTurns"/>), while the workspace is held.
 /// <para>
 /// An undo restores the workspace to before the turn's first change, so it takes every change made after that with it,

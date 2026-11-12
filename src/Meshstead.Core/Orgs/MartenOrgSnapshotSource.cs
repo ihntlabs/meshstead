@@ -3,7 +3,7 @@ using Meshstead.Rooms;
 
 namespace Meshstead.Orgs;
 
-/// <summary>Builds a <see cref="OrgSnapshot"/> from the current Org, Person and Room documents.</summary>
+/// <summary>Builds an <see cref="OrgSnapshot"/> from the current Org, Person and Room documents.</summary>
 public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapshotSource
 {
     public async Task<OrgSnapshot> GetAsync(OrgId id, CancellationToken ct)

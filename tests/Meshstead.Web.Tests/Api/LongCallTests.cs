@@ -63,7 +63,7 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task<ITrackedSession> CheckAsync(Guid thread, Guid turn) =>
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(new CheckTurn(thread, turn));
 
-    /// <summary>Jeff asks in the group thread for <paramref name="calls"/> and waits for <paramref name="started"/> runs of <paramref name="gate"/>.</summary>
+    /// <summary>Jeff asks in the shared room's thread for <paramref name="calls"/> and waits for <paramref name="started"/> runs of <paramref name="gate"/>.</summary>
     private async Task<TurnStepDecided> AskAsync(Family fam, TestTools.Hold gate, int started, params FakeCall[] calls)
     {
         f.Model.Script(new FakeStep(Calls: calls));

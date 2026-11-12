@@ -37,7 +37,7 @@ describe('PeoplePage', () => {
     expect(wrapper.text()).toContain('The gardener')
     expect(wrapper.text()).toContain('Can add people, agents and rooms.')
     expect(wrapper.text()).toContain('The reader')
-    expect(wrapper.text()).toContain('A full part of the org.')
+    expect(wrapper.text()).toContain('A full part of the organization.')
   })
 
   it('adding_a_person_shows_their_invite_link_and_refreshes_the_list', async () => {

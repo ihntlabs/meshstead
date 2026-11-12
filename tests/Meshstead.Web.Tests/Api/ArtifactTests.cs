@@ -20,7 +20,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static string Echo(string text) => JsonSerializer.Serialize(new { text });
 
-    private async Task<(Family Fam, Where Group)> FamilyAsync()
+    private async Task<(Family Fam, Where SharedRoom)> FamilyAsync()
     {
         var fam = await f.FamilyAsync();
         var org = await f.OrgOfAsync(fam.Jeff);
@@ -30,19 +30,19 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_long_result_is_cut_and_kept_whole()
     {
-        var (fam, group) = await FamilyAsync();
+        var (fam, sharedRoom) = await FamilyAsync();
         var whole = Numbered(4_000);
         whole.Length.ShouldBe(40_000);
         var turn = Guid.NewGuid();
         var id = ToolRun.IdFor(turn, "call_1");
 
-        var reply = await f.ExecutedListAsync(group.ListCall("echo_tool", Echo(whole), turn));
+        var reply = await f.ExecutedListAsync(sharedRoom.ListCall("echo_tool", Echo(whole), turn));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
         reply.Truncated.ShouldBeTrue();
         reply.Content.ShouldBe(whole[..16_000] + $"\n[Result cut at 16,000 characters. All 40,000 characters are saved as artifact {id}.]");
 
-        var page = await f.ReadArtifactAsync(group, id, offset: 16_000);
+        var page = await f.ReadArtifactAsync(sharedRoom, id, offset: 16_000);
         page.Outcome.ShouldBe(ToolOutcome.Succeeded);
         page.Content.ShouldBe(whole[16_000..28_000] + "\n[characters 16000–28000 of 40000]");
         page.Scope.ShouldBe($"room:{fam.G}");
@@ -50,7 +50,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
         artifact.Id.ShouldBe(id);
         artifact.Kind.ShouldBe("tool-result");
-        artifact.OrgId.ShouldBe(group.Org);
+        artifact.OrgId.ShouldBe(sharedRoom.Org);
         artifact.CreatedInTurn.ShouldBe(turn);
         artifact.Text.ShouldBe(whole);
         artifact.Length.ShouldBe(40_000);
@@ -60,9 +60,9 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_replayed_read_stores_one_artifact()
     {
-        var (_, group) = await FamilyAsync();
+        var (_, sharedRoom) = await FamilyAsync();
         var whole = Numbered(2_000);
-        var cmd = group.ListCall("echo_tool", Echo(whole));
+        var cmd = sharedRoom.ListCall("echo_tool", Echo(whole));
 
         var first = await f.ExecutedListAsync(cmd);
         var again = await f.ExecutedListAsync(cmd);
@@ -102,9 +102,9 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_result_over_a_million_characters_is_kept_to_the_cap_and_says_so()
     {
         new ToolSettings().MaxArtifactChars.ShouldBe(1_000_000);
-        var (_, group) = await FamilyAsync();
+        var (_, sharedRoom) = await FamilyAsync();
         var whole = Numbered(120_000);
-        var cmd = group.ListCall("echo_tool", Echo(whole));
+        var cmd = sharedRoom.ListCall("echo_tool", Echo(whole));
         var id = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
 
         var reply = await f.ExecutedListAsync(cmd);
@@ -116,16 +116,16 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         artifact.Length.ShouldBe(1_200_000);
         artifact.Cut.ShouldBeTrue();
 
-        var last = await f.ReadArtifactAsync(group, id, offset: 999_990);
+        var last = await f.ReadArtifactAsync(sharedRoom, id, offset: 999_990);
         last.Content.ShouldBe(whole[999_990..1_000_000] + "\n[characters 999990–1000000 of 1000000]");
     }
 
     [Fact]
     public async Task a_failed_save_still_answers_with_the_old_notice()
     {
-        var (_, group) = await FamilyAsync();
+        var (_, sharedRoom) = await FamilyAsync();
         var whole = Numbered(2_000);
-        var cmd = group.ListCall("echo_tool", Echo(whole));
+        var cmd = sharedRoom.ListCall("echo_tool", Echo(whole));
         var id = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
         f.CommitFailure.ArmDocuments<Artifact>();
 
@@ -144,27 +144,27 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task reading_past_the_end_is_an_empty_page_not_an_error()
     {
-        var (fam, group) = await FamilyAsync();
-        var artifact = await f.SeedArtifactAsync(group.Org, $"room:{fam.G}", "hello");
+        var (fam, sharedRoom) = await FamilyAsync();
+        var artifact = await f.SeedArtifactAsync(sharedRoom.Org, $"room:{fam.G}", "hello");
 
-        var page = await f.ReadArtifactAsync(group, artifact.Id, offset: 50);
+        var page = await f.ReadArtifactAsync(sharedRoom, artifact.Id, offset: 50);
 
         page.Outcome.ShouldBe(ToolOutcome.Succeeded);
         page.Content.ShouldBe("[characters 5–5 of 5]");
         // Control: from the start, the whole text.
-        (await f.ReadArtifactAsync(group, artifact.Id)).Content.ShouldBe("hello\n[characters 0–5 of 5]");
+        (await f.ReadArtifactAsync(sharedRoom, artifact.Id)).Content.ShouldBe("hello\n[characters 0–5 of 5]");
     }
 
     [Fact]
     public async Task a_read_with_a_bad_offset_or_no_id_fails_and_says_why()
     {
-        var (fam, group) = await FamilyAsync();
-        var artifact = await f.SeedArtifactAsync(group.Org, $"room:{fam.G}", "hello");
+        var (fam, sharedRoom) = await FamilyAsync();
+        var artifact = await f.SeedArtifactAsync(sharedRoom.Org, $"room:{fam.G}", "hello");
 
-        var negative = await f.ReadArtifactAsync(group, artifact.Id, offset: -1);
+        var negative = await f.ReadArtifactAsync(sharedRoom, artifact.Id, offset: -1);
         negative.Outcome.ShouldBe(ToolOutcome.Failed);
         negative.Content.ShouldBe("\"offset\" must be a whole number, 0 or more.");
-        var noId = await f.ExecutedListAsync(group.ListCall("artifact_read", "{}"));
+        var noId = await f.ExecutedListAsync(sharedRoom.ListCall("artifact_read", "{}"));
         noId.Outcome.ShouldBe(ToolOutcome.Failed);
         noId.Content.ShouldBe("Say which artifact: \"id\" is required.");
     }
@@ -174,9 +174,9 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake");
         var org = await f.OrgOfAsync(fam.Jeff);
-        var group = new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
+        var sharedRoom = new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
         var whole = Numbered(2_000) + "tail-4747";
-        var spilled = group.ListCall("echo_tool", Echo(whole));
+        var spilled = sharedRoom.ListCall("echo_tool", Echo(whole));
         (await f.ExecutedListAsync(spilled)).Truncated.ShouldBeTrue();
         var id = ToolRun.IdFor(spilled.TurnId, spilled.Call.CallId);
 
@@ -254,10 +254,10 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task the_prompt_cut_never_splits_a_character()
     {
-        var (_, group) = await FamilyAsync();
+        var (_, sharedRoom) = await FamilyAsync();
         // The emoji's two halves sit at 15,999 and 16,000: a cut at 16,000 would keep only the first.
         var whole = new string('a', 15_999) + Emoji + new string('b', 100);
-        var cmd = group.ListCall("echo_tool", Echo(whole));
+        var cmd = sharedRoom.ListCall("echo_tool", Echo(whole));
 
         var reply = await f.ExecutedListAsync(cmd);
 
@@ -269,9 +269,9 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task the_artifact_cap_never_splits_a_character()
     {
-        var (_, group) = await FamilyAsync();
+        var (_, sharedRoom) = await FamilyAsync();
         var whole = new string('a', 999_999) + Emoji + new string('b', 200_000);
-        var cmd = group.ListCall("echo_tool", Echo(whole));
+        var cmd = sharedRoom.ListCall("echo_tool", Echo(whole));
 
         var reply = await f.ExecutedListAsync(cmd);
 
@@ -285,20 +285,20 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_page_never_splits_a_character()
     {
-        var (fam, group) = await FamilyAsync();
+        var (fam, sharedRoom) = await FamilyAsync();
         // The emoji's halves sit at 11,999 and 12,000: the first page's end, and a page that would start between them.
         var text = new string('a', 11_999) + Emoji + new string('b', 100);
-        var artifact = await f.SeedArtifactAsync(group.Org, $"room:{fam.G}", text);
+        var artifact = await f.SeedArtifactAsync(sharedRoom.Org, $"room:{fam.G}", text);
 
-        var first = await f.ReadArtifactAsync(group, artifact.Id);
+        var first = await f.ReadArtifactAsync(sharedRoom, artifact.Id);
         WellFormed(first.Content).ShouldBeTrue();
         first.Content.ShouldBe(new string('a', 11_999) + "\n[characters 0–11999 of 12101]");
 
-        var next = await f.ReadArtifactAsync(group, artifact.Id, offset: 11_999);
+        var next = await f.ReadArtifactAsync(sharedRoom, artifact.Id, offset: 11_999);
         next.Content.ShouldBe(Emoji + new string('b', 100) + "\n[characters 11999–12101 of 12101]");
 
         // An offset between the halves starts at the whole character.
-        var between = await f.ReadArtifactAsync(group, artifact.Id, offset: 12_000);
+        var between = await f.ReadArtifactAsync(sharedRoom, artifact.Id, offset: 12_000);
         WellFormed(between.Content).ShouldBeTrue();
         between.Content.ShouldBe(Emoji + new string('b', 100) + "\n[characters 11999–12101 of 12101]");
     }

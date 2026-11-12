@@ -135,19 +135,19 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         var org = await f.OrgOfAsync(fam.Jeff);
-        var group = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
+        var sharedRoom = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
         for (var round = 0; round < 10; round++)
         {
             var name = $"Plans {round}";
             await f.SeedListAsync(org, $"room:{fam.G}", name, fam.Jeff, "first");
             ExecuteTool Add(string item, string tag) =>
-                group.ListCall("list_add", Args(new { name, items = new[] { item } }), callId: $"c-{tag}") with { SourceTags = [tag] };
+                sharedRoom.ListCall("list_add", Args(new { name, items = new[] { item } }), callId: $"c-{tag}") with { SourceTags = [tag] };
 
             var replies = await Task.WhenAll(f.InvokeListAsync(Add("one", "work")), f.InvokeListAsync(Add("two", "health")));
             replies.ShouldAllBe(r => r.Outcome == ToolOutcome.Succeeded, $"round {round}");
 
             // Read with no tags of its own: what it carries is the list's.
-            var read = await f.ExecutedListAsync(group.ListCall("list_read", Args(new { name })));
+            var read = await f.ExecutedListAsync(sharedRoom.ListCall("list_read", Args(new { name })));
             read.Tags.Order(StringComparer.Ordinal).ToList().ShouldBe(["health", "work"], $"round {round}");
         }
     }
@@ -157,16 +157,16 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         var org = await f.OrgOfAsync(fam.Jeff);
-        var group = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
+        var sharedRoom = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
         await f.SeedListAsync(org, $"room:{fam.G}", "Plans", fam.Jeff, "first", "second");
 
         // A tagged read leaves the list as it was; a tagged change marks it.
-        await f.ExecutedListAsync(group.ListCall("list_read", Args(new { name = "Plans" })) with { SourceTags = ["health"] });
-        (await f.ExecutedListAsync(group.ListCall("list_read", Args(new { name = "Plans" })))).Tags.ShouldBeEmpty();
-        var done = await f.ExecutedListAsync(group.ListCall("list_done", Args(new { name = "Plans", items = new[] { "first" } })) with { SourceTags = ["work"] });
+        await f.ExecutedListAsync(sharedRoom.ListCall("list_read", Args(new { name = "Plans" })) with { SourceTags = ["health"] });
+        (await f.ExecutedListAsync(sharedRoom.ListCall("list_read", Args(new { name = "Plans" })))).Tags.ShouldBeEmpty();
+        var done = await f.ExecutedListAsync(sharedRoom.ListCall("list_done", Args(new { name = "Plans", items = new[] { "first" } })) with { SourceTags = ["work"] });
         done.Outcome.ShouldBe(ToolOutcome.Succeeded);
 
-        (await f.ExecutedListAsync(group.ListCall("list_read", Args(new { name = "Plans" })))).Tags.ShouldBe(["work"]);
+        (await f.ExecutedListAsync(sharedRoom.ListCall("list_read", Args(new { name = "Plans" })))).Tags.ShouldBe(["work"]);
     }
 
     /// <summary>A room list written by a turn with no guest listening, and a guest-present call in the family room.</summary>
