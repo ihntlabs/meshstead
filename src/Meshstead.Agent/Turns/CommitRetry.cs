@@ -8,7 +8,8 @@ namespace Meshstead.Turns;
 /// conflict on the thread stream must not throw it away. Only the conflict types are retried: a lock
 /// that was taken, a version that moved, and a stream two writes both started (a standing rule made
 /// by two presses at once, Task 19). Every other failure, and a conflict once the delays run out,
-/// is rethrown as it was.
+/// is rethrown as it was. A stream started inside a retried write must have a deterministic, idempotent id
+/// (one the retry derives again and finds already started), never a fresh one per attempt.
 /// </summary>
 public static class CommitRetry
 {
