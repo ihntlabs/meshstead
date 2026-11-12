@@ -9,8 +9,10 @@ import { cn } from '@/shared/lib/utils'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
+import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import { Skeleton } from '@/shared/ui/skeleton'
+import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
 import { createAgent, listAgents, listProviderModels, listProviders, listTools, type ProviderModels, type ToolInfo, updateAgent } from '../api'
@@ -22,6 +24,8 @@ const tools = ref<ToolInfo[]>([])
 const editing = ref<string | null>(null) // agent id, or null for a new agent
 const form = ref({ id: '', displayName: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '' })
 const busy = ref(false)
+/** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
+const loaded = ref(false)
 const chat = useChat()
 
 const isNew = computed(() => editing.value === null)
@@ -52,7 +56,11 @@ const pristine = () => {
 }
 
 onMounted(async () => {
-  ;[agents.value, providers.value, tools.value] = await Promise.all([listAgents(), listProviders(), listTools()])
+  try {
+    ;[agents.value, providers.value, tools.value] = await Promise.all([listAgents(), listProviders(), listTools()])
+  } finally {
+    loaded.value = true
+  }
   // Never reset a form someone has started typing in while the lists loaded.
   if (!pristine()) {
     form.value.provider ||= providers.value[0] ?? ''
@@ -108,16 +116,21 @@ async function save() {
 <template>
   <AdminPage title="Agents" description="Who your circle talks with: their name, their model, and their persona.">
     <div class="flex flex-wrap gap-2">
+      <template v-if="!loaded">
+        <Skeleton v-for="n in 2" :key="n" class="h-11 w-28 rounded-xl" />
+      </template>
       <Button
         v-for="agent in agents"
         :key="agent.id"
         :variant="editing === agent.id ? 'secondary' : 'ghost'"
-        :class="cn(editing === agent.id && 'border-border')"
+        :class="cn('h-11 gap-2 pl-1.5', editing === agent.id && 'border-border shadow-soft')"
+        :aria-pressed="editing === agent.id"
         @click="edit(agent)"
       >
+        <SpeakerAvatar :name="agent.displayName" agent size="sm" />
         {{ agent.displayName }}
       </Button>
-      <Button :variant="isNew ? 'secondary' : 'ghost'" @click="startNew">
+      <Button :variant="isNew ? 'secondary' : 'ghost'" class="h-11" :aria-pressed="isNew" @click="startNew">
         <Plus data-icon="inline-start" />
         New agent
       </Button>
@@ -178,21 +191,36 @@ async function save() {
                 <FieldDescription>Leave it empty to use what the provider reports for this model (32,000 if it reports nothing).</FieldDescription>
               </Field>
             </div>
-            <Field>
-              <FieldLabel>Tools</FieldLabel>
-              <p v-if="!tools.length" class="text-muted-foreground">No tools are installed.</p>
-              <label v-for="tool in tools" :key="tool.name" class="flex items-start gap-2">
-                <input
-                  type="checkbox"
-                  :id="`agent-tool-${tool.name}`"
-                  :checked="form.tools.includes(tool.name)"
-                  @change="toggleTool(tool.name)"
-                />
-                <span>{{ tool.name }}</span>
-                <span class="text-muted-foreground">{{ tool.description }}</span>
-                <Badge v-if="tool.effect === 'Destructive'">asks first</Badge>
-              </label>
-            </Field>
+            <FieldSet>
+              <FieldLegend variant="label">Tools</FieldLegend>
+              <FieldDescription>What this agent may use. A tool marked “asks first” waits for a person to approve each use.</FieldDescription>
+              <div v-if="!loaded" class="flex flex-col gap-2" aria-busy="true" aria-label="Loading tools">
+                <Skeleton v-for="n in 3" :key="n" class="h-16 rounded-xl" />
+              </div>
+              <p v-else-if="!tools.length" class="text-muted-foreground">No tools are installed.</p>
+              <div v-else class="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
+                <label
+                  v-for="tool in tools"
+                  :key="tool.name"
+                  class="flex min-h-12 cursor-pointer items-start gap-3.5 px-3.5 py-3 transition-colors hover:bg-muted/60 has-[:checked]:bg-primary/[0.06] has-[:focus-visible]:bg-muted/60"
+                >
+                  <input
+                    type="checkbox"
+                    class="check mt-px"
+                    :id="`agent-tool-${tool.name}`"
+                    :checked="form.tools.includes(tool.name)"
+                    @change="toggleTool(tool.name)"
+                  />
+                  <span class="flex min-w-0 flex-1 flex-col gap-1">
+                    <span class="flex flex-wrap items-center gap-2">
+                      <span class="font-mono text-[0.9375rem] font-semibold break-all">{{ tool.name }}</span>
+                      <Badge v-if="tool.effect === 'Destructive'" variant="outline" class="border-notice-border bg-notice text-notice-foreground">asks first</Badge>
+                    </span>
+                    <span class="text-sm leading-snug text-muted-foreground">{{ tool.description }}</span>
+                  </span>
+                </label>
+              </div>
+            </FieldSet>
             <Field>
               <FieldLabel for="agent-soul">Persona (SOUL.md)</FieldLabel>
               <Textarea id="agent-soul" v-model="form.soul" class="min-h-[22rem] font-mono text-sm leading-relaxed" spellcheck="true" />

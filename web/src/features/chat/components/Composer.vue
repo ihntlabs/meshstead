@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowUp } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
 import { Textarea } from '@/shared/ui/textarea'
@@ -12,7 +12,11 @@ type Mentionable = { id: string; displayName: string }
 
 const props = defineProps<{ disabled?: boolean; busy?: boolean; placeholder?: string; agents?: Mentionable[] }>()
 const emit = defineEmits<{ send: [text: string] }>()
-const text = ref('')
+/** The draft. A parent may bind it (a starter prompt fills it); unbound, the composer keeps its own. */
+const text = defineModel<string>({ default: '' })
+const form = useTemplateRef<HTMLFormElement>('formEl')
+/** True for a moment after a send, while the arrow takes off. */
+const launched = ref(false)
 const caret = ref(0)
 const active = ref(0)
 const dismissed = ref(false)
@@ -51,7 +55,20 @@ function submit() {
   if (!canSend.value) return
   emit('send', text.value)
   text.value = ''
+  launched.value = true
+  setTimeout(() => (launched.value = false), 450)
 }
+
+/** Puts the caret at the end of the draft, ready to send or carry on typing. */
+async function focus() {
+  await nextTick()
+  const box = form.value?.querySelector('textarea')
+  if (!box) return
+  box.focus()
+  box.setSelectionRange(box.value.length, box.value.length)
+  caret.value = box.value.length
+}
+defineExpose({ focus })
 
 /** Enter sends; Shift+Enter is a new line; never send mid-composition (IME). */
 function onKeydown(e: KeyboardEvent) {
@@ -82,7 +99,7 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <form class="flex flex-col gap-1.5" @submit.prevent="submit">
+  <form ref="formEl" class="flex flex-col gap-1.5" @submit.prevent="submit">
     <div class="relative flex items-end gap-1.5 rounded-composer border border-input bg-card p-1.5 shadow-soft transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/25 has-[textarea:disabled]:opacity-60">
       <MentionMenu v-if="suggestions.length" :items="suggestions" :active="active" @pick="(i) => pick(i)" />
       <label for="composer" class="sr-only">Message</label>
@@ -99,9 +116,9 @@ function onKeydown(e: KeyboardEvent) {
         @click="track"
         @keyup="track"
       />
-      <Button type="submit" size="icon-lg" class="rounded-pill" :disabled="!canSend" aria-label="Send">
+      <Button type="submit" size="icon-lg" class="send rounded-pill" :class="{ 'is-launched': launched }" :disabled="!canSend" aria-label="Send">
         <Spinner v-if="busy" />
-        <ArrowUp v-else />
+        <ArrowUp v-else class="send-arrow" />
       </Button>
     </div>
     <p v-if="remaining < 2000" class="px-3 text-xs text-muted-foreground" :class="{ 'text-destructive': remaining < 0 }">
@@ -109,3 +126,25 @@ function onKeydown(e: KeyboardEvent) {
     </p>
   </form>
 </template>
+
+<style scoped>
+/* The send button wakes when there is something to send, dips when pressed, and its arrow takes off on send. */
+.send {
+  overflow: hidden;
+  transition:
+    scale var(--motion-base) var(--ease-nudge),
+    opacity var(--motion-base) ease,
+    background-color var(--motion-quick) ease;
+}
+.send:disabled { scale: 0.9; }
+.send:not(:disabled):hover .send-arrow { translate: 0 -1px; }
+.send:not(:disabled):active { scale: 0.92; transition-duration: var(--motion-quick); }
+.send-arrow { transition: translate var(--motion-quick) ease; }
+.send.is-launched .send-arrow { animation: send-launch 0.45s var(--ease-settle); }
+@keyframes send-launch {
+  0% { translate: 0 0; opacity: 1; }
+  45% { translate: 0 -1.6rem; opacity: 0; }
+  46% { translate: 0 1.6rem; opacity: 0; }
+  100% { translate: 0 0; opacity: 1; }
+}
+</style>

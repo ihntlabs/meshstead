@@ -48,5 +48,11 @@ export function createAppRouter(history: RouterHistory) {
     return true
   })
 
+  // Presentation only: phone pages slide in the direction of travel (see .page-in in main.css).
+  const depth = (name: unknown) => (name === 'thread' || name === 'new-thread' ? 2 : name === 'home' ? 0 : 1)
+  router.afterEach((to, from) => {
+    document.documentElement.dataset.nav = depth(to.name) < depth(from.name) ? 'back' : 'forward'
+  })
+
   return router
 }

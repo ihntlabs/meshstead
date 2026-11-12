@@ -1,12 +1,17 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { ArrowDown } from '@lucide/vue'
+import { computed, nextTick, ref, useTemplateRef, type VNode, watch } from 'vue'
+import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { useSession } from '@/features/auth/store'
+import { groupTimeline } from '../lib/grouping'
+import { starterPrompts } from '../lib/starters'
 import { useChat } from '../store'
-import Composer from './Composer.vue'
-import ListeningChips from './ListeningChips.vue'
 import ApprovalCard from './ApprovalCard.vue'
+import Composer from './Composer.vue'
+import EmptyConversation from './EmptyConversation.vue'
 import FailedTurn from './FailedTurn.vue'
+import ListeningChips from './ListeningChips.vue'
 import MessageView from './MessageView.vue'
 import TypingBubble from './TypingBubble.vue'
 
@@ -14,6 +19,8 @@ const emit = defineEmits<{ send: [text: string] }>()
 const chat = useChat()
 const session = useSession()
 const scroller = ref<HTMLElement | null>(null)
+const composer = useTemplateRef<InstanceType<typeof Composer>>('composerEl')
+const draft = ref('')
 
 /** Agents that can be @mentioned here: the room's agents, in group rooms only. */
 const mentionable = computed(() => {
@@ -21,10 +28,48 @@ const mentionable = computed(() => {
   return room?.kind === 'Group' ? chat.agents.filter((a) => room.agents.includes(a.id)) : []
 })
 
+const rows = computed(() => groupTimeline(chat.timeline))
+const starters = computed(() => starterPrompts(chat.currentRoom))
+
+/** A starter prompt fills the composer and hands over the caret. Sending stays the reader's call. */
+function useStarter(text: string) {
+  draft.value = text
+  void composer.value?.focus()
+}
+
 /** Follow the conversation only when the reader is already near the bottom. */
 function nearBottom() {
   const el = scroller.value
   return !el || el.scrollHeight - el.scrollTop - el.clientHeight < 160
+}
+const away = ref(false)
+function onScroll() {
+  away.value = !nearBottom()
+}
+function jumpToLatest() {
+  scroller.value?.scrollTo({ top: scroller.value.scrollHeight, behavior: 'smooth' })
+}
+
+/**
+ * Rows animate in only when they arrive live. A thread opening (or reloading) lays its history
+ * down at once: `live` is off for that render and back on right after.
+ *
+ * The mark is set as the row mounts, not with a <TransitionGroup>: a transition group keeps a
+ * leaving row in the page for a frame, so the typing bubble and the reply that replaces it would
+ * both show for a moment. This way the swap is one patch.
+ */
+const live = ref(false)
+watch(
+  () => [chat.currentThreadId, chat.loadingThread] as const,
+  ([, loading]) => {
+    live.value = false
+    if (!loading) void nextTick(() => (live.value = true))
+  },
+  { immediate: true },
+)
+
+function arrive(vnode: VNode) {
+  if (live.value && vnode.el instanceof HTMLElement) vnode.el.dataset.arrive = ''
 }
 
 watch(
@@ -34,48 +79,87 @@ watch(
     const follow = threadChanged || nearBottom()
     await nextTick()
     if (follow && scroller.value) scroller.value.scrollTo({ top: scroller.value.scrollHeight, behavior: threadChanged ? 'auto' : 'smooth' })
+    onScroll()
   },
 )
 </script>
 
 <template>
-  <div class="flex min-h-0 flex-1 flex-col">
-    <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-      <div class="mx-auto flex w-full max-w-[46rem] flex-col gap-5 px-3 py-6 sm:px-8 sm:py-8">
-        <template v-if="chat.loadingThread">
-          <div v-for="n in 3" :key="n" class="flex flex-col gap-2">
-            <Skeleton class="h-4 w-24" />
-            <Skeleton class="h-16 w-full" />
+  <div class="relative flex min-h-0 flex-1 flex-col">
+    <div ref="scroller" class="min-h-0 flex-1 overflow-y-auto overscroll-contain" @scroll.passive="onScroll">
+      <!-- Keyed by thread: moving between conversations lets the new one settle in. -->
+      <div :key="chat.currentThreadId ?? 'new'" class="thread-in mx-auto flex min-h-full w-full max-w-[46rem] flex-col px-3 py-6 sm:px-8 sm:py-8">
+        <div v-if="chat.loadingThread" class="flex flex-col gap-6" aria-busy="true" aria-label="Loading the conversation">
+          <div class="flex flex-col items-end gap-2">
+            <Skeleton class="h-3 w-14" />
+            <Skeleton class="h-11 w-3/5 rounded-2xl rounded-tr-md" />
           </div>
-        </template>
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center gap-2"><Skeleton class="size-7 rounded-agent" /><Skeleton class="h-3 w-24" /></div>
+            <Skeleton class="h-28 w-full rounded-2xl rounded-tl-md sm:w-4/5" />
+          </div>
+          <div class="flex flex-col items-end gap-2">
+            <Skeleton class="h-3 w-14" />
+            <Skeleton class="h-16 w-2/3 rounded-2xl rounded-tr-md" />
+          </div>
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center gap-2"><Skeleton class="size-7 rounded-agent" /><Skeleton class="h-3 w-24" /></div>
+            <Skeleton class="h-16 w-3/4 rounded-2xl rounded-tl-md sm:w-1/2" />
+          </div>
+        </div>
         <template v-else>
-          <p v-if="!chat.timeline.length" class="py-10 text-center font-serif text-lg text-muted-foreground">
-            {{ chat.currentThreadId ? 'Nothing here yet. Say hello.' : 'Start a new conversation below.' }}
-          </p>
-          <template v-for="item in chat.timeline" :key="item.key">
-            <MessageView
-              v-if="item.kind === 'message'"
-              :message="item.message"
-              :mine="item.message.authorKind === 'Person' && item.message.authorId === session.me?.personId"
-            />
-            <ApprovalCard
-              v-else-if="item.kind === 'approval'"
-              :approval="item.approval"
-              :agent-name="chat.agentName(item.approval.agent)"
-              :busy="chat.isPending(item.approval)"
-              @grant="chat.approve(item.approval)"
-              @deny="chat.deny(item.approval)"
-            />
-            <TypingBubble v-else-if="item.kind === 'typing'" :agent-name="item.agentName" :text="item.text" :narration="item.narration" :tool="item.tool" />
-            <FailedTurn v-else-if="item.kind === 'failed'" :message="item.message" :detail="item.detail" />
+          <EmptyConversation
+            v-if="!chat.timeline.length && chat.currentRoom"
+            :room-name="chat.currentRoom.name"
+            :shared="chat.currentRoom.kind === 'Group'"
+            :agent-names="chat.currentRoom.agents.map(chat.agentName)"
+            :starters="starters"
+            @pick="useStarter"
+          />
+          <template v-for="row in rows" :key="row.key">
+            <div v-if="row.kind === 'day'" class="day-line" role="separator" @vue:mounted="arrive">
+              <time :datetime="row.iso">{{ row.label }}</time>
+            </div>
+            <div v-else class="row" :data-continues="row.continues ? '' : undefined" @vue:mounted="arrive">
+              <MessageView
+                v-if="row.item.kind === 'message'"
+                :message="row.item.message"
+                :mine="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId"
+                :grouped="row.continues"
+              />
+              <ApprovalCard
+                v-else-if="row.item.kind === 'approval'"
+                :approval="row.item.approval"
+                :agent-name="chat.agentName(row.item.approval.agent)"
+                :busy="chat.isPending(row.item.approval)"
+                @grant="chat.approve(row.item.approval)"
+                @deny="chat.deny(row.item.approval)"
+              />
+              <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" />
+              <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
+            </div>
           </template>
         </template>
       </div>
     </div>
-    <div class="bg-gradient-to-t from-background from-70% to-background/0">
+    <div class="relative bg-gradient-to-t from-background from-70% to-background/0">
+      <Transition name="jump">
+        <Button
+          v-if="away"
+          variant="outline"
+          size="icon"
+          class="absolute -top-12 left-1/2 -ml-[1.125rem] rounded-pill shadow-lift pointer-coarse:-ml-[1.375rem]"
+          aria-label="Jump to the latest message"
+          @click="jumpToLatest"
+        >
+          <ArrowDown />
+        </Button>
+      </Transition>
       <div class="mx-auto w-full max-w-[46rem] px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8">
         <ListeningChips class="mb-2" />
         <Composer
+          ref="composerEl"
+          v-model="draft"
           :agents="mentionable"
           :disabled="chat.composerDisabled"
           :busy="chat.sending"
@@ -86,3 +170,39 @@ watch(
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Rhythm: a new speaker gets air; a run of messages from one speaker sits close together. */
+.row { margin-top: 1.25rem; }
+.row[data-continues] { margin-top: 0.3125rem; }
+.row:first-child, .day-line:first-child { margin-top: 0; }
+
+/* The date, between two hairlines. */
+.day-line {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  margin: 1.75rem 0 0.25rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.day-line::before, .day-line::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+.day-line + .row { margin-top: 1rem; }
+
+/* A row that arrives live rises into place. History laid down on open carries no mark and doesn't move. */
+[data-arrive] { animation: rise-in var(--motion-base) var(--ease-settle) both; }
+
+.thread-in { animation: thread-in var(--motion-base) var(--ease-settle) both; }
+@keyframes thread-in {
+  from { opacity: 0; translate: 0 0.375rem; }
+}
+
+.jump-enter-active, .jump-leave-active { transition: opacity var(--motion-quick) ease, translate var(--motion-base) var(--ease-settle); }
+.jump-enter-from, .jump-leave-to { opacity: 0; translate: 0 0.5rem; }
+</style>

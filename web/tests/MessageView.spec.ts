@@ -37,7 +37,7 @@ describe('MessageView', () => {
     expect(links.length).toBe(2)
     for (const a of links) {
       expect(a.attributes('target')).toBe('_blank')
-      expect(a.attributes('rel')).toBe('noopener noreferrer')
+      expect(a.attributes('rel')).toBe('noopener noreferrer nofollow')
     }
   })
 
@@ -49,5 +49,18 @@ describe('MessageView', () => {
   it('shows_the_author_name', () => {
     const w = mount(MessageView, { props: { message: msg('hi') } })
     expect(w.text()).toContain('Amanda')
+  })
+
+  it('an_agent_is_marked_as_an_agent_and_a_person_is_not', () => {
+    expect(mount(MessageView, { props: { message: msg('hi', 'Agent') } }).find('header').text()).toContain('agent')
+    expect(mount(MessageView, { props: { message: msg('hi') } }).find('header').text()).not.toContain('agent')
+  })
+
+  it('a_grouped_message_drops_its_header_but_still_says_who_and_when', () => {
+    const w = mount(MessageView, { props: { message: msg('and another thing'), grouped: true } })
+    expect(w.find('header').exists()).toBe(false)
+    expect(w.text()).not.toContain('Amanda')
+    expect(w.get('article').attributes('aria-label')).toBe('Amanda said')
+    expect(w.get('time').attributes('datetime')).toBe('2026-11-09T20:15:00Z')
   })
 })

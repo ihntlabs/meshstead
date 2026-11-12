@@ -10,3 +10,8 @@ export function shortWhen(iso: string, now = new Date()): string {
   if (days < 6) return dayAndTime.format(d)
   return date.format(d)
 }
+
+/** "8:15 PM": the time alone, for a message that already sits under its day. */
+export function clockTime(iso: string): string {
+  return time.format(new Date(iso))
+}
