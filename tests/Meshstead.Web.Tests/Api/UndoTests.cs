@@ -329,17 +329,43 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
         Sandbox.RestoreTimesOut = true;
         (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(503);
-        // It did finish, and the sandbox dropped the copy it used; the records still say undone.
+        // It did finish, and the sandbox dropped the copy it used; the records still say undone, and that it timed out.
         RoomFiles(fam)["a.txt"].ShouldBe("w");
         (await f.CheckpointAsync(w))!.UndoneAt.ShouldNotBeNull();
+        (await f.CheckpointAsync(w))!.RedoTimedOutAt.ShouldNotBeNull();
         Sandbox.RestoreTimesOut = false;
 
         // Redo again: the copy is gone because the first redo used it.
         (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
 
         (await f.CheckpointAsync(w))!.UndoneAt.ShouldBeNull();
+        (await f.CheckpointAsync(w))!.RedoTimedOutAt.ShouldBeNull();
         (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.ShouldHaveSingleItem().CanUndo.ShouldBeTrue();
         RoomFiles(fam)["a.txt"].ShouldBe("w");
+    }
+
+    [Fact]
+    public async Task a_redo_whose_copy_is_gone_with_no_redo_before_it_says_the_way_back_is_lost()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var w = await RoomWriteAsync(fam, "a.txt", "w");
+        var x = await RoomWriteAsync(fam, "b.txt", "x");
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+        // Pruned, or removed by hand: no redo ever used it.
+        Sandbox.Checkpoints[CheckpointTestData.RoomKey(fam.G)].Remove(CheckpointId.BeforeUndoOf(CheckpointId.ForTurn(w)));
+
+        var (status, title) = await f.RedoAsync(fam.Jeff, fam.GThread, w);
+
+        status.ShouldBe(410);
+        title.ShouldBe("The way back from this undo is no longer available.");
+        RoomFiles(fam).ShouldBeEmpty();
+        (await f.CheckpointAsync(w))!.UndoneAt.ShouldNotBeNull();
+        (await f.CheckpointAsync(x))!.UndoneWith.ShouldBe(CheckpointId.ForTurn(w));
+        (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.ShouldAllBe(c => c.Undone && !c.CanRedo && !c.CanUndo);
+        // Asked again, it says the same without asking the sandbox.
+        var asked = Sandbox.ReplaceCopyAsked.Count;
+        (await f.RedoAsync(fam.Jeff, fam.GThread, w)).ShouldBe((410, "The way back from this undo is no longer available."));
+        Sandbox.ReplaceCopyAsked.Count.ShouldBe(asked);
     }
 
     [Fact]

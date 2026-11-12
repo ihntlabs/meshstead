@@ -80,7 +80,7 @@ internal static class CheckpointAnswers
                 ? Problem(StatusCodes.Status403Forbidden, why)
                 : Results.StatusCode(StatusCodes.Status403Forbidden),
             UndoOutcome.Busy => Problem(StatusCodes.Status409Conflict, Busy),
-            UndoOutcome.Gone => Problem(StatusCodes.Status410Gone, Gone),
+            UndoOutcome.Gone => Problem(StatusCodes.Status410Gone, answer.Message ?? Gone),
             UndoOutcome.Unavailable => Problem(StatusCodes.Status503ServiceUnavailable, answer.Message ?? SandboxClient.CantBeReached),
             _ => Results.NotFound(),
         };

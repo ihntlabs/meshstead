@@ -59,6 +59,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     public const string UndoHalfDone = "The undo stopped partway, so the files are half put back. Use Redo to go back to how they were before the undo.";
     public const string UndoTookTooLong = "The undo is taking longer than expected and may still finish. Check the files; Redo goes back to how they were before the undo.";
     public const string RedoHalfDone = "The redo stopped partway, so the files are half put back. Use Redo again to finish it.";
+    public const string WayBackLost = "The way back from this undo is no longer available.";
 
     /// <summary>How many times a write is tried against another writer of the same records.</summary>
     public const int WriteAttempts = 10;
@@ -237,8 +238,9 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// Puts back what the undo of the turn's changes removed, and clears the undo of everything undone with it. Allowed
     /// (<see cref="CheckpointAuthority.CanRedo"/>) only for the workspace's latest undo, and only while nothing has
     /// changed the workspace since; otherwise NotAllowed with the reason. NotFound and Busy as for <see cref="UndoAsync"/>.
-    /// A redo that fails stamps nothing: still undone, it can be redone again. A redo that finds the copy gone counts as
-    /// done: only a redo that worked drops it.
+    /// A redo that fails leaves the checkpoint undone, to be redone again. One given up on is recorded
+    /// (<see cref="WorkspaceCheckpoint.RedoTimedOutAt"/>), and then a redo that finds the copy gone counts as done: a redo
+    /// that worked dropped it. Without that, a copy gone means the way back is lost: Gone, and Redo is not offered again.
     /// </summary>
     public async Task<UndoAnswer> RedoAsync(Guid threadId, Guid turnId, PersonId by, RunningTurns running, CancellationToken ct)
     {
@@ -251,14 +253,29 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         if (await AnyRunningAsync(workspace, running, ct)) return UndoAnswer.Busy;
 
         var restored = await RestoreAsync(target.Workspace, CheckpointId.BeforeUndoOf(target.Id), replaceCopy: false);
+        var now = clock.GetUtcNow();
         switch (restored.Kind)
         {
-            // The copy is gone while the records still say undone: an earlier redo used it (the sandbox drops it after a
-            // redo that worked) and finished after the core stopped waiting. That redo is recorded now, as if it had
-            // answered in time.
-            case Restore.Gone: logger.LogInformation("Turn {TurnId}'s redo had finished already", target.TurnId); break;
-            case Restore.Failed or Restore.GaveUp: return new UndoAnswer(UndoOutcome.Unavailable, restored.Message);
-            case Restore.HalfDone: return new UndoAnswer(UndoOutcome.Unavailable, RedoHalfDone);
+            // The copy is gone after a redo was given up on: that redo used it (the sandbox drops it after a redo that
+            // worked) and finished after the core stopped waiting. It is recorded now, as if it had answered in time.
+            case Restore.Gone when target.RedoTimedOutAt is not null:
+                logger.LogInformation("Turn {TurnId}'s redo had finished already", target.TurnId);
+                break;
+            // Gone with no redo before it: pruned, or removed by hand. The files stay undone, and so do the records.
+            case Restore.Gone:
+                logger.LogWarning("Turn {TurnId}'s way back from its undo is gone", target.TurnId);
+                await StampAsync([target.Id], c => c.WayBackLostAt ??= now);
+                return new UndoAnswer(UndoOutcome.Gone, WayBackLost);
+            case Restore.GaveUp:
+                // It may still finish, and then drop its copy: the next redo must know that is why the copy is gone.
+                await StampAsync([target.Id], c => c.RedoTimedOutAt ??= now);
+                return new UndoAnswer(UndoOutcome.Unavailable, restored.Message);
+            case Restore.Failed:
+                return new UndoAnswer(UndoOutcome.Unavailable, restored.Message);
+            case Restore.HalfDone:
+                // The copy was there for this redo, and the sandbox keeps it: an earlier given-up redo did not use it.
+                await StampAsync([target.Id], c => c.RedoTimedOutAt = null);
+                return new UndoAnswer(UndoOutcome.Unavailable, RedoHalfDone);
         }
 
         var with = workspace.Where(c => c.Id == target.Id || c.UndoneWith == target.Id).Select(c => c.Id).ToList();
@@ -267,6 +284,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             c.UndoneAt = null;
             c.UndoneBy = null;
             c.UndoneWith = null;
+            c.RedoTimedOutAt = null;
         });
         logger.LogInformation("Turn {TurnId}'s changes were redone", target.TurnId);
         return UndoAnswer.Done;
@@ -282,6 +300,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         if (target.UndoneAt is not { } undoneAt) return new UndoAnswer(UndoOutcome.NotAllowed);
         if (!CheckpointAuthority.CanRedo(by, target, circle)) return new UndoAnswer(UndoOutcome.NotAllowed);
         if (target.UndoneWith is not null) return new UndoAnswer(UndoOutcome.NotAllowed, UndoneWithAnother);
+        if (target.WayBackLostAt is not null) return new UndoAnswer(UndoOutcome.Gone, WayBackLost);
         // After undoing X and then the earlier W, redoing X would bring W's changes back while W still reads "undone".
         if (workspace.Any(c => c.UndoneAt > undoneAt)) return new UndoAnswer(UndoOutcome.NotAllowed, NotLatest);
         // Any change since, by any turn, even one that began before the undo.

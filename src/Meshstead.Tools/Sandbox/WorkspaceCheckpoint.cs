@@ -46,4 +46,15 @@ public sealed class WorkspaceCheckpoint
     /// recorded, and the sandbox's "before undo" copy is then the way back, which the new undo must keep.
     /// </summary>
     public DateTimeOffset? UndoStartedAt { get; set; }
+    /// <summary>
+    /// Set when a redo of this checkpoint was given up on (the sandbox may still have finished it, and then dropped the
+    /// copy it used); cleared once a redo's outcome is known. Only with it set does a redo that finds the copy gone count
+    /// as done.
+    /// </summary>
+    public DateTimeOffset? RedoTimedOutAt { get; set; }
+    /// <summary>
+    /// Set when a redo found the "before undo" copy gone with no redo given up on before it (pruned, or removed by hand):
+    /// the way back from this undo is lost, and Redo is not offered again.
+    /// </summary>
+    public DateTimeOffset? WayBackLostAt { get; set; }
 }
