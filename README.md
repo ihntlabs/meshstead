@@ -212,6 +212,10 @@ from before the public address"); then steps 3 and 4 here.
    Then open Admin → Sandbox, and tick `terminal`, `execute_code`, `read_file`, `write_file`, `list_files` and
    `artifact_read` for the agents that should have them.
 
+   Then set up what keeps the sandbox going: the nightly workspace backup (`backup-workspaces.sh`, under
+   "Workspaces are backed up by a second script" above) and the unit that starts the sandbox after a reboot (step 8
+   of "The sandbox").
+
    To run without a sandbox instead, remove the `sandbox` service and the two `Meshstead__Sandbox__*` lines from
    `core` in `deploy/compose.yaml`. The four settings are then not needed, and the sandbox tools do not appear in the
    agent form.
