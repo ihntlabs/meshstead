@@ -445,7 +445,7 @@ stopped after five idle minutes.
 
 6. In `deploy/.env`: `MESHSTEAD_SANDBOX_TOKEN` (`openssl rand -hex 32`), `MESHSTEAD_SANDBOX_UID` and
    `MESHSTEAD_SANDBOX_GID` (`id -u meshstead-sandbox`, `id -g meshstead-sandbox`), and
-   `MESHSTEAD_PODMAN_DIR=/run/user/<that uid>/podman` (the folder that holds the socket; it is mounted at `/run/podman`, and replaces the `MESHSTEAD_PODMAN_SOCK` of earlier previews). Write those four values first, then check with
+   `MESHSTEAD_PODMAN_DIR=/run/user/<that uid>/podman` (the folder that holds the socket; it is mounted at `/run/podman`). Write those four values first, then check with
    `docker compose config -q`, then `up`: every compose command, including `backup.sh`, fails until they exist. A
    `compose.override.yaml`, if you have one, is merged automatically when you run `docker compose` without `-f` — the seal tests don't see it, and the boot unit and `backup.sh`, which pass `-f compose.yaml`, don't use it.
 
