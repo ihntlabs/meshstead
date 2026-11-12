@@ -43,6 +43,20 @@ public sealed class ChatArtifactStore(IQuerySession session)
         return (files.Count(a => a.TurnId == turnId), files.Sum(a => a.Size));
     }
 
+    /// <summary>
+    /// Which of <paramref name="ids"/> already name a file, in any thread: a server-side check for the tools and the agent
+    /// module, never a viewer's read, so it answers nothing about the file but that it exists. Thread-agnostic because an
+    /// id names one file everywhere (it is the record's id, and a second part with it projects nothing): an id taken in
+    /// another thread can't become a file here either. Text that is not an id is never claimed.
+    /// </summary>
+    public async Task<IReadOnlySet<string>> ClaimedAsync(IEnumerable<string?> ids, CancellationToken ct)
+    {
+        var valid = ids.Where(ArtifactIds.IsValid).Select(i => i!).Distinct(StringComparer.Ordinal).ToArray();
+        if (valid.Length == 0) return new HashSet<string>(StringComparer.Ordinal);
+        var found = await session.Query<ChatArtifact>().Where(a => a.Id.IsOneOf(valid)).Select(a => a.Id).ToListAsync(ct);
+        return found.ToHashSet(StringComparer.Ordinal);
+    }
+
     /// <summary>The thread exists, is in <paramref name="circle"/>, and the viewer is in its room now.</summary>
     private async Task<bool> InThreadRoomAsync(Guid threadId, PersonId viewer, CircleSnapshot circle, CancellationToken ct)
     {

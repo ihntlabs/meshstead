@@ -629,4 +629,63 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         parts.ShouldAllBe(e => e.TurnId == turn && e.Step == 1 && e.CallId == "c1" && e.Scope == $"person:{s.Owner}" && e.GuestVisible);
         parts.ShouldAllBe(e => e.Tags.SequenceEqual(new[] { "work" }) && e.SharedWith.SequenceEqual(new[] { s.Member }));
     }
+
+    [Fact]
+    public async Task a_reply_naming_a_part_already_on_the_thread_adds_only_the_new_one()
+    {
+        var (s, turn) = await RunningTurnAsync();
+        var earlier = ArtifactIds.New();
+        await AppendAsync(s.Thread, Part(Guid.NewGuid(), earlier, $"person:{s.Owner}"));
+        var fresh = ArtifactIds.New();
+        // Wider than the earlier part: if appended, it would name that file for the whole room.
+        var reply = new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], [], false, false,
+            [Output(earlier), Output(fresh)]);
+
+        await HandleAsync(reply);
+
+        var events = await f.ThreadEventsAsync(s.Thread);
+        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
+        events.OfType<TurnPartAdded>().Select(e => e.PartId).ShouldBe([earlier, fresh]);
+        events.OfType<TurnPartAdded>().Count(e => e.PartId == earlier).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task completing_a_call_returns_its_parts_with_their_stream_versions()
+    {
+        var (s, turn) = await RunningTurnAsync();
+        var now = DateTimeOffset.UtcNow;
+        var a = ArtifactIds.New();
+        var b = ArtifactIds.New();
+        var completed = new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], [], false, false, now);
+        var parts = Meshstead.Turns.ToolExecutedHandler.PartsOf(
+            new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], [], false, false, [Output(a), Output(b)]), now);
+
+        var result = await Meshstead.Turns.ToolReplies.CompleteAsync(s.Thread, turn, 1, "c1", _ => completed, f.Host.DocumentStore(),
+            f.Host.Services.GetRequiredService<Meshstead.Turns.TurnWriter>(), f.Host.Services.GetRequiredService<Meshstead.Turns.ITurnNotifier>(),
+            TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None, parts);
+
+        var stored = (await StreamAsync(s.Thread)).Where(e => e.Data is TurnPartAdded).Select(e => e.Version).ToList();
+        var appended = result.ShouldNotBeNull();
+        appended.Select(p => p.Part.PartId).ShouldBe([a, b]);
+        appended.Select(p => p.Version).ShouldBe(stored);
+        stored[0].ShouldBe(await VersionOfCompletionAsync(s.Thread) + 1);
+        (await LoadAsync(a)).ShouldNotBeNull().Seq.ShouldBe(appended[0].Version);
+
+        // The same call again: not open, nothing written, null.
+        (await Meshstead.Turns.ToolReplies.CompleteAsync(s.Thread, turn, 1, "c1", _ => completed, f.Host.DocumentStore(),
+            f.Host.Services.GetRequiredService<Meshstead.Turns.TurnWriter>(), f.Host.Services.GetRequiredService<Meshstead.Turns.ITurnNotifier>(),
+            TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None, parts)).ShouldBeNull();
+    }
+
+    private async Task<IReadOnlyList<JasperFx.Events.IEvent>> StreamAsync(Guid thread)
+    {
+        await using var q = f.Query();
+        return await q.Events.FetchStreamAsync(thread);
+    }
+
+    private async Task<long> VersionOfCompletionAsync(Guid thread)
+    {
+        await using var q = f.Query();
+        return (await q.Events.FetchStreamAsync(thread)).Single(e => e.Data is ToolCallCompleted).Version;
+    }
 }

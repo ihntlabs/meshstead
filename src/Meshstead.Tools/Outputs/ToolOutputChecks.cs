@@ -26,6 +26,9 @@ public static class ToolOutputChecks
     /// <summary>What the model is told when the checks themselves were stopped: nothing it made is shown.</summary>
     public const string Unchecked = "The files it made could not be checked and were not shown.";
 
+    /// <summary>Why a file whose id already names another file is not shown.</summary>
+    public const string AlreadyUsed = "its id already names another file";
+
     private const int HeadBytes = 512;
 
     /// <summary>
@@ -33,7 +36,8 @@ public static class ToolOutputChecks
     /// stored for <see cref="ExecuteTool.ThreadId"/>, at most <see cref="ArtifactSettings.MaxFileBytes"/> of them, and a
     /// place among the first <see cref="ArtifactSettings.MaxFilesPerTurn"/> shown on this result. One that passes becomes a
     /// file part, in order. One that fails has its bytes deleted and adds a line to the notes. An id named again on the same
-    /// result is the same file: it is skipped, neither counted nor deleted. Never throws, except when cancelled.
+    /// result is the same file: it is skipped, neither counted nor deleted. An id that already names a file (a part shown
+    /// earlier, in any thread) is not shown and not deleted, and the model is told. Never throws, except when cancelled.
     /// </summary>
     public static async Task<(List<PartOutput> Parts, string Notes)> CheckAsync(IReadOnlyList<ToolOutput> outputs, ExecuteTool cmd,
         ToolDefinition tool, IServiceProvider services, CancellationToken ct)
@@ -50,6 +54,8 @@ public static class ToolOutputChecks
         var logger = services.GetRequiredService<ILogger<ExecuteTool>>();
         var provenance = tool.Name == ShareFileTool ? FileProvenance.Workspace() : FileProvenance.FromTool(tool.Name);
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        // Ids that already name a file: never shown again, and never deleted (they are another part's bytes).
+        var claimed = await ClaimedAsync(outputs, services, logger, ct);
 
         foreach (var output in outputs)
         {
@@ -71,6 +77,11 @@ public static class ToolOutputChecks
             if (!valid)
             {
                 reason = "its bytes were not found";
+            }
+            else if (claimed is null || claimed.Contains(file.ArtifactId))
+            {
+                notes.Add($"The file '{title}' was not shown: {AlreadyUsed}.");
+                continue;
             }
             else if (parts.Count >= settings.MaxFilesPerTurn)
             {
@@ -98,8 +109,9 @@ public static class ToolOutputChecks
     }
 
     /// <summary>
-    /// For a result that did not succeed: every <see cref="FileOutput"/>'s bytes are deleted, and nothing is shown. Never
-    /// throws.
+    /// For a result that did not succeed: every <see cref="FileOutput"/>'s bytes are deleted, and nothing is shown, except
+    /// for an id that already names a file, whose bytes are another part's. When that can't be told, nothing is deleted.
+    /// Never throws.
     /// </summary>
     public static async Task DiscardAsync(IReadOnlyList<ToolOutput>? outputs, ExecuteTool cmd, IServiceProvider services)
     {
@@ -110,7 +122,14 @@ public static class ToolOutputChecks
 
         var files = services.GetRequiredService<IArtifactFileStore>();
         var logger = services.GetRequiredService<ILogger<ExecuteTool>>();
-        foreach (var file in outputs.OfType<FileOutput>().Where(o => ArtifactIds.IsValid(o.ArtifactId)).DistinctBy(o => o.ArtifactId))
+        var claimed = await ClaimedAsync(outputs, services, logger, CancellationToken.None);
+        if (claimed is null)
+        {
+            return;
+        }
+
+        foreach (var file in outputs.OfType<FileOutput>().Where(o => ArtifactIds.IsValid(o.ArtifactId) && !claimed.Contains(o.ArtifactId))
+                     .DistinctBy(o => o.ArtifactId))
         {
             await DeleteQuietlyAsync(files, cmd.ThreadId, file.ArtifactId, logger);
         }
@@ -205,6 +224,29 @@ public static class ToolOutputChecks
         catch (JsonException)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// The ids among <paramref name="outputs"/> that already name a file (<see cref="ChatArtifactStore.ClaimedAsync"/>). Null
+    /// when that can't be told: then every file is treated as claimed, so nothing is shown and nothing is deleted.
+    /// </summary>
+    private static async Task<IReadOnlySet<string>?> ClaimedAsync(IReadOnlyList<ToolOutput> outputs, IServiceProvider services, ILogger logger,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await services.GetRequiredService<ChatArtifactStore>()
+                .ClaimedAsync(outputs.OfType<FileOutput>().Select(o => o.ArtifactId), ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e)
+        {
+            logger.LogError("Whether a tool's files already exist could not be checked ({Error}); none is shown or deleted", e.GetType().Name);
+            return null;
         }
     }
 

@@ -700,6 +700,100 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         reply.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(Tools.Files.Ids[0]);
     }
 
+    private async Task<string> StoreAsync(Guid thread, string text)
+    {
+        var id = ArtifactIds.New();
+        await f.Host.Services.GetRequiredService<IArtifactFileStore>().WriteAsync(thread, id, new MemoryStream(Text(text)), 1_000, CancellationToken.None);
+        return id;
+    }
+
+    /// <summary>A file part already shown in <paramref name="thread"/>, so its id names a <see cref="ChatArtifact"/>.</summary>
+    private async Task SeedPartAsync(Guid thread, string id)
+    {
+        var data = new FilePartData(id, "earlier.txt", "text/plain", 7, new string('a', 64), FileDisplay.Text, false, FileProvenance.FromTool("file_tool"));
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        session.Events.Append(thread, new TurnPartAdded(Guid.NewGuid(), 1, id, TurnPartKinds.File, TurnPartKinds.FileVersion, "c0", data.Summary(),
+            data.ToJson(), JeffScope, [], [], false, DateTimeOffset.UtcNow));
+        await session.SaveChangesAsync();
+        await using var q = f.Query();
+        (await q.LoadAsync<ChatArtifact>(id)).ShouldNotBeNull();
+    }
+
+    private static string AlreadyUsed(string title) => NotShown(title, "its id already names another file");
+
+    /// <summary>A call in a real chat, so a part can be appended to its stream.</summary>
+    private ExecuteTool InThread(Guid thread, string callId = "call_1")
+    {
+        var cmd = Call("file_tool", callId: callId);
+        return cmd with { ThreadId = thread, Context = cmd.Context with { Thread = thread } };
+    }
+
+    private async Task<bool> HasBytesAsync(Guid thread, string id)
+    {
+        await using var stream = await f.Host.Services.GetRequiredService<IArtifactFileStore>().OpenReadAsync(thread, id, CancellationToken.None);
+        return stream is not null;
+    }
+
+    [Fact]
+    public async Task an_id_already_shown_is_not_shown_again_and_its_bytes_are_kept()
+    {
+        var fam = await f.FamilyAsync();
+        // One shown in this chat, one shown in another; each has bytes under this chat too.
+        var here = await StoreAsync(fam.GThread, "earlier");
+        await SeedPartAsync(fam.GThread, here);
+        var elsewhere = await StoreAsync(fam.GThread, "other's");
+        await SeedPartAsync(fam.PJThread, elsewhere);
+        // At a limit of one, after a fresh file: an over-limit claimed id is still kept, not deleted.
+        f.Host.Services.GetRequiredService<ArtifactSettings>().MaxFilesPerTurn = 1;
+        Tools.Files.Files = [(Text("fresh"), "fresh.txt")];
+        Tools.Files.Extra = [new FileOutput(here, "again.txt"), new FileOutput(elsewhere, "theirs.txt")];
+
+        var reply = await ExecutedAsync(InThread(fam.GThread));
+
+        // Control: the fresh id is shown.
+        reply.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(Tools.Files.Ids[0]);
+        reply.Content.ShouldBe(string.Join("\n", "made it", AlreadyUsed("again.txt"), AlreadyUsed("theirs.txt")));
+        (await HasBytesAsync(fam.GThread, here)).ShouldBeTrue();
+        (await HasBytesAsync(fam.GThread, elsewhere)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task a_failed_result_naming_an_id_already_shown_keeps_its_bytes()
+    {
+        var fam = await f.FamilyAsync();
+        var here = await StoreAsync(fam.GThread, "earlier");
+        await SeedPartAsync(fam.GThread, here);
+        Tools.Files.Files = [(Text("fresh"), "fresh.txt")];
+        Tools.Files.Extra = [new FileOutput(here, "again.txt")];
+        Tools.Files.Outcome = ToolOutcome.Failed;
+
+        var reply = await ExecutedAsync(InThread(fam.GThread));
+
+        reply.Parts.ShouldBeNull();
+        (await HasBytesAsync(fam.GThread, here)).ShouldBeTrue();
+        // Control: the failed result's own fresh file is deleted as before.
+        (await HasBytesAsync(fam.GThread, Tools.Files.Ids.ShouldHaveSingleItem())).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task a_valid_id_whose_bytes_are_in_another_thread_is_not_shown_and_they_are_kept()
+    {
+        var other = Guid.NewGuid();
+        var theirs = await StoreAsync(other, "another chat's");
+        Tools.Files.Extra = [new FileOutput(theirs, "borrowed.txt")];
+
+        var reply = await ExecutedAsync(Call("file_tool"));
+
+        reply.Parts.ShouldBeNull();
+        reply.Content.ShouldBe("made it\n" + NotShown("borrowed.txt", "its bytes were not found"));
+        await using var stream = await f.Host.Services.GetRequiredService<IArtifactFileStore>().OpenReadAsync(other, theirs, CancellationToken.None);
+        stream.ShouldNotBeNull();
+        // Control: stored under this thread, the same kind of file is shown.
+        var mine = await StoreAsync(_thread, "this chat's");
+        Tools.Files.Extra = [new FileOutput(mine, "mine.txt")];
+        (await ExecutedAsync(Call("file_tool", callId: "call_2"))).Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(mine);
+    }
+
     [Fact]
     public void a_tool_executed_without_parts_reads_as_none()
     {

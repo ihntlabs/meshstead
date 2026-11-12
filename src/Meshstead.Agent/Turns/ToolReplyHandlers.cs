@@ -1,5 +1,6 @@
 using JasperFx.Events;
 using Marten;
+using Meshstead.Artifacts;
 using Microsoft.Extensions.Logging;
 using Meshstead.Messages;
 using Meshstead.Rooms;
@@ -82,7 +83,7 @@ internal static class ToolReplies
             w.Stream.AppendOne(written);
             // This attempt's events only: a retried write starts again from a fresh stream.
             appended = [];
-            foreach (var part in parts ?? [])
+            foreach (var part in await UnclaimedAsync(parts, store, ct))
             {
                 w.Stream.AppendOne(part);
                 appended.Add(w.Stream.Events[^1]);
@@ -103,6 +104,19 @@ internal static class ToolReplies
         });
         // Read after the commit, when every appended event has its version.
         return [.. appended.Select(e => new AppendedPart((TurnPartAdded)e.Data, e.Version))];
+    }
+
+    /// <summary>
+    /// <paramref name="parts"/> without any whose id already names a file (defence in depth: the tools module does not show
+    /// those either). Read under the thread lock, so a part another reply in this thread committed first is seen. When it
+    /// can't be read, the write fails and is retried as any write is.
+    /// </summary>
+    private static async Task<IReadOnlyList<TurnPartAdded>> UnclaimedAsync(IReadOnlyList<TurnPartAdded>? parts, IDocumentStore store, CancellationToken ct)
+    {
+        if (parts is not { Count: > 0 }) return [];
+        await using var query = store.QuerySession();
+        var claimed = await new ChatArtifactStore(query).ClaimedAsync(parts.Select(p => p.PartId), ct);
+        return [.. parts.Where(p => !claimed.Contains(p.PartId))];
     }
 
     /// <summary>
