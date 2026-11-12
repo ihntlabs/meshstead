@@ -15,7 +15,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/shared/ui/dropdown-menu'
-import Lantern from '@/shared/ui/Lantern.vue'
+import BrandMark from '@/shared/ui/BrandMark.vue'
+import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 
 /** `sidebarOnly`: on phones, the sidebar is the whole page (the room list). */
 defineProps<{ sidebarOnly?: boolean; answering?: boolean }>()
@@ -55,10 +56,10 @@ const adminLinks = [
         sidebarOnly ? 'flex w-full lg:w-72' : 'hidden lg:flex lg:w-72',
       )"
     >
-      <div class="flex items-center gap-3 px-5 pt-5 pb-4">
-        <Lantern :size="36" start-lit :answering="answering" />
+      <div class="flex items-center gap-3 px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-4">
+        <BrandMark :size="38" :answering="answering" />
         <div class="flex min-w-0 flex-col">
-          <span class="font-serif text-lg leading-tight font-semibold">Meshstead</span>
+          <span class="font-serif text-[1.3rem] leading-tight font-semibold tracking-[-0.01em]">Meshstead</span>
           <span class="truncate text-sm text-muted-foreground">{{ session.me?.circleName }}</span>
         </div>
       </div>
@@ -67,25 +68,23 @@ const adminLinks = [
         <RoomList @open-room="(id) => router.push(`/rooms/${id}`)" @open-agent="openAgent" />
       </div>
 
-      <div class="flex flex-col gap-1 border-t px-2 py-3">
+      <div class="flex flex-col gap-0.5 border-t border-sidebar-border px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
         <template v-if="session.me?.role === 'Admin'">
           <RouterLink
             v-for="link in adminLinks"
             :key="link.to"
             :to="link.to"
-            class="flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60"
-            active-class="bg-sidebar-accent font-semibold"
+            class="flex min-h-10 items-center gap-3 rounded-xl px-3 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 pointer-coarse:min-h-11"
+            active-class="bg-sidebar-accent font-semibold text-primary shadow-soft"
           >
-            <component :is="link.icon" class="size-4 text-muted-foreground" />
+            <component :is="link.icon" class="size-4 opacity-75" />
             {{ link.label }}
           </RouterLink>
         </template>
         <DropdownMenu>
           <DropdownMenuTrigger as-child>
-            <button class="flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-sidebar-accent/60">
-              <span class="grid size-8 shrink-0 place-items-center rounded-full bg-accent font-semibold text-accent-foreground">
-                {{ session.me?.displayName.slice(0, 1) }}
-              </span>
+            <button class="mt-1 flex min-h-12 items-center gap-3 rounded-xl px-2.5 text-left transition-colors hover:bg-sidebar-accent/70 aria-expanded:bg-sidebar-accent">
+              <SpeakerAvatar :name="session.me?.displayName ?? ''" />
               <span class="min-w-0 flex-1 truncate font-semibold">{{ session.me?.displayName }}</span>
               <ChevronsUpDown class="size-4 text-muted-foreground" />
             </button>

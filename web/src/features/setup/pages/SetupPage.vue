@@ -65,7 +65,7 @@ async function submit() {
   <AuthLayout>
     <form v-if="token || inviteCode" class="flex flex-col gap-6" @submit.prevent="submit">
       <div class="flex flex-col gap-3">
-        <h1 class="font-serif text-[2rem] leading-tight font-semibold">Set up Meshstead</h1>
+        <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Set up Meshstead</h1>
         <p class="font-serif text-lg text-muted-foreground">
           You'll be the first person here and its admin. After this, you can invite everyone else.
         </p>
@@ -88,7 +88,7 @@ async function submit() {
     </form>
     <div v-else class="flex flex-col gap-6">
       <div class="flex flex-col gap-3">
-        <h1 class="font-serif text-[2rem] leading-tight font-semibold">Set up Meshstead</h1>
+        <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Set up Meshstead</h1>
       </div>
       <Alert>
         <AlertDescription>

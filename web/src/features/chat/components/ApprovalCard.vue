@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { Clock, ShieldCheck } from '@lucide/vue'
 import { computed } from 'vue'
 import type { Approval } from '../types'
-import { Alert, AlertDescription } from '@/shared/ui/alert'
+import { Alert } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 
 const props = defineProps<{ approval: Approval; agentName: string; busy?: boolean }>()
@@ -23,16 +24,27 @@ const waiting = computed(() =>
 </script>
 
 <template>
-  <Alert>
-    <AlertDescription>
-      <p class="font-semibold">{{ agentName }} wants to use {{ approval.tool }}</p>
-      <p>{{ approval.reason }}</p>
-      <pre class="text-xs whitespace-pre-wrap break-words">{{ pretty }}</pre>
-      <div v-if="approval.canApprove || approval.canDeny" class="flex gap-2">
-        <Button v-if="approval.canApprove" type="button" :disabled="busy" @click="$emit('grant')">Approve</Button>
-        <Button v-if="approval.canDeny" type="button" variant="outline" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
+  <!-- A decision, not an alarm: lavender, set apart from the conversation, with the details in plain view. -->
+  <Alert class="flex flex-col gap-3 rounded-2xl border-notice-border bg-notice p-4 text-notice-foreground shadow-soft sm:p-5">
+    <div class="flex items-start gap-3">
+      <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-notice-strong/15 text-notice-strong" aria-hidden="true">
+        <ShieldCheck class="size-5" />
+      </span>
+      <div class="flex min-w-0 flex-col gap-1 pt-0.5">
+        <p class="text-[1.0625rem] leading-snug font-semibold">
+          {{ agentName }} wants to use <code class="rounded-md bg-notice-strong/12 px-1.5 py-0.5 font-mono text-[0.88em] break-all">{{ approval.tool }}</code>
+        </p>
+        <p class="text-[0.9375rem] leading-relaxed text-notice-foreground/85">{{ approval.reason }}</p>
       </div>
-      <p v-if="!approval.canApprove" class="text-sm text-muted-foreground">{{ waiting }}</p>
-    </AlertDescription>
+    </div>
+    <pre class="max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ pretty }}</pre>
+    <div v-if="approval.canApprove || approval.canDeny" class="flex flex-col-reverse gap-2 pt-1 min-[380px]:flex-row">
+      <Button v-if="approval.canApprove" type="button" size="lg" class="flex-1 min-[380px]:flex-none" :disabled="busy" @click="$emit('grant')">Approve</Button>
+      <Button v-if="approval.canDeny" type="button" size="lg" variant="outline" class="flex-1 min-[380px]:flex-none" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
+    </div>
+    <p v-if="!approval.canApprove" class="flex items-center gap-2 text-sm text-notice-foreground/80">
+      <Clock class="size-4 shrink-0" aria-hidden="true" />
+      {{ waiting }}
+    </p>
   </Alert>
 </template>
