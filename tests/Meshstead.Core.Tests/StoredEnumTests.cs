@@ -31,6 +31,12 @@ public class StoredEnumTests
     public void undo_point_numbers_never_change(UndoPoint value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
+    [InlineData(FileChanges.Unmeasured, 0)] // WorkspaceCheckpoint: a record from before fingerprints reads as this
+    [InlineData(FileChanges.Changed, 1)]
+    [InlineData(FileChanges.Unchanged, 2)]
+    public void file_changes_numbers_never_change(FileChanges value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
     [InlineData(TurnMode.Required, 0)] // TurnStarted, TurnWaiting, TurnQueued, TurnRecord, ConversationThread
     [InlineData(TurnMode.Optional, 1)]
     public void turn_mode_numbers_never_change(TurnMode value, int stored) => ((int)value).ShouldBe(stored);

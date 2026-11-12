@@ -14,7 +14,11 @@ public sealed record LoadedTurn(
     OrgSnapshot Org,
     IReadOnlyDictionary<PersonId, string> Names,
     IReadOnlyDictionary<string, string> AgentNames,
-    IReadOnlyDictionary<PersonId, string> TimeZones);
+    IReadOnlyDictionary<PersonId, string> TimeZones)
+{
+    /// <summary>The org's name as it is now, which the agent's name line says it is in; empty when the org has none.</summary>
+    public string OrgName { get; init; } = "";
+}
 
 /// <summary>
 /// Loads a running turn for its next step. The context is rebuilt from the <em>current</em> room and org
@@ -62,7 +66,8 @@ public static class TurnLoader
         var timeZones = people.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone);
         var agentNames = (await q.Query<AgentDefinition>().Where(a => a.OrgId == room.OrgId).ToListAsync(ct))
             .ToDictionary(a => a.Id, a => a.DisplayName);
-        return new LoadedTurn(record, ctx, trigger, agent, org, names, agentNames, timeZones);
+        var orgName = (await q.LoadAsync<Organization>(room.OrgId, ct))?.Name ?? "";
+        return new LoadedTurn(record, ctx, trigger, agent, org, names, agentNames, timeZones) { OrgName = orgName };
     }
 
     /// <summary>

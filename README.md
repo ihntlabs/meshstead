@@ -504,7 +504,10 @@ export) runs inside the workspace container and follows no links.
 **Undo and the danger check:** before a turn first changes a workspace, a copy is kept (the newest 10, for 7 days)
 where the agent cannot reach it, and the person can undo that turn's changes from the conversation, and redo them.
 Undoing an older turn also undoes the later ones, which are named first; in a shared room, undoing past someone
-else's turn takes an admin.
+else's turn takes an admin. When the turn ends, the sandbox checks whether its files actually changed (a fingerprint
+of every entry's name, size, times and mode, not its contents): a turn that only looked offers no undo and is in no
+one's way. When that can't be checked (more than 200,000 entries, it takes over 10 seconds, or a folder in the workspace can't
+be read), the card says the agent ran commands rather than that it changed files.
 
 **Tags:** what an agent writes into a workspace keeps the tags of what it had read. A room's files that once
 received tagged material are withheld from conversations that include someone the tag hides it from. This does not

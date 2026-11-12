@@ -229,6 +229,8 @@ builder.Host.UseWolverine(opts =>
     // up another thread's partition. Durable, so a call survives a restart (a write is then not run twice: ToolRun).
     opts.PublishMessage<ExecuteTool>().ToLocalQueue("tools");
     opts.LocalQueue("tools").UseDurableInbox().MaximumParallelMessages(8);
+    // Measuring a turn's files is a sandbox call too, and must not hold up its thread's partition.
+    opts.PublishMessage<SettleCheckpoint>().ToLocalQueue("tools");
     // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
     // window. Their calls are sent to it by name, in the same outbox (ToolSends); nothing routes to it by type.
     opts.LocalQueue(ToolSends.LongQueue).UseDurableInbox().MaximumParallelMessages(8);

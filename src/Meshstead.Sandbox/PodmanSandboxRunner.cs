@@ -64,7 +64,7 @@ sealed class PodmanSandboxRunner(
     /// <summary>A command given less than this is not started: timeout reads a duration of 0 as "no limit".</summary>
     private static readonly TimeSpan MinimumCommandTime = TimeSpan.FromMilliseconds(10);
     /// <summary>How long after its timeout an exec may still be running before its container is removed.</summary>
-    private static readonly TimeSpan Backstop = TimeSpan.FromSeconds(10);
+    internal static readonly TimeSpan Backstop = TimeSpan.FromSeconds(10);
     /// <summary>How long an abandoned command's process group has to end before its container is removed.</summary>
     private static readonly TimeSpan AbandonGrace = TimeSpan.FromSeconds(5);
     /// <summary>How long the engine has to report a finished exec's exit code.</summary>
@@ -144,6 +144,9 @@ sealed class PodmanSandboxRunner(
     {
         var containers = Containers;
         var start = time.GetTimestamp();
+        // Time spent on the checkpoint's fingerprint, which is not the request's.
+        var aside = TimeSpan.Zero;
+        TimeSpan Spent() => time.GetElapsedTime(start) - aside;
         // Every engine call on the run path is bounded by one of these two, each linked to the core's cancellation:
         // the budget until the command may have started, the budget plus the backstop from then on.
         using var budget = new CancellationTokenSource(spec.Timeout, time);
@@ -156,6 +159,7 @@ sealed class PodmanSandboxRunner(
         var started = false;
         // A checkpoint asked for and not reached is one that was not made.
         var checkpoint = spec.Checkpoint is null ? CheckpointState.None : CheckpointState.Failed;
+        string? fingerprint = null;
         try
         {
             await delays.BeforeContainerReadyAsync().WaitAsync(untilBudget.Token);
@@ -163,22 +167,79 @@ sealed class PodmanSandboxRunner(
             // the command that asked for it). It throws only when the core gives up.
             if (spec.Checkpoint is not null)
                 checkpoint = await Checkpoints.EnsureAsync(spec.Workspace, spec.Checkpoint, spec.Timeout - time.GetElapsedTime(start), ct);
+            // Taken by the call that made the checkpoint, before its command runs: what the turn's files were when its undo
+            // point was. The core compares it with the fingerprint when the turn ends. It has its own budget, outside the
+            // request's: the request's clocks stop while it runs, so a big workspace never costs the command its time.
+            if (checkpoint is CheckpointState.Created or CheckpointState.CreatedWhileBusy)
+            {
+                budget.CancelAfter(Timeout.InfiniteTimeSpan);
+                deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+                var measuring = time.GetTimestamp();
+                fingerprint = await FingerprintAsync(spec.Workspace, FingerprintLimit, ct);
+                aside += time.GetElapsedTime(measuring);
+                var remaining = spec.Timeout - Spent();
+                budget.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+                deadline.CancelAfter(remaining + Backstop > TimeSpan.Zero ? remaining + Backstop : TimeSpan.Zero);
+            }
             var result = await containers.UseAsync(spec.Workspace, id =>
             {
-                var left = spec.Timeout - time.GetElapsedTime(start);
+                var left = spec.Timeout - Spent();
                 if (spec.CommandLimit is { } limit && limit < left) left = limit;
                 if (left < MinimumCommandTime) return Task.FromResult(NotStarted());
                 ct.ThrowIfCancellationRequested();
                 started = true;
                 return ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token);
             }, untilBudget.Token);
-            return result with { Checkpoint = checkpoint };
+            return result with { Checkpoint = checkpoint, Fingerprint = fingerprint };
         }
         catch (OperationCanceledException) when (!started && !ct.IsCancellationRequested && budget.IsCancellationRequested)
         {
-            return NotStarted() with { Checkpoint = checkpoint };
+            return NotStarted() with { Checkpoint = checkpoint, Fingerprint = fingerprint };
         }
     }
+
+    private TimeSpan FingerprintLimit => TimeSpan.FromMilliseconds(_settings.FingerprintMilliseconds);
+
+    public Task<string?> FingerprintAsync(string workspace, CancellationToken ct) => FingerprintAsync(workspace, FingerprintLimit, ct);
+
+    /// <summary>
+    /// The fingerprint, run as a command is in the workspace's container (waiting for it, its timeout and its process-group
+    /// kill), all within <paramref name="limit"/>; null when it ran out of time, found too many entries, or failed. Nothing it
+    /// prints is logged.
+    /// </summary>
+    private async Task<string?> FingerprintAsync(string workspace, TimeSpan limit, CancellationToken ct)
+    {
+        if (limit < MinimumCommandTime) return null;
+        var start = time.GetTimestamp();
+        using var budget = new CancellationTokenSource(limit, time);
+        using var deadline = new CancellationTokenSource(limit + Backstop, time);
+        using var untilBudget = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
+        using var untilDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        var spec = new RunSpec(workspace, Fingerprints.Argv(_settings.FingerprintEntries), null, limit, Fingerprints.MaxOutputBytes, null);
+        try
+        {
+            await delays.BeforeFingerprintAsync().WaitAsync(untilBudget.Token);
+            var result = await Containers.UseAsync(workspace, id =>
+            {
+                var left = limit - time.GetElapsedTime(start);
+                return left < MinimumCommandTime ? Task.FromResult(NotStarted()) : ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token);
+            }, untilBudget.Token);
+            var value = Fingerprints.Read(result);
+            if (value is null)
+                log.LogInformation("No fingerprint of {Workspace}: exit {ExitCode}, ended {End}", workspace, result.ExitCode, result.End);
+            return value;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("No fingerprint of {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
+            return null;
+        }
+    }
+
 
     /// <summary>The request's time ran out before the command started: nothing ran, so there is no exit code.</summary>
     private static Ended NotStarted() => new(null, -1, RunEnd.NotStarted);

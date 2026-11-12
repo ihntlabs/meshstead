@@ -34,9 +34,14 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// <summary>A restore the sandbox marked half done, whose own words could not be passed on.</summary>
     public const string RestoreHalfDone = "The restore stopped partway: the workspace's files are half put back.";
 
-    /// <summary>What a run waits beyond its command's own budget: the sandbox's checkpoint, start-up and answering.</summary>
-    private static readonly TimeSpan RunMargin = TimeSpan.FromSeconds(20);
+    /// <summary>What a run waits beyond its command's own budget: the sandbox's checkpoint and its fingerprint, start-up and answering.</summary>
+    private static readonly TimeSpan RunMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan FileOperation = TimeSpan.FromSeconds(40);
+    /// <summary>
+    /// A write's: above the sandbox's own deadline for one that may make the checkpoint (35 s, the fingerprint's 10 s and
+    /// its 10 s backstop: 55 s), so the sandbox answers first.
+    /// </summary>
+    public static readonly TimeSpan FileWrite = TimeSpan.FromSeconds(58);
     /// <summary>A restore copies the workspace twice.</summary>
     private static readonly TimeSpan Restore = TimeSpan.FromSeconds(180);
     private static readonly TimeSpan Status = TimeSpan.FromSeconds(20);
@@ -45,6 +50,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// here: it is read by the caller, who bounds it.
     /// </summary>
     private static readonly TimeSpan ExportHeaders = TimeSpan.FromSeconds(SandboxLimits.ExportSeconds + 5);
+    /// <summary>The sandbox gives a fingerprint 10 s, waiting for the workspace's container included.</summary>
+    private static readonly TimeSpan Fingerprint = TimeSpan.FromSeconds(15);
 
     /// <summary>The most of an error body that is read, to look for its title.</summary>
     private const int MaxProblemBytes = 8 * 1024;
@@ -66,7 +73,7 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
             (response, token) => ReadOrNull<FileContent>(response, token), ct);
 
     public Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct) =>
-        Send(HttpMethod.Put, $"v1/workspaces/{Segment(workspace)}/files?path={Segment(path)}", request, FileOperation, ReadBody<WriteFileResult>, ct);
+        Send(HttpMethod.Put, $"v1/workspaces/{Segment(workspace)}/files?path={Segment(path)}", request, FileWrite, ReadBody<WriteFileResult>, ct);
 
     public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) =>
         Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/entries?path={Segment(path)}", null, FileOperation,
@@ -127,6 +134,16 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
                     throw new SandboxUnavailableException(Refused);
                 return new SandboxExport(await response.Content.ReadAsStreamAsync(token), size, response);
             }, ct, keepsResponse: export => export is not null);
+
+    /// <summary>A sandbox from before fingerprints has no such route: its 404 is "no fingerprint", not an error.</summary>
+    public Task<string?> FingerprintAsync(string workspace, CancellationToken ct) =>
+        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/fingerprint", null, Fingerprint,
+            async (response, token) => response.StatusCode == HttpStatusCode.NotFound
+                ? null
+                : (await ReadBody<WorkspaceFingerprint>(response, token)).Value is { } value && IsFingerprint(value) ? value : null, ct);
+
+    /// <summary>Only a sha256 in lower-case hex is kept: whatever else came back is not stored.</summary>
+    private static bool IsFingerprint(string value) => value.Length == 64 && value.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
 
     private static string Segment(string value) => Uri.EscapeDataString(value);
 

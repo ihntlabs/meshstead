@@ -140,17 +140,22 @@ internal static class CommandRun
             return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         await Workspaces.TaintAsync(workspace, services, ct);
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
-        RunResult result;
+        RunResult? answered = null;
         try
         {
-            result = await sandbox.RunAsync(workspace.Key,
+            answered = await sandbox.RunAsync(workspace.Key,
                 new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds), ct);
         }
         catch (SandboxUnavailableException e)
         {
             return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
         }
-        await Workspaces.NoteUndoPointAsync(ctx, workspace, result.Checkpoint, firstChange, services, ct);
+        finally
+        {
+            // However it ended: a call still counted as under way keeps its turn's files from being measured.
+            await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, answered?.Fingerprint, services);
+        }
+        var result = answered;
 
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
         // Checked again: a write without a guest may have landed while the command ran. It ran; what it printed is not shown.

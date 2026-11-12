@@ -1,6 +1,7 @@
 using Marten;
 using JasperFx.Events;
 using Meshstead.Rooms;
+using Meshstead.Messages;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Marten;
 
@@ -25,7 +26,8 @@ public sealed record TurnWrite(IEventStream<ConversationThread> Stream, TurnReco
 /// interrupted close included) or end the first waiting turn while the thread is free, and nothing in the
 /// same write takes the thread, the first turn still waiting gets its <see cref="RunTurn"/> (or, for a parked turn
 /// waiting to carry on, its <see cref="ResumeTurn"/>) in the same outbox: one only, since the next is handed on when that one ends. It lives here, in the one write path,
-/// so no way of ending a turn can forget it. A handed-on <see cref="RunTurn"/> may meet its own backstop
+/// so no way of ending a turn can forget it. For the same reason a turn that ends here gets its
+/// <see cref="SettleCheckpoint"/>, in the same outbox. A handed-on <see cref="RunTurn"/> may meet its own backstop
 /// retry or a redelivery; that is harmless, because the claim is idempotent per turn: a turn already started
 /// or finished claims to <c>RetryAfter</c> its lease or to <c>Done</c>, and never starts twice.
 /// </para>
@@ -54,6 +56,9 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
 
             var before = stream.Aggregate;
             await write(new TurnWrite(stream, record, outbox));
+            // A turn that ended may have changed its workspace: its files are measured once it is over.
+            foreach (var ended in Settled(stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList()))
+                await outbox.PublishAsync(new SettleCheckpoint(threadId, ended));
             if (NextInLine(before, stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList()) is { } next)
             {
                 if (next.Resume) await outbox.PublishAsync(new ResumeTurn(threadId, next.TurnId));
@@ -64,6 +69,13 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
         }, settings.CommitDelays, clock, ct);
         return wrote;
     }
+
+    /// <summary>
+    /// The turns these events end having run (completed or failed), each once: whatever they did to a workspace is done.
+    /// A passed or skipped turn ran no changing tool.
+    /// </summary>
+    internal static IReadOnlyList<Guid> Settled(IReadOnlyList<ITurnEvent> appended) =>
+        appended.Where(e => e is TurnCompleted or TurnFailed).Select(e => e.TurnId).Distinct().ToList();
 
     /// <summary>
     /// The waiting turn to hand the thread to after <paramref name="appended"/>, or null. Decided from the

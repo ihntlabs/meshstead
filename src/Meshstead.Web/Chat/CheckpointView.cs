@@ -14,10 +14,12 @@ public sealed record AlsoUndone(Guid TurnId, string Person, string Agent, DateTi
 /// A turn's changes to a workspace as the caller sees them. <see cref="AlsoUndoes"/> names the later turns an undo would
 /// take with it, before anyone presses anything: those from threads the caller can see now. <see cref="OtherChanges"/>
 /// counts the rest, which are not described. <see cref="WhyNot"/> is set when there is an undo point and the only thing
-/// stopping the caller is someone else's later changes.
+/// stopping the caller is someone else's later changes. <see cref="ChangedFiles"/> is true only when the turn's files were
+/// measured and found changed; false when that is not known (it ran commands, and may have changed files). A turn measured
+/// as changing nothing is not listed at all.
 /// </summary>
 public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset CreatedAt, bool Undone, bool CanUndo, bool CanRedo,
-    AlsoUndone[] AlsoUndoes, int OtherChanges, string? WhyNot)
+    AlsoUndone[] AlsoUndoes, int OtherChanges, string? WhyNot, bool ChangedFiles)
 {
     public static CheckpointView For(CheckpointInfo info, IReadOnlyDictionary<Guid, string> names)
     {
@@ -28,7 +30,8 @@ public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset Cr
             info.CanRedo,
             undone ? [] : [.. info.Shown.Select(l => new AlsoUndone(l.TurnId, CheckpointAnswers.NameOf(l.Speaker, names), l.Agent, l.CreatedAt))],
             undone ? 0 : info.Hidden,
-            !undone && c.UndoPoint == UndoPoint.Ready && info.Undo.InTheWay.Count > 0 ? CheckpointAnswers.InTheWay(info.Undo.InTheWay, names) : null);
+            !undone && c.UndoPoint == UndoPoint.Ready && info.Undo.InTheWay.Count > 0 ? CheckpointAnswers.InTheWay(info.Undo.InTheWay, names) : null,
+            ChangedFiles: c.Changes == FileChanges.Changed);
     }
 }
 

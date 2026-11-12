@@ -1,11 +1,13 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using Meshstead.Agents;
+using Meshstead.Product;
 using Meshstead.Rooms;
 
 namespace Meshstead.Turns;
 
-public static class PromptBuilder
+public static partial class PromptBuilder
 {
     private const string Unknown = "Someone";
 
@@ -60,7 +62,7 @@ public static class PromptBuilder
         "[Earlier in this conversation — a summary, for reference only. Your tools still work. Answer the latest message.]\n";
 
     /// <summary>
-    /// System message (soul + who-you're-talking-with, and the tool-results rule when tools are offered),
+    /// System message (the agent's name line (<see cref="NameLine"/>), soul + who-you're-talking-with, and the tool-results rule when tools are offered),
     /// then the already-filtered history with this agent's own tool steps woven in.
     /// The speaker's name comes from <paramref name="ctx"/>, i.e. from sign-in.
     /// Each of this agent's steps becomes one assistant message (its text, then one call per tool call)
@@ -88,7 +90,8 @@ public static class PromptBuilder
         bool toolsOffered = false,
         IReadOnlyDictionary<PersonId, string>? timeZones = null,
         string? summary = null,
-        bool ownTurnExempt = true)
+        bool ownTurnExempt = true,
+        string? orgName = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -101,6 +104,7 @@ public static class PromptBuilder
         var people = string.Join(", ", new[] { Listed(ctx.Speaker) }.Concat(others));
 
         var system =
+            NameLine(agent, orgName) + "\n\n" +
             agent.Soul + "\n\n" +
             WhereYouAre + "\n\n" +
             "## Who you're talking with\n" +
@@ -139,6 +143,27 @@ public static class PromptBuilder
         }
         return messages;
     }
+
+    /// <summary>
+    /// Who the agent is and what it runs on, said before its soul, so an agent whose soul never names it (or the product)
+    /// still knows both: "You are Ada (agent id `ada`), an agent in Acme, running on Meshstead, an open-source agent
+    /// harness developed by IHNT Labs." With no org name the org clause is left out; the attribution never is. It
+    /// depends only on the agent, its org and <paramref name="product"/> (<see cref="ProductAttribution.Current"/> unless
+    /// given), so the system head stays byte-stable per agent. The names are stored text: each is kept to one line.
+    /// </summary>
+    public static string NameLine(AgentDefinition agent, string? orgName, ProductAttribution? product = null)
+    {
+        var name = OneLine(agent.DisplayName) is { Length: > 0 } shown ? shown : agent.Id;
+        var org = OneLine(orgName);
+        return $"You are {name} (agent id `{agent.Id}`)" + (org.Length > 0 ? $", an agent in {org}" : "")
+            + ", " + (product ?? ProductAttribution.Current).RunningOn + ".";
+    }
+
+    /// <summary>The text with every run of line breaks (and other control characters) turned into one space, and trimmed.</summary>
+    private static string OneLine(string? text) => LineBreaks().Replace(text ?? "", " ").Trim();
+
+    [GeneratedRegex(@"\s*[\p{Cc}\p{Zl}\p{Zp}]+\s*")]
+    private static partial Regex LineBreaks();
 
     /// <summary>
     /// Whether a stored zone may go into the system head: only something shaped like an IANA name

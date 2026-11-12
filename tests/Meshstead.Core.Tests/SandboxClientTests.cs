@@ -136,6 +136,38 @@ public class SandboxClientTests
     }
 
     [Fact]
+    public async Task a_fingerprint_is_kept_only_when_it_is_one()
+    {
+        var hash = new string('0', 32) + new string('f', 32);
+        string? answer = hash;
+        var stub = Answering(r =>
+        {
+            r.Method.ShouldBe(HttpMethod.Get);
+            r.RequestUri!.AbsolutePath.ShouldBe($"/v1/workspaces/{Workspace}/fingerprint");
+            return Json(HttpStatusCode.OK, new WorkspaceFingerprint(answer));
+        });
+        var client = Client(stub);
+
+        (await client.FingerprintAsync(Workspace, default)).ShouldBe(hash);
+        // What isn't a lower-case sha256 is not stored: none is kept.
+        foreach (var odd in new[] { hash.ToUpperInvariant(), hash[..63], hash + "0", "not a hash", null })
+        {
+            answer = odd;
+            (await client.FingerprintAsync(Workspace, default)).ShouldBeNull(odd);
+        }
+    }
+
+    [Fact]
+    public async Task a_sandbox_from_before_fingerprints_has_none_and_one_that_is_down_says_so()
+    {
+        // The route isn't there: a plain 404.
+        (await Client(Answering(_ => new HttpResponseMessage(HttpStatusCode.NotFound))).FingerprintAsync(Workspace, default)).ShouldBeNull();
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(
+            () => Client(Answering(_ => Problem(HttpStatusCode.InternalServerError, "x"))).FingerprintAsync(Workspace, default));
+        ex.Message.ShouldBe("The sandbox refused the request.");
+    }
+
+    [Fact]
     public async Task a_404_where_none_is_expected_is_a_refusal()
     {
         var client = Client(Answering(_ => Problem(HttpStatusCode.NotFound, "Something the sandbox said.")));
@@ -343,8 +375,8 @@ public class SandboxClientTests
     }
 
     [Theory]
-    [InlineData(30, 50)]
-    [InlineData(200, 220)]
+    [InlineData(30, 60)]
+    [InlineData(200, 230)]
     public async Task a_runs_deadline_follows_its_timeout(int timeoutSeconds, int giveUpAt)
     {
         var clock = new ManualTime();
@@ -391,7 +423,7 @@ public class SandboxClientTests
         var client = Client(stub, clock);
 
         var run = await StartAndWaitUntilSent(stub, () => client.RunAsync(Workspace, Run(int.MaxValue), default));
-        clock.Advance(TimeSpan.FromSeconds(SandboxLimits.MaxTimeoutSeconds + 20));
+        clock.Advance(TimeSpan.FromSeconds(SandboxLimits.MaxTimeoutSeconds + 30));
         var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
         ex.Message.ShouldBe("The sandbox took too long to answer.");
     }

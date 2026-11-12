@@ -39,7 +39,10 @@ export type ApprovalMode = 'once' | 'turn' | 'always'
 /** A later turn an undo would take with it: whose it was, which agent made it, and when. */
 export type AlsoUndone = { turnId: string; person: string; agent: string; createdAt: string }
 /** A turn's changes to a workspace as the viewer sees them, newest first. */
-export type Checkpoint = { turnId: string; agent: string; createdAt: string; undone: boolean; canUndo: boolean; canRedo: boolean; alsoUndoes: AlsoUndone[]; whyNot: string | null }
+/** `changedFiles`: the turn's files were measured and found changed. False: not known, so the card says only that it ran commands. */
+export type Checkpoint = { turnId: string; agent: string; createdAt: string; undone: boolean; canUndo: boolean; canRedo: boolean; alsoUndoes: AlsoUndone[]; whyNot: string | null; changedFiles: boolean }
+/** The thread's checkpoints changed without a turn ending (a turn's files were measured after it had): re-read them. */
+export type CheckpointsChangedEvent = { threadId: string }
 export type ApprovalRequestedEvent = Approval & { threadId: string }
 export type ApprovalResolvedEvent = { threadId: string; turnId: string; callId: string; granted: boolean; reason: string; by: string | null; byName: string | null }
 /** Sent to the owner when someone else (an admin) decided their approval. */

@@ -168,7 +168,7 @@ public static class DecideNextHandler
             // step, so the system head stays byte-identical from step to step (the provider's cache stays warm).
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
                 steps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
-                ownTurnExempt: ownTurnExempt);
+                ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 

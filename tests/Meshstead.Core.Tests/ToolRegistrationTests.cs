@@ -53,4 +53,16 @@ public class ToolRegistrationTests
         new ListFilesTool().Definition.Name.ShouldBe("list_files");
         new ShareFileTool().Definition.Name.ShouldBe("share_file");
     }
+
+    [Fact]
+    public void write_file_waits_longer_than_the_client_which_waits_longer_than_the_sandbox()
+    {
+        // The sandbox ends a write that may make the checkpoint at 55 s; the client waits 58 s; the tool 60 s, so a write
+        // that may still land is never called failed before the sandbox has answered. And it stays an ordinary tool.
+        SandboxClient.FileWrite.ShouldBe(TimeSpan.FromSeconds(58));
+        SandboxClient.FileWrite.ShouldBeGreaterThan(TimeSpan.FromSeconds(55));
+        var write = new WriteFileTool().Definition;
+        write.Timeout.ShouldBeGreaterThan(SandboxClient.FileWrite);
+        ToolLimits.IsLong(write).ShouldBeFalse();
+    }
 }

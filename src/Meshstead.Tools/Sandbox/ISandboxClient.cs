@@ -60,4 +60,9 @@ public interface ISandboxClient
     /// time and counts the bytes against <see cref="SandboxExport.Size"/>.
     /// </summary>
     Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct);
+    /// <summary>
+    /// The workspace's fingerprint now (<see cref="WorkspaceFingerprint"/>), or null when it can't be taken, including by a
+    /// sandbox from before fingerprints. Throws <see cref="SandboxUnavailableException"/> when the sandbox can't be reached.
+    /// </summary>
+    Task<string?> FingerprintAsync(string workspace, CancellationToken ct) => Task.FromResult<string?>(null);
 }

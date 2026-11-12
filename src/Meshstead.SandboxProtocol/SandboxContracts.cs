@@ -52,15 +52,31 @@ public sealed record RunRequest(string Command, string? Stdin, int TimeoutSecond
 /// </summary>
 public enum RunEnd { Exited, TimedOut, OutOfMemory, Lost, NotStarted, Unanswered }
 
-/// <summary>A command's exit code, its output, why it ended (<see cref="RunEnd"/>), and what became of the undo point.</summary>
-public sealed record RunResult(int ExitCode, string Stdout, string Stderr, RunEnd End, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None)
+/// <summary>
+/// A command's exit code, its output, why it ended (<see cref="RunEnd"/>), and what became of the undo point.
+/// <see cref="Fingerprint"/> is the workspace's fingerprint (<see cref="WorkspaceFingerprint"/>) taken just after this call
+/// made the checkpoint, before the command ran; null when this call made none, or the fingerprint could not be taken (and
+/// from a sandbox from before fingerprints).
+/// </summary>
+public sealed record RunResult(int ExitCode, string Stdout, string Stderr, RunEnd End, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None,
+    string? Fingerprint = null)
 {
     /// <summary>The run ran out of its time: the command was stopped at its limit, never started within it, or never got an answer starting.</summary>
     [JsonIgnore]
     public bool TimedOut => End is RunEnd.TimedOut or RunEnd.NotStarted or RunEnd.Unanswered;
 }
 public sealed record WriteFileRequest(string Text, string? Checkpoint = null);
-public sealed record WriteFileResult(CheckpointState Checkpoint);
+/// <summary><see cref="Fingerprint"/> as on <see cref="RunResult.Fingerprint"/>: taken after this write made the checkpoint, before it wrote.</summary>
+public sealed record WriteFileResult(CheckpointState Checkpoint, string? Fingerprint = null);
+
+/// <summary>
+/// What the fingerprint route answers: a hash over every entry under /workspace (its path, type, size, modification and
+/// change times, mode and link target), computed in the workspace's container. The same value twice means nothing in the
+/// workspace changed between them, as far as a file's metadata can say; reading a file changes none of it. Null when it
+/// could not be taken: over <see cref="SandboxLimits.MaxFingerprintEntries"/> entries, out of time, a folder it could not
+/// read, or a fault. It says nothing about what the files hold.
+/// </summary>
+public sealed record WorkspaceFingerprint(string? Value);
 public sealed record FileContent(string Text, long Size, bool Cut, bool Binary);
 public sealed record FileEntry(string Name, string Kind, long Size);   // Kind: "file" | "dir" | "link" | "other"
 /// <summary>At most SandboxLimits.MaxEntries entries, by name. Cut: the folder holds more than these (the entry cap was hit, or the listing output was cut short).</summary>
@@ -77,6 +93,10 @@ public static class SandboxLimits
     public const int MaxOutputBytes = 1_000_000;
     public const int MaxFileBytes = 1_000_000;
     public const int MaxEntries = 1_000;
+    /// <summary>A workspace with more entries than this has no fingerprint.</summary>
+    public const int MaxFingerprintEntries = 200_000;
+    /// <summary>The longest a fingerprint may take, in milliseconds; past it there is none.</summary>
+    public const int FingerprintMilliseconds = 10_000;
     /// <summary>The largest file an export copies out of a workspace's outputs folder (100 MiB).</summary>
     public const int MaxExportBytes = 104_857_600;
     /// <summary>An export's whole budget: the wait for the workspace and the copy.</summary>

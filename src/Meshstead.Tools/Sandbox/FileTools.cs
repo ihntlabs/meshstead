@@ -16,6 +16,12 @@ internal static class FileRun
     /// <summary>Ordinary tools (<see cref="ToolLimits.Ordinary"/>): the sandbox's own file operations end in 20 s.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// <c>write_file</c>'s: above the client's wait for a write (<see cref="SandboxClient.FileWrite"/>, 58 s), so the tool
+    /// never gives up and calls a write failed that may still land. 60 s, the most an ordinary tool may have.
+    /// </summary>
+    public static readonly TimeSpan WriteTimeout = ToolLimits.Ordinary;
+
     /// <summary>What <see cref="SandboxPath.TryNormalize"/> makes of no path at all: the workspace's top folder.</summary>
     public const string Root = ".";
 
@@ -207,7 +213,7 @@ public sealed class WriteFileTool : ITool
         + "part of a file, read it first and write all of it back.",
         """{"type":"object","properties":{"path":{"type":"string","description":"The file's path, such as notes/todo.txt."},"content":{"type":"string","description":"The whole text of the file, at most 1,000,000 bytes."}},"required":["path","content"]}""",
         ToolEffect.Write,
-        FileRun.Timeout);
+        FileRun.WriteTimeout);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
@@ -234,17 +240,22 @@ public sealed class WriteFileTool : ITool
             return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         await Workspaces.TaintAsync(workspace, services, ct);
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
-        WriteFileResult result;
+        WriteFileResult? answered = null;
         try
         {
-            result = await sandbox.WriteFileAsync(workspace.Key, file.Path,
+            answered = await sandbox.WriteFileAsync(workspace.Key, file.Path,
                 new WriteFileRequest(file.Content, CheckpointId.ForTurn(ctx.Turn.Value)), ct);
         }
         catch (SandboxUnavailableException e)
         {
             return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
         }
-        await Workspaces.NoteUndoPointAsync(ctx, workspace, result.Checkpoint, firstChange, services, ct);
+        finally
+        {
+            // However it ended: a call still counted as under way keeps its turn's files from being measured.
+            await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, answered?.Fingerprint, services);
+        }
+        var result = answered;
 
         // Characters as a person counts them: one emoji is one, though UTF-16 holds it in two units.
         var characters = file.Content.EnumerateRunes().Count();

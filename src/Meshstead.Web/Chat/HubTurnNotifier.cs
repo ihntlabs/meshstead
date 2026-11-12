@@ -100,6 +100,13 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             new { turnId = ctx.Turn.Value, message = userMessage, detail });
     }
 
+    /// <summary>
+    /// The thread's checkpoints changed without a turn ending (its files were measured once it had): room members re-read
+    /// them, and the endpoint decides what each may see. It carries nothing else.
+    /// </summary>
+    public Task CheckpointsChanged(Guid threadId, Guid roomId) =>
+        SendAsync(threadId, roomId, null, "checkpointsChanged", new { threadId });
+
     /// <summary>The thread's listening agents, pushed to room members (engaged, sent away, or the clock moved).</summary>
     public async Task ListeningChanged(Guid threadId)
     {

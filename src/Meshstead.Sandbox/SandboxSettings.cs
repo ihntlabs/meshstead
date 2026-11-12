@@ -21,4 +21,8 @@ public sealed class SandboxSettings
     public int CheckpointDays { get; set; } = 7;
     public int CheckpointSeconds { get; set; } = 30;
     public int CheckpointWaitSeconds { get; set; } = 15;
+    /// <summary>A workspace with more entries than this has no fingerprint (<see cref="Protocol.WorkspaceFingerprint"/>).</summary>
+    public int FingerprintEntries { get; set; } = Protocol.SandboxLimits.MaxFingerprintEntries;
+    /// <summary>The longest a fingerprint may take, waiting for the container included.</summary>
+    public int FingerprintMilliseconds { get; set; } = Protocol.SandboxLimits.FingerprintMilliseconds;
 }
