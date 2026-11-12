@@ -402,7 +402,7 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
-        f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe(AgentTools, ignoreOrder: true);
+        f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe([.. AgentTools, "artifact_read"], ignoreOrder: true);
         var listening = f.Model.OfferedTools[1].Select(t => t.Name).ToList();
         listening.ShouldContain("read_file");
         listening.ShouldContain("list_files");

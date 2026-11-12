@@ -1,6 +1,9 @@
 using System.Text.Json;
+using Meshstead.Circles;
 using Meshstead.Messages;
+using Meshstead.Rooms;
 using Meshstead.Tools;
+using Microsoft.Extensions.Logging.Abstractions;
 using static Meshstead.Web.Tests.ArtifactTestData;
 using static Meshstead.Web.Tests.ListTestData;
 
@@ -164,5 +167,139 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var noId = await f.ExecutedListAsync(group.ListCall("artifact_read", "{}"));
         noId.Outcome.ShouldBe(ToolOutcome.Failed);
         noId.Content.ShouldBe("Say which artifact: \"id\" is required.");
+    }
+
+    [Fact]
+    public async Task an_agent_with_no_tools_ticked_can_still_read_a_spilled_result()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var circle = await f.CircleOfAsync(fam.Jeff);
+        var group = new Where(circle, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
+        var whole = Numbered(2_000) + "tail-4747";
+        var spilled = group.ListCall("echo_tool", Echo(whole));
+        (await f.ExecutedListAsync(spilled)).Truncated.ShouldBeTrue();
+        var id = ToolRun.IdFor(spilled.TurnId, spilled.Call.CallId);
+
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "artifact_read", ReadArgs(id, 16_000))]), new FakeStep("done"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules read the rest");
+
+        f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe(["artifact_read"]);
+        var read = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        read.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        read.Content.ShouldContain("tail-4747");
+    }
+
+    /// <summary>
+    /// The circle as each load finds it: the first load is the real one, and every later one fails, as a database that
+    /// went away would. Counts the loads.
+    /// </summary>
+    private sealed class FirstLoadOnly(ICircleSnapshotSource inner) : ICircleSnapshotSource
+    {
+        public int Loads;
+
+        public Task<CircleSnapshot> GetAsync(CircleId circle, CancellationToken ct) =>
+            Interlocked.Increment(ref Loads) == 1 ? inner.GetAsync(circle, ct) : throw new InvalidOperationException("Test: the circle can't be read now.");
+    }
+
+    /// <summary>Scopes from the host, except that each resolves <see cref="ICircleSnapshotSource"/> as <paramref name="snapshots"/>.</summary>
+    private sealed class WithSnapshots(IServiceScopeFactory inner, ICircleSnapshotSource snapshots) : IServiceScopeFactory
+    {
+        public IServiceScope CreateScope() => new Scope(inner.CreateScope(), snapshots);
+
+        private sealed class Scope(IServiceScope scope, ICircleSnapshotSource snapshots) : IServiceScope, IServiceProvider
+        {
+            public IServiceProvider ServiceProvider => this;
+            public object? GetService(Type type) => type == typeof(ICircleSnapshotSource) ? snapshots : scope.ServiceProvider.GetService(type);
+            public void Dispose() => scope.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task a_spilled_result_and_its_artifact_are_narrowed_once_so_they_cannot_differ()
+    {
+        var fam = await f.FamilyAsync();
+        var circle = await f.CircleOfAsync(fam.Jeff);
+        var bench = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var cmd = new Where(circle, bench, fam.Jeff, [fam.Jeff]).ListCall("echo_tool", Echo(Numbered(2_000))) with { ReadPrivate = true };
+        var services = f.Host.Services;
+        await using var scope = services.CreateAsyncScope();
+        var snapshots = new FirstLoadOnly(scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>());
+
+        var answer = (await ExecuteToolHandler.Handle(cmd, services.GetRequiredService<ToolRegistry>(), services.GetRequiredService<ToolSettings>(),
+            services.GetRequiredService<Marten.IDocumentStore>(), new WithSnapshots(services.GetRequiredService<IServiceScopeFactory>(), snapshots),
+            TimeProvider.System, NullLogger<ExecuteTool>.Instance, CancellationToken.None)).ShouldBeOfType<ToolExecuted>();
+
+        snapshots.Loads.ShouldBe(1, "the narrowing was worked out more than once");
+        var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
+        answer.Scope.ShouldBe($"person:{fam.Jeff}");
+        artifact.Scope.ShouldBe(answer.Scope);
+        artifact.Tags.ShouldBe(answer.Tags);
+        artifact.SharedWith.ShouldBe(answer.SharedWith);
+        artifact.GuestVisible.ShouldBe(answer.GuestVisible);
+    }
+
+    /// <summary>True when <paramref name="text"/> holds no half of a surrogate pair on its own.</summary>
+    private static bool WellFormed(string text)
+    {
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1])) i++;
+            else if (char.IsSurrogate(text[i])) return false;
+        }
+        return true;
+    }
+
+    private const string Emoji = "\U0001F600";
+
+    [Fact]
+    public async Task the_prompt_cut_never_splits_a_character()
+    {
+        var (_, group) = await FamilyAsync();
+        // The emoji's two halves sit at 15,999 and 16,000: a cut at 16,000 would keep only the first.
+        var whole = new string('a', 15_999) + Emoji + new string('b', 100);
+        var cmd = group.ListCall("echo_tool", Echo(whole));
+
+        var reply = await f.ExecutedListAsync(cmd);
+
+        WellFormed(reply.Content).ShouldBeTrue();
+        reply.Content.ShouldStartWith(new string('a', 15_999) + "\n[Result cut at 16,000 characters.");
+        (await f.AllArtifactsAsync()).ShouldHaveSingleItem().Text.ShouldBe(whole);
+    }
+
+    [Fact]
+    public async Task the_artifact_cap_never_splits_a_character()
+    {
+        var (_, group) = await FamilyAsync();
+        var whole = new string('a', 999_999) + Emoji + new string('b', 200_000);
+        var cmd = group.ListCall("echo_tool", Echo(whole));
+
+        var reply = await f.ExecutedListAsync(cmd);
+
+        var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
+        WellFormed(artifact.Text).ShouldBeTrue();
+        artifact.Text.ShouldBe(new string('a', 999_999));
+        artifact.Cut.ShouldBeTrue();
+        reply.Content.ShouldEndWith($"The first 999,999 of its 1,200,001 characters are saved as artifact {ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId)}.]");
+    }
+
+    [Fact]
+    public async Task a_page_never_splits_a_character()
+    {
+        var (fam, group) = await FamilyAsync();
+        // The emoji's halves sit at 11,999 and 12,000: the first page's end, and a page that would start between them.
+        var text = new string('a', 11_999) + Emoji + new string('b', 100);
+        var artifact = await f.SeedArtifactAsync(group.Circle, $"room:{fam.G}", text);
+
+        var first = await f.ReadArtifactAsync(group, artifact.Id);
+        WellFormed(first.Content).ShouldBeTrue();
+        first.Content.ShouldBe(new string('a', 11_999) + "\n[characters 0–11999 of 12101]");
+
+        var next = await f.ReadArtifactAsync(group, artifact.Id, offset: 11_999);
+        next.Content.ShouldBe(Emoji + new string('b', 100) + "\n[characters 11999–12101 of 12101]");
+
+        // An offset between the halves starts at the whole character.
+        var between = await f.ReadArtifactAsync(group, artifact.Id, offset: 12_000);
+        WellFormed(between.Content).ShouldBeTrue();
+        between.Content.ShouldBe(Emoji + new string('b', 100) + "\n[characters 11999–12101 of 12101]");
     }
 }

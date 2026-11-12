@@ -386,7 +386,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
         // The turn that was asked is offered both; the one that was only listening, neither.
-        f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe(AgentTools, ignoreOrder: true);
+        f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe([.. AgentTools, "artifact_read"], ignoreOrder: true);
         var listening = f.Model.OfferedTools[1].Select(t => t.Name).ToList();
         listening.ShouldNotContain("terminal");
         listening.ShouldNotContain("execute_code");

@@ -71,18 +71,19 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hi");
 
-        Names(f.Model.OfferedTools[0]).ShouldBe(["echo_tool", "work_tool"]);
+        Names(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "echo_tool", "work_tool"]);
     }
 
     [Fact]
-    public async Task an_agent_with_no_tools_is_offered_none()
+    public async Task an_agent_with_no_tools_is_offered_only_artifact_read()
     {
         var fam = await FamilyAsync();
         f.Model.Script(new FakeStep("hello"));
 
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hi");
 
-        f.Model.OfferedTools[0].ShouldBeEmpty();
+        // Offered to every agent; it does not bring the tool-results section with it.
+        Names(f.Model.OfferedTools[0]).ShouldBe(["artifact_read"]);
         f.Model.Calls[0].SystemText().ShouldNotContain("## Tool results");
     }
 
@@ -323,8 +324,8 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
-        Names(f.Model.OfferedTools[0]).ShouldBe(["danger_tool", "echo_tool"]);
-        Names(f.Model.OfferedTools[1]).ShouldBe(["echo_tool", "send_message", "stay_quiet"]);
+        Names(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "danger_tool", "echo_tool"]);
+        Names(f.Model.OfferedTools[1]).ShouldBe(["artifact_read", "echo_tool", "send_message", "stay_quiet"]);
     }
 
     [Fact]

@@ -89,4 +89,7 @@ public interface IToolCatalog
 
     /// <summary>The registered tools among <paramref name="names"/>, ordered by name (ordinal). Unknown names are skipped.</summary>
     IReadOnlyList<ToolDefinition> For(IEnumerable<string> names);
+
+    /// <summary>The names of the tools offered to every agent, whether or not it was given them.</summary>
+    IReadOnlyList<string> AlwaysOffered { get; }
 }

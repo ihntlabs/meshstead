@@ -75,8 +75,9 @@ public class OptionalTurnTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
         (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["ok", "4 works"]);
-        f.Model.OfferedTools[0].ShouldBeEmpty(); // the @jules turn is a plain reply
-        f.Model.OfferedTools[1].Select(t => t.Name).ShouldBe(["send_message", "stay_quiet"]);
+        // The @jules turn is a plain reply; artifact_read is offered to every agent.
+        f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe(["artifact_read"]);
+        f.Model.OfferedTools[1].Select(t => t.Name).ShouldBe(["artifact_read", "send_message", "stay_quiet"]);
     }
 
     [Fact]

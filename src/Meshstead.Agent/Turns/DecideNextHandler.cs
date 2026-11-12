@@ -21,7 +21,7 @@ namespace Meshstead.Turns;
 /// <see cref="TurnSettings.Timeout"/> fails the turn; the handler's own token being cancelled (Wolverine's execution
 /// timeout, or shutdown) does not, and is let go to the message's retry policy with nothing written.
 /// <para>
-/// The model is offered the agent's own tools, as declarations only: nothing here invokes a function. A
+/// The model is offered the agent's own tools and <see cref="IToolCatalog.AlwaysOffered"/>, as declarations only: nothing here invokes a function. A
 /// decision with tool calls is stored with every call; the calls that may run go to the tools queue in the
 /// same transaction, and the rest are refused at once. Past <see cref="TurnSettings.MaxSteps"/> nothing is
 /// offered, calls are ignored, and the step is the turn's last.
@@ -102,7 +102,9 @@ public static class DecideNextHandler
 
         // What the model may call this step. The step past the limit is offered nothing, so it must answer.
         var atLimit = cmd.Step > settings.MaxSteps;
-        var agentTools = catalog.For(agent.Tools);
+        var ticked = catalog.For(agent.Tools);
+        // Offered to every agent, ticked or not: they only read, and only what the turn's audience may see.
+        var agentTools = catalog.For([.. agent.Tools, .. catalog.AlwaysOffered]);
         IReadOnlyList<ToolDefinition> offered = atLimit ? []
             : optional ? agentTools.Where(t => t.Effect == ToolEffect.Read).ToList()
             : agentTools;
@@ -159,7 +161,7 @@ public static class DecideNextHandler
             // The tool-results rule depends only on the agent's tools and what the prompt holds, never on the
             // step, so the system head stays byte-identical from step to step (the provider's cache stays warm).
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
-                steps, toolsOffered: agentTools.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
+                steps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
                 ownTurnExempt: ownTurnExempt);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();

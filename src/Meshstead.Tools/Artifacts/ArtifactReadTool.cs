@@ -43,8 +43,9 @@ public sealed class ArtifactReadTool : ITool
             return ToolResult.Fail(NotHere, room);
 
         var text = artifact.Text;
-        var start = (int)Math.Min(offset, text.Length);
-        var end = Math.Min(start + PageChars, text.Length);
+        // Neither edge of a page falls inside a character: an offset between its halves starts at the whole character.
+        var start = TextCuts.End(text, (int)Math.Min(offset, text.Length));
+        var end = TextCuts.End(text, Math.Min(start + PageChars, text.Length));
         var footer = string.Create(CultureInfo.InvariantCulture, $"[characters {start}–{end} of {text.Length}]");
         return ToolResult.Ok(start == end ? footer : text[start..end] + "\n" + footer, visibility);
     }

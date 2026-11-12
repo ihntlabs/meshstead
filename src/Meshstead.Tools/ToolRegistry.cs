@@ -53,6 +53,12 @@ public sealed partial class ToolRegistry : IToolCatalog
 
     public IReadOnlyList<ToolDefinition> All { get; }
 
+    /// <summary>
+    /// Tools offered to every agent whether or not it was given them: <c>artifact_read</c>, which only reads, and only what
+    /// the turn's whole audience may see. A cut result names an artifact, so every agent that can get one can read it.
+    /// </summary>
+    public IReadOnlyList<string> AlwaysOffered { get; } = [ArtifactReadTool.Name];
+
     public IReadOnlyList<ToolDefinition> For(IEnumerable<string> names)
     {
         var wanted = names.ToHashSet(StringComparer.Ordinal);
