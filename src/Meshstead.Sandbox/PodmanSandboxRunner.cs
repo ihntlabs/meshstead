@@ -194,7 +194,8 @@ sealed class PodmanSandboxRunner(
                 AttachStdin = true,
                 AttachStdout = true,
                 AttachStderr = true,
-                User = SealFlags.User,
+                // SPIKE: root (inside the user namespace) in a dev workspace; 10001 otherwise.
+                User = Seal.ExecUser(spec.Workspace),
                 WorkingDir = SealFlags.WorkspacePath,
                 Cmd = argv,
             }, untilBudget);
@@ -341,7 +342,7 @@ sealed class PodmanSandboxRunner(
         try
         {
             using var bound = new CancellationTokenSource(AbandonGrace, time);
-            killer = await KillGroupAsync(id, group, afterGrace, bound.Token).WaitAsync(bound.Token);
+            killer = await KillGroupAsync(id, Seal.ExecUser(workspace), group, afterGrace, bound.Token).WaitAsync(bound.Token);
         }
         catch (Exception e)
         {
@@ -355,14 +356,14 @@ sealed class PodmanSandboxRunner(
     }
 
     /// <returns>The killer exec's id, once it has ended.</returns>
-    private async Task<string> KillGroupAsync(string id, int group, bool afterGrace, CancellationToken bound)
+    private async Task<string> KillGroupAsync(string id, string user, int group, bool afterGrace, CancellationToken bound)
     {
         var pgid = group.ToString(CultureInfo.InvariantCulture);
         var kill = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
         {
             AttachStdout = true,
             AttachStderr = true,
-            User = SealFlags.User,
+            User = user,
             Cmd = afterGrace ? ["/bin/bash", "-c", GroupKiller, pgid] : ["/usr/bin/kill", "-KILL", "--", "-" + pgid],
         }, bound);
         using var stream = await docker.Exec.StartContainerExecAsync(kill.ID, new ContainerExecStartParameters(), bound);

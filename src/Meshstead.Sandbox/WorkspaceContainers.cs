@@ -302,6 +302,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             throw;
         }
         log.LogInformation("Started the container for {Workspace}", workspace);
+        if (profile.Dev) await ReplayPackagesAsync(workspace, created.ID);
         return created.ID;
     }
 
@@ -573,5 +574,36 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         var w = For(workspace);
         lock (w) w.LastUse = time.GetUtcNow();
         return existing.ID;
+    }
+
+    /// <summary>
+    /// SPIKE: a new dev container has a fresh root filesystem, so the system packages the workspace recorded
+    /// (/workspace/.meshstead/packages.txt, written by a dpkg hook in the dev image) are installed again before the first
+    /// command runs. Its own bound, not the request's: a replay cut short would leave the packages half there. Logged
+    /// with its duration; a failure is logged and the container is used anyway (the log is in the workspace).
+    /// </summary>
+    private async Task ReplayPackagesAsync(string workspace, string id)
+    {
+        var start = time.GetTimestamp();
+        using var bound = new CancellationTokenSource(TimeSpan.FromMinutes(10), time);
+        try
+        {
+            var exec = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+            {
+                AttachStdout = true,
+                AttachStderr = true,
+                User = SealFlags.DevUser,
+                Cmd = ["/usr/local/sbin/meshstead-replay-packages"],
+            }, bound.Token);
+            using var stream = await docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters(), bound.Token);
+            await stream.ReadOutputToEndAsync(bound.Token);
+            var inspect = await docker.Exec.InspectContainerExecAsync(exec.ID, bound.Token);
+            log.LogInformation("Replayed the recorded packages of {Workspace}: exit {ExitCode} in {Seconds:0.0} s",
+                workspace, inspect.ExitCode, time.GetElapsedTime(start).TotalSeconds);
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("Replaying the packages of {Workspace} failed: {ExceptionType}", workspace, e.GetType().Name);
+        }
     }
 }

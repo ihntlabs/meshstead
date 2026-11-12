@@ -20,7 +20,7 @@ public sealed class TerminalTool : ITool
         + "there is no exit code and why (it never started, or the sandbox lost track of it); then its output, then anything it wrote to stderr. "
         + "Commands that could destroy work are put to a person first. "
         // SPIKE (spike/dev-workspace): how to run a server the owner can open.
-        + "If $MESHSTEAD_PREVIEW is set (a dev workspace; npm, PyPI, NuGet, GitHub reachable via proxy), a web server can be "
+        + "If $MESHSTEAD_PREVIEW is set (a dev workspace: you are root, apt-get works; Debian, npm, PyPI, NuGet, GitHub reachable via proxy), a web server can be "
         + "opened by the room: port 3000-9000, bind 0.0.0.0, base path $MESHSTEAD_PREVIEW<port>/ (Vite: --host 0.0.0.0 --base), "
         + "start it detached (setsid nohup CMD > server.log 2>&1 < /dev/null &), and give them that path.",
         """{"type":"object","properties":{"command":{"type":"string","description":"The command to run, as you would type it in bash."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."}},"required":["command"]}""",

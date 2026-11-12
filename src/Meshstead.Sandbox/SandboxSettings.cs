@@ -38,7 +38,7 @@ public sealed class SandboxSettings
     public string EgressAllow { get; set; } =
         "registry.npmjs.org,*.npmjs.org,pypi.org,files.pythonhosted.org,api.nuget.org,*.nuget.org,github.com,"
         + "*.githubusercontent.com,codeload.github.com,objects.githubusercontent.com,"
-        + "mise.jdx.dev,mise-versions.jdx.dev,nodejs.org,astral.sh,*.astral.sh";
+        + "mise.jdx.dev,mise-versions.jdx.dev,nodejs.org,astral.sh,*.astral.sh,deb.debian.org,security.debian.org";
 
     /// <summary>True when the key is the room workspace of a room listed in <see cref="DevRooms"/>.</summary>
     public bool IsDev(string key)

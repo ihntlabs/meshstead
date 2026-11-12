@@ -13,6 +13,16 @@ namespace Meshstead.Sandbox;
 sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
 {
     public const string User = "10001:10001";
+    /// <summary>
+    /// SPIKE: a dev workspace's user: root inside the container. Rootless Podman maps container root to the unprivileged
+    /// sandbox host user, so this is that user on the host, with only <see cref="DevCapabilities"/>.
+    /// </summary>
+    public const string DevUser = "0:0";
+    /// <summary>SPIKE: what apt and dpkg need: own and chmod files, read past modes, drop to _apt, keep setgid bits.</summary>
+    public static readonly IReadOnlyList<string> DevCapabilities = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID"];
+
+    /// <summary>SPIKE: who commands run as in this workspace.</summary>
+    public string ExecUser(string key) => settings.IsDev(key) ? DevUser : User;
     public const string WorkspacePath = "/workspace";
     public const string OwnerLabel = "meshstead.sandbox.owner";
     public const string RoleLabel = "meshstead.role";
@@ -74,7 +84,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
     {
         Name = SandboxNames.Container(settings.Prefix, key),
         Image = p.Image,
-        User = User,
+        User = p.Dev ? DevUser : User,
         Cmd = [.. Command],
         WorkingDir = WorkspacePath,
         Env = p.Dev ? DevEnvironment(imagePath, key) : Environment(imagePath),
@@ -88,8 +98,10 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
         {
             NetworkMode = network,
             Privileged = false,
-            ReadonlyRootfs = true,
+            // SPIKE: a dev workspace's root filesystem is writable (apt), and lost when the container is replaced.
+            ReadonlyRootfs = !p.Dev,
             CapDrop = ["ALL"],
+            CapAdd = p.Dev ? [.. DevCapabilities] : [],
             SecurityOpt = ["no-new-privileges"],
             Init = true,
             Mounts =
@@ -131,14 +143,20 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
             if (nets is not { Count: 1 } || !nets.ContainsKey(net)) return "network";
         }
         if (host.Privileged) return "privileged";
-        if (!host.ReadonlyRootfs) return "read-only root";
-        if (host.CapAdd is { Count: > 0 }) return "capabilities added";
+        if (!p.Dev && !host.ReadonlyRootfs) return "read-only root";
+        if (p.Dev && host.ReadonlyRootfs) return "writable root";
+        var added = (host.CapAdd ?? []).Select(c => c.StartsWith("CAP_", StringComparison.Ordinal) ? c[4..] : c).ToHashSet(StringComparer.Ordinal);
+        if (!p.Dev && added.Count > 0) return "capabilities added";
+        // SPIKE: Podman reports caps relative to its default set: a dev container's six are all in it, so they show as
+        // not dropped (and not added). What must hold: nothing outside the six is added, and every other default is dropped.
+        if (p.Dev && !added.IsSubsetOf(DevCapabilities)) return "capabilities added";
         var dropped = (host.CapDrop ?? []).Select(c => c.StartsWith("CAP_", StringComparison.Ordinal) ? c[4..] : c).ToHashSet(StringComparer.Ordinal);
-        if (!dropped.Contains("ALL") && !PodmanDefaultCapabilities.All(dropped.Contains)) return "capabilities dropped";
+        var mustDrop = p.Dev ? PodmanDefaultCapabilities.Except(DevCapabilities) : PodmanDefaultCapabilities;
+        if (!dropped.Contains("ALL") && !mustDrop.All(dropped.Contains)) return "capabilities dropped";
         var securityOpt = host.SecurityOpt ?? [];
         if (!securityOpt.Any(o => o is "no-new-privileges" or "no-new-privileges:true" or "no-new-privileges=true")) return "no-new-privileges";
         if (securityOpt.Any(o => o.Contains("unconfined", StringComparison.Ordinal) || o == "label=disable")) return "security options";
-        if (config.User != User) return "user";
+        if (config.User != (p.Dev ? DevUser : User)) return "user";
         if (host.Init != true) return "init";
         if (!(config.Cmd ?? []).SequenceEqual(Command)) return "command";
         if (config.Entrypoint is { Count: > 0 } entrypoint && !(entrypoint.Count == 1 && entrypoint[0].Length == 0)) return "entrypoint";
