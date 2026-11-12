@@ -28,6 +28,7 @@ public class ToolRegistrationTests
         types.ShouldNotContain(typeof(ReadFileTool));
         types.ShouldNotContain(typeof(WriteFileTool));
         types.ShouldNotContain(typeof(ListFilesTool));
+        types.ShouldNotContain(typeof(ShareFileTool));
         // The tools that need no sandbox are still there.
         types.ShouldContain(typeof(CurrentTimeTool));
     }
@@ -40,7 +41,7 @@ public class ToolRegistrationTests
         types.ShouldContain(typeof(TerminalTool));
         types.ShouldContain(typeof(ExecuteCodeTool));
         types.Count(t => t == typeof(TerminalTool)).ShouldBe(1);
-        foreach (var file in new[] { typeof(ReadFileTool), typeof(WriteFileTool), typeof(ListFilesTool) })
+        foreach (var file in new[] { typeof(ReadFileTool), typeof(WriteFileTool), typeof(ListFilesTool), typeof(ShareFileTool) })
         {
             types.ShouldContain(file);
             types.Count(t => t == file).ShouldBe(1);
@@ -50,5 +51,6 @@ public class ToolRegistrationTests
         new ReadFileTool().Definition.Name.ShouldBe("read_file");
         new WriteFileTool().Definition.Name.ShouldBe("write_file");
         new ListFilesTool().Definition.Name.ShouldBe("list_files");
+        new ShareFileTool().Definition.Name.ShouldBe("share_file");
     }
 }

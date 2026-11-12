@@ -8,7 +8,9 @@ using System.Text.RegularExpressions;
 using Docker.DotNet;
 using Docker.DotNet.Models;
 using Marten;
+using Meshstead.Artifacts;
 using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Meshstead.Web.Tests.Api;
 using Microsoft.AspNetCore.Builder;
@@ -163,7 +165,7 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
 
     public async ValueTask DisposeAsync() => await f.ResetAsync();
 
-    private static readonly string[] AgentTools = ["terminal", "write_file", "read_file", "list_files", "artifact_read"];
+    private static readonly string[] AgentTools = ["terminal", "write_file", "read_file", "list_files", "artifact_read", "share_file"];
 
     /// <summary>Long enough for a first container to start on a loaded host; the 75 s command passes its own.</summary>
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(90);
@@ -489,5 +491,45 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         numbers.Max().ShouldBe(20000);
         page.Reply.ShouldContain("\n20000");
         page.Tool.Content.ShouldContain("[characters 100000–");
+    }
+
+    [Fact]
+    public async Task share_file_through_the_real_sandbox_refuses_a_link_and_shares_a_png()
+    {
+        var p = await PeopleAsync();
+        // A PNG's first bytes and more, a link to it, and a folder link to the folder it is in.
+        var made = await RunAsync(p.Jeff, p.JeffThread,
+            "mkdir -p outputs && python3 -c \"import sys; sys.stdout.buffer.write(bytes([137,80,78,71,13,10,26,10]) + bytes(range(256)) * 8)\" > outputs/plot.png"
+            + " && ln -s plot.png outputs/link.png && ln -s . outputs/self && sha256sum outputs/plot.png");
+        made.Tool.Outcome.ShouldBe(ToolOutcome.Succeeded, made.Tool.Content);
+        var expected = Regex.Match(made.Tool.Content, "[0-9a-f]{64}").Value;
+        expected.Length.ShouldBe(64, made.Tool.Content);
+
+        var link = await SayAsync(p.Jeff, p.JeffThread, Tool("share_file", new { path = "outputs/link.png" }));
+        var through = await SayAsync(p.Jeff, p.JeffThread, Tool("share_file", new { path = "outputs/self/plot.png" }));
+
+        foreach (var refused in new[] { link, through })
+        {
+            refused.Tool.Outcome.ShouldBe(ToolOutcome.Failed, refused.Tool.Content);
+            refused.Tool.Content.ShouldContain(ExportProblems.IsALink);
+        }
+        (await f.ThreadEventsAsync(p.JeffThread)).OfType<TurnPartAdded>().ShouldBeEmpty();
+
+        var shared = await SayAsync(p.Jeff, p.JeffThread, Tool("share_file", new { path = "outputs/plot.png", title = "My plot" }));
+
+        shared.Tool.Outcome.ShouldBe(ToolOutcome.Succeeded, shared.Tool.Content);
+        shared.Tool.Content.ShouldBe("Shared as 'My plot'. It shows in the chat; don't link it.");
+        var part = (await f.ThreadEventsAsync(p.JeffThread)).OfType<TurnPartAdded>().ShouldHaveSingleItem();
+        part.Scope.ShouldBe($"person:{p.Jeff}");
+        await using var stored = (await f.Host.Services.GetRequiredService<IArtifactFileStore>()
+            .OpenReadAsync(p.JeffThread, part.PartId, default)).ShouldNotBeNull();
+        using var copy = new MemoryStream();
+        await stored.CopyToAsync(copy);
+        // The bytes in the chat are the workspace's own, byte for byte, and read as a PNG.
+        copy.Length.ShouldBe(8 + 256 * 8);
+        Convert.ToHexStringLower(SHA256.HashData(copy.ToArray())).ShouldBe(expected);
+        FilePartData.TryParse(part.DataJson).ShouldNotBeNull().MediaType.ShouldBe("image/png");
+        // Nothing is left of the two refusals: the one shared file is all the chat holds.
+        Directory.GetFiles(Path.Combine(f.ArtifactsRoot, p.JeffThread.ToString("N"))).ShouldHaveSingleItem();
     }
 }

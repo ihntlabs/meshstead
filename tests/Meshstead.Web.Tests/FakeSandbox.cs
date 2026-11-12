@@ -22,6 +22,9 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>(Workspace, path with the <c>outputs/</c> prefix) of each link: an export refuses them, as the real route does.</summary>
     public HashSet<(string Workspace, string Path)> Links { get; } = new();
 
+    /// <summary>Every <see cref="ExportAsync"/> call that reached the fake, in order: workspace, the path as given, and the most it was asked for.</summary>
+    public List<(string Workspace, string Path, long MaxBytes)> ExportCalls { get; } = new();
+
     /// <summary>Wraps each export's stream, for one that fails or stalls partway. The size stays the file's.</summary>
     public Func<Stream, Stream>? WrapExport { get; set; }
 
@@ -106,6 +109,7 @@ public sealed class FakeSandbox : ISandboxClient
             Files.Clear();
             Bytes.Clear();
             Links.Clear();
+            ExportCalls.Clear();
             Checkpoints.Clear();
             Runs.Clear();
             Restores.Clear();
@@ -262,6 +266,7 @@ public sealed class FakeSandbox : ISandboxClient
     public async Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct)
     {
         if (_real is { } real) return await real.ExportAsync(workspace, pathInOutputs, maxBytes, ct);
+        lock (Gate) ExportCalls.Add((workspace, pathInOutputs, maxBytes));
         await Guard();
         if (!SandboxPath.TryNormalize(pathInOutputs, out var normalized, out var error)) throw Refusal(error);
         if (normalized == ".") throw Refusal(ExportProblems.NotAFile);
