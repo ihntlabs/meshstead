@@ -98,8 +98,8 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
         var limit = podman.Settings(_prefix).PidsLimit;
         // The command's own sleep starts first; then a child that ignores TERM forks until the limit stops it, and takes
-        // back every slot that comes free within a millisecond. At the limit no exec can start, and a shell that forks to
-        // check on the group cannot.
+        // back every slot that comes free within a millisecond. A killer that forks to check on the group fails there; this
+        // proves the killer forks nothing. (The fallback when the killer fails is proven by the test below.)
         var running = Run("(trap '' TERM; sleep 0.5; exec python3 -c \"$Filler\") & sleep 60".Replace("$Filler", Filler), seconds: 4);
 
         // Control: before the timeout, the filler holds the container at its limit.
@@ -110,6 +110,18 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         await Task.Delay(TimeSpan.FromSeconds(1));
         // Either the group was killed, or (this being the only command in the workspace) its container was removed.
         if (await Exists(id)) (await Pids(id)).ShouldBeLessThan(8);
+    }
+
+    [Fact]
+    public async Task a_group_killer_that_is_killed_leaves_the_container_removed_when_it_is_alone()
+    {
+        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        // A TERM-ignoring child keeps the killer waiting; a watcher in its own session (so the group kill cannot reach it)
+        // kills the killer, which then exits non-zero.
+        var watcher = "setsid bash -c 'while :; do pkill -KILL -f \"[k]ill -0 --\"; sleep 0.02; done' >/dev/null 2>&1 &";
+        var result = await Run("(trap '' TERM; sleep 3017) & " + watcher + " sleep 60", seconds: 2);
+        result.TimedOut.ShouldBeTrue();
+        (await Exists(id)).ShouldBeFalse();
     }
 
     /// <summary>Forks sleeps (which inherit the ignored TERM) until the pids limit, and retries a failed fork at once.</summary>
