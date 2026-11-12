@@ -23,6 +23,10 @@ public sealed record StandingApprovalRevoked(Guid RuleId, Guid By, DateTimeOffse
 /// say) is one more part of that identity, added to <see cref="StandingApprovals.IdFor"/> only when it is set, so every rule
 /// made before it keeps its id and needs no migration.
 /// </para>
+/// <para>
+/// A host rule (web_fetch's <c>composed-urls:host:</c> key) covers that host only, on any port or scheme: what a person means
+/// by "always allow this site" (Jeff, 2026-11-12). Its key is the host alone, and a redirect off that host is not followed.
+/// </para>
 /// </summary>
 public sealed class StandingApprovalRule
 {
