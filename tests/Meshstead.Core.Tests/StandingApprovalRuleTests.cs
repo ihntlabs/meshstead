@@ -61,4 +61,19 @@ public class StandingApprovalRuleTests
         rule.Covers(Jeff, "web_fetch", $"person:{Jeff}", "composed-urls:host:a.example").ShouldBeTrue();
         rule.Covers(Amanda, "web_fetch", $"person:{Jeff}", "composed-urls:host:a.example").ShouldBeFalse();
     }
+
+    [Fact]
+    public void a_rule_covers_only_its_own_owner_tool_target_and_key()
+    {
+        var target = $"person:{Jeff}";
+        var rule = StandingApprovalRule.Create(new StandingApprovalCreated(Guid.NewGuid(), Guid.NewGuid(), Jeff, "terminal", target,
+            "danger:reset-hard", "label", Guid.NewGuid(), Guid.NewGuid(), "c1", DateTimeOffset.UnixEpoch));
+
+        rule.Covers(Jeff, "terminal", target, "danger:reset-hard").ShouldBeTrue("the control");
+        // One part different at a time, so each check can fail on its own.
+        rule.Covers(Amanda, "terminal", target, "danger:reset-hard").ShouldBeFalse("another owner");
+        rule.Covers(Jeff, "execute_code", target, "danger:reset-hard").ShouldBeFalse("another tool");
+        rule.Covers(Jeff, "terminal", $"room:{Amanda}", "danger:reset-hard").ShouldBeFalse("another target: another workspace");
+        rule.Covers(Jeff, "terminal", target, "danger:delete-all").ShouldBeFalse("another key");
+    }
 }

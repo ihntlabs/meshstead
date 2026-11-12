@@ -330,6 +330,8 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_rule_for_one_workspace_does_not_cover_another()
     {
+        // An end-to-end guard: a room workspace offers no standing key, so a rule is never even looked up there. The proof that
+        // a rule's target is part of what it matches is the unit row in StandingApprovalRuleTests.a_rule_covers_only_its_own_….
         var fam = await FamilyAsync();
         var (_, card) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Reset it.", Terminal("c1", "git reset --hard"));
         (card.Target, card.StandingKey).ShouldBe(($"person:{fam.Jeff}", "danger:reset-hard"));
