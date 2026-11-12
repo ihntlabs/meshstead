@@ -1,14 +1,34 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { renderMarkdown } from '@/shared/lib/markdown'
 import { shortWhen } from '@/shared/lib/time'
 import { cn } from '@/shared/lib/utils'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import type { ChatMessage } from '../types'
+import ImageViewer from './ImageViewer.vue'
 
 /** `mine`: written by the person reading, so it sits on the right. Presentation only. */
 const props = defineProps<{ message: ChatMessage; mine?: boolean }>()
-const html = computed(() => renderMarkdown(props.message.text))
+/** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
+const loadedImages = ref<ReadonlySet<string>>(new Set())
+const html = computed(() => renderMarkdown(props.message.text, loadedImages.value))
+const viewing = ref<{ src: string; alt: string } | null>(null)
+const viewerOpen = ref(false)
+
+/** The rendered markdown is plain HTML, so its image buttons are handled here by delegation. */
+function onProseClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  const load = target?.closest<HTMLElement>('[data-load-image]')
+  if (load?.dataset.src) {
+    loadedImages.value = new Set(loadedImages.value).add(load.dataset.src)
+    return
+  }
+  const view = target?.closest<HTMLElement>('[data-view-image]')
+  if (view?.dataset.src) {
+    viewing.value = { src: view.dataset.src, alt: view.dataset.alt ?? '' }
+    viewerOpen.value = true
+  }
+}
 const isAgent = computed(() => props.message.authorKind === 'Agent')
 </script>
 
@@ -29,8 +49,10 @@ const isAgent = computed(() => props.message.authorKind === 'Agent')
           !isAgent && mine && 'rounded-tr-md bg-bubble-mine text-bubble-mine-foreground',
           !isAgent && !mine && 'rounded-tl-md border bg-bubble-person text-bubble-person-foreground',
         )"
+        @click="onProseClick"
         v-html="html"
       />
+      <ImageViewer v-if="viewing" v-model:open="viewerOpen" :src="viewing.src" :alt="viewing.alt" />
     </div>
   </article>
 </template>
