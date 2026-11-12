@@ -410,7 +410,8 @@ stopped after five idle minutes.
 
 **Install, once, on the host** (Debian/Ubuntu; this is a deploy step, done by the operator):
 
-1. `sudo apt install podman uidmap passt`
+1. `sudo apt install podman uidmap passt`. **Podman 4.0 or later**: the sandbox asks Podman's v4 API, and refuses an
+   older one as if it were not Podman (Ubuntu 22.04 ships 3.4; Debian 12 and Ubuntu 24.04 ship 4.x).
 
 2. `sudo useradd --create-home --shell /usr/sbin/nologin meshstead-sandbox` and
    `sudo loginctl enable-linger meshstead-sandbox`
