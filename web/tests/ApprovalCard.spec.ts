@@ -64,6 +64,14 @@ describe('ApprovalCard', () => {
     )
   })
 
+  it('always_allow_without_a_label_never_reads_always_allow_colon_dot', () => {
+    const w = mount(ApprovalCard, { props: { approval: { ...a, canAlwaysAllow: true, standingLabel: null }, agentName: 'Jules' } })
+    expect(w.find('[data-approve-always]').exists()).toBe(true)
+    expect(w.text()).not.toContain('Always allow: .')
+    expect(w.text()).not.toMatch(/Always allow:\s*\./)
+    expect(w.get('[data-always-label]').text()).toBe('Always allow lets Jules do this again without asking. You can take this back in Settings.')
+  })
+
   it('someone_who_cannot_approve_sees_none_of_the_three', () => {
     const wrapper = mount(ApprovalCard, { props: { approval: { ...a, canApprove: false, canDeny: true }, agentName: 'Jules' } })
     expect(wrapper.find('[data-approve]').exists()).toBe(false)

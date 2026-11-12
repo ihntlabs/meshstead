@@ -16,6 +16,13 @@ const pretty = computed(() => {
   }
 })
 
+/** What "Always allow" sets up, in the server's words when it sent them; never an empty "Always allow: ." */
+const alwaysLine = computed(() =>
+  props.approval.standingLabel
+    ? `Always allow: ${props.approval.standingLabel}. You can take this back in Settings.`
+    : `Always allow lets ${props.agentName} do this again without asking. You can take this back in Settings.`,
+)
+
 const waiting = computed(() =>
   props.approval.target === 'person'
     ? `Only ${props.approval.ownerName} can approve this.`
@@ -31,23 +38,22 @@ const waiting = computed(() =>
         <ShieldCheck class="size-5" />
       </span>
       <div class="flex min-w-0 flex-col gap-1 pt-0.5">
-        <p class="text-[1.0625rem] leading-snug font-semibold">
+        <p class="text-[1.0625rem] leading-snug font-semibold break-words">
           {{ agentName }} wants to use <code class="rounded-md bg-notice-strong/12 px-1.5 py-0.5 font-mono text-[0.88em] break-all">{{ approval.tool }}</code>
         </p>
-        <p class="text-[0.9375rem] leading-relaxed text-notice-foreground/85">{{ approval.reason }}</p>
+        <p class="text-[0.9375rem] leading-relaxed break-words text-notice-foreground/85">{{ approval.reason }}</p>
       </div>
     </div>
     <pre class="max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ pretty }}</pre>
-    <div v-if="approval.canApprove || approval.canDeny" class="flex flex-wrap justify-end gap-2 pt-1">
-      <Button v-if="approval.canApprove" data-approve type="button" size="lg" :disabled="busy" @click="$emit('approve')">Approve once</Button>
-      <Button v-if="approval.canApprove && approval.canAllowTurn" data-approve-turn type="button" size="lg" :disabled="busy" @click="$emit('approveTurn')">Allow for this reply</Button>
-      <Button v-if="approval.canApprove && approval.canAlwaysAllow" data-approve-always type="button" size="lg" :disabled="busy" @click="$emit('approveAlways')">Always allow</Button>
-      <Button v-if="approval.canDeny" type="button" size="lg" variant="outline" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
+    <!-- Stacked full width on a phone, a row from sm up. Only "Approve once" is solid; the wider grants are quieter. -->
+    <div v-if="approval.canApprove || approval.canDeny" class="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:justify-end">
+      <Button v-if="approval.canApprove" data-approve type="button" size="lg" class="w-full sm:w-auto" :disabled="busy" @click="$emit('approve')">Approve once</Button>
+      <Button v-if="approval.canApprove && approval.canAllowTurn" data-approve-turn type="button" size="lg" variant="secondary" class="w-full sm:w-auto" :disabled="busy" @click="$emit('approveTurn')">Allow for this reply</Button>
+      <Button v-if="approval.canApprove && approval.canAlwaysAllow" data-approve-always type="button" size="lg" variant="secondary" class="w-full sm:w-auto" :disabled="busy" @click="$emit('approveAlways')">Always allow</Button>
+      <Button v-if="approval.canDeny" type="button" size="lg" variant="outline" class="w-full sm:w-auto" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
     </div>
-    <p v-if="approval.canApprove && approval.canAlwaysAllow" data-always-label class="text-sm text-notice-foreground/85">
-      Always allow: {{ approval.standingLabel }}. You can take this back in Settings.
-    </p>
-    <p v-if="!approval.canApprove" class="flex items-center gap-2 text-sm text-notice-foreground/80">
+    <p v-if="approval.canApprove && approval.canAlwaysAllow" data-always-label class="text-sm break-words text-notice-foreground/85">{{ alwaysLine }}</p>
+    <p v-if="!approval.canApprove" class="flex min-w-0 items-center gap-2 text-sm break-words text-notice-foreground/80">
       <Clock class="size-4 shrink-0" aria-hidden="true" />
       {{ waiting }}
     </p>

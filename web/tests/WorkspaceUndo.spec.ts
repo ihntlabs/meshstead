@@ -3,7 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import WorkspaceUndo from '@/features/chat/components/WorkspaceUndo.vue'
 import { useChat } from '@/features/chat/store'
-import { flush, stubApi } from './helpers'
+import { clockTime } from '@/shared/lib/time'
+import { flush, stubApi, stubApiDeferred } from './helpers'
 
 const cp = (over: Partial<Record<string, unknown>> = {}) => ({
   turnId: 'u1',
@@ -154,5 +155,80 @@ describe('WorkspaceUndo', () => {
     await flush()
 
     expect(wrapper.get('[data-undo-error]').text()).toBe('Something is still changing these files.')
+  })
+
+  it('the_undo_redo_and_also_undoes_lines_name_their_times', async () => {
+    const at = '2026-11-10T12:15:00Z'
+    const later = '2026-11-10T13:40:00Z'
+    const { wrapper } = mountWith([cp({ createdAt: at, alsoUndoes: [{ turnId: 'x1', person: 'Jeff', agent: 'sam', createdAt: later }] })])
+    expect(wrapper.get('[data-undo] p').text()).toBe(`Jules changed files here at ${clockTime(at)}.`)
+    await button(wrapper, 'Undo').trigger('click')
+    expect(wrapper.get('[data-also-undoes] li').text()).toBe(`Jeff with Sam, ${clockTime(later)}`)
+
+    const redone = mountWith([cp({ createdAt: at, undone: true, canRedo: true })]).wrapper
+    expect(redone.get('[data-redo] p').text()).toBe(`The file changes from ${clockTime(at)} were undone.`)
+  })
+
+  it('undo_is_disabled_while_it_runs_and_a_second_tap_is_ignored', async () => {
+    const { calls, release } = stubApiDeferred({ 'GET /api/threads/t1/checkpoints': { status: 200, body: [] } }, 'POST /api/threads/t1/checkpoints/u1/undo')
+    const { chat, wrapper } = mountWith([cp()])
+
+    await button(wrapper, 'Undo').trigger('click')
+    await button(wrapper, 'Undo changes').trigger('click')
+    await flush()
+    expect(button(wrapper, 'Undo changes').attributes('disabled')).toBeDefined()
+
+    await button(wrapper, 'Undo changes').trigger('click')
+    await chat.undo(chat.checkpoints[0]!) // a second tap that slips past the disabled button does nothing
+    await flush()
+    expect(calls.filter((c) => c === 'POST /api/threads/t1/checkpoints/u1/undo')).toHaveLength(1)
+
+    release({ status: 204 })
+    await flush()
+    await flush()
+  })
+
+  it('redo_is_disabled_while_it_runs_and_a_second_tap_is_ignored', async () => {
+    const { calls, release } = stubApiDeferred({ 'GET /api/threads/t1/checkpoints': { status: 200, body: [] } }, 'POST /api/threads/t1/checkpoints/u1/redo')
+    const { chat, wrapper } = mountWith([cp({ undone: true, canRedo: true })])
+
+    await button(wrapper, 'Redo').trigger('click')
+    await flush()
+    expect(button(wrapper, 'Redo').attributes('disabled')).toBeDefined()
+
+    await chat.redo(chat.checkpoints[0]!) // a second tap that slips past the disabled button does nothing
+    await flush()
+    expect(calls.filter((c) => c === 'POST /api/threads/t1/checkpoints/u1/redo')).toHaveLength(1)
+
+    release({ status: 204 })
+    await flush()
+    await flush()
+  })
+
+  it('a_failed_redo_shows_its_reason', async () => {
+    stubApi({
+      'POST /api/threads/t1/checkpoints/u1/redo': { status: 409, body: { title: 'The files changed since the undo.' } },
+      'GET /api/threads/t1/checkpoints': { status: 200, body: [cp({ undone: true, canRedo: true })] },
+    })
+    const { wrapper } = mountWith([cp({ undone: true, canRedo: true })])
+
+    await button(wrapper, 'Redo').trigger('click')
+    await flush()
+    await flush()
+
+    expect(wrapper.get('[data-undo-error]').text()).toBe('The files changed since the undo.')
+  })
+
+  it('opening_or_dismissing_the_question_clears_an_old_error', async () => {
+    const { chat, wrapper } = mountWith([cp()])
+    chat.undoError = 'Something is still changing these files.'
+    await flush()
+    await button(wrapper, 'Undo').trigger('click')
+    expect(wrapper.find('[data-undo-error]').exists()).toBe(false)
+
+    chat.undoError = 'Something is still changing these files.'
+    await flush()
+    await button(wrapper, 'Keep').trigger('click')
+    expect(wrapper.find('[data-undo-error]').exists()).toBe(false)
   })
 })
