@@ -69,6 +69,11 @@ Every item is required before tagging `v0.1.0`.
   Stored TOTP secrets are an opt-in, admin-granted capability per account, never the default.
 - The .NET plugin SDK: a published `Meshstead.Abstractions` package, plugin loading, a template and a
   sample plugin.
+- A secrets-provider contract and a Bitwarden/Vaultwarden plugin: the agent has its own vault identity and
+  sees only items shared with it; a tool resolves a reference at the moment of use (a browser field, a
+  command's environment) so values never enter a prompt, the model's context or stored events; output
+  that echoes one is redacted; an item shared by a person is usable only where that person is the whole
+  audience.
 - The out-of-process channel protocol, with a reference adapter and a conformance suite; a first chat
   channel (Telegram).
 - Scheduling and delivery to people; themes.
