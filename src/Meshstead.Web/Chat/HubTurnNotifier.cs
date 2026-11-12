@@ -35,7 +35,8 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         if (joined.Count == 0) return;
         if (await membership.GetAsync(ctx.Room.Value, CancellationToken.None) is not { } people) return;
 
-        var recipients = joined.Where(c => people.Contains(c.Person.Value)).Select(c => c.ConnectionId).ToList();
+        // Only the step's audience: someone added since the step began was not who it was speaking to.
+        var recipients = joined.Where(c => people.Contains(c.Person.Value) && ctx.Audience.Contains(c.Person)).Select(c => c.ConnectionId).ToList();
         if (recipients.Count > 0)
             await hub.Clients.Clients(recipients).SendAsync("turnDelta", new { turnId = ctx.Turn.Value, text });
     }

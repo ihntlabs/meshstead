@@ -300,6 +300,37 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task someone_added_mid_turn_gets_none_of_that_turns_stream()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        f.Model.Reply = _ => "hello there friend"; // three chunks
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.BlockNextCallAfterFirstChunk(reached, release);
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await jeff.JoinAsync(thread);
+
+        await Post(fam.Jeff, thread, "@jules hi");
+        await reached.Task.WaitAsync(HubClient.Wait);
+
+        // Amanda is added while the step streams (the cached membership evicted, as the change's handler does), and opens the thread.
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
+        var services = f.Host.Services;
+        await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(room, []), services.GetRequiredService<IDocumentStore>(),
+            services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
+            services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
+        await amanda.JoinAsync(thread);
+        release.SetResult();
+        await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+
+        jeff.Received.Count(e => e.Name == "turnDelta").ShouldBe(3);
+        amanda.Received.Count(e => e.Name == "turnDelta").ShouldBe(0);
+    }
+
+    [Fact]
     public async Task tagged_message_not_broadcast_to_amanda()
     {
         var fam = await f.FamilyAsync();
