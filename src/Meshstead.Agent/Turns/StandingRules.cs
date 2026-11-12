@@ -23,7 +23,7 @@ public static class StandingRules
         var rule = await session.Events.FetchForWriting<StandingApprovalRule>(id, ct);
         if (rule.Aggregate is not { Active: true })
             rule.AppendOne(new StandingApprovalCreated(id, thread.CircleId, approval.Owner, approval.Tool, approval.Target, key,
-                approval.StandingLabel ?? "", thread.Id, approval.TurnId, approval.CallId, now));
+                approval.StandingLabel ?? "", thread.Id, approval.TurnId, approval.CallId, now, Guid.NewGuid()));
         return id;
     }
 

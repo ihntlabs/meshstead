@@ -10,7 +10,9 @@ using Wolverine.Http;
 namespace Meshstead.Web.Admin;
 
 /// <summary>
-/// A standing rule as an admin sees it. Always: whose it is, its tool and the kind of thing it is for
+/// A standing rule as an admin sees it. <see cref="Id"/> is the rule's handle (<see cref="StandingApprovalRule.Handle"/>),
+/// never its id: the id is a hash of owner, tool, target and key, so an admin who may not see the key could confirm a guess
+/// at it. The handle is what <c>DELETE /api/admin/standing-approvals/{handle}</c> takes. Always: whose it is, its tool and the kind of thing it is for
 /// (<see cref="TargetKind"/>: <c>"person"</c>, <c>"room"</c> or <c>"circle"</c>), so any rule can be taken back. Its
 /// <see cref="Key"/>, <see cref="Label"/> and the name in <see cref="Where"/> only when the admin may see the rule's target
 /// themselves (<see cref="VisibilityPolicy.CanSee"/>): a key or label can name a host someone fetches from, or a list in a
@@ -46,9 +48,9 @@ public static class AdminStandingApprovalsEndpoint
             var kind = ApprovalView.TargetKind(r.Target);
             var sees = Scope.TryParse(r.Target, out var target) && VisibilityPolicy.CanSee(me, Visibility.Of(target), circle);
             return sees
-                ? new AdminStandingApprovalView(r.Id, r.Owner, owner, r.Tool, kind, r.Key, r.Label,
+                ? new AdminStandingApprovalView(r.Handle, r.Owner, owner, r.Tool, kind, r.Key, r.Label,
                     StandingApprovalView.WhereOf(r.Target, rooms, $"{owner}'s own things"), r.CreatedAt)
-                : new AdminStandingApprovalView(r.Id, r.Owner, owner, r.Tool, kind, null, null, HiddenWhere(kind), r.CreatedAt);
+                : new AdminStandingApprovalView(r.Handle, r.Owner, owner, r.Tool, kind, null, null, HiddenWhere(kind), r.CreatedAt);
         }).ToList();
     }
 

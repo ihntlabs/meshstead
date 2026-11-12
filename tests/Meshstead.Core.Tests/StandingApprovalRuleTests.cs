@@ -83,4 +83,21 @@ public class StandingApprovalRuleTests
         rule.Covers(Jeff, "terminal", $"room:{Amanda}", "danger:reset-hard").ShouldBeFalse("another target: another workspace");
         rule.Covers(Jeff, "terminal", target, "danger:delete-all").ShouldBeFalse("another key");
     }
+
+    [Fact]
+    public void a_rule_made_again_gets_its_new_handle()
+    {
+        var id = StandingApprovals.IdFor(Jeff, "terminal", $"person:{Jeff}", "danger:clean");
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        StandingApprovalCreated Created(Guid handle) => new(id, Guid.NewGuid(), Jeff, "terminal", $"person:{Jeff}", "danger:clean", "label",
+            Guid.NewGuid(), Guid.NewGuid(), "c1", DateTimeOffset.UnixEpoch, handle);
+
+        var rule = StandingApprovalRule.Create(Created(first));
+        (rule.Id, rule.Handle).ShouldBe((id, first));
+        rule.Apply(new StandingApprovalRevoked(id, Amanda, DateTimeOffset.UnixEpoch.AddDays(1)));
+        rule.Handle.ShouldBe(first, "a revoke keeps the handle it was shown under");
+
+        rule.Apply(Created(second));
+        (rule.Id, rule.Handle).ShouldBe((id, second));
+    }
 }

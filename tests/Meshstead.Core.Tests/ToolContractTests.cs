@@ -354,6 +354,21 @@ public class ToolContractTests
     }
 
     [Fact]
+    public void a_standing_rule_made_before_handles_reads_with_its_id_as_its_handle()
+    {
+        var marten = new Marten.StoreOptions().Serializer();
+        var rule = Guid.NewGuid();
+        var json = marten.ToJson(new StandingApprovalCreated(rule, Guid.NewGuid(), Guid.NewGuid(), "terminal", "person:x", "danger:clean", "l",
+            Guid.NewGuid(), Guid.NewGuid(), "c1", DateTimeOffset.UnixEpoch, Guid.NewGuid()));
+        json.ShouldContain("\"Handle\"", Case.Insensitive);
+        var stored = marten.FromJson<StandingApprovalCreated>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "Handle"))));
+
+        stored.Handle.ShouldBeNull();
+        (stored.RuleId, stored.Key).ShouldBe((rule, "danger:clean"));
+        StandingApprovalRule.Create(stored).Handle.ShouldBe(rule);
+    }
+
+    [Fact]
     public void events_written_before_approval_modes_read_as_once()
     {
         var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);

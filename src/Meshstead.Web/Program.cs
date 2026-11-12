@@ -163,7 +163,9 @@ builder.Services.AddMarten(sp =>
             .UseOptimisticConcurrency(true);
 
         // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
-        opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.CircleId);
+        opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.CircleId)
+            // What an admin names a rule by (never its id, which a guessed key would confirm); one rule per handle.
+            .Index(r => r.Handle, i => i.IsUnique = true);
 
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
         // Inline, so the turn that uses a rule, and the write that revokes it, read it current.

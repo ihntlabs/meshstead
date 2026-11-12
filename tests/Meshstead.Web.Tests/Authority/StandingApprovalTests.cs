@@ -150,6 +150,9 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         return await q.LoadAsync<StandingApprovalRule>(rule);
     }
 
+    /// <summary>The name an admin knows <paramref name="rule"/> by.</summary>
+    private async Task<Guid> HandleOfAsync(Guid rule) => (await RuleAsync(rule)).ShouldNotBeNull().Handle;
+
     private async Task<IReadOnlyList<StandingApprovalRule>> AllRulesAsync()
     {
         await using var q = f.Query();
@@ -522,7 +525,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var (rule, _) = await AlwaysAsync(fam.Amanda, fam.GThread, "@jules look it up", Fetch("c1", OnC));
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
 
-        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{rule}")).ShouldBe(204);
+        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{await HandleOfAsync(rule)}")).ShouldBe(204);
 
         (await amanda.WaitForAsync((n, _) => n == "standingApprovalTakenBack")).GetProperty("ruleId").GetGuid().ShouldBe(rule);
         (await RuleEventsAsync(rule)).Last().ShouldBeOfType<StandingApprovalRevoked>().By.ShouldBe(fam.Jeff);
@@ -532,7 +535,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         (Text(back, "id"), Text(back, "revokedByName"), Text(back, "label"), Text(back, "where")).ShouldBe(
             (rule.ToString(), "Jeff", "Fetch addresses the agent writes itself on c.example", "Your own things"));
         back.GetProperty("revokedAt").ValueKind.ShouldBe(JsonValueKind.String);
-        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{rule}")).ShouldBe(404, "already taken back");
+        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{await HandleOfAsync(rule)}")).ShouldBe(404, "already taken back");
 
         // Her next call asks.
         var turn = LatestTurn(await AskAsync(fam.Amanda, fam.GThread, "@jules again", new FakeStep(Calls: [Fetch("c1", OnC2)])));
@@ -549,7 +552,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var (rule, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
 
         (await SendAsync(fam.Amanda, HttpMethod.Delete, $"/api/me/standing-approvals/{rule}")).ShouldBe(404);
-        (await SendAsync(fam.Amanda, HttpMethod.Delete, $"/api/admin/standing-approvals/{rule}")).ShouldBe(403);
+        (await SendAsync(fam.Amanda, HttpMethod.Delete, $"/api/admin/standing-approvals/{await HandleOfAsync(rule)}")).ShouldBe(403);
 
         (await RuleEventsAsync(rule)).ShouldHaveSingleItem().ShouldBeOfType<StandingApprovalCreated>();
         (await MineAsync(fam.Jeff)).GetProperty("active").GetArrayLength().ShouldBe(1);
@@ -561,13 +564,13 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         TheWebAnswers();
         var (rule, _) = await AlwaysAsync(fam.Amanda, fam.GThread, "@jules look it up", Fetch("c1", OnC));
-        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{rule}")).ShouldBe(204);
+        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{await HandleOfAsync(rule)}")).ShouldBe(204);
 
         // No route makes, changes or brings back a rule.
         var body = new { owner = fam.Amanda, tool = "web_fetch", target = $"person:{fam.Amanda}", key = HostKey("c.example") };
         foreach (var (method, url) in new[]
                  {
-                     (HttpMethod.Post, $"/api/admin/standing-approvals/{rule}"), (HttpMethod.Put, $"/api/admin/standing-approvals/{rule}"),
+                     (HttpMethod.Post, $"/api/admin/standing-approvals/{await HandleOfAsync(rule)}"), (HttpMethod.Put, $"/api/admin/standing-approvals/{await HandleOfAsync(rule)}"),
                      (HttpMethod.Post, "/api/admin/standing-approvals"), (HttpMethod.Put, "/api/admin/standing-approvals"),
                      (HttpMethod.Post, $"/api/me/standing-approvals/{rule}"), (HttpMethod.Post, "/api/me/standing-approvals"),
                  })
@@ -824,10 +827,10 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         all.EnumerateArray().Select(r => (Text(r, "id"), Text(r, "ownerName"), Text(r, "tool"), Text(r, "targetKind"), Text(r, "key"), Text(r, "label"),
             Text(r, "where"))).ShouldBe(
         [
-            (denRule.ToString(), "Amanda", "list_add", "room", null, null, "a rule in a room you're not in"),
-            (hers.ToString(), "Amanda", "web_fetch", "person", null, null, "a rule for someone else's private space"),
-            (list.ToString(), "Jeff", "list_add", "room", $"list:{groceries.Id}", "Change the list “Groceries”", "Family"),
-            (fetch.ToString(), "Jeff", "web_fetch", "person", HostKey("c.example"), "Fetch addresses the agent writes itself on c.example",
+            ((await HandleOfAsync(denRule)).ToString(), "Amanda", "list_add", "room", null, null, "a rule in a room you're not in"),
+            ((await HandleOfAsync(hers)).ToString(), "Amanda", "web_fetch", "person", null, null, "a rule for someone else's private space"),
+            ((await HandleOfAsync(list)).ToString(), "Jeff", "list_add", "room", $"list:{groceries.Id}", "Change the list “Groceries”", "Family"),
+            ((await HandleOfAsync(fetch)).ToString(), "Jeff", "web_fetch", "person", HostKey("c.example"), "Fetch addresses the agent writes itself on c.example",
                 "Jeff's own things"),
         ]);
         var raw = all.GetRawText();
@@ -835,7 +838,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
             raw.ShouldNotContain(said);
         await GetJsonAsync(fam.Amanda, "/api/admin/standing-approvals", 403);
         // What he may not see, he may still take back.
-        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{denRule}")).ShouldBe(204);
+        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{await HandleOfAsync(denRule)}")).ShouldBe(204);
         (await RuleAsync(denRule))!.Active.ShouldBeFalse();
 
         // Taken back by himself, a rule just goes.
@@ -844,6 +847,46 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         mine.GetProperty("active").EnumerateArray().Select(r => Text(r, "id")).ShouldBe([list.ToString()]);
         mine.GetProperty("takenBack").GetArrayLength().ShouldBe(0);
         (await GetJsonAsync(fam.Jeff, "/api/admin/standing-approvals")).GetArrayLength().ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task an_admin_knows_a_rule_by_a_handle_no_guessed_key_confirms()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        // Two rules of Amanda's, for her own things, which Jeff may not see: a danger rule and a host rule.
+        var amandas = await f.StartThreadAsync(fam.Amanda, await f.PrivateRoomAsync(fam.Amanda));
+        var (danger, _) = await AlwaysAsync(fam.Amanda, amandas, "Reset it.", Terminal("c1", "git reset --hard"));
+        var (host, _) = await AlwaysAsync(fam.Amanda, amandas, "Look it up.", Fetch("c1", OnC));
+        var target = $"person:{fam.Amanda}";
+
+        var rows = (await GetJsonAsync(fam.Jeff, "/api/admin/standing-approvals")).EnumerateArray().ToList();
+
+        rows.Select(r => Text(r, "key")).ShouldBe([null, null]);
+        // Every key Jeff could guess at, hashed as a rule's id is: none of them is what he is shown.
+        var guesses = DangerousCommands.RuleIds.Select(k => StandingApprovals.IdFor(fam.Amanda, "terminal", target, "danger:" + k))
+            .Append(StandingApprovals.IdFor(fam.Amanda, "web_fetch", target, HostKey("c.example")))
+            .ToHashSet();
+        guesses.ShouldContain(danger, "the guesses do include the real ids");
+        guesses.ShouldContain(host);
+        rows.Select(r => r.GetProperty("id").GetGuid()).ShouldAllBe(id => !guesses.Contains(id));
+
+        // He revokes by the handle he was shown; the rule's id names nothing on his route.
+        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{danger}")).ShouldBe(404);
+        (await RuleAsync(danger))!.Active.ShouldBeTrue();
+        var shown = await HandleOfAsync(danger);
+        rows.Select(r => r.GetProperty("id").GetGuid()).ShouldContain(shown);
+        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{shown}")).ShouldBe(204);
+        (await RuleAsync(danger))!.Active.ShouldBeFalse();
+
+        // Made again, the rule has a new handle, and the old one names nothing.
+        (await AlwaysAsync(fam.Amanda, amandas, "Reset it again.", Terminal("c1", "git reset --hard"))).Rule.ShouldBe(danger);
+        var again = await HandleOfAsync(danger);
+        again.ShouldNotBe(shown);
+        (await GetJsonAsync(fam.Jeff, "/api/admin/standing-approvals")).EnumerateArray().Select(r => r.GetProperty("id").GetGuid())
+            .ShouldBe(new[] { again, await HandleOfAsync(host) }, ignoreOrder: true);
+        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{shown}")).ShouldBe(404);
+        (await RuleAsync(danger))!.Active.ShouldBeTrue();
     }
 
     [Fact]

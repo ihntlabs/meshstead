@@ -16,6 +16,9 @@ public static partial class DangerousCommands
     private const string SettingsFileId = "settings-file";
     private const string SettingsFileReason = "This changes a settings file that other tools trust.";
 
+    /// <summary>The id of every rule in the table, once each: every <c>danger:</c> key there can be.</summary>
+    public static IReadOnlyList<string> RuleIds => [.. Rules.Select(r => r.Id).Distinct()];
+
     /// <summary>Every rule the command matches, in table order, one finding per rule id. Empty when none.</summary>
     public static IReadOnlyList<DangerFinding> Check(string? command)
     {
