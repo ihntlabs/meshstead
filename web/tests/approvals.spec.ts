@@ -25,6 +25,7 @@ const a = {
   canAllowTurn: false,
   canAlwaysAllow: false,
   standingLabel: null as string | null,
+  turnLabel: null as string | null,
 }
 
 describe('approvals', () => {

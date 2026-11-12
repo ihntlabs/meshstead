@@ -131,13 +131,17 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         asked.TurnKey.ShouldBe(WebFetchTool.ComposedTurnKey);
         asked.StandingKey.ShouldBe("composed-urls:host:c.example");
         asked.StandingLabel.ShouldBe("Fetch addresses the agent writes itself on c.example");
+        // The turn's button says it covers every address the agent composes, not only the one on the card.
+        asked.TurnLabel.ShouldBe("Fetch any address the agent writes itself, for the rest of this reply");
         var card = (await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem();
         Text(card, "turnKey").ShouldBe("composed-urls");
+        Text(card, "turnLabel").ShouldBe("Fetch any address the agent writes itself, for the rest of this reply");
         Text(card, "standingKey").ShouldBe("composed-urls:host:c.example");
         Text(card, "standingLabel").ShouldBe("Fetch addresses the agent writes itself on c.example");
         Flag(card, "canAllowTurn").ShouldBeTrue();
         Flag(card, "canAlwaysAllow").ShouldBeTrue("his own card, with a standing key (Task 19)");
         (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().TurnKey.ShouldBe("composed-urls");
+        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().TurnLabel.ShouldBe(WebFetchTool.ComposedTurnLabel);
     }
 
     [Fact]
@@ -157,6 +161,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         var asked = Asked(await f.ThreadEventsAsync(fam.PJThread), "c2");
         var sent = await jeff.WaitForAsync((n, _) => n == "approvalRequested");
         sent.GetProperty("turnKey").GetString().ShouldBe("composed-urls");
+        sent.GetProperty("turnLabel").GetString().ShouldBe(WebFetchTool.ComposedTurnLabel);
         sent.GetProperty("canAllowTurn").GetBoolean().ShouldBeTrue();
         sent.GetProperty("canAlwaysAllow").GetBoolean().ShouldBeTrue();
         sent.GetProperty("standingKey").GetString().ShouldBe("composed-urls:host:c.example");
@@ -265,7 +270,9 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
             new FakeStep(Calls: [Clear("c3", "one")]));
         var asked = Asked(events, "c1");
         (asked.TurnKey, asked.StandingKey, asked.StandingLabel).ShouldBe(("destructive:list_clear:one", null, null));
+        asked.TurnLabel.ShouldBe("Delete a list named “One” again, for the rest of this reply");
         var card = (await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem();
+        Text(card, "turnLabel").ShouldBe("Delete a list named “One” again, for the rest of this reply");
         Flag(card, "canAllowTurn").ShouldBeTrue();
         Flag(card, "canAlwaysAllow").ShouldBeFalse();
         Text(card, "standingKey").ShouldBeNull();
@@ -358,6 +365,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
 
         var asked = Asked(events, "c1");
         (asked.TurnKey, asked.StandingKey, asked.StandingLabel).ShouldBe(("destructive:danger_tool", null, null));
+        asked.TurnLabel.ShouldBe("Run danger_tool again, on the same things, for the rest of this reply");
     }
 
     [Fact]
@@ -371,6 +379,8 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         var asked = Asked(events, "c1");
         asked.Target.ShouldBe($"room:{fam.G}");
         asked.TurnKey.ShouldBe("danger:clean");
+        // The allowance covers that one danger in any later command, not only the command shown.
+        asked.TurnLabel.ShouldBe("This deletes untracked files, for any command in the rest of this reply");
 
         var his = (await CardsAsync(fam.Jeff, fam.GThread)).ShouldHaveSingleItem();
         Flag(his, "canApprove").ShouldBeTrue();

@@ -156,6 +156,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
                 view.StandingLabel,
                 view.CanAllowTurn,
                 view.CanAlwaysAllow,
+                view.TurnLabel,
             });
         }
     }

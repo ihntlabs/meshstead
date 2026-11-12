@@ -150,6 +150,8 @@ public sealed class PendingApproval
     public string? StandingKey { get; set; }
     /// <summary>One line naming the standing rule "always allow" would make.</summary>
     public string? StandingLabel { get; set; }
+    /// <summary>What "allow for this turn" covers, in words (<see cref="ApprovalRequested.TurnLabel"/>); null: the card does not offer it.</summary>
+    public string? TurnLabel { get; set; }
 
     /// <summary>The pending approval an <see cref="ApprovalRequested"/> describes.</summary>
     public static PendingApproval From(ApprovalRequested e) => new()
@@ -172,6 +174,7 @@ public sealed class PendingApproval
         TurnKey = e.TurnKey,
         StandingKey = e.StandingKey,
         StandingLabel = e.StandingLabel,
+        TurnLabel = e.TurnLabel,
     };
 }
 

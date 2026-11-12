@@ -218,7 +218,7 @@ public sealed class WriteFileTool : ITool
         if (CommandRun.OverBytes(file.Content, SandboxLimits.MaxCommandBytes))
             return ApprovalNeed.Fails(
                 $"This file needs approval and is too long to be shown in full: keep it under {CommandRun.Bytes(SandboxLimits.MaxCommandBytes)} bytes.");
-        return CommandRun.Need(ctx, [finding], $"{file.Path}\n\n{file.Content}");
+        return CommandRun.Need(ctx, [finding], $"{file.Path}\n\n{file.Content}", what: "any file it writes");
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
