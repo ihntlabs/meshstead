@@ -66,12 +66,16 @@ static class SandboxApi
         if (Bytes(request.Command) > SandboxLimits.MaxCommandBytes) return BadRequest("The command is too long.");
         if (request.TimeoutSeconds is < 1 or > SandboxLimits.MaxTimeoutSeconds)
             return BadRequest($"The timeout must be between 1 and {SandboxLimits.MaxTimeoutSeconds} seconds.");
+        if (request.CommandSeconds is { } own && (own < 1 || own > request.TimeoutSeconds))
+            return BadRequest("The command's own limit must be between 1 s and the timeout.");
         if (request.Stdin is not null && Bytes(request.Stdin) > SandboxLimits.MaxStdinBytes) return BadRequest("The input is too long.");
         if (request.Checkpoint is not null && !CheckpointId.IsValid(request.Checkpoint)) return BadCheckpoint();
 
-        // The request's whole budget, and the request's own abort token: a request the core gives up on stops its command.
+        // The request's whole budget, the command's own limit within it, and the request's own abort token: a request the
+        // core gives up on stops its command.
         var spec = new RunSpec(key, ["bash", "-lc", request.Command], request.Stdin,
-            TimeSpan.FromSeconds(request.TimeoutSeconds), SandboxLimits.MaxOutputBytes, request.Checkpoint);
+            TimeSpan.FromSeconds(request.TimeoutSeconds), SandboxLimits.MaxOutputBytes, request.Checkpoint,
+            request.CommandSeconds is { } limit ? TimeSpan.FromSeconds(limit) : null);
         RunResult result;
         try
         {

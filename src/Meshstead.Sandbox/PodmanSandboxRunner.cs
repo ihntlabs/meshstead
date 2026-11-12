@@ -34,8 +34,16 @@ sealed class PodmanSandboxRunner(
     /// <summary>
     /// Prints the process group id as seen inside the container, then becomes GNU timeout, which makes itself the leader
     /// of a new process group and signals that whole group: <c>$0</c> is the time left, <c>"$@"</c> the command.
+    /// Its KILL after the grace reaches only a command that outlived TERM itself: when the command dies on TERM, timeout
+    /// exits at once, and a child that ignored TERM is left to <see cref="GroupKiller"/>.
     /// </summary>
     internal const string Wrapper = "echo $$; exec timeout --signal=TERM --kill-after=2 \"$0\" \"$@\"";
+    /// <summary>
+    /// Run after a command was stopped by its timeout: waits up to the same 2 s grace for the rest of its process group
+    /// (<c>$0</c>) to end on the TERM it was sent, then KILLs whatever of it is left. Returns at once for a group that is gone.
+    /// </summary>
+    internal const string GroupKiller =
+        "i=0; while /usr/bin/kill -0 -- \"-$0\" 2>/dev/null; do if [ $i -ge 20 ]; then exec /usr/bin/kill -KILL -- \"-$0\"; fi; i=$((i+1)); sleep 0.1; done";
     /// <summary>How GNU timeout ends when its TERM worked (124) or its KILL was needed (128 + 9).</summary>
     private const int TimeoutExit = 124, KilledExit = 137;
     /// <summary>A command given less than this is not started: timeout reads a duration of 0 as "no limit".</summary>
@@ -135,6 +143,7 @@ sealed class PodmanSandboxRunner(
             var result = await containers.UseAsync(spec.Workspace, id =>
             {
                 var left = spec.Timeout - time.GetElapsedTime(start);
+                if (spec.CommandLimit is { } limit && limit < left) left = limit;
                 if (left < MinimumCommandTime) return Task.FromResult(NotStarted());
                 ct.ThrowIfCancellationRequested();
                 started = true;
@@ -217,6 +226,8 @@ sealed class PodmanSandboxRunner(
         var exit = await ExitCodeAsync(exec.ID);
         // Decided by the clock: a command the memory limit killed also ends 137, and one may exit 124 by itself.
         var timedOut = ran >= left && exit is TimeoutExit or KilledExit;
+        // The exec ends when the command does, but its children may not have: one that ignored TERM is still running.
+        if (timedOut) await KillGroupAsync(spec.Workspace, id, output, afterGrace: true);
         return output.Result(exit ?? -1, timedOut);
     }
 
@@ -238,14 +249,18 @@ sealed class PodmanSandboxRunner(
         await SettleAsync(pumping, stream);
     }
 
-    /// <summary>Kills this command's process group, when it is known; never throws, and never takes longer than the abandon grace.</summary>
-    private async Task KillGroupAsync(string workspace, string id, CapturedOutput output)
+    /// <summary>
+    /// Kills this command's process group, when it is known: at once, or <paramref name="afterGrace"/> as
+    /// <see cref="GroupKiller"/> does. Only that group: never another command in the workspace. Never throws, and never
+    /// takes longer than the abandon grace.
+    /// </summary>
+    private async Task KillGroupAsync(string workspace, string id, CapturedOutput output, bool afterGrace = false)
     {
         if (output.ProcessGroup is not { } group) return;
         try
         {
             using var bound = new CancellationTokenSource(AbandonGrace, time);
-            await KillGroupAsync(id, group, bound.Token).WaitAsync(bound.Token);
+            await KillGroupAsync(id, group, afterGrace, bound.Token).WaitAsync(bound.Token);
         }
         catch (Exception e)
         {
@@ -253,14 +268,15 @@ sealed class PodmanSandboxRunner(
         }
     }
 
-    private async Task KillGroupAsync(string id, int group, CancellationToken bound)
+    private async Task KillGroupAsync(string id, int group, bool afterGrace, CancellationToken bound)
     {
+        var pgid = group.ToString(CultureInfo.InvariantCulture);
         var kill = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
         {
             AttachStdout = true,
             AttachStderr = true,
             User = SealFlags.User,
-            Cmd = ["/usr/bin/kill", "-KILL", "--", "-" + group.ToString(CultureInfo.InvariantCulture)],
+            Cmd = afterGrace ? ["sh", "-c", GroupKiller, pgid] : ["/usr/bin/kill", "-KILL", "--", "-" + pgid],
         }, bound);
         using var stream = await docker.Exec.StartContainerExecAsync(kill.ID, new ContainerExecStartParameters(), bound);
         await stream.ReadOutputToEndAsync(bound);

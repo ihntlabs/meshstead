@@ -241,6 +241,36 @@ public class SandboxApiTests
     }
 
     [Fact]
+    public async Task the_commands_own_limit_reaches_the_runner_apart_from_the_budget()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 25, CommandSeconds: 5)))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        // Control: a request that names no limit of its own gives the command the whole budget, as before.
+        (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 25))).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var specs = runner.Runs.ToArray();
+        specs.Select(s => s.Timeout).ShouldBe([TimeSpan.FromSeconds(25), TimeSpan.FromSeconds(25)]);
+        specs.Select(s => s.CommandLimit).ShouldBe([TimeSpan.FromSeconds(5), null]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(26)]
+    public async Task a_command_limit_outside_the_budget_is_refused(int seconds)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        await ShouldBe400(Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 25, CommandSeconds: seconds)),
+            "The command's own limit must be between 1 s and the timeout.");
+        runner.SawAnything.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task the_request_budget_and_abort_token_reach_the_runner()
     {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -51,6 +51,56 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         (await Count("sleep 3012")).ShouldBe(0);
     }
 
+    /// <summary>A plain background child and one that ignores TERM, each writing a marker in /workspace after 5 s.</summary>
+    private const string Children =
+        "bash -c 'sleep 5.01; touch plain.done' & (trap '' TERM; sleep 5.02; touch stubborn.done) & ";
+
+    [Fact]
+    public async Task a_timed_out_commands_children_are_killed_even_one_that_ignores_term()
+    {
+        // Control: given the time, the same children do finish, so a marker shows a child that survived.
+        (await Run(Children + "wait", seconds: 30)).ExitCode.ShouldBe(0);
+        (await Run("test -e plain.done && test -e stubborn.done")).ExitCode.ShouldBe(0);
+        (await Run("rm plain.done stubborn.done")).ExitCode.ShouldBe(0);
+
+        var clock = Stopwatch.StartNew();
+        var result = await Run(Children + "sleep 60", seconds: 2);
+        result.TimedOut.ShouldBeTrue();
+        // TERM at 2 s, KILL at most 2 s later; the children would have written their markers at 5 s.
+        await Task.Delay(TimeSpan.FromSeconds(7) - clock.Elapsed);
+        (await Run("test -e plain.done")).ExitCode.ShouldBe(1);
+        (await Run("test -e stubborn.done")).ExitCode.ShouldBe(1);
+        (await Count("sleep 5.01")).ShouldBe(0);
+        (await Count("sleep 5.02")).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task a_timed_out_command_does_not_kill_another_command_in_its_workspace()
+    {
+        var sibling = Run("sleep 6.03; echo done", seconds: 30);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        (await Count("sleep 6.03")).ShouldBe(1);   // control
+
+        (await Run(Children + "sleep 60", seconds: 2)).TimedOut.ShouldBeTrue();
+
+        var result = await sibling;
+        result.ExitCode.ShouldBe(0);
+        result.Stdout.ShouldBe("done\n");
+    }
+
+    [Fact]
+    public async Task a_command_is_stopped_at_its_own_limit_not_at_the_end_of_the_request()
+    {
+        var clock = Stopwatch.StartNew();
+        var result = await _runner.RunAsync(new RunSpec(_key, ["bash", "-lc", "sleep 3015"], null, TimeSpan.FromSeconds(22),
+            SandboxLimits.MaxOutputBytes, null, CommandLimit: TimeSpan.FromSeconds(2)), CancellationToken.None);
+        clock.Stop();
+
+        result.TimedOut.ShouldBeTrue();
+        clock.Elapsed.ShouldBeGreaterThan(TimeSpan.FromSeconds(1.5));   // control: it did run
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(6));        // about 2, not 22
+    }
+
     [Fact]
     public async Task a_request_abandoned_by_the_core_stops_its_command()
     {

@@ -19,7 +19,10 @@ internal static class CommandRun
     /// </summary>
     public static readonly TimeSpan Timeout = ToolRegistry.MaxTimeout;
 
-    /// <summary>What the sandbox is given beyond the command's own time: its one deadline covers the checkpoint too.</summary>
+    /// <summary>
+    /// What the request is given beyond the command's own time: its one deadline covers the wait and the checkpoint too.
+    /// The command itself is held to its own time (<see cref="RunRequest.CommandSeconds"/>), never given the margin.
+    /// </summary>
     public const int RequestMarginSeconds = 20;
 
     public const string TimeoutProperty = "timeout_seconds";
@@ -126,7 +129,7 @@ internal static class CommandRun
         try
         {
             result = await sandbox.RunAsync(workspace.Key,
-                new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value)), ct);
+                new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds), ct);
         }
         catch (SandboxUnavailableException e)
         {

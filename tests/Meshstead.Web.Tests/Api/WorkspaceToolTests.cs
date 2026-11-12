@@ -275,6 +275,8 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         tooLong.Content.ShouldBe("\"timeout_seconds\" must be from 1 to 180.");
         // The sandbox is given the command's time plus 20 s: one deadline for the whole request, its checkpoint included.
         Sandbox.Runs.Select(r => r.Request.TimeoutSeconds).ShouldBe([200, 620, 80, 620]);
+        // The command itself may run only its own time: the 20 s are for the checkpoint and the wait, never for it.
+        Sandbox.Runs.Select(r => r.Request.CommandSeconds).ShouldBe([180, 600, 60, 600]);
     }
 
     [Theory]
@@ -409,6 +411,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         request.Command.ShouldBe(command);
         request.Stdin.ShouldBe(code);
         request.TimeoutSeconds.ShouldBe(200);
+        request.CommandSeconds.ShouldBe(180);
     }
 
     [Theory]

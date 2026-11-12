@@ -25,7 +25,12 @@ public static class SandboxNames
 /// <summary>None: no checkpoint was asked for. Created: this call made it. CreatedWhileBusy: this call made it while another turn's command was still running, so it may hold that command's half-done work. Existing: an earlier call had. Failed: it could not be made; the call ran anyway.</summary>
 public enum CheckpointState { None, Created, CreatedWhileBusy, Existing, Failed }
 
-public sealed record RunRequest(string Command, string? Stdin, int TimeoutSeconds, string? Checkpoint = null);
+/// <summary>
+/// <c>TimeoutSeconds</c> is the request's whole budget: the wait for the workspace, its checkpoint and the command.
+/// <c>CommandSeconds</c>, when given (1 to <c>TimeoutSeconds</c>), is the longest the command itself may run; without it
+/// the command may use whatever is left of the budget.
+/// </summary>
+public sealed record RunRequest(string Command, string? Stdin, int TimeoutSeconds, string? Checkpoint = null, int? CommandSeconds = null);
 public sealed record RunResult(int ExitCode, string Stdout, string Stderr, bool TimedOut, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None);
 public sealed record WriteFileRequest(string Text, string? Checkpoint = null);
 public sealed record WriteFileResult(CheckpointState Checkpoint);
