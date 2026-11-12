@@ -161,21 +161,28 @@ backup first:
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
-`backup.sh` writes two files a day: `meshstead-<date>.dump` (the database) and
+`backup.sh` writes three files a day: `meshstead-<date>.dump` (the database),
 `meshstead-keys-<date>.tar.gz` (the Data Protection key ring from the data volume, which encrypts
-stored model keys and sign-in cookies; it is readable only by the backup's owner). It writes to
-`MESHSTEAD_BACKUP_DIR` if set, and also copies both off the box when `MESHSTEAD_BACKUP_OFFBOX` is set
-to an rsync destination. Run it nightly from cron. It asks the postgres container for its database
-and user, so it works under whatever names the install uses. Keep the two files of one date together:
-the key ring is a secret, as the database is. Restore both, the key ring while the app is stopped:
+stored model keys and sign-in cookies; it is readable only by the backup's owner), and
+`meshstead-artifacts-<date>.tar.gz` (the shared files, which live in the data volume at `/data/artifacts`). It
+writes to `MESHSTEAD_BACKUP_DIR` if set, and also copies all three off the box when `MESHSTEAD_BACKUP_OFFBOX`
+is set to an rsync destination. Run it nightly from cron. It asks the postgres container for its database
+and user, so it works under whatever names the install uses. Keep the files of one date together:
+the key ring is a secret, as the database is. Restore them, while the app is stopped: the dump, the
+key ring, and the shared files by unpacking the artifacts archive into `/data`:
 
 ```bash
 cd deploy
 docker compose stop core
 docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean' < file.dump
 docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < meshstead-keys-<date>.tar.gz
+docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < meshstead-artifacts-<date>.tar.gz
 docker compose start core
 ```
+
+How much an agent may share is set, with defaults, by `Meshstead:Artifacts:MaxFileBytes` (26,214,400 bytes, 25 MB,
+per file), `Meshstead:Artifacts:MaxFilesPerTurn` (10 files per turn) and `Meshstead:Artifacts:MaxThreadBytes`
+(524,288,000 bytes, 500 MB, per chat).
 
 **Workspaces** are backed up by a second script, which the sandbox user's own crontab runs from an installed copy —
 that user cannot read `deploy/`. Once, and again after an upgrade that changes the script:
@@ -187,6 +194,10 @@ sudo install -o meshstead-sandbox -g meshstead-sandbox -m 700 deploy/backup-work
 
 Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the user has `nologin`) and point the
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up.
+
+**Upgrading to the version with shared files.** Deploy the sandbox with the core, or before it: a sandbox older
+than the core answers `share_file` with "The sandbox is older than the core: update it to share files." Give an
+agent `share_file` in its tools to use it. Nothing else is needed: no new volume, no new setting.
 
 **Upgrading an existing install to this version.** This version adds the sandbox: workspaces where an agent
 runs commands and keeps files, with undo. Once, in this order, from the repo root.
@@ -487,7 +498,8 @@ and keep nothing readable by "other" that you would not hand to an agent.
 sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an
 agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does is stopped with
 the container after five idle minutes. There is no network inside a workspace yet, so `pip install` and `npm install`
-do not work; that arrives with admin-granted capabilities.
+do not work; that arrives with admin-granted capabilities. Sharing a file out of a workspace (the `share_file` tool's
+export) runs inside the workspace container and follows no links.
 
 **Undo and the danger check:** before a turn first changes a workspace, a copy is kept (the newest 10, for 7 days)
 where the agent cannot reach it, and the person can undo that turn's changes from the conversation, and redo them.
