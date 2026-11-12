@@ -10,11 +10,15 @@ using Wolverine.Http;
 namespace Meshstead.Web.Admin;
 
 /// <summary>
-/// A standing rule as an admin sees it: whose it is, its key, its label and where it applies. Never what any call said: a
-/// label is fixed words from the tool, and the rule keeps no arguments.
+/// A standing rule as an admin sees it. Always: whose it is, its tool and the kind of thing it is for
+/// (<see cref="TargetKind"/>: <c>"person"</c>, <c>"room"</c> or <c>"circle"</c>), so any rule can be taken back. Its
+/// <see cref="Key"/>, <see cref="Label"/> and the name in <see cref="Where"/> only when the admin may see the rule's target
+/// themselves (<see cref="VisibilityPolicy.CanSee"/>): a key or label can name a host someone fetches from, or a list in a
+/// room the admin is not in. Otherwise they are null and <see cref="Where"/> says only what kind of place it is. Never what
+/// any call said: a label is fixed words from the tool, and the rule keeps no arguments.
 /// </summary>
-public sealed record AdminStandingApprovalView(Guid Id, Guid Owner, string OwnerName, string Tool, string Key, string Label, string Where,
-    DateTimeOffset CreatedAt);
+public sealed record AdminStandingApprovalView(Guid Id, Guid Owner, string OwnerName, string Tool, string TargetKind, string? Key, string? Label,
+    string Where, DateTimeOffset CreatedAt);
 
 public static class AdminStandingApprovalsEndpoint
 {
@@ -34,11 +38,25 @@ public static class AdminStandingApprovalsEndpoint
         var names = ownerIds.Length == 0 ? new Dictionary<Guid, string>()
             : (await session.LoadManyAsync<Person>(ct, ownerIds)).ToDictionary(p => p.Id, p => p.DisplayName);
 
+        var circle = await new MartenCircleSnapshotSource(session).GetAsync(new CircleId(caller.CircleId), ct);
+        var me = new PersonId(caller.Id);
         return rules.Select(r =>
         {
             var owner = names.GetValueOrDefault(r.Owner, "Someone");
-            return new AdminStandingApprovalView(r.Id, r.Owner, owner, r.Tool, r.Key, r.Label,
-                StandingApprovalView.WhereOf(r.Target, rooms, $"{owner}'s own things"), r.CreatedAt);
+            var kind = ApprovalView.TargetKind(r.Target);
+            var sees = Scope.TryParse(r.Target, out var target) && VisibilityPolicy.CanSee(me, Visibility.Of(target), circle);
+            return sees
+                ? new AdminStandingApprovalView(r.Id, r.Owner, owner, r.Tool, kind, r.Key, r.Label,
+                    StandingApprovalView.WhereOf(r.Target, rooms, $"{owner}'s own things"), r.CreatedAt)
+                : new AdminStandingApprovalView(r.Id, r.Owner, owner, r.Tool, kind, null, null, HiddenWhere(kind), r.CreatedAt);
         }).ToList();
     }
+
+    /// <summary>Where a rule applies, for an admin who may not see that place: only what kind of place it is.</summary>
+    private static string HiddenWhere(string kind) => kind switch
+    {
+        "person" => "a rule for someone else's private space",
+        "room" => "a rule in a room you're not in",
+        _ => "a rule for a place you can't see",
+    };
 }

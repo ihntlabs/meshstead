@@ -780,18 +780,32 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         mine.GetProperty("takenBack").GetArrayLength().ShouldBe(0);
         (await MineAsync(fam.Amanda)).GetProperty("active").EnumerateArray().Select(r => Text(r, "id")).ShouldBe([hers.ToString()]);
 
-        // An admin sees every rule, whose it is, its key, label and place, and nothing any call said.
+        // A room Jeff is not in, with a list of Amanda's there, changed from her own private conversation.
+        var den = await f.CreateGroupRoomAsync(fam.Jeff, "Amanda's den", [fam.Amanda], ["jules"]);
+        await f.SeedListAsync(await f.CircleOfAsync(fam.Jeff), $"room:{den}", "Ideas", fam.Amanda, "paint");
+        var amandas = await f.StartThreadAsync(fam.Amanda, await f.PrivateRoomAsync(fam.Amanda));
+        var (denRule, denCard) = await AlwaysAsync(fam.Amanda, amandas, "Add one.", Add("c1", "Ideas", "tiles"));
+        denCard.Target.ShouldBe($"room:{den}");
+
+        // An admin sees every rule, whose it is and what kind of thing it is for. Its key, label and place only where he may
+        // see that place himself: his own things, and rooms he is in. Never anything a call said.
         var all = await GetJsonAsync(fam.Jeff, "/api/admin/standing-approvals");
-        all.EnumerateArray().Select(r => (Text(r, "id"), Text(r, "ownerName"), Text(r, "key"), Text(r, "where"))).ShouldBe(
+        all.EnumerateArray().Select(r => (Text(r, "id"), Text(r, "ownerName"), Text(r, "tool"), Text(r, "targetKind"), Text(r, "key"), Text(r, "label"),
+            Text(r, "where"))).ShouldBe(
         [
-            (hers.ToString(), "Amanda", HostKey("d.example"), "Amanda's own things"),
-            (list.ToString(), "Jeff", $"list:{groceries.Id}", "Family"),
-            (fetch.ToString(), "Jeff", HostKey("c.example"), "Jeff's own things"),
+            (denRule.ToString(), "Amanda", "list_add", "room", null, null, "a rule in a room you're not in"),
+            (hers.ToString(), "Amanda", "web_fetch", "person", null, null, "a rule for someone else's private space"),
+            (list.ToString(), "Jeff", "list_add", "room", $"list:{groceries.Id}", "Change the list “Groceries”", "Family"),
+            (fetch.ToString(), "Jeff", "web_fetch", "person", HostKey("c.example"), "Fetch addresses the agent writes itself on c.example",
+                "Jeff's own things"),
         ]);
         var raw = all.GetRawText();
-        foreach (var said in new[] { "collect", "d=1", "d=3", "eggs" })
+        foreach (var said in new[] { "collect", "d=1", "d=3", "eggs", "tiles", "d.example", "Ideas", "den" })
             raw.ShouldNotContain(said);
         await GetJsonAsync(fam.Amanda, "/api/admin/standing-approvals", 403);
+        // What he may not see, he may still take back.
+        (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/admin/standing-approvals/{denRule}")).ShouldBe(204);
+        (await RuleAsync(denRule))!.Active.ShouldBeFalse();
 
         // Taken back by himself, a rule just goes.
         (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/me/standing-approvals/{fetch}")).ShouldBe(204);
