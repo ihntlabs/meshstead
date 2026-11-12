@@ -259,6 +259,7 @@ public class SandboxApiTests
 
     [Theory]
     [InlineData(0)]
+    [InlineData(-1)]
     [InlineData(26)]
     public async Task a_command_limit_outside_the_budget_is_refused(int seconds)
     {
@@ -268,6 +269,19 @@ public class SandboxApiTests
         await ShouldBe400(Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 25, CommandSeconds: seconds)),
             "The command's own limit must be between 1 s and the timeout.");
         runner.SawAnything.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(25)]
+    public async Task a_command_limit_at_either_end_of_the_budget_is_accepted(int seconds)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        (await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 25, CommandSeconds: seconds)))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.OnlyRun.CommandLimit.ShouldBe(TimeSpan.FromSeconds(seconds));
     }
 
     [Fact]

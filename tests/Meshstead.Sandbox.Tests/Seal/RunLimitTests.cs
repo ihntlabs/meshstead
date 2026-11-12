@@ -67,7 +67,8 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         var result = await Run(Children + "sleep 60", seconds: 2);
         result.TimedOut.ShouldBeTrue();
         // TERM at 2 s, KILL at most 2 s later; the children would have written their markers at 5 s.
-        await Task.Delay(TimeSpan.FromSeconds(7) - clock.Elapsed);
+        var wait = TimeSpan.FromSeconds(7) - clock.Elapsed;
+        if (wait > TimeSpan.Zero) await Task.Delay(wait);
         (await Run("test -e plain.done")).ExitCode.ShouldBe(1);
         (await Run("test -e stubborn.done")).ExitCode.ShouldBe(1);
         (await Count("sleep 5.01")).ShouldBe(0);
@@ -77,15 +78,59 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_timed_out_command_does_not_kill_another_command_in_its_workspace()
     {
-        var sibling = Run("sleep 6.03; echo done", seconds: 30);
+        var sibling = Run("sleep 20.03; echo done", seconds: 60);
         await Task.Delay(TimeSpan.FromSeconds(1));
-        (await Count("sleep 6.03")).ShouldBe(1);   // control
+        (await Count("sleep 20.03")).ShouldBe(1);   // control
 
         (await Run(Children + "sleep 60", seconds: 2)).TimedOut.ShouldBeTrue();
 
+        // The timed-out command's group is dead and its grace is over; the sibling is still where it was.
+        (await Count("sleep 20.03")).ShouldBe(1);
+        (await Run("pkill -f '^sleep 20.03$'")).ExitCode.ShouldBe(0);
         var result = await sibling;
         result.ExitCode.ShouldBe(0);
         result.Stdout.ShouldBe("done\n");
+    }
+
+    [Fact]
+    public async Task a_timed_out_command_that_fills_the_pids_limit_with_term_ignoring_children_does_not_outlive_it()
+    {
+        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var limit = podman.Settings(_prefix).PidsLimit;
+        // The command's own sleep starts first; then a child that ignores TERM forks until the limit stops it, and takes
+        // back every slot that comes free within a millisecond. At the limit no exec can start, and a shell that forks to
+        // check on the group cannot.
+        var running = Run("(trap '' TERM; sleep 0.5; exec python3 -c \"$Filler\") & sleep 60".Replace("$Filler", Filler), seconds: 4);
+
+        // Control: before the timeout, the filler holds the container at its limit.
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        (await Pids(id)).ShouldBeGreaterThan(limit / 2);
+
+        (await running).TimedOut.ShouldBeTrue();
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        // Either the group was killed, or (this being the only command in the workspace) its container was removed.
+        if (await Exists(id)) (await Pids(id)).ShouldBeLessThan(8);
+    }
+
+    /// <summary>Forks sleeps (which inherit the ignored TERM) until the pids limit, and retries a failed fork at once.</summary>
+    private const string Filler =
+        "import os, time\n" +
+        "while True:\n" +
+        "    try:\n" +
+        "        if os.fork() == 0: os.execv('/usr/bin/sleep', ['sleep', '3016'])\n" +
+        "    except OSError: time.sleep(0.001)\n";
+
+    private async Task<bool> Exists(string id)
+    {
+        try
+        {
+            await podman.Docker.Containers.InspectContainerAsync(id);
+            return true;
+        }
+        catch (Docker.DotNet.DockerContainerNotFoundException)
+        {
+            return false;
+        }
     }
 
     [Fact]

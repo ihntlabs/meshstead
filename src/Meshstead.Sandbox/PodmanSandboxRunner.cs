@@ -39,11 +39,17 @@ sealed class PodmanSandboxRunner(
     /// </summary>
     internal const string Wrapper = "echo $$; exec timeout --signal=TERM --kill-after=2 \"$0\" \"$@\"";
     /// <summary>
-    /// Run after a command was stopped by its timeout: waits up to the same 2 s grace for the rest of its process group
-    /// (<c>$0</c>) to end on the TERM it was sent, then KILLs whatever of it is left. Returns at once for a group that is gone.
+    /// Run by /bin/bash after a command was stopped by its timeout: waits up to the same 2 s grace for the rest of its
+    /// process group (<c>$0</c>) to end on the TERM it was sent, then KILLs whatever of it is left. Returns at once for a
+    /// group that is gone. Exits 0 when the group is gone or was sent KILL, non-zero when it could not be.
+    /// It forks nothing: a command at the pids limit leaves no room for a fork, and a check that forked would read its own
+    /// failed fork as "the group is gone" and skip the KILL. The poll and the KILL are bash's builtin kill, and the wait is
+    /// a builtin read with a timeout on a fresh pty master, which nothing ever writes; if that read cannot wait, the grace
+    /// only gets shorter, and the KILL still goes out.
     /// </summary>
     internal const string GroupKiller =
-        "i=0; while /usr/bin/kill -0 -- \"-$0\" 2>/dev/null; do if [ $i -ge 20 ]; then exec /usr/bin/kill -KILL -- \"-$0\"; fi; i=$((i+1)); sleep 0.1; done";
+        "g=\"-$0\"; for i in {1..20}; do kill -0 -- \"$g\" 2>/dev/null || exit 0; read -t 0.1 _ 2>/dev/null </dev/ptmx; done; " +
+        "kill -KILL -- \"$g\" 2>/dev/null || ! kill -0 -- \"$g\" 2>/dev/null";
     /// <summary>How GNU timeout ends when its TERM worked (124) or its KILL was needed (128 + 9).</summary>
     private const int TimeoutExit = 124, KilledExit = 137;
     /// <summary>A command given less than this is not started: timeout reads a duration of 0 as "no limit".</summary>
@@ -227,7 +233,10 @@ sealed class PodmanSandboxRunner(
         // Decided by the clock: a command the memory limit killed also ends 137, and one may exit 124 by itself.
         var timedOut = ran >= left && exit is TimeoutExit or KilledExit;
         // The exec ends when the command does, but its children may not have: one that ignored TERM is still running.
-        if (timedOut) await KillGroupAsync(spec.Workspace, id, output, afterGrace: true);
+        // When they cannot be killed (no room to start the killer, or it failed), only removing the container ends them,
+        // and that is done only when no other command runs in it.
+        if (timedOut && !await KillGroupAsync(spec.Workspace, id, output, afterGrace: true))
+            await Containers.RemoveIfAloneAsync(spec.Workspace, id);
         return output.Result(exit ?? -1, timedOut);
     }
 
@@ -252,23 +261,33 @@ sealed class PodmanSandboxRunner(
     /// <summary>
     /// Kills this command's process group, when it is known: at once, or <paramref name="afterGrace"/> as
     /// <see cref="GroupKiller"/> does. Only that group: never another command in the workspace. Never throws, and never
-    /// takes longer than the abandon grace.
+    /// takes longer than the abandon grace (and the exit-code wait after it).
     /// </summary>
-    private async Task KillGroupAsync(string workspace, string id, CapturedOutput output, bool afterGrace = false)
+    /// <returns>
+    /// False when the group is unknown, or the killer could not start or (after the grace) did not exit 0; otherwise true.
+    /// </returns>
+    private async Task<bool> KillGroupAsync(string workspace, string id, CapturedOutput output, bool afterGrace = false)
     {
-        if (output.ProcessGroup is not { } group) return;
+        if (output.ProcessGroup is not { } group) return false;
+        string killer;
         try
         {
             using var bound = new CancellationTokenSource(AbandonGrace, time);
-            await KillGroupAsync(id, group, afterGrace, bound.Token).WaitAsync(bound.Token);
+            killer = await KillGroupAsync(id, group, afterGrace, bound.Token).WaitAsync(bound.Token);
         }
         catch (Exception e)
         {
             log.LogWarning("Could not kill a command's process group in {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
+            return false;
         }
+        // An immediate kill's callers have their own fallback, and its exit code says only whether anything was left.
+        if (!afterGrace || await ExitCodeAsync(killer) is 0) return true;
+        log.LogWarning("Killing a command's process group in {Workspace} failed", workspace);
+        return false;
     }
 
-    private async Task KillGroupAsync(string id, int group, bool afterGrace, CancellationToken bound)
+    /// <returns>The killer exec's id, once it has ended.</returns>
+    private async Task<string> KillGroupAsync(string id, int group, bool afterGrace, CancellationToken bound)
     {
         var pgid = group.ToString(CultureInfo.InvariantCulture);
         var kill = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
@@ -276,10 +295,11 @@ sealed class PodmanSandboxRunner(
             AttachStdout = true,
             AttachStderr = true,
             User = SealFlags.User,
-            Cmd = afterGrace ? ["sh", "-c", GroupKiller, pgid] : ["/usr/bin/kill", "-KILL", "--", "-" + pgid],
+            Cmd = afterGrace ? ["/bin/bash", "-c", GroupKiller, pgid] : ["/usr/bin/kill", "-KILL", "--", "-" + pgid],
         }, bound);
         using var stream = await docker.Exec.StartContainerExecAsync(kill.ID, new ContainerExecStartParameters(), bound);
         await stream.ReadOutputToEndAsync(bound);
+        return kill.ID;
     }
 
     /// <summary>The exec's exit code once the engine has recorded it; null when the exec is gone (its container was removed).</summary>
