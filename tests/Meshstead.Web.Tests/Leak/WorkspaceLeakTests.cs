@@ -23,7 +23,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private static readonly string[] AgentTools = ["list_files", "read_file", "write_file", "terminal"];
+    private static readonly string[] AgentTools = ["list_files", "read_file", "write_file", "terminal", "execute_code"];
 
     private FakeSandbox Sandbox => f.Sandbox;
 
@@ -247,7 +247,6 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Gus joins the room: its turns now speak to a guest.
         await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
-        Sandbox.OnRun = (_, _) => new RunResult(0, "4242", "", false, false);
         var seen = Seen();
         var thread = await f.StartThreadAsync(fam.Jeff, fam.G, "Later");
         var before = f.Model.Calls.Count;
@@ -267,9 +266,11 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         listed.Content.ShouldBe(Workspaces.GuestText);
         seen.ShouldBeEmpty();
 
-        // A changing call still runs; what it printed is not given back.
-        Sandbox.Runs.ShouldContain(r => r.Workspace == RoomKey(fam.G) && r.Request.Command == "cat plan.txt");
-        (await CompletedAsync(thread, "t1")).Content.ShouldBe(Workspaces.GuestText);
+        // A changing call is refused too, before it runs.
+        Sandbox.Runs.ShouldBeEmpty();
+        var ran = await CompletedAsync(thread, "t1");
+        ran.Outcome.ShouldBe(ToolOutcome.Failed);
+        ran.Content.ShouldBe(Workspaces.GuestText);
         NextPrompt(before).ShouldNotContain(t => t.Contains("4242"));
     }
 
@@ -428,5 +429,117 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.Runs.ShouldHaveSingleItem().Request.Command.ShouldBe("rm -rf .");
         (await CompletedAsync(fam.GThread)).Tags.ShouldContain("work");
         (await VisibilityAsync(RoomWorkspace(fam.G))).Tags.ShouldContain("work");
+    }
+
+    /// <summary>A new room with Jeff and Amanda in it, and a thread there.</summary>
+    private async Task<(Guid Room, Guid Thread)> RoomAsync(Family fam, string name)
+    {
+        var room = await f.CreateGroupRoomAsync(fam.Jeff, name, [fam.Jeff, fam.Amanda], ["jules"]);
+        return (room, await f.StartThreadAsync(fam.Jeff, room));
+    }
+
+    /// <summary>A call by Jeff with Gus listening, in <paramref name="room"/>.</summary>
+    private Task<ExecuteTool> GuestCallAsync(Family fam, Guid room, Guid thread, string tool, string args) =>
+        CallAsync(room, thread, fam.Jeff, [fam.Jeff, fam.Amanda, fam.Gus], tool, args, guest: true);
+
+    [Fact]
+    public async Task a_write_without_a_guest_landing_during_a_guests_call_still_keeps_it_from_them()
+    {
+        // Each call starts on a workspace a guest may use; another turn, with no guest, writes while the sandbox works.
+        var fam = await FamilyAsync();
+
+        var (readRoom, readThread) = await RoomAsync(fam, "Read");
+        Sandbox.Files[RoomKey(readRoom)] = new() { ["plan.txt"] = "nothing yet" };
+        Sandbox.OnRead = async (workspace, _) =>
+        {
+            await TaintAsync(new Workspace(workspace, Scope.Room(new RoomId(readRoom))), []);
+            Sandbox.Files[workspace]["plan.txt"] = "4242";
+        };
+        var read = await ExecutedAsync(await GuestCallAsync(fam, readRoom, readThread, "read_file", PathArgs("plan.txt")));
+        read.Outcome.ShouldBe(ToolOutcome.Failed);
+        read.Content.ShouldBe(Workspaces.GuestText);
+
+        var (listRoom, listThread) = await RoomAsync(fam, "List");
+        Sandbox.Files[RoomKey(listRoom)] = new() { ["launch-4242.txt"] = "x" };
+        Sandbox.OnRead = async (workspace, _) => await TaintAsync(new Workspace(workspace, Scope.Room(new RoomId(listRoom))), []);
+        var listed = await ExecutedAsync(await GuestCallAsync(fam, listRoom, listThread, "list_files", "{}"));
+        listed.Outcome.ShouldBe(ToolOutcome.Failed);
+        listed.Content.ShouldBe(Workspaces.GuestText);
+
+        var (runRoom, runThread) = await RoomAsync(fam, "Run");
+        Sandbox.OnRun = (workspace, _) =>
+        {
+            TaintAsync(new Workspace(workspace, Scope.Room(new RoomId(runRoom))), []).GetAwaiter().GetResult();
+            return new RunResult(0, "4242", "", false, false);
+        };
+        var ran = await ExecutedAsync(await GuestCallAsync(fam, runRoom, runThread, "terminal", CommandArgs("cat plan.txt")));
+        Sandbox.Runs.ShouldHaveSingleItem();
+        ran.Content.ShouldBe(Workspaces.GuestText);
+
+        var (writeRoom, writeThread) = await RoomAsync(fam, "Write");
+        Sandbox.OnWrite = async (workspace, _) => await TaintAsync(new Workspace(workspace, Scope.Room(new RoomId(writeRoom))), []);
+        var wrote = await ExecutedAsync(await GuestCallAsync(fam, writeRoom, writeThread, "write_file", WriteArgs("note.txt", "hi")));
+        Sandbox.Files[RoomKey(writeRoom)]["note.txt"].ShouldBe("hi");
+        wrote.Content.ShouldBe(Workspaces.GuestText);
+    }
+
+    [Fact]
+    public async Task a_guests_change_to_a_workspace_already_kept_from_guests_is_refused_before_it_runs()
+    {
+        var fam = await FamilyAsync();
+        // Written with no guest listening.
+        await ExecutedAsync(await GroupCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242")));
+        Sandbox.Runs.Clear();
+
+        foreach (var (tool, args) in new[]
+        {
+            ("terminal", CommandArgs("cat plan.txt")),
+            ("execute_code", JsonSerializer.Serialize(new { language = "python", code = "print(open('plan.txt').read())" })),
+            ("write_file", WriteArgs("plan.txt", "overwritten")),
+        })
+        {
+            var refused = await ExecutedAsync(await GuestCallAsync(fam, fam.G, fam.GThread, tool, args));
+            refused.Outcome.ShouldBe(ToolOutcome.Failed, tool);
+            refused.Content.ShouldBe(Workspaces.GuestText, tool);
+        }
+        Sandbox.Runs.ShouldBeEmpty();
+        Sandbox.Files[RoomKey(fam.G)]["plan.txt"].ShouldBe("4242");
+    }
+
+    [Fact]
+    public async Task a_workspace_record_that_cant_be_used_is_reported_without_naming_it()
+    {
+        var fam = await FamilyAsync();
+        var room = RoomWorkspace(fam.G);
+        await TaintAsync(room, ["work"]);
+        // The record is there but can't be read back.
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        var table = $"{((DocumentStore)store).Options.DatabaseSchemaName}.mt_doc_workspacetaint";
+        await using (var connection = new Npgsql.NpgsqlConnection(f.ConnectionString))
+        {
+            await connection.OpenAsync();
+            await using var corrupt = new Npgsql.NpgsqlCommand($"update {table} set data = '{{\"Id\": 5, \"Tags\": 5}}'::jsonb where id = @id", connection);
+            corrupt.Parameters.AddWithValue("id", room.Key);
+            (await corrupt.ExecuteNonQueryAsync()).ShouldBe(1);
+        }
+        Sandbox.Files[room.Key] = new() { ["plan.txt"] = "4242" };
+
+        // A change is not made.
+        var changed = await ExecutedAsync(await GroupCallAsync(fam, "terminal", CommandArgs("cat plan.txt")));
+        changed.Outcome.ShouldBe(ToolOutcome.Failed);
+        changed.Content.ShouldBe(Workspaces.TaintFailedText);
+        Sandbox.Runs.ShouldBeEmpty();
+
+        // A read is not shown.
+        var read = await ExecutedAsync(await GroupCallAsync(fam, "read_file", PathArgs("plan.txt")));
+        read.Outcome.ShouldBe(ToolOutcome.Failed);
+        read.Content.ShouldBe(Workspaces.ReadFailedText);
+
+        foreach (var answer in new[] { changed.Content, read.Content })
+        {
+            answer.ShouldNotContain(room.Key);
+            answer.ShouldNotContain(nameof(WorkspaceTaint));
+            answer.ShouldNotContain("4242");
+        }
     }
 }

@@ -229,6 +229,9 @@ public sealed class WriteFileTool : ITool
         var workspace = Workspaces.For(ctx);
         var sandbox = services.GetRequiredService<ISandboxClient>();
 
+        // A guest is listening and the files were written without one: nothing is written.
+        if (await Workspaces.GuestBlockedAsync(workspace, services, ct))
+            return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         await Workspaces.TaintAsync(workspace, services, ct);
         WriteFileResult result;
         try
@@ -247,7 +250,7 @@ public sealed class WriteFileTool : ITool
         var wrote = $"Wrote {file.Path} ({FileRun.Number(characters)} {(characters == 1 ? "character" : "characters")}).";
         var text = CommandRun.UndoNote(result.Checkpoint) is { } note ? $"{wrote}\n{note}" : wrote;
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
-        // The file was written. Its answer only names it, but every tool that has been in the workspace answers the same way.
+        // Checked again: a write without a guest may have landed meanwhile. The file was written; the answer says only this.
         if (await Workspaces.GuestBlockedAsync(workspace, services, ct)) return ToolResult.Ok(Workspaces.GuestText, visibility);
         return ToolResult.Ok(text, visibility);
     }

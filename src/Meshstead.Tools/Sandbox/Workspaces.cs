@@ -31,6 +31,12 @@ public static class Workspaces
 {
     public const string GuestRefusal = "Guests can't use the workspace.";
 
+    /// <summary>What a changing call answers when the workspace's record can't be updated before it: the change is not made.</summary>
+    public const string TaintFailedText = "The workspace's record couldn't be updated, so nothing was changed.";
+
+    /// <summary>What a call answers when the workspace's record can't be read: what came back is not shown.</summary>
+    public const string ReadFailedText = "The workspace's record couldn't be read, so the result isn't shown.";
+
     public const string GuestText = "These files were written when no guest was in the room, so they can't be used while a guest is here.";
 
     /// <summary>
@@ -60,10 +66,23 @@ public static class Workspaces
     /// <summary>
     /// Marks the workspace as holding what this call's turn has read (<see cref="ToolCallScope.SourceTags"/>), and as
     /// written without a guest when its audience holds none. Called by a changing tool before the sandbox. Only ever adds.
-    /// A conflict with another call doing the same is retried from a fresh read; when it can't be written, this throws,
-    /// and the change is not made.
+    /// A conflict with another call doing the same is retried from a fresh read; when it can't be written, this throws a
+    /// <see cref="WorkspaceRecordException"/> saying <see cref="TaintFailedText"/>, and the change is not made.
     /// </summary>
     public static async Task TaintAsync(Workspace workspace, IServiceProvider services, CancellationToken ct)
+    {
+        try
+        {
+            await AddTaintAsync(workspace, services, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // The store's own words name the record and its key: the model is given a fixed sentence instead.
+            throw new WorkspaceRecordException(TaintFailedText, e);
+        }
+    }
+
+    private static async Task AddTaintAsync(Workspace workspace, IServiceProvider services, CancellationToken ct)
     {
         var call = services.GetRequiredService<ToolCallScope>();
         var tags = call.SourceTags.Distinct(StringComparer.Ordinal).ToList();
@@ -114,7 +133,8 @@ public static class Workspaces
 
     /// <summary>
     /// Who may see what came out of the workspace: its scope, and the tags of everything written into it as they are now.
-    /// Read after the sandbox call, on every path.
+    /// Read after the sandbox call, on every path. A record that can't be read throws a <see cref="WorkspaceRecordException"/>
+    /// saying <see cref="ReadFailedText"/>: nothing is shown without its visibility.
     /// </summary>
     public static async Task<Visibility> VisibilityAsync(Workspace workspace, IServiceProvider services, CancellationToken ct)
     {
@@ -125,9 +145,10 @@ public static class Workspaces
     }
 
     /// <summary>
-    /// True when this call's audience holds a guest and the workspace holds files written by a turn that had none. A
-    /// reading tool then answers <see cref="GuestText"/> without asking the sandbox; every tool checks again after the
-    /// sandbox call, and then gives <see cref="GuestText"/> instead of what came back (a changing call has still run).
+    /// True when this call's audience holds a guest and the workspace holds files written by a turn that had none. Every
+    /// sandbox tool checks it first and then answers <see cref="GuestText"/> without asking the sandbox, changing or not.
+    /// It checks again after the sandbox call, for a write that landed meanwhile, and then gives <see cref="GuestText"/>
+    /// instead of what came back (a changing call has then still run).
     /// </summary>
     public static async Task<bool> GuestBlockedAsync(Workspace workspace, IServiceProvider services, CancellationToken ct) =>
         services.GetRequiredService<ToolCallScope>().AudienceHasGuest
@@ -135,7 +156,21 @@ public static class Workspaces
 
     private static async Task<WorkspaceTaint?> LoadAsync(Workspace workspace, IServiceProvider services, CancellationToken ct)
     {
-        await using var query = services.GetRequiredService<IDocumentStore>().QuerySession();
-        return await query.LoadAsync<WorkspaceTaint>(workspace.Key, ct);
+        try
+        {
+            await using var query = services.GetRequiredService<IDocumentStore>().QuerySession();
+            return await query.LoadAsync<WorkspaceTaint>(workspace.Key, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            throw new WorkspaceRecordException(ReadFailedText, e);
+        }
     }
 }
+
+/// <summary>
+/// The workspace's record (<see cref="WorkspaceTaint"/>) could not be read or written. Its message is one of
+/// <see cref="Workspaces"/>' fixed sentences, which the tool's failed answer carries; what the store said is the inner
+/// exception, for the log only.
+/// </summary>
+public sealed class WorkspaceRecordException(string message, Exception inner) : Exception(message, inner);

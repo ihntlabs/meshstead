@@ -30,6 +30,9 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>Awaited by <see cref="ReadFileAsync"/> and <see cref="ListAsync"/> before they answer.</summary>
     public Func<string, string, Task>? OnRead { get; set; }
 
+    /// <summary>Awaited by <see cref="WriteFileAsync"/> (workspace, path) before it writes.</summary>
+    public Func<string, string, Task>? OnWrite { get; set; }
+
     public bool Down { get; set; }
     public bool CheckpointsFail { get; set; }
     public bool CheckpointsBusy { get; set; }
@@ -79,6 +82,7 @@ public sealed class FakeSandbox : ISandboxClient
         }
         OnRun = (workspace, request) => new RunResult(0, "", "", false, false);
         OnRead = null;
+        OnWrite = null;
         Down = false;
         CheckpointsFail = false;
         CheckpointsBusy = false;
@@ -136,6 +140,7 @@ public sealed class FakeSandbox : ISandboxClient
     public async Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct)
     {
         await Guard();
+        if (OnWrite is not null) await OnWrite(workspace, path);
         lock (Gate)
         {
             var checkpoint = Checkpoint(workspace, request.Checkpoint);
