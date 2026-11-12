@@ -162,12 +162,12 @@ sealed class Checkpoints(
     /// <paramref name="ct"/> is honoured up to then; from there the restore runs to its end, so a caller that gave up
     /// cannot leave the files half restored. Unless <paramref name="id"/> is itself an undo point, the present state is
     /// first saved as <see cref="CheckpointId.BeforeUndoOf"/>, which a redo restores; when that fails nothing is
-    /// deleted. A copy that is already there is kept, not replaced: it was left by an undo of this checkpoint that did
-    /// not finish, and holds the way back from it. Restoring an undo point drops it once the restore has worked; a restore
+    /// deleted. A copy that is already there is kept unless <paramref name="replaceCopy"/> asks for it to be replaced:
+    /// it may have been left by an undo of this checkpoint that did not finish, and hold the way back from it. Restoring an undo point drops it once the restore has worked; a restore
     /// that changed nothing drops the copy it wrote. Failures throw <see cref="CheckpointFailedException"/>, marked
     /// <see cref="CheckpointFailedException.HalfRestored"/> when the files were changed.
     /// </summary>
-    public async Task<bool> RestoreAsync(string workspace, string id, CancellationToken ct)
+    public async Task<bool> RestoreAsync(string workspace, string id, bool replaceCopy, CancellationToken ct)
     {
         Check(id);
         ct.ThrowIfCancellationRequested();
@@ -185,10 +185,11 @@ sealed class Checkpoints(
                 if (!id.StartsWith("undo-", StringComparison.Ordinal))
                 {
                     await delays.BeforeSnapshotAsync();
-                    // A copy already there was kept by an undo of this checkpoint that did not finish (or one the core gave up
-                    // on): it holds the state from before that undo, and is the only way back to it. It is never replaced; a
-                    // redo drops it once used, and a restore that changed nothing drops the copy it wrote.
-                    var saved = await SnapshotAsync(workspace, CheckpointId.BeforeUndoOf(id), replace: false, keep: 0, RestoreStepTimeout,
+                    // A copy already there may have been kept by an undo of this checkpoint that did not finish: it holds the
+                    // state from before that undo, and is the only way back to it. It is replaced only when the caller asks
+                    // (the core does when its records show no such undo, so a leftover is never trusted). A redo drops it
+                    // once used, and a restore that changed nothing drops the copy it wrote.
+                    var saved = await SnapshotAsync(workspace, CheckpointId.BeforeUndoOf(id), replace: replaceCopy, keep: 0, RestoreStepTimeout,
                         CancellationToken.None);
                     if (saved != 0 && saved != AlreadyThere)
                     {

@@ -21,7 +21,7 @@ public sealed class CommitFailure : IDocumentSessionListener
     /// <summary>Fails the next commit that appends an event matching <paramref name="match"/>.</summary>
     public void Arm(Func<object, bool> match) { lock (_lock) { _match = match; _fired = 0; } }
 
-    public void Disarm() { lock (_lock) { _match = null; _fired = 0; _insert = null; } }
+    public void Disarm() { lock (_lock) { _match = null; _fired = 0; _insert = null; _update = null; } }
 
     private Func<object, bool>? _insert;
 
@@ -31,12 +31,19 @@ public sealed class CommitFailure : IDocumentSessionListener
     /// </summary>
     public void ArmInsert(Func<object, bool> match) { lock (_lock) _insert = match; }
 
+    private Func<object, bool>? _update;
+
+    /// <summary>As <see cref="ArmInsert"/>, for commits that update a matching document.</summary>
+    public void ArmUpdate(Func<object, bool> match) { lock (_lock) _update = match; }
+
     public Task BeforeSaveChangesAsync(IDocumentSession session, CancellationToken token)
     {
         lock (_lock)
         {
             if (_insert is { } insert && session.PendingChanges.Inserts().Any(insert))
                 throw new InvalidOperationException("Test: the store refused this insert.");
+            if (_update is { } update && session.PendingChanges.Updates().Any(update))
+                throw new InvalidOperationException("Test: the store refused this update.");
             if (_match is not { } match) return Task.CompletedTask;
             if (!session.PendingChanges.Streams().SelectMany(s => s.Events).Any(e => match(e.Data))) return Task.CompletedTask;
             _match = null;

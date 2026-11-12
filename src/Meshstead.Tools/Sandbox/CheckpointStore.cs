@@ -201,9 +201,18 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         if (await AnyRunningAsync(workspace, running, ct)) return UndoAnswer.Busy;
         if (target.UndoPoint != UndoPoint.Ready) return UndoAnswer.Gone;
 
-        var restored = await RestoreAsync(target.Workspace, target.Id);
-        if (restored.Kind is Restore.Gone) return UndoAnswer.Gone;
-        if (restored.Kind is Restore.Failed) return new UndoAnswer(UndoOutcome.Unavailable, restored.Message);
+        // An earlier undo whose outcome was never recorded may have left the files half restored, with the way back in
+        // the sandbox's "before undo" copy: keep that copy. Otherwise any copy there is a leftover, and is not trusted.
+        var replaceCopy = target.UndoStartedAt is null;
+        var started = clock.GetUtcNow();
+        await StampAsync([target.Id], c => c.UndoStartedAt ??= started);
+        var restored = await RestoreAsync(target.Workspace, target.Id, replaceCopy);
+        if (restored.Kind is Restore.Gone or Restore.Failed)
+        {
+            // Nothing was restored: no undo is outstanding.
+            await StampAsync([target.Id], c => c.UndoStartedAt = null);
+            return restored.Kind is Restore.Gone ? UndoAnswer.Gone : new UndoAnswer(UndoOutcome.Unavailable, restored.Message);
+        }
 
         var now = Next(workspace);
         var stamps = later.ToDictionary(l => l.Id, _ => (string?)target.Id);
@@ -213,6 +222,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             c.UndoneAt = now;
             c.UndoneBy = by.Value;
             c.UndoneWith = stamps[c.Id];
+            c.UndoStartedAt = null;
         });
         logger.LogInformation("Turn {TurnId}'s changes were undone ({Restore}), with {Later} later turns'", target.TurnId, restored.Kind, later.Count);
         return restored.Kind switch
@@ -226,8 +236,9 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// <summary>
     /// Puts back what the undo of the turn's changes removed, and clears the undo of everything undone with it. Allowed
     /// (<see cref="CheckpointAuthority.CanRedo"/>) only for the workspace's latest undo, and only while nothing has
-    /// changed the workspace since; otherwise NotAllowed with the reason. NotFound, Busy and Gone as for
-    /// <see cref="UndoAsync"/>. A redo that fails stamps nothing: still undone, it can be redone again.
+    /// changed the workspace since; otherwise NotAllowed with the reason. NotFound and Busy as for <see cref="UndoAsync"/>.
+    /// A redo that fails stamps nothing: still undone, it can be redone again. A redo that finds the copy gone counts as
+    /// done: only a redo that worked drops it.
     /// </summary>
     public async Task<UndoAnswer> RedoAsync(Guid threadId, Guid turnId, PersonId by, RunningTurns running, CancellationToken ct)
     {
@@ -239,10 +250,13 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         if (RedoRefusal(by, target, workspace, circle) is { } refusal) return refusal;
         if (await AnyRunningAsync(workspace, running, ct)) return UndoAnswer.Busy;
 
-        var restored = await RestoreAsync(target.Workspace, CheckpointId.BeforeUndoOf(target.Id));
+        var restored = await RestoreAsync(target.Workspace, CheckpointId.BeforeUndoOf(target.Id), replaceCopy: false);
         switch (restored.Kind)
         {
-            case Restore.Gone: return UndoAnswer.Gone;
+            // The copy is gone while the records still say undone: an earlier redo used it (the sandbox drops it after a
+            // redo that worked) and finished after the core stopped waiting. That redo is recorded now, as if it had
+            // answered in time.
+            case Restore.Gone: logger.LogInformation("Turn {TurnId}'s redo had finished already", target.TurnId); break;
             case Restore.Failed or Restore.GaveUp: return new UndoAnswer(UndoOutcome.Unavailable, restored.Message);
             case Restore.HalfDone: return new UndoAnswer(UndoOutcome.Unavailable, RedoHalfDone);
         }
@@ -349,11 +363,11 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// stopped waiting, and the restore may still finish. Not cancelled with the request: a restore under way is waited
     /// for (to the client's own deadline), so that one that was made is also recorded.
     /// </summary>
-    private async Task<(Restore Kind, string? Message)> RestoreAsync(string workspace, string checkpoint)
+    private async Task<(Restore Kind, string? Message)> RestoreAsync(string workspace, string checkpoint, bool replaceCopy)
     {
         try
         {
-            return (await sandbox.RestoreAsync(workspace, checkpoint, CancellationToken.None) ? Restore.Done : Restore.Gone, null);
+            return (await sandbox.RestoreAsync(workspace, checkpoint, replaceCopy, CancellationToken.None) ? Restore.Done : Restore.Gone, null);
         }
         catch (RestoreIncompleteException e)
         {

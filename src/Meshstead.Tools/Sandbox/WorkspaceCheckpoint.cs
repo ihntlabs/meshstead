@@ -40,4 +40,10 @@ public sealed class WorkspaceCheckpoint
     public Guid? UndoneBy { get; set; }
     /// <summary>The id of the checkpoint whose undo took this one with it; null when this one was undone itself.</summary>
     public string? UndoneWith { get; set; }
+    /// <summary>
+    /// Set just before an undo of this checkpoint asks the sandbox to restore, cleared when what came of it is recorded.
+    /// Still set when a new undo begins: an earlier one may have left the files half restored without that being
+    /// recorded, and the sandbox's "before undo" copy is then the way back, which the new undo must keep.
+    /// </summary>
+    public DateTimeOffset? UndoStartedAt { get; set; }
 }

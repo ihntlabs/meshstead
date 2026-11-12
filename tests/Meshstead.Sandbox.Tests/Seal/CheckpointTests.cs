@@ -465,6 +465,25 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task an_undo_asked_to_replace_the_copy_saves_the_files_as_they_are_now()
+    {
+        var undoX = CheckpointId.BeforeUndoOf(_x);
+        (await Run("echo a > f")).ExitCode.ShouldBe(0);
+        (await Run("echo b > f", _x)).Checkpoint.ShouldBe(CheckpointState.Created);
+        // A copy left over (a redo whose clearing-up failed): it holds "b".
+        (await _runner.RestoreAsync(_key, _x, CancellationToken.None)).ShouldBeTrue();
+        (await Files()).ShouldContain(undoX + ".tar.gz");
+        (await Run("echo c > f")).ExitCode.ShouldBe(0);
+
+        // The core knows of no undo left half done here, so it asks for the copy to be made afresh.
+        (await _runner.RestoreAsync(_key, _x, replaceCopy: true, CancellationToken.None)).ShouldBeTrue();
+        (await Run("cat f")).Stdout.ShouldBe("a\n");
+
+        (await _runner.RestoreAsync(_key, undoX, CancellationToken.None)).ShouldBeTrue();
+        (await Run("cat f")).Stdout.ShouldBe("c\n");
+    }
+
+    [Fact]
     public async Task a_restore_that_fails_after_its_copy_drops_the_copy()
     {
         var abandon = new AbandonBeforeRestore(() => throw new InvalidOperationException("the engine went away"));

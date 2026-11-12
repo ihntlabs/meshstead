@@ -91,6 +91,7 @@ public sealed class FakeSandbox : ISandboxClient
             Checkpoints.Clear();
             Runs.Clear();
             Restores.Clear();
+            ReplaceCopyAsked.Clear();
             _binary.Clear();
             _cut.Clear();
             _entries.Clear();
@@ -184,8 +185,14 @@ public sealed class FakeSandbox : ISandboxClient
         }
     }
 
-    public async Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct)
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => RestoreAsync(workspace, checkpoint, false, ct);
+
+    /// <summary>Whether each restore, in order, asked for an existing "before undo" copy to be replaced.</summary>
+    public List<bool> ReplaceCopyAsked { get; } = new();
+
+    public async Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct)
     {
+        lock (Gate) ReplaceCopyAsked.Add(replaceCopy);
         await Guard();
         if (RestoreFailure is { } failure) throw failure;
         lock (Gate)
@@ -193,9 +200,10 @@ public sealed class FakeSandbox : ISandboxClient
             if (Checkpoints.GetValueOrDefault(workspace)?.TryGetValue(checkpoint, out var files) is not true)
                 return false;
             var redo = checkpoint.StartsWith("undo-", StringComparison.Ordinal);
-            // As the sandbox does: a "before undo" copy already there is kept (it is the way back from an undo that did
-            // not finish), and a redo's copy is dropped once it has worked.
-            if (!redo) Checkpoints[workspace].TryAdd(CheckpointId.BeforeUndoOf(checkpoint), CopyOf(Files.GetValueOrDefault(workspace)));
+            // As the sandbox does: a "before undo" copy already there is kept unless the caller asks for it to be replaced
+            // (it may be the way back from an undo that did not finish), and a redo's copy is dropped once it has worked.
+            if (!redo && replaceCopy) Checkpoints[workspace][CheckpointId.BeforeUndoOf(checkpoint)] = CopyOf(Files.GetValueOrDefault(workspace));
+            else if (!redo) Checkpoints[workspace].TryAdd(CheckpointId.BeforeUndoOf(checkpoint), CopyOf(Files.GetValueOrDefault(workspace)));
             if (HalfRestore)
             {
                 var half = CopyOf(files);

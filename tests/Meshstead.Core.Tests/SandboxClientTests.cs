@@ -177,6 +177,25 @@ public class SandboxClientTests
     private const string HalfRestored = "The checkpoint was only partly put back: the workspace is half restored. Its state from before this restore is kept as checkpoint undo-0123456789abcdef0123456789abcdef; restore that to go back.";
 
     [Fact]
+    public async Task a_restore_says_whether_to_replace_the_before_undo_copy()
+    {
+        var stub = Answering(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
+        var client = Client(stub);
+        var checkpoint = CheckpointId.ForTurn(Guid.NewGuid());
+
+        await client.RestoreAsync(Workspace, checkpoint, replaceCopy: true, default);
+        await client.RestoreAsync(Workspace, checkpoint, replaceCopy: false, default);
+        await client.RestoreAsync(Workspace, checkpoint, default);
+
+        // Asked only when wanted: a sandbox from before the field ignores it, and one without it keeps the copy.
+        stub.Requests.Select(r => r.Uri).ShouldBe([
+            $"/v1/workspaces/{Workspace}/checkpoints/{checkpoint}/restore?replaceCopy=true",
+            $"/v1/workspaces/{Workspace}/checkpoints/{checkpoint}/restore",
+            $"/v1/workspaces/{Workspace}/checkpoints/{checkpoint}/restore",
+        ]);
+    }
+
+    [Fact]
     public async Task a_restore_that_changed_nothing_says_so()
     {
         var client = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "The command could not be run.", NothingRestored, false)));

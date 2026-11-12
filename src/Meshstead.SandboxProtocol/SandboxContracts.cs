@@ -14,6 +14,16 @@ public static partial class CheckpointId
     public static bool IsValid(string? id) => id is not null && Valid().IsMatch(id);
 }
 
+/// <summary>
+/// The restore route's one optional query parameter: <c>replaceCopy=true</c> asks a restore of a turn's checkpoint to save
+/// the files as they are now as its "before undo" copy even when one is there already. Left out (a client from before
+/// it), a copy already there is kept. A sandbox from before it ignores the parameter, and always replaced the copy.
+/// </summary>
+public static class RestoreQuery
+{
+    public const string ReplaceCopy = "replaceCopy";
+}
+
 /// <summary>The engine names made from a workspace key. Checkpoint volumes have their own namespace: a key starts "p-" or "r-", never "ckpt-".</summary>
 public static class SandboxNames
 {

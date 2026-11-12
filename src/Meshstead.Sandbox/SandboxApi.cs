@@ -41,8 +41,9 @@ static class SandboxApi
             WriteFile(key, path, request, runner, settings.Value, log, time, aborted));
         v1.MapGet("/workspaces/{key}/entries", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
             ListEntries(key, path, runner, settings.Value, log, time, aborted));
-        v1.MapPost("/workspaces/{key}/checkpoints/{id}/restore", (string key, string id, ISandboxRunner runner, CancellationToken aborted) =>
-            Restore(key, id, runner, log, aborted));
+        v1.MapPost("/workspaces/{key}/checkpoints/{id}/restore", (string key, string id, [FromQuery(Name = RestoreQuery.ReplaceCopy)] bool? replaceCopy,
+            ISandboxRunner runner, CancellationToken aborted) =>
+            Restore(key, id, replaceCopy == true, runner, log, aborted));
     }
 
     private static async Task<IResult> Status(ISandboxRunner runner, ILogger log, CancellationToken aborted)
@@ -178,13 +179,13 @@ static class SandboxApi
         return TypedResults.Ok(new FileListing(shown, cut));
     }
 
-    private static async Task<IResult> Restore(string key, string id, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    private static async Task<IResult> Restore(string key, string id, bool replaceCopy, ISandboxRunner runner, ILogger log, CancellationToken aborted)
     {
         if (!WorkspaceKey.IsValid(key)) return BadKey();
         if (!CheckpointId.IsValid(id)) return BadCheckpoint();
         try
         {
-            var restored = await runner.RestoreAsync(key, id, aborted);
+            var restored = await runner.RestoreAsync(key, id, replaceCopy, aborted);
             log.LogInformation("Restore in {Workspace}: {Restored}", key, restored);
             return restored ? TypedResults.NoContent() : Problem(StatusCodes.Status404NotFound, "There is no such checkpoint.");
         }

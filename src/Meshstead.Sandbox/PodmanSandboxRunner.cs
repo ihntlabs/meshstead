@@ -121,7 +121,11 @@ sealed class PodmanSandboxRunner(
     }
 
     /// <summary>See <see cref="Sandbox.Checkpoints.RestoreAsync"/>: a failure throws <see cref="CheckpointFailedException"/>, with a fixed message.</summary>
-    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => Checkpoints.RestoreAsync(workspace, checkpoint, ct);
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => RestoreAsync(workspace, checkpoint, false, ct);
+
+    /// <summary>See <see cref="Sandbox.Checkpoints.RestoreAsync"/>.</summary>
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct) =>
+        Checkpoints.RestoreAsync(workspace, checkpoint, replaceCopy, ct);
 
     public async Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct)
     {

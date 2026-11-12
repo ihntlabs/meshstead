@@ -70,8 +70,11 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// Half restored is a <see cref="RestoreIncompleteException"/>; one the client stopped waiting for is a
     /// <see cref="RestoreTimedOutException"/>. The sandbox's text is the message when it is usable.
     /// </summary>
-    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) =>
-        Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/checkpoints/{Segment(checkpoint)}/restore", null, Restore,
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => RestoreAsync(workspace, checkpoint, false, ct);
+
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct) =>
+        Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/checkpoints/{Segment(checkpoint)}/restore"
+            + (replaceCopy ? $"?{RestoreQuery.ReplaceCopy}=true" : ""), null, Restore,
             async (response, token) =>
             {
                 if (response.StatusCode == HttpStatusCode.NoContent) return true;
@@ -197,7 +200,7 @@ internal sealed class NoSandboxClient : ISandboxClient
     public Task<FileContent?> ReadFileAsync(string workspace, string path, CancellationToken ct) => Fail<FileContent?>();
     public Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct) => Fail<WriteFileResult>();
     public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) => Fail<FileListing?>();
-    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => Fail<bool>();
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct) => Fail<bool>();
     public Task<SandboxStatus> StatusAsync(CancellationToken ct) => Fail<SandboxStatus>();
 
     private static Task<T> Fail<T>() => Task.FromException<T>(new SandboxUnavailableException(NotSetUp));

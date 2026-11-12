@@ -322,6 +322,65 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_redo_that_finished_after_the_core_gave_up_reads_redone()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var w = await RoomWriteAsync(fam, "a.txt", "w");
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+        Sandbox.RestoreTimesOut = true;
+        (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(503);
+        // It did finish, and the sandbox dropped the copy it used; the records still say undone.
+        RoomFiles(fam)["a.txt"].ShouldBe("w");
+        (await f.CheckpointAsync(w))!.UndoneAt.ShouldNotBeNull();
+        Sandbox.RestoreTimesOut = false;
+
+        // Redo again: the copy is gone because the first redo used it.
+        (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+
+        (await f.CheckpointAsync(w))!.UndoneAt.ShouldBeNull();
+        (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.ShouldHaveSingleItem().CanUndo.ShouldBeTrue();
+        RoomFiles(fam)["a.txt"].ShouldBe("w");
+    }
+
+    [Fact]
+    public async Task a_leftover_copy_is_replaced_by_the_next_undo()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var w = await RoomWriteAsync(fam, "a.txt", "now");
+        // A "before undo" copy left over in the sandbox (its deletion after an earlier redo failed).
+        Sandbox.Checkpoints[CheckpointTestData.RoomKey(fam.G)][CheckpointId.BeforeUndoOf(CheckpointId.ForTurn(w))] = new() { ["a.txt"] = "stale" };
+
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+        Sandbox.ReplaceCopyAsked.ShouldBe([true]);
+        (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+
+        RoomFiles(fam).ShouldBe(new Dictionary<string, string> { ["a.txt"] = "now" });
+    }
+
+    [Fact]
+    public async Task an_undo_left_half_done_and_unrecorded_keeps_its_copy_when_tried_again()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var w = await RoomWriteAsync(fam, "a.txt", "w");
+        var before = new Dictionary<string, string>(RoomFiles(fam));
+        // The restore stops partway, and its marks can't be written: the records don't say it was undone.
+        Sandbox.HalfRestore = true;
+        f.CommitFailure.ArmUpdate(d => d is WorkspaceCheckpoint { UndoneAt: not null });
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(500);
+        f.CommitFailure.Disarm();
+        Sandbox.HalfRestore = false;
+        RoomFiles(fam).ShouldContainKey(FakeSandbox.HalfFile);   // control: half restored
+        (await f.CheckpointAsync(w))!.UndoneAt.ShouldBeNull();
+
+        // Tried again, the half-restored files must not replace the copy of how they were before the first try.
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+        Sandbox.ReplaceCopyAsked.ShouldBe([true, false]);
+        (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+
+        RoomFiles(fam).ShouldBe(before);
+    }
+
+    [Fact]
     public async Task an_undo_that_changed_nothing_stamps_nothing()
     {
         var fam = await f.CheckpointFamilyAsync();

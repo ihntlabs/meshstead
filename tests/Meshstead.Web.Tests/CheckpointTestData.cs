@@ -125,7 +125,8 @@ public static class CheckpointTestData
         var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Post.Url(url); s.IgnoreStatusCode(); });
         var status = r.Context.Response.StatusCode;
         var body = await r.ReadAsTextAsync();
-        if (string.IsNullOrWhiteSpace(body)) return (status, null);
+        // A problem has a JSON body; an unhandled error in the test host answers with its plain-text error page.
+        if (!body.TrimStart().StartsWith('{')) return (status, null);
         using var json = JsonDocument.Parse(body);
         return (status, json.RootElement.TryGetProperty("title", out var title) ? title.GetString() : null);
     }

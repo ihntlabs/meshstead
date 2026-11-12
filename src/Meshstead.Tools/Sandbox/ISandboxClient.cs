@@ -22,7 +22,12 @@ public interface ISandboxClient
     Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct);
     /// <summary>Null when there is no such folder.</summary>
     Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct);
-    /// <summary>False when there is no such checkpoint.</summary>
-    Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct);
+    /// <summary>
+    /// False when there is no such checkpoint. <paramref name="replaceCopy"/>: for a turn's checkpoint, save the files as
+    /// they are now as its "before undo" copy even when one is there already; otherwise one already there is kept.
+    /// </summary>
+    Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct);
+    /// <summary>A restore that keeps any "before undo" copy already there.</summary>
+    Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => RestoreAsync(workspace, checkpoint, false, ct);
     Task<SandboxStatus> StatusAsync(CancellationToken ct);
 }
