@@ -38,21 +38,21 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync();
         var turn = await f.StartTurnWithTwoOpenCallsAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda);
-        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
-        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
-        await jeff.JoinAsync(fam.GThread);
-        await amanda.JoinAsync(fam.GThread);
+        await using var owner = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var member = await HubClient.ConnectAsync(f, fam.Amanda);
+        await owner.JoinAsync(fam.GThread);
+        await member.JoinAsync(fam.GThread);
         var privateRead = ArtifactIds.New();
         var forTheRoom = ArtifactIds.New();
 
-        // The asker's own workspace was read: the result, and so the file, is for Jeff alone, though the room is the group's.
+        // The asker's own workspace was read: the result, and so the file, is for the asker alone, though the room is the group's.
         await f.ReplyWithFilesAsync(fam.GThread, turn, "c1", $"person:{fam.Jeff}", privateRead);
         // Control: a room-scoped file reaches both.
         await f.ReplyWithFilesAsync(fam.GThread, turn, "c2", $"room:{fam.G}", forTheRoom);
-        await SentinelAsync(fam.GThread, jeff, amanda);
+        await SentinelAsync(fam.GThread, owner, member);
 
-        PartIds(jeff).ShouldBe([privateRead, forTheRoom]);
-        PartIds(amanda).ShouldBe([forTheRoom]);
+        PartIds(owner).ShouldBe([privateRead, forTheRoom]);
+        PartIds(member).ShouldBe([forTheRoom]);
     }
 
     [Fact]
@@ -60,13 +60,13 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync();
         var turn = await f.StartTurnWithTwoOpenCallsAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda);
-        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
-        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
-        await jeff.JoinAsync(fam.GThread);
-        await amanda.JoinAsync(fam.GThread);
+        await using var owner = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var member = await HubClient.ConnectAsync(f, fam.Amanda);
+        await owner.JoinAsync(fam.GThread);
+        await member.JoinAsync(fam.GThread);
 
-        // Out of the room by a write that publishes nothing, so her connection is still in the thread's group, and the
-        // part's scope is the whole org's, which visibility alone would show her: only the send-time room check stops it.
+        // Out of the room by a write that publishes nothing, so the member's connection is still in the thread's group, and the
+        // part's scope is the whole org's, which visibility alone would show the member: only the send-time room check stops it.
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             var room = (await session.LoadAsync<Room>(fam.G))!;
@@ -78,9 +78,9 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var id = ArtifactIds.New();
 
         await f.ReplyWithFilesAsync(fam.GThread, turn, "c1", orgScope, id);
-        await SentinelAsync(fam.GThread, jeff, amanda);
+        await SentinelAsync(fam.GThread, owner, member);
 
-        PartIds(jeff).ShouldBe([id]); // control: the member still in the room gets it
-        PartIds(amanda).ShouldBeEmpty();
+        PartIds(owner).ShouldBe([id]); // control: the owner, still in the room, gets it
+        PartIds(member).ShouldBeEmpty();
     }
 }

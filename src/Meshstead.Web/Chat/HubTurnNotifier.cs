@@ -2,6 +2,7 @@ using Marten;
 using Microsoft.AspNetCore.SignalR;
 using Meshstead.Addressing;
 using Meshstead.Agents;
+using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -56,11 +57,13 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     /// <summary>
     /// A part (a shared file) stored after its call's result. Computed per connection at send time: the connection's person must be
     /// in the room now (<see cref="SendAsync"/>) and pass <see cref="VisibilityPolicy.CanSee"/> for the part's own visibility, the
-    /// final visibility of the result that carried it, against the org as it is now. Carries what the chat draws, never the bytes.
+    /// final visibility of the result that carried it, against the org as it is now. Only a part the projection accepts
+    /// (<see cref="ChatArtifact.Accepts"/>) is sent. Carries what the chat draws, never the bytes.
     /// </summary>
     public async Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq)
     {
-        if (registry.InThread(ctx.Thread.Value).Count == 0) return;
+        // Only what a reload would show too: a part the projection rejects has no file to fetch.
+        if (!ChatArtifact.Accepts(part) || registry.InThread(ctx.Thread.Value).Count == 0) return;
 
         OrgSnapshot org;
         await using (var q = store.QuerySession())

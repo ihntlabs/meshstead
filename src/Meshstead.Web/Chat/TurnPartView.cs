@@ -20,10 +20,15 @@ public sealed record PartView(string PartId, string Kind, int KindVersion, strin
 
     public override int GetHashCode() => HashCode.Combine(PartId, Kind, KindVersion, CallId, Summary, Data.GetRawText());
 
-    internal static JsonElement DataOf(string dataJson)
+    internal static JsonElement DataOf(string? dataJson)
     {
-        // A part's data that is not JSON is drawn as null: the part still says what it is by its summary, and a notice never throws.
-        try { return JsonDocument.Parse(dataJson).RootElement.Clone(); }
+        // Data that is missing or not JSON is drawn as null: the part still says what it is by its summary, and this never throws.
+        if (string.IsNullOrWhiteSpace(dataJson)) return JsonSerializer.SerializeToElement<object?>(null);
+        try
+        {
+            using var doc = JsonDocument.Parse(dataJson);
+            return doc.RootElement.Clone();
+        }
         catch (JsonException) { return JsonSerializer.SerializeToElement<object?>(null); }
     }
 }

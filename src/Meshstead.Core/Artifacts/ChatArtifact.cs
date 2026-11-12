@@ -43,6 +43,14 @@ public sealed class ChatArtifact
     public List<Guid> SharedWith { get; set; } = [];
     public bool GuestVisible { get; set; }
     public DateTimeOffset At { get; set; }
+
+    /// <summary>
+    /// Whether the projection makes a <see cref="ChatArtifact"/> of <paramref name="e"/>: a file part, version 1, with an artifact id,
+    /// data <see cref="FilePartData.TryParse"/> accepts, naming that same id, and a display it knows. The hub announces only parts
+    /// that pass, so what is sent live and what a reload shows never disagree. (Whether the id is already taken is not asked: that
+    /// depends on what was stored before.)
+    /// </summary>
+    public static bool Accepts(TurnPartAdded e) => ChatArtifactProjection.ReadFile(e) is not null;
 }
 
 /// <summary>
@@ -61,13 +69,8 @@ public sealed partial class ChatArtifactProjection : MultiStreamProjection<ChatA
         // A part is never edited: the first one with an id is the one kept, whatever thread a later one came from.
         if (snapshot is not null) return snapshot;
 
-        if (e.Data is not TurnPartAdded { Kind: TurnPartKinds.File, KindVersion: TurnPartKinds.FileVersion } part
-            || !ArtifactIds.IsValid(part.PartId)
-            || FilePartData.TryParse(part.DataJson) is not { } data
-            // The bytes are kept under the data's id: a part naming another one would serve a file that is not its own.
-            || data.ArtifactId != part.PartId
-            || DisplayWord(data.Display) is not { } display)
-            return snapshot;
+        if (e.Data is not TurnPartAdded part || ReadFile(part) is not { } file) return snapshot;
+        var (data, display) = file;
 
         return new ChatArtifact
         {
@@ -94,6 +97,18 @@ public sealed partial class ChatArtifactProjection : MultiStreamProjection<ChatA
             GuestVisible = part.GuestVisible,
             At = part.At,
         };
+    }
+
+    internal static (FilePartData Data, string Display)? ReadFile(TurnPartAdded part)
+    {
+        if (part is not { Kind: TurnPartKinds.File, KindVersion: TurnPartKinds.FileVersion }
+            || !ArtifactIds.IsValid(part.PartId)
+            || FilePartData.TryParse(part.DataJson) is not { } data
+            // The bytes are kept under the data's id: a part naming another one would serve a file that is not its own.
+            || data.ArtifactId != part.PartId
+            || DisplayWord(data.Display) is not { } display)
+            return null;
+        return (data, display);
     }
 
     // Spelled out, so renaming an enum member can never change what is stored. TryParse accepts only these three; anything
