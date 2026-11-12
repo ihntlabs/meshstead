@@ -25,6 +25,11 @@ public sealed class ThreadSummaryRecord
     public string Text { get; set; } = "";
     /// <summary>Every tag on what the summary was built from, the summary it folded in included.</summary>
     public List<string> SourceTags { get; set; } = [];
+    /// <summary>
+    /// What it was built from held a record scoped to something other than the thread's room or circle (or the summary it
+    /// folded in did): a turn that reads it has read something private (<see cref="TurnOutputs"/>). False when built before it existed.
+    /// </summary>
+    public bool ReadPrivate { get; set; }
     public DateTimeOffset At { get; set; }
 }
 
@@ -42,6 +47,7 @@ public sealed partial class ThreadSummaryRecordProjection : EventProjection
         UpToVersion = e.Data.UpToVersion,
         Text = e.Data.Text,
         SourceTags = [.. e.Data.SourceTags],
+        ReadPrivate = e.Data.ReadPrivate,
         At = e.Data.At,
     };
 }

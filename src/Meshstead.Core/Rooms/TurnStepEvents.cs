@@ -110,7 +110,12 @@ public sealed record TurnParked(Guid TurnId, DateTimeOffset At) : ITurnEvent;
 /// <summary>The approvals were answered: the turn takes its thread back.</summary>
 public sealed record TurnResumed(Guid TurnId, DateTimeOffset At) : ITurnEvent;
 
-/// <summary>The thread's older history was summarised so the next prompt fits. The summary covers the thread up to <see cref="UpToVersion"/>.</summary>
+/// <summary>
+/// The thread's older history was summarised so the next prompt fits. The summary covers the thread up to
+/// <see cref="UpToVersion"/>. <see cref="ReadPrivate"/>: what it was built from held a record scoped to something other
+/// than the room or circle (<see cref="TurnOutputs.IsPrivate"/>), or the summary it folded in did. An event written
+/// before it existed reads it as false.
+/// </summary>
 public sealed record ThreadCompacted(
     Guid SummaryId,
     Guid ThreadId,
@@ -124,4 +129,5 @@ public sealed record ThreadCompacted(
     string Text,
     List<string> SourceTags,
     TokenUsage? Usage,
-    DateTimeOffset At) : ITurnEvent;
+    DateTimeOffset At,
+    bool ReadPrivate = false) : ITurnEvent;

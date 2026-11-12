@@ -138,7 +138,8 @@ public static class CompactThreadHandler
                 ctx.Audience.Any(p => !circle.People.TryGetValue(p, out var role) || role == CircleRole.Guest),
                 upTo, text, CompactionInput.Tags(woven, upTo, context.Summary?.SourceTags),
                 new TokenUsage(summarizer.Provider, summarizer.Model, response.Usage?.InputTokenCount, response.Usage?.OutputTokenCount, response.Usage?.CachedInputTokenCount),
-                clock.GetUtcNow());
+                clock.GetUtcNow(),
+                ReadPrivate: CompactionInput.ReadPrivate(woven, upTo, context.Summary?.ReadPrivate == true, ctx));
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {

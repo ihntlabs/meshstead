@@ -16,16 +16,17 @@ public static class TurnOutputs
 
     /// <summary>
     /// <paramref name="own"/>, the visibility the output has by itself, with <paramref name="read"/> (the tags of what
-    /// the turn has read) added. When <paramref name="readPrivate"/>, it is narrowed to the turn's audience: the speaker,
-    /// shared with everyone else the turn spoke to. A person-scoped output stays that person's, its shares cut to the
-    /// audience. Nothing here widens <paramref name="own"/>.
+    /// the turn has read) added. When <paramref name="readPrivate"/>, an output as wide as the turn's room or its circle
+    /// (both hold the whole audience) is narrowed to exactly the turn's audience: the speaker, shared with everyone else
+    /// the turn spoke to. Any other scope (a person's, another room's) is kept as the tool gave it, with its shares cut
+    /// to the audience. Nothing here widens <paramref name="own"/>.
     /// </summary>
     public static Visibility For(Visibility own, TurnContext ctx, IEnumerable<string> read, bool readPrivate)
     {
         var tags = own.Tags.Concat(read).ToHashSet(StringComparer.Ordinal);
         if (!readPrivate) return own with { Tags = tags };
-        if (own.Scope.Kind == ScopeKind.Person)
-            return own with { Tags = tags, SharedWith = own.SharedWith.Where(ctx.Audience.Contains).ToHashSet() };
-        return new Visibility(Scope.Person(ctx.Speaker), tags, ctx.Audience.Where(p => p != ctx.Speaker).ToHashSet(), false);
+        if (own.Scope == Scope.Room(ctx.Room) || own.Scope == Scope.Circle(ctx.Circle))
+            return new Visibility(Scope.Person(ctx.Speaker), tags, ctx.Audience.Where(p => p != ctx.Speaker).ToHashSet(), false);
+        return own with { Tags = tags, SharedWith = own.SharedWith.Where(ctx.Audience.Contains).ToHashSet() };
     }
 }

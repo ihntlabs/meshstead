@@ -72,6 +72,9 @@ public static class PromptBuilder
     /// way every time, so the system head stays byte-identical for the same people.
     /// With <paramref name="summary"/>, the summary of the older history follows the head as a user message
     /// (<see cref="SummaryPrefix"/> and the text), and the history after it; the head itself does not change.
+    /// With <paramref name="ownTurnExempt"/> (the default), the turn being decided keeps what it said and asked beside a
+    /// withheld call. The caller turns it off once the turn has read something private: the audience can change between
+    /// steps, and its words may then carry what a newcomer must not see.
     /// </summary>
     public static IList<ChatMessage> Build(
         TurnContext ctx,
@@ -84,7 +87,8 @@ public static class PromptBuilder
         IReadOnlyList<TurnStepRecord>? steps = null,
         bool toolsOffered = false,
         IReadOnlyDictionary<PersonId, string>? timeZones = null,
-        string? summary = null)
+        string? summary = null,
+        bool ownTurnExempt = true)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -108,12 +112,13 @@ public static class PromptBuilder
         if (summary is not null) messages.Add(new ChatMessage(ChatRole.User, SummaryPrefix + summary));
         // Fail closed even for steps the reader did not cut: a withheld call takes its step's words with it (StepWithholding).
         // The turn being decided keeps its own steps' words: they came from what this audience may see.
-        var own = StepWithholding.Apply([.. (steps ?? []).Where(s => s.Agent == agent.Id)], exempt: s => s.TurnId == ctx.Turn.Value);
+        bool Live(TurnStepRecord s) => ownTurnExempt && s.TurnId == ctx.Turn.Value;
+        var own = StepWithholding.Apply([.. (steps ?? []).Where(s => s.Agent == agent.Id)], exempt: Live);
         foreach (var entry in PromptHistory.Weave(history, own))
         {
             if (entry.Step is { } step)
             {
-                AddStep(messages, step, live: step.TurnId == ctx.Turn.Value);
+                AddStep(messages, step, live: Live(step));
                 continue;
             }
             var m = entry.Message!;

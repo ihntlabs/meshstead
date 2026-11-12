@@ -391,6 +391,25 @@ public class PromptBuilderTests
     }
 
     [Fact]
+    public void once_the_turn_has_read_something_private_it_is_held_to_the_same_rule_as_any_other()
+    {
+        var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");
+        var withheld = Done("c1", "secret");
+        withheld.ArgumentsJson = """{"text":"own-args"}""";
+        withheld.Withheld = true;
+        withheld.Content = null;
+        var ctx = Ctx(Jeff, Jeff, Amanda);
+        var own = Step(trigger, "jules", 1, withheld);
+        own.TurnId = ctx.Turn.Value;
+        own.Text = "own-text";
+
+        var prompt = PromptBuilder.Build(ctx, Jules, Names, [trigger], steps: [own], ownTurnExempt: false);
+
+        prompt[2].Contents.OfType<TextContent>().ShouldBeEmpty();
+        prompt[2].Contents.OfType<FunctionCallContent>().ShouldHaveSingleItem().Arguments.ShouldBeEmpty();
+    }
+
+    [Fact]
     public void a_call_with_unreadable_arguments_still_gets_its_call_and_its_result()
     {
         var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");

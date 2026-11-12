@@ -4,7 +4,9 @@ using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Meshstead.Turns;
+using Meshstead.Web.Tests.Api;
 using Microsoft.Extensions.AI;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Leak;
 
@@ -19,7 +21,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private static readonly string[] AgentTools = ["terminal", "echo_tool", "read_file", "write_file"];
+    private static readonly string[] AgentTools = ["terminal", "echo_tool", "read_file", "write_file", "room_danger_tool"];
 
     private static string Echo(string text) => JsonSerializer.Serialize(new { text });
     private static string Command(string command) => JsonSerializer.Serialize(new { command });
@@ -188,5 +190,135 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var asLater = (await reader.ReadContextAsync(new ThreadId(fam.GThread), audience, circle, default, new TurnId(Guid.NewGuid()))).Steps.Single(s => s.TurnId == turn);
         asLater.Text.ShouldBeNull();
         asLater.Calls.ShouldHaveSingleItem().ArgumentsJson.ShouldBe(StepWithholding.NoArguments);
+    }
+
+    /// <summary>
+    /// Jeff alone in a room: step 1 reads his workspace (the code), step 2 says it and passes it on, then step 3. With
+    /// <paramref name="amandaJoins"/>, Amanda is added while step 2's command runs. Returns step 3's prompt.
+    /// </summary>
+    private async Task<IList<ChatMessage>> ThirdStepAsync(bool amandaJoins)
+    {
+        var fam = await FamilyAsync();
+        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        f.Sandbox.OnRun = (_, request) =>
+        {
+            if (request.Command.StartsWith("echo", StringComparison.Ordinal) && amandaJoins)
+                SetPeopleAsync(fam.Jeff, room, fam.Jeff, fam.Amanda).GetAwaiter().GetResult();
+            return new RunResult(0, request.Command == "cat notes.txt" ? "the code is 9090" : "", "", false, false);
+        };
+        var before = f.Model.Calls.Count;
+        f.Model.Script(
+            new FakeStep(Calls: [new FakeCall("c1", "terminal", Command("cat notes.txt"))]),
+            new FakeStep("Noting code-9191.", Calls: [new FakeCall("c2", "terminal", Command("echo code-9292 >> log.txt"))]),
+            new FakeStep("done"));
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules what's the code?");
+        return f.Model.Calls[before + 2];
+    }
+
+    [Fact]
+    public async Task someone_who_joins_mid_turn_is_not_shown_what_the_turn_said_after_a_private_read()
+    {
+        var third = (await ThirdStepAsync(amandaJoins: true)).Everything().ToList();
+
+        third.ShouldNotContain(t => t.Contains("9090") || t.Contains("code-9191") || t.Contains("code-9292"));
+    }
+
+    [Fact]
+    public async Task with_no_one_joining_a_turn_still_sees_its_own_calls_after_a_private_read()
+    {
+        var third = (await ThirdStepAsync(amandaJoins: false)).Everything().ToList();
+
+        third.ShouldContain(t => t.Contains("code-9191"));
+        third.ShouldContain(t => t.Contains("code-9292"));
+        third.ShouldContain(t => t.Contains("9090"));
+    }
+
+    [Fact]
+    public async Task a_later_turn_that_reads_only_a_summary_of_something_private_replies_privately()
+    {
+        var fam = await FamilyAsync();
+        await f.SetContextWindowAsync(1_000);
+        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Corner", [fam.Jeff], ["jules"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        await f.SeedMessageAsync(thread, fam.Jeff, "secret 4242", scope: $"person:{fam.Jeff}");
+        await f.SeedLongAsync(thread, fam.Jeff);
+        f.UseBigSummarizer();
+        f.Model.Script(new FakeStep("SUMMARY with 4242"), new FakeStep("first answer", InputTokens: 300));
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules what now?");
+        (await f.ThreadEventsAsync(thread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().ReadPrivate.ShouldBeTrue();
+
+        var before = f.Model.Calls.Count;
+        f.Model.Script(new FakeStep("reply-6464"));
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules and then?");
+
+        // What it read was the summary, not the message.
+        var prompt = f.Model.Calls[before].Everything().ToList();
+        prompt.ShouldContain(t => t.Contains("SUMMARY with 4242"));
+        prompt.ShouldNotContain(t => t.Contains("secret 4242"));
+        (await ReplyAsync(thread, "reply-6464")).Scope.ShouldBe($"person:{fam.Jeff}");
+    }
+
+    [Fact]
+    public async Task a_summary_of_room_records_only_leaves_the_reply_the_rooms()
+    {
+        var fam = await FamilyAsync();
+        await f.SetContextWindowAsync(1_000);
+        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Corner", [fam.Jeff], ["jules"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        await f.SeedLongAsync(thread, fam.Jeff);
+        f.UseBigSummarizer();
+        f.Model.Script(new FakeStep("SUMMARY"), new FakeStep("first answer", InputTokens: 300));
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules what now?");
+        (await f.ThreadEventsAsync(thread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().ReadPrivate.ShouldBeFalse();
+
+        f.Model.Script(new FakeStep("reply-6565"));
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules and then?");
+
+        (await ReplyAsync(thread, "reply-6565")).Scope.ShouldBe($"room:{room}");
+    }
+
+    [Fact]
+    public async Task an_approved_call_of_a_turn_that_read_something_private_is_private_too()
+    {
+        var fam = await FamilyAsync();
+        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", false, false);
+        f.Model.Script(
+            new FakeStep(Calls: [new FakeCall("c1", "terminal", Command("cat notes.txt"))]),
+            new FakeStep(Calls: [new FakeCall("c2", "room_danger_tool", "{}")]));
+        f.Model.Reply = _ => "all done";
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules use the code");
+        var asked = (await f.ThreadEventsAsync(thread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Jeff);
+                s.Post.Url($"/api/threads/{thread}/approvals/{asked.TurnId}/{asked.CallId}/grant");
+                s.StatusCodeShouldBe(204);
+            })));
+
+        // The tool says the room's; the turn had read Jeff's workspace first.
+        var granted = (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
+        granted.Content.ShouldBe("done to the room");
+        granted.Scope.ShouldBe($"person:{fam.Jeff}");
+    }
+
+    [Fact]
+    public async Task a_refusal_carries_what_the_turn_had_read()
+    {
+        var fam = await FamilyAsync();
+        await WorkVisibleToAsync(fam.Jeff, fam.Jeff, fam.Amanda);
+        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the launch code is in the work notes", tags: ["work"]);
+        // A tool name the model made up can carry what it read.
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "launch_4242_tool", "{}")]), new FakeStep("done"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules launch it");
+
+        var refused = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        refused.Outcome.ShouldBe(ToolOutcome.Refused);
+        refused.Content.ShouldContain("launch_4242_tool");
+        refused.Tags.ShouldBe(["work"]);
     }
 }

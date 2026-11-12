@@ -146,17 +146,21 @@ public static class DecideNextHandler
         {
             timeout.CancelAfter(settings.Timeout);
 
-            var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, circle, timeout.Token, ctx.Turn);
+            // The turn keeps its own steps' words only while it has read nothing private: after that, someone who joined
+            // since its last step would be shown them.
+            var ownTurnExempt = !record.ReadPrivate;
+            var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, circle, timeout.Token, ownTurnExempt ? ctx.Turn : null);
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: optional);
             var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);
             var steps = woven.Select(e => e.Step).OfType<TurnStepRecord>().ToList();
             // What the step reads includes the summary, so its tags go on the step (and on any approval card it makes).
             sourceTags = SourceTags(history, steps, context.Summary);
-            readPrivate = ReadPrivate(history, steps, ctx);
+            readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
             // The tool-results rule depends only on the agent's tools and what the prompt holds, never on the
             // step, so the system head stays byte-identical from step to step (the provider's cache stays warm).
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
-                steps, toolsOffered: agentTools.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text);
+                steps, toolsOffered: agentTools.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
+                ownTurnExempt: ownTurnExempt);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 

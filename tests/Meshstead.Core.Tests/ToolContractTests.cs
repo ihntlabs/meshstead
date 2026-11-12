@@ -212,4 +212,20 @@ public class ToolContractTests
         record = projection.Evolve(record, turn, new JasperFx.Events.Event<TurnStepDecided>(Step(3, false)));
         record.ReadPrivate.ShouldBeTrue();
     }
+
+    [Fact]
+    public void a_summary_written_before_read_private_reads_as_not_private()
+    {
+        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var marten = new Marten.StoreOptions().Serializer();
+        var json = marten.ToJson(new ThreadCompacted(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "jules",
+            [Guid.NewGuid()], false, 7, "SUMMARY", ["work"], null, now, ReadPrivate: true));
+        json.ShouldContain("\"ReadPrivate\"", Case.Insensitive);
+
+        var old = marten.FromJson<ThreadCompacted>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadPrivate"))));
+
+        old.ReadPrivate.ShouldBeFalse();
+        old.Text.ShouldBe("SUMMARY");
+        old.SourceTags.ShouldBe(["work"]);
+    }
 }
