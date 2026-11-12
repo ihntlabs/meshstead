@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meshstead.Artifacts;
 using Meshstead.Tools;
 
 namespace Meshstead.Web.Tests;
@@ -34,10 +35,11 @@ public sealed class TestTools
     public HeldTool Held { get; } = new();
     public EchoWriteTool EchoWrite { get; } = new();
     public FakeSearchTool FakeSearch { get; } = new();
+    public FileTool Files { get; } = new();
 
     public IEnumerable<ITool> All =>
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
-            Long, LongAsk, Held, EchoWrite, FakeSearch];
+            Long, LongAsk, Held, EchoWrite, FakeSearch, Files];
 
     /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
     public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
@@ -73,6 +75,7 @@ public sealed class TestTools
         Long.Gate.Reset();
         LongAsk.Gate.Reset();
         Held.Gate.Reset();
+        Files.Reset();
     }
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
@@ -98,6 +101,55 @@ public sealed class TestTools
             using var args = JsonDocument.Parse(call.ArgumentsJson);
             var text = args.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
             return Task.FromResult(ToolResult.Ok(text, Room(ctx)));
+        }
+    }
+
+    /// <summary>
+    /// Read. Writes each of <see cref="Files"/> through <see cref="IArtifactFileStore"/> under the call's thread (none of
+    /// <see cref="Unwritten"/>'s), and answers <see cref="Outcome"/> with <see cref="Content"/>, scoped to the room, with a
+    /// <see cref="FileOutput"/> for each, in order, then <see cref="Extra"/>. <see cref="Ids"/> holds the ids it handed out.
+    /// Called with <c>{"private":true}</c>, it writes nothing and answers for the speaker, shared with the rest of the audience.
+    /// </summary>
+    public sealed class FileTool() : TestTool("file_tool", ToolEffect.Read, """{"type":"object","properties":{"private":{"type":"boolean"}}}""")
+    {
+        public List<(byte[] Bytes, string Title)> Files = [];
+        public HashSet<int> Unwritten = [];
+        public List<ToolOutput> Extra = [];
+        public ToolOutcome Outcome = ToolOutcome.Succeeded;
+        public string Content = "made it";
+        public List<string> Ids = [];
+
+        public void Reset()
+        {
+            Files = [];
+            Unwritten = [];
+            Extra = [];
+            Outcome = ToolOutcome.Succeeded;
+            Content = "made it";
+            Ids = [];
+        }
+
+        public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            using (var args = JsonDocument.Parse(call.ArgumentsJson))
+            {
+                if (args.RootElement.TryGetProperty("private", out var p) && p.ValueKind == JsonValueKind.True)
+                    return new ToolResult(ToolOutcome.Succeeded, "for the speaker",
+                        Visibility.Of(Scope.Person(ctx.Speaker)) with { SharedWith = ctx.Audience.Where(a => a != ctx.Speaker).ToHashSet() });
+            }
+
+            var store = services.GetRequiredService<IArtifactFileStore>();
+            var outputs = new List<ToolOutput>();
+            for (var i = 0; i < Files.Count; i++)
+            {
+                var id = ArtifactIds.New();
+                if (!Unwritten.Contains(i))
+                    await store.WriteAsync(ctx.Thread.Value, id, new MemoryStream(Files[i].Bytes), long.MaxValue, ct);
+                Ids.Add(id);
+                outputs.Add(new FileOutput(id, Files[i].Title));
+            }
+            outputs.AddRange(Extra);
+            return new ToolResult(Outcome, Content, Room(ctx)) { Outputs = outputs };
         }
     }
 

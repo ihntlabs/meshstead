@@ -39,9 +39,26 @@ public sealed record ToolCall(string CallId, string Tool, string ArgumentsJson);
 /// <summary>What a tool returned, and who may see it.</summary>
 public sealed record ToolResult(ToolOutcome Outcome, string Content, Visibility Visibility)
 {
+    /// <summary>
+    /// What the result shows in the chat besides its text: a file, say. A tool only proposes these. The tools module checks
+    /// each one (<c>ToolOutputChecks</c>) and decides what it is and where it came from, and only a result that succeeded
+    /// shows any: a failed one's files are deleted. Each one shown is for exactly who may see the result.
+    /// </summary>
+    public IReadOnlyList<ToolOutput> Outputs { get; init; } = [];
+
     public static ToolResult Ok(string content, Visibility visibility) => new(ToolOutcome.Succeeded, content, visibility);
     public static ToolResult Fail(string message, Visibility visibility) => new(ToolOutcome.Failed, message, visibility);
 }
+
+/// <summary>Something a tool result shows in the chat besides its text (<see cref="ToolResult.Outputs"/>).</summary>
+public abstract record ToolOutput;
+
+/// <summary>
+/// A file the tool has already stored under <see cref="ArtifactId"/> for the call's thread (<c>IArtifactFileStore</c>).
+/// <see cref="Title"/> is the tool's suggestion. Its type, size, hash and provenance are worked out by the server from the
+/// stored bytes and the tool's name, never taken from the tool.
+/// </summary>
+public sealed record FileOutput(string ArtifactId, string Title) : ToolOutput;
 
 /// <summary>
 /// Why a call must be approved before it runs, and what it acts on. <see cref="Target"/> is the scope of

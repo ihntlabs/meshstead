@@ -183,6 +183,11 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         CommitFailure.Disarm();
         Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;
         Host.Services.GetRequiredService<ToolSettings>().MaxArtifactChars = new ToolSettings().MaxArtifactChars;
+        var artifacts = Host.Services.GetRequiredService<Meshstead.Artifacts.ArtifactSettings>();
+        var artifactDefaults = new Meshstead.Artifacts.ArtifactSettings();
+        artifacts.MaxFileBytes = artifactDefaults.MaxFileBytes;
+        artifacts.MaxFilesPerTurn = artifactDefaults.MaxFilesPerTurn;
+        artifacts.MaxThreadBytes = artifactDefaults.MaxThreadBytes;
         var turns = Host.Services.GetRequiredService<TurnSettings>();
         turns.Timeout = TurnSettings.DefaultTimeout;
         turns.CommitDelays = CommitRetry.ProductionDelays;

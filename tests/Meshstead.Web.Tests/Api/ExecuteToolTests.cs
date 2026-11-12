@@ -1,6 +1,11 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
 using Marten;
 using Microsoft.Extensions.Logging;
+using Meshstead.Artifacts;
 using Meshstead.Messages;
+using Meshstead.Rooms;
 using Meshstead.Tools;
 using Wolverine;
 using Wolverine.Runtime.Handlers;
@@ -502,5 +507,222 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         var read = await ExecutedAsync(Call("echo_tool", """{"text":"still"}""", callId: "call_2", startBy: late));
         read.Outcome.ShouldBe(ToolOutcome.Succeeded);
         read.Content.ShouldBe("still");
+    }
+
+    // --- Tool outputs (files a result shows in the chat) ---
+
+    private static byte[] Text(string text) => Encoding.UTF8.GetBytes(text);
+    private static readonly byte[] Html = Text("<!doctype html><html><body><p>hi</p></body></html>");
+
+    private Task<Stream?> StoredAsync(string id) =>
+        f.Host.Services.GetRequiredService<IArtifactFileStore>().OpenReadAsync(_thread, id, CancellationToken.None);
+
+    private async Task<bool> HasBytesAsync(string id)
+    {
+        await using var stream = await StoredAsync(id);
+        return stream is not null;
+    }
+
+    private static string NotShown(string title, string reason) => $"The file '{title}' was not shown: {reason}.";
+
+    /// <summary>An output of a kind the server has never heard of.</summary>
+    private sealed record OddOutput(string What) : ToolOutput;
+
+    [Fact]
+    public async Task a_failed_result_adds_no_part_and_deletes_its_bytes()
+    {
+        Tools.Files.Files = [(Text("half done"), "half.txt")];
+        Tools.Files.Outcome = ToolOutcome.Failed;
+        Tools.Files.Content = "it broke";
+
+        var failed = await ExecutedAsync(Call("file_tool"));
+
+        failed.Outcome.ShouldBe(ToolOutcome.Failed);
+        failed.Parts.ShouldBeNull();
+        failed.Content.ShouldBe("it broke");
+        (await HasBytesAsync(Tools.Files.Ids.ShouldHaveSingleItem())).ShouldBeFalse();
+
+        // Control: the same file on a result that succeeded is shown, and its bytes stay.
+        Tools.Files.Outcome = ToolOutcome.Succeeded;
+        Tools.Files.Ids = [];
+        var ok = await ExecutedAsync(Call("file_tool", callId: "call_2"));
+        ok.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(Tools.Files.Ids.ShouldHaveSingleItem());
+        (await HasBytesAsync(Tools.Files.Ids[0])).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task an_output_whose_bytes_are_missing_is_not_shown_and_the_model_is_told()
+    {
+        Tools.Files.Files = [(Text("gone"), "lost.txt"), (Text("here"), "kept.txt")];
+        Tools.Files.Unwritten = [0];
+
+        var reply = await ExecutedAsync(Call("file_tool"));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(Tools.Files.Ids[1]);
+        reply.Content.ShouldBe("made it\n" + NotShown("lost.txt", "its bytes were not found"));
+    }
+
+    [Fact]
+    public async Task an_id_that_is_not_ours_or_an_output_of_an_unknown_kind_is_not_shown_and_said()
+    {
+        Tools.Files.Files = [(Text("fine"), "fine.txt")];
+        Tools.Files.Extra = [new FileOutput("../" + ArtifactIds.New()[3..], "escape.txt"), new OddOutput("a card"), new FileOutput(null!, "none.txt")];
+
+        var reply = await ExecutedAsync(Call("file_tool"));
+
+        reply.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(Tools.Files.Ids[0]);
+        reply.Content.ShouldBe(string.Join("\n", "made it",
+            NotShown("escape.txt", "its bytes were not found"),
+            "An output of a kind this server doesn't know was not shown.",
+            NotShown("none.txt", "its bytes were not found")));
+    }
+
+    [Fact]
+    public async Task eleven_outputs_on_one_result_show_ten()
+    {
+        f.Host.Services.GetRequiredService<ArtifactSettings>().MaxFilesPerTurn.ShouldBe(10);
+        Tools.Files.Files = [.. Enumerable.Range(1, 11).Select(i => (Text($"file {i}"), $"f{i}.txt"))];
+
+        var reply = await ExecutedAsync(Call("file_tool"));
+
+        reply.Parts.ShouldNotBeNull().Select(p => p.PartId).ShouldBe(Tools.Files.Ids.Take(10));
+        reply.Content.ShouldBe("made it\n" + NotShown("f11.txt", "this result already shows 10 files, the most one result may show"));
+        (await HasBytesAsync(Tools.Files.Ids[10])).ShouldBeFalse();
+        (await HasBytesAsync(Tools.Files.Ids[9])).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task a_repeated_id_on_one_result_is_shown_once_and_its_bytes_are_kept()
+    {
+        var id = ArtifactIds.New();
+        await f.Host.Services.GetRequiredService<IArtifactFileStore>().WriteAsync(_thread, id, new MemoryStream(Text("once")), 100, CancellationToken.None);
+        // The same file named twice, at a limit of one: it is not counted twice, nor deleted as if the second had failed.
+        f.Host.Services.GetRequiredService<ArtifactSettings>().MaxFilesPerTurn = 1;
+        Tools.Files.Extra = [new FileOutput(id, "once.txt"), new FileOutput(id, "again.txt")];
+
+        var reply = await ExecutedAsync(Call("file_tool"));
+
+        var part = reply.Parts.ShouldNotBeNull().ShouldHaveSingleItem();
+        part.PartId.ShouldBe(id);
+        FilePartData.TryParse(part.DataJson).ShouldNotBeNull().Title.ShouldBe("once.txt");
+        reply.Content.ShouldBe("made it");
+        (await HasBytesAsync(id)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task a_file_over_the_size_limit_is_not_shown_and_its_bytes_are_deleted()
+    {
+        f.Host.Services.GetRequiredService<ArtifactSettings>().MaxFileBytes = 1_000;
+        Tools.Files.Files = [(new byte[1_000], "exact.bin"), (new byte[1_001], "over.bin")];
+
+        var reply = await ExecutedAsync(Call("file_tool"));
+
+        var part = reply.Parts.ShouldNotBeNull().ShouldHaveSingleItem();
+        part.PartId.ShouldBe(Tools.Files.Ids[0]);
+        FilePartData.TryParse(part.DataJson).ShouldNotBeNull().Size.ShouldBe(1_000);
+        reply.Content.ShouldBe("made it\n" + NotShown("over.bin", "it is larger than 1000 bytes, the most one shared file may be"));
+        (await HasBytesAsync(Tools.Files.Ids[1])).ShouldBeFalse();
+        (await HasBytesAsync(Tools.Files.Ids[0])).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task the_server_not_the_tool_decides_type_size_hash_and_provenance()
+    {
+        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, 4 };
+        // The tool calls HTML a picture; the second title is all marks that hide or reverse text, the third has a slash.
+        Tools.Files.Files = [(Html, "x.png"), (png, "‮​ "), (Text("{\"a\":1}"), "notes/../data.json")];
+
+        var reply = await ExecutedAsync(Call("file_tool"));
+
+        var parts = reply.Parts.ShouldNotBeNull();
+        parts.Count.ShouldBe(3);
+        parts.ShouldAllBe(p => p.Kind == TurnPartKinds.File && p.KindVersion == TurnPartKinds.FileVersion);
+
+        var html = FilePartData.TryParse(parts[0].DataJson).ShouldNotBeNull();
+        parts[0].PartId.ShouldBe(Tools.Files.Ids[0]);
+        html.ArtifactId.ShouldBe(Tools.Files.Ids[0]);
+        html.Title.ShouldBe("x.png");
+        html.MediaType.ShouldBe("text/plain");
+        html.Display.ShouldBe(FileDisplay.Text);
+        html.Source.ShouldBeTrue();
+        html.Size.ShouldBe(Html.Length);
+        html.Sha256.ShouldBe(Convert.ToHexStringLower(SHA256.HashData(Html)));
+        html.Provenance.ShouldBe(FileProvenance.FromTool("file_tool"));
+        html.Provenance.Class.ShouldBe("supplied");
+        html.Provenance.By.ShouldBe("tool");
+        html.Provenance.Label.ShouldBe("Fetched by file_tool");
+        parts[0].Summary.ShouldBe($"File: x.png, {Html.Length} bytes, fetched by file_tool");
+        parts[0].Summary.ShouldBe(html.Summary());
+        parts[0].DataJson.ShouldBe(html.ToJson());
+
+        var image = FilePartData.TryParse(parts[1].DataJson).ShouldNotBeNull();
+        image.MediaType.ShouldBe("image/png");
+        image.Display.ShouldBe(FileDisplay.Image);
+        // Nothing was left of the title: the file's own name, its id.
+        image.Title.ShouldBe(Tools.Files.Ids[1]);
+
+        var json = FilePartData.TryParse(parts[2].DataJson).ShouldNotBeNull();
+        json.MediaType.ShouldBe("application/json");
+        json.Title.ShouldBe("notes-..-data.json");
+    }
+
+    [Fact]
+    public async Task a_long_result_with_a_file_keeps_its_part()
+    {
+        f.Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = 10;
+        Tools.Files.Files = [(Text("kept"), "kept.txt"), (Text("gone"), "lost.txt")];
+        Tools.Files.Unwritten = [1];
+        Tools.Files.Content = "0123456789";
+
+        // A turn that read something private: narrowed on the way out, on the spilled path.
+        var reply = await ExecutedAsync(Call("file_tool") with { ReadPrivate = true });
+
+        reply.Truncated.ShouldBeTrue();
+        reply.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(Tools.Files.Ids[0]);
+        // The note made it too long: it was added before the length was checked, so it is in the artifact, not the prompt.
+        reply.Content.ShouldStartWith("0123456789\n[Result cut at 10 characters.");
+        var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
+        artifact.Text.ShouldBe("0123456789\n" + NotShown("lost.txt", "its bytes were not found"));
+        artifact.Scope.ShouldBe(reply.Scope);
+        reply.Scope.ShouldNotBe(RoomScope);
+    }
+
+    [Fact]
+    public async Task a_narrowed_result_keeps_its_parts()
+    {
+        Tools.Files.Files = [(Text("kept"), "kept.txt")];
+
+        var reply = await ExecutedAsync(Call("file_tool") with { ReadPrivate = true });
+
+        reply.Scope.ShouldNotBe(RoomScope);
+        reply.Truncated.ShouldBeFalse();
+        reply.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(Tools.Files.Ids[0]);
+    }
+
+    [Fact]
+    public void a_tool_executed_without_parts_reads_as_none()
+    {
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var part = new PartOutput(ArtifactIds.New(), TurnPartKinds.File, TurnPartKinds.FileVersion, "File: a.txt, 1 bytes, fetched by x", "{}");
+        var message = new ToolExecuted(_thread, _turn, 2, "c1", ToolOutcome.Succeeded, "done", RoomScope, ["work"], [_jeff], false, false, [part]);
+        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
+        json.ShouldContain("\"Parts\"", Case.Insensitive);
+
+        // As a message from before the field was written: no Parts property at all.
+        var node = JsonNode.Parse(json)!.AsObject();
+        var key = node.Select(p => p.Key).Single(k => k.Equals("Parts", StringComparison.OrdinalIgnoreCase));
+        node.Remove(key);
+        var old = wolverine.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(node.ToJsonString()) })
+            .ShouldBeOfType<ToolExecuted>();
+        old.Parts.ShouldBeNull();
+        old.Content.ShouldBe("done");
+        old.Step.ShouldBe(2);
+        old.Tags.ShouldBe(["work"]);
+        old.SharedWith.ShouldBe([_jeff]);
+
+        // Control: today's message keeps them.
+        var current = wolverine.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ToolExecuted>();
+        current.Parts.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(part);
     }
 }

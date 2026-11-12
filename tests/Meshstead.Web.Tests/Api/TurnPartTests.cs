@@ -4,6 +4,7 @@ using Meshstead.Circles;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Tools;
+using Wolverine.Tracking;
 using static Meshstead.Web.Tests.ArtifactTestData;
 using static Meshstead.Web.Tests.ListTestData;
 
@@ -11,8 +12,8 @@ namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
 /// A part a tool result carried (<see cref="TurnPartAdded"/>) is stored on the thread, and a file part projects one
-/// <see cref="ChatArtifact"/>, read only through <see cref="ChatArtifactStore"/>. Events are appended straight to a seeded
-/// thread: the handler that appends them in a turn comes later.
+/// <see cref="ChatArtifact"/>, read only through <see cref="ChatArtifactStore"/>. Most events are appended straight to a seeded
+/// thread; the tests at the end run a turn whose tool shows a file, so the part is appended by the reply's handler.
 /// </summary>
 [Collection("meshstead")]
 public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
@@ -475,5 +476,157 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await InScopeAsync(sp => sp.GetRequiredService<ChatArtifactStore>().UsageAsync(s.Thread, turn, CancellationToken.None)))
             .ShouldBe((2, 4_300L));
+    }
+
+    // --- Parts appended by the reply's handler ---
+
+    private static FakeStep Calling(params FakeCall[] calls) => new(Calls: calls);
+
+    /// <summary>Each of the thread's events with the transaction that committed it, in stream order.</summary>
+    private async Task<List<(string Type, long Version, string Tx)>> CommitsAsync(Guid thread)
+    {
+        var schema = f.Host.DocumentStore().Options.Events.DatabaseSchemaName;
+        await using var connection = new Npgsql.NpgsqlConnection(f.ConnectionString);
+        await connection.OpenAsync();
+        await using var read = new Npgsql.NpgsqlCommand(
+            $"select type, version, xmin::text from {schema}.mt_events where stream_id = @s order by version", connection);
+        read.Parameters.AddWithValue("s", thread);
+        await using var row = await read.ExecuteReaderAsync();
+        var rows = new List<(string, long, string)>();
+        while (await row.ReadAsync()) rows.Add((row.GetString(0), row.GetInt64(1), row.GetString(2)));
+        return rows;
+    }
+
+    [Fact]
+    public async Task a_tools_file_output_becomes_a_part_after_its_completion()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["file_tool"]);
+        f.Tools.Files.Files = [(System.Text.Encoding.UTF8.GetBytes("hello"), "notes.txt")];
+        f.Model.Script(Calling(new FakeCall("c1", "file_tool", "{}")), new FakeStep("done"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "make a file");
+
+        var id = f.Tools.Files.Ids.ShouldHaveSingleItem();
+        var events = (await f.ThreadEventsAsync(fam.PJThread)).ToList();
+        var at = events.FindIndex(e => e is ToolCallCompleted);
+        var completed = events[at].ShouldBeOfType<ToolCallCompleted>();
+        completed.Content.ShouldBe("made it");
+        var part = events[at + 1].ShouldBeOfType<TurnPartAdded>();
+        events.OfType<TurnPartAdded>().ShouldHaveSingleItem();
+        part.PartId.ShouldBe(id);
+        part.TurnId.ShouldBe(completed.TurnId);
+        part.Step.ShouldBe(completed.Step);
+        part.CallId.ShouldBe("c1");
+        part.Kind.ShouldBe(TurnPartKinds.File);
+        part.KindVersion.ShouldBe(TurnPartKinds.FileVersion);
+        part.Summary.ShouldBe("File: notes.txt, 5 bytes, fetched by file_tool");
+        part.Scope.ShouldBe($"room:{fam.PJ}");
+        part.Scope.ShouldBe(completed.Scope);
+
+        // In the same write as the completion: one transaction, one version after it.
+        var commits = await CommitsAsync(fam.PJThread);
+        var c = commits.Single(r => r.Type == "tool_call_completed");
+        var p = commits.Single(r => r.Type == "turn_part_added");
+        p.Version.ShouldBe(c.Version + 1);
+        p.Tx.ShouldBe(c.Tx);
+
+        var artifact = (await LoadAsync(id)).ShouldNotBeNull();
+        artifact.ThreadId.ShouldBe(fam.PJThread);
+        artifact.Seq.ShouldBe(p.Version);
+        artifact.Title.ShouldBe("notes.txt");
+    }
+
+    [Fact]
+    public async Task a_part_carries_its_results_final_visibility()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["file_tool"]);
+        f.Tools.Files.Files = [(System.Text.Encoding.UTF8.GetBytes("for us"), "ours.txt")];
+        // Step 1 reads something that is the speaker's, shared with the room's other person: the turn has read privately.
+        // Step 2's tool says the room may see its file; the result, and so its part, is narrowed to the two of them.
+        f.Model.Script(
+            Calling(new FakeCall("c1", "file_tool", """{"private":true}""")),
+            Calling(new FakeCall("c2", "file_tool", "{}")),
+            new FakeStep("done"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules make us a file");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        var completed = events.OfType<ToolCallCompleted>().Single(e => e.CallId == "c2");
+        completed.Scope.ShouldBe($"person:{fam.Jeff}");
+        completed.SharedWith.ShouldBe([fam.Amanda]);
+
+        var part = events.OfType<TurnPartAdded>().ShouldHaveSingleItem();
+        part.CallId.ShouldBe("c2");
+        part.Scope.ShouldNotBe($"room:{fam.G}");
+        part.Scope.ShouldBe(completed.Scope);
+        part.SharedWith.ShouldBe(completed.SharedWith);
+        part.Tags.ShouldBe(completed.Tags);
+        part.GuestVisible.ShouldBe(completed.GuestVisible);
+
+        var artifact = (await LoadAsync(part.PartId)).ShouldNotBeNull();
+        artifact.Scope.ShouldBe($"person:{fam.Jeff}");
+        artifact.SharedWith.ShouldBe([fam.Amanda]);
+    }
+
+    /// <summary>A running turn whose step 1 asked for two calls, so that one reply leaves it running.</summary>
+    private async Task<(Seeded S, Guid Turn)> RunningTurnAsync()
+    {
+        var s = await SeedAsync();
+        var trigger = await f.SeedMessageAsync(s.Thread, s.Owner, "share it");
+        var turn = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        await AppendAsync(s.Thread,
+            new TurnStarted(turn, s.Owner, "jules", trigger, At: now, Audience: [s.Owner, s.Member]),
+            new TurnStepDecided(turn, 1, trigger, "jules", null,
+                [new RequestedCall("c1", "file_tool", "{}"), new RequestedCall("c2", "echo_tool", "{}")], null, [], now));
+        return (s, turn);
+    }
+
+    private static PartOutput Output(string id, string? summary = null) =>
+        new(id, TurnPartKinds.File, TurnPartKinds.FileVersion, summary ?? $"File: notes.txt, 12 bytes, fetched by file_tool",
+            (FileData(id) with { Provenance = FileProvenance.FromTool("file_tool") }).ToJson());
+
+    private async Task HandleAsync(ToolExecuted reply) =>
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(reply);
+
+    [Fact]
+    public async Task a_redelivered_reply_adds_its_parts_once()
+    {
+        var (s, turn) = await RunningTurnAsync();
+        var id = ArtifactIds.New();
+        var reply = new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], [], false, false, [Output(id)]);
+
+        await HandleAsync(reply);
+        await HandleAsync(reply);
+
+        var events = await f.ThreadEventsAsync(s.Thread);
+        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
+        events.OfType<TurnPartAdded>().ShouldHaveSingleItem().PartId.ShouldBe(id);
+        (await AllAsync()).ShouldHaveSingleItem().Id.ShouldBe(id);
+
+        // Control: the turn's other call, still open, is written with its part.
+        var other = ArtifactIds.New();
+        await HandleAsync(reply with { CallId = "c2", Parts = [Output(other)] });
+        (await f.ThreadEventsAsync(s.Thread)).OfType<TurnPartAdded>().Select(e => e.PartId).ShouldBe([id, other]);
+    }
+
+    [Fact]
+    public async Task a_repeated_part_in_one_reply_is_added_once_and_a_long_summary_is_cut()
+    {
+        var (s, turn) = await RunningTurnAsync();
+        var first = ArtifactIds.New();
+        var second = ArtifactIds.New();
+        var longSummary = "File: " + new string('x', 600);
+        var reply = new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"person:{s.Owner}", ["work"], [s.Member], true, false,
+            [Output(first), Output(second, longSummary), Output(first, "File: again")]);
+
+        await HandleAsync(reply);
+
+        var parts = (await f.ThreadEventsAsync(s.Thread)).OfType<TurnPartAdded>().ToList();
+        parts.Select(e => e.PartId).ShouldBe([first, second]);
+        parts[0].Summary.ShouldBe("File: notes.txt, 12 bytes, fetched by file_tool");
+        parts[1].Summary.ShouldBe(longSummary[..500]);
+        parts.ShouldAllBe(e => e.TurnId == turn && e.Step == 1 && e.CallId == "c1" && e.Scope == $"person:{s.Owner}" && e.GuestVisible);
+        parts.ShouldAllBe(e => e.Tags.SequenceEqual(new[] { "work" }) && e.SharedWith.SequenceEqual(new[] { s.Member }));
     }
 }

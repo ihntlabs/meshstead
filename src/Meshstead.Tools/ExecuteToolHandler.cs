@@ -254,14 +254,43 @@ public static class ExecuteToolHandler
         if (result is null)
             return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave no result.", room), running, false);
         if (result.Visibility is null)
+        {
+            // Nobody may be shown what it made: its files go with it.
+            await ToolOutputChecks.DiscardAsync(result.Outputs, cmd, services);
             return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave a result without saying who may see it.", room), running, false);
+        }
+
+        // What it shows besides its text, checked here; only a result that succeeded shows anything. What wasn't shown is
+        // said in the text, before its length is checked. The parts take the reply's visibility, whatever narrows it later.
+        List<PartOutput> parts = [];
+        var notes = "";
+        if (result.Outcome != ToolOutcome.Succeeded)
+            await ToolOutputChecks.DiscardAsync(result.Outputs, cmd, services);
+        else
+        {
+            try
+            {
+                (parts, notes) = await ToolOutputChecks.CheckAsync(result.Outputs ?? [], cmd, def, services, ct);
+            }
+            catch (Exception)
+            {
+                // Stopped while checking (each file's own failure is a note): the result still goes back, showing none of them.
+                await ToolOutputChecks.DiscardAsync(result.Outputs, cmd, services);
+                parts = [];
+                notes = ToolOutputChecks.Unchecked;
+            }
+        }
+        var shown = parts.Count > 0 ? parts : null;
 
         var text = result.Content ?? "";
+        if (notes.Length > 0)
+            text = text + "\n" + notes;
         if (text.Length <= settings.MaxResultChars)
-            return (Reply(cmd, result.Outcome, text, result.Visibility), running, false);
+            return (Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, running, false);
 
         // Too long for the prompt: cut, and kept whole as an artifact. Still through Reply, so it carries what the turn had read.
-        var cut = Reply(cmd, result.Outcome, Cut(text, settings.MaxResultChars) + "\n" + CutNotice(settings, null), result.Visibility, truncated: true);
+        var cut = Reply(cmd, result.Outcome, Cut(text, settings.MaxResultChars) + "\n" + CutNotice(settings, null), result.Visibility, truncated: true)
+            with { Parts = shown };
         return (await SpillAsync(cut, text, cmd, ctx, services, scopes, settings, clock, logger, ct), running, true);
     }
 
@@ -388,6 +417,7 @@ public static class ExecuteToolHandler
         return With(new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, "", [], [], false, truncated), visibility);
     }
 
+    /// <summary><paramref name="done"/> with <paramref name="visibility"/>. Everything else, its parts included, is kept.</summary>
     private static ToolExecuted With(ToolExecuted done, Visibility visibility) => done with
     {
         Scope = visibility.Scope.ToString(),
