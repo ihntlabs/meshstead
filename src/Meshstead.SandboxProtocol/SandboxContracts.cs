@@ -77,4 +77,18 @@ public static class SandboxLimits
     public const int MaxOutputBytes = 1_000_000;
     public const int MaxFileBytes = 1_000_000;
     public const int MaxEntries = 1_000;
+    /// <summary>The largest file an export copies out of a workspace's outputs folder (100 MiB).</summary>
+    public const int MaxExportBytes = 104_857_600;
+    /// <summary>An export's whole budget: the wait for the workspace and the copy.</summary>
+    public const int ExportSeconds = 45;
+}
+
+/// <summary>
+/// The export route's query parameters: <c>path</c> is the file's path inside the workspace's <c>outputs/</c> folder,
+/// <c>max</c> the most bytes the caller takes (1 to <see cref="SandboxLimits.MaxExportBytes"/>).
+/// </summary>
+public static class ExportQuery
+{
+    public const string Path = "path";
+    public const string Max = "max";
 }

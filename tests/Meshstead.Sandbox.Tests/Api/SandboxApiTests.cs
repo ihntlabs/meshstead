@@ -44,6 +44,7 @@ public class SandboxApiTests
         // Control: with the token, no route is refused, and each reaches the runner.
         runner.Answer(0);            // the run
         runner.Answer(0, "2\nhi");   // the read
+        runner.OnRunRaw = _ => Raw(0, "2\nhi");   // the export
         foreach (var make in AllRoutes())
         {
             using var request = make();
@@ -107,6 +108,7 @@ public class SandboxApiTests
         await ShouldBe400(client.PutAsJsonAsync($"/v1/workspaces/{key}/files?path=a.txt", new WriteFileRequest("hi")), "That is not a workspace key.");
         await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/entries?path=."), "That is not a workspace key.");
         await ShouldBe400(client.PostAsync($"/v1/workspaces/{key}/checkpoints/{Ckpt}/restore", null), "That is not a workspace key.");
+        await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/exports?path=a.png&max=10"), "That is not a workspace key.");
         runner.SawAnything.ShouldBeFalse();
     }
 
@@ -564,6 +566,7 @@ public class SandboxApiTests
             () => client.GetAsync($"/v1/workspaces/{Key}/entries?path=."),
             () => client.PostAsync($"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore", null),
             () => client.GetAsync("/v1/status"),
+            () => client.GetAsync($"/v1/workspaces/{Key}/exports?path=SECRET-PATH.png&max=10"),
         })
         {
             using var response = await call();
@@ -572,7 +575,7 @@ public class SandboxApiTests
             body.ShouldNotContain("SECRET-PATH");
             JsonSerializer.Deserialize<ProblemBody>(body, JsonSerializerOptions.Web)!.Title.ShouldBe("The command could not be run.");
         }
-        runner.Runs.Count.ShouldBe(4);
+        runner.Runs.Count.ShouldBe(5);
         logs.Entries.ShouldNotContain(e => e.Contains("SECRET-PATH"));
         logs.Entries.ShouldContain(e => e.Contains(nameof(InvalidOperationException)));   // control: the failure is logged, by type
     }
@@ -647,12 +650,167 @@ public class SandboxApiTests
 
         (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo MARKER-123", "MARKER-STDIN", 10))).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=MARKER-PATH.txt", new WriteFileRequest("MARKER-TEXT"))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.OnRunRaw = _ => Raw(0, "10\nMARKER-BIN");
+        (await client.GetAsync($"/v1/workspaces/{Key}/exports?path=MARKER-EXPORT.png&max=100")).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await Client(host, "Bearer-less-MARKER-BADTOKEN").GetAsync("/v1/status")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 
         // Control: the capture works, and the run itself is logged, by workspace.
         logs.Entries.ShouldContain(e => e.Contains(Key));
         foreach (var secret in new[] { "MARKER", Token })
             logs.Entries.ShouldNotContain(e => e.Contains(secret), $"a log line carries {secret}");
+    }
+
+    // ---- export ----------------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task export_argv_passes_each_segment_as_its_own_argument()
+    {
+        var runner = new FakeRunner { OnRunRaw = _ => Raw(0, "3\nabc") };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync(Export("a b/c.png", 1_000));
+        response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+
+        var argv = runner.OnlyRun.Argv;
+        argv.Take(4).ShouldBe(["/usr/bin/python3", "-I", "-S", "-c"]);
+        argv[5].ShouldBe("1000");
+        argv.Skip(argv.Count - 3).ShouldBe(["outputs", "a b", "c.png"]);
+        argv.Count.ShouldBe(9, "the fixed script, the max, outputs and the two segments: nothing else");
+        argv.ShouldNotContain(a => a.Contains("a b/c.png"), "the path is never passed whole");
+        runner.OnlyRun.Stdin.ShouldBeNull();
+        runner.OnlyRun.Checkpoint.ShouldBeNull();
+        runner.OnlyRun.Timeout.ShouldBe(TimeSpan.FromSeconds(SandboxLimits.ExportSeconds));
+        runner.OnlyRun.MaxOutputBytes.ShouldBe(21 + 1_000 + 1);
+    }
+
+    [Fact]
+    public async Task an_export_answers_exactly_the_files_bytes()
+    {
+        byte[] bytes = [0x00, 0xFF, 0xFE, (byte)'\n', 0xC3, 0x28, 0x00, (byte)'x'];   // NULs, invalid UTF-8, a newline
+        var runner = new FakeRunner { OnRunRaw = _ => Raw(0, [.. "8\n"u8, .. bytes]) };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync(Export("pic.png"));
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.MediaType.ShouldBe("application/octet-stream");
+        response.Content.Headers.ContentLength.ShouldBe(8);
+        (await response.Content.ReadAsByteArrayAsync()).ShouldBe(bytes);
+    }
+
+    [Theory]
+    [InlineData("../x")]
+    [InlineData("-rf")]
+    [InlineData(".")]
+    [InlineData("/etc/passwd")]
+    [InlineData("")]
+    public async Task export_refuses_bad_paths_before_running(string path)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync(Export(path));
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        runner.SawAnything.ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData(44, 404, "There is nothing at that path.")]
+    [InlineData(45, 400, "That is not a file.")]
+    [InlineData(46, 400, "That file can't be read.")]
+    [InlineData(47, 400, "That is a link. Links aren't followed: share the file itself.")]
+    [InlineData(48, 400, "The file is larger than the most that can be shared.")]
+    [InlineData(1, 500, "The file operation failed.")]
+    public async Task export_maps_each_exit_code(int exit, int status, string title)
+    {
+        var runner = new FakeRunner { OnRunRaw = _ => Raw(exit) };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync(Export("a.png"));
+        ((int)response.StatusCode).ShouldBe(status);
+        (await Problem(response)).Title.ShouldBe(title);
+    }
+
+    [Theory]
+    [InlineData(9)]
+    [InlineData(11)]
+    public async Task a_short_read_is_changed_not_a_truncated_file(int read)
+    {
+        var runner = new FakeRunner { OnRunRaw = _ => Raw(0, "10\n" + new string('x', read)) };
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        using var response = await client.GetAsync(Export("a.png"));
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Problem(response)).Title.ShouldBe("The file changed while it was being shared. Try again.");
+
+        // Control: the same size line with exactly its bytes is the file.
+        runner.OnRunRaw = _ => Raw(0, "10\n" + new string('x', 10));
+        (await client.GetByteArrayAsync(Export("a.png"))).Length.ShouldBe(10);
+    }
+
+    [Theory]
+    [InlineData("10")]
+    [InlineData("x\nabc")]
+    [InlineData("")]
+    public async Task an_export_without_a_size_line_is_a_500(string stdout)
+    {
+        var runner = new FakeRunner { OnRunRaw = _ => Raw(0, stdout) };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync(Export("a.png"));
+        response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        (await Problem(response)).Title.ShouldBe("The file operation failed.");
+    }
+
+    [Fact]
+    public async Task a_size_line_over_max_is_too_large_even_if_the_script_let_it_through()
+    {
+        var runner = new FakeRunner { OnRunRaw = _ => Raw(0, "11\n" + new string('x', 11)) };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync(Export("a.png", max: 10));
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Problem(response)).Title.ShouldBe("The file is larger than the most that can be shared.");
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("104857601")]
+    [InlineData("abc")]
+    [InlineData("1e3")]
+    [InlineData(null)]
+    public async Task export_max_out_of_range_is_refused(string? max)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        var url = $"/v1/workspaces/{Key}/exports?path=a.png" + (max is null ? "" : $"&max={Uri.EscapeDataString(max)}");
+        using var response = await client.GetAsync(url);
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Problem(response)).Title.ShouldBe("The most to share must be between 1 and 104857600 bytes.");
+        runner.SawAnything.ShouldBeFalse();
+
+        // Control: both ends of the range reach the runner.
+        runner.OnRunRaw = _ => Raw(0, "0\n");
+        (await client.GetAsync(Export("a.png", 1))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await client.GetAsync(Export("a.png", SandboxLimits.MaxExportBytes))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.Runs.Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public void the_export_cap_is_100_mib() => SandboxLimits.MaxExportBytes.ShouldBe(104_857_600);
+
+    [Fact]
+    public async Task an_export_that_runs_out_of_time_is_a_500()
+    {
+        var runner = new FakeRunner { OnRunRaw = _ => Raw(0, "3\nabc", timedOut: true) };
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).GetAsync(Export("a.png"));
+        response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        (await Problem(response)).Title.ShouldBe("The file operation took too long.");
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------
@@ -665,6 +823,7 @@ public class SandboxApiTests
         () => new HttpRequestMessage(HttpMethod.Put, $"/v1/workspaces/{Key}/files?path=a.txt") { Content = JsonContent.Create(new WriteFileRequest("hi")) },
         () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/entries?path=."),
         () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore"),
+        () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/exports?path=a.png&max=10"),
     ];
 
     private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock", TimeProvider? time = null)
@@ -688,6 +847,15 @@ public class SandboxApiTests
         if (token is not null) client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
     }
+
+    private static RawRunResult Raw(int exitCode, byte[] stdout, bool timedOut = false) =>
+        new(exitCode, stdout, "", timedOut ? RunEnd.TimedOut : RunEnd.Exited, false);
+
+    private static RawRunResult Raw(int exitCode, string stdout = "", bool timedOut = false) =>
+        Raw(exitCode, Encoding.UTF8.GetBytes(stdout), timedOut);
+
+    private static string Export(string path, long max = 1_000) =>
+        $"/v1/workspaces/{Key}/exports?path={Uri.EscapeDataString(path)}&max={max}";
 
     private static string PathElement(IReadOnlyList<string> argv) => argv.Skip(argv.IndexOf("sh", 1) + 1).First();
 

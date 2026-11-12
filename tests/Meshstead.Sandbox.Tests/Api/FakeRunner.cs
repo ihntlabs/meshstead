@@ -3,7 +3,7 @@ using Meshstead.Sandbox.Protocol;
 
 namespace Meshstead.Sandbox.Tests.Api;
 
-/// <summary>Test-only runner: records every <see cref="RunSpec"/>, restore and status call, and answers runs from a queue (exit 0 and no output when the queue is empty).</summary>
+/// <summary>Test-only runner: records every <see cref="RunSpec"/>, restore and status call, and answers runs from a queue (exit 0 and no output when the queue is empty) and raw runs from <see cref="OnRunRaw"/>.</summary>
 public sealed class FakeRunner : ISandboxRunner
 {
     private readonly ConcurrentQueue<Func<RunSpec, CancellationToken, Task<RunResult>>> _answers = new();
@@ -36,6 +36,16 @@ public sealed class FakeRunner : ISandboxRunner
         return _answers.TryDequeue(out var answer)
             ? answer(spec, ct)
             : Task.FromResult(new RunResult(0, "", "", RunEnd.Exited, false));
+    }
+
+    /// <summary>What <see cref="RunRawAsync"/> answers; without it, exit 0 and no output. Raw runs are recorded in <see cref="Runs"/> too.</summary>
+    public Func<RunSpec, RawRunResult>? OnRunRaw { get; set; }
+
+    public Task<RawRunResult> RunRawAsync(RunSpec spec, CancellationToken ct)
+    {
+        Runs.Enqueue(spec);
+        if (Throws is not null) throw Throws;
+        return Task.FromResult(OnRunRaw?.Invoke(spec) ?? new RawRunResult(0, ReadOnlyMemory<byte>.Empty, "", RunEnd.Exited, false));
     }
 
     public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct)
