@@ -22,9 +22,12 @@ public static class HtmlText
     // Any other tag, opening or closing, and declarations such as <!doctype html>. A lone "<" in text is left alone.
     private static readonly Regex Tag = new(@"<[a-z/!?][^>]*>", Safe);
 
-    // An <a ...> tag's href, double-quoted, single-quoted or bare. Built from Safe, never a [GeneratedRegex]:
-    // a backtracking match over a hostile 2 MB page of "<a <a <a ..." would run for minutes.
-    private static readonly Regex Anchor = new("""<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", Safe);
+    // Every start tag: its name, then its attributes up to the ">" that ends it, where a quoted value (which may hold ">")
+    // runs to its closing quote or the end of the page. Matched tag by tag, so an "<a" inside another tag's attribute value
+    // is part of that tag and never an anchor. Built from Safe, never a [GeneratedRegex]: a backtracking match over a
+    // hostile 2 MB page of "<a <a <a ..." would run for minutes.
+    private static readonly Regex StartTag = new(
+        """<([a-z][^\t\n\f\r />]*)((?:[^>"']|"[^"]*(?:"|\z)|'[^']*(?:'|\z))*)(?:>|\z)""", Safe | RegexOptions.Singleline);
 
     /// <summary>
     /// The text of <paramref name="html"/>: scripts, styles, comments and tags dropped, entities such as
@@ -42,7 +45,9 @@ public static class HtmlText
     }
 
     /// <summary>
-    /// The page's links, from its raw HTML: every <c>&lt;a&gt;</c> href, entity-decoded, resolved against
+    /// The page's links, from its HTML with its scripts, styles and comments taken out: the <c>href</c> attribute of every
+    /// <c>&lt;a&gt;</c> tag (a real attribute of that tag, never <c>data-href</c> nor "href=" inside another attribute's
+    /// value, and the first when it is given twice), entity-decoded, resolved against
     /// <paramref name="page"/> (the final address after redirects). Only http and https links are kept, and a link
     /// that carries a key shape (<see cref="KeyShapes.LooksLikeAKey"/> on any of <see cref="KeyShapes.Forms"/>) is left
     /// out, so the result never names an address it must not name. The first occurrence of each, in document order,
@@ -54,13 +59,13 @@ public static class HtmlText
         ArgumentNullException.ThrowIfNull(page);
         var links = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Match match in Anchor.Matches(html))
+        // What a reader never sees is no link: an address only in a comment or a script is not one the page gave.
+        var visible = Hidden.Replace(html, " ");
+        foreach (Match match in StartTag.Matches(visible))
         {
-            // The value is whichever quote form matched, so a bare value isn't confused with an empty quoted one.
-            var group = match.Groups[1].Success ? match.Groups[1]
-                : match.Groups[2].Success ? match.Groups[2]
-                : match.Groups[3];
-            var value = WebUtility.HtmlDecode(group.Value).Trim();
+            if (!match.Groups[1].Value.Equals("a", StringComparison.OrdinalIgnoreCase)) continue;
+            if (Href(match.Groups[2].Value) is not { } href) continue;
+            var value = WebUtility.HtmlDecode(href).Trim();
             if (value.Length == 0) continue;
             if (!Uri.TryCreate(page, value, out var link)) continue;
             if (link.Scheme != Uri.UriSchemeHttp && link.Scheme != Uri.UriSchemeHttps) continue;
@@ -72,6 +77,51 @@ public static class HtmlText
             if (links.Count == WebFetchTool.MaxLinks) break;
         }
         return links;
+    }
+
+    /// <summary>
+    /// The value of the first <c>href</c> attribute among a start tag's <paramref name="attributes"/>, read as HTML reads
+    /// them: a name runs to white space, "/" or "="; a value is quoted (to its closing quote) or bare (to white space).
+    /// Null when there is none, or it has no value. Linear in the length of the tag.
+    /// </summary>
+    private static string? Href(string attributes)
+    {
+        static bool Space(char c) => c is ' ' or '\t' or '\n' or '\f' or '\r';
+        var a = attributes;
+        var i = 0;
+        while (i < a.Length)
+        {
+            while (i < a.Length && (Space(a[i]) || a[i] == '/')) i++;
+            if (i == a.Length) break;
+            // A name's first character may be anything, "=" included; after that it ends at white space, "/" or "=".
+            var start = i++;
+            while (i < a.Length && !Space(a[i]) && a[i] != '/' && a[i] != '=') i++;
+            var name = a[start..i];
+            while (i < a.Length && Space(a[i])) i++;
+            string? value = null;
+            if (i < a.Length && a[i] == '=')
+            {
+                i++;
+                while (i < a.Length && Space(a[i])) i++;
+                if (i < a.Length && a[i] is '"' or '\'')
+                {
+                    var quote = a[i++];
+                    var from = i;
+                    while (i < a.Length && a[i] != quote) i++;
+                    value = a[from..i];
+                    if (i < a.Length) i++;
+                }
+                else
+                {
+                    var from = i;
+                    while (i < a.Length && !Space(a[i])) i++;
+                    value = a[from..i];
+                }
+            }
+            // The first href is the one a browser follows; any later one is ignored.
+            if (name.Equals("href", StringComparison.OrdinalIgnoreCase)) return value;
+        }
+        return null;
     }
 
     private static string Collapse(string text)

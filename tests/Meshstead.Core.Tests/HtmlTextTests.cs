@@ -79,4 +79,38 @@ public class HtmlTextTests
 
         links.ShouldBeEmpty();
     }
+    [Theory]
+    [InlineData("""<!-- <a href="https://hidden.example/c">c</a> -->""")]
+    [InlineData("""<script>var s = '<a href="https://hidden.example/s">s</a>';</script>""")]
+    [InlineData("""<style>/* <a href="https://hidden.example/y"> */</style>""")]
+    public void a_link_in_a_comment_a_script_or_a_style_is_not_a_link(string hidden)
+    {
+        var html = hidden + """<a href="https://shown.example/">shown</a>""";
+
+        HtmlText.Links(html, new Uri("https://x.example/")).ShouldBe(["https://shown.example/"]);
+    }
+
+    [Fact]
+    public void an_unclosed_comment_hides_every_link_after_it() =>
+        HtmlText.Links("""<a href="/before">b</a><!-- never closed <a href="https://hidden.example/u">""", new Uri("https://x.example/"))
+            .ShouldBe(["https://x.example/before"]);
+
+    [Theory]
+    [InlineData("""<a data-href="https://hidden.example/d">d</a>""")]
+    [InlineData("""<a title="see href=https://hidden.example/t">t</a>""")]
+    [InlineData("""<a title='href="https://hidden.example/q"'>q</a>""")]
+    [InlineData("""<div title="<a href=https://hidden.example/v>">v</div>""")]
+    [InlineData("""<link href="https://hidden.example/l">""")]
+    [InlineData("""<abbr href="https://hidden.example/b">b</abbr>""")]
+    [InlineData("""<a href>empty</a>""")]
+    public void only_a_real_href_on_an_anchor_is_a_link(string html) =>
+        HtmlText.Links(html, new Uri("https://x.example/")).ShouldBeEmpty();
+
+    [Fact]
+    public void a_quoted_value_may_hold_a_closing_bracket_and_the_first_href_wins()
+    {
+        var html = """<a title="a > b" href="/one" href="/two">x</a><a""" + "\n" + """href = '/three'>y</a>""";
+
+        HtmlText.Links(html, new Uri("https://x.example/")).ShouldBe(["https://x.example/one", "https://x.example/three"]);
+    }
 }
