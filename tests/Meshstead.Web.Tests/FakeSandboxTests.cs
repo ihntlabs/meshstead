@@ -124,4 +124,107 @@ public class FakeSandboxTests
         (read.Text, read.Size, read.Cut).ShouldBe(("start", 5_000_000L, true));
         (after.Size, after.Cut).ShouldBe((5L, false));
     }
+
+    [Fact]
+    public async Task the_fake_refuses_a_link_and_exports_text_and_bytes()
+    {
+        var sandbox = new FakeSandbox();
+        var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0, 255 };
+        // Bytes and Files are keyed with the outputs/ prefix; the export's path is not.
+        sandbox.Bytes["w"] = new() { ["outputs/chart.png"] = png, ["outputs/sub/real.bin"] = [7] };
+        sandbox.Files["w"] = new() { ["outputs/notes.md"] = "caf\u00e9", ["elsewhere.txt"] = "not an output" };
+        sandbox.Links.Add(("w", "outputs/shortcut"));
+
+        await using (var chart = (await sandbox.ExportAsync("w", "chart.png", 1000, default)).ShouldNotBeNull())
+        {
+            chart.Size.ShouldBe(6);
+            (await ReadAll(chart.Content)).ShouldBe(png);
+        }
+        await using (var notes = (await sandbox.ExportAsync("w", "notes.md", 1000, default)).ShouldNotBeNull())
+        {
+            // UTF-8 bytes, not characters.
+            notes.Size.ShouldBe(5);
+            (await ReadAll(notes.Content)).ShouldBe("caf\u00e9"u8.ToArray());
+        }
+        await using (var nested = (await sandbox.ExportAsync("w", "sub/real.bin", 1000, default)).ShouldNotBeNull())
+            (await ReadAll(nested.Content)).ShouldBe([7]);
+
+        // As the real route answers: a link is refused, not followed, and says so as the client would.
+        var link = await Should.ThrowAsync<SandboxUnavailableException>(() => sandbox.ExportAsync("w", "shortcut", 1000, default));
+        link.Message.ShouldBe($"{SandboxClient.Refused} {ExportProblems.IsALink}");
+        var tooBig = await Should.ThrowAsync<SandboxUnavailableException>(() => sandbox.ExportAsync("w", "chart.png", 5, default));
+        tooBig.Message.ShouldBe($"{SandboxClient.Refused} {ExportProblems.TooLarge}");
+
+        // Nothing there: another path, another workspace, and a file that is not under outputs/.
+        (await sandbox.ExportAsync("w", "missing.png", 1000, default)).ShouldBeNull();
+        (await sandbox.ExportAsync("other", "chart.png", 1000, default)).ShouldBeNull();
+        (await sandbox.ExportAsync("w", "elsewhere.txt", 1000, default)).ShouldBeNull();
+        // The prefix belongs to the keys here, not to the path asked for.
+        (await sandbox.ExportAsync("w", "outputs/chart.png", 1000, default)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task an_export_can_be_wrapped_to_fail_partway_and_reset_clears_it()
+    {
+        var sandbox = new FakeSandbox();
+        sandbox.Bytes["w"] = new() { ["outputs/a.bin"] = [1, 2, 3] };
+        sandbox.WrapExport = inner => new FailsAfterOneByte(inner);
+
+        await using (var export = (await sandbox.ExportAsync("w", "a.bin", 1000, default)).ShouldNotBeNull())
+        {
+            export.Size.ShouldBe(3);
+            await Should.ThrowAsync<IOException>(() => ReadAll(export.Content));
+        }
+
+        sandbox.Reset();
+        sandbox.Bytes["w"] = new() { ["outputs/a.bin"] = [1, 2, 3] };
+        await using var again = (await sandbox.ExportAsync("w", "a.bin", 1000, default)).ShouldNotBeNull();
+        (await ReadAll(again.Content)).ShouldBe([1, 2, 3]);
+    }
+
+    [Fact]
+    public async Task an_export_follows_down_and_use()
+    {
+        var sandbox = new FakeSandbox();
+        sandbox.Bytes["w"] = new() { ["outputs/a.bin"] = [1] };
+        sandbox.Down = true;
+        (await Should.ThrowAsync<SandboxUnavailableException>(() => sandbox.ExportAsync("w", "a.bin", 1000, default)))
+            .Message.ShouldBe(FakeSandbox.Unavailable);
+        sandbox.Down = false;
+
+        var real = new FakeSandbox();
+        real.Bytes["w"] = new() { ["outputs/a.bin"] = [9, 9] };
+        sandbox.Use(real);
+        await using var export = (await sandbox.ExportAsync("w", "a.bin", 1000, default)).ShouldNotBeNull();
+        (await ReadAll(export.Content)).ShouldBe([9, 9]);
+    }
+
+    private static async Task<byte[]> ReadAll(Stream stream)
+    {
+        using var copy = new MemoryStream();
+        await stream.CopyToAsync(copy);
+        return copy.ToArray();
+    }
+
+    private sealed class FailsAfterOneByte(Stream inner) : Stream
+    {
+        private bool _gaveOne;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (_gaveOne) throw new IOException("The connection dropped.");
+            _gaveOne = true;
+            return await inner.ReadAsync(buffer[..1], ct);
+        }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing) { if (disposing) inner.Dispose(); base.Dispose(disposing); }
+    }
 }

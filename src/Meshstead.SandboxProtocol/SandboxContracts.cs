@@ -92,3 +92,17 @@ public static class ExportQuery
     public const string Path = "path";
     public const string Max = "max";
 }
+
+/// <summary>
+/// The titles of an export's refusals, as the sandbox's problems carry them. The core compares the 404's title to
+/// <see cref="NothingThere"/> to tell "no such file" from a sandbox that has no export route.
+/// </summary>
+public static class ExportProblems
+{
+    public const string NothingThere = "There is nothing at that path.";
+    public const string NotAFile = "That is not a file.";
+    public const string CantBeRead = "That file can't be read.";
+    public const string IsALink = "That is a link. Links aren't followed: share the file itself.";
+    public const string TooLarge = "The file is larger than the most that can be shared.";
+    public const string Changed = "The file changed while it was being shared. Try again.";
+}

@@ -16,13 +16,13 @@ static class SandboxApi
     public const string CouldNotRun = "The command could not be run.";
     public const string TookTooLong = "The file operation took too long.";
     public const string OperationFailed = "The file operation failed.";
-    public const string NothingThere = "There is nothing at that path.";
-    public const string NotAFile = "That is not a file.";
+    public const string NothingThere = ExportProblems.NothingThere;
+    public const string NotAFile = ExportProblems.NotAFile;
     public const string NotAFolder = "That is not a folder.";
-    public const string CantBeRead = "That file can't be read.";
-    public const string IsALink = "That is a link. Links aren't followed: share the file itself.";
-    public const string TooLarge = "The file is larger than the most that can be shared.";
-    public const string Changed = "The file changed while it was being shared. Try again.";
+    public const string CantBeRead = ExportProblems.CantBeRead;
+    public const string IsALink = ExportProblems.IsALink;
+    public const string TooLarge = ExportProblems.TooLarge;
+    public const string Changed = ExportProblems.Changed;
     public static readonly string BadMax = $"The most to share must be between 1 and {SandboxLimits.MaxExportBytes} bytes.";
 
     /// <summary>A write's stdout and stderr are only mkdir's and cat's complaints.</summary>

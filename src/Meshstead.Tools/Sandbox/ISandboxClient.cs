@@ -14,6 +14,28 @@ public sealed class RestoreIncompleteException(string message) : SandboxUnavaila
 /// <summary>A restore the client stopped waiting for. The sandbox may still finish it.</summary>
 public sealed class RestoreTimedOutException() : SandboxUnavailableException(SandboxClient.RestoreTookTooLong);
 
+/// <summary>
+/// One file copied out of a workspace: its bytes as a stream, and the size the sandbox said it has. Disposing it ends the
+/// download. The stream is the response body: reading it can fail or stall partway, and the caller bounds that.
+/// </summary>
+public sealed class SandboxExport(Stream content, long size, IDisposable owner) : IAsyncDisposable
+{
+    public Stream Content { get; } = content;
+    public long Size { get; } = size;
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await Content.DisposeAsync();
+        }
+        finally
+        {
+            owner.Dispose();
+        }
+    }
+}
+
 public interface ISandboxClient
 {
     Task<RunResult> RunAsync(string workspace, RunRequest request, CancellationToken ct);
@@ -30,4 +52,10 @@ public interface ISandboxClient
     /// <summary>A restore that keeps any "before undo" copy already there.</summary>
     Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => RestoreAsync(workspace, checkpoint, false, ct);
     Task<SandboxStatus> StatusAsync(CancellationToken ct);
+    /// <summary>
+    /// One file from the workspace's <c>outputs/</c> folder. <paramref name="pathInOutputs"/> is the path inside it, without
+    /// the <c>outputs/</c> prefix. Null when there is nothing at that path; a refusal (a link, a folder, too large) throws
+    /// <see cref="SandboxUnavailableException"/> with the sandbox's title. The caller disposes the result.
+    /// </summary>
+    Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct);
 }
