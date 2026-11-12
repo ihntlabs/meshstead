@@ -13,11 +13,11 @@ const sizes = { sm: 'size-7 text-[0.8rem]', md: 'size-9 text-[0.95rem]', lg: 'si
 </script>
 
 <template>
-  <span aria-hidden="true" class="relative inline-grid shrink-0">
+  <!-- The root carries the size, so a stretching flex row can't pull the ember away from the corner. -->
+  <span aria-hidden="true" :class="cn('relative inline-grid shrink-0', sizes[size])">
     <span
       :class="cn(
-        'grid place-items-center font-bold select-none',
-        sizes[size],
+        'grid size-full place-items-center font-bold select-none',
         agent
           ? 'rounded-agent bg-avatar-agent text-avatar-agent-foreground'
           : 'rounded-person bg-avatar-person text-avatar-person-foreground',

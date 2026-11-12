@@ -136,7 +136,7 @@ function onKeydown(e: KeyboardEvent) {
     opacity var(--motion-base) ease,
     background-color var(--motion-quick) ease;
 }
-.send:disabled { scale: 0.88; }
+.send:disabled { scale: 0.9; }
 .send:not(:disabled):hover .send-arrow { translate: 0 -1px; }
 .send:not(:disabled):active { scale: 0.92; transition-duration: var(--motion-quick); }
 .send-arrow { transition: translate var(--motion-quick) ease; }
