@@ -25,6 +25,20 @@ public interface ISandboxRunner
     /// only when <paramref name="ct"/> is cancelled.
     /// </summary>
     Task<string?> FingerprintAsync(string workspace, CancellationToken ct);
+    /// <summary>
+    /// The regular files in the workspace and their sizes, links never followed or counted (<see cref="UsageArgv"/>). A workspace
+    /// whose volume does not exist is (0, 0, false), and nothing is created for it.
+    /// </summary>
+    Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct);
+    /// <summary>Removes the workspace's container, ending what runs in it. Both volumes stay. No container is not an error.</summary>
+    Task StopAsync(string workspace, CancellationToken ct);
+    /// <summary>
+    /// Removes the workspace's container, its workspace volume and its checkpoint volume, for good. Waits for commands in flight
+    /// no longer than <see cref="WorkspaceContainers.RemoveTimeout"/>, then ends them. Any of the three missing is not an error.
+    /// </summary>
+    Task DeleteWorkspaceAsync(string workspace, CancellationToken ct);
+    /// <summary>Removes the named checkpoints from the workspace's checkpoint volume. A checkpoint or volume that is not there is not an error.</summary>
+    Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct);
 }
 
 /// <summary>

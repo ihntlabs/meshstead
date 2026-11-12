@@ -55,6 +55,14 @@ static class SandboxApi
         v1.MapPost("/workspaces/{key}/checkpoints/{id}/restore", (string key, string id, [FromQuery(Name = RestoreQuery.ReplaceCopy)] bool? replaceCopy,
             ISandboxRunner runner, CancellationToken aborted) =>
             Restore(key, id, replaceCopy == true, runner, log, aborted));
+        v1.MapGet("/workspaces/{key}/usage", (string key, ISandboxRunner runner, CancellationToken aborted) =>
+            Usage(key, runner, log, aborted));
+        v1.MapPost("/workspaces/{key}/stop", (string key, ISandboxRunner runner, CancellationToken aborted) =>
+            Lifecycle("Stop", key, runner.StopAsync, log, aborted));
+        v1.MapDelete("/workspaces/{key}", (string key, ISandboxRunner runner, CancellationToken aborted) =>
+            Lifecycle("Delete", key, runner.DeleteWorkspaceAsync, log, aborted));
+        v1.MapPost("/workspaces/{key}/checkpoints/delete", (string key, [FromBody] DeleteCheckpointsRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
+            DeleteCheckpoints(key, request, runner, log, aborted));
     }
 
     private static async Task<IResult> Status(ISandboxRunner runner, ILogger log, CancellationToken aborted)
@@ -272,6 +280,65 @@ static class SandboxApi
             log.LogError("Fingerprint of {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
             return TypedResults.Ok(new WorkspaceFingerprint(null));
         }
+    }
+
+    private static async Task<IResult> Usage(string key, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        try
+        {
+            var usage = await runner.UsageAsync(key, aborted);
+            log.LogInformation("Usage of {Workspace}: {Files} files, {Bytes} bytes, cut {Cut}", key, usage.Files, usage.Bytes, usage.Cut);
+            return TypedResults.Ok(usage);
+        }
+        catch (Exception ex)
+        {
+            return Failed("Usage", key, ex, log, aborted);
+        }
+    }
+
+    /// <summary>Stop and delete: one operation on the workspace, 204 when it is done (what it found there or not).</summary>
+    private static async Task<IResult> Lifecycle(string operation, string key, Func<string, CancellationToken, Task> run, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        try
+        {
+            await run(key, aborted);
+            log.LogInformation("{Operation} of {Workspace}: done", operation, key);
+            return TypedResults.NoContent();
+        }
+        catch (Exception ex)
+        {
+            return Failed(operation, key, ex, log, aborted);
+        }
+    }
+
+    private static async Task<IResult> DeleteCheckpoints(string key, DeleteCheckpointsRequest? request, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (request?.Ids is not { } ids) return BadRequest("The request has no body.");
+        if (ids.Count > SandboxLimits.MaxCheckpointIds) return BadRequest(LifecycleProblems.TooManyIds);
+        if (ids.Any(id => !CheckpointId.IsValid(id))) return BadCheckpoint();
+        try
+        {
+            await runner.DeleteCheckpointsAsync(key, ids, aborted);
+            log.LogInformation("Delete of {Count} checkpoints in {Workspace}: done", ids.Count, key);
+            return TypedResults.NoContent();
+        }
+        catch (Exception ex)
+        {
+            return Failed("Delete of checkpoints", key, ex, log, aborted);
+        }
+    }
+
+    /// <summary>A failed lifecycle call: logged by the workspace and the exception's type alone, answered with the fixed 500.</summary>
+    private static IResult Failed(string operation, string key, Exception ex, ILogger log, CancellationToken aborted)
+    {
+        if (ex is OperationCanceledException && aborted.IsCancellationRequested)
+            log.LogInformation("{Operation} of {Workspace} was abandoned by the caller", operation, key);
+        else
+            log.LogError("{Operation} of {Workspace} failed: {ExceptionType}", operation, key, ex.GetType().Name);
+        return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
     }
 
     private static async Task<IResult> Restore(string key, string id, bool replaceCopy, ISandboxRunner runner, ILogger log, CancellationToken aborted)

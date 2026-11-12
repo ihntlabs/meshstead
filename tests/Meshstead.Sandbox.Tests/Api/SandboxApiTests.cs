@@ -853,6 +853,158 @@ public class SandboxApiTests
         (await Problem(response)).Title.ShouldBe("The file operation took too long.");
     }
 
+    // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
+
+    [Fact]
+    public async Task status_reports_protocol_2()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
+        status!.Protocol.ShouldBe(2);
+        status.Protocol.ShouldBe(SandboxProtocol.Current);
+    }
+
+    [Fact]
+    public async Task the_new_routes_reach_the_runner_and_answer()
+    {
+        var runner = new FakeRunner { Usage = new WorkspaceUsage(3, 42, true) };
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        var usage = await client.GetFromJsonAsync<WorkspaceUsage>($"/v1/workspaces/{Key}/usage");
+        usage.ShouldBe(new WorkspaceUsage(3, 42, true));
+        runner.Usages.ShouldHaveSingleItem().ShouldBe(Key);
+
+        (await client.PostAsync($"/v1/workspaces/{Key}/stop", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        runner.Stops.ShouldHaveSingleItem().ShouldBe(Key);
+
+        (await client.DeleteAsync($"/v1/workspaces/{Key}")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        runner.Deletes.ShouldHaveSingleItem().ShouldBe(Key);
+
+        var other = CheckpointId.ForTurn(Guid.Parse("00000000000000000000000000000001"));
+        var undo = CheckpointId.BeforeUndoOf(Ckpt);
+        (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/checkpoints/delete", new DeleteCheckpointsRequest([Ckpt, other, undo])))
+            .StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        var deleted = runner.CheckpointDeletes.ShouldHaveSingleItem();
+        deleted.Workspace.ShouldBe(Key);
+        deleted.Ids.ShouldBe([Ckpt, other, undo]);
+    }
+
+    [Fact]
+    public async Task a_runner_that_fails_is_a_500_with_no_detail_on_each_new_route()
+    {
+        var runner = new FakeRunner { Throws = new InvalidOperationException("SECRET-ENGINE-TEXT") };
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        foreach (var make in NewRoutes())
+        {
+            using var request = make();
+            using var response = await client.SendAsync(request);
+            response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError, $"{request.Method} {request.RequestUri}");
+            var body = await response.Content.ReadAsStringAsync();
+            body.ShouldContain(SandboxApi.CouldNotRun);
+            body.ShouldNotContain("SECRET-ENGINE-TEXT");
+        }
+    }
+
+    [Theory]
+    [InlineData("x")]
+    [InlineData("r-123")]
+    [InlineData("..%2Fr-0123456789abcdef0123456789abcdef")]
+    [InlineData("r-0123456789abcdef0123456789abcdef-ckpt")]
+    public async Task a_bad_key_is_refused_on_each_new_route(string key)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/usage"), "That is not a workspace key.");
+        await ShouldBe400(client.PostAsync($"/v1/workspaces/{key}/stop", null), "That is not a workspace key.");
+        await ShouldBe400(client.DeleteAsync($"/v1/workspaces/{key}"), "That is not a workspace key.");
+        await ShouldBe400(client.PostAsJsonAsync($"/v1/workspaces/{key}/checkpoints/delete", new DeleteCheckpointsRequest([Ckpt])), "That is not a workspace key.");
+        runner.SawAnything.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task more_than_500_checkpoint_ids_are_refused()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+        List<string> Ids(int n) => [.. Enumerable.Range(0, n).Select(i => CheckpointId.ForTurn(new Guid(i, 0, 0, new byte[8])))];
+
+        await ShouldBe400(client.PostAsJsonAsync($"/v1/workspaces/{Key}/checkpoints/delete", new DeleteCheckpointsRequest(Ids(501))), LifecycleProblems.TooManyIds);
+        LifecycleProblems.TooManyIds.ShouldBe("At most 500 checkpoints can be deleted at once.");
+        runner.SawAnything.ShouldBeFalse();
+
+        // Control: 500 is the limit, not over it.
+        (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/checkpoints/delete", new DeleteCheckpointsRequest(Ids(500)))).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        runner.CheckpointDeletes.ShouldHaveSingleItem().Ids.Count.ShouldBe(500);
+    }
+
+    [Theory]
+    [InlineData("../x")]
+    [InlineData("")]
+    [InlineData("0123456789ABCDEF0123456789abcdef")]
+    [InlineData("undo-undo-0123456789abcdef0123456789abcdef")]
+    public async Task a_checkpoint_id_that_is_not_one_is_refused(string bad)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        // One bad id among good ones refuses the whole call: nothing is deleted.
+        await ShouldBe400(client.PostAsJsonAsync($"/v1/workspaces/{Key}/checkpoints/delete", new DeleteCheckpointsRequest([Ckpt, bad])), "That is not a checkpoint id.");
+        runner.SawAnything.ShouldBeFalse();
+
+        // Control: the good one alone is taken.
+        (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/checkpoints/delete", new DeleteCheckpointsRequest([Ckpt]))).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        runner.CheckpointDeletes.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task a_delete_checkpoints_call_with_no_body_or_no_ids_is_refused()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        await ShouldBe400(client.PostAsync($"/v1/workspaces/{Key}/checkpoints/delete", null), "The request has no body.");
+        await ShouldBe400(client.PostAsync($"/v1/workspaces/{Key}/checkpoints/delete", new StringContent("{}", Encoding.UTF8, "application/json")), "The request has no body.");
+        runner.SawAnything.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task each_new_route_needs_the_token()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        foreach (var auth in new[] { null, "Bearer wrong-token", "Bearer " + Token[..^1], Token, "Basic " + Token })
+            foreach (var make in NewRoutes())
+            {
+                using var request = make();
+                if (auth is not null) request.Headers.TryAddWithoutValidation("Authorization", auth);
+                using var response = await host.Server.CreateClient().SendAsync(request);
+                response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, $"{request.Method} {request.RequestUri} with '{auth}'");
+                (await response.Content.ReadAsStringAsync()).ShouldBeEmpty();
+            }
+        runner.SawAnything.ShouldBeFalse();
+
+        // Control: with the token, each is taken and reaches the runner.
+        foreach (var make in NewRoutes())
+        {
+            using var request = make();
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            using var response = await host.Server.CreateClient().SendAsync(request);
+            ((int)response.StatusCode).ShouldBeLessThan(300, $"{request.Method} {request.RequestUri}");
+        }
+        (runner.Usages.Count + runner.Stops.Count + runner.Deletes.Count + runner.CheckpointDeletes.Count).ShouldBe(NewRoutes().Count);
+    }
+
     // ---- helpers ---------------------------------------------------------------------------------------------
 
     private static List<Func<HttpRequestMessage>> AllRoutes() =>
@@ -865,6 +1017,14 @@ public class SandboxApiTests
         () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore"),
         () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/exports?path=a.png&max=10"),
         () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/fingerprint"),
+    ];
+
+    private static List<Func<HttpRequestMessage>> NewRoutes() =>
+    [
+        () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/usage"),
+        () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/stop"),
+        () => new HttpRequestMessage(HttpMethod.Delete, $"/v1/workspaces/{Key}"),
+        () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/checkpoints/delete") { Content = JsonContent.Create(new DeleteCheckpointsRequest([Ckpt])) },
     ];
 
     private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock", TimeProvider? time = null)

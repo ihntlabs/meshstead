@@ -126,7 +126,7 @@ sealed class PodmanSandboxRunner(
         {
             present = false;
         }
-        return new SandboxStatus(Version, present, _warnings);
+        return new SandboxStatus(Version, present, _warnings, SandboxProtocol.Current);
     }
 
     /// <summary>See <see cref="Sandbox.Checkpoints.RestoreAsync"/>: a failure throws <see cref="CheckpointFailedException"/>, with a fixed message.</summary>
@@ -197,6 +197,53 @@ sealed class PodmanSandboxRunner(
             return NotStarted() with { Checkpoint = checkpoint, Fingerprint = fingerprint };
         }
     }
+
+    /// <summary>
+    /// Looks at the volume first, with the engine, and answers zero for a workspace that has none: running the script would
+    /// make the volume and a container for a workspace that was never used (or was deleted).
+    /// </summary>
+    public async Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct)
+    {
+        if (!await Containers.VolumeExistsAsync(SandboxNames.WorkspaceVolume(_settings.Prefix, workspace), ct)) return new WorkspaceUsage(0, 0, false);
+        var spec = new RunSpec(workspace, UsageArgv.For(_settings.FingerprintEntries), null, TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds), UsageOutputBytes, null);
+        var result = await RunAsync(spec, ct);
+        var usage = UsageArgv.Read(result);
+        if (usage is null)
+            log.LogWarning("No usage of {Workspace}: exit {ExitCode}, ended {End}", workspace, result.ExitCode, result.End);
+        return usage ?? throw new InvalidOperationException("The workspace could not be measured.");
+    }
+
+    /// <summary>The bound of removing a deleted workspace's two volumes.</summary>
+    private static readonly TimeSpan VolumeRemoveTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>The usage line: three numbers of at most 18 digits, two spaces and a newline.</summary>
+    private const int UsageOutputBytes = 64;
+
+    public async Task StopAsync(string workspace, CancellationToken ct)
+    {
+        await Containers.PreemptAsync(workspace, () => Task.FromResult(0), ct);
+        log.LogInformation("Stopped the container for {Workspace}", workspace);
+    }
+
+    public async Task DeleteWorkspaceAsync(string workspace, CancellationToken ct)
+    {
+        // The container goes first (after the commands in flight had RemoveTimeout to end); with it gone, nothing writes the
+        // volumes. New commands are held out until both volumes are gone, then start on a fresh, empty workspace.
+        await Containers.PreemptAsync(workspace, async () =>
+        {
+            // From here the delete runs to its end whatever the caller does, so it never leaves one volume of the two behind;
+            // the engine has its own bound.
+            using var bound = new CancellationTokenSource(VolumeRemoveTimeout, time);
+            await Containers.RemoveVolumeAsync(SandboxNames.WorkspaceVolume(_settings.Prefix, workspace), bound.Token);
+            await Containers.RemoveVolumeAsync(SandboxNames.CheckpointVolume(_settings.Prefix, workspace), bound.Token);
+            return 0;
+        }, ct, WorkspaceContainers.RemoveTimeout);
+        Checkpoints.Forget(workspace);
+        log.LogInformation("Deleted the workspace {Workspace}", workspace);
+    }
+
+    public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct) =>
+        Checkpoints.DeleteAsync(workspace, ids, ct);
 
     private TimeSpan FingerprintLimit => TimeSpan.FromMilliseconds(_settings.FingerprintMilliseconds);
 
