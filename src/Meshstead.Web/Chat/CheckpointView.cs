@@ -35,7 +35,7 @@ public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset Cr
 /// <summary>What the undo and redo endpoints share: who is asking, which turns are still going, and the answer's words.</summary>
 internal static class CheckpointAnswers
 {
-    public const string BusyUnseen = "Another turn in this workspace is still running.";
+    public const string BusyUnseen = "Something is still changing these files.";
     public const string Gone = "That undo point is no longer kept.";
 
     /// <summary>Why a member can't undo past later changes asked for by others: the people, by name, joined with "and".</summary>
