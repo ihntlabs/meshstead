@@ -438,7 +438,8 @@ public static class ToolApprovalNeededHandler
     private static ApprovalRequested Asked(ToolApprovalNeeded msg, TurnRecord record, OpenCall call, TurnContext ctx, CircleSnapshot circle,
         TurnSettings settings, DateTimeOffset now)
     {
-        var builtWithGuest = ctx.Audience.Any(p => circle.People.TryGetValue(p, out var role) && role == CircleRole.Guest);
+        // The one reading of "is a guest listening" (the call's own): someone the circle does not know counts as one.
+        var builtWithGuest = ToolSends.AudienceHasGuest(ctx, circle);
         return new ApprovalRequested(msg.TurnId, msg.Step, msg.CallId, record.Agent, call.Tool, call.ArgumentsJson,
             record.Speaker, msg.Target, [.. ctx.Audience.Select(p => p.Value).Order()], [.. record.SourceTags],
             msg.Reason, now + settings.ApprovalLifetime, now, builtWithGuest, msg.SeenUrls, msg.TurnKey, msg.StandingKey, msg.StandingLabel, msg.TurnLabel);

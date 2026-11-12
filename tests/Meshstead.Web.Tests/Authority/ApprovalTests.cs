@@ -284,6 +284,26 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_card_made_with_someone_the_circle_does_not_know_counts_them_as_a_guest()
+    {
+        // The same reading as the call's own (ToolSends.AudienceHasGuest): when in doubt, someone is a guest.
+        var fam = await FamilyAsync();
+        var stranger = Guid.NewGuid();
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var room = (await session.LoadAsync<Room>(fam.G))!;
+            room.People = [fam.Jeff, fam.Amanda, stranger];
+            session.Store(room);
+            await session.SaveChangesAsync();
+        }
+
+        var asked = await AskAsync(fam.Amanda, fam.GThread, "room_danger_tool");
+
+        asked.Audience.ShouldContain(stranger);
+        asked.BuiltWithGuest.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task saying_yes_in_chat_approves_nothing()
     {
         var fam = await FamilyAsync();
