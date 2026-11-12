@@ -695,14 +695,14 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         };
         // Between the turn being loaded and the card being written, Amanda leaves the room: the first commit of the
         // fallback card fails as a lost race does, and the write runs again under the lock with the room as it is now.
-        f.CommitFailure.Arm(e =>
+        f.CommitFailure.Arm(async (e, ct) =>
         {
             if (e is not ApprovalRequested { CallId: "c2" }) return false;
-            using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
-            var room = session.LoadAsync<Room>(fam.G).GetAwaiter().GetResult()!;
+            await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+            var room = (await session.LoadAsync<Room>(fam.G, ct))!;
             room.People.Remove(fam.Amanda);
             session.Store(room);
-            session.SaveChangesAsync().GetAwaiter().GetResult();
+            await session.SaveChangesAsync(ct);
             return true;
         });
         var events = await AskAsync(fam.Jeff, fam.GThread, "@jules reset it twice",

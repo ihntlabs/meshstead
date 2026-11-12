@@ -12,7 +12,7 @@ namespace Meshstead.Web.Tests;
 public sealed class CommitFailure : IDocumentSessionListener
 {
     private readonly Lock _lock = new();
-    private Func<object, bool>? _match;
+    private Func<object, CancellationToken, Task<bool>>? _match;
     private Func<IUnitOfWork, bool>? _document;
     private int _fired;
 
@@ -20,7 +20,13 @@ public sealed class CommitFailure : IDocumentSessionListener
     public int Fired { get { lock (_lock) return _fired; } }
 
     /// <summary>Fails the next commit that appends an event matching <paramref name="match"/>.</summary>
-    public void Arm(Func<object, bool> match) { lock (_lock) { _match = match; _fired = 0; } }
+    public void Arm(Func<object, bool> match) => Arm((e, _) => Task.FromResult(match(e)));
+
+    /// <summary>
+    /// As <see cref="Arm(Func{object, bool})"/>, with a predicate that may itself use the store (awaited, never blocked on).
+    /// Predicates run with no lock held, so one that saves a session (which comes back through this listener) can't deadlock.
+    /// </summary>
+    public void Arm(Func<object, CancellationToken, Task<bool>> match) { lock (_lock) { _match = match; _fired = 0; } }
 
     /// <summary>Fails the next commit that stores a <typeparamref name="T"/> document.</summary>
     public void ArmDocuments<T>() { lock (_lock) { _document = u => u.AllChangedFor<T>().Any() || u.UpdatesFor<T>().Any(); _fired = 0; } }
@@ -40,28 +46,51 @@ public sealed class CommitFailure : IDocumentSessionListener
     /// <summary>As <see cref="ArmInsert"/>, for commits that update a matching document.</summary>
     public void ArmUpdate(Func<object, bool> match) { lock (_lock) _update = match; }
 
-    public Task BeforeSaveChangesAsync(IDocumentSession session, CancellationToken token)
+    /// <summary>
+    /// Each armed check is copied under the lock, run with no lock held, and (for the one-shot ones) claimed under the lock
+    /// again: only the commit that still finds its check armed fails, so two commits never both take one shot.
+    /// </summary>
+    public async Task BeforeSaveChangesAsync(IDocumentSession session, CancellationToken token)
     {
-        lock (_lock)
+        Func<object, bool>? insert, update;
+        Func<IUnitOfWork, bool>? document;
+        Func<object, CancellationToken, Task<bool>>? match;
+        lock (_lock) (insert, update, document, match) = (_insert, _update, _document, _match);
+
+        if (insert is not null && session.PendingChanges.Inserts().Any(insert))
+            throw new InvalidOperationException("Test: the store refused this insert.");
+        if (update is not null && session.PendingChanges.Updates().Any(update))
+            throw new InvalidOperationException("Test: the store refused this update.");
+
+        if (document is not null)
         {
-            if (_insert is { } insert && session.PendingChanges.Inserts().Any(insert))
-                throw new InvalidOperationException("Test: the store refused this insert.");
-            if (_update is { } update && session.PendingChanges.Updates().Any(update))
-                throw new InvalidOperationException("Test: the store refused this update.");
-            if (_document is { } stores)
+            if (!document(session.PendingChanges)) return;
+            lock (_lock)
             {
-                if (!stores(session.PendingChanges)) return Task.CompletedTask;
+                if (_document != document) return;
                 _document = null;
+                _fired++;
             }
-            else
+        }
+        else
+        {
+            if (match is null || !await AnyAsync(session.PendingChanges.Streams().SelectMany(s => s.Events).Select(e => e.Data).ToList(), match, token))
+                return;
+            lock (_lock)
             {
-                if (_match is not { } match) return Task.CompletedTask;
-                if (!session.PendingChanges.Streams().SelectMany(s => s.Events).Any(e => match(e.Data))) return Task.CompletedTask;
+                if (_match != match) return;
                 _match = null;
+                _fired++;
             }
-            _fired++;
         }
         throw new ConcurrencyException("Test: this commit lost a race.", null);
+    }
+
+    private static async Task<bool> AnyAsync(IReadOnlyList<object> events, Func<object, CancellationToken, Task<bool>> match, CancellationToken token)
+    {
+        foreach (var e in events)
+            if (await match(e, token)) return true;
+        return false;
     }
 
     public Task AfterCommitAsync(IDocumentSession session, IChangeSet commit, CancellationToken token) => Task.CompletedTask;
