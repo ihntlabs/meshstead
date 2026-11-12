@@ -79,6 +79,12 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
     private Task<(int Status, string? Title)> LeaveAsync(Guid caller, Guid room) =>
         SendAsync(caller, s => s.Post.Url($"/api/rooms/{room}/leave"));
 
+    private Task<(int Status, string? Title)> PutNameAsync(Guid caller, Guid room, string name) =>
+        SendAsync(caller, s => s.Put.Json(new { name }).ToUrl($"/api/rooms/{room}/name"));
+
+    private Task<(int Status, string? Title)> PutAgentsAsync(Guid caller, Guid room, params string[] agents) =>
+        SendAsync(caller, s => s.Put.Json(agents).ToUrl($"/api/rooms/{room}/agents"));
+
     private async Task<int> GetAsync(Guid caller, string url) =>
         (await f.Host.Scenario(s => { s.AsPerson(caller); s.Get.Url(url); s.IgnoreStatusCode(); })).Context.Response.StatusCode;
 
@@ -358,6 +364,98 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         notice.Subject.ShouldBe(org.Admin);
         (await RoomAsync(id)).People.ShouldContain(org.Admin);
         (await GetAsync(org.Admin, $"/api/rooms/{id}/threads")).ShouldBe(200);
+    }
+
+    [Fact]
+    public async Task the_owner_renames_a_room_and_a_member_cannot()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+
+        (await PutNameAsync(org.Member, id, "The member's name")).Status.ShouldBe(403);
+        (await RoomAsync(id)).Name.ShouldBe(RoomName);
+        (await PutNameAsync(org.Owner, id, "   ")).ShouldBe((400, "A room name is required (up to 100 characters)."));
+        (await RoomAsync(id)).Name.ShouldBe(RoomName);
+
+        // Control: the owner can, and the stored name is the trimmed one the room lists show.
+        (await PutNameAsync(org.Owner, id, "  The renamed room  ")).Status.ShouldBe(204);
+        (await RoomAsync(id)).Name.ShouldBe("The renamed room");
+        var r = await f.Host.Scenario(s => { s.AsPerson(org.Owner); s.Get.Url("/api/rooms"); s.StatusCodeShouldBe(200); });
+        using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
+        json.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == id).GetProperty("name").GetString().ShouldBe("The renamed room");
+    }
+
+    [Fact]
+    public async Task the_owner_changes_a_rooms_agents()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+
+        (await PutAgentsAsync(org.Owner, id, "jules", "nobody")).ShouldBe((400, "Every agent must exist in this organization."));
+        (await RoomAsync(id)).Agents.ShouldBe(["jules"]);
+
+        // Control: the org's own agent, and the empty list, both stick.
+        (await PutAgentsAsync(org.Owner, id, "jules")).Status.ShouldBe(204);
+        (await RoomAsync(id)).Agents.ShouldBe(["jules"]);
+        (await PutAgentsAsync(org.Owner, id)).Status.ShouldBe(204);
+        (await RoomAsync(id)).Agents.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_member_reads_the_rooms_notices_with_names_and_an_outsider_gets_404()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+        (await TransferAsync(org.Owner, id, org.Member)).Status.ShouldBe(204);
+
+        async Task<JsonElement> NoticeAsync(Guid caller)
+        {
+            var r = await f.Host.Scenario(s => { s.AsPerson(caller); s.Get.Url($"/api/rooms/{id}/notices"); s.StatusCodeShouldBe(200); });
+            using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
+            return json.RootElement.EnumerateArray().ShouldHaveSingleItem().Clone();
+        }
+
+        var notice = await NoticeAsync(org.Member);
+        notice.GetProperty("at").GetDateTimeOffset().ShouldNotBe(default);
+        notice.GetProperty("kind").GetString().ShouldBe("OwnerChanged");
+        notice.GetProperty("actorName").GetString().ShouldBe(OwnerName);
+        notice.GetProperty("subjectName").GetString().ShouldBe(MemberName);
+
+        // A person no longer in the org reads exactly "Someone"; the one still in it reads their name.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var owner = (await session.LoadAsync<Person>(org.Owner))!;
+            owner.OrgId = Guid.NewGuid();
+            session.Store(owner);
+            await session.SaveChangesAsync();
+        }
+        notice = await NoticeAsync(org.Member);
+        notice.GetProperty("actorName").GetString().ShouldBe("Someone");
+        notice.GetProperty("subjectName").GetString().ShouldBe(MemberName);
+
+        (await GetAsync(org.Outsider, $"/api/rooms/{id}/notices")).ShouldBe(404);
+    }
+
+    [Fact]
+    public async Task an_admin_lists_the_audit_and_a_member_cannot()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+        (await PutPeopleAsync(org.Owner, id, org.Owner, org.Member, org.Guest)).Status.ShouldBe(204);
+
+        (await GetAsync(org.Member, "/api/admin/room-audit")).ShouldBe(403);
+
+        var r = await f.Host.Scenario(s => { s.AsPerson(org.Admin); s.Get.Url("/api/admin/room-audit"); s.StatusCodeShouldBe(200); });
+        using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
+        var rows = json.RootElement.EnumerateArray().Select(e => e.Clone()).ToList();
+        var change = rows.Single(e => e.GetProperty("roomId").GetGuid() == id && e.GetProperty("kind").GetString() == "PeopleChanged");
+        change.GetProperty("actor").GetGuid().ShouldBe(org.Owner);
+        change.GetProperty("orgId").GetGuid().ShouldBe((await RoomAsync(id)).OrgId);
+
+        // As stored: ids only, no name of anyone, of the room or of the org.
+        foreach (var row in rows)
+        foreach (var name in new[] { OrgName, AdminName, OwnerName, MemberName, GuestName, OutsiderName, RoomName })
+            row.GetRawText().ShouldNotContain(name);
     }
 
     [Fact]
