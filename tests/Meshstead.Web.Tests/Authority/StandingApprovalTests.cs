@@ -867,6 +867,31 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_rule_in_a_room_i_have_left_does_not_name_the_room()
+    {
+        var fam = await FamilyAsync();
+        await f.SeedListAsync(await f.CircleOfAsync(fam.Jeff), $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
+        var (list, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Add eggs.", Add("c1", "Groceries", "eggs"));
+        // Control: while he is in it, the room is named.
+        Text((await MineAsync(fam.Jeff)).GetProperty("active").EnumerateArray().Single(), "where").ShouldBe("Family");
+
+        // He leaves the room, and it is renamed after: its name now is not his to see.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var room = (await session.LoadAsync<Room>(fam.G))!;
+            room.People = [.. room.People.Where(p => p != fam.Jeff)];
+            room.Name = "Surprise party 7171";
+            session.Store(room);
+            await session.SaveChangesAsync();
+        }
+
+        var mine = await MineAsync(fam.Jeff);
+        var rule = mine.GetProperty("active").EnumerateArray().Single();
+        (Text(rule, "id"), Text(rule, "where")).ShouldBe((list.ToString(), "A room"));
+        mine.GetRawText().ShouldNotContain("7171");
+    }
+
+    [Fact]
     public async Task an_admin_knows_a_rule_by_a_handle_no_guessed_key_confirms()
     {
         var fam = await FamilyAsync();
