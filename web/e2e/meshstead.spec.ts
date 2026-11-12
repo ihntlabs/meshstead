@@ -20,6 +20,13 @@ async function send(page: Page, text: string) {
 
 type Person = Awaited<ReturnType<typeof personContext>>
 
+/** Opens a settings page the way a person does: the menu under their name, then Settings, then the page. */
+async function openSettings(page: Page, link: string) {
+  await page.getByRole('button', { name: /Jeff/ }).last().click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await page.getByRole('navigation', { name: 'Settings' }).first().getByRole('link', { name: link, exact: true }).click()
+}
+
 const port = Number(process.env.MESHSTEAD_E2E_PORT ?? 5180)
 
 // One install per run: the first test sets it up, and the rest go on with the same two people (their passkeys live
@@ -64,7 +71,7 @@ test('two_people_private_and_shared', async ({ browser }) => {
   await expect(jeff.page.getByText('Pick a room')).toBeVisible()
 
   // 2. As admin he creates agent jules (echo provider) and adds Amanda, copying her invite link.
-  await jeff.page.getByRole('link', { name: 'Agents' }).click()
+  await openSettings(jeff.page, 'Agents')
   await jeff.page.getByLabel('Name', { exact: true }).fill('Jules')
   await jeff.page.getByLabel('Id', { exact: true }).fill('jules')
   await jeff.page.getByLabel('Provider').click()
@@ -96,7 +103,7 @@ test('two_people_private_and_shared', async ({ browser }) => {
   // because the client already ignores events for threads it does not have open.)
 
   // 5. Jeff creates "Family" with both of them and Jules; Amanda posts, Jeff sees it live.
-  await jeff.page.getByRole('link', { name: 'Shared rooms' }).click()
+  await openSettings(jeff.page, 'Shared rooms')
   await jeff.page.getByLabel('Name', { exact: true }).fill('Family')
   await jeff.page.getByRole('checkbox').nth(0).check() // people are listed alphabetically: Amanda, Jeff
   await jeff.page.getByRole('checkbox').nth(1).check()
@@ -104,6 +111,7 @@ test('two_people_private_and_shared', async ({ browser }) => {
   await jeff.page.getByRole('button', { name: 'Create room' }).click()
   await expect(jeff.page.getByText('Family created.')).toBeVisible()
 
+  await jeff.page.getByRole('link', { name: 'Back to chats' }).click()
   await jeff.page.getByRole('navigation', { name: 'Rooms' }).getByRole('button', { name: 'Family' }).click()
   await expect(jeff.page.getByText('Mention Jules to ask.')).toBeVisible() // nobody listening yet
   await send(jeff.page, '@jules weekend plans?')
@@ -129,13 +137,14 @@ test('two_people_private_and_shared', async ({ browser }) => {
   await expect(jeff.page).toHaveURL(/\/signin$/)
   await jeff.page.getByRole('button', { name: 'Sign in with a passkey' }).click()
   await expect(jeff.page.getByRole('navigation', { name: 'Rooms' })).toBeVisible()
-  await expect(jeff.page.getByRole('link', { name: 'People' })).toBeVisible() // still the admin, still Jeff
+  await openSettings(jeff.page, 'People') // still the admin, still Jeff
+  await expect(jeff.page).toHaveURL(/\/admin\/people$/)
 })
 
 test('a_model_key_is_saved_and_never_shown', async () => {
   const page = jeff.page
   await page.goto('/')
-  await page.getByRole('link', { name: 'Model keys' }).click()
+  await openSettings(page, 'Model keys')
   // Wait for the list: until it has loaded, the page may still switch to the first provider on its own.
   await expect(page.getByRole('button', { name: 'echo', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'New provider' }).click()
