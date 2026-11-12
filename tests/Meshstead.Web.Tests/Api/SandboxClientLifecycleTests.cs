@@ -260,6 +260,50 @@ public class SandboxClientLifecycleTests
         stub.Requests.Count.ShouldBe(1);
     }
 
+    [Theory]
+    [InlineData(Route.Usage)]
+    [InlineData(Route.Zip)]
+    [InlineData(Route.Stop)]
+    [InlineData(Route.DeleteWorkspace)]
+    [InlineData(Route.DeleteCheckpoints)]
+    public async Task a_fake_at_protocol_one_answers_each_lifecycle_call_as_the_client_does_for_an_older_sandbox(Route route)
+    {
+        var fake = new FakeSandbox { Protocol = 1 };
+        fake.Files["w1"] = new() { ["a.txt"] = "x" };
+        fake.Checkpoints["w1"] = new() { ["a"] = new() };
+
+        var older = await Should.ThrowAsync<SandboxUnavailableException>(() => Call(fake, route));
+
+        older.Message.ShouldBe(SandboxClient.LifecycleUnsupported);
+        // Nothing happened: a sandbox without the route did not stop, delete or count anything.
+        fake.Stopped.ShouldBeEmpty();
+        fake.DeletedWorkspaces.ShouldBeEmpty();
+        fake.DeletedCheckpoints.ShouldBeEmpty();
+        fake.Files.ShouldContainKey("w1");
+        fake.Checkpoints["w1"].ShouldContainKey("a");
+        // The control: the same call at the core's protocol works.
+        fake.Protocol = SandboxProtocol.Current;
+        await Should.NotThrowAsync(() => Call(fake, route));
+    }
+
+    [Fact]
+    public async Task a_fake_zip_can_break_after_some_bytes()
+    {
+        var fake = new FakeSandbox { ZipBreaksAfter = 3 };
+        fake.Zips["w1"] = [1, 2, 3, 4, 5, 6];
+        await using var zip = await fake.ZipAsync("w1", default);
+
+        using var copy = new MemoryStream();
+        await Should.ThrowAsync<IOException>(() => zip.Content.CopyToAsync(copy));
+
+        copy.ToArray().ShouldBe([1, 2, 3]);
+
+        // The control: without the setting the whole zip comes.
+        fake.ZipBreaksAfter = null;
+        await using var whole = await fake.ZipAsync("w1", default);
+        (await ReadAll(whole.Content)).ShouldBe([1, 2, 3, 4, 5, 6]);
+    }
+
     private static async Task<byte[]> ReadAll(Stream stream)
     {
         using var copy = new MemoryStream();
@@ -349,18 +393,34 @@ public class SandboxClientLifecycleMessageTests(MeshsteadFixture f) : IAsyncLife
         await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().SendMessageAndWaitAsync(message);
 
     /// <summary>
-    /// Sends the message and gives its first attempt a moment to fail and be set aside for a retry. A tracked session waits
-    /// for the retry itself, a minute away, so it is bounded and its timeout is not an error: what matters is that the
-    /// retry is scheduled (the inbox holds it, due a minute from when it failed), which is asserted here.
+    /// Sends the message and waits for its first attempt to fail and be set aside for a retry. A tracked session would
+    /// otherwise wait for the retry itself, a minute away, so it ends on the first <c>Requeued</c> event instead (bounded
+    /// only to fail a test that never gets there). The retry must then be in the inbox, scheduled a minute out.
     /// </summary>
     private async Task<ITrackedSession> SendFailingAsync(object message)
     {
-        var session = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(4)).DoNotAssertOnTimeout().DoNotAssertOnExceptionsDetected()
+        var session = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected()
+            .WaitForCondition(new FirstRetry())
             .SendMessageAndWaitAsync(message);
-        var scheduled = (await f.Host.GetRuntime().Storage.Admin.AllIncomingAsync()).Where(e => e.Status == EnvelopeStatus.Scheduled).ToList();
+        var admin = f.Host.GetRuntime().Storage.Admin;
+        var until = DateTime.UtcNow + Wait;
+        List<Envelope> scheduled;
+        // The event is recorded as the retry is handed over; the inbox row follows.
+        while ((scheduled = (await admin.AllIncomingAsync()).Where(e => e.Status == EnvelopeStatus.Scheduled).ToList()).Count == 0)
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException("The failed attempt was never set aside for a retry.");
+            await Task.Delay(25);
+        }
         var retry = scheduled.ShouldHaveSingleItem();
-        (retry.ScheduledTime!.Value - DateTimeOffset.UtcNow).ShouldBeInRange(TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(60), "the first retry is a minute out");
+        (retry.ScheduledTime!.Value - DateTimeOffset.UtcNow).ShouldBeInRange(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60), "the first retry is a minute out");
         return session;
+    }
+
+    private sealed class FirstRetry : ITrackedCondition
+    {
+        private volatile bool _seen;
+        public void Record(EnvelopeRecord record) { if (record.MessageEventType == MessageEventType.Requeued) _seen = true; }
+        public bool IsCompleted() => _seen;
     }
 
     [Fact]

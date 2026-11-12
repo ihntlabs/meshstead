@@ -150,6 +150,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
         Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/usage", null, Usage,
             async (response, token) =>
             {
+                // These routes have no 404 of their own today (stop and delete answer 204, usage 200, zip 200 or 400), so every 404 is a sandbox without
+                // the route. If one is ever added, title-check it here (as ExportAsync does) before reading a 404 as "older".
                 if (response.StatusCode == HttpStatusCode.NotFound) throw new SandboxUnavailableException(LifecycleUnsupported);
                 var usage = await ReadBody<WorkspaceUsage>(response, token);
                 // A count below zero is not the sandbox's: it is not passed on.
@@ -170,6 +172,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
         Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/zip", null, ZipHeaders,
             async (response, token) =>
             {
+                // These routes have no 404 of their own today (stop and delete answer 204, usage 200, zip 200 or 400), so every 404 is a sandbox without
+                // the route. If one is ever added, title-check it here (as ExportAsync does) before reading a 404 as "older".
                 if (response.StatusCode == HttpStatusCode.NotFound) throw new SandboxUnavailableException(LifecycleUnsupported);
                 if (response.StatusCode != HttpStatusCode.OK) throw await Refusal(response, token);
                 return new SandboxZip(await response.Content.ReadAsStreamAsync(token), response);
@@ -193,6 +197,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     private async Task<bool> NoContent(HttpResponseMessage response, CancellationToken ct)
     {
         if (response.StatusCode == HttpStatusCode.NoContent) return true;
+        // These routes have no 404 of their own today (stop and delete answer 204, usage 200, zip 200 or 400), so every 404 is a sandbox without
+        // the route. If one is ever added, title-check it here (as ExportAsync does) before reading a 404 as "older".
         if (response.StatusCode == HttpStatusCode.NotFound) throw new SandboxUnavailableException(LifecycleUnsupported);
         throw await Refusal(response, ct);
     }
