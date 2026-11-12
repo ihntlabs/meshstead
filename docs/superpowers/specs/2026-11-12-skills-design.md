@@ -146,7 +146,8 @@ with its content, files, history (diffs) and Undo; Promote; Delete. The daily di
 ## 9. Out of scope
 
 Plugins (code that adds tools) and MCP; bulk import of Hermes skills; a skill marketplace or shared library
-across orgs; starter skills shipped with Meshstead (a later pull-request-friendly folder like
+across orgs (**Jeff:** a catalog browser is wanted as the first follow-on after skills ships: a second source for the
+one-skill import, with provenance, a content hash, diffs on update and a required preview); starter skills shipped with Meshstead (a later pull-request-friendly folder like
 `templates/souls`, if wanted); skills for minors (the roadmap's minors design decides).
 
 ## 10. Builder-check corrections and rulings (Claude's calls unless marked)
