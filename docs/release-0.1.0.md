@@ -55,10 +55,15 @@ Every item is required before tagging `v0.1.0`.
 - An installer (`meshstead install`) and `meshstead doctor` for the host steps.
 - Minimal skills (SKILL.md, an index in the prompt).
 - Agents on your own machine over SSH, as their own unprivileged user, with background jobs.
+  This also gives a basic browser: the agent can run Playwright and headless Chromium on its machine.
 - Per-turn event streams, and "delete this chat" (the chat's creator owns its lifecycle).
 
 **0.3 — extending it**
 - MCP client and `web_search`.
+- A browser tool (over MCP, e.g. Playwright's server): navigate, read, fill forms, with screenshots in the
+  chat; anything that submits (a form, a purchase, a message) asks first; per-person browser profiles, so
+  logged-in sessions are used only where their owner may see the result, and saved logins never enter a
+  prompt.
 - The .NET plugin SDK: a published `Meshstead.Abstractions` package, plugin loading, a template and a
   sample plugin.
 - The out-of-process channel protocol, with a reference adapter and a conformance suite; a first chat
