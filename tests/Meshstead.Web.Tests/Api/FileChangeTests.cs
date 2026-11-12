@@ -1,4 +1,5 @@
 using Marten;
+using Microsoft.Extensions.DependencyInjection;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
@@ -34,6 +35,18 @@ public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
             (await f.CallAsync(fam.GThread, speaker, Both(fam), turn, tool, args, $"c{++n}")).Outcome.ShouldBe(ToolOutcome.Succeeded);
         await f.SettleAsync(fam.GThread, turn);
         return turn;
+    }
+
+    private CheckpointStore Store() => f.Host.Services.CreateScope().ServiceProvider.GetRequiredService<CheckpointStore>();
+
+    private static async Task WaitForAsync(Func<Task<bool>> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (!await condition())
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException("The condition never held.");
+            await Task.Delay(50);
+        }
     }
 
     private Task<Guid> WritingTurnAsync(Family fam, Guid speaker, string path, string text) =>
@@ -143,22 +156,98 @@ public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_call_that_ends_after_its_turn_was_measured_leaves_it_unmeasured()
+    public async Task a_command_still_running_when_its_turn_ends_is_measured_when_it_finishes_and_stays_in_the_way_until_then()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var key = CheckpointTestData.RoomKey(fam.G);
+        var w = await WritingTurnAsync(fam, fam.Amanda, "a.txt", "amanda's");
+        // Jeff's turn first runs a command that changes nothing: its undo point and fingerprint are recorded.
+        var r = Guid.NewGuid();
+        (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), r, "terminal", Ls)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Sandbox.BeforeCommand = async (_, _) =>
+        {
+            running.TrySetResult();
+            await release.Task;
+        };
+        Sandbox.OnRun = (workspace, _) =>
+        {
+            Sandbox.Files[workspace]["b.txt"] = "jeff's";
+            return new RunResult(0, "", "", RunEnd.Exited, false);
+        };
+
+        // Then a second command, which is under way (it hasn't written yet).
+        var call = f.CallAsync(fam.GThread, fam.Jeff, Both(fam), r, "terminal", """{"command":"touch b.txt"}""", "c2");
+        await running.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        // The turn is closed (as interrupted) while it runs, and its end is settled at once: the files are not changed yet.
+        (await Store().SettleAsync(r, CancellationToken.None)).ShouldBeNull();
+        var settled = (await f.CheckpointAsync(r))!;
+        settled.Changes.ShouldBe(FileChanges.Unmeasured);
+        settled.EndedAt.ShouldNotBeNull();
+        // So Jeff's turn is still in the way of Amanda undoing hers: undoing past it would undo what it is about to write.
+        var ofW = (await f.ListCheckpointsAsync(fam.Amanda, fam.GThread)).Checkpoints.Single(c => c.TurnId == w);
+        ofW.AlsoUndoes.Select(a => a.TurnId).ShouldBe([r]);
+        (await f.UndoAsync(fam.Amanda, fam.GThread, w)).Status.ShouldBe(403);
+
+        // The command finishes and writes; its end asks for the turn to be measured again, and it changed files.
+        release.SetResult();
+        (await call).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        await WaitForAsync(async () => (await f.CheckpointAsync(r))!.Changes == FileChanges.Changed);
+        Sandbox.Files[key]["b.txt"].ShouldBe("jeff's");
+        (await f.UndoAsync(fam.Amanda, fam.GThread, w)).Status.ShouldBe(403);
+    }
+
+    [Fact]
+    public async Task a_turn_that_has_ended_changes_nothing_more()
     {
         var fam = await f.CheckpointFamilyAsync();
         var r = await TurnAsync(fam, fam.Jeff, ("terminal", Ls));
         (await f.CheckpointAsync(r))!.Changes.ShouldBe(FileChanges.Unchanged);
+        var runs = Sandbox.Runs.Count;
 
-        // A call of the same turn still running when it ended: what it did was not measured.
-        (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), r, "terminal", Ls, "late")).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        // A call of the same turn that starts after its end (a late delivery): what it would do could never be measured.
+        var late = await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), r, "terminal", """{"command":"touch b.txt"}""", "late");
 
-        (await f.CheckpointAsync(r))!.Changes.ShouldBe(FileChanges.Unmeasured);
-        var shown = (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.ShouldHaveSingleItem();
-        shown.TurnId.ShouldBe(r);
-        shown.ChangedFiles.ShouldBeFalse();
-        // Measured again (its turn's end delivered again), it is the same as before.
-        await f.SettleAsync(fam.GThread, r);
-        (await f.CheckpointAsync(r))!.Changes.ShouldBe(FileChanges.Unchanged);
+        late.Outcome.ShouldBe(ToolOutcome.Failed);
+        late.Content.ShouldBe(Workspaces.TurnEndedText);
+        Sandbox.Runs.Count.ShouldBe(runs);   // nothing ran
+        var record = (await f.CheckpointAsync(r))!;
+        record.Changes.ShouldBe(FileChanges.Unchanged);
+        record.Running.ShouldBeEmpty();
+        // Control: another turn may still change the workspace.
+        (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), Guid.NewGuid(), "terminal", Ls)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+    }
+
+    [Fact]
+    public async Task measuring_holds_no_one_up()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var r = Guid.NewGuid();
+        (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), r, "terminal", Ls)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var measuring = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Sandbox.BeforeFingerprint = async _ =>
+        {
+            measuring.TrySetResult();
+            await release.Task;
+        };
+
+        var settling = Store().SettleAsync(r, CancellationToken.None);
+        await measuring.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        try
+        {
+            // While the sandbox measures (as long as 10 s), the next turn's change in the same workspace goes ahead.
+            var next = f.WriteAsync(fam.GThread, fam.Amanda, Both(fam), "c.txt", "next");
+            await next.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        // The measurement still lands (the next turn wrote a file meanwhile, so it reads as a change: never as none).
+        (await settling).ShouldNotBeNull();
+        (await f.CheckpointAsync(r))!.Changes.ShouldBe(FileChanges.Changed);
     }
 
     [Fact]

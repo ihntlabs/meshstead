@@ -234,17 +234,22 @@ public sealed class WriteFileTool : ITool
             return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         await Workspaces.TaintAsync(workspace, services, ct);
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
-        WriteFileResult result;
+        WriteFileResult? answered = null;
         try
         {
-            result = await sandbox.WriteFileAsync(workspace.Key, file.Path,
+            answered = await sandbox.WriteFileAsync(workspace.Key, file.Path,
                 new WriteFileRequest(file.Content, CheckpointId.ForTurn(ctx.Turn.Value)), ct);
         }
         catch (SandboxUnavailableException e)
         {
             return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
         }
-        await Workspaces.NoteUndoPointAsync(ctx, workspace, result.Checkpoint, firstChange, result.Fingerprint, services, ct);
+        finally
+        {
+            // However it ended: a call still counted as under way keeps its turn's files from being measured.
+            await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, answered?.Fingerprint, services);
+        }
+        var result = answered;
 
         // Characters as a person counts them: one emoji is one, though UTF-16 holds it in two units.
         var characters = file.Content.EnumerateRunes().Count();

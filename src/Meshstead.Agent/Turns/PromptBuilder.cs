@@ -146,8 +146,8 @@ public static partial class PromptBuilder
 
     /// <summary>
     /// Who the agent is and what it runs on, said before its soul, so an agent whose soul never names it (or the product)
-    /// still knows both: "You are Jules (agent id `jules`), an agent in The Johnsons, running on Meshstead, an open-source
-    /// agent harness developed by IHNT Labs." With no org name the org clause is left out; the attribution never is. It
+    /// still knows both: "You are Ada (agent id `ada`), an agent in Acme, running on Meshstead, an open-source agent
+    /// harness developed by IHNT Labs." With no org name the org clause is left out; the attribution never is. It
     /// depends only on the agent, its org and <paramref name="product"/> (<see cref="ProductAttribution.Current"/> unless
     /// given), so the system head stays byte-stable per agent. The names are stored text: each is kept to one line.
     /// </summary>

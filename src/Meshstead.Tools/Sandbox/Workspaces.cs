@@ -4,6 +4,8 @@ using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Meshstead.Messages;
+using Wolverine;
 
 namespace Meshstead.Tools;
 
@@ -16,7 +18,7 @@ public sealed record Workspace(string Key, Scope Scope);
 /// The workspace comes from the turn alone: no argument a model sends can name one.
 /// <para>
 /// The order of the steps is fixed. A changing tool calls <see cref="TaintAsync"/>, then <see cref="NoteChangeAsync"/>,
-/// then the sandbox, then <see cref="NoteUndoPointAsync"/>, then <see cref="VisibilityAsync"/> for its result. A reading
+/// then the sandbox, then (however the call to it ends) <see cref="NoteCallEndedAsync"/>, then <see cref="VisibilityAsync"/> for its result. A reading
 /// tool calls the sandbox, then <see cref="VisibilityAsync"/>. The visibility is always read after the sandbox call. An
 /// undo or restore never touches the taint: what a workspace has been given stays given.
 /// </para>
@@ -143,17 +145,26 @@ public static class Workspaces
     /// <summary>What a changing call answers when its turn's checkpoint record can't be written: the change is not made.</summary>
     public const string CheckpointRecordFailedText = "The undo record couldn't be written, so nothing was changed.";
 
+    /// <summary>What a changing call of a turn that has already ended answers: the change is not made.</summary>
+    public const string TurnEndedText = "This reply has already ended, so nothing was changed.";
+
     /// <summary>
-    /// Records, before the sandbox is called, that this turn is changing the workspace (<see cref="CheckpointStore.NoteChangeAsync"/>):
-    /// a change nobody can see in the undo list must not happen. When the record can't be written this throws a
-    /// <see cref="WorkspaceRecordException"/> saying <see cref="CheckpointRecordFailedText"/>, and the change is not made.
-    /// True when this is the turn's first change, which <see cref="NoteUndoPointAsync"/> is then told.
+    /// Records, before the sandbox is called, that this call of the turn is changing the workspace
+    /// (<see cref="CheckpointStore.NoteChangeAsync"/>): a change nobody can see in the undo list must not happen. When the
+    /// record can't be written this throws a <see cref="WorkspaceRecordException"/> saying
+    /// <see cref="CheckpointRecordFailedText"/>, or <see cref="TurnEndedText"/> when the turn's end was already seen, and
+    /// the change is not made. True when this is the turn's first change, which <see cref="NoteCallEndedAsync"/> is then
+    /// told. Every call that got past this must reach <see cref="NoteCallEndedAsync"/>, however it ends.
     /// </summary>
     public static async Task<bool> NoteChangeAsync(TurnContext ctx, Workspace workspace, IServiceProvider services, CancellationToken ct)
     {
         try
         {
-            return await services.GetRequiredService<CheckpointStore>().NoteChangeAsync(ctx, workspace, ct);
+            return await services.GetRequiredService<CheckpointStore>().NoteChangeAsync(ctx, workspace, CallId(services), ct);
+        }
+        catch (TurnEndedException e)
+        {
+            throw new WorkspaceRecordException(TurnEndedText, e);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -162,25 +173,30 @@ public static class Workspaces
     }
 
     /// <summary>
-    /// Records what became of this turn's undo point, and the files' fingerprint as it was made, after the sandbox call
-    /// (<see cref="CheckpointStore.NoteUndoPointAsync"/>).
-    /// The change has been made whatever happens here: a failure is logged with the turn's id and the call carries on. The
-    /// record then stays Pending, which is treated as having no undo point.
+    /// Records that this call is done with the sandbox, and what became of the turn's undo point and the files' fingerprint
+    /// as it was made (<paramref name="state"/> null when no answer came back) (<see cref="CheckpointStore.NoteCallEndedAsync"/>).
+    /// When it was the last call under way of a turn that has ended, asks for the turn's files to be measured
+    /// (<see cref="SettleCheckpoint"/>). The change has been made whatever happens here: a failure is logged with the turn's
+    /// id and the call carries on. The record then stays as it was, which is never measured as unchanged.
     /// </summary>
-    public static async Task NoteUndoPointAsync(TurnContext ctx, Workspace workspace, CheckpointState state, bool firstChange,
-        string? fingerprint, IServiceProvider services, CancellationToken ct)
+    public static async Task NoteCallEndedAsync(TurnContext ctx, Workspace workspace, CheckpointState? state, bool firstChange,
+        string? fingerprint, IServiceProvider services)
     {
         try
         {
             // Not the call's token: the change has been made, and what became of its undo point must be kept.
-            await services.GetRequiredService<CheckpointStore>().NoteUndoPointAsync(ctx.Turn.Value, state, firstChange, fingerprint, CancellationToken.None);
+            if (await services.GetRequiredService<CheckpointStore>().NoteCallEndedAsync(ctx.Turn.Value, CallId(services), state, firstChange,
+                    fingerprint, CancellationToken.None))
+                await services.GetRequiredService<IMessageBus>().PublishAsync(new SettleCheckpoint(ctx.Thread.Value, ctx.Turn.Value));
         }
         catch (Exception e)
         {
             services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(Workspaces))
-                .LogError(e, "The undo point of turn {TurnId} could not be recorded", ctx.Turn.Value);
+                .LogError(e, "The end of a call of turn {TurnId} could not be recorded", ctx.Turn.Value);
         }
     }
+
+    private static string CallId(IServiceProvider services) => services.GetRequiredService<ToolCallScope>().CallId;
 
     /// <summary>
     /// Who may see what came out of the workspace: its scope, and the tags of everything written into it as they are now.

@@ -31,14 +31,16 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// <summary>A restore the sandbox marked half done, whose own words could not be passed on.</summary>
     public const string RestoreHalfDone = "The restore stopped partway: the workspace's files are half put back.";
 
-    /// <summary>What a run waits beyond its command's own budget: the sandbox's checkpoint, start-up and answering.</summary>
-    private static readonly TimeSpan RunMargin = TimeSpan.FromSeconds(20);
+    /// <summary>What a run waits beyond its command's own budget: the sandbox's checkpoint and its fingerprint, start-up and answering.</summary>
+    private static readonly TimeSpan RunMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan FileOperation = TimeSpan.FromSeconds(40);
+    /// <summary>A file operation's time, plus up to 10 s for the fingerprint a write's checkpoint takes.</summary>
+    private static readonly TimeSpan FileWrite = TimeSpan.FromSeconds(50);
     /// <summary>A restore copies the workspace twice.</summary>
     private static readonly TimeSpan Restore = TimeSpan.FromSeconds(180);
     private static readonly TimeSpan Status = TimeSpan.FromSeconds(20);
-    /// <summary>The sandbox gives a fingerprint 10 s, and may first have to start the workspace's container.</summary>
-    private static readonly TimeSpan Fingerprint = TimeSpan.FromSeconds(30);
+    /// <summary>The sandbox gives a fingerprint 10 s, waiting for the workspace's container included.</summary>
+    private static readonly TimeSpan Fingerprint = TimeSpan.FromSeconds(15);
 
     /// <summary>The most of an error body that is read, to look for its title.</summary>
     private const int MaxProblemBytes = 8 * 1024;
@@ -60,7 +62,7 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
             (response, token) => ReadOrNull<FileContent>(response, token), ct);
 
     public Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct) =>
-        Send(HttpMethod.Put, $"v1/workspaces/{Segment(workspace)}/files?path={Segment(path)}", request, FileOperation, ReadBody<WriteFileResult>, ct);
+        Send(HttpMethod.Put, $"v1/workspaces/{Segment(workspace)}/files?path={Segment(path)}", request, FileWrite, ReadBody<WriteFileResult>, ct);
 
     public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) =>
         Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/entries?path={Segment(path)}", null, FileOperation,

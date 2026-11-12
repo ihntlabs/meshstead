@@ -140,6 +140,9 @@ sealed class PodmanSandboxRunner(
     {
         var containers = Containers;
         var start = time.GetTimestamp();
+        // Time spent on the checkpoint's fingerprint, which is not the request's.
+        var aside = TimeSpan.Zero;
+        TimeSpan Spent() => time.GetElapsedTime(start) - aside;
         // Every engine call on the run path is bounded by one of these two, each linked to the core's cancellation:
         // the budget until the command may have started, the budget plus the backstop from then on.
         using var budget = new CancellationTokenSource(spec.Timeout, time);
@@ -161,12 +164,22 @@ sealed class PodmanSandboxRunner(
             if (spec.Checkpoint is not null)
                 checkpoint = await Checkpoints.EnsureAsync(spec.Workspace, spec.Checkpoint, spec.Timeout - time.GetElapsedTime(start), ct);
             // Taken by the call that made the checkpoint, before its command runs: what the turn's files were when its undo
-            // point was. The core compares it with the fingerprint when the turn ends.
+            // point was. The core compares it with the fingerprint when the turn ends. It has its own budget, outside the
+            // request's: the request's clocks stop while it runs, so a big workspace never costs the command its time.
             if (checkpoint is CheckpointState.Created or CheckpointState.CreatedWhileBusy)
-                fingerprint = await FingerprintAsync(spec.Workspace, Min(FingerprintLimit, spec.Timeout - time.GetElapsedTime(start)), ct);
+            {
+                budget.CancelAfter(Timeout.InfiniteTimeSpan);
+                deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+                var measuring = time.GetTimestamp();
+                fingerprint = await FingerprintAsync(spec.Workspace, FingerprintLimit, ct);
+                aside += time.GetElapsedTime(measuring);
+                var remaining = spec.Timeout - Spent();
+                budget.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+                deadline.CancelAfter(remaining + Backstop > TimeSpan.Zero ? remaining + Backstop : TimeSpan.Zero);
+            }
             var result = await containers.UseAsync(spec.Workspace, id =>
             {
-                var left = spec.Timeout - time.GetElapsedTime(start);
+                var left = spec.Timeout - Spent();
                 if (spec.CommandLimit is { } limit && limit < left) left = limit;
                 if (left < MinimumCommandTime) return Task.FromResult(NotStarted());
                 ct.ThrowIfCancellationRequested();
@@ -201,6 +214,7 @@ sealed class PodmanSandboxRunner(
         var spec = new RunSpec(workspace, Fingerprints.Argv(_settings.FingerprintEntries), null, limit, Fingerprints.MaxOutputBytes, null);
         try
         {
+            await delays.BeforeFingerprintAsync().WaitAsync(untilBudget.Token);
             var result = await Containers.UseAsync(workspace, id =>
             {
                 var left = limit - time.GetElapsedTime(start);
@@ -222,7 +236,6 @@ sealed class PodmanSandboxRunner(
         }
     }
 
-    private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
     /// <summary>The request's time ran out before the command started: nothing ran, so there is no exit code.</summary>
     private static RunResult NotStarted() => new(-1, "", "", RunEnd.NotStarted, OutputCut: false);

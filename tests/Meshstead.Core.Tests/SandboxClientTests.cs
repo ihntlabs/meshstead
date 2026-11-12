@@ -375,8 +375,8 @@ public class SandboxClientTests
     }
 
     [Theory]
-    [InlineData(30, 50)]
-    [InlineData(200, 220)]
+    [InlineData(30, 60)]
+    [InlineData(200, 230)]
     public async Task a_runs_deadline_follows_its_timeout(int timeoutSeconds, int giveUpAt)
     {
         var clock = new ManualTime();
@@ -423,7 +423,7 @@ public class SandboxClientTests
         var client = Client(stub, clock);
 
         var run = await StartAndWaitUntilSent(stub, () => client.RunAsync(Workspace, Run(int.MaxValue), default));
-        clock.Advance(TimeSpan.FromSeconds(SandboxLimits.MaxTimeoutSeconds + 20));
+        clock.Advance(TimeSpan.FromSeconds(SandboxLimits.MaxTimeoutSeconds + 30));
         var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
         ex.Message.ShouldBe("The sandbox took too long to answer.");
     }

@@ -60,6 +60,12 @@ public sealed class FakeSandbox : ISandboxClient
     public bool CheckpointsBusy { get; set; }
     /// <summary>No fingerprint can be taken: not as a checkpoint is made, and not by <see cref="FingerprintAsync"/>.</summary>
     public bool FingerprintsFail { get; set; }
+    /// <summary>Awaited by <see cref="RunAsync"/> after its checkpoint (and fingerprint) and before its command: a command under way.</summary>
+    public Func<string, RunRequest, Task>? BeforeCommand { get; set; }
+
+    /// <summary>Awaited by <see cref="FingerprintAsync"/> before it measures: a slow fingerprint.</summary>
+    public Func<string, Task>? BeforeFingerprint { get; set; }
+
     /// <summary>Every <see cref="FingerprintAsync"/> call's workspace, in order.</summary>
     public List<string> FingerprintsTaken { get; } = new();
 
@@ -112,6 +118,8 @@ public sealed class FakeSandbox : ISandboxClient
         OnRun = (workspace, request) => new RunResult(0, "", "", RunEnd.Exited, false);
         OnRead = null;
         OnWrite = null;
+        BeforeCommand = null;
+        BeforeFingerprint = null;
         Down = false;
         RestoreFailure = null;
         HalfRestore = false;
@@ -149,14 +157,17 @@ public sealed class FakeSandbox : ISandboxClient
     {
         if (_real is { } real) return await real.RunAsync(workspace, request, ct);
         await Guard();
+        CheckpointState checkpoint;
+        string? fingerprint;
         lock (Gate)
         {
             Runs.Add((workspace, request));
-            var checkpoint = Checkpoint(workspace, request.Checkpoint);
+            checkpoint = Checkpoint(workspace, request.Checkpoint);
             // As the sandbox does: the call that made the checkpoint carries the files' fingerprint from before its command.
-            var fingerprint = Made(checkpoint) ? FingerprintOf(workspace) : null;
-            return OnRun(workspace, request) with { Checkpoint = checkpoint, Fingerprint = fingerprint };
+            fingerprint = Made(checkpoint) ? FingerprintOf(workspace) : null;
         }
+        if (BeforeCommand is { } before) await before(workspace, request);
+        lock (Gate) return OnRun(workspace, request) with { Checkpoint = checkpoint, Fingerprint = fingerprint };
     }
 
     public async Task<FileContent?> ReadFileAsync(string workspace, string path, CancellationToken ct)
@@ -246,6 +257,7 @@ public sealed class FakeSandbox : ISandboxClient
         if (_real is { } real) return await real.FingerprintAsync(workspace, ct);
         lock (Gate) FingerprintsTaken.Add(workspace);
         await Guard();
+        if (BeforeFingerprint is { } before) await before(workspace);
         lock (Gate) return FingerprintOf(workspace);
     }
 

@@ -140,7 +140,8 @@ static class SandboxApi
         if (request.Checkpoint is not null && !CheckpointId.IsValid(request.Checkpoint)) return BadCheckpoint();
 
         var spec = new RunSpec(key, FileArgv.Write(normalized), request.Text, FileBudget(settings), WriteOutputBytes, request.Checkpoint);
-        var (result, failure) = await RunFileOperation("Write", spec, runner, log, time, aborted);
+        var (result, failure) = await RunFileOperation("Write", spec, runner, log, time, aborted,
+            request.Checkpoint is null ? null : TimeSpan.FromMilliseconds(settings.FingerprintMilliseconds));
         if (failure is not null) return failure;
         return result!.ExitCode == 0
             ? TypedResults.Ok(new WriteFileResult(result.Checkpoint, result.Fingerprint))
@@ -233,10 +234,12 @@ static class SandboxApi
         TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds + settings.CheckpointWaitSeconds);
 
     private static async Task<(RunResult? Result, IResult? Failure)> RunFileOperation(
-        string operation, RunSpec spec, ISandboxRunner runner, ILogger log, TimeProvider time, CancellationToken aborted)
+        string operation, RunSpec spec, ISandboxRunner runner, ILogger log, TimeProvider time, CancellationToken aborted,
+        TimeSpan? beyond = null)
     {
-        // The API's own deadline: a runner that never answers still ends the request at the budget.
-        using var deadline = new CancellationTokenSource(spec.Timeout, time);
+        // The API's own deadline: a runner that never answers still ends the request at the budget (and, for a write that may
+        // make the checkpoint, its fingerprint's own time, which the runner keeps outside the budget).
+        using var deadline = new CancellationTokenSource(spec.Timeout + (beyond ?? TimeSpan.Zero), time);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(aborted, deadline.Token);
         try
         {

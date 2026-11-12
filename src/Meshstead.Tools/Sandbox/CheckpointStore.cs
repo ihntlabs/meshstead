@@ -32,6 +32,9 @@ public sealed record UndoAnswer(UndoOutcome Outcome, string? Message = null, IRe
 public sealed record CheckpointInfo(WorkspaceCheckpoint Checkpoint, IReadOnlyList<WorkspaceCheckpoint> Later, IReadOnlyList<WorkspaceCheckpoint> Shown,
     int Hidden, UndoRight Undo, bool CanRedo);
 
+/// <summary>A changing call of a turn whose end was already seen: it must not be made.</summary>
+public sealed class TurnEndedException() : Exception("The turn has ended.");
+
 /// <summary>Which of these turns are still going (started, or waiting for an approval): the caller's to say.</summary>
 public delegate Task<IReadOnlySet<Guid>> RunningTurns(IReadOnlyCollection<Guid> turns, CancellationToken ct);
 
@@ -67,11 +70,13 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     public const int WriteAttempts = 10;
 
     /// <summary>
-    /// Records that the turn is about to change its workspace: the first time, inserts its record, waiting for its undo
-    /// point; every time, moves its last change on to now. True when this call wrote the turn's first record. Any failure
+    /// Records that the turn is about to change its workspace with call <paramref name="callId"/>: the first time, inserts
+    /// its record, waiting for its undo point; every time, moves its last change on to now and counts the call as under way
+    /// (<see cref="WorkspaceCheckpoint.Running"/>) until <see cref="NoteCallEndedAsync"/>. True when this call wrote the
+    /// turn's first record. A turn whose end was seen may change nothing more: <see cref="TurnEndedException"/>. Any failure
     /// throws, and the change must not be made.
     /// </summary>
-    public async Task<bool> NoteChangeAsync(TurnContext ctx, Workspace workspace, CancellationToken ct)
+    public async Task<bool> NoteChangeAsync(TurnContext ctx, Workspace workspace, string callId, CancellationToken ct)
     {
         var id = CheckpointId.ForTurn(ctx.Turn.Value);
         // Under the workspace's lock, so the change's time places it after every undo that finished before it.
@@ -100,13 +105,15 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
                     CreatedAt = now,
                     LastChangedAt = now,
                     UndoPoint = UndoPoint.Pending,
+                    Running = [callId],
                 });
             }
             else
             {
+                // Its files may have been measured, and someone may since have undone past it as though it changed nothing.
+                if (existing.EndedAt is not null) throw new TurnEndedException();
                 existing.LastChangedAt = now;
-                // A change after the files were measured (a call that started after its turn ended): no longer known.
-                existing.Changes = FileChanges.Unmeasured;
+                existing.Running.Add(callId);
                 session.Update(existing);
             }
             try
@@ -122,17 +129,16 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     }
 
     /// <summary>
-    /// Records what the sandbox said of the turn's checkpoint, once: only a record still Pending takes an undo point. Found
-    /// already made is Ready. Made by this call is Ready only when this call was the turn's first change
-    /// (<paramref name="firstChange"/>): one made by a later call comes after an earlier change whose own answer never
-    /// came back, and restoring it would leave that change in place. Anything else is None. A Ready point made by this
-    /// call keeps <paramref name="fingerprint"/>, the files as they were when it was made.
-    /// <para>
-    /// Every call writes the record, so a measurement of the files under way (<see cref="SettleAsync"/>) is tried again
-    /// after it; and a call that ends after its turn's files were measured leaves them unmeasured again.
-    /// </para>
+    /// Records that call <paramref name="callId"/> of the turn is done with the sandbox, and what the sandbox said of the
+    /// turn's checkpoint (<paramref name="state"/>; null when no answer came back, which leaves a Pending point as it is).
+    /// Only a record still Pending takes an undo point. Found already made is Ready. Made by this call is Ready only when
+    /// this call was the turn's first change (<paramref name="firstChange"/>): one made by a later call comes after an
+    /// earlier change whose own answer never came back, and restoring it would leave that change in place. Anything else is
+    /// None. A Ready point made by this call keeps <paramref name="fingerprint"/>, the files as they were when it was made.
+    /// True when this was the last call under way of a turn whose end was already seen: its files are to be measured now.
     /// </summary>
-    public async Task NoteUndoPointAsync(Guid turn, CheckpointState state, bool firstChange, string? fingerprint, CancellationToken ct)
+    public async Task<bool> NoteCallEndedAsync(Guid turn, string callId, CheckpointState? state, bool firstChange, string? fingerprint,
+        CancellationToken ct)
     {
         var made = state is CheckpointState.Created or CheckpointState.CreatedWhileBusy && firstChange;
         var point = state switch
@@ -145,18 +151,18 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         {
             await using var session = store.LightweightSession();
             var record = await session.LoadAsync<WorkspaceCheckpoint>(CheckpointId.ForTurn(turn), ct);
-            if (record is null) return;
-            if (record.UndoPoint == UndoPoint.Pending)
+            if (record is null) return false;
+            if (state is not null && record.UndoPoint == UndoPoint.Pending)
             {
                 record.UndoPoint = point;
                 if (made) record.Fingerprint = fingerprint;
             }
-            record.Changes = FileChanges.Unmeasured;
+            record.Running.Remove(callId);
             session.Update(record);
             try
             {
                 await session.SaveChangesAsync(ct);
-                return;
+                return record.Running.Count == 0 && record.EndedAt is not null && record.Changes == FileChanges.Unmeasured;
             }
             catch (Exception e) when (attempt < WriteAttempts && IsConflict(e))
             {
@@ -168,50 +174,60 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// <summary>
     /// Measures, once its turn has ended, whether the turn changed the workspace's files: the fingerprint now against the
     /// one its undo point was made with. The same is <see cref="FileChanges.Unchanged"/>, and the record is then shown to
-    /// nobody and in no one's way; different is <see cref="FileChanges.Changed"/>. Left unmeasured (the card then says
-    /// only that commands ran) when there is nothing to compare with, the sandbox gives no fingerprint or can't be
-    /// reached, the record was already measured, or it was undone before this ran. Done while the workspace is held, so no
-    /// undo or redo restores in the middle of it and no change is recorded during it; a call of the turn that ends during
-    /// it (one still running when the turn ended) writes the record, and the measurement is taken again after it.
-    /// Returns the record when this changed it.
+    /// nobody and in no one's way; different is <see cref="FileChanges.Changed"/>. First it records that the turn's end was
+    /// seen (<see cref="WorkspaceCheckpoint.EndedAt"/>), so the turn starts no changing call after it. While any of the
+    /// turn's calls is still under way (a turn closed as interrupted while its command ran) nothing is measured: the last
+    /// of them asks again when it ends (<see cref="NoteCallEndedAsync"/>). Left unmeasured (the card then says only that
+    /// commands ran) when there is nothing to compare with, the sandbox gives no fingerprint or can't be reached, or the
+    /// record was undone first.
+    /// <para>
+    /// The workspace is not held while the sandbox measures, so no one's change waits on it. The record is saved only if
+    /// no other write touched it meanwhile (its version): an undo that took it with it, or a call of its turn starting or
+    /// ending, makes it read again and decide afresh. A restore that is not taking this turn with it can only make the
+    /// files look changed, never unchanged.
+    /// </para>
+    /// Returns the record when this measured it.
     /// </summary>
     public async Task<WorkspaceCheckpoint?> SettleAsync(Guid turn, CancellationToken ct)
     {
         var id = CheckpointId.ForTurn(turn);
-        string workspace;
-        await using (var query = store.QuerySession())
-        {
-            if (await query.LoadAsync<WorkspaceCheckpoint>(id, ct) is not { } found) return null;
-            workspace = found.Workspace;
-        }
-        await using var held = await locks.EnterAsync(workspace, ct);
         for (var attempt = 1; ; attempt++)
         {
             await using var session = store.LightweightSession();
             var record = await session.LoadAsync<WorkspaceCheckpoint>(id, ct);
-            if (record is not { Changes: FileChanges.Unmeasured, UndoneAt: null, UndoPoint: UndoPoint.Ready, Fingerprint: { } before }) return null;
-            string? now;
-            try
+            if (record is null || record.Changes != FileChanges.Unmeasured || record.UndoneAt is not null) return null;
+            var firstSeen = record.EndedAt is null;
+            record.EndedAt ??= clock.GetUtcNow();
+            WorkspaceCheckpoint? measured = null;
+            if (record is { Running.Count: 0, UndoPoint: UndoPoint.Ready, Fingerprint: { } before })
             {
-                now = await sandbox.FingerprintAsync(record.Workspace, ct);
+                string? now;
+                try
+                {
+                    now = await sandbox.FingerprintAsync(record.Workspace, ct);
+                }
+                catch (SandboxUnavailableException)
+                {
+                    logger.LogWarning("Turn {TurnId}'s files could not be measured: the sandbox can't be reached", turn);
+                    now = null;
+                }
+                if (now is not null)
+                {
+                    record.Changes = now == before ? FileChanges.Unchanged : FileChanges.Changed;
+                    measured = record;
+                }
             }
-            catch (SandboxUnavailableException)
-            {
-                logger.LogWarning("Turn {TurnId}'s files could not be measured: the sandbox can't be reached", turn);
-                return null;
-            }
-            if (now is null) return null;
-            record.Changes = now == before ? FileChanges.Unchanged : FileChanges.Changed;
+            if (measured is null && !firstSeen) return null;
             session.Update(record);
             try
             {
                 await session.SaveChangesAsync(ct);
-                logger.LogInformation("Turn {TurnId}'s files: {Changes}", turn, record.Changes);
-                return record;
+                if (measured is not null) logger.LogInformation("Turn {TurnId}'s files: {Changes}", turn, record.Changes);
+                return measured;
             }
             catch (Exception e) when (attempt < WriteAttempts && IsConflict(e))
             {
-                // A call of the turn ended meanwhile: measure again, after it.
+                // Something wrote the record meanwhile (an undo, a call of the turn): read it again and decide afresh.
             }
         }
     }

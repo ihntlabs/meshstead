@@ -14,6 +14,8 @@ internal interface IRunnerDelays
     Task BeforeRestoreAsync() => Task.CompletedTask;
     /// <summary>After a command has found nothing holding new commands out, and before it waits for its workspace's lock.</summary>
     Task BeforeWorkspaceLockAsync() => Task.CompletedTask;
+    /// <summary>Before a fingerprint is taken. Counts against the fingerprint's own time, never a request's.</summary>
+    Task BeforeFingerprintAsync() => Task.CompletedTask;
 }
 
 internal sealed class NoRunnerDelays : IRunnerDelays

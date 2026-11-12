@@ -76,6 +76,21 @@ public sealed class FingerprintTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task the_fingerprint_takes_none_of_the_commands_time()
+    {
+        // A slow fingerprint (a big workspace) as the first call of a turn makes its checkpoint: 3 s of it, in a 4 s request.
+        var slow = await podman.StartRunnerAsync(_prefix, delays: new SlowFingerprint(TimeSpan.FromSeconds(3)));
+        var id = CheckpointId.ForTurn(Guid.NewGuid());
+
+        var result = await slow.RunAsync(new RunSpec(_key, ["bash", "-lc", "sleep 2; echo ran"], null, TimeSpan.FromSeconds(4),
+            SandboxLimits.MaxOutputBytes, id), CancellationToken.None);
+
+        result.Checkpoint.ShouldBe(CheckpointState.Created);
+        result.Fingerprint.ShouldNotBeNull();
+        (result.End, result.ExitCode, result.Stdout).ShouldBe((RunEnd.Exited, 0, "ran\n"));
+    }
+
+    [Fact]
     public async Task more_entries_than_the_cap_is_no_fingerprint()
     {
         await Made("mkdir many && touch many/f{1..30}");   // 32 entries with /workspace and many/
@@ -109,6 +124,13 @@ public sealed class FingerprintTests(PodmanFixture podman) : IAsyncLifetime
         // Control: readable again, it has one.
         await Ran("chmod 755 locked");
         (await Fingerprint()).ShouldNotBeNull();
+    }
+
+    private sealed class SlowFingerprint(TimeSpan delay) : IRunnerDelays
+    {
+        public Task BeforeContainerReadyAsync() => Task.CompletedTask;
+        public Task BeforeSnapshotAsync() => Task.CompletedTask;
+        public Task BeforeFingerprintAsync() => Task.Delay(delay);
     }
 
     // ---- helpers --------------------------------------------------------------------------------------------

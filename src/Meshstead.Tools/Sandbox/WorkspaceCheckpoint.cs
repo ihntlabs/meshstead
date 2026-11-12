@@ -52,6 +52,17 @@ public sealed class WorkspaceCheckpoint
     public string? Fingerprint { get; set; }
     /// <summary>What the turn did to the files, as far as was measured (<see cref="FileChanges"/>).</summary>
     public FileChanges Changes { get; set; }
+    /// <summary>
+    /// The ids of the turn's changing calls under way: added before a call reaches the sandbox, removed when it is done with
+    /// it, whatever came of it. The files are not measured while any is there. One that never ends (the process stopped
+    /// mid-call) leaves the turn unmeasured, which is what it was before measuring existed.
+    /// </summary>
+    public List<string> Running { get; set; } = [];
+    /// <summary>
+    /// When the turn's end was seen (<see cref="CheckpointStore.SettleAsync"/>). From then on the turn may start no changing
+    /// call, and the last of its calls still under way, when it ends, asks for the files to be measured again.
+    /// </summary>
+    public DateTimeOffset? EndedAt { get; set; }
     public DateTimeOffset? UndoneAt { get; set; }
     public Guid? UndoneBy { get; set; }
     /// <summary>The id of the checkpoint whose undo took this one with it; null when this one was undone itself.</summary>
