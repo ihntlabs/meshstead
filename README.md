@@ -183,7 +183,51 @@ sudo install -o meshstead-sandbox -g meshstead-sandbox -m 700 deploy/backup-work
 Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the user has `nologin`) and point the
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up.
 
-**Upgrading an existing install to this version.** This version adds tools, approvals, model keys and
+**Upgrading an existing install to this version.** This version adds the sandbox: workspaces where an agent
+runs commands and keeps files, with undo. (Coming from a version without tools and approvals? Do "Upgrading an
+install from before tools and approvals" below first.) Once, in this order, from the repo root:
+
+1. **Prepare the host.** The new `sandbox` service drives a rootless Podman owned by a `meshstead-sandbox` user, with
+   the runtime image built in that user's storage. If your host has no Podman, install it before upgrading. Then do
+   steps 1–5 of "The sandbox" below (the user, its Podman socket, the image, and cgroup delegation).
+
+2. **Write the four new settings into `deploy/.env` before anything else runs `docker compose`**:
+   `MESHSTEAD_SANDBOX_TOKEN`, `MESHSTEAD_SANDBOX_UID`, `MESHSTEAD_SANDBOX_GID` and `MESHSTEAD_PODMAN_DIR` (step 6 of
+   "The sandbox" says what each holds). Without them Compose refuses to start and says which one is missing, and that
+   includes `deploy/backup.sh`, which runs `docker compose`: so write them first, and back up after. Check with
+   `docker compose -f deploy/compose.yaml config -q`. Then `chmod 600 deploy/.env` and `chmod 700 deploy`, so the
+   sandbox's host user cannot read the database password.
+
+3. Back up: `./deploy/backup.sh`.
+
+4. **Start the sandbox with the core, or before it.** `docker compose -f deploy/compose.yaml up -d --build` starts
+   both. If you start services one at a time, start `sandbox` first: the core's sandbox tools fail until it answers.
+   Then open Admin → Sandbox, and tick `terminal`, `execute_code`, `read_file`, `write_file`, `list_files` and
+   `artifact_read` for the agents that should have them.
+
+   To run without a sandbox instead, remove the `sandbox` service and the two `Meshstead__Sandbox__*` lines from
+   `core` in `deploy/compose.yaml`. The four settings are then not needed, and the sandbox tools do not appear in the
+   agent form.
+
+What else changes, none of which asks anything of you:
+
+- *The database.* New document types (`Artifact`, `WorkspaceCheckpoint`, `WorkspaceTaint`,
+  `StandingApprovalRule`) and a new stream type (standing approvals) are created at startup. `TurnRecord` gained
+  fields that read as empty on older records, so **no projection rebuild is needed**.
+- *Long commands.* A tool call may now run for up to ten and a half minutes, and its turn holds its thread that
+  long. Agents get a `Command time` setting (Admin → Agents; 180 seconds when empty). Long tools run on a new durable
+  local queue, `sandbox`, created at startup beside `tools`.
+- *Messages waiting across the upgrade.* No message was renamed. `ExecuteTool`, `ToolApprovalNeeded` and the
+  approval events gained optional fields; a call queued by the old version is read with them empty, which makes a
+  queued `web_fetch` ask rather than run. A turn waiting on an approval across the upgrade resumes as before, and its
+  card offers only "Approve once" and "Don't allow".
+- *Approvals.* A card now offers "Approve once", "Allow for this reply", "Always allow" and "Don't allow". What a
+  person always allows is listed in Settings › "Always allowed", where they can take it back. An admin's page of the
+  same name lists everyone's and can take any of them back; that person then sees it under "Taken back by an admin".
+- *`web_fetch`.* It now asks before fetching an address the agent wrote itself, refuses any address carrying a key,
+  and lists a page's links before its text.
+
+**Upgrading an install from before tools and approvals.** That version added tools, approvals, model keys and
 summaries. (Coming from before `Meshstead:PublicUrl` existed? Do "Upgrading an install from before the
 public address" below first.) Once, in this order, from the repo root:
 
@@ -298,7 +342,7 @@ repo root:
    `meshstead_*` volumes. Check which volumes you have with `docker volume ls`.
 
 3. Build, then start. Make sure no agent turn is running when you stop `core`. Before `up -d`, rebuild
-   `TurnRecord` as in "Upgrading an existing install to this version" above (step 2):
+   `TurnRecord` as in "Upgrading an install from before tools and approvals" above (step 2):
 
    ```bash
    cd deploy
