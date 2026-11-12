@@ -67,7 +67,7 @@ audiences. **Drop** = not coming.
 | Cron (script-first jobs, wake and hash gates, `[SILENT]`) | Keep | The shape is good | `Scheduling`, M2 |
 | 60-second ticker, lock files, `deliveries.db`, the hourly-gate trick | Drop | Wolverine's durable schedules and time-zone-aware schedules replace them | — |
 | Delivery to `telegram:<chat id>` | Rebuild | Delivery goes to a person: preferred channel, quiet hours, tiers | `Scheduling`, M2 |
-| Platform adapters (25, in-tree) | Rebuild | Separate packages behind one channel contract; a sender is a linked person or is declined | `Channels.Telegram` M2; Discord, Teams, OpenAI-compatible endpoint later |
+| Platform adapters (25, in-tree) | Rebuild | Separate packages behind one channel contract; a sender is a linked person or is declined. The contract also runs **out of process** (below), so a channel can be written in any language | `Channels.Telegram` M2; the out-of-process channel protocol with M2's contract; Discord, Teams, OpenAI-compatible endpoint later |
 | Pairing codes that only add to an allow-list | Rebuild | A link code binds a platform account to a person | Core, M2 |
 | Memory (per profile, "the user", Hindsight bank per profile) | Rebuild | One bank per scope; recall only from banks the whole audience may see | `Memory`, M1d |
 | Profiles | Rebuild | An agent is a persona, never a person or a home directory (built) | Core |
@@ -198,6 +198,24 @@ Hermes jobs are off.
 an owner and a budget; detached results exactly once; the work board; a Taiga plugin (an
 issue-tracker watch that feeds the board); a coding-agent dispatch plugin (Claude Code first).
 **Done when:** a card goes from one agent to a second and a third and back, with evidence.
+
+**Out-of-process channels (Jeff, 2026-11-11).** Tier-1 extensions (MCP) can add only tools, and
+tier-2 .NET plugins are the only way to add a hook. For a public tool the most common contribution is a
+channel (Discord, Matrix, Slack, Signal), so channels get their own language-neutral protocol rather
+than requiring .NET:
+- A small, versioned HTTP + WebSocket contract carrying exactly the channel-adapter contract of the main
+  design §6.3: inbound envelopes normalized to `{platform, platformUserId, platformSpaceId, text,
+  attachments, replyTo}`; outbound send-to-room, send-to-person, approval buttons, typing and edits.
+- An adapter runs as its own container or process and authenticates to the core with a per-adapter
+  token that an admin issues. It never holds a person's identity: the core maps `platformUserId` to a
+  linked person (or declines), as for in-process channels.
+- Delivery classes, redaction and quiet hours stay in the core, so an out-of-process adapter cannot skip
+  them.
+- Turn middleware and memory providers stay tier-2 .NET: they run inside the turn and must be fast and
+  trusted.
+- M2 designs the channel contract so the in-process Telegram adapter and the protocol share it; the
+  protocol ships no later than the first public release, with a reference adapter and a conformance test
+  suite any adapter can run.
 
 **After M4:** Discord, Teams, the OpenAI-compatible endpoint for the Jibos and glasses, voice, vision,
 browser and Home Assistant as plugins; tier-2 plugin loading; the built-in memory provider; branch and
