@@ -168,3 +168,16 @@ public sealed record ThreadCompacted(
     TokenUsage? Usage,
     DateTimeOffset At,
     bool ReadPrivate = false) : ITurnEvent;
+
+/// <summary>
+/// The kinds of part a tool result can carry (<c>TurnPartAdded.Kind</c>), each with the version of its data. A kind's
+/// version 1, once shipped, is never edited: a change is a new version beside it.
+/// </summary>
+public static class TurnPartKinds
+{
+    /// <summary>A file a tool shared into the chat; its data is <see cref="Meshstead.Artifacts.FilePartData"/>.</summary>
+    public const string File = "file";
+
+    /// <summary>The version of <see cref="File"/>'s data.</summary>
+    public const int FileVersion = 1;
+}

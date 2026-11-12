@@ -1,7 +1,7 @@
 namespace Meshstead.Tools;
 
 /// <summary>Where text is cut: never between the two halves of a surrogate pair (an emoji, say).</summary>
-internal static class TextCuts
+public static class TextCuts
 {
     /// <summary>
     /// <paramref name="at"/>, or one earlier when it falls between the halves of a surrogate pair: a cut that ends there
