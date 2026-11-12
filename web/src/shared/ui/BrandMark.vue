@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * Meshstead's mark: a homestead gable drawn as a small mesh, with the hearth (honey) at its
- * heart, joined to every corner. The mesh draws itself in once; the hearth glows while
- * `answering` (an agent is replying). Decorative only.
+ * heart, joined to every corner. The mesh draws itself in once. While `answering` (an agent is
+ * replying) the hearth beats and its warmth travels out along each spoke in turn. Decorative only.
  */
 withDefaults(defineProps<{ size?: number; answering?: boolean }>(), { size: 40 })
 
@@ -65,14 +65,32 @@ svg { overflow: visible; }
   animation: draw 600ms ease-out calc(500ms + var(--i) * 70ms) forwards;
 }
 .node { fill: var(--primary); }
-.hearth { fill: var(--hearth); }
+.hearth {
+  fill: var(--hearth);
+  transform-origin: 24px 28px;
+}
 .halo {
   fill: var(--hearth);
   opacity: 0;
   transform-origin: 24px 28px;
 }
 .is-answering .halo { animation: breathe 2.4s ease-in-out infinite; }
+.is-answering .hearth { animation: beat 2.4s ease-in-out infinite; }
+/* `draw` stays first in the list, so it isn't replayed when the warmth starts. */
+.is-answering .spoke {
+  animation:
+    draw 600ms ease-out calc(500ms + var(--i) * 70ms) forwards,
+    carry 2.4s ease-in-out calc(var(--i) * 140ms) infinite;
+}
 @keyframes draw { to { stroke-dashoffset: 0; } }
+@keyframes beat {
+  0%, 100% { scale: 1; }
+  50% { scale: 1.18; }
+}
+@keyframes carry {
+  0%, 100% { stroke: var(--primary); opacity: 0.55; }
+  45% { stroke: var(--hearth); opacity: 1; }
+}
 @keyframes breathe {
   0%, 100% { opacity: 0; scale: 0.5; }
   50% { opacity: 0.35; scale: 1; }
