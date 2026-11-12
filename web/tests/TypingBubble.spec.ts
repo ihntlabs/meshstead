@@ -19,4 +19,21 @@ describe('TypingBubble', () => {
     const wrapper = mount(TypingBubble, { props: { agentName: 'Jules', text: '' } })
     expect(wrapper.text()).toContain('Jules is thinking')
   })
+
+  it('shows_narration_lines_with_the_tool_line', () => {
+    const wrapper = mount(TypingBubble, { props: { agentName: 'Jules', text: '', tool: 'terminal', narration: ['Checking the disk.'] } })
+    expect(wrapper.text()).toContain('Checking the disk.')
+    expect(wrapper.text()).toContain('Using terminal…')
+  })
+
+  it('keeps_the_last_four_lines_and_folds_the_rest', async () => {
+    const narration = ['one', 'two', 'three', 'four', 'five', 'six']
+    const wrapper = mount(TypingBubble, { props: { agentName: 'Jules', text: 'live', narration } })
+    expect(wrapper.findAll('[data-narration-line]').map((l) => l.text())).toEqual(['three', 'four', 'five', 'six'])
+    const toggle = wrapper.get('button[data-narration-toggle]')
+    expect(toggle.text()).toBe('+2 earlier')
+    await toggle.trigger('click')
+    expect(wrapper.findAll('[data-narration-line]')).toHaveLength(6)
+    expect(wrapper.text()).toContain('live')
+  })
 })

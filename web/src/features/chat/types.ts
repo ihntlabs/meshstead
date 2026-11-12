@@ -38,5 +38,5 @@ export type TurnResetEvent = { turnId: string }
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
-  | { kind: 'typing'; key: string; turnId: string; agentName: string; text: string; tool?: string }
+  | { kind: 'typing'; key: string; turnId: string; agentName: string; text: string; narration: string[]; tool?: string }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }

@@ -66,7 +66,7 @@ watch(
               @grant="chat.approve(item.approval)"
               @deny="chat.deny(item.approval)"
             />
-            <TypingBubble v-else-if="item.kind === 'typing'" :agent-name="item.agentName" :text="item.text" :tool="item.tool" />
+            <TypingBubble v-else-if="item.kind === 'typing'" :agent-name="item.agentName" :text="item.text" :narration="item.narration" :tool="item.tool" />
             <FailedTurn v-else-if="item.kind === 'failed'" :message="item.message" :detail="item.detail" />
           </template>
         </template>

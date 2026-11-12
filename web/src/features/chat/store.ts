@@ -27,7 +27,8 @@ import type {
   TurnStartedEvent,
 } from './types'
 
-type Typing = { turnId: string; agent: string; text: string; tool?: string }
+/** A turn in progress: `narration` is what the agent said between tool calls, oldest first; `text` is streaming now. */
+type Typing = { turnId: string; agent: string; text: string; narration: string[]; tool?: string }
 type Failure = { turnId: string; message: string; detail?: string }
 
 /** Rooms, the open thread, and its live turn — fed by the API and the chat hub. */
@@ -64,7 +65,7 @@ export const useChat = defineStore('chat', () => {
     ...messages.value.map((m) => ({ kind: 'message' as const, key: m.messageId, message: m })),
     ...approvals.value.map((a) => ({ kind: 'approval' as const, key: `approval:${a.turnId}:${a.callId}`, approval: a })),
     ...failures.value.map((f) => ({ kind: 'failed' as const, key: `failed:${f.turnId}`, turnId: f.turnId, message: f.message, detail: f.detail })),
-    ...typing.value.map((t) => ({ kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agentName: agentName(t.agent), text: t.text, tool: t.tool })),
+    ...typing.value.map((t) => ({ kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agentName: agentName(t.agent), text: t.text, narration: t.narration, tool: t.tool })),
   ])
 
   /** Agents listening in the open thread right now. */
@@ -91,7 +92,7 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnStarted(e: TurnStartedEvent) {
     if (e.threadId !== currentThreadId.value) return
-    if (!typing.value.some((t) => t.turnId === e.turnId)) typing.value.push({ turnId: e.turnId, agent: e.agent, text: '' })
+    if (!typing.value.some((t) => t.turnId === e.turnId)) typing.value.push({ turnId: e.turnId, agent: e.agent, text: '', narration: [] })
   }
 
   function onTurnDelta(e: TurnDeltaEvent) {
@@ -121,7 +122,10 @@ export const useChat = defineStore('chat', () => {
     startedCalls.set(e.turnId, started)
     const bubble = typing.value.find((t) => t.turnId === e.turnId)
     if (bubble) {
-      // Streamed text alongside tool calls is never posted as a reply: drop it.
+      // Streamed text alongside tool calls is never posted as a reply, but it tells the reader what the
+      // agent is doing: keep it on the bubble as a narration line, and start the live text afresh.
+      const said = bubble.text.trim()
+      if (said) bubble.narration.push(said)
       bubble.text = ''
       bubble.tool = e.tool
     }
@@ -138,7 +142,10 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnReset(e: TurnResetEvent) {
     const bubble = typing.value.find((t) => t.turnId === e.turnId)
-    if (bubble) bubble.text = ''
+    if (bubble) {
+      bubble.text = ''
+      bubble.narration = []
+    }
   }
 
   function onApprovalRequested(e: ApprovalRequestedEvent) {

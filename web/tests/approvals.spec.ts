@@ -268,7 +268,7 @@ describe('approvals', () => {
     expect(chat.timeline.find((i) => i.kind === 'typing')?.tool).toBeUndefined()
   })
 
-  it('a_tool_starting_clears_the_streamed_text', () => {
+  it('a_tool_starting_keeps_the_streamed_text_as_narration', () => {
     const chat = useChat()
     chat.currentThreadId = 't1'
     chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
@@ -276,6 +276,46 @@ describe('approvals', () => {
 
     chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'web_fetch' })
 
-    expect(chat.timeline.find((i) => i.kind === 'typing')).toMatchObject({ text: '', tool: 'web_fetch' })
+    expect(chat.timeline.find((i) => i.kind === 'typing')).toMatchObject({ text: '', tool: 'web_fetch', narration: ['let me check'] })
+  })
+
+  it('two_rounds_of_narration_give_two_lines', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'Checking the forecast.' })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'web_fetch' })
+    chat.onToolFinished({ threadId: 't1', turnId: 'u1', callId: 'c1', outcome: 'Succeeded' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'Now the radar.' })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c2', tool: 'web_fetch' })
+    // A parallel call with nothing streamed adds no empty line.
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c3', tool: 'terminal' })
+
+    expect(chat.timeline.find((i) => i.kind === 'typing')).toMatchObject({ text: '', narration: ['Checking the forecast.', 'Now the radar.'] })
+  })
+
+  it('a_completed_turn_removes_the_work_log', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'let me check' })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'web_fetch' })
+
+    chat.onTurnCompleted({ turnId: 'u1' })
+
+    expect(chat.timeline.find((i) => i.kind === 'typing')).toBeUndefined()
+  })
+
+  it('a_reset_clears_the_narration_too', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'let me check' })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'web_fetch' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'partial' })
+
+    chat.onTurnReset({ turnId: 'u1' })
+
+    expect(chat.timeline.find((i) => i.kind === 'typing')).toMatchObject({ text: '', narration: [] })
   })
 })
