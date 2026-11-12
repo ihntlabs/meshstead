@@ -17,11 +17,12 @@ public sealed class FakeRunner : ISandboxRunner
 
     /// <summary>What <see cref="RestoreAsync"/> answers.</summary>
     public bool CheckpointExists { get; set; } = true;
-    public SandboxStatus Status { get; set; } = new("test", true, []);
+    public SandboxStatus Status { get; set; } = new("test", true, [], SandboxProtocol.Current);
     /// <summary>When set, every call throws it.</summary>
     public Exception? Throws { get; set; }
 
-    public bool SawAnything => !Runs.IsEmpty || !Restores.IsEmpty || !Fingerprints.IsEmpty || StatusCalls > 0;
+    public bool SawAnything => !Runs.IsEmpty || !Restores.IsEmpty || !Fingerprints.IsEmpty || StatusCalls > 0
+        || !Usages.IsEmpty || !Stops.IsEmpty || !Deletes.IsEmpty || !CheckpointDeletes.IsEmpty;
     public RunSpec OnlyRun => Runs.ShouldHaveSingleItem();
 
     public void Answer(RunResult result) => _answers.Enqueue((_, _) => Task.FromResult(result));
@@ -48,6 +49,19 @@ public sealed class FakeRunner : ISandboxRunner
         return Task.FromResult(OnRunRaw?.Invoke(spec) ?? new RawRunResult(0, ReadOnlyMemory<byte>.Empty, "", RunEnd.Exited, false));
     }
 
+    /// <summary>
+    /// What <see cref="RunStreamedAsync"/> does with the receiver it is given; without it, exit 0 and nothing written.
+    /// Streamed runs are recorded in <see cref="Runs"/> too.
+    /// </summary>
+    public Func<RunSpec, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask>, CancellationToken, Task<StreamedRunEnd>>? OnRunStreamed { get; set; }
+
+    public Task<StreamedRunEnd> RunStreamedAsync(RunSpec spec, Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> onStdout, CancellationToken ct)
+    {
+        Runs.Enqueue(spec);
+        if (Throws is not null) throw Throws;
+        return OnRunStreamed?.Invoke(spec, onStdout, ct) ?? Task.FromResult(new StreamedRunEnd(0, RunEnd.Exited, 0));
+    }
+
     public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct)
     {
         Restores.Enqueue((workspace, checkpoint));
@@ -72,5 +86,40 @@ public sealed class FakeRunner : ISandboxRunner
         Interlocked.Increment(ref _statusCalls);
         if (Throws is not null) throw Throws;
         return Task.FromResult(Status);
+    }
+
+    /// <summary>What <see cref="UsageAsync"/> answers.</summary>
+    public WorkspaceUsage Usage { get; set; } = new(0, 0, false);
+    public ConcurrentQueue<string> Usages { get; } = new();
+    public ConcurrentQueue<string> Stops { get; } = new();
+    public ConcurrentQueue<string> Deletes { get; } = new();
+    public ConcurrentQueue<(string Workspace, IReadOnlyList<string> Ids)> CheckpointDeletes { get; } = new();
+
+    public Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct)
+    {
+        Usages.Enqueue(workspace);
+        if (Throws is not null) throw Throws;
+        return Task.FromResult(Usage);
+    }
+
+    public Task StopAsync(string workspace, CancellationToken ct)
+    {
+        Stops.Enqueue(workspace);
+        if (Throws is not null) throw Throws;
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteWorkspaceAsync(string workspace, CancellationToken ct)
+    {
+        Deletes.Enqueue(workspace);
+        if (Throws is not null) throw Throws;
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct)
+    {
+        CheckpointDeletes.Enqueue((workspace, ids));
+        if (Throws is not null) throw Throws;
+        return Task.CompletedTask;
     }
 }

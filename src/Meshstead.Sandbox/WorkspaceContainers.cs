@@ -102,9 +102,11 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// container, which ends them (their calls answer as failed or timed out), then runs <paramref name="work"/> with
     /// no container there. Commands held out start, in a new container, when it returns. When the container cannot be
     /// confirmed gone (the engine does not answer the removal, or refuses it), <paramref name="work"/> is not run and
-    /// this throws.
+    /// this throws. With <paramref name="wait"/> (a delete's, not a restore's), the commands already in flight are first
+    /// given up to that long to end by themselves (new ones are held out meanwhile, as for an exclusive), and the container
+    /// is removed once they have, or the wait is out.
     /// </summary>
-    public async Task<T> PreemptAsync<T>(string workspace, Func<Task<T>> work, CancellationToken ct)
+    public async Task<T> PreemptAsync<T>(string workspace, Func<Task<T>> work, CancellationToken ct, TimeSpan wait = default)
     {
         var w = For(workspace);
         HoldOut(w);
@@ -113,6 +115,13 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             await w.Exclusive.WaitAsync(ct);
             try
             {
+                if (wait > TimeSpan.Zero)
+                {
+                    // The grace starts here, not when another exclusive or preempt that came first let go of the lock.
+                    Task drained;
+                    lock (w) drained = w.InFlight == 0 ? Task.CompletedTask : (w.Drained ??= NewSignal()).Task;
+                    await EndsWithinAsync(drained, wait, ct);
+                }
                 await w.Container.WaitAsync(ct);
                 try
                 {
@@ -498,6 +507,21 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         catch (DockerApiException e) when (e.StatusCode == HttpStatusCode.NotFound)
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Removes the named volume, whatever still mounts it (a helper left behind by a crash: the volume is going, so it goes
+    /// too). A volume that is not there is not an error; anything else the engine refuses is thrown.
+    /// </summary>
+    public async Task RemoveVolumeAsync(string name, CancellationToken ct)
+    {
+        try
+        {
+            await docker.Volumes.RemoveAsync(name, force: true, ct);
+        }
+        catch (DockerApiException e) when (e.StatusCode == HttpStatusCode.NotFound)
+        {
         }
     }
 
