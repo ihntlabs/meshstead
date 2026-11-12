@@ -6,6 +6,50 @@
  * query inside it. Anything the query needs to tell one answer from another (an id, a filter) is an argument.
  */
 export const keys = {
+  people: {
+    /** Everyone's people list: the people page, and the pick lists on pages that build rooms or agents. */
+    root: () => ['people'] as const,
+    /** Everyone in the circle. */
+    all: () => ['people', 'all'] as const,
+  },
+  agents: {
+    /** Every agent query. Invalidate this when an agent is created, changed or removed. */
+    root: () => ['agents'] as const,
+    /** Every agent in the circle: the agents page, and the pick list when building a room. */
+    all: () => ['agents', 'all'] as const,
+  },
+  providers: {
+    /** Every provider query. Invalidate this when a provider is saved or removed. */
+    root: () => ['providers'] as const,
+    /** The providers' settings, for the model-keys page. */
+    all: () => ['providers', 'all'] as const,
+    /** The providers' names, for the agent form's provider choice. */
+    names: () => ['providers', 'names'] as const,
+  },
+  tools: {
+    /** Every tool query. */
+    root: () => ['tools'] as const,
+    /** The tools an agent may be given. */
+    all: () => ['tools', 'all'] as const,
+  },
+  rooms: {
+    /** Every admin room query. Invalidate this when a shared room or its people change. */
+    root: () => ['rooms'] as const,
+    /** The shared rooms, for the admin list of them. */
+    all: () => ['rooms', 'all'] as const,
+  },
+  usage: {
+    /** Every usage query. */
+    root: () => ['usage'] as const,
+    /** The token counts for the last 30 days. */
+    all: () => ['usage', 'all'] as const,
+  },
+  sandbox: {
+    /** Every sandbox query. */
+    root: () => ['sandbox'] as const,
+    /** The sandbox's status. */
+    status: () => ['sandbox', 'status'] as const,
+  },
   standingApprovals: {
     /** Every standing-approval query, a person's and an admin's alike. Invalidate this when a rule changes. */
     root: () => ['standing-approvals'] as const,
