@@ -64,6 +64,9 @@ Every item is required before tagging `v0.1.0`.
   chat; anything that submits (a form, a purchase, a message) asks first; per-person browser profiles, so
   logged-in sessions are used only where their owner may see the result, and saved logins never enter a
   prompt.
+  MFA: the agent hands off in chat (a card for the code or a push approval), remembered-device cookies keep
+  prompts rare, and a live view lets the person log in themselves (passkeys, CAPTCHAs) and hand back.
+  Stored TOTP secrets are an opt-in, admin-granted capability per account, never the default.
 - The .NET plugin SDK: a published `Meshstead.Abstractions` package, plugin loading, a template and a
   sample plugin.
 - The out-of-process channel protocol, with a reference adapter and a conformance suite; a first chat
