@@ -230,7 +230,7 @@ public sealed class WriteFileTool : ITool
         var sandbox = services.GetRequiredService<ISandboxClient>();
 
         // A guest is listening and the files were written without one: nothing is written.
-        if (await Workspaces.GuestBlockedAsync(workspace, services, ct))
+        if (await Workspaces.GuestBlockedBeforeChangeAsync(workspace, services, ct))
             return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         await Workspaces.TaintAsync(workspace, services, ct);
         WriteFileResult result;

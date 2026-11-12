@@ -34,6 +34,9 @@ public static class Workspaces
     /// <summary>What a changing call answers when the workspace's record can't be updated before it: the change is not made.</summary>
     public const string TaintFailedText = "The workspace's record couldn't be updated, so nothing was changed.";
 
+    /// <summary>What a changing call answers when the workspace's record can't be read before it: nothing is run.</summary>
+    public const string NothingRunText = "The workspace's record couldn't be read, so nothing was run.";
+
     /// <summary>What a call answers when the workspace's record can't be read: what came back is not shown.</summary>
     public const string ReadFailedText = "The workspace's record couldn't be read, so the result isn't shown.";
 
@@ -48,14 +51,23 @@ public static class Workspaces
         : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value), Scope.Room(ctx.Room));
 
     /// <summary>
-    /// Declines the call when the speaker is a guest in the circle as it is now, or is not in it at all. Null otherwise.
+    /// Declines a changing call when the speaker is a guest in the circle as it is now, or is not in it at all; and when
+    /// a guest is listening and the workspace's files were written without one (<see cref="GuestText"/>), so no card asks
+    /// anyone to approve what can't run. A record that can't be read declines it with <see cref="NothingRunText"/>.
+    /// Null otherwise.
     /// </summary>
     public static async Task<ApprovalNeed?> GuardAsync(TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var circle = await services.GetRequiredService<ICircleSnapshotSource>().GetAsync(ctx.Circle, ct);
-        return circle.People.TryGetValue(ctx.Speaker, out var role) && role != CircleRole.Guest
-            ? null
-            : ApprovalNeed.Fails(GuestRefusal);
+        if (!circle.People.TryGetValue(ctx.Speaker, out var role) || role == CircleRole.Guest) return ApprovalNeed.Fails(GuestRefusal);
+        try
+        {
+            return await GuestBlockedBeforeChangeAsync(For(ctx), services, ct) ? ApprovalNeed.Fails(GuestText) : null;
+        }
+        catch (WorkspaceRecordException e)
+        {
+            return ApprovalNeed.Fails(e.Message);
+        }
     }
 
     /// <summary>How many times a taint write is tried against other writers before the call fails (and its change is not made).</summary>
@@ -151,10 +163,21 @@ public static class Workspaces
     /// instead of what came back (a changing call has then still run).
     /// </summary>
     public static async Task<bool> GuestBlockedAsync(Workspace workspace, IServiceProvider services, CancellationToken ct) =>
-        services.GetRequiredService<ToolCallScope>().AudienceHasGuest
-        && (await LoadAsync(workspace, services, ct))?.WrittenWithoutGuest == true;
+        await GuestBlockedAsync(workspace, services, ReadFailedText, ct);
 
-    private static async Task<WorkspaceTaint?> LoadAsync(Workspace workspace, IServiceProvider services, CancellationToken ct)
+    /// <summary>
+    /// <see cref="GuestBlockedAsync(Workspace, IServiceProvider, CancellationToken)"/>, checked by a changing tool before
+    /// anything runs (and before an approval is asked for): a record that can't be read says <see cref="NothingRunText"/>.
+    /// </summary>
+    public static Task<bool> GuestBlockedBeforeChangeAsync(Workspace workspace, IServiceProvider services, CancellationToken ct) =>
+        GuestBlockedAsync(workspace, services, NothingRunText, ct);
+
+    private static async Task<bool> GuestBlockedAsync(Workspace workspace, IServiceProvider services, string failure, CancellationToken ct) =>
+        services.GetRequiredService<ToolCallScope>().AudienceHasGuest
+        && (await LoadAsync(workspace, services, ct, failure))?.WrittenWithoutGuest == true;
+
+    private static async Task<WorkspaceTaint?> LoadAsync(Workspace workspace, IServiceProvider services, CancellationToken ct,
+        string failure = ReadFailedText)
     {
         try
         {
@@ -163,7 +186,7 @@ public static class Workspaces
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            throw new WorkspaceRecordException(ReadFailedText, e);
+            throw new WorkspaceRecordException(failure, e);
         }
     }
 }

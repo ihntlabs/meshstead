@@ -530,16 +530,47 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         changed.Content.ShouldBe(Workspaces.TaintFailedText);
         Sandbox.Runs.ShouldBeEmpty();
 
+        // With a guest listening, the check before a change can't be made either: nothing is run.
+        var guarded = await ExecutedAsync(await GuestCallAsync(fam, fam.G, fam.GThread, "terminal", CommandArgs("cat plan.txt")));
+        guarded.Outcome.ShouldBe(ToolOutcome.Failed);
+        guarded.Content.ShouldBe(Workspaces.NothingRunText);
+        Sandbox.Runs.ShouldBeEmpty();
+
         // A read is not shown.
         var read = await ExecutedAsync(await GroupCallAsync(fam, "read_file", PathArgs("plan.txt")));
         read.Outcome.ShouldBe(ToolOutcome.Failed);
         read.Content.ShouldBe(Workspaces.ReadFailedText);
 
-        foreach (var answer in new[] { changed.Content, read.Content })
+        foreach (var answer in new[] { changed.Content, guarded.Content, read.Content })
         {
             answer.ShouldNotContain(room.Key);
             answer.ShouldNotContain(nameof(WorkspaceTaint));
             answer.ShouldNotContain("4242");
         }
+    }
+
+    [Fact]
+    public async Task a_dangerous_command_on_a_workspace_kept_from_a_guest_asks_nobody()
+    {
+        var fam = await FamilyAsync();
+        await ExecutedAsync(await GroupCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242")));
+        await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
+
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", CommandArgs("rm -rf ."))]), new FakeStep("done"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules clear it out");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ApprovalRequested>().ShouldBeEmpty();
+        var done = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        done.Outcome.ShouldBe(ToolOutcome.Failed);
+        done.Content.ShouldBe(Workspaces.GuestText);
+        Sandbox.Runs.ShouldBeEmpty();
+
+        // Control: with no guest in the room, the same command asks.
+        await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda);
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", CommandArgs("rm -rf ."))]));
+        var other = await f.StartThreadAsync(fam.Jeff, fam.G, "Again");
+        await f.PostAndWaitAsync(fam.Jeff, other, "@jules clear it out");
+        (await f.ThreadEventsAsync(other)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
     }
 }
