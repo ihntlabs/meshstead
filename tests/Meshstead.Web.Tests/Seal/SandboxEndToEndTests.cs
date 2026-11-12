@@ -427,7 +427,7 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
 
         var ran = (await f.ThreadEventsAsync(p.AmandaThread)).OfType<ToolCallCompleted>().Last(c => c.CallId == card.CallId && c.TurnId == card.TurnId);
         ran.Outcome.ShouldBe(ToolOutcome.Succeeded, ran.Content);
-        (await ListAsync(p.Amanda, p.AmandaThread)).ShouldNotContain("notes.txt");
+        (await ListAsync(p.Amanda, p.AmandaThread)).ShouldBe("(empty)");
 
         (await UndoAsync(p.Amanda, p.AmandaThread, card.TurnId, "undo")).ShouldBe(204);
         ShouldList(await ListAsync(p.Amanda, p.AmandaThread), "notes.txt");
