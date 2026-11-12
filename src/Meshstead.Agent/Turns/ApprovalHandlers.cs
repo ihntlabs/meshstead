@@ -170,9 +170,8 @@ public static class Approvals
             {
                 w.Stream.AppendOne(new ApprovalDecided(turnId, pending.Step, callId, false, decision.By,
                     decision.By is { } by && by != pending.Owner ? pending.Owner : null, decision.Reason, now));
-                // The decline is the agent's own words, so it is as visible as the room.
-                w.Stream.AppendOne(new ToolCallCompleted(turnId, pending.Step, callId, DeclinedOutcome(decision.Reason), decision.Content,
-                    Scope.Room(new RoomId(thread.RoomId)).ToString(), [], [], false, false, now));
+                w.Stream.AppendOne(DeclinedResult(thread, record, circle, pending.Step, callId, DeclinedOutcome(decision.Reason),
+                    decision.Content, now));
                 await ToolReplies.MoveOnAsync(w, threadId, record, record.OpenCalls.Where(o => o.CallId != callId).ToList(), now);
             }
             outcome = outcome with { Decision = decision };
@@ -230,6 +229,38 @@ public static class Approvals
         await TurnNotices.NotifyAsync(logger, () => notifier.ApprovalResolved(ctx, approval, decision.Granted, decision.Reason, decision.By));
         if (!decision.Granted)
             await TurnNotices.NotifyAsync(logger, () => notifier.ToolFinished(ctx, approval.CallId, DeclinedOutcome(decision.Reason)));
+    }
+
+    /// <summary>
+    /// The result of a call that was declined and never ran. Its words are fixed, but a result an audience may see keeps
+    /// the call's arguments (and its step's words) shown to it, and the model wrote those from what the turn had read. So
+    /// it carries what the turn has read, and once the turn has read something private it is only for the turn's audience
+    /// (<see cref="TurnOutputs"/>), as a refusal is. The audience is the one the turn was pinned to, so this holds when the
+    /// speaker has left; a turn from before that was pinned speaks, here, to its speaker alone.
+    /// </summary>
+    internal static ToolCallCompleted DeclinedResult(ConversationThread thread, TurnRecord record, CircleSnapshot circle, int step,
+        string callId, ToolOutcome outcome, string content, DateTimeOffset now)
+    {
+        var speaker = new PersonId(record.Speaker);
+        var room = new RoomId(thread.RoomId);
+        var read = ToolSends.SourceTags(record);
+        var readPrivate = ToolSends.ReadPrivate(record);
+        Visibility visibility;
+        if (AgentId.TryParse(record.Agent, out var agent))
+        {
+            var audience = record.Audience is { } pinned ? pinned.Select(p => new PersonId(p)).ToHashSet() : [speaker];
+            var ctx = new TurnContext(new CircleId(thread.CircleId), room, new ThreadId(thread.Id), speaker, audience, agent,
+                ActingAgent: null, InitiatedBy: [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(record.Id));
+            visibility = TurnOutputs.For(Visibility.Of(Scope.Room(room)), ctx, read, readPrivate, circle);
+        }
+        else
+        {
+            // No agent to scope it to: the speaker's alone, never wider.
+            visibility = new Visibility(Scope.Person(speaker), read.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>(), false);
+        }
+        return new ToolCallCompleted(record.Id, step, callId, outcome, content, visibility.Scope.ToString(),
+            [.. visibility.Tags.Order(StringComparer.Ordinal)], [.. visibility.SharedWith.Select(p => p.Value).Order()],
+            visibility.GuestVisible, false, now);
     }
 
     /// <summary>
@@ -316,8 +347,8 @@ public static class ToolApprovalNeededHandler
                 : null;
             if (refusal is not null)
             {
-                declined = new ToolCallCompleted(msg.TurnId, msg.Step, msg.CallId, ToolOutcome.Denied, refusal,
-                    Scope.Room(new RoomId(thread.RoomId)).ToString(), [], [], false, false, now);
+                var asNow = await new MartenCircleSnapshotSource(session).GetAsync(new CircleId(thread.CircleId), ct);
+                declined = Approvals.DeclinedResult(thread, record, asNow, msg.Step, msg.CallId, ToolOutcome.Denied, refusal, now);
                 w.Stream.AppendOne(declined);
                 await ToolReplies.MoveOnAsync(w, msg.ThreadId, record, others, now);
                 return;
@@ -342,8 +373,8 @@ public static class ToolApprovalNeededHandler
                 if (context is null)
                 {
                     // Fail closed, as a grant does: never sent with a context the room no longer supports.
-                    declined = new ToolCallCompleted(msg.TurnId, msg.Step, msg.CallId, ToolOutcome.Denied, Approvals.CannotRunHere,
-                        Scope.Room(new RoomId(thread.RoomId)).ToString(), [], [], false, false, now);
+                    declined = Approvals.DeclinedResult(thread, record, circle, msg.Step, msg.CallId, ToolOutcome.Denied,
+                        Approvals.CannotRunHere, now);
                     w.Stream.AppendOne(declined);
                     await ToolReplies.MoveOnAsync(w, msg.ThreadId, record, others, now);
                     return;
