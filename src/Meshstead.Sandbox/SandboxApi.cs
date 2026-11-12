@@ -192,7 +192,9 @@ static class SandboxApi
         {
             // Its message is fixed text: whether anything changed, and what to restore next. It has no cause attached.
             log.LogError("Restore in {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
-            return TypedResults.Problem(title: CouldNotRun, detail: ex.Message, statusCode: StatusCodes.Status500InternalServerError);
+            // halfRestored: the files were changed, so a caller can tell the two cases apart without reading the words.
+            return TypedResults.Problem(title: CouldNotRun, detail: ex.Message, statusCode: StatusCodes.Status500InternalServerError,
+                extensions: new Dictionary<string, object?> { ["halfRestored"] = ex.HalfRestored });
         }
         catch (Exception ex)
         {

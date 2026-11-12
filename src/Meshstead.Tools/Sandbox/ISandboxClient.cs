@@ -3,7 +3,16 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Tools;
 
 /// <summary>Thrown when the sandbox can't be reached or refuses. The message is safe to show: it never carries the token.</summary>
-public sealed class SandboxUnavailableException(string message) : Exception(message);
+public class SandboxUnavailableException(string message) : Exception(message);
+
+/// <summary>
+/// A restore that started changing the workspace's files and did not finish, as the sandbox marked it: the files are half
+/// put back. A restore of a turn's checkpoint keeps its "before undo" copy, which a redo restores.
+/// </summary>
+public sealed class RestoreIncompleteException(string message) : SandboxUnavailableException(message);
+
+/// <summary>A restore the client stopped waiting for. The sandbox may still finish it.</summary>
+public sealed class RestoreTimedOutException() : SandboxUnavailableException(SandboxClient.RestoreTookTooLong);
 
 public interface ISandboxClient
 {

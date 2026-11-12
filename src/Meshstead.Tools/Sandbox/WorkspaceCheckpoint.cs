@@ -28,8 +28,13 @@ public sealed class WorkspaceCheckpoint
     /// <summary>The person whose message the turn answered: who asked for the change.</summary>
     public Guid Speaker { get; set; }
     public string Agent { get; set; } = "";
-    /// <summary>When the turn first tried to change the workspace.</summary>
+    /// <summary>When the turn first tried to change the workspace: what its undo point is from.</summary>
     public DateTimeOffset CreatedAt { get; set; }
+    /// <summary>
+    /// When the turn last tried to change the workspace. A turn that began before another and goes on changing files is in
+    /// the way of undoing that other one, and a change since an undo stops its redo, however early its turn began.
+    /// </summary>
+    public DateTimeOffset LastChangedAt { get; set; }
     public UndoPoint UndoPoint { get; set; }
     public DateTimeOffset? UndoneAt { get; set; }
     public Guid? UndoneBy { get; set; }

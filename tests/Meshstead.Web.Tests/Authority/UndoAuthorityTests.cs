@@ -131,6 +131,53 @@ public class UndoAuthorityTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_later_change_from_a_room_the_viewer_has_left_is_counted_not_described()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var pa = await f.PrivateRoomAsync(fam.Amanda);
+        var paThread = await f.StartThreadAsync(fam.Amanda, pa);
+        var study = await f.CreateGroupRoomAsync(fam.Jeff, "Study", [fam.Jeff, fam.Amanda], ["jules"]);
+        var studyThread = await f.StartThreadAsync(fam.Jeff, study);
+        // Both of Amanda's turns speak to her alone: both change her own workspace.
+        var w = await f.WriteAsync(paThread, fam.Amanda, [fam.Amanda], "a.txt", "w");
+        var x = await f.WriteAsync(studyThread, fam.Amanda, [fam.Amanda], "b.txt", "x");
+        // Control: while she is in the study, the later turn is named.
+        (await f.ListCheckpointsAsync(fam.Amanda, paThread)).Checkpoints.ShouldHaveSingleItem().AlsoUndoes.Select(a => a.TurnId).ShouldBe([x]);
+
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff }).ToUrl($"/api/rooms/{study}/people"); s.StatusCodeShouldBe(204); });
+
+        var (status, raw) = await f.ListCheckpointsRawAsync(fam.Amanda, paThread);
+        status.ShouldBe(200);
+        var shown = System.Text.Json.JsonSerializer.Deserialize<List<ShownCheckpoint>>(raw, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!
+            .ShouldHaveSingleItem();
+        shown.AlsoUndoes.ShouldBeEmpty();
+        shown.OtherChanges.ShouldBe(1);
+        // Nothing about the hidden turn is in the answer: not its id, and not its time.
+        raw.ShouldNotContain(x.ToString());
+        var at = System.Text.Json.JsonSerializer.Serialize((await f.CheckpointAsync(x))!.CreatedAt).Trim('"');
+        raw.ShouldNotContain(at);
+        // It is still taken with an undo: she may undo her own workspace.
+        (await f.UndoAsync(fam.Amanda, paThread, w)).Status.ShouldBe(204);
+        (await f.CheckpointAsync(x))!.UndoneWith.ShouldBe(CheckpointId.ForTurn(w));
+    }
+
+    [Fact]
+    public async Task no_reason_is_given_for_a_turn_that_has_no_undo_point()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        Sandbox.CheckpointsFail = true;
+        var amandas = await f.WriteAsync(fam.GThread, fam.Amanda, Both(fam), "a.txt", "amanda");
+        Sandbox.CheckpointsFail = false;
+        await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "b.txt", "jeff");
+
+        var shown = (await f.ListCheckpointsAsync(fam.Amanda, fam.GThread)).Checkpoints.Single(c => c.TurnId == amandas);
+
+        shown.CanUndo.ShouldBeFalse();
+        // Jeff's later turn is not why: there is nothing to undo to, whoever asks.
+        shown.WhyNot.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task someone_outside_the_room_gets_404()
     {
         var fam = await f.CheckpointFamilyAsync();

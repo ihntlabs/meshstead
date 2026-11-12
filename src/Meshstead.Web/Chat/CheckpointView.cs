@@ -12,11 +12,12 @@ public sealed record AlsoUndone(Guid TurnId, string Person, string Agent, DateTi
 
 /// <summary>
 /// A turn's changes to a workspace as the caller sees them. <see cref="AlsoUndoes"/> names the later turns an undo would
-/// take with it, before anyone presses anything. <see cref="WhyNot"/> is set when the only thing stopping the caller is
-/// someone else's later changes.
+/// take with it, before anyone presses anything: those from threads the caller can see now. <see cref="OtherChanges"/>
+/// counts the rest, which are not described. <see cref="WhyNot"/> is set when there is an undo point and the only thing
+/// stopping the caller is someone else's later changes.
 /// </summary>
 public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset CreatedAt, bool Undone, bool CanUndo, bool CanRedo,
-    AlsoUndone[] AlsoUndoes, string? WhyNot)
+    AlsoUndone[] AlsoUndoes, int OtherChanges, string? WhyNot)
 {
     public static CheckpointView For(CheckpointInfo info, IReadOnlyDictionary<Guid, string> names)
     {
@@ -25,8 +26,9 @@ public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset Cr
         return new CheckpointView(c.TurnId, c.Agent, c.CreatedAt, undone,
             CanUndo: !undone && info.Undo.Allowed && c.UndoPoint == UndoPoint.Ready,
             info.CanRedo,
-            undone ? [] : [.. info.Later.Select(l => new AlsoUndone(l.TurnId, CheckpointAnswers.NameOf(l.Speaker, names), l.Agent, l.CreatedAt))],
-            info.Undo.InTheWay.Count > 0 ? CheckpointAnswers.InTheWay(info.Undo.InTheWay, names) : null);
+            undone ? [] : [.. info.Shown.Select(l => new AlsoUndone(l.TurnId, CheckpointAnswers.NameOf(l.Speaker, names), l.Agent, l.CreatedAt))],
+            undone ? 0 : info.Hidden,
+            !undone && c.UndoPoint == UndoPoint.Ready && info.Undo.InTheWay.Count > 0 ? CheckpointAnswers.InTheWay(info.Undo.InTheWay, names) : null);
     }
 }
 
@@ -47,8 +49,9 @@ internal static class CheckpointAnswers
         (await session.Query<Person>().Where(p => p.CircleId == circle).ToListAsync(ct)).ToDictionary(p => p.Id, p => p.DisplayName);
 
     /// <summary>
-    /// Undo or redo, for a caller in the thread's room (404 otherwise). The turns it would touch that are still going
-    /// (started, or waiting for an approval) are found here, from their turn records, which the store may not read.
+    /// Undo or redo, for a caller in the thread's room (404 otherwise). Which turns are still going (started, or waiting for
+    /// an approval) is read here, from their turn records, which the store may not read; the store asks once it holds the
+    /// workspace.
     /// </summary>
     public static async Task<IResult> AnswerAsync(Guid threadId, Guid turnId, ClaimsPrincipal user, IQuerySession session,
         CheckpointStore checkpoints, bool redo, CancellationToken ct)
@@ -56,10 +59,9 @@ internal static class CheckpointAnswers
         var caller = await session.LoadCallerAsync(user, ct);
         if (await session.MemberThreadAsync(threadId, caller, ct) is not var (thread, _)) return Results.NotFound();
 
-        var turns = await checkpoints.TurnsAtOrAfterAsync(threadId, turnId, ct);
-        var running = turns.Count == 0
+        RunningTurns running = async (turns, token) => turns.Count == 0
             ? new HashSet<Guid>()
-            : (await session.LoadManyAsync<TurnRecord>(ct, turns))
+            : (await session.LoadManyAsync<TurnRecord>(token, turns))
                 .Where(t => t.Status is TurnStatus.Started or TurnStatus.AwaitingApproval)
                 .Select(t => t.Id)
                 .ToHashSet();

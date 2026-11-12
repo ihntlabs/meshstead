@@ -10,7 +10,7 @@ namespace Meshstead.Tools;
 public enum UndoOutcome { Done, NotFound, NotAllowed, Busy, Gone, Unavailable }
 
 /// <summary>
-/// What an undo or redo came to. <see cref="Message"/> is fixed text to show: the sandbox's safe message when it is
+/// What an undo or redo came to. <see cref="Message"/> is fixed text to show: what became of the files when it is
 /// <see cref="UndoOutcome.Unavailable"/>, or why a redo is refused. <see cref="InTheWay"/> names whose later changes
 /// stopped an undo (<see cref="CheckpointAuthority.CanUndo"/>), for the caller to put names to.
 /// </summary>
@@ -23,22 +23,30 @@ public sealed record UndoAnswer(UndoOutcome Outcome, string? Message = null, IRe
 }
 
 /// <summary>
-/// A checkpoint as one viewer sees it: what an undo would take with it (<see cref="Later"/>, oldest first, before anyone
-/// presses anything), whether they may undo it, and whether they may redo it now.
+/// A checkpoint as one viewer sees it. <see cref="Later"/> is everything an undo would take with it (oldest first, before
+/// anyone presses anything); of those, <see cref="Shown"/> are the turns from threads the viewer can see now, and
+/// <see cref="Hidden"/> counts the rest, which are described to nobody. Then whether they may undo it, and redo it now.
 /// </summary>
-public sealed record CheckpointInfo(WorkspaceCheckpoint Checkpoint, IReadOnlyList<WorkspaceCheckpoint> Later, UndoRight Undo, bool CanRedo);
+public sealed record CheckpointInfo(WorkspaceCheckpoint Checkpoint, IReadOnlyList<WorkspaceCheckpoint> Later, IReadOnlyList<WorkspaceCheckpoint> Shown,
+    int Hidden, UndoRight Undo, bool CanRedo);
+
+/// <summary>Which of these turns are still going (started, or waiting for an approval): the caller's to say.</summary>
+public delegate Task<IReadOnlySet<Guid>> RunningTurns(IReadOnlyCollection<Guid> turns, CancellationToken ct);
 
 /// <summary>
 /// The one place checkpoint records are read and written: the record a changing call leaves before the sandbox is
-/// called, what became of its undo point, and the undo and redo of a turn's changes. Who may do what is
-/// <see cref="CheckpointAuthority"/>'s, judged against the circle as it is now; people and rooms reach it only as a
-/// <see cref="CircleSnapshot"/>. Turn records are not its to read: whether a turn is still going comes from the caller.
+/// called (and moves on at each later change), what became of its undo point, and the undo and redo of a turn's changes.
+/// Who may do what is <see cref="CheckpointAuthority"/>'s, judged against the circle as it is when the workspace is held;
+/// people and rooms reach it only as a <see cref="CircleSnapshot"/>. Turn records are not its to read: whether a turn is
+/// still going is asked of the caller (<see cref="RunningTurns"/>), while the workspace is held.
 /// <para>
-/// An undo restores the workspace to before the turn's first change, so it takes every later change with it; a redo
-/// restores the state the sandbox kept just before the undo. Both run one at a time per workspace, and a changing call's
-/// record is written between them (<see cref="CheckpointLocks"/>). They restore first and stamp after, so a restore
-/// that fails stamps nothing; a restore that was made is stamped even if the caller gave up waiting. Times in a
-/// workspace only go up, whatever the clock does.
+/// An undo restores the workspace to before the turn's first change, so it takes every change made after that with it,
+/// including the later changes of a turn that began earlier; a redo restores the state the sandbox kept just before the
+/// undo. Undo, redo and the record of each change run one at a time per workspace (<see cref="CheckpointLocks"/>), and
+/// nothing is restored while any turn that changed the workspace is still going. They restore first and stamp after: a
+/// restore that changed nothing stamps nothing, while one that changed the files (finished, half done, or given up on
+/// and perhaps still running) is stamped, so Redo is there to go back. Times in a workspace only go up, whatever the
+/// clock does.
 /// </para>
 /// </summary>
 public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox, ICircleSnapshotSource snapshots, CheckpointLocks locks,
@@ -48,64 +56,85 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     public const string ChangedSince = "The files have changed since. Redoing would overwrite that.";
     public const string NotLatest = "Something else was undone after this. Redo that first.";
     public const string UndoneWithAnother = "This was undone along with an earlier change. Redo that one instead.";
+    public const string UndoHalfDone = "The undo stopped partway, so the files are half put back. Use Redo to go back to how they were before the undo.";
+    public const string UndoTookTooLong = "The undo is taking longer than expected and may still finish. Check the files; Redo goes back to how they were before the undo.";
+    public const string RedoHalfDone = "The redo stopped partway, so the files are half put back. Use Redo again to finish it.";
 
     /// <summary>How many times a write is tried against another writer of the same records.</summary>
     public const int WriteAttempts = 10;
 
     /// <summary>
-    /// Records that the turn is about to change its workspace: inserts its record, waiting for its undo point. A turn
-    /// that already has one keeps it. Any other failure throws, and the change must not be made.
+    /// Records that the turn is about to change its workspace: the first time, inserts its record, waiting for its undo
+    /// point; every time, moves its last change on to now. True when this call wrote the turn's first record. Any failure
+    /// throws, and the change must not be made.
     /// </summary>
-    public async Task NoteChangeAsync(TurnContext ctx, Workspace workspace, CancellationToken ct)
+    public async Task<bool> NoteChangeAsync(TurnContext ctx, Workspace workspace, CancellationToken ct)
     {
         var id = CheckpointId.ForTurn(ctx.Turn.Value);
-        // Under the workspace's lock, so the record's time places it after every undo that finished before it.
+        // Under the workspace's lock, so the change's time places it after every undo that finished before it.
         await using var held = await locks.EnterAsync(workspace.Key, ct);
-        var records = await WorkspaceAsync(workspace.Key, ct);
-        if (records.Any(c => c.Id == id)) return;
-
-        await using var session = store.LightweightSession();
-        session.Insert(new WorkspaceCheckpoint
+        for (var attempt = 1; ; attempt++)
         {
-            Id = id,
-            CircleId = ctx.Circle.Value,
-            Workspace = workspace.Key,
-            Scope = workspace.Scope.ToString(),
-            ThreadId = ctx.Thread.Value,
-            RoomId = ctx.Room.Value,
-            TurnId = ctx.Turn.Value,
-            Speaker = ctx.Speaker.Value,
-            Agent = ctx.Agent.Value,
-            CreatedAt = Next(records),
-            UndoPoint = UndoPoint.Pending,
-        });
-        try
-        {
-            await session.SaveChangesAsync(ct);
-        }
-        catch (DocumentAlreadyExistsException)
-        {
-            // An earlier call of this turn wrote it.
+            var records = await WorkspaceAsync(workspace.Key, ct);
+            var now = Next(records);
+            await using var session = store.LightweightSession();
+            // Loaded in the session that writes it, so the write is checked against the version it read.
+            var existing = records.Any(c => c.Id == id) ? await session.LoadAsync<WorkspaceCheckpoint>(id, ct) : null;
+            var first = existing is null;
+            if (existing is null)
+            {
+                session.Insert(new WorkspaceCheckpoint
+                {
+                    Id = id,
+                    CircleId = ctx.Circle.Value,
+                    Workspace = workspace.Key,
+                    Scope = workspace.Scope.ToString(),
+                    ThreadId = ctx.Thread.Value,
+                    RoomId = ctx.Room.Value,
+                    TurnId = ctx.Turn.Value,
+                    Speaker = ctx.Speaker.Value,
+                    Agent = ctx.Agent.Value,
+                    CreatedAt = now,
+                    LastChangedAt = now,
+                    UndoPoint = UndoPoint.Pending,
+                });
+            }
+            else
+            {
+                existing.LastChangedAt = now;
+                session.Update(existing);
+            }
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return first;
+            }
+            catch (Exception e) when (attempt < WriteAttempts && (IsConflict(e) || e is DocumentAlreadyExistsException))
+            {
+                // A call recording its undo point wrote the record between our read and our write: read it again.
+            }
         }
     }
 
     /// <summary>
-    /// Records what the sandbox said of the turn's checkpoint. Made (now or by an earlier call) is Ready; failed is None.
-    /// Ready is never taken back, and None is never made Ready: a checkpoint made by a later call of the turn comes after
-    /// its first change, and restoring it would leave that change in place.
+    /// Records what the sandbox said of the turn's checkpoint, once: only a record still Pending changes. Found already
+    /// made is Ready. Made by this call is Ready only when this call was the turn's first change
+    /// (<paramref name="firstChange"/>): one made by a later call comes after an earlier change whose own answer never
+    /// came back, and restoring it would leave that change in place. Anything else is None.
     /// </summary>
-    public async Task NoteUndoPointAsync(Guid turn, CheckpointState state, CancellationToken ct)
+    public async Task NoteUndoPointAsync(Guid turn, CheckpointState state, bool firstChange, CancellationToken ct)
     {
         var point = state switch
         {
-            CheckpointState.Created or CheckpointState.CreatedWhileBusy or CheckpointState.Existing => UndoPoint.Ready,
+            CheckpointState.Existing => UndoPoint.Ready,
+            CheckpointState.Created or CheckpointState.CreatedWhileBusy when firstChange => UndoPoint.Ready,
             _ => UndoPoint.None,
         };
         for (var attempt = 1; ; attempt++)
         {
             await using var session = store.LightweightSession();
             var record = await session.LoadAsync<WorkspaceCheckpoint>(CheckpointId.ForTurn(turn), ct);
-            if (record is null || record.UndoPoint == point || record.UndoPoint != UndoPoint.Pending) return;
+            if (record is null || record.UndoPoint != UndoPoint.Pending) return;
             record.UndoPoint = point;
             session.Update(record);
             try
@@ -115,7 +144,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             }
             catch (Exception e) when (attempt < WriteAttempts && IsConflict(e))
             {
-                // An undo stamped it between our read and our write: read it again.
+                // Another write landed between our read and our write: read it again.
             }
         }
     }
@@ -146,47 +175,35 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         {
             var workspace = all.GetValueOrDefault(c.Workspace) ?? [c];
             var later = Later(c, workspace);
+            var named = later.Where(l => CheckpointAuthority.CanSeeTurn(viewer, l, circle)).ToList();
             var undo = c.UndoneAt is null ? CheckpointAuthority.CanUndo(viewer, c, later, circle) : UndoRight.No;
-            return new CheckpointInfo(c, later, undo, RedoRefusal(viewer, c, workspace, circle) is null);
+            return new CheckpointInfo(c, later, named, later.Count - named.Count, undo, RedoRefusal(viewer, c, workspace, circle) is null);
         }).ToList();
-    }
-
-    /// <summary>
-    /// The turns whose changes an undo or redo of this checkpoint touches: its own, and every later one in its workspace,
-    /// undone or not. Empty when the thread has no such checkpoint. The caller says which of them are still going.
-    /// </summary>
-    public async Task<IReadOnlyList<Guid>> TurnsAtOrAfterAsync(Guid threadId, Guid turnId, CancellationToken ct)
-    {
-        await using var query = store.QuerySession();
-        var target = await query.LoadAsync<WorkspaceCheckpoint>(CheckpointId.ForTurn(turnId), ct);
-        if (target is null || target.ThreadId != threadId) return [];
-        // Compared here, not in SQL, as every other order of these records is: to the tick.
-        return (await WorkspaceAsync(target.Workspace, ct)).Where(c => c.CreatedAt >= target.CreatedAt).Select(c => c.TurnId).ToList();
     }
 
     /// <summary>
     /// Undoes the turn's changes, and every later change to its workspace with them. NotFound: no such checkpoint in the
     /// thread, one <paramref name="by"/> may not see, or one already undone. NotAllowed: not theirs to undo (with whose
-    /// later changes are in the way, when that is why). Busy: its turn, or a later one, is in
-    /// <paramref name="runningTurns"/>. Gone: it has no undo point, or the sandbox no longer keeps it. Unavailable: the
-    /// restore failed, with the sandbox's own words for what became of the files.
+    /// later changes are in the way, when that is why). Busy: a turn that changed the workspace is still going. Gone: it
+    /// has no undo point, or the sandbox no longer keeps it. Unavailable: the restore failed; when the files were changed
+    /// all the same (half done, or given up on), it is stamped like a finished one so Redo can go back.
     /// </summary>
-    public async Task<UndoAnswer> UndoAsync(Guid threadId, Guid turnId, PersonId by, IReadOnlySet<Guid> runningTurns, CancellationToken ct)
+    public async Task<UndoAnswer> UndoAsync(Guid threadId, Guid turnId, PersonId by, RunningTurns running, CancellationToken ct)
     {
-        if (await FindAsync(threadId, turnId, by, ct) is not var (found, circle)) return UndoAnswer.NotFound;
+        if (await FindAsync(threadId, turnId, by, ct) is not { } found) return UndoAnswer.NotFound;
 
         await using var held = await locks.EnterAsync(found.Workspace, ct);
-        var workspace = await WorkspaceAsync(found.Workspace, ct);
-        var target = workspace.FirstOrDefault(c => c.Id == found.Id);
-        if (target is null || target.UndoneAt is not null) return UndoAnswer.NotFound;
+        if (await HeldAsync(found, by, ct) is not var (target, workspace, circle) || target.UndoneAt is not null) return UndoAnswer.NotFound;
 
         var later = Later(target, workspace);
         var right = CheckpointAuthority.CanUndo(by, target, later, circle);
         if (!right.Allowed) return new UndoAnswer(UndoOutcome.NotAllowed, InTheWay: right.InTheWay);
-        if (runningTurns.Contains(target.TurnId) || later.Any(l => runningTurns.Contains(l.TurnId))) return UndoAnswer.Busy;
+        if (await AnyRunningAsync(workspace, running, ct)) return UndoAnswer.Busy;
         if (target.UndoPoint != UndoPoint.Ready) return UndoAnswer.Gone;
 
-        if (await RestoreAsync(target.Workspace, target.Id) is { } failed) return failed;
+        var restored = await RestoreAsync(target.Workspace, target.Id);
+        if (restored.Kind is Restore.Gone) return UndoAnswer.Gone;
+        if (restored.Kind is Restore.Failed) return new UndoAnswer(UndoOutcome.Unavailable, restored.Message);
 
         var now = Next(workspace);
         var stamps = later.ToDictionary(l => l.Id, _ => (string?)target.Id);
@@ -197,29 +214,38 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             c.UndoneBy = by.Value;
             c.UndoneWith = stamps[c.Id];
         });
-        logger.LogInformation("Turn {TurnId}'s changes were undone, with {Later} later turns'", target.TurnId, later.Count);
-        return UndoAnswer.Done;
+        logger.LogInformation("Turn {TurnId}'s changes were undone ({Restore}), with {Later} later turns'", target.TurnId, restored.Kind, later.Count);
+        return restored.Kind switch
+        {
+            Restore.HalfDone => new UndoAnswer(UndoOutcome.Unavailable, UndoHalfDone),
+            Restore.GaveUp => new UndoAnswer(UndoOutcome.Unavailable, UndoTookTooLong),
+            _ => UndoAnswer.Done,
+        };
     }
 
     /// <summary>
     /// Puts back what the undo of the turn's changes removed, and clears the undo of everything undone with it. Allowed
     /// (<see cref="CheckpointAuthority.CanRedo"/>) only for the workspace's latest undo, and only while nothing has
-    /// changed the workspace since; otherwise NotAllowed with the reason. NotFound, Busy, Gone and Unavailable as for
-    /// <see cref="UndoAsync"/>.
+    /// changed the workspace since; otherwise NotAllowed with the reason. NotFound, Busy and Gone as for
+    /// <see cref="UndoAsync"/>. A redo that fails stamps nothing: still undone, it can be redone again.
     /// </summary>
-    public async Task<UndoAnswer> RedoAsync(Guid threadId, Guid turnId, PersonId by, IReadOnlySet<Guid> runningTurns, CancellationToken ct)
+    public async Task<UndoAnswer> RedoAsync(Guid threadId, Guid turnId, PersonId by, RunningTurns running, CancellationToken ct)
     {
-        if (await FindAsync(threadId, turnId, by, ct) is not var (found, circle)) return UndoAnswer.NotFound;
+        if (await FindAsync(threadId, turnId, by, ct) is not { } found) return UndoAnswer.NotFound;
 
         await using var held = await locks.EnterAsync(found.Workspace, ct);
-        var workspace = await WorkspaceAsync(found.Workspace, ct);
-        var target = workspace.FirstOrDefault(c => c.Id == found.Id);
-        if (target?.UndoneAt is null) return UndoAnswer.NotFound;
+        if (await HeldAsync(found, by, ct) is not var (target, workspace, circle) || target.UndoneAt is null) return UndoAnswer.NotFound;
 
         if (RedoRefusal(by, target, workspace, circle) is { } refusal) return refusal;
-        if (workspace.Any(c => runningTurns.Contains(c.TurnId))) return UndoAnswer.Busy;
+        if (await AnyRunningAsync(workspace, running, ct)) return UndoAnswer.Busy;
 
-        if (await RestoreAsync(target.Workspace, CheckpointId.BeforeUndoOf(target.Id)) is { } failed) return failed;
+        var restored = await RestoreAsync(target.Workspace, CheckpointId.BeforeUndoOf(target.Id));
+        switch (restored.Kind)
+        {
+            case Restore.Gone: return UndoAnswer.Gone;
+            case Restore.Failed or Restore.GaveUp: return new UndoAnswer(UndoOutcome.Unavailable, restored.Message);
+            case Restore.HalfDone: return new UndoAnswer(UndoOutcome.Unavailable, RedoHalfDone);
+        }
 
         var with = workspace.Where(c => c.Id == target.Id || c.UndoneWith == target.Id).Select(c => c.Id).ToList();
         await StampAsync(with, c =>
@@ -244,9 +270,13 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         if (target.UndoneWith is not null) return new UndoAnswer(UndoOutcome.NotAllowed, UndoneWithAnother);
         // After undoing X and then the earlier W, redoing X would bring W's changes back while W still reads "undone".
         if (workspace.Any(c => c.UndoneAt > undoneAt)) return new UndoAnswer(UndoOutcome.NotAllowed, NotLatest);
-        if (workspace.Any(c => c.CreatedAt > undoneAt)) return new UndoAnswer(UndoOutcome.NotAllowed, ChangedSince);
+        // Any change since, by any turn, even one that began before the undo.
+        if (workspace.Any(c => LastChange(c) > undoneAt)) return new UndoAnswer(UndoOutcome.NotAllowed, ChangedSince);
         return null;
     }
+
+    /// <summary>When a record's turn last changed the workspace (a record from before this was kept: its first change).</summary>
+    private static DateTimeOffset LastChange(WorkspaceCheckpoint c) => c.LastChangedAt > c.CreatedAt ? c.LastChangedAt : c.CreatedAt;
 
     /// <summary>
     /// The time for the next thing to happen in a workspace: now, or just after the latest time already in it when the
@@ -258,29 +288,52 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     private DateTimeOffset Next(IEnumerable<WorkspaceCheckpoint> workspace)
     {
         var now = clock.GetUtcNow();
-        var latest = workspace.Select(c => c.UndoneAt is { } undone && undone > c.CreatedAt ? undone : c.CreatedAt)
+        var latest = workspace.Select(c => c.UndoneAt is { } undone && undone > LastChange(c) ? undone : LastChange(c))
             .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
         // A microsecond, not a tick: a time is also compared after Postgres has read it, to the microsecond.
         return now > latest ? now : latest.AddMicroseconds(1);
     }
 
-    /// <summary>Every record of the workspace made after <paramref name="checkpoint"/> and not undone, oldest first.</summary>
+    /// <summary>
+    /// What an undo of <paramref name="checkpoint"/> takes with it: every other record of the workspace, not undone, whose
+    /// turn changed the files after the checkpoint was taken (however early it began), oldest first.
+    /// </summary>
     private static IReadOnlyList<WorkspaceCheckpoint> Later(WorkspaceCheckpoint checkpoint, IEnumerable<WorkspaceCheckpoint> workspace) =>
         workspace
-            .Where(c => c.Id != checkpoint.Id && c.UndoneAt is null && c.CreatedAt > checkpoint.CreatedAt)
+            .Where(c => c.Id != checkpoint.Id && c.UndoneAt is null && LastChange(c) > checkpoint.CreatedAt)
             .OrderBy(c => c.CreatedAt)
             .ToList();
 
     /// <summary>The thread's checkpoint for the turn, when <paramref name="by"/> may see it; null otherwise.</summary>
-    private async Task<(WorkspaceCheckpoint Checkpoint, CircleSnapshot Circle)?> FindAsync(Guid threadId, Guid turnId, PersonId by,
-        CancellationToken ct)
+    private async Task<WorkspaceCheckpoint?> FindAsync(Guid threadId, Guid turnId, PersonId by, CancellationToken ct)
     {
         await using var query = store.QuerySession();
         var found = await query.LoadAsync<WorkspaceCheckpoint>(CheckpointId.ForTurn(turnId), ct);
         if (found is null || found.ThreadId != threadId) return null;
         var circle = await snapshots.GetAsync(new CircleId(found.CircleId), ct);
-        return CheckpointAuthority.CanSee(by, found, circle) ? (found, circle) : null;
+        return CheckpointAuthority.CanSee(by, found, circle) ? found : null;
     }
+
+    /// <summary>
+    /// Once the workspace is held: its records and the circle read again, since either may have changed while the caller
+    /// waited (another undo, someone leaving the room). Null when <paramref name="by"/> may no longer see the checkpoint.
+    /// </summary>
+    private async Task<(WorkspaceCheckpoint Target, IReadOnlyList<WorkspaceCheckpoint> Workspace, CircleSnapshot Circle)?> HeldAsync(
+        WorkspaceCheckpoint found, PersonId by, CancellationToken ct)
+    {
+        var workspace = await WorkspaceAsync(found.Workspace, ct);
+        var circle = await snapshots.GetAsync(new CircleId(found.CircleId), ct);
+        var target = workspace.FirstOrDefault(c => c.Id == found.Id);
+        return target is not null && CheckpointAuthority.CanSee(by, target, circle) ? (target, workspace, circle) : null;
+    }
+
+    /// <summary>
+    /// Whether any turn that changed the workspace is still going: asked once the workspace is held, so a turn can't start
+    /// changing it between the question and the restore (its next change waits for the lock), and a command it is running
+    /// is never killed by the restore.
+    /// </summary>
+    private static async Task<bool> AnyRunningAsync(IReadOnlyList<WorkspaceCheckpoint> workspace, RunningTurns running, CancellationToken ct) =>
+        (await running(workspace.Select(c => c.TurnId).ToList(), ct)).Count > 0;
 
     private async Task<IReadOnlyList<WorkspaceCheckpoint>> WorkspaceAsync(string key, CancellationToken ct)
     {
@@ -288,21 +341,34 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         return await query.Query<WorkspaceCheckpoint>().Where(c => c.Workspace == key).ToListAsync(ct);
     }
 
+    private enum Restore { Done, Gone, Failed, HalfDone, GaveUp }
+
     /// <summary>
-    /// Asks the sandbox to restore <paramref name="checkpoint"/>. Null when it did; Gone when the sandbox has no such
-    /// checkpoint; Unavailable with the sandbox's safe message otherwise. Not cancelled with the request: a restore that
-    /// is under way is waited for (to the client's own deadline), so that one that was made is also recorded.
+    /// Asks the sandbox to restore <paramref name="checkpoint"/>. Gone: it has no such checkpoint. Failed: nothing was
+    /// restored, with the sandbox's safe message. HalfDone: the files were changed and not finished. GaveUp: the client
+    /// stopped waiting, and the restore may still finish. Not cancelled with the request: a restore under way is waited
+    /// for (to the client's own deadline), so that one that was made is also recorded.
     /// </summary>
-    private async Task<UndoAnswer?> RestoreAsync(string workspace, string checkpoint)
+    private async Task<(Restore Kind, string? Message)> RestoreAsync(string workspace, string checkpoint)
     {
         try
         {
-            return await sandbox.RestoreAsync(workspace, checkpoint, CancellationToken.None) ? null : UndoAnswer.Gone;
+            return (await sandbox.RestoreAsync(workspace, checkpoint, CancellationToken.None) ? Restore.Done : Restore.Gone, null);
+        }
+        catch (RestoreIncompleteException e)
+        {
+            logger.LogError("A restore in workspace {Workspace} stopped partway", workspace);
+            return (Restore.HalfDone, e.Message);
+        }
+        catch (RestoreTimedOutException e)
+        {
+            logger.LogWarning("A restore in workspace {Workspace} was not answered in time", workspace);
+            return (Restore.GaveUp, e.Message);
         }
         catch (SandboxUnavailableException e)
         {
             logger.LogWarning("A restore in workspace {Workspace} failed", workspace);
-            return new UndoAnswer(UndoOutcome.Unavailable, e.Message);
+            return (Restore.Failed, e.Message);
         }
     }
 
@@ -351,13 +417,25 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
 public sealed class CheckpointLocks
 {
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, int> _waiting = new(StringComparer.Ordinal);
 
     public async Task<IAsyncDisposable> EnterAsync(string workspace, CancellationToken ct)
     {
         var gate = _locks.GetOrAdd(workspace, _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct);
+        _waiting.AddOrUpdate(workspace, 1, (_, n) => n + 1);
+        try
+        {
+            await gate.WaitAsync(ct);
+        }
+        finally
+        {
+            _waiting.AddOrUpdate(workspace, 0, (_, n) => n - 1);
+        }
         return new Held(gate);
     }
+
+    /// <summary>How many are waiting for the workspace's lock now (not the one holding it). For tests that race it.</summary>
+    public int Waiting(string workspace) => _waiting.GetValueOrDefault(workspace);
 
     private sealed class Held(SemaphoreSlim gate) : IAsyncDisposable
     {

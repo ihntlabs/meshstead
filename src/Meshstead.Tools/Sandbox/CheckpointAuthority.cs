@@ -73,6 +73,13 @@ public static class CheckpointAuthority
         };
     }
 
+    /// <summary>
+    /// Whether <paramref name="viewer"/> may be told about another turn's changes (whose, which agent, when): only when they
+    /// are in the room it was in now, and so may read its thread. Otherwise it is only counted.
+    /// </summary>
+    public static bool CanSeeTurn(PersonId viewer, WorkspaceCheckpoint checkpoint, CircleSnapshot circle) =>
+        InRoom(viewer, checkpoint.RoomId, circle);
+
     /// <summary>In the circle now, and not a guest.</summary>
     private static bool MayUseWorkspaces(PersonId viewer, CircleSnapshot circle, out CircleRole role) =>
         circle.People.TryGetValue(viewer, out role) && role != CircleRole.Guest;

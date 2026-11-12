@@ -147,12 +147,13 @@ public static class Workspaces
     /// Records, before the sandbox is called, that this turn is changing the workspace (<see cref="CheckpointStore.NoteChangeAsync"/>):
     /// a change nobody can see in the undo list must not happen. When the record can't be written this throws a
     /// <see cref="WorkspaceRecordException"/> saying <see cref="CheckpointRecordFailedText"/>, and the change is not made.
+    /// True when this is the turn's first change, which <see cref="NoteUndoPointAsync"/> is then told.
     /// </summary>
-    public static async Task NoteChangeAsync(TurnContext ctx, Workspace workspace, IServiceProvider services, CancellationToken ct)
+    public static async Task<bool> NoteChangeAsync(TurnContext ctx, Workspace workspace, IServiceProvider services, CancellationToken ct)
     {
         try
         {
-            await services.GetRequiredService<CheckpointStore>().NoteChangeAsync(ctx, workspace, ct);
+            return await services.GetRequiredService<CheckpointStore>().NoteChangeAsync(ctx, workspace, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -165,13 +166,13 @@ public static class Workspaces
     /// The change has been made whatever happens here: a failure is logged with the turn's id and the call carries on. The
     /// record then stays Pending, which is treated as having no undo point.
     /// </summary>
-    public static async Task NoteUndoPointAsync(TurnContext ctx, Workspace workspace, CheckpointState state, IServiceProvider services,
-        CancellationToken ct)
+    public static async Task NoteUndoPointAsync(TurnContext ctx, Workspace workspace, CheckpointState state, bool firstChange,
+        IServiceProvider services, CancellationToken ct)
     {
         try
         {
             // Not the call's token: the change has been made, and what became of its undo point must be kept.
-            await services.GetRequiredService<CheckpointStore>().NoteUndoPointAsync(ctx.Turn.Value, state, CancellationToken.None);
+            await services.GetRequiredService<CheckpointStore>().NoteUndoPointAsync(ctx.Turn.Value, state, firstChange, CancellationToken.None);
         }
         catch (Exception e)
         {

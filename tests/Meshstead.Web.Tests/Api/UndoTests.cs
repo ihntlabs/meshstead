@@ -257,18 +257,82 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_half_finished_restore_says_so_and_nothing_is_stamped()
+    public async Task a_half_finished_undo_is_stamped_so_redo_can_go_back()
     {
         var fam = await f.CheckpointFamilyAsync();
         var w = await RoomWriteAsync(fam, "a.txt", "w");
-        // The sandbox's own fixed words for a restore that stopped partway: the person must see which case this is.
-        var half = $"The checkpoint was only partly put back: the workspace is half restored. Its state from before this restore is kept as checkpoint {CheckpointId.BeforeUndoOf(CheckpointId.ForTurn(w))}; restore that to go back.";
-        Sandbox.RestoreFailure = half;
+        var x = await RoomWriteAsync(fam, "b.txt", "x");
+        var before = new Dictionary<string, string>(RoomFiles(fam));
+        Sandbox.HalfRestore = true;
+
+        var (status, title) = await f.UndoAsync(fam.Jeff, fam.GThread, w);
+
+        // The files were changed: the records say so, and the person is pointed at the way back.
+        status.ShouldBe(503);
+        title.ShouldBe("The undo stopped partway, so the files are half put back. Use Redo to go back to how they were before the undo.");
+        RoomFiles(fam).ShouldContainKey(FakeSandbox.HalfFile);
+        (await f.CheckpointAsync(w))!.UndoneAt.ShouldNotBeNull();
+        (await f.CheckpointAsync(x))!.UndoneWith.ShouldBe(CheckpointId.ForTurn(w));
+        var shown = (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.Single(c => c.TurnId == w);
+        shown.CanRedo.ShouldBeTrue();
+        shown.CanUndo.ShouldBeFalse();
+
+        Sandbox.HalfRestore = false;
+        (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+        RoomFiles(fam).ShouldBe(before);
+        (await f.CheckpointAsync(w))!.UndoneAt.ShouldBeNull();
+        (await f.CheckpointAsync(x))!.UndoneAt.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task an_undo_the_core_gave_up_on_is_stamped_so_redo_can_go_back()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var w = await RoomWriteAsync(fam, "a.txt", "w");
+        Sandbox.RestoreTimesOut = true;
 
         var (status, title) = await f.UndoAsync(fam.Jeff, fam.GThread, w);
 
         status.ShouldBe(503);
-        title.ShouldBe(half);
+        title.ShouldBe("The undo is taking longer than expected and may still finish. Check the files; Redo goes back to how they were before the undo.");
+        (await f.CheckpointAsync(w))!.UndoneAt.ShouldNotBeNull();
+        RoomFiles(fam).ShouldBeEmpty();   // in this case it did finish
+
+        Sandbox.RestoreTimesOut = false;
+        (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+        RoomFiles(fam)["a.txt"].ShouldBe("w");
+    }
+
+    [Fact]
+    public async Task a_half_finished_redo_can_be_redone_again()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var w = await RoomWriteAsync(fam, "a.txt", "w");
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+        Sandbox.HalfRestore = true;
+
+        var (status, title) = await f.RedoAsync(fam.Jeff, fam.GThread, w);
+
+        status.ShouldBe(503);
+        title.ShouldBe("The redo stopped partway, so the files are half put back. Use Redo again to finish it.");
+        (await f.CheckpointAsync(w))!.UndoneAt.ShouldNotBeNull();
+        Sandbox.HalfRestore = false;
+        (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+        RoomFiles(fam).ShouldBe(new Dictionary<string, string> { ["a.txt"] = "w" });
+    }
+
+    [Fact]
+    public async Task an_undo_that_changed_nothing_stamps_nothing()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var w = await RoomWriteAsync(fam, "a.txt", "w");
+        const string nothing = "The checkpoint could not be restored; the workspace's files were not changed.";
+        Sandbox.RestoreFailure = new SandboxUnavailableException(nothing);
+
+        var (status, title) = await f.UndoAsync(fam.Jeff, fam.GThread, w);
+
+        status.ShouldBe(503);
+        title.ShouldBe(nothing);
         (await f.CheckpointAsync(w))!.UndoneAt.ShouldBeNull();
     }
 
@@ -389,32 +453,6 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_later_turn_is_found_whatever_its_time_looks_like()
-    {
-        // Stored times are text in JSON, and a time with trailing zeros is written shorter ("…01.5+00:00"): a later turn in
-        // the same second must still count as later, or a turn still running behind it would not block the undo.
-        var fam = await f.CheckpointFamilyAsync();
-        var at = new DateTimeOffset(2026, 11, 12, 9, 0, 1, TimeSpan.Zero);
-        var (w, later, laterStill) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-        Guid circle;
-        await using (var q = f.Query()) circle = (await q.LoadAsync<ConversationThread>(fam.GThread))!.CircleId;
-        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
-        {
-            WorkspaceCheckpoint Record(Guid turn, DateTimeOffset when) => new()
-            {
-                Id = CheckpointId.ForTurn(turn), CircleId = circle, Workspace = CheckpointTestData.RoomKey(fam.G), Scope = $"room:{fam.G}",
-                ThreadId = fam.GThread, RoomId = fam.G, TurnId = turn, Speaker = fam.Jeff, Agent = "jules", CreatedAt = when, UndoPoint = UndoPoint.Ready,
-            };
-            session.Store(Record(w, at.AddTicks(4_567_891)), Record(later, at.AddTicks(5_000_000)), Record(laterStill, at.AddSeconds(1)));
-            await session.SaveChangesAsync();
-        }
-        await using var scope = f.Host.Services.CreateAsyncScope();
-        var turns = await scope.ServiceProvider.GetRequiredService<CheckpointStore>().TurnsAtOrAfterAsync(fam.GThread, w, default);
-
-        turns.Order().ShouldBe(new[] { w, later, laterStill }.Order());
-    }
-
-    [Fact]
     public async Task a_clock_that_steps_back_does_not_hide_a_later_turn()
     {
         // A host's clock can step backwards (an NTP correction; WSL resyncs by a second or two every few seconds). A turn
@@ -462,6 +500,127 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
         status.ShouldBe(403);
         title.ShouldBe("Something else was undone after this. Redo that first.");
         RoomFiles(fam).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_earlier_turn_that_changes_the_files_again_is_in_the_way()
+    {
+        // Turn A began before X and goes on changing files after it: undoing X takes those later changes with it.
+        var fam = await f.CheckpointFamilyAsync();
+        var a = Guid.NewGuid();
+        await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "a.txt", "a1", a, "c1");
+        var x = await RoomWriteAsync(fam, "x.txt", "x", speaker: fam.Amanda);
+        await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "a.txt", "a2", a, "c2");
+        await f.TurnInAsync(fam.GThread, a, TurnStatus.Started);
+
+        // While A is still going, its command would be killed by the restore.
+        (await f.UndoAsync(fam.Jeff, fam.GThread, x)).Status.ShouldBe(409);
+        Sandbox.Restores.ShouldBeEmpty();
+
+        await f.TurnInAsync(fam.GThread, a, TurnStatus.Completed);
+        (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.Single(c => c.TurnId == x)
+            .AlsoUndoes.Select(c => (c.TurnId, c.Person)).ShouldBe([(a, "Jeff")]);
+        // Amanda asked for X, not for A: A's later change is someone else's.
+        (await f.UndoAsync(fam.Amanda, fam.GThread, x)).Title
+            .ShouldBe("This would also undo changes Jeff asked for later. An admin in this room can undo it, or they can undo theirs first.");
+        Sandbox.Restores.ShouldBeEmpty();
+
+        (await f.UndoAsync(fam.Jeff, fam.GThread, x)).Status.ShouldBe(204);
+        RoomFiles(fam).ShouldBe(new Dictionary<string, string> { ["a.txt"] = "a1" });
+        (await f.CheckpointAsync(a))!.UndoneWith.ShouldBe(CheckpointId.ForTurn(x));
+    }
+
+    [Fact]
+    public async Task redo_is_refused_when_an_earlier_turn_changes_the_files_again()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var a = Guid.NewGuid();
+        await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "a.txt", "a1", a, "c1");
+        var x = await RoomWriteAsync(fam, "x.txt", "x");
+        (await f.UndoAsync(fam.Jeff, fam.GThread, x)).Status.ShouldBe(204);
+        // A began before X, so it has no record made after the undo; but it has changed the files since.
+        await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "a.txt", "a2", a, "c2");
+
+        var (status, title) = await f.RedoAsync(fam.Jeff, fam.GThread, x);
+
+        status.ShouldBe(403);
+        title.ShouldBe("The files have changed since. Redoing would overwrite that.");
+        RoomFiles(fam)["a.txt"].ShouldBe("a2");
+    }
+
+    [Fact]
+    public async Task a_turn_that_starts_while_the_undo_waits_for_the_workspace_is_seen()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var other = await f.StartThreadAsync(fam.Jeff, fam.G, "Other");
+        var w = await RoomWriteAsync(fam, "a.txt", "w");
+        var x = await RoomWriteAsync(fam, "b.txt", "x", speaker: fam.Amanda, thread: other);
+
+        // X's turn starts again after the undo was asked for, but before it holds the workspace.
+        var answers = await f.WhileTheyWaitAsync(CheckpointTestData.RoomKey(fam.G),
+            () => f.TurnInAsync(other, x, TurnStatus.Started),
+            () => f.UndoAsync(fam.Jeff, fam.GThread, w));
+
+        answers.ShouldHaveSingleItem().Status.ShouldBe(409);
+        Sandbox.Restores.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_running_turn_that_only_changed_files_before_the_target_still_blocks()
+    {
+        // Its next command would land on the restored files mid-turn, and the restore would kill a running one.
+        var fam = await f.CheckpointFamilyAsync();
+        var a = await RoomWriteAsync(fam, "a.txt", "a");
+        var x = await RoomWriteAsync(fam, "x.txt", "x");
+        await f.TurnInAsync(fam.GThread, a, TurnStatus.Started);
+
+        (await f.UndoAsync(fam.Jeff, fam.GThread, x)).Status.ShouldBe(409);
+        Sandbox.Restores.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task two_undos_at_once_restore_once()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var w = await RoomWriteAsync(fam, "a.txt", "w");
+
+        var answers = await f.WhileTheyWaitAsync(CheckpointTestData.RoomKey(fam.G), () => Task.CompletedTask,
+            () => f.UndoAsync(fam.Jeff, fam.GThread, w),
+            () => f.UndoAsync(fam.Jeff, fam.GThread, w));
+
+        answers.Select(a => a.Status).Order().ShouldBe([204, 404]);
+        Sandbox.Restores.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task someone_who_leaves_the_room_while_waiting_is_not_let_through()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var amandas = await RoomWriteAsync(fam, "a.txt", "a", speaker: fam.Amanda);
+
+        var answers = await f.WhileTheyWaitAsync(CheckpointTestData.RoomKey(fam.G),
+            () => f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); }),
+            () => f.UndoAsync(fam.Amanda, fam.GThread, amandas));
+
+        answers.ShouldHaveSingleItem().Status.ShouldBe(404);
+        Sandbox.Restores.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_checkpoint_made_after_a_failed_first_call_is_no_undo_point()
+    {
+        // The first call's answer never came back, so its change may have been made with no checkpoint; one the sandbox
+        // makes on the turn's next call comes after that change.
+        var fam = await f.CheckpointFamilyAsync();
+        var turn = Guid.NewGuid();
+        Sandbox.Down = true;
+        (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), turn, "write_file", """{"path":"a.txt","content":"1"}""")).Outcome.ShouldBe(ToolOutcome.Failed);
+        Sandbox.Down = false;
+        await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "a.txt", "2", turn, "c2");
+
+        Sandbox.Checkpoints[CheckpointTestData.RoomKey(fam.G)].ShouldContainKey(CheckpointId.ForTurn(turn));   // control: one was made
+        (await f.CheckpointAsync(turn))!.UndoPoint.ShouldBe(UndoPoint.None);
+        (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.ShouldHaveSingleItem().CanUndo.ShouldBeFalse();
     }
 
     [Fact]

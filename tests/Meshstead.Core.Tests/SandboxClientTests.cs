@@ -165,18 +165,42 @@ public class SandboxClientTests
         ex.Message.ShouldBe("The sandbox refused the request.");
     }
 
-    private static HttpResponseMessage ProblemWithDetail(HttpStatusCode status, string title, string detail) =>
-        new(status) { Content = new StringContent(JsonSerializer.Serialize(new { title, detail, status = (int)status }, Web), new MediaTypeHeaderValue("application/problem+json")) };
+    private static HttpResponseMessage ProblemWithDetail(HttpStatusCode status, string title, string detail, bool? halfRestored = null) =>
+        new(status)
+        {
+            Content = new StringContent(halfRestored is { } half
+                ? JsonSerializer.Serialize(new { title, detail, status = (int)status, halfRestored = half }, Web)
+                : JsonSerializer.Serialize(new { title, detail, status = (int)status }, Web), new MediaTypeHeaderValue("application/problem+json")),
+        };
 
-    [Theory]
-    // The sandbox's two fixed texts (Checkpoints.NothingRestored, Checkpoints.RestoreIncomplete): which one happened matters.
-    [InlineData("The checkpoint could not be restored; the workspace's files were not changed.")]
-    [InlineData("The checkpoint was only partly put back: the workspace is half restored. Its state from before this restore is kept as checkpoint undo-0123456789abcdef0123456789abcdef; restore that to go back.")]
-    public async Task a_failed_restore_says_what_the_sandbox_said_happened(string detail)
+    private const string NothingRestored = "The checkpoint could not be restored; the workspace's files were not changed.";
+    private const string HalfRestored = "The checkpoint was only partly put back: the workspace is half restored. Its state from before this restore is kept as checkpoint undo-0123456789abcdef0123456789abcdef; restore that to go back.";
+
+    [Fact]
+    public async Task a_restore_that_changed_nothing_says_so()
     {
-        var client = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "The command could not be run.", detail)));
+        var client = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "The command could not be run.", NothingRestored, false)));
         var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default));
-        ex.Message.ShouldBe(detail);
+        ex.Message.ShouldBe(NothingRestored);
+        ex.ShouldNotBeOfType<RestoreIncompleteException>();
+    }
+
+    [Fact]
+    public async Task a_restore_left_half_done_is_marked_by_the_sandbox_not_by_its_words()
+    {
+        var half = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "The command could not be run.", HalfRestored, true)));
+        var ex = await Should.ThrowAsync<RestoreIncompleteException>(() => half.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default));
+        ex.Message.ShouldBe(HalfRestored);
+
+        // Marked, with words the client won't pass on: still a half-done restore, in the client's own words.
+        var unreadable = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", "line one\nline two", true)));
+        ex = await Should.ThrowAsync<RestoreIncompleteException>(() => unreadable.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default));
+        ex.Message.ShouldBe("The restore stopped partway: the workspace's files are half put back.");
+
+        // The same words without the mark are not taken for it.
+        var unmarked = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", HalfRestored)));
+        (await Should.ThrowAsync<SandboxUnavailableException>(() => unmarked.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default)))
+            .ShouldNotBeOfType<RestoreIncompleteException>();
     }
 
     [Fact]
@@ -294,8 +318,9 @@ public class SandboxClientTests
 
         clock.Advance(TimeSpan.FromSeconds(1));
         var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => restore.WaitAsync(TimeSpan.FromSeconds(10)));
-        // A restore queued behind a snapshot may still finish after this: the words must allow for it.
+        // A restore queued behind a snapshot may still finish after this: the words must allow for it, and the caller can tell.
         ex.Message.ShouldBe("This is taking longer than expected and may still finish. Check the files before trying again.");
+        ex.ShouldBeOfType<RestoreTimedOutException>();
     }
 
     [Theory]

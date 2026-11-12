@@ -263,7 +263,9 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         (await Run("cat f")).Stdout.ShouldBe("a\n");
         (await _runner.RestoreAsync(_key, undoX, CancellationToken.None)).ShouldBeTrue();
         (await Run("cat f")).Stdout.ShouldBe("b\n");
-        (await Files()).ShouldBe([_x + ".tar.gz", undoX + ".tar.gz"], "restoring an undo point wrote an undo of the undo");
+        // Restoring an undo point writes no undo of the undo, and a redo's copy is dropped once it has been used: it must
+        // never be found by a later undo of the same checkpoint, which keeps a copy that is already there.
+        (await Files()).ShouldBe([_x + ".tar.gz"]);
 
         (await _runner.RestoreAsync(_key, _x, CancellationToken.None)).ShouldBeTrue();
         (await Run("cat f")).Stdout.ShouldBe("a\n");
@@ -413,6 +415,7 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         response.StatusCode.ShouldBe(System.Net.HttpStatusCode.InternalServerError);
         var problem = await response.Content.ReadFromJsonAsync<Problem>();
         problem.Detail.ShouldBe("The checkpoint could not be restored; the workspace's files were not changed.");
+        problem.HalfRestored.ShouldBe(false);
         (await Tree()).ShouldBe(before);
     }
 
@@ -432,11 +435,60 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         var problem = await response.Content.ReadFromJsonAsync<Problem>();
         problem.Detail.ShouldBe(
             $"The checkpoint was only partly put back: the workspace is half restored. Its state from before this restore is kept as checkpoint undo-{_x}; restore that to go back.");
+        // Marked so a caller can tell without reading the words.
+        problem.HalfRestored.ShouldBe(true);
         (await Tree()).ShouldNotBe(now);   // control: it is half restored
 
-        // What the message says works: the undo point puts the workspace back as it was.
+        // What the message says works: the undo point puts the workspace back as it was, and is then dropped.
         (await client.PostAsync($"/v1/workspaces/{_key}/checkpoints/undo-{_x}/restore", null)).StatusCode.ShouldBe(System.Net.HttpStatusCode.NoContent);
         (await Tree()).ShouldBe(now);
+        (await Files()).ShouldBe([_x + ".tar.gz"]);
+    }
+
+    [Fact]
+    public async Task an_undo_tried_again_after_a_half_done_one_keeps_the_first_copy()
+    {
+        (await Run("for i in $(seq 300); do head -c 2000 /dev/urandom > old$i; done")).ExitCode.ShouldBe(0);
+        (await Run("rm old*; echo now > now", _x)).Checkpoint.ShouldBe(CheckpointState.Created);
+        var now = await Tree();
+        (await Root($"f=/checkpoints/{_x}.tar.gz; truncate -s $(( $(stat -c %s $f) / 2 )) $f")).Exit.ShouldBe(0);
+
+        (await Should.ThrowAsync<CheckpointFailedException>(() => _runner.RestoreAsync(_key, _x, CancellationToken.None))).HalfRestored.ShouldBeTrue();
+        var half = await Tree();
+        half.ShouldNotBe(now);   // control: the first try left it half restored
+        // Tried again: half restored again. Its "before undo" copy must still be the state from before the first try, not
+        // the half-restored one, or the way back is lost.
+        (await Should.ThrowAsync<CheckpointFailedException>(() => _runner.RestoreAsync(_key, _x, CancellationToken.None))).HalfRestored.ShouldBeTrue();
+
+        (await _runner.RestoreAsync(_key, CheckpointId.BeforeUndoOf(_x), CancellationToken.None)).ShouldBeTrue();
+        (await Tree()).ShouldBe(now);
+    }
+
+    [Fact]
+    public async Task a_restore_that_fails_after_its_copy_drops_the_copy()
+    {
+        var abandon = new AbandonBeforeRestore(() => throw new InvalidOperationException("the engine went away"));
+        var runner = await podman.StartRunnerAsync(_prefix, abandon);
+        (await Run(runner, "echo a > f")).ExitCode.ShouldBe(0);
+        (await Run(runner, "echo b > f", _x)).Checkpoint.ShouldBe(CheckpointState.Created);
+        var b = await Tree();
+
+        abandon.Armed = true;
+        var ex = await Should.ThrowAsync<CheckpointFailedException>(() => runner.RestoreAsync(_key, _x, CancellationToken.None));
+        ex.Message.ShouldBe(Checkpoints.NothingRestored);
+        ex.HalfRestored.ShouldBeFalse();
+        (await Tree()).ShouldBe(b);
+        // Nothing was restored, so there is nothing to go back to: a copy left here would be kept by the next undo of this
+        // checkpoint in place of the state it should save.
+        (await Files()).ShouldBe([_x + ".tar.gz"]);
+
+        // Control: the next undo saves the state as it is then, and its redo brings that back.
+        abandon.Armed = false;
+        (await Run(runner, "echo c > f")).ExitCode.ShouldBe(0);
+        (await runner.RestoreAsync(_key, _x, CancellationToken.None)).ShouldBeTrue();
+        (await Run(runner, "cat f")).Stdout.ShouldBe("a\n");
+        (await runner.RestoreAsync(_key, CheckpointId.BeforeUndoOf(_x), CancellationToken.None)).ShouldBeTrue();
+        (await Run(runner, "cat f")).Stdout.ShouldBe("c\n");
     }
 
     // ---- what does not get restored ----------------------------------------------------------------------------
@@ -754,7 +806,7 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         throw new InvalidOperationException("The work ended before its helper was caught running.");
     }
 
-    private sealed record Problem(string Title, int? Status, string Detail);
+    private sealed record Problem(string Title, int? Status, string Detail, bool? HalfRestored);
 
     /// <summary>Holds each snapshot for <see cref="Delay"/>.</summary>
     private sealed class SlowSnapshot : IRunnerDelays
