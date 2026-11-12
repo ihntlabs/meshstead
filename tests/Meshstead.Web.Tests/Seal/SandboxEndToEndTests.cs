@@ -269,6 +269,7 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         var listed = await SayAsync(p.Jeff, p.JeffThread, Tool("list_files", new { }));
         var read = await SayAsync(p.Jeff, p.JeffThread, Tool("read_file", new { path = "hello.py" }));
 
+        listed.Tool.Outcome.ShouldBe(ToolOutcome.Succeeded, listed.Tool.Content);
         listed.Reply.ShouldNotContain("hello.py");
         listed.Tool.Content.ShouldNotContain("hello.py");
         read.Tool.Outcome.ShouldBe(ToolOutcome.Failed, read.Tool.Content);
