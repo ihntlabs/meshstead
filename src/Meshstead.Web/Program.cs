@@ -240,6 +240,8 @@ builder.Services.AddHostedService<SetupTokenStartup>();
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+// SPIKE (spike/dev-workspace): the preview host serves nothing but /preview/.
+Meshstead.Web.Chat.Preview.UsePreviewHost(app);
 
 // The built web app (wwwroot) is public; it holds no data. Served before authentication.
 app.UseDefaultFiles();
@@ -255,6 +257,8 @@ app.MapGet("/health", () => "ok").AllowAnonymous();
 // matched nothing here and the lock conflict stayed a 500.
 app.MapWolverineEndpoints(opts => opts.MapMartenConcurrencyFailuresToConflict(_ => true));
 app.MapHub<ChatHub>("/hubs/chat");
+// SPIKE (spike/dev-workspace): a dev room's running server.
+Meshstead.Web.Chat.Preview.Map(app);
 
 // Client-side routes get index.html. Never /api or /hubs (those 404 or 401), and never a missing
 // file (nonfile excludes paths with an extension, so a missing asset stays a 404).

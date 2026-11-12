@@ -31,25 +31,53 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
     private const long MiB = 1024 * 1024;
 
     public bool CpuLimit => cpuLimit;
+    /// <summary>The scratch profile's memory and CPU: what a checkpoint helper gets, for any workspace.</summary>
     public long MemoryBytes => settings.MemoryMb * MiB;
-    private long TmpfsBytes => settings.TmpfsMb * MiB;
-    public long NanoCpus => cpuLimit ? (long)Math.Round(settings.Cpus * 1_000_000_000) : 0;
+    public long NanoCpus => Nano(settings.Cpus);
+    private long Nano(double cpus) => cpuLimit ? (long)Math.Round(cpus * 1_000_000_000) : 0;
 
     /// <summary>Exactly these four, nothing from the service. <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.</summary>
     public static IList<string> Environment(string imagePath) => ["HOME=" + WorkspacePath, imagePath, "LANG=C.UTF-8", "TZ=UTC"];
+
+    /// <summary>
+    /// SPIKE: a dev workspace's environment: the four, the proxy (every client the image has reads these), and where the
+    /// owner opens its previews (the room id comes from the key).
+    /// </summary>
+    public static IList<string> DevEnvironment(string imagePath, string key)
+    {
+        var proxy = "http://" + DevNetwork.ProxyAlias + ":" + DevNetwork.ProxyPort;
+        var room = Guid.ParseExact(key[2..], "N");
+        return [.. Environment(imagePath),
+            "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "http_proxy=" + proxy, "https_proxy=" + proxy,
+            "NO_PROXY=localhost,127.0.0.1", "no_proxy=localhost,127.0.0.1",
+            "MESHSTEAD_PREVIEW=/preview/" + room.ToString("D") + "/"];
+    }
 
     /// <summary>The variables the engine itself puts in every container (Podman: <c>container</c> and <c>HOSTNAME</c>).</summary>
     public static bool IsEngineVariable(string entry) =>
         entry.StartsWith("container=", StringComparison.Ordinal) || entry.StartsWith("HOSTNAME=", StringComparison.Ordinal);
 
-    public CreateContainerParameters For(string key, string imagePath) => new()
+    public CreateContainerParameters For(string key, string imagePath)
+    {
+        var p = settings.ProfileFor(key);
+        var network = p.Dev ? DevNetwork.NetworkName(settings.Prefix, key) : "none";
+        var parameters = Create(key, imagePath, p, network);
+        if (p.Dev)
+            parameters.NetworkingConfig = new NetworkingConfig
+            {
+                EndpointsConfig = new Dictionary<string, EndpointSettings> { [network] = new EndpointSettings() },
+            };
+        return parameters;
+    }
+
+    private CreateContainerParameters Create(string key, string imagePath, WorkspaceProfile p, string network) => new()
     {
         Name = SandboxNames.Container(settings.Prefix, key),
-        Image = settings.Image,
+        Image = p.Image,
         User = User,
         Cmd = [.. Command],
         WorkingDir = WorkspacePath,
-        Env = Environment(imagePath),
+        Env = p.Dev ? DevEnvironment(imagePath, key) : Environment(imagePath),
         Labels = new Dictionary<string, string>
         {
             [OwnerLabel] = settings.Prefix,
@@ -58,7 +86,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
         },
         HostConfig = new HostConfig
         {
-            NetworkMode = "none",
+            NetworkMode = network,
             Privileged = false,
             ReadonlyRootfs = true,
             CapDrop = ["ALL"],
@@ -68,11 +96,11 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
             [
                 new Mount { Type = "volume", Source = SandboxNames.WorkspaceVolume(settings.Prefix, key), Target = WorkspacePath, ReadOnly = false },
             ],
-            Tmpfs = new Dictionary<string, string> { ["/tmp"] = "size=" + TmpfsBytes.ToString(CultureInfo.InvariantCulture) },
-            Memory = MemoryBytes,
-            MemorySwap = MemoryBytes,
-            PidsLimit = settings.PidsLimit,
-            NanoCPUs = NanoCpus,
+            Tmpfs = new Dictionary<string, string> { ["/tmp"] = "size=" + (p.TmpfsMb * MiB).ToString(CultureInfo.InvariantCulture) },
+            Memory = p.MemoryMb * MiB,
+            MemorySwap = p.MemoryMb * MiB,
+            PidsLimit = p.PidsLimit,
+            NanoCPUs = Nano(p.Cpus),
         },
     };
 
@@ -86,13 +114,22 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
         var host = inspect.HostConfig;
         if (config is null || host is null) return "configuration";
         var volume = SandboxNames.WorkspaceVolume(settings.Prefix, key);
+        var p = settings.ProfileFor(key);
+        var memory = p.MemoryMb * MiB;
 
         if (inspect.Name?.TrimStart('/') != SandboxNames.Container(settings.Prefix, key)) return "name";
-        if (config.Image != settings.Image) return "image";
+        if (config.Image != p.Image) return "image";
         if (!Label(config, OwnerLabel, settings.Prefix) || !Label(config, RoleLabel, WorkspaceRole) || !Label(config, WorkspaceLabel, key))
             return "labels";
 
-        if (host.NetworkMode != "none") return "network";
+        if (!p.Dev && host.NetworkMode != "none") return "network";
+        if (p.Dev)
+        {
+            // SPIKE: exactly one network, the workspace's own internal one (whose only other member is the egress proxy).
+            var net = DevNetwork.NetworkName(settings.Prefix, key);
+            var nets = inspect.NetworkSettings?.Networks;
+            if (nets is not { Count: 1 } || !nets.ContainsKey(net)) return "network";
+        }
         if (host.Privileged) return "privileged";
         if (!host.ReadonlyRootfs) return "read-only root";
         if (host.CapAdd is { Count: > 0 }) return "capabilities added";
@@ -121,14 +158,20 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
         if (host.Devices is { Count: > 0 }) return "devices";
 
         if (host.Tmpfs is not { Count: 1 } tmpfs || !tmpfs.TryGetValue("/tmp", out var tmp)
-            || !tmp.Split(',').Contains("size=" + TmpfsBytes.ToString(CultureInfo.InvariantCulture)))
+            || !tmp.Split(',').Contains("size=" + (p.TmpfsMb * MiB).ToString(CultureInfo.InvariantCulture)))
             return "tmpfs";
-        if (host.Memory != MemoryBytes) return "memory";
-        if (host.MemorySwap != MemoryBytes) return "swap";
-        if (host.PidsLimit != settings.PidsLimit) return "pids";
-        if (host.NanoCPUs != NanoCpus) return "cpus";
+        if (host.Memory != memory) return "memory";
+        if (host.MemorySwap != memory) return "swap";
+        if (host.PidsLimit != p.PidsLimit) return "pids";
+        if (host.NanoCPUs != Nano(p.Cpus)) return "cpus";
 
         var env = (config.Env ?? []).Where(e => !IsEngineVariable(e)).ToList();
+        if (p.Dev)
+        {
+            var path = env.FirstOrDefault(e => e.StartsWith("PATH=", StringComparison.Ordinal));
+            var expected = path is null ? null : DevEnvironment(path, key);
+            return expected is not null && env.Count == expected.Count && expected.All(env.Contains) ? null : "environment";
+        }
         if (env.Count != 4 || !env.Contains("HOME=" + WorkspacePath) || !env.Contains("LANG=C.UTF-8") || !env.Contains("TZ=UTC")
             || env.Count(e => e.StartsWith("PATH=", StringComparison.Ordinal)) != 1)
             return "environment";

@@ -47,7 +47,10 @@ public static class Workspaces
     /// The speaker's own workspace for this agent when the turn's home scope is a person (<see cref="ListStore.HomeScope"/>),
     /// otherwise the room's.
     /// </summary>
-    public static Workspace For(TurnContext ctx) => ListStore.HomeScope(ctx).Kind == ScopeKind.Person
+    public static Workspace For(TurnContext ctx) => DevWorkspaces.IsDevRoom(ctx.Room.Value)
+        // SPIKE: a dev room's workspace is always the room's (DevWorkspaces).
+        ? new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value), Scope.Room(ctx.Room))
+        : ListStore.HomeScope(ctx).Kind == ScopeKind.Person
         ? new Workspace(WorkspaceKey.ForPerson(ctx.Speaker.Value, ctx.Agent.Value), Scope.Person(ctx.Speaker))
         : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value), Scope.Room(ctx.Room));
 

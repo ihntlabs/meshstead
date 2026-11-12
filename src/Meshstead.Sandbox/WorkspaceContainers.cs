@@ -31,6 +31,9 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// <summary>One entry per workspace key used since the service started (a few fields each; never removed, so a key always has one lock).</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Workspace> _workspaces = new(StringComparer.Ordinal);
 
+    /// <summary>SPIKE: the internal networks and egress proxy of dev workspaces.</summary>
+    private readonly DevNetwork _dev = new(docker, settings, log);
+
     /// <summary>
     /// Under the key's lock, makes sure the container is there and counts this command in flight; then, outside the
     /// lock, runs it. Commands in one workspace run side by side in its one container. Waiting for the lock or for an
@@ -147,13 +150,14 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// </summary>
     public async Task<int> ReapIdleAsync(CancellationToken ct)
     {
-        var idle = TimeSpan.FromSeconds(settings.IdleSeconds);
         var reaped = 0;
         foreach (var container in await OwnedAsync(ct))
         {
             if (!Label(container, SealFlags.RoleLabel, SealFlags.WorkspaceRole)) continue;
             if (container.Labels.TryGetValue(SealFlags.WorkspaceLabel, out var key) is false || !WorkspaceKey.IsValid(key)) continue;
 
+            var profile = settings.ProfileFor(key);
+            var idle = TimeSpan.FromSeconds(profile.IdleSeconds);
             var w = For(key);
             // Someone holds the lock: a command is getting ready in it, or it is being replaced. Either way, not idle.
             if (!await w.Container.WaitAsync(TimeSpan.Zero, ct)) continue;
@@ -161,6 +165,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             {
                 bool due;
                 lock (w) due = w.InFlight == 0 && w.HoldingOut == 0 && time.GetUtcNow() - w.LastUse > idle;
+                // SPIKE: a dev workspace with a process still running (a server a command detached) is not idle.
+                if (due && profile.Dev && await HasBackgroundAsync(container.ID, ct)) due = false;
                 if (due && await TryRemoveAsync(container.ID, key)) reaped++;
             }
             finally
@@ -263,6 +269,9 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     private async Task<string> EnsureLockedAsync(string workspace, bool busy, CancellationToken ct)
     {
         var name = SandboxNames.Container(settings.Prefix, workspace);
+        var profile = settings.ProfileFor(workspace);
+        // SPIKE: every use, so a proxy that died is started again and put back on this workspace's network.
+        if (profile.Dev) await _dev.EnsureAsync(workspace, ct);
 
         var existing = await InspectAsync(name, ct);
         if (existing is not null)
@@ -275,14 +284,14 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                 throw new InvalidOperationException("The workspace's container differs from the seal; it is replaced once its commands have ended.");
             }
             // With a command in flight, its processes count: a busy container is not a fork bomb's leftovers.
-            if (difference is null && !busy && await OutOfProcessIdsAsync(existing.ID, ct)) difference = "out of process ids";
+            if (difference is null && !busy && await OutOfProcessIdsAsync(existing.ID, profile.PidsLimit, ct)) difference = "out of process ids";
             if (difference is null) return existing.ID;
             log.LogWarning("Replacing the container for {Workspace}: {Difference}", workspace, difference);
             await RemoveAsync(existing.ID);
         }
 
         await EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
-        var created = await docker.Containers.CreateContainerAsync(seal.For(workspace, await ImagePathAsync(ct)), ct);
+        var created = await docker.Containers.CreateContainerAsync(seal.For(workspace, await ImagePathAsync(profile.Image, ct)), ct);
         try
         {
             await docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters(), ct);
@@ -455,7 +464,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// first shell returns at once and the bomb outlives its command, hovering just under the limit (it never falls far:
     /// each process that ends is replaced). Such a container is replaced, not reused; its files stay in the volume.
     /// </summary>
-    private async Task<bool> OutOfProcessIdsAsync(string id, CancellationToken ct)
+    private async Task<bool> OutOfProcessIdsAsync(string id, int pidsLimit, CancellationToken ct)
     {
         var stats = new LastStats();
         try
@@ -466,7 +475,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         {
             return false;
         }
-        return stats.Value?.PidsStats?.Current is { } current && (long)current > settings.PidsLimit / 2;
+        return stats.Value?.PidsStats?.Current is { } current && (long)current > pidsLimit / 2;
     }
 
     private sealed class LastStats : IProgress<ContainerStatsResponse>
@@ -522,10 +531,47 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     }
 
     /// <summary>The image's own <c>PATH=</c> entry, which the container's environment carries unchanged.</summary>
-    private async Task<string> ImagePathAsync(CancellationToken ct)
+    private async Task<string> ImagePathAsync(string imageName, CancellationToken ct)
     {
-        var image = await docker.Images.InspectImageAsync(settings.Image, ct);
+        var image = await docker.Images.InspectImageAsync(imageName, ct);
         return image.Config?.Env?.FirstOrDefault(e => e.StartsWith("PATH=", StringComparison.Ordinal))
             ?? throw new InvalidOperationException("The sandbox image sets no PATH.");
+    }
+
+    /// <summary>
+    /// SPIKE: true when anything runs in the container besides its init, its <c>tail</c> and this check's own shell (a
+    /// server a command started detached). Counted with builtins only. True when it cannot be told, so a dev server is
+    /// never reaped on a failed look.
+    /// </summary>
+    private async Task<bool> HasBackgroundAsync(string id, CancellationToken ct)
+    {
+        try
+        {
+            var exec = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+            {
+                AttachStdout = true,
+                AttachStderr = true,
+                User = SealFlags.User,
+                Cmd = ["/bin/bash", "-c", "n=0; for p in /proc/[0-9]*; do n=$((n+1)); done; echo $n"],
+            }, ct);
+            using var stream = await docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters(), ct);
+            var (stdout, _) = await stream.ReadOutputToEndAsync(ct);
+            return !int.TryParse(stdout.Trim(), out var n) || n > 3;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("Could not look for background processes: {ExceptionType}", e.GetType().Name);
+            return true;
+        }
+    }
+
+    /// <summary>SPIKE: the id of the workspace's container when it is running; null otherwise. Never makes one.</summary>
+    public async Task<string?> RunningIdAsync(string workspace, CancellationToken ct)
+    {
+        var existing = await InspectAsync(SandboxNames.Container(settings.Prefix, workspace), ct);
+        if (existing?.State?.Running != true) return null;
+        var w = For(workspace);
+        lock (w) w.LastUse = time.GetUtcNow();
+        return existing.ID;
     }
 }

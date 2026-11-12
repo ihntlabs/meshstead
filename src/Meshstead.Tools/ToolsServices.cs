@@ -51,6 +51,7 @@ public static class ToolsServices
         services.AddSingleton<ITool, ArtifactReadTool>();
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
+        DevWorkspaces.Configure(config[$"{SandboxOptions.Section}:DevRooms"]);
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))
         {
             services.AddSingleton<ISandboxClient>(sp => new SandboxClient(

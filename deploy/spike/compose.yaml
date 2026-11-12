@@ -1,0 +1,111 @@
+# SPIKE (spike/dev-workspace): a second, separate Meshstead stack for trying dev workspaces. Never merged.
+#   deploy/spike/spike-up.sh       (writes .env on first run, builds, starts)
+# Project "meshstead-spike": its own Postgres, data volume and images (meshstead-spike*:local, so the live stack's
+# meshstead:local / meshstead-sandbox:local are never replaced). The core listens on 127.0.0.1:8781 only; open it over
+#   ssh -L 8781:localhost:8781 <host>   ->  http://localhost:8781
+# Previews are served from http://127.0.0.1:8781 (another site than localhost, so Meshstead's cookie is never sent to
+# them). The sandbox service uses the same rootless Podman as the live one, with its own prefix (meshstead-spike-ws):
+# its containers, volumes, networks and egress proxy are all named and labelled with it, and neither stack's reaper
+# touches the other's (each matches its own prefix exactly).
+name: meshstead-spike
+
+services:
+  core:
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile
+    image: meshstead-spike:local
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:8781:8080"
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - core-data:/data
+    env_file: .env
+    networks: [default, db, sandbox]
+    environment:
+      Meshstead__PublicUrl: "http://localhost:8781"
+      Meshstead__Sandbox__Url: "http://sandbox:8090"
+      Meshstead__Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:?set MESHSTEAD_SANDBOX_TOKEN in .env}"
+      Meshstead__Sandbox__DevRooms: "${SPIKE_DEV_ROOMS:-*}"
+      Meshstead__Sandbox__PreviewHost: "127.0.0.1:8781"
+      ConnectionStrings__Meshstead: "Host=postgres;Port=5432;Database=meshstead;Username=meshstead;Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    cpus: 2
+    mem_limit: 2g
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '^ok' <&3"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    networks: [db]
+    environment:
+      POSTGRES_USER: meshstead
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      POSTGRES_DB: meshstead
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    cpus: 1
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U meshstead -d meshstead"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  sandbox:
+    build:
+      context: ../..
+      dockerfile: deploy/sandbox.Dockerfile
+    image: meshstead-spike-sandbox:local
+    restart: unless-stopped
+    init: true
+    user: "${MESHSTEAD_SANDBOX_UID:?set MESHSTEAD_SANDBOX_UID in .env}:${MESHSTEAD_SANDBOX_GID:?set MESHSTEAD_SANDBOX_GID in .env}"
+    networks: [sandbox]
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - type: bind
+        source: "${MESHSTEAD_PODMAN_DIR:?set MESHSTEAD_PODMAN_DIR in .env}"
+        target: /run/podman
+        bind:
+          create_host_path: false
+    environment:
+      Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:?set MESHSTEAD_SANDBOX_TOKEN in .env}"
+      Sandbox__Endpoint: "unix:///run/podman/podman.sock"
+      Sandbox__Prefix: "meshstead-spike-ws"
+      Sandbox__DevRooms: "${SPIKE_DEV_ROOMS:-*}"
+      Sandbox__DevImage: "localhost/meshstead-sandbox-dev:local"
+      Sandbox__DevIdleSeconds: "${SPIKE_DEV_IDLE_SECONDS:-7200}"
+      ASPNETCORE_URLS: "http://+:8090"
+    cpus: 1
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8090 && printf 'GET /health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && grep -q '^ok' <&3"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+networks:
+  db:
+    internal: true
+  sandbox:
+    internal: true
+
+volumes:
+  core-data:
+  pg-data:

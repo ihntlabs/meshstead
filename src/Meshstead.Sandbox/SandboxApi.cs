@@ -33,6 +33,8 @@ static class SandboxApi
         var v1 = app.MapGroup("/v1");
 
         v1.MapGet("/status", (ISandboxRunner runner, CancellationToken aborted) => Status(runner, log, aborted));
+        // SPIKE (spike/dev-workspace): preview of a dev workspace's server.
+        PreviewProxy.Map(v1);
         v1.MapPost("/workspaces/{key}/runs", (string key, [FromBody] RunRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
             Run(key, request, runner, log, aborted));
         v1.MapGet("/workspaces/{key}/files", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
