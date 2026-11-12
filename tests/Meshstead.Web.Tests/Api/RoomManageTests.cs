@@ -200,20 +200,32 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         (await GetAsync(org.Owner, $"/api/rooms/{id}/threads")).ShouldBe(404);
     }
 
-    [Fact]
-    public async Task removing_the_owner_passes_ownership_to_the_longest_standing_member()
+    /// <summary>The first roomChanged a client hears: for <paramref name="room"/>, ids only, no chat.</summary>
+    private static async Task RoomChangedAsync(HubClient client, Guid room)
+    {
+        var payload = await client.WaitForAsync((n, _) => n == "roomChanged");
+        payload.GetProperty("roomId").GetGuid().ShouldBe(room);
+        payload.GetProperty("threadId").ValueKind.ShouldBe(JsonValueKind.Null);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task removing_the_owner_passes_ownership_to_the_longest_standing_member(bool earlierHasTheHigherId)
     {
         var org = await OrgAsync();
         var id = await f.CreateSharedRoomAsync(org.Owner, RoomName, [], ["jules"]);
 
-        // Only the dates may decide: the one with the higher id joins first.
-        var (earlier, later) = org.Member.CompareTo(org.Outsider) > 0 ? (org.Member, org.Outsider) : (org.Outsider, org.Member);
+        // Only the dates may decide. Run once with the earlier joiner holding the higher id and once the lower, so neither
+        // ascending nor descending id order passes both.
+        var (high, low) = org.Member.CompareTo(org.Outsider) > 0 ? (org.Member, org.Outsider) : (org.Outsider, org.Member);
+        var (earlier, later) = earlierHasTheHigherId ? (high, low) : (low, high);
         f.Clock.Advance(TimeSpan.FromHours(1));
         (await PutPeopleAsync(org.Owner, id, org.Owner, earlier)).Status.ShouldBe(204);
         f.Clock.Advance(TimeSpan.FromHours(1));
         (await PutPeopleAsync(org.Owner, id, org.Owner, earlier, later)).Status.ShouldBe(204);
 
-        // The later joiner is listed first, so neither id order nor list order can pick the earlier one.
+        // The later joiner is listed first, so list order can't pick the earlier one either.
         (await PutPeopleAsync(org.Admin, id, later, earlier)).Status.ShouldBe(204);
         var room = await RoomAsync(id);
         room.People.ShouldBe([later, earlier]);
@@ -235,7 +247,29 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         room = await RoomAsync(id);
         room.Owner.ShouldBe(org.Admin);
         room.People.ShouldBe([org.Member]);
-        (await owner.WaitForAsync((n, p) => n == "roomChanged" && p.GetProperty("roomId").GetGuid() == id)).ShouldNotBe(default);
+        await RoomChangedAsync(owner, id);
+    }
+
+    [Fact]
+    public async Task the_owner_outside_the_room_hears_when_someone_leaves()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+
+        // The admin empties the room, so it falls to them without their joining, then fills it with two people.
+        (await PutPeopleAsync(org.Admin, id)).Status.ShouldBe(204);
+        (await PutPeopleAsync(org.Admin, id, org.Member, org.Outsider)).Status.ShouldBe(204);
+        var room = await RoomAsync(id);
+        room.Owner.ShouldBe(org.Admin);
+        room.People.ShouldBe([org.Member, org.Outsider]);
+
+        await using var owner = await HubClient.ConnectAsync(f, org.Admin);
+        await using var staying = await HubClient.ConnectAsync(f, org.Outsider);
+        (await LeaveAsync(org.Member, id)).Status.ShouldBe(204);
+        (await RoomAsync(id)).People.ShouldBe([org.Outsider]);
+
+        await RoomChangedAsync(staying, id); // control: someone in the room hears it
+        await RoomChangedAsync(owner, id);
     }
 
     [Fact]
