@@ -8,6 +8,7 @@ import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import { Skeleton } from '@/shared/ui/skeleton'
 import { deleteProvider, listProviderSettings, saveProvider, type ProviderSetting } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
@@ -15,6 +16,7 @@ const providers = ref<ProviderSetting[]>([])
 const selected = ref<string | null>(null) // provider name, or null for a new provider
 const form = ref({ name: '', baseUrl: '', key: '' })
 const busy = ref(false)
+const loaded = ref(false)
 
 const selectedProvider = computed(() => providers.value.find((p) => p.name === selected.value) ?? null)
 const isNew = computed(() => selected.value === null)
@@ -28,7 +30,11 @@ const keyPlaceholder = computed(() => {
 })
 
 onMounted(async () => {
-  providers.value = await listProviderSettings()
+  try {
+    providers.value = await listProviderSettings()
+  } finally {
+    loaded.value = true
+  }
   if (providers.value[0]) select(providers.value[0])
   else selectNew()
 })
@@ -78,16 +84,20 @@ async function remove() {
 <template>
   <AdminPage title="Model keys" description="The model providers your agents use. Keys are stored encrypted and are never shown again.">
     <div class="flex flex-wrap gap-2">
+      <template v-if="!loaded">
+        <Skeleton v-for="n in 2" :key="n" class="h-11 w-24 rounded-xl" />
+      </template>
       <Button
         v-for="p in providers"
         :key="p.name"
         :variant="selected === p.name ? 'secondary' : 'ghost'"
-        :class="cn(selected === p.name && 'border-border')"
+        :class="cn('h-11', selected === p.name && 'border-border shadow-soft')"
+        :aria-pressed="selected === p.name"
         @click="select(p)"
       >
         {{ p.name }}
       </Button>
-      <Button :variant="isNew ? 'secondary' : 'ghost'" @click="selectNew">
+      <Button :variant="isNew ? 'secondary' : 'ghost'" class="h-11" :aria-pressed="isNew" @click="selectNew">
         <Plus data-icon="inline-start" />
         New provider
       </Button>

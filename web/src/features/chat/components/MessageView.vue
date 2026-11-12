@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { renderMarkdown } from '@/shared/lib/markdown'
-import { shortWhen } from '@/shared/lib/time'
+import { clockTime } from '@/shared/lib/time'
 import { cn } from '@/shared/lib/utils'
+import AgentTag from '@/shared/ui/AgentTag.vue'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import type { ChatMessage } from '../types'
 import ImageViewer from './ImageViewer.vue'
 
-/** `mine`: written by the person reading, so it sits on the right. Presentation only. */
-const props = defineProps<{ message: ChatMessage; mine?: boolean }>()
+/**
+ * `mine`: written by the person reading, so it sits on the right.
+ * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
+ * Presentation only.
+ */
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
 const html = computed(() => renderMarkdown(props.message.text, loadedImages.value))
@@ -30,25 +35,38 @@ function onProseClick(e: MouseEvent) {
   }
 }
 const isAgent = computed(() => props.message.authorKind === 'Agent')
+/** The time alone: the day is on the line above the run (see groupTimeline). */
+const when = computed(() => clockTime(props.message.at))
 </script>
 
 <template>
-  <article :class="cn('flex gap-2.5', mine && 'flex-row-reverse')" :aria-label="`${message.authorName} said`">
-    <SpeakerAvatar v-if="!mine" :name="message.authorName" :agent="isAgent" class="mt-0.5 max-sm:hidden" />
+  <article :class="cn('flex gap-2.5', mine && 'flex-row-reverse')" :aria-label="`${message.authorName} said`" :data-grouped="grouped ? '' : undefined">
+    <template v-if="!mine">
+      <SpeakerAvatar v-if="!grouped" :name="message.authorName" :agent="isAgent" class="mt-0.5 max-sm:hidden" />
+      <!-- A run keeps its column: later messages line up under the first one's bubble. -->
+      <span v-else class="w-9 shrink-0 max-sm:hidden" aria-hidden="true" />
+    </template>
     <div :class="cn('flex min-w-0 flex-col gap-1', mine ? 'max-w-[88%] items-end' : 'flex-1 items-start gap-1.5 sm:gap-1')">
-      <header :class="cn('flex items-baseline gap-2 px-1 text-sm', mine && 'flex-row-reverse')">
-        <SpeakerAvatar v-if="!mine" :name="message.authorName" :agent="isAgent" size="sm" class="self-center sm:hidden" />
-        <span class="font-semibold text-foreground">{{ message.authorName }}</span>
-        <time class="text-xs text-muted-foreground" :datetime="message.at">{{ shortWhen(message.at) }}</time>
+      <header v-if="!grouped" :class="cn('flex items-center gap-2 px-1 text-sm', mine && 'flex-row-reverse')">
+        <template v-if="!mine">
+          <SpeakerAvatar :name="message.authorName" :agent="isAgent" size="sm" class="sm:hidden" />
+          <span class="font-semibold text-foreground">{{ message.authorName }}</span>
+          <AgentTag v-if="isAgent" />
+        </template>
+        <span v-else class="sr-only">{{ message.authorName }}</span>
+        <time class="text-xs text-muted-foreground tabular-nums" :datetime="message.at">{{ when }}</time>
       </header>
+      <time v-else class="sr-only" :datetime="message.at">{{ when }}</time>
       <!-- Sanitized: markdown-it with html:false, then DOMPurify. -->
       <div
         :class="cn(
           'message-prose w-fit max-w-full rounded-2xl px-4 py-2.5',
-          isAgent && 'rounded-tl-md bg-bubble-agent text-bubble-agent-foreground',
-          !isAgent && mine && 'rounded-tr-md bg-bubble-mine text-bubble-mine-foreground',
-          !isAgent && !mine && 'rounded-tl-md border bg-bubble-person text-bubble-person-foreground',
+          isAgent && 'bg-bubble-agent text-bubble-agent-foreground',
+          !isAgent && mine && 'bg-bubble-mine text-bubble-mine-foreground',
+          !isAgent && !mine && 'border bg-bubble-person text-bubble-person-foreground',
+          !grouped && (mine ? 'rounded-tr-md' : 'rounded-tl-md'),
         )"
+        :title="grouped ? when : undefined"
         @click="onProseClick"
         v-html="html"
       />

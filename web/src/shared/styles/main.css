@@ -14,11 +14,18 @@
 
   The default theme is "garden": a kitchen garden where people and agents keep house together.
     background = meadow linen, foreground = loam, primary = fern (people, the main action),
-    accent = honey, bubble-agent = an agent's voice, notice = lavender (a decision to make).
+    accent = honey, bubble-agent = an agent's voice, notice = lavender (a decision to make),
+    hearth = the ember that glows wherever an agent is at work.
 
-  Light or dark follows the device. To add a theme: copy both garden blocks, change the selector to
-  :root[data-theme="<name>"] (it outranks plain :root, so order doesn't matter), give every token a
-  value, and set data-theme on <html>. No component changes.
+  The second theme is "dusk": the same house an hour later. Wisteria paper, twilight violet for
+    people, lamplit peach for an agent's voice, an ember-coral hearth, and sea-glass for a decision.
+    It also changes shape (tighter corners), to show that a theme is more than its colours.
+
+  Light or dark follows the device. To add a theme: copy both dusk blocks, change the selector to
+  :root[data-theme="<name>"], [data-theme="<name>"] (the first outranks plain :root; the second lets
+  any element carry a theme, which is how the switcher draws its swatches), give every token a
+  value, and add the name to THEMES in shared/lib/theme.ts. No component changes.
+  tests/themeContrast.spec.ts checks every theme's text pairs against WCAG AA in both modes.
 */
 
 /* Dark-mode utilities (dark:...) follow the device setting, like the theme blocks. */
@@ -26,7 +33,7 @@
 
 /* ---- Theme: garden, light ---- */
 :root,
-:root[data-theme="garden"] {
+[data-theme="garden"] {
   --background: #f5f6f0;
   --foreground: #23291f;
   --card: #fdfdfa;
@@ -55,6 +62,13 @@
   --shape-agent: 34%;
   --shape-pill: 9999px;
   --shape-composer: 1.6rem;
+
+  /* Motion: how things settle, and how long they take */
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-nudge: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --motion-quick: 140ms;
+  --motion-base: 260ms;
+  --motion-slow: 520ms;
 
   /* Who is speaking */
   --bubble-mine: #dcebdf;
@@ -110,7 +124,7 @@
 /* ---- Theme: garden, dark ---- */
 @media (prefers-color-scheme: dark) {
   :root,
-  :root[data-theme="garden"] {
+  [data-theme="garden"] {
     --background: #181c17;
     --foreground: #e8ebe2;
     --card: #20251f;
@@ -174,6 +188,167 @@
     --sidebar-accent-foreground: #e8ebe2;
     --sidebar-border: #2a3029;
     --sidebar-ring: #84c9a0;
+    color-scheme: dark;
+  }
+}
+
+/* ---- Theme: dusk, light ---- */
+:root[data-theme="dusk"],
+[data-theme="dusk"] {
+  --background: #f4f1f6;
+  --foreground: #251f33;
+  --card: #fdfcfe;
+  --card-foreground: #251f33;
+  --popover: #fdfcfe;
+  --popover-foreground: #251f33;
+  --primary: #53418f;
+  --primary-foreground: #f8f6fd;
+  --secondary: #e9e4ef;
+  --secondary-foreground: #251f33;
+  --muted: #ece8f1;
+  --muted-foreground: #5d566b;
+  --accent: #fde6d8;
+  --accent-foreground: #4f2412;
+  --destructive: #b3312f;
+  --border: #ddd7e5;
+  --input: #c8c0d3;
+  --ring: #53418f;
+
+  /* Type and shape */
+  --font-body: "Atkinson Hyperlegible Next Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Literata Variable", Georgia, "Times New Roman", serif;
+  --font-code: ui-monospace, "SF Mono", "Cascadia Code", "JetBrains Mono", Menlo, Consolas, monospace;
+  --radius: 0.625rem;
+  --shape-person: 9999px;
+  --shape-agent: 26%;
+  --shape-pill: 9999px;
+  --shape-composer: 1.125rem;
+
+  /* Motion */
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-nudge: cubic-bezier(0.34, 1.45, 0.64, 1);
+  --motion-quick: 140ms;
+  --motion-base: 260ms;
+  --motion-slow: 520ms;
+
+  /* Who is speaking */
+  --bubble-mine: #e3dcf3;
+  --bubble-mine-foreground: #261b4a;
+  --bubble-person: #fdfcfe;
+  --bubble-person-foreground: #251f33;
+  --bubble-agent: #fdeee3;
+  --bubble-agent-foreground: #46230f;
+  --avatar-person: #d6ccee;
+  --avatar-person-foreground: #33236b;
+  --avatar-agent: #f7b98c;
+  --avatar-agent-foreground: #4f2412;
+  --hearth: #e9703f;
+
+  /* A decision */
+  --notice: #e4f2f0;
+  --notice-border: #b3d6d1;
+  --notice-foreground: #12332f;
+  --notice-strong: #1d6a62;
+
+  /* Code */
+  --code-bg: #edeaf2;
+  --code-inline: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --code-comment: #655e73;
+  --code-keyword: #6a3aa6;
+  --code-string: #2c6a45;
+  --code-number: #9a4f12;
+  --code-title: #1d5d8f;
+  --code-type: #8c3d2a;
+  --code-meta: #57506a;
+
+  /* Depth */
+  --overlay: #120f1a;
+  --elevation-1: 0 1px 2px rgb(50 40 70 / 0.06), 0 4px 14px -6px rgb(50 40 70 / 0.13);
+  --elevation-2: 0 1px 2px rgb(50 40 70 / 0.07), 0 10px 30px -12px rgb(50 40 70 / 0.24);
+
+  --chart-1: #53418f;
+  --chart-2: #e9703f;
+  --chart-3: #1d6a62;
+  --chart-4: #a99bd6;
+  --chart-5: #b3312f;
+  --sidebar: #ebe6f0;
+  --sidebar-foreground: #251f33;
+  --sidebar-primary: #53418f;
+  --sidebar-primary-foreground: #f8f6fd;
+  --sidebar-accent: #fdfcfe;
+  --sidebar-accent-foreground: #251f33;
+  --sidebar-border: #ddd7e5;
+  --sidebar-ring: #53418f;
+  color-scheme: light;
+}
+
+/* ---- Theme: dusk, dark ---- */
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="dusk"],
+  [data-theme="dusk"] {
+    --background: #17141f;
+    --foreground: #ebe7f2;
+    --card: #1f1b2a;
+    --card-foreground: #ebe7f2;
+    --popover: #231f30;
+    --popover-foreground: #ebe7f2;
+    --primary: #b7a6f0;
+    --primary-foreground: #1a1238;
+    --secondary: #2a2538;
+    --secondary-foreground: #ebe7f2;
+    --muted: #252132;
+    --muted-foreground: #a69fb5;
+    --accent: #3b2619;
+    --accent-foreground: #fbd9c3;
+    --destructive: #f39a8f;
+    --border: #322d42;
+    --input: #403a54;
+    --ring: #b7a6f0;
+
+    --bubble-mine: #2c2550;
+    --bubble-mine-foreground: #e6defb;
+    --bubble-person: #1f1b2a;
+    --bubble-person-foreground: #ebe7f2;
+    --bubble-agent: #33231a;
+    --bubble-agent-foreground: #fbdcc6;
+    --avatar-person: #3a2f6b;
+    --avatar-person-foreground: #ded5fb;
+    --avatar-agent: #7a4526;
+    --avatar-agent-foreground: #fde0cb;
+    --hearth: #f58a5c;
+
+    --notice: #15302d;
+    --notice-border: #2c5c56;
+    --notice-foreground: #d9f1ed;
+    --notice-strong: #7fd0c4;
+
+    --code-bg: #121019;
+    --code-inline: color-mix(in oklab, var(--foreground) 10%, transparent);
+    --code-comment: #9a93aa;
+    --code-keyword: #c9a8f5;
+    --code-string: #a6d6a2;
+    --code-number: #f5b27a;
+    --code-title: #8cc8ee;
+    --code-type: #f0ab8a;
+    --code-meta: #b3acc2;
+
+    --overlay: #000000;
+    --elevation-1: 0 1px 2px rgb(0 0 0 / 0.25), 0 4px 14px -6px rgb(0 0 0 / 0.4);
+    --elevation-2: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 30px -12px rgb(0 0 0 / 0.55);
+
+    --chart-1: #b7a6f0;
+    --chart-2: #f58a5c;
+    --chart-3: #7fd0c4;
+    --chart-4: #5a4d8f;
+    --chart-5: #f39a8f;
+    --sidebar: #121019;
+    --sidebar-foreground: #ebe7f2;
+    --sidebar-primary: #b7a6f0;
+    --sidebar-primary-foreground: #1a1238;
+    --sidebar-accent: #231f30;
+    --sidebar-accent-foreground: #ebe7f2;
+    --sidebar-border: #2a2538;
+    --sidebar-ring: #b7a6f0;
     color-scheme: dark;
   }
 }
@@ -288,16 +463,111 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+  /* Reduced motion: nothing travels, pulses or loops. Every animation jumps to its resting state. */
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
+      animation-delay: 0s !important;
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
+      transition-delay: 0s !important;
+      scroll-behavior: auto !important;
     }
   }
 }
 
+/* Motion shared by several components. Each one names its resting state, so "reduce" lands there. */
+@keyframes rise-in {
+  from { opacity: 0; translate: 0 0.625rem; }
+}
+@keyframes ember-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--hearth) 55%, transparent); }
+  70%, 100% { box-shadow: 0 0 0 0.5rem transparent; }
+}
+/* A page arriving on a phone: from the right going deeper, from the left coming back. */
+@keyframes page-forward {
+  from { opacity: 0; translate: 1.25rem 0; }
+}
+@keyframes page-back {
+  from { opacity: 0; translate: -1.25rem 0; }
+}
+
 @layer components {
+  /* The ember: a small live light on an avatar or beside a name while an agent is at work. */
+  .ember {
+    position: absolute;
+    right: -0.125rem;
+    bottom: -0.125rem;
+    width: 0.6875rem;
+    height: 0.6875rem;
+    border-radius: 50%;
+    background: var(--hearth);
+    outline: 2px solid var(--background);
+    animation: ember-pulse 1.8s ease-out infinite;
+  }
+  .ember-inline {
+    display: inline-block;
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--hearth);
+    animation: ember-pulse 1.8s ease-out infinite;
+  }
+  .ember-enter-active, .ember-leave-active { transition: scale var(--motion-base) var(--ease-nudge), opacity var(--motion-base) ease; }
+  .ember-enter-from, .ember-leave-to { scale: 0; opacity: 0; }
+
+  /* A native checkbox drawn from tokens: a comfortable box that fills with the main colour when ticked. */
+  .check {
+    appearance: none;
+    flex: none;
+    display: inline-grid;
+    place-content: center;
+    width: 1.375rem;
+    height: 1.375rem;
+    border: 1.5px solid var(--input);
+    border-radius: var(--radius-sm);
+    background: var(--card);
+    cursor: pointer;
+    transition: background-color var(--motion-quick) ease, border-color var(--motion-quick) ease;
+  }
+  .check::after {
+    content: '';
+    width: 0.875rem;
+    height: 0.875rem;
+    background: var(--primary-foreground);
+    /* lucide "check", used as a mask so it takes the theme's colour */
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / contain no-repeat;
+    scale: 0;
+    transition: scale var(--motion-base) var(--ease-nudge);
+  }
+  .check:hover { border-color: var(--primary); }
+  .check:checked { background: var(--primary); border-color: var(--primary); }
+  .check:checked::after { scale: 1; }
+  .check:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* Toasts: a small card in the theme's own colours; the icon alone carries the kind. */
+  .meshstead-toast[data-sonner-toast] {
+    gap: 0.625rem;
+    padding: 0.8125rem 1rem;
+    border-radius: var(--radius-2xl);
+    box-shadow: var(--elevation-2);
+    font-family: var(--font-body);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+  .meshstead-toast[data-type="success"] [data-icon] { color: var(--primary); }
+  .meshstead-toast[data-type="error"] [data-icon] { color: var(--destructive); }
+  .meshstead-toast[data-type="info"] [data-icon] { color: var(--notice-strong); }
+  .meshstead-toast [data-icon] svg { width: 1.125rem; height: 1.125rem; }
+
+  /* Phone pages slide in the direction of travel (set on <html> by the router; see app/router.ts). */
+  @media (max-width: 1023.98px) {
+    .page-in { animation: page-forward var(--motion-base) var(--ease-settle) both; }
+    :root[data-nav="back"] .page-in { animation-name: page-back; }
+  }
+
   /* Message text: Atkinson at reading size; long words and URLs wrap, tables and code scroll. */
   .message-prose {
     font-size: 1rem;

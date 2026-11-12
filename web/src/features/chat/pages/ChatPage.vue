@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { ArrowLeft } from '@lucide/vue'
+import { ArrowLeft, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
-import { computed, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
+import NavButton from '@/app/NavButton.vue'
 import { plainTitle } from '@/shared/lib/plainTitle'
+import BrandMark from '@/shared/ui/BrandMark.vue'
 import { Button } from '@/shared/ui/button'
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/shared/ui/empty'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
+import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import Conversation from '../components/Conversation.vue'
 import ThreadList from '../components/ThreadList.vue'
 import { useChat } from '../store'
@@ -22,12 +25,16 @@ const threadId = computed(() => (route.params.threadId as string | undefined) ??
 const composingNew = computed(() => route.name === 'new-thread')
 /** Phone layout shows one level at a time: rooms → conversations → one conversation. */
 const depth = computed(() => (threadId.value || composingNew.value ? 2 : roomId.value ? 1 : 0))
+/** The room's conversations are on their way: the list shows its skeleton. */
+const loadingRoom = ref(false)
 
 watch(
   [roomId, threadId],
-  async ([room, thread]) => {
+  async ([room, thread], old) => {
+    loadingRoom.value = room !== old?.[0]
     try {
       await chat.openRoom(room)
+      loadingRoom.value = false
       await chat.openThread(thread)
       // On a wide screen, opening a room continues its latest conversation.
       if (room && !thread && !composingNew.value && wide.value && chat.threads.length)
@@ -35,6 +42,8 @@ watch(
     } catch {
       toast.error("That room isn't available. It may have been removed, or you're no longer in it.")
       await router.replace('/')
+    } finally {
+      loadingRoom.value = false
     }
   },
   { immediate: true },
@@ -52,15 +61,24 @@ async function send(text: string) {
 const title = computed(() =>
   composingNew.value ? 'New conversation' : chat.currentThread ? plainTitle(chat.currentThread.title) : (chat.currentRoom?.name ?? ''),
 )
+/** Who is here; while an agent answers, that takes its place. */
+const answeringNames = computed(() => [...new Set(chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item.agentName] : [])))])
+const subtitle = computed(() => {
+  const room = chat.currentRoom
+  if (!room) return ''
+  if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} answering`
+  return room.kind === 'Private' ? `Just you and ${room.name}` : room.people.map(chat.personName).join(', ')
+})
 </script>
 
 <template>
   <AppShell :sidebar-only="depth === 0 && !wide" :answering="chat.answering">
     <div v-if="!roomId" class="hidden flex-1 items-center justify-center p-8 lg:flex">
-      <Empty>
-        <EmptyHeader>
-          <EmptyTitle class="font-serif text-2xl">Pick a room</EmptyTitle>
-          <EmptyDescription>Choose someone to talk with on the left. A private chat is just you and them.</EmptyDescription>
+      <Empty class="border-0">
+        <EmptyHeader class="gap-2">
+          <EmptyMedia><BrandMark :size="72" /></EmptyMedia>
+          <EmptyTitle class="font-serif text-[1.75rem] font-semibold tracking-[-0.01em]">Pick a room</EmptyTitle>
+          <EmptyDescription class="max-w-sm text-[0.9375rem] leading-relaxed text-muted-foreground">Choose someone to talk with on the left. A private chat is just you and them.</EmptyDescription>
         </EmptyHeader>
       </Empty>
     </div>
@@ -69,15 +87,17 @@ const title = computed(() =>
       <!-- Conversations in this room -->
       <section
         v-if="wide || depth === 1"
-        class="flex w-full flex-col border-r bg-background lg:w-72 lg:shrink-0"
+        class="page-in flex w-full flex-col border-r bg-background lg:w-72 lg:shrink-0"
         aria-label="Conversations"
       >
-        <header class="flex min-h-16 items-center gap-2 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
+        <header class="flex min-h-16 items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 lg:px-4">
           <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to rooms" @click="router.push('/')"><ArrowLeft /></Button>
-          <h1 class="truncate font-serif text-xl font-semibold">{{ chat.currentRoom?.name }}</h1>
+          <h1 class="min-w-0 flex-1 truncate font-serif text-xl font-semibold tracking-[-0.01em]">{{ chat.currentRoom?.name }}</h1>
+          <NavButton />
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           <ThreadList
+            :loading="loadingRoom"
             @open-thread="(id) => router.push(`/rooms/${roomId}/threads/${id}`)"
             @new-thread="router.push(`/rooms/${roomId}/new`)"
           />
@@ -85,15 +105,21 @@ const title = computed(() =>
       </section>
 
       <!-- The conversation -->
-      <section v-if="wide || depth === 2" class="flex min-w-0 flex-1 flex-col" aria-label="Conversation">
-        <header class="flex min-h-16 items-center gap-2 border-b bg-background/90 px-3 py-2.5 backdrop-blur sm:px-6">
+      <section v-if="wide || depth === 2" class="page-in flex min-w-0 flex-1 flex-col" aria-label="Conversation">
+        <header class="flex min-h-16 items-center gap-2 border-b bg-background/90 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 backdrop-blur sm:px-6">
           <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to conversations" @click="router.push(`/rooms/${roomId}`)"><ArrowLeft /></Button>
-          <div class="flex min-w-0 flex-col">
-            <h2 class="truncate font-serif text-lg leading-tight font-semibold">{{ title }}</h2>
-            <p v-if="chat.currentRoom" class="truncate text-sm text-muted-foreground">
-              {{ chat.currentRoom.kind === 'Private' ? `Just you and ${chat.currentRoom.name}` : chat.currentRoom.people.map(chat.personName).join(', ') }}
-            </p>
+          <template v-if="chat.currentRoom">
+            <SpeakerAvatar v-if="chat.currentRoom.kind === 'Private'" :name="chat.currentRoom.name" agent :working="chat.answering" />
+            <span v-else class="relative grid size-9 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground" aria-hidden="true">
+              <Users class="size-[1.125rem]" />
+              <Transition name="ember"><span v-if="chat.answering" class="ember" /></Transition>
+            </span>
+          </template>
+          <div class="flex min-w-0 flex-1 flex-col pl-1">
+            <h2 class="truncate font-serif text-lg leading-tight font-semibold tracking-[-0.01em]">{{ title }}</h2>
+            <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
+          <NavButton />
         </header>
         <Conversation @send="send" />
       </section>

@@ -73,7 +73,7 @@ async function saveMembers(room: Room) {
             <FieldSet>
               <FieldLegend variant="label">People</FieldLegend>
               <div class="grid gap-2 sm:grid-cols-2">
-                <label v-for="p in people" :key="p.id" class="flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5">
+                <label v-for="p in people" :key="p.id" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
                   <Checkbox :model-value="draft.people.includes(p.id)" @update:model-value="(v) => toggle(draft.people, p.id, v)" />
                   {{ p.displayName }}
                 </label>
@@ -82,7 +82,7 @@ async function saveMembers(room: Room) {
             <FieldSet>
               <FieldLegend variant="label">Agents</FieldLegend>
               <div class="grid gap-2 sm:grid-cols-2">
-                <label v-for="a in agents" :key="a.id" class="flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5">
+                <label v-for="a in agents" :key="a.id" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
                   <Checkbox :model-value="draft.agents.includes(a.id)" @update:model-value="(v) => toggle(draft.agents, a.id, v)" />
                   {{ a.displayName }}
                 </label>
@@ -95,7 +95,7 @@ async function saveMembers(room: Room) {
     </Card>
 
     <section v-if="rooms.length" class="flex flex-col gap-4">
-      <h2 class="font-serif text-xl font-semibold">Rooms</h2>
+      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">Rooms</h2>
       <Card v-for="room in rooms" :key="room.id">
         <CardHeader>
           <CardTitle>{{ room.name }}</CardTitle>
@@ -103,7 +103,7 @@ async function saveMembers(room: Room) {
         </CardHeader>
         <CardContent class="flex flex-col gap-4">
           <div class="grid gap-2 sm:grid-cols-2">
-            <label v-for="p in people" :key="p.id" class="flex items-center gap-3 rounded-lg border bg-card px-3 py-2.5">
+            <label v-for="p in people" :key="p.id" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
               <Checkbox
                 :model-value="members[room.id]?.includes(p.id)"
                 @update:model-value="(v) => toggle(members[room.id]!, p.id, v)"
