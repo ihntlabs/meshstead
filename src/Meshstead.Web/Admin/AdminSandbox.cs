@@ -1,3 +1,4 @@
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
@@ -21,7 +22,11 @@ public static class AdminSandboxEndpoint
         try
         {
             var status = await sandbox.StatusAsync(ct);
-            return new SandboxView(true, true, status.ImagePresent, status.Warnings, null);
+            // A sandbox from before protocol 2 has no usage, stop or delete routes: the admin is told to update it.
+            IReadOnlyList<string> warnings = status.Protocol < SandboxProtocol.Current
+                ? [.. status.Warnings, SandboxClient.LifecycleUnsupported]
+                : status.Warnings;
+            return new SandboxView(true, true, status.ImagePresent, warnings, null);
         }
         catch (SandboxUnavailableException e)
         {

@@ -26,6 +26,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     public const string Refused = "The sandbox refused the request.";
     /// <summary>A 404 that is not "nothing at that path": the sandbox has no export route.</summary>
     public const string ExportUnsupported = "The sandbox is older than the core: update it to share files.";
+    /// <summary>A 404 from a lifecycle route: the sandbox has none of the routes added in protocol 2.</summary>
+    public const string LifecycleUnsupported = "The sandbox is older than the core: update it to download, archive or delete workspaces.";
     /// <summary>
     /// A restore given up on. The sandbox may have queued it behind a snapshot and still finish it after this, so the
     /// words must not say it failed.
@@ -50,6 +52,15 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// here: it is read by the caller, who bounds it.
     /// </summary>
     private static readonly TimeSpan ExportHeaders = TimeSpan.FromSeconds(SandboxLimits.ExportSeconds + 5);
+    /// <summary>A usage count: the sandbox's 20 s for the count, the wait for the workspace's container, and a margin.</summary>
+    private static readonly TimeSpan Usage = TimeSpan.FromSeconds(45);
+    /// <summary>A stop or a delete: the container's stop, the volume's removal (30 s) and a margin.</summary>
+    private static readonly TimeSpan Lifecycle = TimeSpan.FromSeconds(60);
+    /// <summary>
+    /// What a zip waits for its headers, which come with the first byte: the usage count, then the sandbox's own budget for
+    /// the whole zip and its backstop. The body is not bounded here: it is read by the caller, who bounds it.
+    /// </summary>
+    private static readonly TimeSpan ZipHeaders = TimeSpan.FromSeconds(SandboxLimits.ZipSeconds + 30);
     /// <summary>The sandbox gives a fingerprint 10 s, waiting for the workspace's container included.</summary>
     private static readonly TimeSpan Fingerprint = TimeSpan.FromSeconds(15);
 
@@ -135,6 +146,57 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
                 return new SandboxExport(await response.Content.ReadAsStreamAsync(token), size, response);
             }, ct, keepsResponse: export => export is not null);
 
+    public Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct) =>
+        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/usage", null, Usage,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound) throw new SandboxUnavailableException(LifecycleUnsupported);
+                var usage = await ReadBody<WorkspaceUsage>(response, token);
+                // A count below zero is not the sandbox's: it is not passed on.
+                return usage is { Files: >= 0, Bytes: >= 0 } ? usage : throw new SandboxUnavailableException(Refused);
+            }, ct);
+
+    /// <summary>
+    /// The workspace as one zip: the headers within <see cref="ZipHeaders"/>, then the body as a stream the caller reads. The
+    /// sandbox answers a workspace over the most with a 400 titled <see cref="LifecycleProblems.ZipTooLarge"/> before any byte
+    /// (<see cref="WorkspaceTooLargeException"/>); a zip that fails after its first byte is a connection the sandbox breaks, so
+    /// the read throws.
+    /// </summary>
+    /// <remarks>
+    /// Only the wait for the headers is mapped and bounded, as for <see cref="ExportAsync"/>. The body is never buffered, and
+    /// a failure partway reaches the reader as it is: it must not treat a stream that ended early as a whole zip.
+    /// </remarks>
+    public Task<SandboxZip> ZipAsync(string workspace, CancellationToken ct) =>
+        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/zip", null, ZipHeaders,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound) throw new SandboxUnavailableException(LifecycleUnsupported);
+                if (response.StatusCode != HttpStatusCode.OK) throw await Refusal(response, token);
+                return new SandboxZip(await response.Content.ReadAsStreamAsync(token), response);
+            }, ct, keepsResponse: _ => true);
+
+    public Task StopAsync(string workspace, CancellationToken ct) =>
+        Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/stop", null, Lifecycle, NoContent, ct);
+
+    public Task DeleteWorkspaceAsync(string workspace, CancellationToken ct) =>
+        Send(HttpMethod.Delete, $"v1/workspaces/{Segment(workspace)}", null, Lifecycle, NoContent, ct);
+
+    public async Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct)
+    {
+        // Each request is whole in itself: a failure partway leaves the earlier ones done, and a repeat of the call is safe.
+        foreach (var chunk in ids.Chunk(SandboxLimits.MaxCheckpointIds))
+            await Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/checkpoints/delete", new DeleteCheckpointsRequest(chunk),
+                Lifecycle, NoContent, ct);
+    }
+
+    /// <summary>A lifecycle route's answer: 204 is done, a 404 is a sandbox that has no such route, anything else is a refusal.</summary>
+    private async Task<bool> NoContent(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (response.StatusCode == HttpStatusCode.NoContent) return true;
+        if (response.StatusCode == HttpStatusCode.NotFound) throw new SandboxUnavailableException(LifecycleUnsupported);
+        throw await Refusal(response, ct);
+    }
+
     /// <summary>A sandbox from before fingerprints has no such route: its 404 is "no fingerprint", not an error.</summary>
     public Task<string?> FingerprintAsync(string workspace, CancellationToken ct) =>
         Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/fingerprint", null, Fingerprint,
@@ -212,7 +274,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     {
         if (response.StatusCode != HttpStatusCode.BadRequest) return new SandboxUnavailableException(Refused);
         var title = await ReadProblem(response, ct) is { } problem ? Text(problem, "title", MaxTitleLength, cut: true) : null;
-        return new SandboxUnavailableException(title is null ? Refused : $"{Refused} {title}");
+        var message = title is null ? Refused : $"{Refused} {title}";
+        return title == LifecycleProblems.ZipTooLarge ? new WorkspaceTooLargeException(message) : new SandboxUnavailableException(message);
     }
 
     /// <summary>The error body as a JSON object, read up to <see cref="MaxProblemBytes"/>; null when it is not one.</summary>
@@ -267,6 +330,11 @@ internal sealed class NoSandboxClient : ISandboxClient
     public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct) => Fail<bool>();
     public Task<SandboxStatus> StatusAsync(CancellationToken ct) => Fail<SandboxStatus>();
     public Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct) => Fail<SandboxExport?>();
+    public Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct) => Fail<WorkspaceUsage>();
+    public Task<SandboxZip> ZipAsync(string workspace, CancellationToken ct) => Fail<SandboxZip>();
+    public Task StopAsync(string workspace, CancellationToken ct) => Fail<bool>();
+    public Task DeleteWorkspaceAsync(string workspace, CancellationToken ct) => Fail<bool>();
+    public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct) => Fail<bool>();
 
     private static Task<T> Fail<T>() => Task.FromException<T>(new SandboxUnavailableException(NotSetUp));
 }

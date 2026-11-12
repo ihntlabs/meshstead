@@ -46,6 +46,27 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>Awaited by <see cref="WriteFileAsync"/> (workspace, path) before it writes.</summary>
     public Func<string, string, Task>? OnWrite { get; set; }
 
+    /// <summary>Every <see cref="StopAsync"/> call that reached the fake, in order.</summary>
+    public List<string> Stopped { get; } = new();
+
+    /// <summary>Every <see cref="DeleteWorkspaceAsync"/> call that reached the fake, in order: a repeat is listed again.</summary>
+    public List<string> DeletedWorkspaces { get; } = new();
+
+    /// <summary>Every checkpoint <see cref="DeleteCheckpointsAsync"/> was asked to delete, in order.</summary>
+    public List<(string Workspace, string Id)> DeletedCheckpoints { get; } = new();
+
+    /// <summary>What <see cref="UsageAsync"/> answers for a workspace; one not listed is counted from <see cref="Files"/> and <see cref="Bytes"/>.</summary>
+    public Dictionary<string, WorkspaceUsage> Usage { get; } = new();
+
+    /// <summary>What <see cref="ZipAsync"/> answers for a workspace; one not listed is the empty zip.</summary>
+    public Dictionary<string, byte[]> Zips { get; } = new();
+
+    /// <summary>The protocol <see cref="StatusAsync"/> reports: 1 is a sandbox from before the lifecycle routes.</summary>
+    public int Protocol { get; set; } = SandboxProtocol.Current;
+
+    /// <summary>The zip of a workspace with no files: only the end-of-central-directory record, as the sandbox answers it.</summary>
+    public static readonly byte[] EmptyZip = [0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
     public bool Down { get; set; }
 
     /// <summary>The real sandbox every call goes to, from <see cref="Use"/> until <see cref="Reset"/>.</summary>
@@ -120,6 +141,11 @@ public sealed class FakeSandbox : ISandboxClient
             Bytes.Clear();
             Links.Clear();
             ExportCalls.Clear();
+            Stopped.Clear();
+            DeletedWorkspaces.Clear();
+            DeletedCheckpoints.Clear();
+            Usage.Clear();
+            Zips.Clear();
             Checkpoints.Clear();
             Runs.Clear();
             Restores.Clear();
@@ -130,6 +156,7 @@ public sealed class FakeSandbox : ISandboxClient
             _entries.Clear();
         }
         _real = null;
+        Protocol = SandboxProtocol.Current;
         OnRun = (workspace, request) => new RunResult(0, "", "", RunEnd.Exited, false);
         OnRead = null;
         OnWrite = null;
@@ -293,7 +320,77 @@ public sealed class FakeSandbox : ISandboxClient
     {
         if (_real is { } real) return await real.StatusAsync(ct);
         await Guard();
-        return new SandboxStatus("test", true, []);
+        return new SandboxStatus("test", true, [], Protocol);
+    }
+
+    /// <summary>As the route: the regular files' count and bytes; a workspace that is not there is zeros, and nothing is created.</summary>
+    public async Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) return await real.UsageAsync(workspace, ct);
+        await Guard();
+        lock (Gate) return UsageOf(workspace);
+    }
+
+    private WorkspaceUsage UsageOf(string workspace)
+    {
+        if (Usage.TryGetValue(workspace, out var set)) return set;
+        var texts = (Files.GetValueOrDefault(workspace) ?? []).Values.Select(t => (long)System.Text.Encoding.UTF8.GetByteCount(t));
+        var bytes = (Bytes.GetValueOrDefault(workspace) ?? []).Values.Select(b => (long)b.Length);
+        var all = texts.Concat(bytes).ToList();
+        return new WorkspaceUsage(all.Count, all.Sum(), false);
+    }
+
+    /// <summary>As the route: a workspace over <see cref="SandboxLimits.MaxZipBytes"/> (by <see cref="Usage"/>) is refused before any byte.</summary>
+    public async Task<SandboxZip> ZipAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) return await real.ZipAsync(workspace, ct);
+        await Guard();
+        byte[] zip;
+        lock (Gate)
+        {
+            if (UsageOf(workspace).Bytes > SandboxLimits.MaxZipBytes)
+                throw new WorkspaceTooLargeException($"{SandboxClient.Refused} {LifecycleProblems.ZipTooLarge}");
+            zip = Zips.GetValueOrDefault(workspace) ?? EmptyZip;
+        }
+        return new SandboxZip(new MemoryStream(zip, writable: false), new NoOwner());
+    }
+
+    public async Task StopAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) { await real.StopAsync(workspace, ct); return; }
+        await Guard();
+        lock (Gate) Stopped.Add(workspace);
+    }
+
+    /// <summary>As the route: the files and the checkpoints go, and a workspace that is not there is deleted all the same.</summary>
+    public async Task DeleteWorkspaceAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) { await real.DeleteWorkspaceAsync(workspace, ct); return; }
+        await Guard();
+        lock (Gate)
+        {
+            DeletedWorkspaces.Add(workspace);
+            Files.Remove(workspace);
+            Bytes.Remove(workspace);
+            Checkpoints.Remove(workspace);
+            Links.RemoveWhere(l => l.Workspace == workspace);
+            _binary.Remove(workspace);
+            _cut.Remove(workspace);
+            _entries.Remove(workspace);
+        }
+    }
+
+    /// <summary>Ids that are not there are fine. The client's split into requests of at most 500 is not mirrored: the fake takes the whole list.</summary>
+    public async Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct)
+    {
+        if (_real is { } real) { await real.DeleteCheckpointsAsync(workspace, ids, ct); return; }
+        await Guard();
+        lock (Gate)
+            foreach (var id in ids)
+            {
+                DeletedCheckpoints.Add((workspace, id));
+                Checkpoints.GetValueOrDefault(workspace)?.Remove(id);
+            }
     }
 
     /// <summary>
