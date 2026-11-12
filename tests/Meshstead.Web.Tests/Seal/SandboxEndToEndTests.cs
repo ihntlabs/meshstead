@@ -1,6 +1,7 @@
 extern alias sandbox;
 
 using System.Formats.Tar;
+using System.Security.Cryptography;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -297,7 +298,10 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         await WriteAsync(p.Jeff, p.JeffThread, "inbox_digest.py", script);
         await WriteAsync(p.Jeff, p.JeffThread, "inbox/a.txt", "Dentist on Tuesday\nat 9");
         await WriteAsync(p.Jeff, p.JeffThread, "inbox/b.txt", "Gas bill\n");
-        (await SayAsync(p.Jeff, p.JeffThread, Tool("read_file", new { path = "inbox_digest.py" }))).Tool.Content.ShouldStartWith(script[..40]);
+        // Byte for byte: the workspace's copy hashes as the file in TestData does.
+        var expected = Convert.ToHexStringLower(SHA256.HashData(
+            await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "TestData", "cron", "inbox_digest.py"))));
+        (await RunAsync(p.Jeff, p.JeffThread, "sha256sum inbox_digest.py")).Tool.Content.ShouldBe($"exit 0\n{expected}  inbox_digest.py");
 
         var first = await RunAsync(p.Jeff, p.JeffThread, "python3 inbox_digest.py");
 
