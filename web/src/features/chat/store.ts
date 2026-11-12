@@ -26,6 +26,7 @@ import type {
   TurnCompletedEvent,
   TurnDeltaEvent,
   TurnFailedEvent,
+  TurnPart,
   TurnResetEvent,
   TurnStartedEvent,
 } from './types'
@@ -57,6 +58,8 @@ export const useChat = defineStore('chat', () => {
   /** An undo or redo is on its way: the buttons go quiet and a second tap does nothing. */
   const undoBusy = ref(false)
   const failures = ref<Failure[]>([])
+  /** The parts a turn has drawn (files and the like), per turn id; deduplicated by part and in the thread's order. */
+  const parts = ref<Record<string, TurnPart[]>>({})
   // Tool events can arrive out of order: started and finished call ids per turn, so a late start can't stick a line.
   const startedCalls = new Map<string, Set<string>>()
   const finishedCalls = new Map<string, Set<string>>()
@@ -86,13 +89,23 @@ export const useChat = defineStore('chat', () => {
       return { kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agentName: agentName(t.agent), text: t.text, narration: t.narration, tool: t.tool, waiting }
     }
     const asking = new Set(approvals.value.map((a) => a.turnId))
-    return [
+    const items: TimelineItem[] = [
       ...messages.value.map((m) => ({ kind: 'message' as const, key: m.messageId, message: m })),
       ...typing.value.filter((t) => asking.has(t.turnId)).map(bubble),
       ...approvals.value.map((a) => ({ kind: 'approval' as const, key: `approval:${a.turnId}:${a.callId}`, approval: a })),
       ...failures.value.map((f) => ({ kind: 'failed' as const, key: `failed:${f.turnId}`, turnId: f.turnId, message: f.message, detail: f.detail })),
       ...typing.value.filter((t) => !asking.has(t.turnId)).map(bubble),
     ]
+    // A turn's files sit straight after its last message; with none, after its bubble, then its failure; else at the end.
+    for (const [turnId, list] of Object.entries(parts.value)) {
+      if (!list.length) continue
+      const afterMessage = items.reduce((last, item, i) => (item.kind === 'message' && item.message.turnId === turnId ? i : last), -1)
+      const afterTyping = items.findIndex((item) => item.kind === 'typing' && item.turnId === turnId)
+      const afterFailed = items.findIndex((item) => item.kind === 'failed' && item.turnId === turnId)
+      const at = afterMessage >= 0 ? afterMessage : afterTyping >= 0 ? afterTyping : afterFailed >= 0 ? afterFailed : items.length
+      items.splice(at + 1, 0, { kind: 'files', key: `files:${turnId}`, turnId, parts: list })
+    }
+    return items
   })
 
   /** Agents listening in the open thread right now. */
@@ -168,6 +181,14 @@ export const useChat = defineStore('chat', () => {
     const bubble = typing.value.find((t) => t.turnId === e.turnId)
     // The line stays while any other call of this turn is still running.
     if (bubble && Array.from(startedCalls.get(e.turnId) ?? new Set<string>()).every((id) => finished.has(id))) bubble.tool = undefined
+  }
+
+  function onTurnPart(e: TurnPart) {
+    if (e.threadId !== currentThreadId.value) return
+    const list = [...(parts.value[e.turnId] ?? [])]
+    if (!list.some((p) => p.part.partId === e.part.partId)) list.push(e)
+    list.sort((a, b) => a.seq - b.seq)
+    parts.value = { ...parts.value, [e.turnId]: list }
   }
 
   function onTurnReset(e: TurnResetEvent) {
@@ -330,6 +351,7 @@ export const useChat = defineStore('chat', () => {
         approvalResolved: onApprovalResolved as (p: never) => void,
         approvalDecidedForYou: onApprovalDecidedForYou as (p: never) => void,
         turnReset: onTurnReset as (p: never) => void,
+        turnPart: onTurnPart as (p: never) => void,
       },
       () => {
         // Anything said while we were away arrives with the reload.
@@ -363,6 +385,7 @@ export const useChat = defineStore('chat', () => {
       undoError.value = null
       failures.value = []
       messages.value = []
+      parts.value = {}
       startedCalls.clear()
       finishedCalls.clear()
     }
@@ -384,10 +407,27 @@ export const useChat = defineStore('chat', () => {
       // A failed load keeps what we already show: the next push or reload corrects it.
       const pending = await chatApi.listApprovals(threadId).catch(() => null)
       if (pending && currentThreadId.value === threadId) approvals.value = pending
+      // The turn's files as they stand now: a part drawn while we were away is here, and an undo is in them.
+      const files = await chatApi.listFiles(threadId).catch(() => null)
+      // Merged, not replaced: a part pushed while this list was on its way is kept.
+      if (files && currentThreadId.value === threadId) parts.value = filesByTurn([...files, ...Object.values(parts.value).flat()])
       void reloadCheckpoints(threadId)
     } finally {
       loadingThread.value = false
     }
+  }
+
+  /** A thread's parts grouped by their turn, in the thread's stream order. */
+  function filesByTurn(files: TurnPart[]): Record<string, TurnPart[]> {
+    const next: Record<string, TurnPart[]> = {}
+    const seen = new Set<string>()
+    for (const p of files) {
+      if (seen.has(p.part.partId)) continue
+      seen.add(p.part.partId)
+      ;(next[p.turnId] ??= []).push(p)
+    }
+    for (const list of Object.values(next)) list.sort((a, b) => a.seq - b.seq)
+    return next
   }
 
   async function refreshListening() {
@@ -454,6 +494,7 @@ export const useChat = defineStore('chat', () => {
     currentRoomId.value = null
     currentThreadId.value = null
     messages.value = []
+    parts.value = {}
     typing.value = []
     approvals.value = []
     checkpoints.value = []
@@ -491,6 +532,7 @@ export const useChat = defineStore('chat', () => {
     rooms, people, agents, threads, currentRoomId, currentThreadId, messages, sending, loadingThread,
     currentRoom, currentThread, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
+    parts, onTurnPart,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, undo, redo,
     loadDirectory, openRoom, openThread, openPrivateRoom, startThread, send, sendAway,

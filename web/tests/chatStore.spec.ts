@@ -20,6 +20,22 @@ const posted = (over: Partial<Record<string, unknown>> = {}) => ({
   ...over,
 })
 
+const part = (over: Partial<Record<string, unknown>> = {}) => ({
+  threadId: 't1',
+  turnId: 'u1',
+  seq: 1,
+  at: '2026-11-09T20:16:00Z',
+  part: {
+    partId: 'p1',
+    kind: 'file',
+    kindVersion: 1,
+    callId: null,
+    summary: 'notes.md',
+    data: { title: 'Notes', mediaType: 'text/markdown', size: 12, sha256: 'abc', display: 'text', source: false, provenance: { class: 'tool', by: 'jules', tool: 'read_file', label: 'Read notes.md' } },
+  },
+  ...over,
+})
+
 describe('chat store', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
@@ -86,6 +102,93 @@ describe('chat store', () => {
     chat.onMessagePosted(posted({ authorKind: 'Person', turnId: null }))
     chat.onMessagePosted(posted({ authorKind: 'Person', turnId: null }))
     expect(chat.timeline.filter((i) => i.kind === 'message')).toHaveLength(1)
+  })
+
+  it('a_turn_part_lands_under_its_answer', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+
+    chat.onMessagePosted(posted())
+    chat.onTurnPart(part())
+
+    const files = chat.timeline.filter((i) => i.kind === 'files')
+    expect(files).toHaveLength(1)
+    expect(files[0]).toMatchObject({ kind: 'files', turnId: 'u1', parts: [{ part: { partId: 'p1' } }] })
+    const messageIdx = chat.timeline.findIndex((i) => i.kind === 'message')
+    expect(chat.timeline[messageIdx + 1]?.kind).toBe('files')
+  })
+
+  it('a_part_before_the_answer_moves_under_it_when_the_answer_arrives', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onTurnPart(part())
+    // While the answer is still typing, the files row sits under the bubble.
+    let typingIdx = chat.timeline.findIndex((i) => i.kind === 'typing')
+    expect(chat.timeline[typingIdx + 1]?.kind).toBe('files')
+
+    chat.onMessagePosted(posted())
+    const messageIdx = chat.timeline.findIndex((i) => i.kind === 'message')
+    expect(chat.timeline[messageIdx + 1]?.kind).toBe('files')
+  })
+
+  it('a_repeated_part_is_kept_once_and_parts_sort_by_seq', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+
+    chat.onTurnPart(part({ seq: 2, part: { partId: 'p2', kind: 'file', kindVersion: 1, callId: null, summary: 'other.md', data: null } }))
+    chat.onTurnPart(part())
+    chat.onTurnPart(part())
+
+    const filesIdx = chat.timeline.findIndex((i) => i.kind === 'files')
+    expect(chat.timeline[filesIdx]).toMatchObject({
+      kind: 'files',
+      parts: [
+        { seq: 1, part: { partId: 'p1' } },
+        { seq: 2, part: { partId: 'p2' } },
+      ],
+    })
+  })
+
+  it('a_part_for_another_thread_is_ignored', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnPart(part({ threadId: 't2' }))
+    expect(chat.timeline).toHaveLength(0)
+  })
+
+  it('opening_a_thread_loads_its_files', async () => {
+    const { calls } = stubApi({
+      'GET /api/threads/t1/messages': { status: 200, body: [] },
+      'GET /api/threads/t1/approvals': { status: 200, body: [] },
+      'GET /api/threads/t1/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t1/files': { status: 200, body: [part()] },
+    })
+    const chat = useChat()
+
+    await chat.openThread('t1')
+    await flush()
+
+    expect(calls).toContain('GET /api/threads/t1/files')
+    expect(chat.timeline).toContainEqual(expect.objectContaining({ kind: 'files', turnId: 'u1' }))
+  })
+
+  it('a_part_pushed_while_the_files_load_is_kept', async () => {
+    stubApi({
+      'GET /api/threads/t1/messages': { status: 200, body: [] },
+      'GET /api/threads/t1/approvals': { status: 200, body: [] },
+      'GET /api/threads/t1/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t1/files': { status: 200, body: [part()] },
+    })
+    const chat = useChat()
+
+    const opening = chat.openThread('t1')
+    chat.onTurnPart(part({ seq: 2, part: { ...part().part, partId: 'p2' } }) as never)
+    await opening
+    await flush()
+
+    expect((chat.parts.u1 ?? []).map((p) => p.part.partId)).toEqual(['p1', 'p2'])
   })
 
   it('checkpoints_reload_when_a_turn_completes', async () => {

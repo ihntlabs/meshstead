@@ -1,4 +1,4 @@
-import type { TimelineItem } from '../types'
+import type { ChatMessage, TimelineItem } from '../types'
 
 /** Messages from one author this close together read as one run: one name, one avatar. */
 export const GROUP_WINDOW_MS = 5 * 60_000
@@ -27,7 +27,9 @@ export function dayLabel(iso: string, now = new Date(), locale?: string): string
  */
 export function groupTimeline(items: TimelineItem[], now = new Date(), locale?: string): TimelineRow[] {
   const rows: TimelineRow[] = []
-  let previous: TimelineItem | null = null
+  // The last message a row above is, through any files rows: a files row neither starts nor breaks a run,
+  // but a card (approval, bubble, failure) in between ends one.
+  let lastMessage: ChatMessage | null = null
   let lastDay: number | null = null
   for (const item of items) {
     let continues = false
@@ -37,17 +39,18 @@ export function groupTimeline(items: TimelineItem[], now = new Date(), locale?: 
       const newDay = day !== lastDay
       if (newDay) rows.push({ kind: 'day', key: `day:${day}`, label: dayLabel(item.message.at, now, locale), iso: item.message.at })
       lastDay = day
-      // A run is unbroken: the row right above must be a message too (a card in between ends it).
-      const before = previous?.kind === 'message' ? previous.message : null
+      // A run is unbroken: the message row right above must be by the same author and not on a new day.
       continues =
         !newDay &&
-        before !== null &&
-        before.authorKind === item.message.authorKind &&
-        before.authorId === item.message.authorId &&
-        Math.abs(at.getTime() - new Date(before.at).getTime()) <= GROUP_WINDOW_MS
+        lastMessage !== null &&
+        lastMessage.authorKind === item.message.authorKind &&
+        lastMessage.authorId === item.message.authorId &&
+        Math.abs(at.getTime() - new Date(lastMessage.at).getTime()) <= GROUP_WINDOW_MS
+      lastMessage = item.message
+    } else if (item.kind !== 'files') {
+      lastMessage = null
     }
     rows.push({ kind: 'item', key: item.key, item, continues })
-    previous = item
   }
   return rows
 }

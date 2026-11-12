@@ -70,6 +70,16 @@ describe('groupTimeline', () => {
     expect(new Set(keys).size).toBe(keys.length)
   })
 
+  it('a_files_row_keeps_the_agents_group_together', () => {
+    const files: TimelineItem = { kind: 'files', key: 'files:u1', turnId: 'u1', parts: [] }
+    expect(shape([message('jules', local(2026, 11, 11, 9, 0), 'Agent'), files, message('jules', local(2026, 11, 11, 9, 1), 'Agent')])).toEqual([
+      'day:Today',
+      'message',
+      'files',
+      'message+',
+    ])
+  })
+
   it('a_card_between_two_messages_breaks_the_run_without_repeating_the_day', () => {
     const approval = { kind: 'approval', key: 'approval:u1:c1', approval: {} } as unknown as TimelineItem
     const typing: TimelineItem = { kind: 'typing', key: 'typing:u2', turnId: 'u2', agentName: 'Jules', text: '', narration: [] }
