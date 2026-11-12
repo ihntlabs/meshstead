@@ -15,7 +15,8 @@ namespace Meshstead.Tools;
 /// A list is shared storage, like a workspace (Task 12d): every change records on the list the tags of what the changing
 /// turn had read (<see cref="ToolCallScope.SourceTags"/>), and whether it had no guest listening. Both only ever grow,
 /// and are written in the same version-checked write as the change. A read carries the tags
-/// (<see cref="VisibilityOf"/>), and is held back from a guest when the list was written without one (<see cref="GuestBlocked"/>).
+/// (<see cref="VisibilityOf"/>). While a guest is listening, a list written without one is neither read nor changed
+/// (<see cref="GuestBlocked"/>): a change's answer can say what is on it.
 /// </para>
 /// </summary>
 public sealed class ListStore(IDocumentSession session, ICircleSnapshotSource snapshots, ToolCallScope call)
@@ -114,6 +115,10 @@ public sealed class ListStore(IDocumentSession session, ICircleSnapshotSource sn
             {
                 return ListChange.Of(ListChangeKind.Changed, list);
             }
+            else if (GuestBlocked(list))
+            {
+                return ListChange.Of(ListChangeKind.GuestBlocked, list);
+            }
 
             if (list.Items.Count + items.Count > MaxItemsPerList) return ListChange.Of(ListChangeKind.Full, list);
 
@@ -137,6 +142,8 @@ public sealed class ListStore(IDocumentSession session, ICircleSnapshotSource sn
             if (lookup.Unclear) return ListChange.Of(ListChangeKind.Unclear, null, lookup.SameName);
             if (lookup.List is not { } list) return ListChange.Of(ListChangeKind.NotFound, null);
             if (expected != ScopeOf(list)) return ListChange.Of(ListChangeKind.Changed, list);
+            // Checked on the list as just loaded: its answer would say which items are on it.
+            if (GuestBlocked(list)) return ListChange.Of(ListChangeKind.GuestBlocked, list);
 
             var wanted = items.Select(t => t.Trim()).ToList();
             var marked = new List<string>();
@@ -173,6 +180,7 @@ public sealed class ListStore(IDocumentSession session, ICircleSnapshotSource sn
             if (lookup.Unclear) return ListChange.Of(ListChangeKind.Unclear, null, lookup.SameName);
             if (lookup.List is not { } list) return ListChange.Of(ListChangeKind.NotFound, null);
             if (expected != ScopeOf(list)) return ListChange.Of(ListChangeKind.Changed, list);
+            if (GuestBlocked(list)) return ListChange.Of(ListChangeKind.GuestBlocked, list);
 
             session.Delete(list);
             return ListChange.Of(ListChangeKind.Done, list);
@@ -268,6 +276,8 @@ public enum ListChangeKind
     NotHere,
     /// <summary>Other writes kept getting there first.</summary>
     Busy,
+    /// <summary>A guest is listening, and the list was written by a turn that had none: nothing is changed.</summary>
+    GuestBlocked,
 }
 
 /// <summary>What a write did. <see cref="List"/> is the list as written (or as found, when nothing was written).</summary>

@@ -40,7 +40,14 @@ public static class ListTools
     public static string ClearReason(string name) => $"This deletes “{name}” and everything on it. It can't be undone.";
 
     /// <summary>What a list written with no guest listening reads as while a guest is.</summary>
-    public const string GuestText = "This list was written when no guest was in the room, so it can't be read while a guest is here.";
+    public const string GuestText = "This list was written when no guest was in the room, so it can't be used while a guest is here.";
+
+    /// <summary>
+    /// Declines a change to a list a guest's presence keeps closed, before any card is asked for. The write checks again
+    /// on the list as it loads it.
+    /// </summary>
+    internal static ApprovalNeed? GuestRefusal(ListStore store, SharedList? list) =>
+        list is not null && store.GuestBlocked(list) ? ApprovalNeed.Fails(GuestText) : null;
 
     internal static ListStore Store(IServiceProvider services) => services.GetRequiredService<ListStore>();
 
@@ -172,6 +179,7 @@ public static class ListTools
         ListChangeKind.Changed => ToolResult.Fail(ChangedText(name), Home(ctx)),
         ListChangeKind.NotHere => ToolResult.Fail("This conversation can't keep lists: not everyone in it may see them.", Home(ctx)),
         ListChangeKind.Busy => ToolResult.Fail($"“{name}” was being changed by someone else at the same moment. Try again.", Home(ctx)),
+        ListChangeKind.GuestBlocked => ToolResult.Fail(GuestText, Home(ctx)),
         _ => throw new InvalidOperationException($"Not a failure: {change.Kind}."),
     };
 }
@@ -212,13 +220,19 @@ public sealed class ListReadTool : ITool
         var mine = visible.Where(l => ListStore.ScopeOf(l) == home).ToList();
         var others = visible.Count - mine.Count;
 
+        // A list a guest's presence keeps closed is not shown, nor named: only counted.
+        var shown = mine.Where(l => !store.GuestBlocked(l)).ToList();
+        var closed = mine.Count - shown.Count;
         var parts = new List<string>();
-        parts.Add(mine.Count == 0 ? "No lists belong to this conversation yet."
-            : string.Join("\n\n", mine.Select(l => store.GuestBlocked(l) ? $"“{l.Name}”: {ListTools.GuestText}" : ListTools.Show(l))));
+        if (shown.Count > 0) parts.Add(string.Join("\n\n", shown.Select(ListTools.Show)));
+        else if (closed == 0) parts.Add("No lists belong to this conversation yet.");
+        if (closed > 0)
+            parts.Add(closed == 1 ? "1 list here can't be used while a guest is here."
+                : $"{closed.ToString(CultureInfo.InvariantCulture)} lists here can't be used while a guest is here.");
         if (others > 0)
             parts.Add(others == 1 ? "1 other list can be read by name." : $"{others.ToString(CultureInfo.InvariantCulture)} other lists can be read by name.");
         // What is shown carries the tags of every list it shows.
-        var tags = mine.SelectMany(l => l.Tags).ToHashSet(StringComparer.Ordinal);
+        var tags = shown.SelectMany(l => l.Tags).ToHashSet(StringComparer.Ordinal);
         return ToolResult.Ok(string.Join("\n\n", parts), new Visibility(home, tags, new HashSet<PersonId>(), false));
     }
 }
@@ -243,6 +257,7 @@ public sealed class ListAddTool(TimeProvider clock) : ITool
         var store = ListTools.Store(services);
         var lookup = await store.FindAsync(ctx, args.Name!, ct);
         if (lookup.Unclear) return null;
+        if (ListTools.GuestRefusal(store, lookup.List) is { } closed) return closed;
 
         var home = ListStore.HomeScope(ctx);
         var target = lookup.List is { } list ? ListStore.ScopeOf(list) : home;
@@ -295,6 +310,7 @@ public sealed class ListDoneTool(TimeProvider clock) : ITool
         if (!ListTools.TryRead(call.ArgumentsJson, needName: true, needItems: true, out var args, out _)) return null;
         var store = ListTools.Store(services);
         if ((await store.FindAsync(ctx, args.Name!, ct)).List is not { } list) return null;
+        if (ListTools.GuestRefusal(store, list) is { } closed) return closed;
 
         var target = ListStore.ScopeOf(list);
         store.RememberChecked(call.CallId, target);
@@ -342,6 +358,7 @@ public sealed class ListClearTool : ITool
         var lookup = await store.FindAsync(ctx, args.Name!, ct);
         if (lookup.List is not { } list)
             return ApprovalNeed.Fails(lookup.Unclear ? ListTools.Unclear(args.Name!, lookup.SameName) : ListTools.NotFound(args.Name!));
+        if (ListTools.GuestRefusal(store, list) is { } closed) return closed;
 
         var target = ListStore.ScopeOf(list);
         store.RememberChecked(call.CallId, target);

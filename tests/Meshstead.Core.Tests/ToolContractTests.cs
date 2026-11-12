@@ -276,4 +276,19 @@ public class ToolContractTests
         Project(true).ReadPrivate.ShouldBeTrue();
         Project(false).ReadPrivate.ShouldBeFalse();
     }
+
+    [Fact]
+    public void a_list_stored_before_list_taint_reads_as_untagged_and_written_with_a_guest()
+    {
+        var marten = new Marten.StoreOptions().Serializer();
+        var json = marten.ToJson(new SharedList { Id = Guid.NewGuid(), Name = "Plans", Tags = ["work"], WrittenWithoutGuest = true });
+        json.ShouldContain("\"Tags\"", Case.Insensitive);
+        json.ShouldContain("\"WrittenWithoutGuest\"", Case.Insensitive);
+
+        var old = marten.FromJson<SharedList>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "Tags", "WrittenWithoutGuest"))));
+
+        old.Tags.ShouldNotBeNull().ShouldBeEmpty();
+        old.WrittenWithoutGuest.ShouldBeFalse();
+        old.Name.ShouldBe("Plans");
+    }
 }

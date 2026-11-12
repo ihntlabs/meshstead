@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Marten;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -106,9 +107,11 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
         read.Content.ShouldBe(ListTools.GuestText);
         next.ShouldNotContain(t => t.Contains("4242"));
 
+        // The listing doesn't name it: it says only how many can't be used.
         var (listed, _) = await AskInNewThreadAsync(fam.Jeff, fam.G, "list_read", "{}");
         listed.Content.ShouldNotContain("4242");
-        listed.Content.ShouldContain("Plans");
+        listed.Content.ShouldNotContain("Plans");
+        listed.Content.ShouldContain("1 list here can't be used while a guest is here.");
     }
 
     [Fact]
@@ -164,5 +167,110 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
         done.Outcome.ShouldBe(ToolOutcome.Succeeded);
 
         (await f.ExecutedListAsync(group.ListCall("list_read", Args(new { name = "Plans" })))).Tags.ShouldBe(["work"]);
+    }
+
+    /// <summary>A room list written by a turn with no guest listening, and a guest-present call in the family room.</summary>
+    private async Task<(ListTestData.Where WithGuest, Guid Circle)> BlockedListAsync(Family fam, bool guestFromTheStart = false)
+    {
+        var circle = await f.CircleOfAsync(fam.Jeff);
+        var withGuest = new ListTestData.Where(circle, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda, fam.Gus]);
+        if (guestFromTheStart) await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
+        var writer = guestFromTheStart ? withGuest : new ListTestData.Where(circle, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
+        var made = await f.ExecutedListAsync(writer.ListCall("list_add", Args(new { name = "Plans", items = new[] { "launch", "picnic" } }))
+            with { AudienceHasGuest = guestFromTheStart });
+        made.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        // Gus is in the room now: its turns speak to a guest.
+        if (!guestFromTheStart) await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
+        return (withGuest, circle);
+    }
+
+    private ExecuteTool AsGuestPresent(ExecuteTool cmd) => cmd with { AudienceHasGuest = true };
+
+    private async Task<SharedList> PlansAsync(Guid circle)
+    {
+        await using var q = f.Query();
+        return (await q.Query<SharedList>().Where(l => l.CircleId == circle && l.NameKey == "plans").ToListAsync()).Single();
+    }
+
+    [Fact]
+    public async Task a_guest_present_change_to_a_list_written_without_one_is_refused_before_anything_changes()
+    {
+        var fam = await FamilyAsync();
+        var (withGuest, circle) = await BlockedListAsync(fam);
+        var before = await PlansAsync(circle);
+
+        foreach (var (tool, args) in new[]
+        {
+            ("list_add", Args(new { name = "Plans", items = Enumerable.Range(0, 50).Select(i => $"x{i}").ToArray() })),
+            ("list_done", Args(new { name = "Plans", items = new[] { "launch", "not there" } })),
+            ("list_clear", Args(new { name = "Plans" })),
+        })
+        {
+            // A ToolExecuted, not an approval card: the clear is refused before anyone is asked.
+            var refused = await f.ExecutedListAsync(AsGuestPresent(withGuest.ListCall(tool, args)));
+            refused.Outcome.ShouldBe(ToolOutcome.Failed, tool);
+            refused.Content.ShouldBe(ListTools.GuestText, tool);
+        }
+
+        var after = await PlansAsync(circle);
+        after.Items.Select(i => (i.Text, i.Done)).ShouldBe(before.Items.Select(i => (i.Text, i.Done)));
+        after.Tags.ShouldBe(before.Tags);
+    }
+
+    [Fact]
+    public async Task the_write_itself_refuses_a_list_written_without_a_guest_while_one_is_listening()
+    {
+        // The second check, on the list as the write just loaded it: what the approval check found may have changed since.
+        var fam = await FamilyAsync();
+        var (withGuest, circle) = await BlockedListAsync(fam);
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ToolCallScope>().AudienceHasGuest = true;
+        var store = scope.ServiceProvider.GetRequiredService<ListStore>();
+        var ctx = withGuest.Context();
+        var room = Scope.Room(new RoomId(fam.G));
+
+        (await store.AddAsync(ctx, "Plans", ["more"], room, DateTimeOffset.UtcNow, default)).Kind.ShouldBe(ListChangeKind.GuestBlocked);
+        (await store.MarkDoneAsync(ctx, "Plans", ["launch"], room, DateTimeOffset.UtcNow, default)).Kind.ShouldBe(ListChangeKind.GuestBlocked);
+        (await store.DeleteAsync(ctx, "Plans", room, default)).Kind.ShouldBe(ListChangeKind.GuestBlocked);
+
+        var after = await PlansAsync(circle);
+        after.Items.Select(i => i.Text).ShouldBe(["launch", "picnic"]);
+        after.Items.ShouldAllBe(i => !i.Done);
+    }
+
+    [Fact]
+    public async Task a_list_written_with_the_guest_present_can_be_changed_while_they_are()
+    {
+        var fam = await FamilyAsync();
+        var (withGuest, circle) = await BlockedListAsync(fam, guestFromTheStart: true);
+
+        var added = await f.ExecutedListAsync(AsGuestPresent(withGuest.ListCall("list_add", Args(new { name = "Plans", items = new[] { "more" } }))));
+        added.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var done = await f.ExecutedListAsync(AsGuestPresent(withGuest.ListCall("list_done", Args(new { name = "Plans", items = new[] { "launch" } }))));
+        done.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        // The clear asks for approval, as it always does.
+        (await f.ExecuteListAsync(AsGuestPresent(withGuest.ListCall("list_clear", Args(new { name = "Plans" }))))).ShouldBeOfType<ToolApprovalNeeded>();
+
+        (await PlansAsync(circle)).Items.Select(i => (i.Text, i.Done)).ShouldBe([("launch", true), ("picnic", false), ("more", false)]);
+    }
+
+    [Fact]
+    public async Task the_owner_alone_can_clear_a_closed_list_and_a_new_one_of_that_name_starts_unmarked()
+    {
+        var fam = await FamilyAsync();
+        var (withGuest, circle) = await BlockedListAsync(fam);
+        var jeffAlone = new ListTestData.Where(circle, fam.PJ, fam.Jeff, [fam.Jeff]);
+
+        // From his own conversation, with no guest listening, Jeff clears the room's list (approved for the room).
+        var cleared = await f.ExecutedListAsync(jeffAlone.ListCall("list_clear", Args(new { name = "Plans" }),
+            approved: true, approvedTarget: $"room:{fam.G}"));
+        cleared.Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        // A new list of that name, made with the guest there, is theirs to use.
+        (await f.ExecutedListAsync(AsGuestPresent(withGuest.ListCall("list_add", Args(new { name = "Plans", items = new[] { "games" } })))))
+            .Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var read = await f.ExecutedListAsync(AsGuestPresent(withGuest.ListCall("list_read", Args(new { name = "Plans" }))));
+        read.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        read.Content.ShouldContain("games");
     }
 }
