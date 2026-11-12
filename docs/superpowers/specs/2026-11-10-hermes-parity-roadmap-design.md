@@ -74,7 +74,7 @@ audiences. **Drop** = not coming.
 | Profile multiplexing, contextvars, env-var context | Drop | One cell per circle; context is passed, never ambient | — |
 | Dashboard, TUI, desktop app, CLI, ACP | Drop | The web app is the front door (built) | — |
 | api_server (`user_id='api'`, one shared key) | Rebuild | An OpenAI-compatible endpoint where each device is linked to a person | channel plugin, after M4 |
-| Plugin API (~50 hooks), 10 local core patches | Rebuild | Tier-2 .NET plugins with the hook list in main §6.3 | `Abstractions`, grows each phase; loading after M4 |
+| Plugin API (~50 hooks), 10 local core patches | Rebuild | Tier-2 .NET plugins with the hook list in main §6.3 | `Abstractions`, grows each phase; loading and the published SDK before the first public release (below) |
 | Model config (aliases, `auth.json`, per-profile keys) | Rebuild | A provider per agent; keys encrypted per circle, config wins | `Agent` + admin page, M1b |
 | Usage | Rebuild | Tokens per provider call, summed per turn, agent and day | `Agent`, M1b |
 
@@ -217,8 +217,20 @@ than requiring .NET:
   protocol ships no later than the first public release, with a reference adapter and a conformance test
   suite any adapter can run.
 
+**The .NET plugin SDK before the first public release (Jeff, 2026-11-11).** Speed and type safety are
+an advantage Meshstead has over Python harnesses, and they matter most on the hot path: turn middleware
+and redaction run on every step and message, channels and memory retrieval on every turn, and a hosted
+service pays per tenant in memory and CPU. So tier-2 loading moves ahead of M4's "later" list:
+- `Meshstead.Abstractions` published as a versioned NuGet package; plugins compile against it, never the
+  core, so a core upgrade that keeps the contract doesn't break them and one that breaks it fails at
+  load, not mid-conversation.
+- Loading from `plugins/` in an `AssemblyLoadContext`, enabled only by an admin (main §6.2).
+- A `dotnet new` plugin template and one real sample built on it (the Taiga plugin is the candidate).
+- Tier 1 (MCP, sandboxed, any language) stays the path for agent-written tools, where capability and
+  containment matter more than speed.
+
 **After M4:** Discord, Teams, the OpenAI-compatible endpoint for the Jibos and glasses, voice, vision,
-browser and Home Assistant as plugins; tier-2 plugin loading; the built-in memory provider; branch and
+browser and Home Assistant as plugins; the built-in memory provider; branch and
 rewind; the audit view; OIDC.
 
 **Minors** (Jeff, 2026-11-10) arrive with the phase that brings the kids in — most likely the Jibo and
