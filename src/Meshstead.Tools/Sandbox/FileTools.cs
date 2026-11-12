@@ -16,6 +16,12 @@ internal static class FileRun
     /// <summary>Ordinary tools (<see cref="ToolLimits.Ordinary"/>): the sandbox's own file operations end in 20 s.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// <c>write_file</c>'s: above the client's wait for a write (<see cref="SandboxClient.FileWrite"/>, 58 s), so the tool
+    /// never gives up and calls a write failed that may still land. 60 s, the most an ordinary tool may have.
+    /// </summary>
+    public static readonly TimeSpan WriteTimeout = ToolLimits.Ordinary;
+
     /// <summary>What <see cref="SandboxPath.TryNormalize"/> makes of no path at all: the workspace's top folder.</summary>
     public const string Root = ".";
 
@@ -207,7 +213,7 @@ public sealed class WriteFileTool : ITool
         + "part of a file, read it first and write all of it back.",
         """{"type":"object","properties":{"path":{"type":"string","description":"The file's path, such as notes/todo.txt."},"content":{"type":"string","description":"The whole text of the file, at most 1,000,000 bytes."}},"required":["path","content"]}""",
         ToolEffect.Write,
-        FileRun.Timeout);
+        FileRun.WriteTimeout);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {

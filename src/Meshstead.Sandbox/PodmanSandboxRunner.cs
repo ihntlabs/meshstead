@@ -64,7 +64,7 @@ sealed class PodmanSandboxRunner(
     /// <summary>A command given less than this is not started: timeout reads a duration of 0 as "no limit".</summary>
     private static readonly TimeSpan MinimumCommandTime = TimeSpan.FromMilliseconds(10);
     /// <summary>How long after its timeout an exec may still be running before its container is removed.</summary>
-    private static readonly TimeSpan Backstop = TimeSpan.FromSeconds(10);
+    internal static readonly TimeSpan Backstop = TimeSpan.FromSeconds(10);
     /// <summary>How long an abandoned command's process group has to end before its container is removed.</summary>
     private static readonly TimeSpan AbandonGrace = TimeSpan.FromSeconds(5);
     /// <summary>How long the engine has to report a finished exec's exit code.</summary>

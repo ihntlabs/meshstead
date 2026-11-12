@@ -632,12 +632,14 @@ public class SandboxApiTests
     }
 
     [Theory]
-    [InlineData("read")]
-    [InlineData("write")]
-    [InlineData("list")]
-    public async Task a_file_operation_the_runner_never_finishes_ends_at_its_deadline(string operation)
+    [InlineData("read", 35)]
+    [InlineData("write", 35)]
+    [InlineData("list", 35)]
+    // A write that may make the checkpoint also has the fingerprint's 10 s and its 10 s backstop: under the core's 58 s.
+    [InlineData("checkpointed write", 55)]
+    public async Task a_file_operation_the_runner_never_finishes_ends_at_its_deadline(string operation, int seconds)
     {
-        var budget = TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds + 15);
+        var budget = TimeSpan.FromSeconds(seconds);
         var time = new ManualTime();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var fired = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -656,6 +658,7 @@ public class SandboxApiTests
         {
             "read" => client.GetAsync($"/v1/workspaces/{Key}/files?path=a.txt"),
             "write" => client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest("hi")),
+            "checkpointed write" => client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest("hi", Ckpt)),
             _ => client.GetAsync($"/v1/workspaces/{Key}/entries?path=."),
         };
         await started.Task.WaitAsync(TimeSpan.FromSeconds(10));

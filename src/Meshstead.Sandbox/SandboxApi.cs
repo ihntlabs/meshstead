@@ -141,7 +141,7 @@ static class SandboxApi
 
         var spec = new RunSpec(key, FileArgv.Write(normalized), request.Text, FileBudget(settings), WriteOutputBytes, request.Checkpoint);
         var (result, failure) = await RunFileOperation("Write", spec, runner, log, time, aborted,
-            request.Checkpoint is null ? null : TimeSpan.FromMilliseconds(settings.FingerprintMilliseconds));
+            request.Checkpoint is null ? null : WriteFingerprintTime(settings));
         if (failure is not null) return failure;
         return result!.ExitCode == 0
             ? TypedResults.Ok(new WriteFileResult(result.Checkpoint, result.Fingerprint))
@@ -228,6 +228,14 @@ static class SandboxApi
             return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
         }
     }
+
+    /// <summary>
+    /// What a write that may make the checkpoint is given beyond <see cref="FileBudget"/>: the fingerprint's own time, which
+    /// the runner keeps outside the budget, and the backstop it may run past that before it is stopped. With the defaults a
+    /// write's deadline is 35 + 10 + 10 = 55 s, under the core's 58 s wait.
+    /// </summary>
+    internal static TimeSpan WriteFingerprintTime(SandboxSettings settings) =>
+        TimeSpan.FromMilliseconds(settings.FingerprintMilliseconds) + PodmanSandboxRunner.Backstop;
 
     /// <summary>The file operation itself, plus the wait for a checkpoint a write may ask for.</summary>
     private static TimeSpan FileBudget(SandboxSettings settings) =>

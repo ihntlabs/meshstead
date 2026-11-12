@@ -34,8 +34,11 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// <summary>What a run waits beyond its command's own budget: the sandbox's checkpoint and its fingerprint, start-up and answering.</summary>
     private static readonly TimeSpan RunMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan FileOperation = TimeSpan.FromSeconds(40);
-    /// <summary>A file operation's time, plus up to 10 s for the fingerprint a write's checkpoint takes.</summary>
-    private static readonly TimeSpan FileWrite = TimeSpan.FromSeconds(50);
+    /// <summary>
+    /// A write's: above the sandbox's own deadline for one that may make the checkpoint (35 s, the fingerprint's 10 s and
+    /// its 10 s backstop: 55 s), so the sandbox answers first.
+    /// </summary>
+    public static readonly TimeSpan FileWrite = TimeSpan.FromSeconds(58);
     /// <summary>A restore copies the workspace twice.</summary>
     private static readonly TimeSpan Restore = TimeSpan.FromSeconds(180);
     private static readonly TimeSpan Status = TimeSpan.FromSeconds(20);
