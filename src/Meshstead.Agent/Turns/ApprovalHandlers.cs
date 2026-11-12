@@ -131,7 +131,8 @@ public static class Approvals
                 await ToolSends.SendAsync(w, new ExecuteTool(threadId, turnId, pending.Step,
                     new ToolCall(callId, pending.Tool, pending.ArgumentsJson), TurnContextWire.From(context!),
                     startBy, Approved: true, ApprovedTarget: pending.Target, BudgetSeconds: budget,
-                    SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context!, circle)), longTool: budget is not null);
+                    SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context!, circle),
+                    ReadPrivate: ToolSends.ReadPrivate(record)), longTool: budget is not null);
             }
             else
             {

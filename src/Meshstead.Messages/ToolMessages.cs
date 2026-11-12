@@ -23,11 +23,14 @@ public sealed record TurnContextWire(Guid Circle, Guid Room, Guid Thread, Guid S
 /// gets the default long budget, never the tool's full timeout.
 /// <see cref="SourceTags"/> is every tag on what the turn had read up to the step that asked for the call, and
 /// <see cref="AudienceHasGuest"/> whether the turn's audience holds a guest: a workspace the call changes takes on both
-/// (Task 12). A message from before they existed reads as no tags and no guest.
+/// (Task 12). A message from before they existed reads as no tags and no guest. The result carries those tags too, and
+/// when <see cref="ReadPrivate"/> (the turn has read something narrower than its room) it is only for the turn's
+/// audience. A message from before it existed reads it as false.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
-    bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false);
+    bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false,
+    bool ReadPrivate = false);
 
 /// <summary>Tools → Agent: the call finished (or was refused).</summary>
 [MessageIdentity("meshstead.tool.executed.v1")]

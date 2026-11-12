@@ -261,10 +261,33 @@ public static class ExecuteToolHandler
     private static string UncertainText(string tool) =>
         $"{tool} may or may not have finished: it was interrupted. Check before trying again.";
 
-    private static ToolExecuted Reply(ExecuteTool cmd, ToolOutcome outcome, string content, Visibility visibility, bool truncated = false) =>
-        new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, visibility.Scope.ToString(),
+    /// <summary>
+    /// The answer, on every path. Its visibility is the tool's own plus what the turn has read (<see cref="TurnOutputs"/>):
+    /// a result can echo its arguments, and they came from that. A message whose context can't be read gets the tags alone.
+    /// </summary>
+    private static ToolExecuted Reply(ExecuteTool cmd, ToolOutcome outcome, string content, Visibility own, bool truncated = false)
+    {
+        var read = cmd.SourceTags ?? [];
+        var visibility = ContextOf(cmd) is { } ctx
+            ? TurnOutputs.For(own, ctx, read, cmd.ReadPrivate)
+            : own with { Tags = own.Tags.Concat(read).ToHashSet(StringComparer.Ordinal) };
+        return new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, visibility.Scope.ToString(),
             [.. visibility.Tags.Order(StringComparer.Ordinal)], [.. visibility.SharedWith.Select(p => p.Value).Order()],
             visibility.GuestVisible, truncated);
+    }
+
+    /// <summary>The call's turn, or null for a message too malformed to say (it is answered all the same).</summary>
+    private static TurnContext? ContextOf(ExecuteTool cmd)
+    {
+        try
+        {
+            return cmd.Context?.ToContext();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 
     private static bool IsJsonObject(string? json)
     {

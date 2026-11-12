@@ -18,9 +18,12 @@ public interface IConversationReader
     /// <see cref="MartenConversationReader.MaxLast"/> of the newest, exactly as <see cref="ReadAsync"/> returns
     /// them, and the tool steps after the summary that reply to one of them. A summary or a step comes back only
     /// when the whole audience may see the thread's room. Each call's result comes back only when the whole
-    /// audience may see that result; otherwise its content is cleared and it is marked withheld.
+    /// audience may see that result; otherwise its content is cleared and it is marked withheld. A step's text and its
+    /// calls' arguments go with it (<see cref="StepWithholding"/>), except in <paramref name="liveTurn"/>'s own steps, the
+    /// turn being decided: what it said and asked came from what this audience may see, and it needs them not to repeat itself.
     /// </summary>
-    Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, CancellationToken ct);
+    Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, CancellationToken ct,
+        TurnId? liveTurn = null);
 }
 
 /// <summary>

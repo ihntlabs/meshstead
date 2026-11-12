@@ -171,4 +171,45 @@ public class ToolContractTests
         old.SourceTags.ShouldNotBeNull().ShouldBeEmpty();
         old.Text.ShouldBe("x");
     }
+
+    [Fact]
+    public void a_step_and_a_call_written_before_read_private_read_as_not_private()
+    {
+        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var marten = new Marten.StoreOptions().Serializer();
+        var json = marten.ToJson(new TurnStepDecided(Guid.NewGuid(), 1, Guid.NewGuid(), "jules", "x", [], null, ["work"], now, ReadPrivate: true));
+        json.ShouldContain("\"ReadPrivate\"", Case.Insensitive);
+        var step = marten.FromJson<TurnStepDecided>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadPrivate"))));
+        step.ReadPrivate.ShouldBeFalse();
+        step.SourceTags.ShouldBe(["work"]);
+
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "echo_tool", "{}"),
+            new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
+            now, SourceTags: ["work"], ReadPrivate: true);
+        var wire = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
+        wire.ShouldContain("\"ReadPrivate\"", Case.Insensitive);
+        var old = Encoding.UTF8.GetBytes(WrittenBefore(wire, "ReadPrivate"));
+        var read = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = old }).ShouldBeOfType<ExecuteTool>();
+        read.ReadPrivate.ShouldBeFalse();
+        read.SourceTags.ShouldBe(["work"]);
+    }
+
+    [Fact]
+    public void once_a_step_has_read_something_private_the_turn_stays_so()
+    {
+        // A later step's prompt may no longer hold it (a summary took its place): the record remembers.
+        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var turn = Guid.NewGuid();
+        var projection = new TurnRecordProjection();
+        TurnStepDecided Step(int n, bool readPrivate) =>
+            new(turn, n, Guid.NewGuid(), "jules", null, [new RequestedCall($"c{n}", "echo_tool", "{}")], null, [], now, ReadPrivate: readPrivate);
+
+        var record = projection.Evolve(null, turn, new JasperFx.Events.Event<TurnStepDecided>(Step(1, false)));
+        record.ReadPrivate.ShouldBeFalse();
+        record = projection.Evolve(record, turn, new JasperFx.Events.Event<TurnStepDecided>(Step(2, true)));
+        record.ReadPrivate.ShouldBeTrue();
+        record = projection.Evolve(record, turn, new JasperFx.Events.Event<TurnStepDecided>(Step(3, false)));
+        record.ReadPrivate.ShouldBeTrue();
+    }
 }

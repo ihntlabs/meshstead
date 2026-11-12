@@ -39,4 +39,7 @@ public static class ToolSends
     /// </summary>
     public static bool AudienceHasGuest(TurnContext ctx, CircleSnapshot circle) =>
         ctx.Audience.Any(p => !circle.People.TryGetValue(p, out var role) || role == CircleRole.Guest);
+
+    /// <summary>Whether the turn has read something narrower than its room: its record's steps, or the step being decided.</summary>
+    public static bool ReadPrivate(TurnRecord record, bool step = false) => record.ReadPrivate || step;
 }

@@ -17,13 +17,15 @@ public static class StepWithholding
 
     /// <summary>
     /// <paramref name="steps"/> in the same order, each withheld one (see the class) replaced by a copy with no text and
-    /// no arguments. The records given are never changed.
+    /// no arguments. A step <paramref name="exempt"/> says is the turn being decided is not withheld for its calls (it
+    /// wrote them from what this audience may see), only by <paramref name="alsoWithheld"/>. The records given are never changed.
     /// </summary>
-    public static List<TurnStepRecord> Apply(IReadOnlyList<TurnStepRecord> steps, Func<TurnStepRecord, bool>? alsoWithheld = null)
+    public static List<TurnStepRecord> Apply(IReadOnlyList<TurnStepRecord> steps, Func<TurnStepRecord, bool>? alsoWithheld = null,
+        Func<TurnStepRecord, bool>? exempt = null)
     {
         // Per turn, the first step that is withheld itself: it and every later step of that turn lose what they said.
         var from = steps
-            .Where(s => s.Calls.Any(IsWithheld) || alsoWithheld?.Invoke(s) == true)
+            .Where(s => (exempt?.Invoke(s) != true && s.Calls.Any(IsWithheld)) || alsoWithheld?.Invoke(s) == true)
             .GroupBy(s => s.TurnId)
             .ToDictionary(g => g.Key, g => g.Min(s => s.Step));
         return [.. steps.Select(s => from.TryGetValue(s.TurnId, out var first) && s.Step >= first ? Silenced(s) : s)];

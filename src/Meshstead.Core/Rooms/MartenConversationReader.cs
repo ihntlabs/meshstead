@@ -56,7 +56,8 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         return visible;
     }
 
-    public async Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, CancellationToken ct)
+    public async Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, CancellationToken ct,
+        TurnId? liveTurn = null)
     {
         if (audience.Count == 0) return new ConversationContext([], []);
 
@@ -79,11 +80,12 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         // A step is decided after the message it answers, so a step answering a message after the summary is after it too.
         var steps = stored
             .OrderBy(s => s.Version).ThenBy(s => s.TurnId).ThenBy(s => s.Step)
-            .Select(s => ForAudience(s, audience, circle))
+            .Select(s => ForAudience(s, audience, circle, s.TurnId == liveTurn?.Value))
             .ToList();
         // A step whose prompt held what this audience may not see loses what it said and asked, as a withheld call's does.
         var withheld = StepWithholding.Apply(steps, s => s.SourceTags.Count > 0 && !VisibilityPolicy.UsableFor(audience,
-            new Visibility(Scope.Room(room!.Value), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), circle));
+            new Visibility(Scope.Room(room!.Value), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), circle),
+            exempt: s => s.TurnId == liveTurn?.Value);
         return new ConversationContext(messages, withheld, summary);
     }
 
@@ -116,7 +118,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     /// visibility. Otherwise the content and the arguments are cleared and the call is marked withheld. A call that has not
     /// finished has no content to show, so it is handed back without any.
     /// </summary>
-    private static TurnStepRecord ForAudience(TurnStepRecord step, IReadOnlySet<PersonId> audience, CircleSnapshot circle) => new()
+    private static TurnStepRecord ForAudience(TurnStepRecord step, IReadOnlySet<PersonId> audience, CircleSnapshot circle, bool live) => new()
     {
         Id = step.Id,
         ThreadId = step.ThreadId,
@@ -136,7 +138,8 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 CallId = c.CallId,
                 Tool = c.Tool,
                 // What a withheld call was asked to do goes with its result: a command or a file's text says as much.
-                ArgumentsJson = withheld ? StepWithholding.NoArguments : c.ArgumentsJson,
+                // The turn being decided keeps its own: it wrote them from what this audience may see.
+                ArgumentsJson = withheld && !live ? StepWithholding.NoArguments : c.ArgumentsJson,
                 State = c.State,
                 Outcome = c.Outcome,
                 Content = usable ? c.Content : null,

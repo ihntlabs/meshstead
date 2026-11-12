@@ -107,12 +107,13 @@ public static class PromptBuilder
         var messages = new List<ChatMessage> { new(ChatRole.System, system) };
         if (summary is not null) messages.Add(new ChatMessage(ChatRole.User, SummaryPrefix + summary));
         // Fail closed even for steps the reader did not cut: a withheld call takes its step's words with it (StepWithholding).
-        var own = StepWithholding.Apply([.. (steps ?? []).Where(s => s.Agent == agent.Id)]);
+        // The turn being decided keeps its own steps' words: they came from what this audience may see.
+        var own = StepWithholding.Apply([.. (steps ?? []).Where(s => s.Agent == agent.Id)], exempt: s => s.TurnId == ctx.Turn.Value);
         foreach (var entry in PromptHistory.Weave(history, own))
         {
             if (entry.Step is { } step)
             {
-                AddStep(messages, step);
+                AddStep(messages, step, live: step.TurnId == ctx.Turn.Value);
                 continue;
             }
             var m = entry.Message!;
@@ -142,14 +143,15 @@ public static class PromptBuilder
         !string.IsNullOrEmpty(zone) && zone.Length <= 64 && char.IsAsciiLetter(zone[0])
         && zone.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '_' or '+' or '-');
 
-    private static void AddStep(List<ChatMessage> messages, TurnStepRecord step)
+    private static void AddStep(List<ChatMessage> messages, TurnStepRecord step, bool live)
     {
         var contents = new List<AIContent>(step.Calls.Count + 1);
         if (!string.IsNullOrEmpty(step.Text)) contents.Add(new TextContent(step.Text));
         // A call whose result is withheld shows no arguments either: what it was asked to do (a command, a file's text)
-        // can say as much as what came back. No arguments still pair with the call's result.
+        // can say as much as what came back. No arguments still pair with the call's result. The turn being decided
+        // keeps its own: it wrote them from what this audience may see.
         foreach (var call in step.Calls)
-            contents.Add(new FunctionCallContent(call.CallId, call.Tool, IsWithheld(call) ? [] : Arguments(call.ArgumentsJson)));
+            contents.Add(new FunctionCallContent(call.CallId, call.Tool, IsWithheld(call) && !live ? [] : Arguments(call.ArgumentsJson)));
         messages.Add(new ChatMessage(ChatRole.Assistant, contents));
 
         // A provider rejects a call with no result, so every call gets exactly one, whatever its state.

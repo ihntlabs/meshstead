@@ -368,6 +368,29 @@ public class PromptBuilderTests
     }
 
     [Fact]
+    public void the_turn_being_decided_still_sees_what_it_said_and_asked_beside_a_withheld_call()
+    {
+        // Withholding a step's words protects a later audience; inside the turn being decided they came from what this
+        // audience may see, and hiding them only makes the model repeat itself. The result itself stays withheld.
+        var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");
+        var withheld = Done("c1", "secret");
+        withheld.ArgumentsJson = """{"text":"own-args"}""";
+        withheld.Withheld = true;
+        withheld.Content = null;
+        var ctx = Ctx(Jeff, Jeff, Amanda);
+        var own = Step(trigger, "jules", 1, withheld);
+        own.TurnId = ctx.Turn.Value;
+        own.Text = "own-text";
+
+        var prompt = PromptBuilder.Build(ctx, Jules, Names, [trigger], steps: [own]);
+
+        prompt[2].Contents.OfType<TextContent>().ShouldHaveSingleItem().Text.ShouldBe("own-text");
+        prompt[2].Contents.OfType<FunctionCallContent>().ShouldHaveSingleItem().Arguments!["text"]
+            .ShouldBeOfType<System.Text.Json.JsonElement>().GetString().ShouldBe("own-args");
+        ResultText(prompt[3]).ShouldBe(WithheldResult);
+    }
+
+    [Fact]
     public void a_call_with_unreadable_arguments_still_gets_its_call_and_its_result()
     {
         var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");
