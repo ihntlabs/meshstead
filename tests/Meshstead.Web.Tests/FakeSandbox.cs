@@ -6,7 +6,8 @@ namespace Meshstead.Web.Tests;
 /// <summary>
 /// An in-memory <see cref="ISandboxClient"/> for the web tests: workspaces are dictionaries of
 /// path to text, checkpoints are copies of a workspace's files, and <see cref="Down"/> makes
-/// every call throw <see cref="SandboxUnavailableException"/>.
+/// every call throw <see cref="SandboxUnavailableException"/>. After <see cref="Use"/>, until <see cref="Reset"/>, every call
+/// goes to a real sandbox instead and none of the fake's state is read or written.
 /// </summary>
 public sealed class FakeSandbox : ISandboxClient
 {
@@ -34,6 +35,12 @@ public sealed class FakeSandbox : ISandboxClient
     public Func<string, string, Task>? OnWrite { get; set; }
 
     public bool Down { get; set; }
+
+    /// <summary>The real sandbox every call goes to, from <see cref="Use"/> until <see cref="Reset"/>.</summary>
+    private volatile ISandboxClient? _real;
+
+    /// <summary>Sends every call to <paramref name="real"/> until <see cref="Reset"/>.</summary>
+    public void Use(ISandboxClient real) => _real = real;
 
     /// <summary>When set, <see cref="RestoreAsync"/> throws this and changes nothing (the sandbox's "nothing was restored").</summary>
     public SandboxUnavailableException? RestoreFailure { get; set; }
@@ -96,6 +103,7 @@ public sealed class FakeSandbox : ISandboxClient
             _cut.Clear();
             _entries.Clear();
         }
+        _real = null;
         OnRun = (workspace, request) => new RunResult(0, "", "", false, false);
         OnRead = null;
         OnWrite = null;
@@ -133,6 +141,7 @@ public sealed class FakeSandbox : ISandboxClient
 
     public async Task<RunResult> RunAsync(string workspace, RunRequest request, CancellationToken ct)
     {
+        if (_real is { } real) return await real.RunAsync(workspace, request, ct);
         await Guard();
         lock (Gate)
         {
@@ -144,6 +153,7 @@ public sealed class FakeSandbox : ISandboxClient
 
     public async Task<FileContent?> ReadFileAsync(string workspace, string path, CancellationToken ct)
     {
+        if (_real is { } real) return await real.ReadFileAsync(workspace, path, ct);
         await Guard();
         if (OnRead is not null) await OnRead(workspace, path);
         lock (Gate)
@@ -158,6 +168,7 @@ public sealed class FakeSandbox : ISandboxClient
 
     public async Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct)
     {
+        if (_real is { } real) return await real.WriteFileAsync(workspace, path, request, ct);
         await Guard();
         if (OnWrite is not null) await OnWrite(workspace, path);
         lock (Gate)
@@ -170,6 +181,7 @@ public sealed class FakeSandbox : ISandboxClient
 
     public async Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct)
     {
+        if (_real is { } real) return await real.ListAsync(workspace, path, ct);
         await Guard();
         if (OnRead is not null) await OnRead(workspace, path);
         lock (Gate)
@@ -192,6 +204,7 @@ public sealed class FakeSandbox : ISandboxClient
 
     public async Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct)
     {
+        if (_real is { } real) return await real.RestoreAsync(workspace, checkpoint, replaceCopy, ct);
         lock (Gate) ReplaceCopyAsked.Add(replaceCopy);
         await Guard();
         if (RestoreFailure is { } failure) throw failure;
@@ -221,6 +234,7 @@ public sealed class FakeSandbox : ISandboxClient
 
     public async Task<SandboxStatus> StatusAsync(CancellationToken ct)
     {
+        if (_real is { } real) return await real.StatusAsync(ct);
         await Guard();
         return new SandboxStatus("test", true, []);
     }

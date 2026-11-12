@@ -146,7 +146,9 @@ says so (`DurabilityMode.Solo`). Two things hold anyway, and two do not:
 
 **Upgrading an install from before `Meshstead:PublicUrl` existed?** Follow "Upgrading an install
 from before the public address" below instead of the general steps: the new image will not start
-(and, with `restart: unless-stopped`, crash-loops) until `deploy/.env` has the public address.
+(and, with `restart: unless-stopped`, crash-loops) until `deploy/.env` has the public address. Do steps 1
+and 2 of "Upgrading an existing install to this version" before it: without the sandbox settings, no
+`docker compose` command runs, `backup.sh` included.
 
 **Upgrades apply database changes at startup** (Identity migrations and the Marten schema). Take a
 backup first:
@@ -183,8 +185,63 @@ sudo install -o meshstead-sandbox -g meshstead-sandbox -m 700 deploy/backup-work
 Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the user has `nologin`) and point the
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up.
 
-**Upgrading an existing install to this version.** This version adds tools, approvals, model keys and
-summaries. (Coming from before `Meshstead:PublicUrl` existed? Do "Upgrading an install from before the
+**Upgrading an existing install to this version.** This version adds the sandbox: workspaces where an agent
+runs commands and keeps files, with undo. Once, in this order, from the repo root.
+
+**Coming from an older version, do steps 1 and 2 here first, whatever else you follow.** From this version on,
+`deploy/compose.yaml` refuses to run without the four sandbox settings, and every older note below runs
+`docker compose` (through `backup.sh` or directly). So: steps 1 and 2 here; then the older note you need
+("Upgrading an install from before tools and approvals", and before that, if it applies, "Upgrading an install
+from before the public address"); then steps 3 and 4 here.
+
+1. **Prepare the host.** The new `sandbox` service drives a rootless Podman owned by a `meshstead-sandbox` user, with
+   the runtime image built in that user's storage. If your host has no Podman, install it before upgrading. Then do
+   steps 1–5 of "The sandbox" below (the user, its Podman socket, the image, and cgroup delegation).
+
+2. **Write the four new settings into `deploy/.env` before anything else runs `docker compose`**:
+   `MESHSTEAD_SANDBOX_TOKEN`, `MESHSTEAD_SANDBOX_UID`, `MESHSTEAD_SANDBOX_GID` and `MESHSTEAD_PODMAN_DIR` (step 6 of
+   "The sandbox" says what each holds). Without them Compose refuses to start and says which one is missing, and that
+   includes `deploy/backup.sh`, which runs `docker compose`: so write them first, and back up after. Check with
+   `docker compose -f deploy/compose.yaml config -q`. Then `chmod 600 deploy/.env` and `chmod 700 deploy`, so the
+   sandbox's host user cannot read the database password.
+
+3. Back up: `./deploy/backup.sh`.
+
+4. **Start the sandbox with the core, or before it.** `docker compose -f deploy/compose.yaml up -d --build` starts
+   both. If you start services one at a time, start `sandbox` first: the core's sandbox tools fail until it answers.
+   Then open Admin → Sandbox, and tick `terminal`, `execute_code`, `read_file`, `write_file`, `list_files` and
+   `artifact_read` for the agents that should have them.
+
+   Then set up what keeps the sandbox going: the nightly workspace backup (`backup-workspaces.sh`, under
+   "Workspaces are backed up by a second script" above) and the unit that starts the sandbox after a reboot (step 8
+   of "The sandbox").
+
+   To run without a sandbox instead, remove the `sandbox` service and the two `Meshstead__Sandbox__*` lines from
+   `core` in `deploy/compose.yaml`. The four settings are then not needed, and the sandbox tools do not appear in the
+   agent form.
+
+What else changes, none of which asks anything of you:
+
+- *The database.* New document types (`Artifact`, `WorkspaceCheckpoint`, `WorkspaceTaint`,
+  `StandingApprovalRule`) and a new stream type (standing approvals) are created at startup. `TurnRecord` gained
+  fields that read as empty on older records, so **no projection rebuild is needed**.
+- *Long commands.* A tool call may now run for up to ten and a half minutes, and its turn holds its thread that
+  long. Agents get a `Command time` setting (Admin → Agents; 180 seconds when empty). Long tools run on a new durable
+  local queue, `sandbox`, created at startup beside `tools`.
+- *Messages waiting across the upgrade.* No message was renamed. `ExecuteTool`, `ToolApprovalNeeded` and the
+  approval events gained optional fields; a call queued by the old version is read with them empty, which makes a
+  queued `web_fetch` ask rather than run. A turn waiting on an approval across the upgrade resumes as before, and its
+  card offers only "Approve once" and "Don't allow".
+- *Approvals.* A card now offers "Approve once", "Allow for this reply", "Always allow" and "Don't allow". What a
+  person always allows is listed in Settings › "Always allowed", where they can take it back. An admin's page of the
+  same name lists everyone's and can take any of them back; that person then sees it under "Taken back by an admin".
+- *`web_fetch`.* It now asks before fetching an address the agent wrote itself, refuses any address carrying a key,
+  and lists a page's links before its text.
+
+**Upgrading an install from before tools and approvals.** That version added tools, approvals, model keys and
+summaries. Do steps 1 and 2 of "Upgrading an existing install to this version" first (its sandbox settings), and
+its steps 3 and 4 after this; where this note says `docker compose up -d core`, run `docker compose up -d --build`
+instead, so the sandbox starts with the core. (Coming from before `Meshstead:PublicUrl` existed? Do "Upgrading an install from before the
 public address" below first.) Once, in this order, from the repo root:
 
 1. Back up: `./deploy/backup.sh`.
@@ -212,7 +269,9 @@ upgrade can ask of you. Instead, every message that can wait carries a stable na
 `every_durable_message_type_carries_an_alias`), so a waiting message is found again after an upgrade,
 whatever moves in the code. `RunTurn` keeps its original name for the same reason.
 
-**Upgrading an install from before the public address.** Once, in this order, from the repo root.
+**Upgrading an install from before the public address.** Once, in this order, from the repo root, after
+steps 1 and 2 of "Upgrading an existing install to this version" (its sandbox settings). Where it says
+`docker compose up -d core`, run `docker compose up -d --build`, so the sandbox starts with the core.
 
 1. Add the public address to `deploy/.env`, before building or starting anything. The app refuses to
    start without it:
@@ -276,7 +335,8 @@ repo root:
    ./deploy/backup.sh
    ```
 
-2. Pull the new code, then edit `deploy/.env`. Rename every `Porchlight__` key to `Meshstead__`
+2. Pull the new code, then edit `deploy/.env`: add the four sandbox settings (steps 1 and 2 of "Upgrading an
+   existing install to this version"; no `docker compose` command runs without them), and rename every `Porchlight__` key to `Meshstead__`
    (`Porchlight__PublicUrl` becomes `Meshstead__PublicUrl`, and so on), and add the old names so the
    install finds its data. Replace `porchlight` below only if your install used something else:
 
@@ -298,7 +358,7 @@ repo root:
    `meshstead_*` volumes. Check which volumes you have with `docker volume ls`.
 
 3. Build, then start. Make sure no agent turn is running when you stop `core`. Before `up -d`, rebuild
-   `TurnRecord` as in "Upgrading an existing install to this version" above (step 2):
+   `TurnRecord` as in "Upgrading an install from before tools and approvals" above (step 2):
 
    ```bash
    cd deploy
