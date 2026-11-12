@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Activity, ChevronsUpDown, KeyRound, LogOut, Settings2, Sparkles, Users } from '@lucide/vue'
+import { Activity, Box, ChevronsUpDown, KeyRound, LogOut, Settings2, Sparkles, Users } from '@lucide/vue'
 import { onMounted } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
@@ -45,6 +45,7 @@ const adminLinks = [
   { to: '/admin/providers', label: 'Model keys', icon: KeyRound },
   { to: '/admin/rooms', label: 'Shared rooms', icon: Settings2 },
   { to: '/admin/usage', label: 'Usage', icon: Activity },
+  { to: '/admin/sandbox', label: 'Sandbox', icon: Box },
 ]
 </script>
 

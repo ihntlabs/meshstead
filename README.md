@@ -172,6 +172,9 @@ docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < mes
 docker compose start core
 ```
 
+**Workspaces** are backed up by a second script, `deploy/backup-workspaces.sh`, run under the sandbox user's own
+crontab (its header comment gives the line); undo copies are not backed up.
+
 **Upgrading an existing install to this version.** This version adds tools, approvals, model keys and
 summaries. (Coming from before `Meshstead:PublicUrl` existed? Do "Upgrading an install from before the
 public address" below first.) Once, in this order, from the repo root:
@@ -313,3 +316,98 @@ now on are named `meshstead-<date>.dump`; the 14-day cleanup does not touch your
 `porchlight-*.dump` files.
 
 `deploy/traefik-meshstead.yml` is a Traefik file-provider route for the hostname.
+
+## The sandbox
+
+A third container, `sandbox`, drives a **rootless Podman** owned by an unprivileged host user. Each workspace gets
+one container there — no network, a read-only system, no privileges, only its own files — reused while in use and
+stopped after five idle minutes.
+
+**Install, once, on the host** (Debian/Ubuntu; this is a deploy step, done by the operator):
+
+1. `sudo apt install podman uidmap passt`
+
+2. `sudo useradd --create-home --shell /usr/sbin/nologin meshstead-sandbox` and
+   `sudo loginctl enable-linger meshstead-sandbox`
+
+3. As that user (`sudo -iu` won't work with `nologin`; use `sudo machinectl shell meshstead-sandbox@` or
+   `sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/$(id -u meshstead-sandbox) …`):
+   `systemctl --user enable --now podman.socket`
+
+4. As that user, build the image agents run in — Debian 13 + Node 24 (`node:24-trixie-slim`):
+   `podman build -t meshstead-sandbox-runtime:local -f deploy/sandbox-runtime.Dockerfile deploy` (again after every
+   upgrade that changes that file).
+
+5. Memory and process limits need cgroup v2 with the `memory` and `pids` controllers delegated to users (the default
+   on current Debian and Ubuntu). For the CPU limit, also delegate `cpu`: if it is missing (check
+   `/sys/fs/cgroup/user.slice/…/cgroup.controllers` — delegation is often already on), create
+   `/etc/systemd/system/user@.service.d/delegate.conf` with `[Service]` and `Delegate=cpu cpuset io memory pids`,
+   then `sudo systemctl daemon-reload`. Without it the sandbox runs and Admin → Sandbox shows a warning.
+
+6. In `deploy/.env`: `MESHSTEAD_SANDBOX_TOKEN` (`openssl rand -hex 32`), `MESHSTEAD_SANDBOX_UID` and
+   `MESHSTEAD_SANDBOX_GID` (`id -u meshstead-sandbox`, `id -g meshstead-sandbox`), and
+   `MESHSTEAD_PODMAN_DIR=/run/user/<that uid>/podman`. Write those four values first, then check with
+   `docker compose config -q`, then `up`: every compose command, including `backup.sh`, fails until they exist. A
+   `compose.override.yaml`, if you have one, is merged automatically — the seal tests don't see it.
+
+7. `docker compose up -d --build`; open Admin → Sandbox; then tick `terminal`, `execute_code`, `read_file`,
+   `write_file`, `list_files` and `artifact_read` for an agent.
+
+8. After a reboot Docker does not retry a sandbox whose Podman socket wasn't ready in time, so start it with a root
+   systemd oneshot that waits for the socket:
+
+   ```ini
+   # /etc/systemd/system/meshstead-sandbox-up.service
+   [Unit]
+   Description=Start the Meshstead sandbox once its Podman socket is up
+   After=docker.service user@<uid>.service
+   Wants=docker.service user@<uid>.service
+
+   [Service]
+   Type=oneshot
+   ExecStartPre=+timeout 60 bash -c 'until test -S /run/user/<uid>/podman/podman.sock; do sleep 1; done'
+   ExecStart=docker compose -p <project> -f <deploy>/compose.yaml up -d --no-deps sandbox
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+**What the sandbox service can do:** it holds that one user's Podman socket and nothing else — not Docker's socket,
+not the database, not the core's files. It accepts requests only from `core`, on a network nothing else is on,
+behind the token. **Holding the socket means everything that user can do**, including starting a container with the
+host's network or mounting any file that user can read. So keep that user poor: `chmod 600 deploy/.env` and
+`chmod 700 deploy` (the deploy files are owned by the deploy service user, not your login user, so
+`meshstead-sandbox` cannot read the Postgres password), give `meshstead-sandbox` no group memberships and no sudo,
+and keep nothing readable by "other" that you would not hand to an agent.
+
+**Workspaces:** one per person per agent, and one per group room, as Podman volumes named `meshstead-ws-…` in the
+sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an
+agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does is stopped with
+the container after five idle minutes. There is no network inside a workspace yet, so `pip install` and `npm install`
+do not work; that arrives with admin-granted capabilities.
+
+**Undo and the danger check:** before a turn first changes a workspace, a copy is kept (the newest 10, for 7 days)
+where the agent cannot reach it, and the person can undo that turn's changes from the conversation, and redo them.
+Undoing an older turn also undoes the later ones, which are named first; in a shared room, undoing past someone
+else's turn takes an admin.
+
+**Tags:** what an agent writes into a workspace keeps the tags of what it had read. A room's files that once
+received tagged material are withheld from conversations that include someone the tag hides it from. This does not
+wear off. Commands that match a short list of destructive patterns ask first. That list is a seatbelt: code in
+Python or Node is not read by it.
+
+**Not enforced yet:** a workspace has no disk quota, and each undo copy is a full copy. Keep the sandbox user's home
+(Podman's storage) on a filesystem whose filling does not stop Postgres, or watch `podman system df -v` as that user.
+
+**Approvals:** a card can be answered Approve once, Allow for this reply, or Always allow. "Always" makes a rule that
+belongs to the person who asked, covers only the one thing the card named, and applies only when that person is
+asking; it is listed under "Always allowed" and can be taken back there. Things only an admin may grant, and things
+that are refused outright, never offer it.
+
+**`web_fetch`:** an address carrying a key is always refused; an address the agent wrote itself asks first. Known
+and accepted: a hostile page can still steer which of its links is followed.
+
+**For contributors:** the seal suite needs rootless Podman for your own user — `sudo apt install podman uidmap
+passt`, then `systemctl --user enable --now podman.socket` (on WSL, `[boot] systemd=true` in `/etc/wsl.conf`
+first). It builds the runtime image on first run (a minute or two). Postgres for the tests still comes from Docker
+or `MESHSTEAD_TEST_PG`, as before.
