@@ -270,6 +270,7 @@ nobody has test-restored is a hope.
   sandbox user cannot enter. The CLI checks this on every run and `doctor` reports any drift.
 - **Never shown.** Not on a command line, not in logs, not in `--json` output, not in a bundle.
 - **Model keys** stay in the database, encrypted by the key ring, entered in the app.
+- **DNS credentials** (for DNS-01 certificates) live in the same environment file and are given to Caddy only.
 - **The key ring** is a secret equal to the database and is in every backup set. An option to wrap it with
   a key held outside the data volume (a file on other storage, or a key service) is added for workplace and
   hosted installs.

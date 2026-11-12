@@ -224,7 +224,7 @@ sealed class PodmanSandboxRunner(
                 var left = limit - time.GetElapsedTime(start);
                 return left < MinimumCommandTime ? Task.FromResult(NotStarted()) : ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token);
             }, untilBudget.Token);
-            var value = Fingerprints.Read(result);
+            var value = Fingerprints.Read(result.Decoded());
             if (value is null)
                 log.LogInformation("No fingerprint of {Workspace}: exit {ExitCode}, ended {End}", workspace, result.ExitCode, result.End);
             return value;
@@ -247,12 +247,14 @@ sealed class PodmanSandboxRunner(
     /// <summary>
     /// How a run ended, before its output becomes a <see cref="RunResult"/> (stdout decoded) or a <see cref="RawRunResult"/>
     /// (stdout as bytes). No output: nothing was started, or the engine never answered starting it. Made only once the
-    /// output's reader has stopped.
+    /// output's reader has stopped. <see cref="Fingerprint"/> reaches only the decoded result: a raw run (an export) makes
+    /// no checkpoint, so it never has one.
     /// </summary>
-    private readonly record struct Ended(CapturedOutput? Output, int ExitCode, RunEnd End, CheckpointState Checkpoint = CheckpointState.None)
+    private readonly record struct Ended(CapturedOutput? Output, int ExitCode, RunEnd End, CheckpointState Checkpoint = CheckpointState.None,
+        string? Fingerprint = null)
     {
         public RunResult Decoded() =>
-            Output?.Result(ExitCode, End, Checkpoint) ?? new RunResult(ExitCode, "", "", End, OutputCut: false, Checkpoint);
+            (Output?.Result(ExitCode, End, Checkpoint) ?? new RunResult(ExitCode, "", "", End, OutputCut: false, Checkpoint)) with { Fingerprint = Fingerprint };
 
         public RawRunResult Raw() =>
             Output?.Raw(ExitCode, End, Checkpoint) ?? new RawRunResult(ExitCode, ReadOnlyMemory<byte>.Empty, "", End, OutputCut: false, Checkpoint);
