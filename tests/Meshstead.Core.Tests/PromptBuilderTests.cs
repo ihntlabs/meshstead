@@ -17,8 +17,10 @@ public class PromptBuilderTests
     private static readonly Dictionary<PersonId, string> Names = new() { [Jeff] = "Jeff", [Amanda] = "Amanda", [Ruth] = "Ruth" };
     private static readonly AgentDefinition Jules = new() { Id = "jules", DisplayName = "Jules", Soul = "# Jules\nWarm.", Provider = "fake", Model = "m" };
 
-    private static TurnContext Ctx(PersonId speaker, params PersonId[] audience) => new(
-        new OrgId(Guid.NewGuid()), G, T, speaker, audience.ToHashSet(), new AgentId("jules"), null,
+    private static TurnContext Ctx(PersonId speaker, params PersonId[] audience) => CtxIn(G, T, speaker, audience);
+
+    private static TurnContext CtxIn(RoomId room, ThreadId thread, PersonId speaker, params PersonId[] audience) => new(
+        new OrgId(Guid.NewGuid()), room, thread, speaker, audience.ToHashSet(), new AgentId("jules"), null,
         [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(Guid.NewGuid()));
 
     private static MessageRecord Msg(AuthorKind kind, string author, string text) => new()
@@ -99,13 +101,17 @@ public class PromptBuilderTests
     [Fact]
     public void the_head_is_the_same_for_every_speaker_room_and_mode()
     {
+        var zones = new Dictionary<PersonId, string> { [Jeff] = "America/New_York", [Amanda] = "Europe/London", [Ruth] = "Asia/Tokyo" };
         var jeffAlone = PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [], orgName: "The Johnsons", now: Noon);
-        var amandaWithOthers = PromptBuilder.Build(Ctx(Amanda, Jeff, Amanda, Ruth), Jules, Names, [], orgName: "The Johnsons", now: Noon.AddDays(400));
+        // Another room and thread, another speaker, with everyone's zone known.
+        var amandaWithOthers = PromptBuilder.Build(CtxIn(new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()), Amanda, Jeff, Amanda, Ruth),
+            Jules, Names, [], timeZones: zones, orgName: "The Johnsons", now: Noon.AddDays(400));
         var optional = PromptBuilder.Build(Ctx(Ruth, Ruth, Amanda), Jules, Names,
-            [Msg(AuthorKind.Person, Ruth.Value.ToString(), "hm")], mode: TurnMode.Optional, orgName: "The Johnsons", now: Noon.AddHours(5));
+            [Msg(AuthorKind.Person, Ruth.Value.ToString(), "hm")], mode: TurnMode.Optional, timeZones: zones, orgName: "The Johnsons", now: Noon.AddHours(5));
 
         foreach (var other in new[] { amandaWithOthers, optional })
             other[0].Text.ShouldBe(jeffAlone[0].Text);
+        foreach (var zone in zones.Values) jeffAlone[0].Text.ShouldNotContain(zone);
         jeffAlone[0].Text.ShouldNotContain("Amanda");
         jeffAlone[0].Text.ShouldNotContain("Jeff");
         System.Text.RegularExpressions.Regex.IsMatch(jeffAlone[0].Text, @"\b(19|20)\d{2}\b").ShouldBeFalse();
@@ -199,6 +205,7 @@ public class PromptBuilderTests
 
     [Theory]
     [InlineData("America/Nowhere")]
+    [InlineData("Eastern Standard Time")] // a Windows id: the host may know it (ICU), but it is not shaped like an IANA name
     [InlineData("UTC\n## Who")]
     public void an_unknown_or_odd_speaker_zone_reads_as_unset(string stored)
     {
