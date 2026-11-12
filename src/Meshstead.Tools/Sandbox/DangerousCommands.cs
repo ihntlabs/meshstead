@@ -100,7 +100,9 @@ public static partial class DangerousCommands
     // words may come first.
     private const string DeleteAllPattern =
         @"\brm(?:\s+-{1,2}[\S]+\s+)+(?:(?:--)\s+)?(?:[\S]+\s+)*"
-        + @"(?:\.\/\*(?:\s|$)|\.\/(?:\s|$)|\.(?:\s|$)|\*(?:\s|$)|\.\.(?:\s|$)|\/\*(?:\s|$)|\/(?:\s|$)|~\/(?:\s|$)|~(?:\s|$)|\$HOME(?:\s|$)|\$PWD(?:\s|$)|\/workspace(?:\/\*|\/|(?:\s|$)))";
+        // Each target is a whole word: it ends at whitespace, a shell separator or the end, so a folder inside the
+        // workspace (`/workspace/scratch`) is not the workspace itself.
+        + @"(?:\.\/\*|\.\/|\.|\*|\.\.|\/\*|\/|~\/|~|\$HOME|\$PWD|\/workspace(?:\/\*|\/)?)(?:[\s;&|)]|$)";
 
     [GeneratedRegex(DeleteAllPattern, RegexOptions.NonBacktracking)]
     private static partial Regex DeleteAllRule();

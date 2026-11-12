@@ -15,6 +15,9 @@ public class DangerousCommandTests
     [InlineData("sudo rm -Rf /", "delete-all", "This deletes everything in the workspace.")]
     [InlineData("rm -rf -- .", "delete-all", "This deletes everything in the workspace.")]
     [InlineData("rm -rf /workspace/", "delete-all", "This deletes everything in the workspace.")]
+    [InlineData("rm -rf /workspace/*", "delete-all", "This deletes everything in the workspace.")]
+    [InlineData("rm -rf .; ls", "delete-all", "This deletes everything in the workspace.")]
+    [InlineData("rm -rf /workspace&& ls", "delete-all", "This deletes everything in the workspace.")]
     [InlineData("rm -rf ~/", "delete-all", "This deletes everything in the workspace.")]
     [InlineData("rm -rf $PWD", "delete-all", "This deletes everything in the workspace.")]
     [InlineData("find . -type f -delete", "bulk-delete", "This deletes files in bulk.")]
@@ -93,6 +96,11 @@ public class DangerousCommandTests
     [InlineData("rm notes.txt")]
     [InlineData("rm -rf build/")]
     [InlineData("rm -rf ./node_modules")]
+    // A folder inside the workspace is not the workspace (Bill, live, 2026-11-11: cleaning up his own scratch folder
+    // was carded "This deletes everything in the workspace.").
+    [InlineData("rm -rf /workspace/scratch")]
+    [InlineData("rm -rf /workspace/build/")]
+    [InlineData("cd /workspace/x && git log; rm -rf /workspace/scratch")]
     [InlineData("rm -f *.pyc")]
     [InlineData("git push")]
     [InlineData("git push origin main")]
