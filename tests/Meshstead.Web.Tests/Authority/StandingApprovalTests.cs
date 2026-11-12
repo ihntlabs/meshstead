@@ -478,7 +478,9 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         {
             if (revoke is not null || e is not ApprovalDecided { Mode: ApprovalModes.StandingRule }) return false;
             revoke = Task.Run(() => SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/me/standing-approvals/{rule}"), ct);
-            waitedOut = await Task.WhenAny(revoke, Task.Delay(TimeSpan.FromSeconds(2), ct)) != revoke;
+            // Held for half the host's command timeout: long enough for an unblocked revoke to finish, short enough that a
+            // blocked one does not time out waiting.
+            waitedOut = await Task.WhenAny(revoke, Task.Delay(MeshsteadFixture.CommandTimeout / 2, ct)) != revoke;
             return false;
         });
 
