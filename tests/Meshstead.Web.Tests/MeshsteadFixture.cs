@@ -61,6 +61,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
 
     public string WebRoot { get; private set; } = "";
     public string DataDir { get; } = Path.Combine(Path.GetTempPath(), "meshstead-tests-" + Guid.NewGuid().ToString("N"));
+    /// <summary>Where the test host keeps shared files' bytes: its own temporary folder, deleted when the fixture is disposed.</summary>
+    public string ArtifactsRoot { get; } = Path.Combine(Path.GetTempPath(), "meshstead-artifacts-" + Guid.NewGuid().ToString("N"));
 
     public async ValueTask InitializeAsync()
     {
@@ -94,6 +96,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             x.UseSetting("Meshstead:Providers:echo:Kind", "echo");
             x.UseSetting("Meshstead:Proxy:KnownProxies:0", KnownProxy);
             x.UseSetting("Meshstead:DataDir", DataDir);
+            x.UseSetting("Meshstead:Artifacts:Root", ArtifactsRoot);
             x.UseSetting("Meshstead:PublicUrl", "https://meshstead.test");
             x.UseSetting("Meshstead:Tools:WebFetch:AllowHosts:0", AllowedLanHost);
             x.UseSetting("Meshstead:Sandbox:Url", "http://sandbox.test");
@@ -245,6 +248,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     {
         if (Host is not null) await Host.DisposeAsync();
         await WebFetch.DisposeAsync();
+        if (Directory.Exists(ArtifactsRoot)) Directory.Delete(ArtifactsRoot, recursive: true);
         if (_container is not null) await _container.DisposeAsync();
     }
 }

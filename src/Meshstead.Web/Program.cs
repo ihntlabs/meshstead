@@ -11,6 +11,7 @@ using JasperFx.CodeGeneration;
 using Marten;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
+using Meshstead.Artifacts;
 using Meshstead.Circles;
 using Meshstead.Messages;
 using JasperFx.Events;
@@ -75,6 +76,18 @@ var turnSettings = TurnConfiguration.Read(builder.Configuration);
 var turnTimeoutSeconds = (int)turnSettings.Timeout.TotalSeconds;
 builder.Services.AddSingleton(turnSettings);
 builder.Services.AddSingleton<TurnWriter>();
+// Where shared files' bytes live and how big they may be; a bad limit stops the host here, not on the first share.
+var artifactSettings = new ArtifactSettings();
+var artifactSection = builder.Configuration.GetSection(ArtifactSettings.Section);
+artifactSettings.Root = artifactSection.GetValue<string?>("Root") is { Length: > 0 } artifactRoot
+    ? artifactRoot
+    : Path.Combine(builder.Configuration["Meshstead:DataDir"] ?? "/data", "artifacts");
+artifactSettings.MaxFileBytes = artifactSection.GetValue("MaxFileBytes", artifactSettings.MaxFileBytes);
+artifactSettings.MaxFilesPerTurn = artifactSection.GetValue("MaxFilesPerTurn", artifactSettings.MaxFilesPerTurn);
+artifactSettings.MaxThreadBytes = artifactSection.GetValue("MaxThreadBytes", artifactSettings.MaxThreadBytes);
+artifactSettings.Validate();
+builder.Services.AddSingleton(artifactSettings);
+builder.Services.AddSingleton<IArtifactFileStore, FileSystemArtifactFileStore>();
 // When a long thread is summarised; provider and model default to the agent's own.
 builder.Services.AddSingleton(_ =>
 {
