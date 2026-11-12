@@ -37,7 +37,7 @@ describe('MessageView', () => {
     expect(links.length).toBe(2)
     for (const a of links) {
       expect(a.attributes('target')).toBe('_blank')
-      expect(a.attributes('rel')).toBe('noopener noreferrer')
+      expect(a.attributes('rel')).toBe('noopener noreferrer nofollow')
     }
   })
 

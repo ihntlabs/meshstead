@@ -385,6 +385,38 @@
     -webkit-overflow-scrolling: touch;
   }
 
+  /* A link whose text names one host but goes to another: the real host, set apart. */
+  .message-prose .md-link-host {
+    display: inline-block;
+    margin-left: 0.35em;
+    padding: 0 0.45em;
+    border: 1px solid var(--notice-border);
+    border-radius: var(--radius-sm);
+    background: var(--notice);
+    color: var(--notice-foreground);
+    font-family: var(--font-body);
+    font-size: 0.75em;
+    font-weight: 700;
+    line-height: 1.6;
+    white-space: nowrap;
+    vertical-align: 0.08em;
+  }
+  /* Characters that would otherwise be invisible (tags, zero-width, bidi controls), made visible. */
+  .message-prose .md-invisible {
+    display: inline-block;
+    margin: 0 0.1em;
+    padding: 0 0.3em;
+    border: 1px dashed color-mix(in oklab, var(--destructive) 55%, transparent);
+    border-radius: var(--radius-sm);
+    background: color-mix(in oklab, var(--destructive) 8%, transparent);
+    color: var(--destructive);
+    font-family: var(--font-code);
+    font-size: 0.75em;
+    line-height: 1.5;
+    white-space: nowrap;
+    cursor: help;
+  }
+
   /* A remote image waits behind a card until the reader asks for it (see renderMarkdown). */
   .message-prose .md-remote-image {
     display: flex;
