@@ -41,7 +41,14 @@ Every item is required before tagging `v0.1.0`.
       at least two hosts), including workspace visibility (Task 12).
 - [ ] A workspace size limit, so one workspace cannot fill the host's disk.
 - [ ] README rewritten as an open-source README: what it is, a screenshot, a five-minute quick start on a
-      laptop (sandbox optional), configuration, the sandbox setup, upgrading, contributing, licence.
+      laptop (sandbox optional), configuration, the sandbox setup, upgrading, contributing, licence. It
+      links to the docs site for everything else.
+- [ ] A docs site at `meshstead.ihnt.dev` (VitePress, in the repo, built in CI), with three sections:
+      **Using it** (private chats and rooms, what an agent can see, archive and delete, skills, handing over
+      a credential), **Running it** (install, backups and restore, the sandbox, upgrades, retention), and
+      **Building on it** (the visibility rule, the module walls, writing a plugin). Pages are drafted from the
+      specs and checked against the code; once it is live, the platform prompt gains one line pointing agents
+      to it for questions about Meshstead itself.
 - [ ] Docs contain no personal details or one deployment's specifics; design history that does is moved
       out of the public tree.
 - [ ] Git history scanned for personal data and secrets.

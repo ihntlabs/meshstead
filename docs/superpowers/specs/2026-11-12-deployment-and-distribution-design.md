@@ -59,6 +59,22 @@ diagnosis pays twice, and a customer can leave with a backup and restore it on t
 
 ## Components
 
+### 0. Where things live (Jeff, 2026-11-12)
+
+IHNT Labs is a lab with several products, so Meshstead's public addresses sit under a per-product name on
+the lab's developer domain. They are fixed now because installs will call some of them for years.
+
+| What | Address | Rule |
+|---|---|---|
+| The lab (about, products, contact, legal, later hosted sign-up) | `https://ihntlabs.com` | — |
+| Meshstead's docs | `https://meshstead.ihnt.dev` | may move later; old links redirect |
+| The installer | `https://get.ihnt.dev/meshstead` | stable |
+| The release manifests (§1) and update notices (§8 decision 4) | `https://updates.ihnt.dev/meshstead/` (latest at `manifest.json`, each version at `<version>/manifest.json`) | **never moves**: every install reads it |
+
+The CLI and the core take the manifest base from one constant beside `ProductAttribution`, overridable for
+forks and air-gapped mirrors. The next product follows the same pattern (`<product>.ihnt.dev`,
+`get.ihnt.dev/<product>`, `updates.ihnt.dev/<product>/`).
+
 ### 1. Released images and the release manifest
 
 **What.**
