@@ -145,8 +145,10 @@ public static class PromptBuilder
     {
         var contents = new List<AIContent>(step.Calls.Count + 1);
         if (!string.IsNullOrEmpty(step.Text)) contents.Add(new TextContent(step.Text));
+        // A call whose result is withheld shows no arguments either: what it was asked to do (a command, a file's text)
+        // can say as much as what came back. No arguments still pair with the call's result.
         foreach (var call in step.Calls)
-            contents.Add(new FunctionCallContent(call.CallId, call.Tool, Arguments(call.ArgumentsJson)));
+            contents.Add(new FunctionCallContent(call.CallId, call.Tool, IsWithheld(call) ? [] : Arguments(call.ArgumentsJson)));
         messages.Add(new ChatMessage(ChatRole.Assistant, contents));
 
         // A provider rejects a call with no result, so every call gets exactly one, whatever its state.
@@ -160,12 +162,14 @@ public static class PromptBuilder
     /// </summary>
     private static string Result(StepCall call) => call switch
     {
-        { Withheld: true } => WithheldResult,
+        _ when IsWithheld(call) => WithheldResult,
         { State: StepCallState.Done, Content: { } content } => "<tool_output untrusted=\"true\">\n" + Neutralised(content) + "\n</tool_output>",
-        { State: StepCallState.Done } => WithheldResult,
         { State: StepCallState.AwaitingApproval } => UnfinishedResult,
         _ => InterruptedResult,
     };
+
+    /// <summary>Marked withheld, or finished with no content to show: either way, nothing of the call is shown.</summary>
+    private static bool IsWithheld(StepCall call) => call.Withheld || call is { State: StepCallState.Done, Content: null };
 
     /// <summary>
     /// Content with every closing tag of the wrapper (in any case) turned into <c>&lt;\/tool_output</c>, so

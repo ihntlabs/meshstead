@@ -15,6 +15,9 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     private const int PageSize = 200;
     private static readonly IReadOnlySet<PersonId> NoShares = new HashSet<PersonId>();
 
+    /// <summary>A withheld call's arguments: an empty object, which every provider accepts and which still pairs with its result.</summary>
+    public const string WithheldArguments = "{}";
+
     public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, int last, CancellationToken ct) =>
         ReadAfterAsync(thread, audience, circle, last, after: null, ct);
 
@@ -110,7 +113,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     /// <summary>
     /// A copy of <paramref name="step"/> for this audience; the stored record is never changed. A finished
     /// call keeps its content only when the whole audience may see that content under the call's own
-    /// visibility. Otherwise the content is cleared and the call is marked withheld. A call that has not
+    /// visibility. Otherwise the content and the arguments are cleared and the call is marked withheld. A call that has not
     /// finished has no content to show, so it is handed back without any.
     /// </summary>
     private static TurnStepRecord ForAudience(TurnStepRecord step, IReadOnlySet<PersonId> audience, CircleSnapshot circle) => new()
@@ -126,11 +129,13 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         Calls = [.. step.Calls.Select(c =>
         {
             var usable = c.State == StepCallState.Done && VisibilityPolicy.UsableFor(audience, CallVisibility(c), circle);
+            var withheld = c.State == StepCallState.Done && !usable;
             return new StepCall
             {
                 CallId = c.CallId,
                 Tool = c.Tool,
-                ArgumentsJson = c.ArgumentsJson,
+                // What a withheld call was asked to do goes with its result: a command or a file's text says as much.
+                ArgumentsJson = withheld ? WithheldArguments : c.ArgumentsJson,
                 State = c.State,
                 Outcome = c.Outcome,
                 Content = usable ? c.Content : null,
@@ -139,7 +144,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 SharedWith = [.. c.SharedWith],
                 GuestVisible = c.GuestVisible,
                 Truncated = c.Truncated,
-                Withheld = c.State == StepCallState.Done && !usable,
+                Withheld = withheld,
             };
         })],
     };

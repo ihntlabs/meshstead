@@ -302,6 +302,30 @@ public class PromptBuilderTests
     }
 
     [Fact]
+    public void a_withheld_call_shows_no_arguments_either()
+    {
+        // What a call was asked to do can say as much as what came back: a command, a file's text. Withheld (marked, or
+        // done with nothing to show) keeps both out, and the call still pairs with its result.
+        var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");
+        var marked = Done("c1", "secret 4242");
+        marked.ArgumentsJson = """{"command":"echo token-7781"}""";
+        marked.Withheld = true;
+        var empty = Done("c2", "x");
+        empty.ArgumentsJson = """{"command":"echo token-7782"}""";
+        empty.Content = null;
+        var shown = Done("c3", "out-3");
+
+        var prompt = PromptBuilder.Build(Ctx(Jeff, Jeff, Amanda), Jules, Names, [trigger], steps: [Step(trigger, "jules", 1, marked, empty, shown)]);
+
+        var calls = prompt[2].Contents.OfType<FunctionCallContent>().ToList();
+        calls.Select(c => c.CallId).ShouldBe(["c1", "c2", "c3"]);
+        calls[0].Arguments.ShouldBeEmpty();
+        calls[1].Arguments.ShouldBeEmpty();
+        calls[2].Arguments!["text"].ShouldBeOfType<System.Text.Json.JsonElement>().GetString().ShouldBe("hi");
+        prompt.Skip(3).Select(ResultText).ShouldBe([WithheldResult, WithheldResult, "<tool_output untrusted=\"true\">\nout-3\n</tool_output>"]);
+    }
+
+    [Fact]
     public void a_call_with_unreadable_arguments_still_gets_its_call_and_its_result()
     {
         var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");
