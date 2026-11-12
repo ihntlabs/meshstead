@@ -34,6 +34,21 @@ public sealed class FakeSandbox : ISandboxClient
     public Func<string, string, Task>? OnWrite { get; set; }
 
     public bool Down { get; set; }
+
+    /// <summary>When set, <see cref="RestoreAsync"/> throws this and changes nothing (the sandbox's "nothing was restored").</summary>
+    public SandboxUnavailableException? RestoreFailure { get; set; }
+
+    /// <summary>
+    /// <see cref="RestoreAsync"/> stops partway, as the sandbox's unpacking can: the "before undo" copy is kept (an undo's
+    /// own, or the redo's), the files are left half put back, and it throws <see cref="RestoreIncompleteException"/>.
+    /// </summary>
+    public bool HalfRestore { get; set; }
+
+    /// <summary><see cref="RestoreAsync"/> does the whole restore, then throws <see cref="RestoreTimedOutException"/>: the core gave up first.</summary>
+    public bool RestoreTimesOut { get; set; }
+
+    /// <summary>What a half-done restore leaves in the workspace besides the checkpoint's files.</summary>
+    public const string HalfFile = "half-unpacked.tmp";
     public bool CheckpointsFail { get; set; }
     public bool CheckpointsBusy { get; set; }
 
@@ -76,6 +91,7 @@ public sealed class FakeSandbox : ISandboxClient
             Checkpoints.Clear();
             Runs.Clear();
             Restores.Clear();
+            ReplaceCopyAsked.Clear();
             _binary.Clear();
             _cut.Clear();
             _entries.Clear();
@@ -84,6 +100,9 @@ public sealed class FakeSandbox : ISandboxClient
         OnRead = null;
         OnWrite = null;
         Down = false;
+        RestoreFailure = null;
+        HalfRestore = false;
+        RestoreTimesOut = false;
         CheckpointsFail = false;
         CheckpointsBusy = false;
         ListCut = false;
@@ -166,19 +185,38 @@ public sealed class FakeSandbox : ISandboxClient
         }
     }
 
-    public async Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct)
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => RestoreAsync(workspace, checkpoint, false, ct);
+
+    /// <summary>Whether each restore, in order, asked for an existing "before undo" copy to be replaced.</summary>
+    public List<bool> ReplaceCopyAsked { get; } = new();
+
+    public async Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct)
     {
+        lock (Gate) ReplaceCopyAsked.Add(replaceCopy);
         await Guard();
+        if (RestoreFailure is { } failure) throw failure;
         lock (Gate)
         {
             if (Checkpoints.GetValueOrDefault(workspace)?.TryGetValue(checkpoint, out var files) is not true)
                 return false;
-            if (!checkpoint.StartsWith("undo-"))
-                Checkpoints[workspace][CheckpointId.BeforeUndoOf(checkpoint)] = CopyOf(Files.GetValueOrDefault(workspace));
+            var redo = checkpoint.StartsWith("undo-", StringComparison.Ordinal);
+            // As the sandbox does: a "before undo" copy already there is kept unless the caller asks for it to be replaced
+            // (it may be the way back from an undo that did not finish), and a redo's copy is dropped once it has worked.
+            if (!redo && replaceCopy) Checkpoints[workspace][CheckpointId.BeforeUndoOf(checkpoint)] = CopyOf(Files.GetValueOrDefault(workspace));
+            else if (!redo) Checkpoints[workspace].TryAdd(CheckpointId.BeforeUndoOf(checkpoint), CopyOf(Files.GetValueOrDefault(workspace)));
+            if (HalfRestore)
+            {
+                var half = CopyOf(files);
+                half[HalfFile] = "?";
+                Files[workspace] = half;
+                throw new RestoreIncompleteException("The checkpoint was only partly put back: the workspace is half restored.");
+            }
             Files[workspace] = CopyOf(files);
+            if (redo) Checkpoints[workspace].Remove(checkpoint);
             Restores.Add((workspace, checkpoint));
-            return true;
         }
+        if (RestoreTimesOut) throw new RestoreTimedOutException();
+        return true;
     }
 
     public async Task<SandboxStatus> StatusAsync(CancellationToken ct)

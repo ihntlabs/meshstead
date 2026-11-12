@@ -11,6 +11,8 @@ public sealed class FakeRunner : ISandboxRunner
 
     public ConcurrentQueue<RunSpec> Runs { get; } = new();
     public ConcurrentQueue<(string Workspace, string Checkpoint)> Restores { get; } = new();
+    /// <summary>Whether each restore, in order, was asked to replace an existing "before undo" copy.</summary>
+    public ConcurrentQueue<bool> ReplaceCopy { get; } = new();
     public int StatusCalls => _statusCalls;
 
     /// <summary>What <see cref="RestoreAsync"/> answers.</summary>
@@ -36,9 +38,10 @@ public sealed class FakeRunner : ISandboxRunner
             : Task.FromResult(new RunResult(0, "", "", false, false));
     }
 
-    public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct)
+    public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct)
     {
         Restores.Enqueue((workspace, checkpoint));
+        ReplaceCopy.Enqueue(replaceCopy);
         if (Throws is not null) throw Throws;
         return Task.FromResult(CheckpointExists);
     }

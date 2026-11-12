@@ -233,6 +233,7 @@ public sealed class WriteFileTool : ITool
         if (await Workspaces.GuestBlockedBeforeChangeAsync(workspace, services, ct))
             return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         await Workspaces.TaintAsync(workspace, services, ct);
+        var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         WriteFileResult result;
         try
         {
@@ -243,7 +244,7 @@ public sealed class WriteFileTool : ITool
         {
             return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
         }
-        await Workspaces.NoteCheckpointAsync(ctx, workspace, result.Checkpoint, services, ct);
+        await Workspaces.NoteUndoPointAsync(ctx, workspace, result.Checkpoint, firstChange, services, ct);
 
         // Characters as a person counts them: one emoji is one, though UTF-16 holds it in two units.
         var characters = file.Content.EnumerateRunes().Count();

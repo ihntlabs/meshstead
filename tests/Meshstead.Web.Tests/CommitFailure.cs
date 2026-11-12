@@ -25,12 +25,29 @@ public sealed class CommitFailure : IDocumentSessionListener
     /// <summary>Fails the next commit that stores a <typeparamref name="T"/> document.</summary>
     public void ArmDocuments<T>() { lock (_lock) { _document = u => u.AllChangedFor<T>().Any() || u.UpdatesFor<T>().Any(); _fired = 0; } }
 
-    public void Disarm() { lock (_lock) { _match = null; _document = null; _fired = 0; } }
+    public void Disarm() { lock (_lock) { _match = null; _document = null; _fired = 0; _insert = null; _update = null; } }
+
+    private Func<object, bool>? _insert;
+
+    /// <summary>
+    /// Fails every commit that inserts a document matching <paramref name="match"/>, until disarmed, with an error that is
+    /// not a lost race (the store being unusable, say): nothing is written.
+    /// </summary>
+    public void ArmInsert(Func<object, bool> match) { lock (_lock) _insert = match; }
+
+    private Func<object, bool>? _update;
+
+    /// <summary>As <see cref="ArmInsert"/>, for commits that update a matching document.</summary>
+    public void ArmUpdate(Func<object, bool> match) { lock (_lock) _update = match; }
 
     public Task BeforeSaveChangesAsync(IDocumentSession session, CancellationToken token)
     {
         lock (_lock)
         {
+            if (_insert is { } insert && session.PendingChanges.Inserts().Any(insert))
+                throw new InvalidOperationException("Test: the store refused this insert.");
+            if (_update is { } update && session.PendingChanges.Updates().Any(update))
+                throw new InvalidOperationException("Test: the store refused this update.");
             if (_document is { } stores)
             {
                 if (!stores(session.PendingChanges)) return Task.CompletedTask;

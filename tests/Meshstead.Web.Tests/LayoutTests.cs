@@ -125,7 +125,7 @@ public partial class LayoutTests
         TypedRead().Match("await session.Query<Person>().ToListAsync()").Groups[4].Value.ShouldBe("Person");
         TypedRead().Match("session.LoadAsync<Meshstead.Circles.Circle>(id)").Groups[4].Value.ShouldBe("Circle");
 
-        string[] own = ["Artifact", "SharedList", "ToolRun", "WorkspaceTaint"];
+        string[] own = ["Artifact", "SharedList", "ToolRun", "WorkspaceTaint", "WorkspaceCheckpoint"];
         var root = RepoRoot();
         var offenders = Directory.EnumerateFiles(Path.Combine(root, "src", "Meshstead.Tools"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
@@ -133,7 +133,7 @@ public partial class LayoutTests
             .Where(x => !own.Contains(x.Type))
             .Select(x => $"{x.File} reads {x.Type}")
             .ToList();
-        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint); people, circles and rooms reach it as a CircleSnapshot.");
+        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint, WorkspaceCheckpoint); people, circles and rooms reach it as a CircleSnapshot.");
     }
 
     private const string ListStoreFile = "src/Meshstead.Tools/Lists/ListStore.cs";
@@ -176,6 +176,27 @@ public partial class LayoutTests
 
         offenders.ShouldBeEmpty("Artifacts are read only through ArtifactStore, which applies VisibilityPolicy for the whole audience. "
             + "These files read Artifact:\n" + string.Join("\n", offenders));
+    }
+
+    private const string CheckpointStoreFile = "src/Meshstead.Tools/Sandbox/CheckpointStore.cs";
+
+    [Fact]
+    public void checkpoints_are_queried_only_by_the_checkpoint_store()
+    {
+        var root = RepoRoot();
+        File.Exists(Path.Combine(root, CheckpointStoreFile)).ShouldBeTrue($"{CheckpointStoreFile} moved; update this guard");
+        bool ReadsCheckpoints(string text) => TypedRead().Matches(text).Any(m => m.Groups[4].Value == "WorkspaceCheckpoint");
+        // The pattern must recognise the store's own reads, or the guard below passes vacuously.
+        ReadsCheckpoints(File.ReadAllText(Path.Combine(root, CheckpointStoreFile))).ShouldBeTrue("the pattern no longer matches the checkpoint store's own reads");
+
+        var offenders = SourceFiles(root)
+            .Select(f => Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/'))
+            .Where(f => f != CheckpointStoreFile && ReadsCheckpoints(File.ReadAllText(Path.Combine(root, f))))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        offenders.ShouldBeEmpty("Checkpoint records are read only through CheckpointStore, which decides who may see, undo and redo them. "
+            + "These files read WorkspaceCheckpoint:\n" + string.Join("\n", offenders));
     }
 
     private const string WorkspacesFile = "src/Meshstead.Tools/Sandbox/Workspaces.cs";

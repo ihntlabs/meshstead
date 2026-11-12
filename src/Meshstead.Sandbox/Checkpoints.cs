@@ -9,8 +9,12 @@ namespace Meshstead.Sandbox;
 /// <summary>
 /// A restore that did not happen, or did not finish. Its message is one of the fixed texts on <see cref="Checkpoints"/>
 /// (at most naming the checkpoint id, which is checked), so the API may pass it on; it carries no cause.
+/// <see cref="HalfRestored"/>: unpacking started and did not finish, so the workspace's files were changed.
 /// </summary>
-sealed class CheckpointFailedException(string message) : Exception(message);
+sealed class CheckpointFailedException(string message, bool halfRestored = false) : Exception(message)
+{
+    public bool HalfRestored { get; } = halfRestored;
+}
 
 /// <summary>
 /// A workspace's undo points. Each is <c>/checkpoints/&lt;id&gt;.tar.gz</c> in the workspace's own checkpoint volume
@@ -153,19 +157,24 @@ sealed class Checkpoints(
     /// Puts the workspace back as it was at checkpoint <paramref name="id"/>. False when there is no such checkpoint:
     /// having touched nothing when that is seen before the restore starts, which is the usual case. When it is gone only
     /// once the restore has started (deleted outside this process in the moment between), the container has already been
-    /// removed and the "before undo" copy written, but the workspace's files are as they were. Removes the workspace's
-    /// container first (ending whatever runs in it, without waiting).
+    /// removed, but the workspace's files are as they were (and the "before undo" copy it wrote is dropped). Removes the
+    /// workspace's container first (ending whatever runs in it, without waiting).
     /// <paramref name="ct"/> is honoured up to then; from there the restore runs to its end, so a caller that gave up
     /// cannot leave the files half restored. Unless <paramref name="id"/> is itself an undo point, the present state is
     /// first saved as <see cref="CheckpointId.BeforeUndoOf"/>, which a redo restores; when that fails nothing is
-    /// deleted. Failures throw <see cref="CheckpointFailedException"/>.
+    /// deleted. A copy that is already there is kept unless <paramref name="replaceCopy"/> asks for it to be replaced:
+    /// it may have been left by an undo of this checkpoint that did not finish, and hold the way back from it. Restoring an undo point drops it once the restore has worked; a restore
+    /// that changed nothing drops the copy it wrote. Failures throw <see cref="CheckpointFailedException"/>, marked
+    /// <see cref="CheckpointFailedException.HalfRestored"/> when the files were changed.
     /// </summary>
-    public async Task<bool> RestoreAsync(string workspace, string id, CancellationToken ct)
+    public async Task<bool> RestoreAsync(string workspace, string id, bool replaceCopy, CancellationToken ct)
     {
         Check(id);
         ct.ThrowIfCancellationRequested();
         var committed = false;
         var emptying = false;
+        // Set when this restore wrote the "before undo" copy, not when it found one kept by an earlier restore.
+        var copied = false;
         try
         {
             if (!await HasAsync(workspace, id, ct)) return false;
@@ -176,24 +185,36 @@ sealed class Checkpoints(
                 if (!id.StartsWith("undo-", StringComparison.Ordinal))
                 {
                     await delays.BeforeSnapshotAsync();
-                    var saved = await SnapshotAsync(workspace, CheckpointId.BeforeUndoOf(id), replace: true, keep: 0, RestoreStepTimeout,
+                    // A copy already there may have been kept by an undo of this checkpoint that did not finish: it holds the
+                    // state from before that undo, and is the only way back to it. It is replaced only when the caller asks
+                    // (the core does when its records show no such undo, so a leftover is never trusted). A redo drops it
+                    // once used, and a restore that changed nothing drops the copy it wrote.
+                    var saved = await SnapshotAsync(workspace, CheckpointId.BeforeUndoOf(id), replace: replaceCopy, keep: 0, RestoreStepTimeout,
                         CancellationToken.None);
-                    if (saved != 0)
+                    if (saved != 0 && saved != AlreadyThere)
                     {
                         log.LogError("Restore in {Workspace}: the before-undo snapshot failed, exit {ExitCode}", workspace, saved);
                         throw new CheckpointFailedException(NothingRestored);
                     }
+                    copied = saved == 0;
                 }
                 await delays.BeforeRestoreAsync();
                 emptying = true;
                 var restored = await RunHelperAsync(workspace, HelperAccess.Restore, ["sh", "-c", RestoreScript, "sh", id],
                     RestoreStepTimeout, CancellationToken.None);
-                if (restored == NotThere) return false;
+                if (restored == NotThere)
+                {
+                    if (copied) await DropAsync(workspace, CheckpointId.BeforeUndoOf(id));
+                    return false;
+                }
                 if (restored != 0)
                 {
                     log.LogError("Restore in {Workspace}: unpacking failed, exit {ExitCode}", workspace, restored);
-                    throw new CheckpointFailedException(RestoreIncomplete(id));
+                    throw new CheckpointFailedException(RestoreIncomplete(id), halfRestored: true);
                 }
+                // A redo: the copy has done its work. Kept, it would be found by the next undo of this checkpoint in place
+                // of the state that undo should save.
+                if (id.StartsWith("undo-", StringComparison.Ordinal)) await DropAsync(workspace, id);
                 return true;
             }, ct);
         }
@@ -209,7 +230,25 @@ sealed class Checkpoints(
         {
             // The engine's own text may say anything; the caller gets a fixed one.
             log.LogError("Restore in {Workspace} failed: {ExceptionType}", workspace, e.GetType().Name);
-            throw new CheckpointFailedException(emptying ? RestoreIncomplete(id) : NothingRestored);
+            if (emptying) throw new CheckpointFailedException(RestoreIncomplete(id), halfRestored: true);
+            // Nothing was restored, so the copy this restore wrote holds the files as they are: no way back is needed.
+            if (copied) await DropAsync(workspace, CheckpointId.BeforeUndoOf(id));
+            throw new CheckpointFailedException(NothingRestored);
+        }
+    }
+
+    /// <summary>Deletes a "before undo" copy. A failure is logged and does not fail the restore it follows.</summary>
+    private async Task DropAsync(string workspace, string name)
+    {
+        try
+        {
+            var exit = await RunHelperAsync(workspace, HelperAccess.Snapshot, ["rm", "-f", "--", $"{HelperFlags.CheckpointsPath}/{name}.tar.gz"],
+                ShortStepTimeout, CancellationToken.None);
+            if (exit != 0) log.LogWarning("Restore in {Workspace}: could not drop a before-undo copy, exit {ExitCode}", workspace, exit);
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("Restore in {Workspace}: could not drop a before-undo copy: {ExceptionType}", workspace, e.GetType().Name);
         }
     }
 
@@ -217,9 +256,21 @@ sealed class Checkpoints(
     private async Task<bool> HasAsync(string workspace, string id, CancellationToken ct)
     {
         if (!await containers.VolumeExistsAsync(SandboxNames.CheckpointVolume(settings.Prefix, workspace), ct)) return false;
-        return await RunHelperAsync(workspace, HelperAccess.Look, ["test", "-f", $"{HelperFlags.CheckpointsPath}/{id}.tar.gz"],
-            ShortStepTimeout, ct) == 0;
+        return PresenceOf(await RunHelperAsync(workspace, HelperAccess.Look, ["test", "-f", $"{HelperFlags.CheckpointsPath}/{id}.tar.gz"],
+            ShortStepTimeout, ct));
     }
+
+    /// <summary>
+    /// The helper's <c>test -f</c>: 0 there, 1 not there. Anything else is a fault, never an absence: to the core a checkpoint
+    /// called absent is gone for good (a redo then records its way back as lost), so a helper that couldn't look throws, and
+    /// the restore fails as nothing restored.
+    /// </summary>
+    internal static bool PresenceOf(int exit) => exit switch
+    {
+        0 => true,
+        1 => false,
+        _ => throw new InvalidOperationException($"The look at the checkpoint volume exited {exit}."),
+    };
 
     /// <summary>
     /// Both volumes, labelled as the workspace's, so a helper's mount never makes one unlabelled. A brand-new workspace

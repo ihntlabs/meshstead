@@ -3,6 +3,7 @@ using Marten;
 using Meshstead.Circles;
 using Meshstead.Sandbox.Protocol;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Tools;
 
@@ -14,10 +15,10 @@ public sealed record Workspace(string Key, Scope Scope);
 /// workspace per person per agent when the turn speaks to one person; the room's when it speaks to a group (main §4).
 /// The workspace comes from the turn alone: no argument a model sends can name one.
 /// <para>
-/// The order of the steps is fixed, so later tasks fill them in without changing any tool. A changing tool calls
-/// <see cref="TaintAsync"/>, then the sandbox, then <see cref="NoteCheckpointAsync"/>, then <see cref="VisibilityAsync"/>
-/// for its result. A reading tool calls the sandbox, then <see cref="VisibilityAsync"/>. The visibility is always read
-/// after the sandbox call.
+/// The order of the steps is fixed. A changing tool calls <see cref="TaintAsync"/>, then <see cref="NoteChangeAsync"/>,
+/// then the sandbox, then <see cref="NoteUndoPointAsync"/>, then <see cref="VisibilityAsync"/> for its result. A reading
+/// tool calls the sandbox, then <see cref="VisibilityAsync"/>. The visibility is always read after the sandbox call. An
+/// undo or restore never touches the taint: what a workspace has been given stays given.
 /// </para>
 /// <para>
 /// What a workspace has been given follows what comes out of it (<see cref="WorkspaceTaint"/>): a changing call adds its
@@ -139,9 +140,46 @@ public static class Workspaces
         _ => false,
     };
 
-    /// <summary>Records what became of this turn's undo point, after a change (Task 13). Nothing yet.</summary>
-    public static Task NoteCheckpointAsync(TurnContext ctx, Workspace workspace, CheckpointState state, IServiceProvider services,
-        CancellationToken ct) => Task.CompletedTask;
+    /// <summary>What a changing call answers when its turn's checkpoint record can't be written: the change is not made.</summary>
+    public const string CheckpointRecordFailedText = "The undo record couldn't be written, so nothing was changed.";
+
+    /// <summary>
+    /// Records, before the sandbox is called, that this turn is changing the workspace (<see cref="CheckpointStore.NoteChangeAsync"/>):
+    /// a change nobody can see in the undo list must not happen. When the record can't be written this throws a
+    /// <see cref="WorkspaceRecordException"/> saying <see cref="CheckpointRecordFailedText"/>, and the change is not made.
+    /// True when this is the turn's first change, which <see cref="NoteUndoPointAsync"/> is then told.
+    /// </summary>
+    public static async Task<bool> NoteChangeAsync(TurnContext ctx, Workspace workspace, IServiceProvider services, CancellationToken ct)
+    {
+        try
+        {
+            return await services.GetRequiredService<CheckpointStore>().NoteChangeAsync(ctx, workspace, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            throw new WorkspaceRecordException(CheckpointRecordFailedText, e);
+        }
+    }
+
+    /// <summary>
+    /// Records what became of this turn's undo point, after the sandbox call (<see cref="CheckpointStore.NoteUndoPointAsync"/>).
+    /// The change has been made whatever happens here: a failure is logged with the turn's id and the call carries on. The
+    /// record then stays Pending, which is treated as having no undo point.
+    /// </summary>
+    public static async Task NoteUndoPointAsync(TurnContext ctx, Workspace workspace, CheckpointState state, bool firstChange,
+        IServiceProvider services, CancellationToken ct)
+    {
+        try
+        {
+            // Not the call's token: the change has been made, and what became of its undo point must be kept.
+            await services.GetRequiredService<CheckpointStore>().NoteUndoPointAsync(ctx.Turn.Value, state, firstChange, CancellationToken.None);
+        }
+        catch (Exception e)
+        {
+            services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(Workspaces))
+                .LogError(e, "The undo point of turn {TurnId} could not be recorded", ctx.Turn.Value);
+        }
+    }
 
     /// <summary>
     /// Who may see what came out of the workspace: its scope, and the tags of everything written into it as they are now.
