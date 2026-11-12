@@ -219,9 +219,11 @@ test('only_the_person_who_asked_can_approve', async () => {
     await expect(julesSaid(who.page).filter({ hasText: 'Deleted “Shopping”' })).toBeVisible()
   }
 
-  // The echo provider reports no tokens, so there is nothing to show, and no error either.
+  // The echo provider reports no tokens: its calls are counted with nothing against them, and no error either.
+  // (Wait for the row: before the list has loaded the page shows a skeleton, not a verdict.)
   await jeff.page.goto('/admin/usage')
-  await expect(jeff.page.getByText('No model calls in the last 30 days.')).toBeVisible()
-  await expect(jeff.page.locator('[data-row]')).toHaveCount(0)
+  await expect(jeff.page.locator('[data-row]').first()).toContainText('echo / echo-1')
+  await expect(jeff.page.getByText('No model calls in the last 30 days.')).toHaveCount(0)
+  await expect(jeff.page.locator('[data-total] td').last()).toHaveText('0')
   await expect(jeff.page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0)
 })
