@@ -146,7 +146,9 @@ says so (`DurabilityMode.Solo`). Two things hold anyway, and two do not:
 
 **Upgrading an install from before `Meshstead:PublicUrl` existed?** Follow "Upgrading an install
 from before the public address" below instead of the general steps: the new image will not start
-(and, with `restart: unless-stopped`, crash-loops) until `deploy/.env` has the public address.
+(and, with `restart: unless-stopped`, crash-loops) until `deploy/.env` has the public address. Do steps 1
+and 2 of "Upgrading an existing install to this version" before it: without the sandbox settings, no
+`docker compose` command runs, `backup.sh` included.
 
 **Upgrades apply database changes at startup** (Identity migrations and the Marten schema). Take a
 backup first:
@@ -184,8 +186,13 @@ Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the u
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up.
 
 **Upgrading an existing install to this version.** This version adds the sandbox: workspaces where an agent
-runs commands and keeps files, with undo. (Coming from a version without tools and approvals? Do "Upgrading an
-install from before tools and approvals" below first.) Once, in this order, from the repo root:
+runs commands and keeps files, with undo. Once, in this order, from the repo root.
+
+**Coming from an older version, do steps 1 and 2 here first, whatever else you follow.** From this version on,
+`deploy/compose.yaml` refuses to run without the four sandbox settings, and every older note below runs
+`docker compose` (through `backup.sh` or directly). So: steps 1 and 2 here; then the older note you need
+("Upgrading an install from before tools and approvals", and before that, if it applies, "Upgrading an install
+from before the public address"); then steps 3 and 4 here.
 
 1. **Prepare the host.** The new `sandbox` service drives a rootless Podman owned by a `meshstead-sandbox` user, with
    the runtime image built in that user's storage. If your host has no Podman, install it before upgrading. Then do
@@ -228,7 +235,9 @@ What else changes, none of which asks anything of you:
   and lists a page's links before its text.
 
 **Upgrading an install from before tools and approvals.** That version added tools, approvals, model keys and
-summaries. (Coming from before `Meshstead:PublicUrl` existed? Do "Upgrading an install from before the
+summaries. Do steps 1 and 2 of "Upgrading an existing install to this version" first (its sandbox settings), and
+its steps 3 and 4 after this; where this note says `docker compose up -d core`, run `docker compose up -d --build`
+instead, so the sandbox starts with the core. (Coming from before `Meshstead:PublicUrl` existed? Do "Upgrading an install from before the
 public address" below first.) Once, in this order, from the repo root:
 
 1. Back up: `./deploy/backup.sh`.
@@ -256,7 +265,9 @@ upgrade can ask of you. Instead, every message that can wait carries a stable na
 `every_durable_message_type_carries_an_alias`), so a waiting message is found again after an upgrade,
 whatever moves in the code. `RunTurn` keeps its original name for the same reason.
 
-**Upgrading an install from before the public address.** Once, in this order, from the repo root.
+**Upgrading an install from before the public address.** Once, in this order, from the repo root, after
+steps 1 and 2 of "Upgrading an existing install to this version" (its sandbox settings). Where it says
+`docker compose up -d core`, run `docker compose up -d --build`, so the sandbox starts with the core.
 
 1. Add the public address to `deploy/.env`, before building or starting anything. The app refuses to
    start without it:
@@ -320,7 +331,8 @@ repo root:
    ./deploy/backup.sh
    ```
 
-2. Pull the new code, then edit `deploy/.env`. Rename every `Porchlight__` key to `Meshstead__`
+2. Pull the new code, then edit `deploy/.env`: add the four sandbox settings (steps 1 and 2 of "Upgrading an
+   existing install to this version"; no `docker compose` command runs without them), and rename every `Porchlight__` key to `Meshstead__`
    (`Porchlight__PublicUrl` becomes `Meshstead__PublicUrl`, and so on), and add the old names so the
    install finds its data. Replace `porchlight` below only if your install used something else:
 
