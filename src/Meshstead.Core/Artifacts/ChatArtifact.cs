@@ -1,4 +1,3 @@
-using System.Text.Json;
 using JasperFx.Events;
 using Marten.Events.Projections;
 using Meshstead.Rooms;
@@ -54,8 +53,8 @@ public sealed class ChatArtifact
 /// </summary>
 public sealed partial class ChatArtifactProjection : MultiStreamProjection<ChatArtifact, string>
 {
-    // A stored part with no id at all still routes somewhere (and projects nothing) instead of failing the slice.
-    public ChatArtifactProjection() => Identity<TurnPartAdded>(e => e.PartId ?? "");
+    // A stored part with no id at all projects nothing, and its append still commits (TurnPartTests pins this).
+    public ChatArtifactProjection() => Identity<TurnPartAdded>(e => e.PartId);
 
     public override ChatArtifact? Evolve(ChatArtifact? snapshot, string id, IEvent e)
     {
@@ -66,7 +65,8 @@ public sealed partial class ChatArtifactProjection : MultiStreamProjection<ChatA
             || !ArtifactIds.IsValid(part.PartId)
             || FilePartData.TryParse(part.DataJson) is not { } data
             // The bytes are kept under the data's id: a part naming another one would serve a file that is not its own.
-            || data.ArtifactId != part.PartId)
+            || data.ArtifactId != part.PartId
+            || DisplayWord(data.Display) is not { } display)
             return snapshot;
 
         return new ChatArtifact
@@ -81,7 +81,7 @@ public sealed partial class ChatArtifactProjection : MultiStreamProjection<ChatA
             MediaType = data.MediaType,
             Size = data.Size,
             Sha256 = data.Sha256,
-            Display = JsonNamingPolicy.CamelCase.ConvertName(data.Display.ToString()),
+            Display = display,
             Source = data.Source,
             ProvenanceClass = data.Provenance.Class,
             ProvenanceBy = data.Provenance.By,
@@ -95,4 +95,14 @@ public sealed partial class ChatArtifactProjection : MultiStreamProjection<ChatA
             At = part.At,
         };
     }
+
+    // Spelled out, so renaming an enum member can never change what is stored. TryParse accepts only these three; anything
+    // else would project nothing rather than throw.
+    private static string? DisplayWord(FileDisplay display) => display switch
+    {
+        FileDisplay.Image => "image",
+        FileDisplay.Text => "text",
+        FileDisplay.Download => "download",
+        _ => null,
+    };
 }

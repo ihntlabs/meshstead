@@ -20,12 +20,12 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private sealed record Seeded(Guid Owner, Guid Member, Guid Guest, Guid Circle, Guid Room, Guid Thread, Guid OtherThread);
+    private sealed record Seeded(Guid Owner, Guid Member, Guid Guest, Guid Circle, Guid Room, Guid Thread, Guid OtherRoom, Guid OtherThread);
 
     private async Task<Seeded> SeedAsync()
     {
         var fam = await f.FamilyAsync();
-        return new Seeded(fam.Jeff, fam.Amanda, fam.Gus, await f.CircleOfAsync(fam.Jeff), fam.G, fam.GThread, fam.PJThread);
+        return new Seeded(fam.Jeff, fam.Amanda, fam.Gus, await f.CircleOfAsync(fam.Jeff), fam.G, fam.GThread, fam.PJ, fam.PJThread);
     }
 
     private static FilePartData FileData(string id, string title = "notes.txt", long size = 12) =>
@@ -136,6 +136,11 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         a.ProvenanceTool.ShouldBe("web_fetch");
         a.Display.ShouldBe("download");
         a.Source.ShouldBeFalse();
+
+        var image = ArtifactIds.New();
+        await AppendAsync(s.Thread, Part(Guid.NewGuid(), image, $"room:{s.Room}",
+            (FileData(image) with { Source = false, MediaType = "image/png", Display = FileDisplay.Image }).ToJson()));
+        (await LoadAsync(image)).ShouldNotBeNull().Display.ShouldBe("image");
     }
 
     [Fact]
@@ -179,6 +184,8 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
             // An id that is not 32 lowercase hex characters, even with data that names it.
             Part(turn, upper, room, dataJson: FileData(other).ToJson().Replace(other, upper, StringComparison.Ordinal)),
             Part(turn, "../" + ArtifactIds.New(), room),
+            // No id at all: the append commits and it projects nothing.
+            Part(turn, ArtifactIds.New(), room) with { PartId = null! },
         };
 
         await AppendAsync(s.Thread, bad);
@@ -368,6 +375,57 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         (await ForViewerAsync(s.OtherThread, rooms, s.Owner, circle)).ShouldBeNull();
         (await ForViewerAsync(s.Thread, ArtifactIds.New(), s.Owner, circle)).ShouldBeNull();
         (await ForViewerAsync(s.Thread, rooms.ToUpperInvariant(), s.Owner, circle)).ShouldBeNull();
+        (await ForViewerAsync(Guid.NewGuid(), rooms, s.Owner, circle)).ShouldBeNull();
+    }
+
+    private Task<IReadOnlyList<ChatArtifact>> ListAsync(Guid thread, Guid viewer, CircleSnapshot circle) =>
+        InScopeAsync(sp => sp.GetRequiredService<ChatArtifactStore>().ListForViewerAsync(thread, new PersonId(viewer), circle, CancellationToken.None));
+
+    private async Task SetRoomPeopleAsync(Guid admin, Guid room, params Guid[] people) =>
+        await f.Host.Scenario(s => { s.AsPerson(admin); s.Put.Json(people).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
+
+    [Fact]
+    public async Task a_room_part_shared_with_someone_outside_the_room_is_not_theirs()
+    {
+        var s = await SeedAsync();
+        // The owner's private room: the member is in the circle, not in this room.
+        var privateRoom = s.OtherRoom;
+        var id = ArtifactIds.New();
+        await AppendAsync(s.OtherThread, Part(Guid.NewGuid(), id, $"room:{privateRoom}", sharedWith: [s.Member]));
+        var circle = await CircleAsync(s.Circle);
+        var a = (await LoadAsync(id)).ShouldNotBeNull();
+
+        // Control: someone in the room gets it.
+        (await ForViewerAsync(s.OtherThread, id, s.Owner, circle)).ShouldNotBeNull();
+        (await ListAsync(s.OtherThread, s.Owner, circle)).Select(x => x.Id).ShouldBe([id]);
+
+        // The share alone would let the member see it; the room is what keeps it from them.
+        VisibilityPolicy.CanSee(new PersonId(s.Member), ChatArtifactStore.VisibilityOf(a), circle).ShouldBeTrue();
+        (await ForViewerAsync(s.OtherThread, id, s.Member, circle)).ShouldBeNull();
+        (await ListAsync(s.OtherThread, s.Member, circle)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_person_part_s_owner_who_left_the_room_no_longer_gets_it()
+    {
+        var s = await SeedAsync();
+        var id = ArtifactIds.New();
+        await AppendAsync(s.Thread, Part(Guid.NewGuid(), id, $"person:{s.Member}"));
+
+        // Control: while in the room, the member gets their own part.
+        var before = await CircleAsync(s.Circle);
+        (await ForViewerAsync(s.Thread, id, s.Member, before)).ShouldNotBeNull();
+        (await ListAsync(s.Thread, s.Member, before)).Select(x => x.Id).ShouldBe([id]);
+
+        await SetRoomPeopleAsync(s.Owner, s.Room, s.Owner);
+        var after = await CircleAsync(s.Circle);
+        after.RoomMembers[new RoomId(s.Room)].ShouldNotContain(new PersonId(s.Member));
+
+        // The part is still theirs by scope; they are no longer in the room it was shared in.
+        var a = (await LoadAsync(id)).ShouldNotBeNull();
+        VisibilityPolicy.CanSee(new PersonId(s.Member), ChatArtifactStore.VisibilityOf(a), after).ShouldBeTrue();
+        (await ForViewerAsync(s.Thread, id, s.Member, after)).ShouldBeNull();
+        (await ListAsync(s.Thread, s.Member, after)).ShouldBeEmpty();
     }
 
     [Fact]

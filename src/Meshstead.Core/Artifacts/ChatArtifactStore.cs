@@ -5,17 +5,20 @@ using Meshstead.Rooms;
 namespace Meshstead.Artifacts;
 
 /// <summary>
-/// The one place <see cref="ChatArtifact"/> is read. A viewer gets a file only when it is in the thread asked about and
-/// <see cref="VisibilityPolicy.CanSee"/> lets them see it against the circle as it is now. A missing id, an id from another
-/// thread, one they may not see and text that is not an id all answer null, and are never told apart: the id is not a
-/// capability. Registered scoped.
+/// The one place <see cref="ChatArtifact"/> is read. A viewer gets a file only when all of these hold, against the circle as
+/// it is now: the thread is in that circle and the viewer is in its room; the file is in that thread; and
+/// <see cref="VisibilityPolicy.CanSee"/> lets them see it. The room check is the store's own: <c>CanSee</c> alone lets a
+/// room-scoped record through to anyone it is shared with, and a person-scoped one through to its owner after they leave.
+/// A missing id, an id from another thread, a thread they are not in, one they may not see and text that is not an id
+/// all answer null (or nothing in a list), and are never told apart: the id is not a capability. The HTTP routes check the
+/// viewer's thread too (defence in depth); this check does not rely on them. Registered scoped.
 /// </summary>
 public sealed class ChatArtifactStore(IQuerySession session)
 {
     /// <summary>The file, or null unless <paramref name="id"/> is an artifact id, it is in <paramref name="threadId"/> and the viewer may see it.</summary>
     public async Task<ChatArtifact?> ForViewerAsync(Guid threadId, string id, PersonId viewer, CircleSnapshot circle, CancellationToken ct)
     {
-        if (!ArtifactIds.IsValid(id)) return null;
+        if (!ArtifactIds.IsValid(id) || !await InThreadRoomAsync(threadId, viewer, circle, ct)) return null;
         var artifact = await session.LoadAsync<ChatArtifact>(id, ct);
         return artifact is not null && artifact.ThreadId == threadId && VisibilityPolicy.CanSee(viewer, VisibilityOf(artifact), circle)
             ? artifact
@@ -25,6 +28,7 @@ public sealed class ChatArtifactStore(IQuerySession session)
     /// <summary>The thread's files the viewer may see, in the chat's order (oldest first).</summary>
     public async Task<IReadOnlyList<ChatArtifact>> ListForViewerAsync(Guid threadId, PersonId viewer, CircleSnapshot circle, CancellationToken ct)
     {
+        if (!await InThreadRoomAsync(threadId, viewer, circle, ct)) return [];
         var all = await session.Query<ChatArtifact>().Where(a => a.ThreadId == threadId).OrderBy(a => a.Seq).ToListAsync(ct);
         return [.. all.Where(a => VisibilityPolicy.CanSee(viewer, VisibilityOf(a), circle))];
     }
@@ -37,6 +41,16 @@ public sealed class ChatArtifactStore(IQuerySession session)
     {
         var files = await session.Query<ChatArtifact>().Where(a => a.ThreadId == threadId).Select(a => new { a.TurnId, a.Size }).ToListAsync(ct);
         return (files.Count(a => a.TurnId == turnId), files.Sum(a => a.Size));
+    }
+
+    /// <summary>The thread exists, is in <paramref name="circle"/>, and the viewer is in its room now.</summary>
+    private async Task<bool> InThreadRoomAsync(Guid threadId, PersonId viewer, CircleSnapshot circle, CancellationToken ct)
+    {
+        var thread = await session.LoadAsync<ConversationThread>(threadId, ct);
+        return thread is not null
+            && thread.CircleId == circle.Id.Value
+            && circle.RoomMembers.TryGetValue(new RoomId(thread.RoomId), out var members)
+            && members.Contains(viewer);
     }
 
     /// <summary>Who may see <paramref name="artifact"/>, from its stored fields. A scope that can't be read is visible to nobody.</summary>
