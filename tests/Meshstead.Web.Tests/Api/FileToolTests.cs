@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
@@ -28,29 +28,29 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
 
     private Task<Family> FamilyAsync() => f.FamilyAsync(provider: "fake", tools: AgentTools);
 
-    private async Task<Guid> CircleAsync(Guid thread)
+    private async Task<Guid> OrgAsync(Guid thread)
     {
         await using var q = f.Query();
-        return (await q.LoadAsync<ConversationThread>(thread))!.CircleId;
+        return (await q.LoadAsync<ConversationThread>(thread))!.OrgId;
     }
 
-    private static ExecuteTool Call(Guid circle, Guid room, Guid thread, Guid speaker, Guid[] audience, string tool, string args,
+    private static ExecuteTool Call(Guid org, Guid room, Guid thread, Guid speaker, Guid[] audience, string tool, string args,
         Guid? turn = null, string callId = "c1", DateTimeOffset? startBy = null)
     {
         var t = turn ?? Guid.NewGuid();
         return new ExecuteTool(thread, t, 1, new ToolCall(callId, tool, args),
-            new TurnContextWire(circle, room, thread, speaker, [.. audience], "jules", t),
+            new TurnContextWire(org, room, thread, speaker, [.. audience], "jules", t),
             startBy ?? DateTimeOffset.UtcNow.AddMinutes(1), BudgetSeconds: 210);
     }
 
     /// <summary>A call by Jeff, alone in his private room.</summary>
     private async Task<ExecuteTool> PrivateAsync(Family fam, string tool, string args, Guid? turn = null, string callId = "c1",
         DateTimeOffset? startBy = null) =>
-        Call(await CircleAsync(fam.PJThread), fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], tool, args, turn, callId, startBy);
+        Call(await OrgAsync(fam.PJThread), fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], tool, args, turn, callId, startBy);
 
     /// <summary>A call by <paramref name="speaker"/> in the family room: Jeff and Amanda are listening, so it is the room's workspace.</summary>
     private async Task<ExecuteTool> GroupAsync(Family fam, Guid speaker, string tool, string args) =>
-        Call(await CircleAsync(fam.GThread), fam.G, fam.GThread, speaker, [.. new[] { fam.Jeff, fam.Amanda, speaker }.Distinct()], tool, args);
+        Call(await OrgAsync(fam.GThread), fam.G, fam.GThread, speaker, [.. new[] { fam.Jeff, fam.Amanda, speaker }.Distinct()], tool, args);
 
     private async Task<ToolExecuted> ExecutedAsync(ExecuteTool cmd)
     {
@@ -111,13 +111,13 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         var pa = await f.PrivateRoomAsync(fam.Amanda);
         var paThread = await f.StartThreadAsync(fam.Amanda, pa);
-        var paCircle = await CircleAsync(paThread);
+        var paOrg = await OrgAsync(paThread);
         (await ExecutedAsync(await PrivateAsync(fam, "write_file", Write("notes.txt", "jeff's secret")))).Outcome.ShouldBe(ToolOutcome.Succeeded);
         var seen = Seen();
         var amandas = WorkspaceKey.ForPerson(fam.Amanda, "jules");
 
         async Task<ToolExecuted> AmandaReads(string args, string callId) =>
-            await ExecutedAsync(Call(paCircle, pa, paThread, fam.Amanda, [fam.Amanda], "read_file", args, callId: callId));
+            await ExecutedAsync(Call(paOrg, pa, paThread, fam.Amanda, [fam.Amanda], "read_file", args, callId: callId));
 
         // Her own folder has no such file, and an argument naming Jeff's workspace changes nothing.
         var plain = await AmandaReads($$"""{"path":"notes.txt","workspace":"{{JeffsKey(fam)}}","person":"{{fam.Jeff}}"}""", "c1");
@@ -695,7 +695,7 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
     {
         await using var q = f.Query();
         var t = (await q.LoadAsync<ConversationThread>(thread))!;
-        var ctx = new TurnContext(new CircleId(t.CircleId), new RoomId(t.RoomId), new ThreadId(thread), new PersonId(speaker),
+        var ctx = new TurnContext(new OrgId(t.OrgId), new RoomId(t.RoomId), new ThreadId(thread), new PersonId(speaker),
             audience.Select(p => new PersonId(p)).ToHashSet(), new AgentId("jules"), null,
             [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(Guid.NewGuid()));
         await using var scope = f.Host.Services.CreateAsyncScope();

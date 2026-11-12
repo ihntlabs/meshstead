@@ -9,10 +9,10 @@ public sealed record Ending(string Agent, DisengageReason Reason, DateTimeOffset
 public sealed record AddressingDecision(IReadOnlyList<Ending> Ended, IReadOnlyList<string> Engage, IReadOnlyList<PlannedTurn> Turns);
 
 /// <summary>
-/// Who answers a person's message. Private rooms: the room's agent, always. Group rooms: an agent
+/// Who answers a person's message. Private rooms: the room's agent, always. Shared rooms: an agent
 /// answers when named (<c>@id</c> must answer; a bare display name may pass), or, while listening
 /// in the thread, may answer a message that names nobody else. Listening ends when idle or drifted.
-/// When the speaker is the only person in a group room and exactly one agent is due a turn, that turn is required:
+/// When the speaker is the only person in a shared room and exactly one agent is due a turn, that turn is required:
 /// nobody else is there for the message to be meant for.
 /// </summary>
 public static class Addressing

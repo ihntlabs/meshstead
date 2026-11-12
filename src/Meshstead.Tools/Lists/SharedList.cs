@@ -8,7 +8,7 @@ namespace Meshstead.Tools;
 public sealed class SharedList
 {
     public Guid Id { get; set; }
-    public Guid CircleId { get; set; }
+    public Guid OrgId { get; set; }
 
     /// <summary>The name as it was first given, trimmed.</summary>
     public string Name { get; set; } = "";

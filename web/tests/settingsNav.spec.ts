@@ -20,7 +20,7 @@ function signIn(role: Role) {
     personId: 'p1',
     displayName: role === 'Admin' ? 'owner' : 'member',
     role,
-    circleName: 'The Circle',
+    orgName: 'The Org',
   }
   return pinia
 }
@@ -42,7 +42,7 @@ async function mountSidebar(path: string, role: Role) {
     'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
     'GET /api/me': {
       status: 200,
-      body: { personId: 'p1', displayName: role === 'Admin' ? 'owner' : 'member', role, circleName: 'The Circle' },
+      body: { personId: 'p1', displayName: role === 'Admin' ? 'owner' : 'member', role, orgName: 'The Org' },
     },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -82,13 +82,13 @@ describe('the settings space', () => {
   it('a_member_sees_only_their_own_settings', async () => {
     const wrapper = await mountNav('Member')
 
-    expect(wrapper.text()).not.toContain('Circle')
+    expect(wrapper.text()).not.toContain('Org')
     const hrefs = wrapper.findAll('a').map((a) => a.attributes('href'))
     expect(hrefs).toContain('/settings/approvals')
     expect(hrefs).not.toContain('/admin/people')
   })
 
-  it('an_admin_sees_the_circle_group_in_order', async () => {
+  it('an_admin_sees_the_org_group_in_order', async () => {
     const wrapper = await mountNav('Admin')
     const links = wrapper.get('nav[aria-label="Settings"]').findAll('a')
 

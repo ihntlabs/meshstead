@@ -1,4 +1,4 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead.Rooms;
 
@@ -8,7 +8,7 @@ namespace Meshstead.Rooms;
 /// </summary>
 public interface IConversationReader
 {
-    Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, int last, CancellationToken ct);
+    Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct);
 
     /// <summary>
     /// What a turn may put in its prompt. First the newest summary the whole audience may use: every person in the
@@ -22,7 +22,7 @@ public interface IConversationReader
     /// calls' arguments go with it (<see cref="StepWithholding"/>), except in <paramref name="liveTurn"/>'s own steps, the
     /// turn being decided: what it said and asked came from what this audience may see, and it needs them not to repeat itself.
     /// </summary>
-    Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, CancellationToken ct,
+    Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, CancellationToken ct,
         TurnId? liveTurn = null);
 }
 

@@ -15,7 +15,7 @@ public sealed class TerminalTool : ITool
     public ToolDefinition Definition { get; } = new(
         Name,
         "Runs a shell command (bash) in this conversation's workspace: a Linux machine whose files are kept from one "
-        + "conversation to the next. A private conversation has its own workspace; a group room shares one. The answer "
+        + "conversation to the next. A private conversation has its own workspace; a shared room shares one. The answer "
         + "starts with the exit code and, when the command was stopped, why (it timed out, or ran out of memory), or says "
         + "there is no exit code and why (it never started, or the sandbox lost track of it); then its output, then anything it wrote to stderr. "
         + "Commands that could destroy work are put to a person first.",

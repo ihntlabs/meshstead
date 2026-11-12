@@ -1,6 +1,6 @@
 using System.Security.Claims;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Web.Auth;
@@ -45,8 +45,8 @@ internal static class CheckpointAnswers
 
     public static string NameOf(Guid person, IReadOnlyDictionary<Guid, string> names) => names.GetValueOrDefault(person, "Someone");
 
-    public static async Task<IReadOnlyDictionary<Guid, string>> NamesAsync(IQuerySession session, Guid circle, CancellationToken ct) =>
-        (await session.Query<Person>().Where(p => p.CircleId == circle).ToListAsync(ct)).ToDictionary(p => p.Id, p => p.DisplayName);
+    public static async Task<IReadOnlyDictionary<Guid, string>> NamesAsync(IQuerySession session, Guid org, CancellationToken ct) =>
+        (await session.Query<Person>().Where(p => p.OrgId == org).ToListAsync(ct)).ToDictionary(p => p.Id, p => p.DisplayName);
 
     /// <summary>
     /// Undo or redo, for a caller in the thread's room (404 otherwise). Which turns are still going (started, or waiting for
@@ -75,11 +75,11 @@ internal static class CheckpointAnswers
         {
             UndoOutcome.Done => Results.NoContent(),
             UndoOutcome.NotAllowed when answer.InTheWay is { Count: > 0 } people =>
-                Problem(StatusCodes.Status403Forbidden, InTheWay(people, await NamesAsync(session, thread.CircleId, ct))),
+                Problem(StatusCodes.Status403Forbidden, InTheWay(people, await NamesAsync(session, thread.OrgId, ct))),
             UndoOutcome.NotAllowed => answer.Message is { } why
                 ? Problem(StatusCodes.Status403Forbidden, why)
                 : Results.StatusCode(StatusCodes.Status403Forbidden),
-            UndoOutcome.Busy => Problem(StatusCodes.Status409Conflict, await BusyTitleAsync(answer.Blocker, session, thread.CircleId, ct)),
+            UndoOutcome.Busy => Problem(StatusCodes.Status409Conflict, await BusyTitleAsync(answer.Blocker, session, thread.OrgId, ct)),
             UndoOutcome.Gone => Problem(StatusCodes.Status410Gone, answer.Message ?? Gone),
             UndoOutcome.Unavailable => Problem(StatusCodes.Status503ServiceUnavailable, answer.Message ?? SandboxClient.CantBeReached),
             _ => Results.NotFound(),
@@ -89,11 +89,11 @@ internal static class CheckpointAnswers
     private static IResult Problem(int status, string title) => Results.Problem(title: title, statusCode: status);
 
     /// <summary>Whose turn, in which thread, is still running: the store names one only when the caller may be told of it.</summary>
-    private static async Task<string> BusyTitleAsync(WorkspaceCheckpoint? blocker, IQuerySession session, Guid circle, CancellationToken ct)
+    private static async Task<string> BusyTitleAsync(WorkspaceCheckpoint? blocker, IQuerySession session, Guid org, CancellationToken ct)
     {
         if (blocker is null) return BusyUnseen;
         var title = (await session.LoadAsync<ConversationThread>(blocker.ThreadId, ct))?.Title;
         if (string.IsNullOrWhiteSpace(title)) return BusyUnseen;
-        return $"{NameOf(blocker.Speaker, await NamesAsync(session, circle, ct))}'s turn in \"{title}\" is still running.";
+        return $"{NameOf(blocker.Speaker, await NamesAsync(session, org, ct))}'s turn in \"{title}\" is still running.";
     }
 }

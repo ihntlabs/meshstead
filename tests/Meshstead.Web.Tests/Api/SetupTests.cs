@@ -1,4 +1,4 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -9,22 +9,22 @@ public class SetupTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
-    public async Task setup_creates_circle_admin_and_invite()
+    public async Task setup_creates_org_admin_and_invite()
     {
         await f.Host.Scenario(s => { s.Get.Url("/api/setup/status"); s.ContentShouldContain("\"needsSetup\":true"); });
 
-        var setup = await f.SetupCircleAsync("Jeff", "Johnsons");
+        var setup = await f.SetupOrgAsync("Jeff", "Johnsons");
 
         await using var q = f.Query();
-        var circle = (await q.Query<Circle>().ToListAsync()).ShouldHaveSingleItem();
-        circle.Name.ShouldBe("Johnsons");
-        circle.Preset.ShouldBe(VisibilityPreset.Open);
+        var org = (await q.Query<Organization>().ToListAsync()).ShouldHaveSingleItem();
+        org.Name.ShouldBe("Johnsons");
+        org.Preset.ShouldBe(VisibilityPreset.Open);
 
         var admin = await q.LoadAsync<Person>(setup.PersonId);
         admin.ShouldNotBeNull();
         admin.DisplayName.ShouldBe("Jeff");
-        admin.Role.ShouldBe(CircleRole.Admin);
-        admin.CircleId.ShouldBe(circle.Id);
+        admin.Role.ShouldBe(OrgRole.Admin);
+        admin.OrgId.ShouldBe(org.Id);
         admin.HasLogin.ShouldBeFalse();
 
         var invite = await q.LoadAsync<Invite>(setup.InviteCode);
@@ -40,23 +40,23 @@ public class SetupTests(MeshsteadFixture f) : IAsyncLifetime
     {
         await f.Host.Scenario(s =>
         {
-            s.Post.Json(new { token = "not-the-token", circleName = "X", adminDisplayName = "Mallory" }).ToUrl("/api/setup");
+            s.Post.Json(new { token = "not-the-token", orgName = "X", adminDisplayName = "Mallory" }).ToUrl("/api/setup");
             s.StatusCodeShouldBe(403);
         });
         await using var q = f.Query();
-        (await q.Query<Circle>().AnyAsync()).ShouldBeFalse();
+        (await q.Query<Organization>().AnyAsync()).ShouldBeFalse();
     }
 
     [Fact]
     public async Task setup_is_one_time()
     {
-        await f.SetupCircleAsync();
+        await f.SetupOrgAsync();
         await f.Host.Scenario(s =>
         {
-            s.Post.Json(new { token = MeshsteadFixture.SetupToken, circleName = "Second", adminDisplayName = "Mallory" }).ToUrl("/api/setup");
+            s.Post.Json(new { token = MeshsteadFixture.SetupToken, orgName = "Second", adminDisplayName = "Mallory" }).ToUrl("/api/setup");
             s.StatusCodeShouldBe(409);
         });
         await using var q = f.Query();
-        (await q.Query<Circle>().CountAsync()).ShouldBe(1);
+        (await q.Query<Organization>().CountAsync()).ShouldBe(1);
     }
 }

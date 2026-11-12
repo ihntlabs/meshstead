@@ -8,8 +8,8 @@ import { flush, stubApi } from './helpers'
 const fakeHub = { join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
 vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => fakeHub) }))
 
-const jeff = { personId: 'p1', displayName: 'Jeff', role: 'Admin' as const, circleName: 'Johnsons' }
-const amanda = { personId: 'p2', displayName: 'Amanda', role: 'Member' as const, circleName: 'Johnsons' }
+const jeff = { personId: 'p1', displayName: 'Jeff', role: 'Admin' as const, orgName: 'Johnsons' }
+const amanda = { personId: 'p2', displayName: 'Amanda', role: 'Member' as const, orgName: 'Johnsons' }
 
 async function jeffMidConversation() {
   stubApi({ 'GET /api/threads/t1/messages': { status: 200, body: [] } })

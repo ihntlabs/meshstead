@@ -2,14 +2,14 @@ using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Setup;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
 
-public sealed record CreatePerson(string DisplayName, CircleRole Role);
+public sealed record CreatePerson(string DisplayName, OrgRole Role);
 
 public sealed record PersonCreated(Guid PersonId, string InviteCode) : CreationResponse("/api/people/" + PersonId);
 
@@ -32,7 +32,7 @@ public static class CreatePersonEndpoint
         var person = new Person
         {
             Id = Guid.NewGuid(),
-            CircleId = caller.CircleId,
+            OrgId = caller.OrgId,
             DisplayName = cmd.DisplayName.Trim(),
             Role = cmd.Role,
         };

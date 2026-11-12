@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Meshstead.Artifacts;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -21,12 +21,12 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private sealed record Seeded(Guid Owner, Guid Member, Guid Guest, Guid Circle, Guid Room, Guid Thread, Guid OtherRoom, Guid OtherThread);
+    private sealed record Seeded(Guid Owner, Guid Member, Guid Guest, Guid Org, Guid Room, Guid Thread, Guid OtherRoom, Guid OtherThread);
 
     private async Task<Seeded> SeedAsync()
     {
         var fam = await f.FamilyAsync();
-        return new Seeded(fam.Jeff, fam.Amanda, fam.Gus, await f.CircleOfAsync(fam.Jeff), fam.G, fam.GThread, fam.PJ, fam.PJThread);
+        return new Seeded(fam.Jeff, fam.Amanda, fam.Gus, await f.OrgOfAsync(fam.Jeff), fam.G, fam.GThread, fam.PJ, fam.PJThread);
     }
 
     private static FilePartData FileData(string id, string title = "notes.txt", long size = 12) =>
@@ -69,11 +69,11 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         return await run(scope.ServiceProvider);
     }
 
-    private Task<CircleSnapshot> CircleAsync(Guid circle) =>
-        InScopeAsync(sp => sp.GetRequiredService<ICircleSnapshotSource>().GetAsync(new CircleId(circle), CancellationToken.None));
+    private Task<OrgSnapshot> OrgAsync(Guid org) =>
+        InScopeAsync(sp => sp.GetRequiredService<IOrgSnapshotSource>().GetAsync(new OrgId(org), CancellationToken.None));
 
-    private Task<ChatArtifact?> ForViewerAsync(Guid thread, string id, Guid viewer, CircleSnapshot circle) =>
-        InScopeAsync(sp => sp.GetRequiredService<ChatArtifactStore>().ForViewerAsync(thread, id, new PersonId(viewer), circle, CancellationToken.None));
+    private Task<ChatArtifact?> ForViewerAsync(Guid thread, string id, Guid viewer, OrgSnapshot org) =>
+        InScopeAsync(sp => sp.GetRequiredService<ChatArtifactStore>().ForViewerAsync(thread, id, new PersonId(viewer), org, CancellationToken.None));
 
     private static string Json(object? record) => JsonSerializer.Serialize(record);
 
@@ -335,7 +335,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task artifact_read_does_not_read_a_chat_artifact()
     {
         var s = await SeedAsync();
-        var where = new Where(s.Circle, s.Room, s.Owner, [s.Owner, s.Member]);
+        var where = new Where(s.Org, s.Room, s.Owner, [s.Owner, s.Member]);
         var turn = Guid.NewGuid();
         var id = ArtifactIds.New();
         await AppendAsync(s.Thread, Part(turn, id, $"room:{s.Room}"));
@@ -364,23 +364,23 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         var owners = ArtifactIds.New();
         var rooms = ArtifactIds.New();
         await AppendAsync(s.Thread, Part(Guid.NewGuid(), owners, $"person:{s.Owner}"), Part(Guid.NewGuid(), rooms, $"room:{s.Room}"));
-        var circle = await CircleAsync(s.Circle);
+        var org = await OrgAsync(s.Org);
 
         // Control: each viewer reads what they may see, in its own thread.
-        (await ForViewerAsync(s.Thread, owners, s.Owner, circle)).ShouldNotBeNull().Id.ShouldBe(owners);
-        (await ForViewerAsync(s.Thread, rooms, s.Member, circle)).ShouldNotBeNull().Id.ShouldBe(rooms);
+        (await ForViewerAsync(s.Thread, owners, s.Owner, org)).ShouldNotBeNull().Id.ShouldBe(owners);
+        (await ForViewerAsync(s.Thread, rooms, s.Member, org)).ShouldNotBeNull().Id.ShouldBe(rooms);
 
         // Hidden, from another thread, missing, and not an id at all: all the same null.
-        (await ForViewerAsync(s.Thread, owners, s.Member, circle)).ShouldBeNull();
-        (await ForViewerAsync(s.Thread, rooms, s.Guest, circle)).ShouldBeNull();
-        (await ForViewerAsync(s.OtherThread, rooms, s.Owner, circle)).ShouldBeNull();
-        (await ForViewerAsync(s.Thread, ArtifactIds.New(), s.Owner, circle)).ShouldBeNull();
-        (await ForViewerAsync(s.Thread, rooms.ToUpperInvariant(), s.Owner, circle)).ShouldBeNull();
-        (await ForViewerAsync(Guid.NewGuid(), rooms, s.Owner, circle)).ShouldBeNull();
+        (await ForViewerAsync(s.Thread, owners, s.Member, org)).ShouldBeNull();
+        (await ForViewerAsync(s.Thread, rooms, s.Guest, org)).ShouldBeNull();
+        (await ForViewerAsync(s.OtherThread, rooms, s.Owner, org)).ShouldBeNull();
+        (await ForViewerAsync(s.Thread, ArtifactIds.New(), s.Owner, org)).ShouldBeNull();
+        (await ForViewerAsync(s.Thread, rooms.ToUpperInvariant(), s.Owner, org)).ShouldBeNull();
+        (await ForViewerAsync(Guid.NewGuid(), rooms, s.Owner, org)).ShouldBeNull();
     }
 
-    private Task<IReadOnlyList<ChatArtifact>> ListAsync(Guid thread, Guid viewer, CircleSnapshot circle) =>
-        InScopeAsync(sp => sp.GetRequiredService<ChatArtifactStore>().ListForViewerAsync(thread, new PersonId(viewer), circle, CancellationToken.None));
+    private Task<IReadOnlyList<ChatArtifact>> ListAsync(Guid thread, Guid viewer, OrgSnapshot org) =>
+        InScopeAsync(sp => sp.GetRequiredService<ChatArtifactStore>().ListForViewerAsync(thread, new PersonId(viewer), org, CancellationToken.None));
 
     private async Task SetRoomPeopleAsync(Guid admin, Guid room, params Guid[] people) =>
         await f.Host.Scenario(s => { s.AsPerson(admin); s.Put.Json(people).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
@@ -389,21 +389,21 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_room_part_shared_with_someone_outside_the_room_is_not_theirs()
     {
         var s = await SeedAsync();
-        // The owner's private room: the member is in the circle, not in this room.
+        // The owner's private room: the member is in the org, not in this room.
         var privateRoom = s.OtherRoom;
         var id = ArtifactIds.New();
         await AppendAsync(s.OtherThread, Part(Guid.NewGuid(), id, $"room:{privateRoom}", sharedWith: [s.Member]));
-        var circle = await CircleAsync(s.Circle);
+        var org = await OrgAsync(s.Org);
         var a = (await LoadAsync(id)).ShouldNotBeNull();
 
         // Control: someone in the room gets it.
-        (await ForViewerAsync(s.OtherThread, id, s.Owner, circle)).ShouldNotBeNull();
-        (await ListAsync(s.OtherThread, s.Owner, circle)).Select(x => x.Id).ShouldBe([id]);
+        (await ForViewerAsync(s.OtherThread, id, s.Owner, org)).ShouldNotBeNull();
+        (await ListAsync(s.OtherThread, s.Owner, org)).Select(x => x.Id).ShouldBe([id]);
 
         // The share alone would let the member see it; the room is what keeps it from them.
-        VisibilityPolicy.CanSee(new PersonId(s.Member), ChatArtifactStore.VisibilityOf(a), circle).ShouldBeTrue();
-        (await ForViewerAsync(s.OtherThread, id, s.Member, circle)).ShouldBeNull();
-        (await ListAsync(s.OtherThread, s.Member, circle)).ShouldBeEmpty();
+        VisibilityPolicy.CanSee(new PersonId(s.Member), ChatArtifactStore.VisibilityOf(a), org).ShouldBeTrue();
+        (await ForViewerAsync(s.OtherThread, id, s.Member, org)).ShouldBeNull();
+        (await ListAsync(s.OtherThread, s.Member, org)).ShouldBeEmpty();
     }
 
     [Fact]
@@ -414,12 +414,12 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         await AppendAsync(s.Thread, Part(Guid.NewGuid(), id, $"person:{s.Member}"));
 
         // Control: while in the room, the member gets their own part.
-        var before = await CircleAsync(s.Circle);
+        var before = await OrgAsync(s.Org);
         (await ForViewerAsync(s.Thread, id, s.Member, before)).ShouldNotBeNull();
         (await ListAsync(s.Thread, s.Member, before)).Select(x => x.Id).ShouldBe([id]);
 
         await SetRoomPeopleAsync(s.Owner, s.Room, s.Owner);
-        var after = await CircleAsync(s.Circle);
+        var after = await OrgAsync(s.Org);
         after.RoomMembers[new RoomId(s.Room)].ShouldNotContain(new PersonId(s.Member));
 
         // The part is still theirs by scope; they are no longer in the room it was shared in.
@@ -442,14 +442,14 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         await AppendAsync(s.Thread, Part(Guid.NewGuid(), hidden, $"person:{s.Owner}"));
         await AppendAsync(s.Thread, Part(Guid.NewGuid(), last, $"room:{s.Room}"));
         await AppendAsync(s.OtherThread, Part(Guid.NewGuid(), elsewhere, $"room:{s.Room}"));
-        var circle = await CircleAsync(s.Circle);
+        var org = await OrgAsync(s.Org);
 
         var forMember = await InScopeAsync(sp => sp.GetRequiredService<ChatArtifactStore>()
-            .ListForViewerAsync(s.Thread, new PersonId(s.Member), circle, CancellationToken.None));
+            .ListForViewerAsync(s.Thread, new PersonId(s.Member), org, CancellationToken.None));
         forMember.Select(a => a.Id).ShouldBe([first, last]);
 
         var forOwner = await InScopeAsync(sp => sp.GetRequiredService<ChatArtifactStore>()
-            .ListForViewerAsync(s.Thread, new PersonId(s.Owner), circle, CancellationToken.None));
+            .ListForViewerAsync(s.Thread, new PersonId(s.Owner), org, CancellationToken.None));
         forOwner.Select(a => a.Id).ShouldBe([first, hidden, last]);
         forOwner.Select(a => a.Seq).ShouldBeInOrder();
     }

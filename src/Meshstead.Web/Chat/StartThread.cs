@@ -23,7 +23,7 @@ public static class StartThreadEndpoint
             return Results.Problem(statusCode: 400, title: "A thread title is at most 200 characters.");
 
         var threadId = Guid.NewGuid();
-        session.Events.StartStream<ConversationThread>(threadId, new ThreadStarted(threadId, room.Id, room.CircleId, title, caller.Id));
+        session.Events.StartStream<ConversationThread>(threadId, new ThreadStarted(threadId, room.Id, room.OrgId, title, caller.Id));
         return Results.Created($"/api/threads/{threadId}", new ThreadCreated(threadId));
     }
 }

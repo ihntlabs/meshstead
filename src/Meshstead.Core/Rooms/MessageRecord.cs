@@ -7,7 +7,7 @@ public sealed class MessageRecord
     public Guid Id { get; set; }
     public Guid ThreadId { get; set; }
     public Guid RoomId { get; set; }
-    public Guid CircleId { get; set; }
+    public Guid OrgId { get; set; }
     public AuthorKind AuthorKind { get; set; }
     public string AuthorId { get; set; } = "";
     public string Text { get; set; } = "";

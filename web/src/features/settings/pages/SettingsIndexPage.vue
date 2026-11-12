@@ -4,7 +4,7 @@ import AdminPage from '@/features/admin/components/AdminPage.vue'
 </script>
 
 <template>
-  <AdminPage title="Settings" description="Your own settings, and the circle's if you're an admin." back="chats">
+  <AdminPage title="Settings" description="Your own settings, and the org's if you're an admin." back="chats">
     <div class="rounded-2xl border bg-card p-2">
       <SettingsNav :show-back="false" />
     </div>

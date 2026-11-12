@@ -52,7 +52,7 @@ async function signOut() {
       <BrandMark :size="38" :answering="answering" />
       <div class="flex min-w-0 flex-col">
         <span class="font-serif text-[1.3rem] leading-tight font-semibold tracking-[-0.01em]">Meshstead</span>
-        <span class="truncate text-sm text-muted-foreground">{{ session.me?.circleName }}</span>
+        <span class="truncate text-sm text-muted-foreground">{{ session.me?.orgName }}</span>
       </div>
     </div>
 
@@ -76,7 +76,7 @@ async function signOut() {
         <DropdownMenuContent align="start" class="w-60 rounded-2xl p-1.5">
           <DropdownMenuLabel class="flex flex-col gap-0.5 px-2 py-1.5">
             <span class="text-sm font-semibold text-popover-foreground">{{ session.me?.displayName }}</span>
-            <span>{{ session.me?.role }} in {{ session.me?.circleName }}</span>
+            <span>{{ session.me?.role }} in {{ session.me?.orgName }}</span>
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>

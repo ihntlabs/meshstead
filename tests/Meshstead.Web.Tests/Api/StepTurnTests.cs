@@ -1,4 +1,4 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Rooms;
@@ -517,10 +517,10 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         (await q.LoadAsync<ConversationThread>(fam.GThread))!.Waiting.ShouldBeEmpty();
     }
 
-    /// <summary>A circle snapshot source whose database call fails, as a dropped connection would.</summary>
-    private sealed class BrokenSnapshots : ICircleSnapshotSource
+    /// <summary>An org snapshot source whose database call fails, as a dropped connection would.</summary>
+    private sealed class BrokenSnapshots : IOrgSnapshotSource
     {
-        public Task<CircleSnapshot> GetAsync(CircleId circle, CancellationToken ct) =>
+        public Task<OrgSnapshot> GetAsync(OrgId org, CancellationToken ct) =>
             throw new InvalidOperationException("Connection is not open");
     }
 
@@ -569,7 +569,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         // Providers are looked up in the database now; that lookup failing is the message's to retry.
         await Should.ThrowAsync<InvalidOperationException>(() => DecideNextHandler.Handle(
             new DecideNext(fam.PJThread, TurnFor(trigger), 1),
-            services.GetRequiredService<IDocumentStore>(), scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>(),
+            services.GetRequiredService<IDocumentStore>(), scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>(),
             scope.ServiceProvider.GetRequiredService<IConversationReader>(),
             new BrokenProviders(), services.GetRequiredService<IToolCatalog>(), services.GetRequiredService<ITurnNotifier>(),
             services.GetRequiredService<TurnWriter>(), Settings, services.GetRequiredService<CompactionSettings>(),

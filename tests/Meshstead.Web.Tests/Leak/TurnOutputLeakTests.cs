@@ -32,7 +32,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(admin);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = people } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = people } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
 
@@ -79,7 +79,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         // A room that holds only Jeff: his command runs in his own workspace, so its result is his alone.
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", RunEnd.Exited, false);
         f.Model.Script(
@@ -180,14 +180,14 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var turn = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepDecided>().First(d => d.Calls.Count > 0).TurnId;
         await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
         await using var scope2 = f.Host.Services.CreateAsyncScope();
-        var circle = await scope2.ServiceProvider.GetRequiredService<Meshstead.Circles.ICircleSnapshotSource>()
-            .GetAsync(new CircleId((await session.LoadAsync<ConversationThread>(fam.GThread))!.CircleId), default);
+        var org = await scope2.ServiceProvider.GetRequiredService<Meshstead.Orgs.IOrgSnapshotSource>()
+            .GetAsync(new OrgId((await session.LoadAsync<ConversationThread>(fam.GThread))!.OrgId), default);
         var audience = new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) };
         var reader = new MartenConversationReader(session);
-        var asLive = (await reader.ReadContextAsync(new ThreadId(fam.GThread), audience, circle, default, new TurnId(turn))).Steps.Single(s => s.TurnId == turn);
+        var asLive = (await reader.ReadContextAsync(new ThreadId(fam.GThread), audience, org, default, new TurnId(turn))).Steps.Single(s => s.TurnId == turn);
         asLive.Text.ShouldBe("Reading plan-7273 first.");
         asLive.Calls.ShouldHaveSingleItem().ArgumentsJson.ShouldContain("plan-7272.txt");
-        var asLater = (await reader.ReadContextAsync(new ThreadId(fam.GThread), audience, circle, default, new TurnId(Guid.NewGuid()))).Steps.Single(s => s.TurnId == turn);
+        var asLater = (await reader.ReadContextAsync(new ThreadId(fam.GThread), audience, org, default, new TurnId(Guid.NewGuid()))).Steps.Single(s => s.TurnId == turn);
         asLater.Text.ShouldBeNull();
         asLater.Calls.ShouldHaveSingleItem().ArgumentsJson.ShouldBe(StepWithholding.NoArguments);
     }
@@ -201,7 +201,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task<IList<ChatMessage>> ThirdStepAsync(bool amandaJoins)
     {
         var fam = await FamilyAsync();
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         (_thread, _jeff, _amanda) = (thread, fam.Jeff, fam.Amanda);
         f.Sandbox.OnRun = (_, request) =>
@@ -248,7 +248,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         await f.SetContextWindowAsync(1_000);
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Corner", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Corner", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         await f.SeedMessageAsync(thread, fam.Jeff, "secret 4242", scope: $"person:{fam.Jeff}");
         await f.SeedLongAsync(thread, fam.Jeff);
@@ -273,7 +273,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         await f.SetContextWindowAsync(1_000);
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Corner", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Corner", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         await f.SeedLongAsync(thread, fam.Jeff);
         f.UseBigSummarizer();
@@ -291,7 +291,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_approved_call_of_a_turn_that_read_something_private_is_private_too()
     {
         var fam = await FamilyAsync();
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", RunEnd.Exited, false);
         f.Model.Script(
@@ -325,7 +325,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task<(Family Fam, Guid Room, Guid Thread, ApprovalRequested Asked)> ComposedFetchAsync(bool privateRead)
     {
         var fam = await FamilyAsync();
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", RunEnd.Exited, false);
         f.Model.Script(

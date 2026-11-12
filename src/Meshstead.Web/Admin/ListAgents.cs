@@ -1,7 +1,7 @@
 using System.Security.Claims;
 using Marten;
 using Meshstead.Agents;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 
@@ -14,10 +14,10 @@ public static class ListAgentsEndpoint
     {
         var caller = await session.LoadCallerAsync(user, ct);
         var agents = await session.Query<AgentDefinition>()
-            .Where(a => a.CircleId == caller.CircleId)
+            .Where(a => a.OrgId == caller.OrgId)
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
-        var admin = caller.Role == CircleRole.Admin;
+        var admin = caller.Role == OrgRole.Admin;
         return agents
             .Select(a => admin ? new AgentView(a.Id, a.DisplayName, a.Soul, a.Provider, a.Model, a.Tools, a.ContextWindow, a.CommandSeconds) : new AgentView(a.Id, a.DisplayName))
             .ToList();

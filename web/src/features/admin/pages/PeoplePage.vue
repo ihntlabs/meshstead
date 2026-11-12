@@ -23,7 +23,7 @@ const invite = ref<{ personId: string; name: string; link: string } | null>(null
 
 const roleHelp: Record<Role, string> = {
   Admin: 'Can add people, agents and rooms.',
-  Member: 'A full part of the circle.',
+  Member: 'A full part of the org.',
   Guest: "Sees only what's marked for guests.",
 }
 
@@ -56,7 +56,7 @@ async function newLink(person: PersonSummary) {
 </script>
 
 <template>
-  <AdminPage title="People" description="Everyone in your circle, and invite links for newcomers.">
+  <AdminPage title="People" description="Everyone in your org, and invite links for newcomers.">
     <Card>
       <CardHeader>
         <CardTitle>Add a person</CardTitle>
@@ -94,7 +94,7 @@ async function newLink(person: PersonSummary) {
     <InviteLink v-if="invite" :link="invite.link" :name="invite.name" />
 
     <section class="flex flex-col gap-3">
-      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">In the circle</h2>
+      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">In the org</h2>
       <ul v-if="!loaded" class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft" aria-busy="true" aria-label="Loading people">
         <li v-for="n in 3" :key="n" class="flex items-center gap-3 px-4 py-3">
           <Skeleton class="size-9 rounded-person" />

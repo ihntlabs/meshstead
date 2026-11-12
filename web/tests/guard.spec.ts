@@ -28,7 +28,7 @@ describe('router guard', () => {
   it('signed_in_person_reaches_home', async () => {
     stubApi({
       'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
-      'GET /api/me': { status: 200, body: { personId: 'p1', displayName: 'Amanda', role: 'Member', circleName: 'Johnsons' } },
+      'GET /api/me': { status: 200, body: { personId: 'p1', displayName: 'Amanda', role: 'Member', orgName: 'Johnsons' } },
     })
     const router = createAppRouter(createMemoryHistory())
     await router.push('/')
@@ -45,7 +45,7 @@ describe('router guard', () => {
     expect(router.currentRoute.value.path).toBe('/register')
   })
 
-  it('setup_is_closed_once_the_circle_exists', async () => {
+  it('setup_is_closed_once_the_org_exists', async () => {
     stubApi({
       'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
       'GET /api/me': { status: 401 },
@@ -57,7 +57,7 @@ describe('router guard', () => {
   it('admin_pages_are_hidden_from_members', async () => {
     stubApi({
       'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
-      'GET /api/me': { status: 200, body: { personId: 'p2', displayName: 'Amanda', role: 'Member', circleName: 'Johnsons' } },
+      'GET /api/me': { status: 200, body: { personId: 'p2', displayName: 'Amanda', role: 'Member', orgName: 'Johnsons' } },
     })
     const router = createAppRouter(createMemoryHistory())
     await router.push('/admin/people')
@@ -67,7 +67,7 @@ describe('router guard', () => {
   it('admins_reach_admin_pages', async () => {
     stubApi({
       'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
-      'GET /api/me': { status: 200, body: { personId: 'p1', displayName: 'Jeff', role: 'Admin', circleName: 'Johnsons' } },
+      'GET /api/me': { status: 200, body: { personId: 'p1', displayName: 'Jeff', role: 'Admin', orgName: 'Johnsons' } },
     })
     const router = createAppRouter(createMemoryHistory())
     await router.push('/admin/people')

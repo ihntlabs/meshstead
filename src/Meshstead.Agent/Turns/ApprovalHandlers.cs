@@ -1,7 +1,7 @@
 using Marten;
 using Microsoft.Extensions.Logging;
 using Meshstead.Agents;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
@@ -47,10 +47,10 @@ public sealed record ApprovalVerdict(ApprovalAnswer Answer, ApprovalDecision? De
 
 /// <summary>
 /// Everything a decision is made from, read under the thread lock: the approval, the turn's record, the thread, and
-/// its room and circle as they are now.
+/// its room and org as they are now.
 /// </summary>
 public sealed record ApprovalScene(PendingApproval Approval, TurnRecord Record, ConversationThread Thread, Room? Room,
-    CircleSnapshot Circle, IQuerySession Session, DateTimeOffset Now)
+    OrgSnapshot Org, IQuerySession Session, DateTimeOffset Now)
 {
     public bool OwnerInRoom => Room?.People.Contains(Approval.Owner) == true;
 
@@ -118,16 +118,16 @@ public static class Approvals
             var session = w.Outbox.Session!;
             var now = clock.GetUtcNow();
             var room = await session.LoadAsync<Room>(thread.RoomId, ct);
-            var circle = await new MartenCircleSnapshotSource(session).GetAsync(new CircleId(thread.CircleId), ct);
+            var org = await new MartenOrgSnapshotSource(session).GetAsync(new OrgId(thread.OrgId), ct);
 
-            var verdict = await decide(new ApprovalScene(pending, record, thread, room, circle, session, now));
+            var verdict = await decide(new ApprovalScene(pending, record, thread, room, org, session, now));
             outcome = new ApprovalOutcome(verdict.Answer, pending, null, record);
             if (verdict.Decision is not { } decision) return;
             // A call stored with placeholders where its arguments couldn't be checked for keys never runs, granted or not.
             if (decision.Granted && pending.ArgumentsJson.Contains(SecretForms.Unchecked, StringComparison.Ordinal))
                 decision = ApprovalDecision.Decline(decision.By, UncheckedReason, SecretForms.NotChecked);
             // Built only for a grant, so a card someone may not see, or may not act on, costs no more than none at all.
-            var context = decision.Granted && room is not null ? await ContextAsync(session, record, room, circle, ct) : null;
+            var context = decision.Granted && room is not null ? await ContextAsync(session, record, room, org, ct) : null;
             if (decision.Granted && context is null)
             {
                 // Fail closed: a grant is only ever sent with a context the room still supports.
@@ -159,7 +159,7 @@ public static class Approvals
                 var rule = decision.Mode == ApprovalMode.Always
                     ? await StandingRules.MakeAsync(session, thread, pending, key!, now, ct)
                     : (Guid?)null;
-                await SendGrantedAsync(w, settings, threadId, record, pending, context!, circle, decision.By!.Value,
+                await SendGrantedAsync(w, settings, threadId, record, pending, context!, org, decision.By!.Value,
                     decision.Mode switch
                     {
                         ApprovalMode.Turn => ApprovalModes.Turn,
@@ -171,7 +171,7 @@ public static class Approvals
             {
                 w.Stream.AppendOne(new ApprovalDecided(turnId, pending.Step, callId, false, decision.By,
                     decision.By is { } by && by != pending.Owner ? pending.Owner : null, decision.Reason, now));
-                w.Stream.AppendOne(DeclinedResult(thread, record, circle, pending.Step, callId, DeclinedOutcome(decision.Reason),
+                w.Stream.AppendOne(DeclinedResult(thread, record, org, pending.Step, callId, DeclinedOutcome(decision.Reason),
                     decision.Content, now));
                 await ToolReplies.MoveOnAsync(w, threadId, record, record.OpenCalls.Where(o => o.CallId != callId).ToList(), now);
             }
@@ -196,7 +196,7 @@ public static class Approvals
     /// now running, and its result does that.
     /// </summary>
     public static async Task<ApprovalDecided> SendGrantedAsync(TurnWrite w, TurnSettings settings, Guid threadId, TurnRecord record,
-        PendingApproval approval, TurnContext context, CircleSnapshot circle, Guid by, string mode, string? approvedKey, Guid? rule,
+        PendingApproval approval, TurnContext context, OrgSnapshot org, Guid by, string mode, string? approvedKey, Guid? rule,
         DateTimeOffset now)
     {
         var callId = approval.CallId;
@@ -215,7 +215,7 @@ public static class Approvals
         await ToolSends.SendAsync(w, new ExecuteTool(threadId, record.Id, approval.Step,
             new ToolCall(callId, approval.Tool, approval.ArgumentsJson), TurnContextWire.From(context),
             startBy, Approved: true, ApprovedTarget: approval.Target, BudgetSeconds: budget,
-            SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context, circle),
+            SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context, org),
             ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
             ApprovedMode: approvedKey is null ? null : mode), longTool: budget is not null);
         return decided;
@@ -239,7 +239,7 @@ public static class Approvals
     /// (<see cref="TurnOutputs"/>), as a refusal is. The audience is the one the turn was pinned to, so this holds when the
     /// speaker has left; a turn from before that was pinned speaks, here, to its speaker alone.
     /// </summary>
-    internal static ToolCallCompleted DeclinedResult(ConversationThread thread, TurnRecord record, CircleSnapshot circle, int step,
+    internal static ToolCallCompleted DeclinedResult(ConversationThread thread, TurnRecord record, OrgSnapshot org, int step,
         string callId, ToolOutcome outcome, string content, DateTimeOffset now)
     {
         var speaker = new PersonId(record.Speaker);
@@ -250,9 +250,9 @@ public static class Approvals
         if (AgentId.TryParse(record.Agent, out var agent))
         {
             var audience = record.Audience is { } pinned ? pinned.Select(p => new PersonId(p)).ToHashSet() : [speaker];
-            var ctx = new TurnContext(new CircleId(thread.CircleId), room, new ThreadId(thread.Id), speaker, audience, agent,
+            var ctx = new TurnContext(new OrgId(thread.OrgId), room, new ThreadId(thread.Id), speaker, audience, agent,
                 ActingAgent: null, InitiatedBy: [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(record.Id));
-            visibility = TurnOutputs.For(Visibility.Of(Scope.Room(room)), ctx, read, readPrivate, circle);
+            visibility = TurnOutputs.For(Visibility.Of(Scope.Room(room)), ctx, read, readPrivate, org);
         }
         else
         {
@@ -268,13 +268,13 @@ public static class Approvals
     /// The turn's context from the room as it is now, its audience pinned to who it started with; null when the speaker
     /// or the agent has left it.
     /// </summary>
-    internal static async Task<TurnContext?> ContextAsync(IQuerySession session, TurnRecord record, Room room, CircleSnapshot circle, CancellationToken ct)
+    internal static async Task<TurnContext?> ContextAsync(IQuerySession session, TurnRecord record, Room room, OrgSnapshot org, CancellationToken ct)
     {
         var trigger = await session.LoadAsync<MessageRecord>(record.TriggerMessageId, ct);
         if (trigger is null || trigger.ThreadId != record.ThreadId || !AgentId.TryParse(record.Agent, out var agent)) return null;
         try
         {
-            var ctx = TurnContextBuilder.Build(trigger, room, circle, agent, record.Audience);
+            var ctx = TurnContextBuilder.Build(trigger, room, org, agent, record.Audience);
             return ctx.Turn.Value == record.Id ? ctx : null;
         }
         catch (InvalidOperationException)
@@ -296,7 +296,7 @@ public static class Approvals
 /// </summary>
 public static class ToolApprovalNeededHandler
 {
-    public static async Task Handle(ToolApprovalNeeded msg, IDocumentStore store, ICircleSnapshotSource snapshots, TurnWriter writer,
+    public static async Task Handle(ToolApprovalNeeded msg, IDocumentStore store, IOrgSnapshotSource snapshots, TurnWriter writer,
         ITurnNotifier notifier, TurnSettings settings, TimeProvider clock, ILogger<ToolApprovalNeeded> logger, CancellationToken ct)
     {
         // Open, running, at its step, not already waiting, and never approved before: a redelivered first run of a
@@ -348,7 +348,7 @@ public static class ToolApprovalNeededHandler
                 : null;
             if (refusal is not null)
             {
-                var asNow = await new MartenCircleSnapshotSource(session).GetAsync(new CircleId(thread.CircleId), ct);
+                var asNow = await new MartenOrgSnapshotSource(session).GetAsync(new OrgId(thread.OrgId), ct);
                 declined = Approvals.DeclinedResult(thread, record, asNow, msg.Step, msg.CallId, ToolOutcome.Denied, refusal, now);
                 w.Stream.AppendOne(declined);
                 await ToolReplies.MoveOnAsync(w, msg.ThreadId, record, others, now);
@@ -364,17 +364,17 @@ public static class ToolApprovalNeededHandler
                     ? new Cover(allowance.GrantedBy, ApprovalModes.TurnAllowance, turnKey, null)
                 // Looked up by the turn's asker, so a rule approves only its owner's own calls.
                 : msg.StandingKey is { } standingKey
-                  && await StandingRules.FindAsync(session, thread.CircleId, record.Speaker, call.Tool, msg.Target, standingKey, ct) is { } rule
+                  && await StandingRules.FindAsync(session, thread.OrgId, record.Speaker, call.Tool, msg.Target, standingKey, ct) is { } rule
                     ? new Cover(record.Speaker, ApprovalModes.StandingRule, standingKey, rule.Id)
                 : null;
             if (cover is not null)
             {
-                var circle = await new MartenCircleSnapshotSource(session).GetAsync(new CircleId(thread.CircleId), ct);
-                var context = await Approvals.ContextAsync(session, record, room!, circle, ct);
+                var org = await new MartenOrgSnapshotSource(session).GetAsync(new OrgId(thread.OrgId), ct);
+                var context = await Approvals.ContextAsync(session, record, room!, org, ct);
                 if (context is null)
                 {
                     // Fail closed, as a grant does: never sent with a context the room no longer supports.
-                    declined = Approvals.DeclinedResult(thread, record, circle, msg.Step, msg.CallId, ToolOutcome.Denied,
+                    declined = Approvals.DeclinedResult(thread, record, org, msg.Step, msg.CallId, ToolOutcome.Denied,
                         Approvals.CannotRunHere, now);
                     w.Stream.AppendOne(declined);
                     await ToolReplies.MoveOnAsync(w, msg.ThreadId, record, others, now);
@@ -382,20 +382,20 @@ public static class ToolApprovalNeededHandler
                 }
 
                 // The card that would be asked, for the turn's audience as it is now. Whoever gave the grant must still be able
-                // to give it on this card, against the circle as it is now: neither an allowance nor a rule ever runs a call for
+                // to give it on this card, against the org as it is now: neither an allowance nor a rule ever runs a call for
                 // someone who couldn't approve it. (An allowance's giver is the asker too, so when it fails here a rule would.)
-                var allowed = Asked(msg, record, call, context, circle, settings, now);
+                var allowed = Asked(msg, record, call, context, org, settings, now);
                 var approval = PendingApproval.From(allowed);
                 var by = new PersonId(cover.By);
                 var threadRoom = new RoomId(thread.RoomId);
                 if (cover.Mode == ApprovalModes.StandingRule
-                        ? ApprovalAuthority.MayAlwaysAllow(by, approval, threadRoom, circle)
-                        : ApprovalAuthority.MayAllowForTurn(by, approval, threadRoom, circle))
+                        ? ApprovalAuthority.MayAlwaysAllow(by, approval, threadRoom, org)
+                        : ApprovalAuthority.MayAllowForTurn(by, approval, threadRoom, org))
                 {
                     // The turn's record of it: the card and its grant, in one write; the thread adds and drops the pending
                     // entry. No card is sent, no expiry scheduled, and the turn does not move: the call is running.
                     w.Stream.AppendOne(allowed);
-                    await Approvals.SendGrantedAsync(w, settings, msg.ThreadId, record, approval, context, circle, cover.By,
+                    await Approvals.SendGrantedAsync(w, settings, msg.ThreadId, record, approval, context, org, cover.By,
                         cover.Mode, cover.Key, cover.Rule, now);
                     return;
                 }
@@ -403,7 +403,7 @@ public static class ToolApprovalNeededHandler
                 asked = allowed;
             }
 
-            asked ??= Asked(msg, record, call, loaded!.Context, loaded.Circle, settings, now);
+            asked ??= Asked(msg, record, call, loaded!.Context, loaded.Org, settings, now);
             w.Stream.AppendOne(asked);
             await w.Outbox.ScheduleAsync(new ExpireApproval(msg.ThreadId, msg.TurnId, msg.CallId), asked.ExpiresAt);
 
@@ -436,11 +436,11 @@ public static class ToolApprovalNeededHandler
     /// The card the call asks for: for <paramref name="ctx"/>'s audience (who may see it), quoting what the turn has read,
     /// with the need's keys, so the card says what it may be widened to.
     /// </summary>
-    private static ApprovalRequested Asked(ToolApprovalNeeded msg, TurnRecord record, OpenCall call, TurnContext ctx, CircleSnapshot circle,
+    private static ApprovalRequested Asked(ToolApprovalNeeded msg, TurnRecord record, OpenCall call, TurnContext ctx, OrgSnapshot org,
         TurnSettings settings, DateTimeOffset now)
     {
-        // The one reading of "is a guest listening" (the call's own): someone the circle does not know counts as one.
-        var builtWithGuest = ToolSends.AudienceHasGuest(ctx, circle);
+        // The one reading of "is a guest listening" (the call's own): someone the org does not know counts as one.
+        var builtWithGuest = ToolSends.AudienceHasGuest(ctx, org);
         return new ApprovalRequested(msg.TurnId, msg.Step, msg.CallId, record.Agent, call.Tool, call.ArgumentsJson,
             record.Speaker, msg.Target, [.. ctx.Audience.Select(p => p.Value).Order()], [.. record.SourceTags],
             msg.Reason, now + settings.ApprovalLifetime, now, builtWithGuest, msg.SeenUrls, msg.TurnKey, msg.StandingKey, msg.StandingLabel, msg.TurnLabel);
@@ -456,7 +456,7 @@ public static class ToolApprovalNeededHandler
 /// </summary>
 public static class ResumeTurnHandler
 {
-    public static async Task<OutgoingMessages> Handle(ResumeTurn cmd, IDocumentStore store, ICircleSnapshotSource snapshots,
+    public static async Task<OutgoingMessages> Handle(ResumeTurn cmd, IDocumentStore store, IOrgSnapshotSource snapshots,
         ITurnNotifier notifier, TurnWriter writer, TurnSettings settings, TimeProvider clock, ILogger<ResumeTurn> logger, CancellationToken ct)
     {
         LoadedTurn? loaded = null;

@@ -33,7 +33,7 @@ public static class PromptBuilder
     public const string WhereYouAre =
         "## Where you are\n" +
         "You are running in Meshstead, a self-hosted, open-source harness where people and AI agents talk together in private chats " +
-        "(one person and one agent) and group rooms (several people and agents). Who is speaking always comes from their sign-in. " +
+        "(one person and one agent) and shared rooms (several people and agents). Who is speaking always comes from their sign-in. " +
         "What you can do is exactly the tools offered to you in this conversation. When you have workspace tools (terminal, " +
         "execute_code, read_file, write_file, list_files), they run in your own sealed workspace for this person or room: files there " +
         "persist between conversations, there is no network, and you can't install system packages. Some actions ask a person to " +

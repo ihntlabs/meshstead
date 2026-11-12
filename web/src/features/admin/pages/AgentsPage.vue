@@ -123,7 +123,7 @@ async function save() {
 </script>
 
 <template>
-  <AdminPage title="Agents" description="Who your circle talks with: their name, their model, and their persona.">
+  <AdminPage title="Agents" description="Who your org talks with: their name, their model, and their persona.">
     <div class="flex flex-wrap gap-2">
       <template v-if="!loaded">
         <Skeleton v-for="n in 2" :key="n" class="h-11 w-28 rounded-xl" />

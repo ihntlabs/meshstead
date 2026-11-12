@@ -1,12 +1,12 @@
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Artifacts;
 
 /// <summary>
-/// The one place <see cref="ChatArtifact"/> is read. A viewer gets a file only when all of these hold, against the circle as
-/// it is now: the thread is in that circle and the viewer is in its room; the file is in that thread; and
+/// The one place <see cref="ChatArtifact"/> is read. A viewer gets a file only when all of these hold, against the org as
+/// it is now: the thread is in that org and the viewer is in its room; the file is in that thread; and
 /// <see cref="VisibilityPolicy.CanSee"/> lets them see it. The room check is the store's own: <c>CanSee</c> alone lets a
 /// room-scoped record through to anyone it is shared with, and a person-scoped one through to its owner after they leave.
 /// A missing id, an id from another thread, a thread they are not in, one they may not see and text that is not an id
@@ -16,21 +16,21 @@ namespace Meshstead.Artifacts;
 public sealed class ChatArtifactStore(IQuerySession session)
 {
     /// <summary>The file, or null unless <paramref name="id"/> is an artifact id, it is in <paramref name="threadId"/> and the viewer may see it.</summary>
-    public async Task<ChatArtifact?> ForViewerAsync(Guid threadId, string id, PersonId viewer, CircleSnapshot circle, CancellationToken ct)
+    public async Task<ChatArtifact?> ForViewerAsync(Guid threadId, string id, PersonId viewer, OrgSnapshot org, CancellationToken ct)
     {
-        if (!ArtifactIds.IsValid(id) || !await InThreadRoomAsync(threadId, viewer, circle, ct)) return null;
+        if (!ArtifactIds.IsValid(id) || !await InThreadRoomAsync(threadId, viewer, org, ct)) return null;
         var artifact = await session.LoadAsync<ChatArtifact>(id, ct);
-        return artifact is not null && artifact.ThreadId == threadId && VisibilityPolicy.CanSee(viewer, VisibilityOf(artifact), circle)
+        return artifact is not null && artifact.ThreadId == threadId && VisibilityPolicy.CanSee(viewer, VisibilityOf(artifact), org)
             ? artifact
             : null;
     }
 
     /// <summary>The thread's files the viewer may see, in the chat's order (oldest first).</summary>
-    public async Task<IReadOnlyList<ChatArtifact>> ListForViewerAsync(Guid threadId, PersonId viewer, CircleSnapshot circle, CancellationToken ct)
+    public async Task<IReadOnlyList<ChatArtifact>> ListForViewerAsync(Guid threadId, PersonId viewer, OrgSnapshot org, CancellationToken ct)
     {
-        if (!await InThreadRoomAsync(threadId, viewer, circle, ct)) return [];
+        if (!await InThreadRoomAsync(threadId, viewer, org, ct)) return [];
         var all = await session.Query<ChatArtifact>().Where(a => a.ThreadId == threadId).OrderBy(a => a.Seq).ToListAsync(ct);
-        return [.. all.Where(a => VisibilityPolicy.CanSee(viewer, VisibilityOf(a), circle))];
+        return [.. all.Where(a => VisibilityPolicy.CanSee(viewer, VisibilityOf(a), org))];
     }
 
     /// <summary>
@@ -57,13 +57,13 @@ public sealed class ChatArtifactStore(IQuerySession session)
         return found.ToHashSet(StringComparer.Ordinal);
     }
 
-    /// <summary>The thread exists, is in <paramref name="circle"/>, and the viewer is in its room now.</summary>
-    private async Task<bool> InThreadRoomAsync(Guid threadId, PersonId viewer, CircleSnapshot circle, CancellationToken ct)
+    /// <summary>The thread exists, is in <paramref name="org"/>, and the viewer is in its room now.</summary>
+    private async Task<bool> InThreadRoomAsync(Guid threadId, PersonId viewer, OrgSnapshot org, CancellationToken ct)
     {
         var thread = await session.LoadAsync<ConversationThread>(threadId, ct);
         return thread is not null
-            && thread.CircleId == circle.Id.Value
-            && circle.RoomMembers.TryGetValue(new RoomId(thread.RoomId), out var members)
+            && thread.OrgId == org.Id.Value
+            && org.RoomMembers.TryGetValue(new RoomId(thread.RoomId), out var members)
             && members.Contains(viewer);
     }
 

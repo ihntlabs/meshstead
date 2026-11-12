@@ -21,7 +21,7 @@ public class ToolContractTests
     {
         var jeff = new PersonId(Guid.NewGuid());
         var amanda = new PersonId(Guid.NewGuid());
-        var ctx = new TurnContext(new CircleId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()), jeff,
+        var ctx = new TurnContext(new OrgId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()), jeff,
             new HashSet<PersonId> { jeff, amanda }, new AgentId("jules"), null,
             [new Initiator(InitiatorKind.Person, jeff.ToString())], new TurnId(Guid.NewGuid()));
 
@@ -29,7 +29,7 @@ public class ToolContractTests
         var back = wire.ToContext();
 
         wire.Audience.ShouldBe(new[] { jeff.Value, amanda.Value }.Order().ToList());
-        back.Circle.ShouldBe(ctx.Circle);
+        back.Org.ShouldBe(ctx.Org);
         back.Room.ShouldBe(ctx.Room);
         back.Thread.ShouldBe(ctx.Thread);
         back.Speaker.ShouldBe(jeff);

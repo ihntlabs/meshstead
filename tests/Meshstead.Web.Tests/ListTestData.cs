@@ -1,5 +1,5 @@
 using Marten.Services;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Tools;
 using Wolverine;
@@ -13,27 +13,27 @@ namespace Meshstead.Web.Tests;
 /// </summary>
 public static class ListTestData
 {
-    /// <summary>A turn's context: the circle, the room, the speaker and who the turn speaks to.</summary>
-    public sealed record Where(Guid Circle, Guid Room, Guid Speaker, Guid[] Audience)
+    /// <summary>A turn's context: the org, the room, the speaker and who the turn speaks to.</summary>
+    public sealed record Where(Guid Org, Guid Room, Guid Speaker, Guid[] Audience)
     {
-        public TurnContextWire Wire(Guid thread, Guid turn) => new(Circle, Room, thread, Speaker, [.. Audience], "jules", turn);
+        public TurnContextWire Wire(Guid thread, Guid turn) => new(Org, Room, thread, Speaker, [.. Audience], "jules", turn);
         public TurnContext Context() => Wire(Guid.NewGuid(), Guid.NewGuid()).ToContext();
     }
 
-    public static async Task<Guid> CircleOfAsync(this MeshsteadFixture f, Guid person)
+    public static async Task<Guid> OrgOfAsync(this MeshsteadFixture f, Guid person)
     {
         await using var q = f.Query();
-        return (await q.LoadAsync<Person>(person))!.CircleId;
+        return (await q.LoadAsync<Person>(person))!.OrgId;
     }
 
     /// <summary>Test-only: stores a list straight into the store, bypassing the tools.</summary>
-    public static async Task<SharedList> SeedListAsync(this MeshsteadFixture f, Guid circle, string scope, string name, Guid addedBy,
+    public static async Task<SharedList> SeedListAsync(this MeshsteadFixture f, Guid org, string scope, string name, Guid addedBy,
         params string[] items)
     {
         var list = new SharedList
         {
             Id = Guid.NewGuid(),
-            CircleId = circle,
+            OrgId = org,
             Name = name,
             NameKey = ListStore.KeyFor(name),
             Scope = scope,

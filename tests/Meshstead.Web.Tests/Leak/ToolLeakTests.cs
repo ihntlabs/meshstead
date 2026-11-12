@@ -58,12 +58,12 @@ public class ToolLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_private_workspace_result_is_withheld_in_the_group_room()
+    public async Task a_private_workspace_result_is_withheld_in_the_shared_room()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["terminal"]);
         // A room that holds only Jeff, so his command runs in his own workspace. What it prints never appears in a
         // command, a message or a reply: only in the result.
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         f.Sandbox.OnRun = (_, _) => new Meshstead.Sandbox.Protocol.RunResult(0, "4242", "", Meshstead.Sandbox.Protocol.RunEnd.Exited, false);
         f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", """{"command":"cat notes.txt"}""")]), new FakeStep("done"));

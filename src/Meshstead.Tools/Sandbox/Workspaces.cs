@@ -1,6 +1,6 @@
 using JasperFx;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -52,15 +52,15 @@ public static class Workspaces
         : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value), Scope.Room(ctx.Room));
 
     /// <summary>
-    /// Declines a changing call when the speaker is a guest in the circle as it is now, or is not in it at all; and when
+    /// Declines a changing call when the speaker is a guest in the org as it is now, or is not in it at all; and when
     /// a guest is listening and the workspace's files were written without one (<see cref="GuestText"/>), so no card asks
     /// anyone to approve what can't run. A record that can't be read declines it with <see cref="NothingRunText"/>.
     /// Null otherwise.
     /// </summary>
     public static async Task<ApprovalNeed?> GuardAsync(TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var circle = await services.GetRequiredService<ICircleSnapshotSource>().GetAsync(ctx.Circle, ct);
-        if (!circle.People.TryGetValue(ctx.Speaker, out var role) || role == CircleRole.Guest) return ApprovalNeed.Fails(GuestRefusal);
+        var org = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
+        if (!org.People.TryGetValue(ctx.Speaker, out var role) || role == OrgRole.Guest) return ApprovalNeed.Fails(GuestRefusal);
         try
         {
             return await GuestBlockedBeforeChangeAsync(For(ctx), services, ct) ? ApprovalNeed.Fails(GuestText) : null;

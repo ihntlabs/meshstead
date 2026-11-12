@@ -16,7 +16,7 @@ public static class PrivateRoomEndpoint
         var caller = await session.LoadCallerAsync(user, ct);
         if (!AgentId.TryParse(agentId, out var agent)) return null;
         var definition = await session.LoadAsync<AgentDefinition>(agent.Value, ct);
-        if (definition is null || definition.CircleId != caller.CircleId) return null;
+        if (definition is null || definition.OrgId != caller.OrgId) return null;
 
         var id = Room.PrivateRoomId(new PersonId(caller.Id), agent);
         if (await session.LoadAsync<Room>(id, ct) is null)
@@ -24,7 +24,7 @@ public static class PrivateRoomEndpoint
             session.Store(new Room
             {
                 Id = id,
-                CircleId = caller.CircleId,
+                OrgId = caller.OrgId,
                 Kind = RoomKind.Private,
                 Name = definition.DisplayName,
                 People = [caller.Id],

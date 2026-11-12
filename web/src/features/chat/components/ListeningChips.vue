@@ -11,7 +11,7 @@ const chat = useChat()
 /** In a group thread nobody is listening in: how to call an agent in. */
 const hint = computed(() => {
   const room = chat.currentRoom
-  if (!room || room.kind !== 'Group' || chat.listening.length || !room.agents.length) return null
+  if (!room || room.kind !== 'Shared' || chat.listening.length || !room.agents.length) return null
   return `Mention ${room.agents.map(chat.agentName).join(' or ')} to ask.`
 })
 

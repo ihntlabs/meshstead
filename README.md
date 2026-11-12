@@ -49,7 +49,7 @@ curl -s http://localhost:8780/health   # → ok
 docker compose logs core | grep "set up Meshstead"   # first run only: the setup link
 ```
 
-Then open the setup link from the log (`https://<your host>/setup#token=...`), name your circle, and
+Then open the setup link from the log (`https://<your host>/setup#token=...`), name your org, and
 register your passkey. The token rides in the link's fragment, so it never reaches a proxy or access
 log, and the page removes it from the address bar. To print the link again (from the repo root):
 
@@ -480,7 +480,7 @@ host's network or mounting any file that user can read. So keep that user poor: 
 `meshstead-sandbox` cannot read the Postgres password, give `meshstead-sandbox` no group memberships and no sudo,
 and keep nothing readable by "other" that you would not hand to an agent.
 
-**Workspaces:** one per person per agent, and one per group room, as Podman volumes named `meshstead-ws-…` in the
+**Workspaces:** one per person per agent, and one per shared room, as Podman volumes named `meshstead-ws-…` in the
 sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an
 agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does is stopped with
 the container after five idle minutes. There is no network inside a workspace yet, so `pip install` and `npm install`

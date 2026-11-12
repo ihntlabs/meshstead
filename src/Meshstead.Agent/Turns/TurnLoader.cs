@@ -1,6 +1,6 @@
 using Marten;
 using Meshstead.Agents;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Turns;
@@ -11,13 +11,13 @@ public sealed record LoadedTurn(
     TurnContext Context,
     MessageRecord Trigger,
     AgentDefinition Agent,
-    CircleSnapshot Circle,
+    OrgSnapshot Org,
     IReadOnlyDictionary<PersonId, string> Names,
     IReadOnlyDictionary<string, string> AgentNames,
     IReadOnlyDictionary<PersonId, string> TimeZones);
 
 /// <summary>
-/// Loads a running turn for its next step. The context is rebuilt from the <em>current</em> room and circle
+/// Loads a running turn for its next step. The context is rebuilt from the <em>current</em> room and org
 /// every time (<see cref="TurnContextBuilder.Build"/>), so a changed audience takes effect at the next step,
 /// not at the next turn. Reads only; whoever writes checks the record again under the thread lock.
 /// </summary>
@@ -28,7 +28,7 @@ public static class TurnLoader
     /// with a reason fit for <c>TurnFailed</c>, when the turn exists but can no longer run: its trigger,
     /// room or agent is gone, or the speaker or agent has left the room.
     /// </summary>
-    public static async Task<LoadedTurn?> LoadAsync(IDocumentStore store, ICircleSnapshotSource snapshots, Guid threadId, Guid turnId, CancellationToken ct)
+    public static async Task<LoadedTurn?> LoadAsync(IDocumentStore store, IOrgSnapshotSource snapshots, Guid threadId, Guid turnId, CancellationToken ct)
     {
         await using var q = store.QuerySession();
         var record = await q.LoadAsync<TurnRecord>(turnId, ct);
@@ -40,14 +40,14 @@ public static class TurnLoader
         var room = await q.LoadAsync<Room>(trigger.RoomId, ct)
             ?? throw new TurnCannotRunException("The room is gone.");
         var agent = await q.LoadAsync<AgentDefinition>(record.Agent, ct);
-        if (agent is null || agent.CircleId != room.CircleId || !AgentId.TryParse(record.Agent, out var agentId))
+        if (agent is null || agent.OrgId != room.OrgId || !AgentId.TryParse(record.Agent, out var agentId))
             throw new TurnCannotRunException("The agent is gone.");
 
-        var circle = await snapshots.GetAsync(new CircleId(room.CircleId), ct);
+        var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
         TurnContext ctx;
         try
         {
-            ctx = TurnContextBuilder.Build(trigger, room, circle, agentId, record.Audience);
+            ctx = TurnContextBuilder.Build(trigger, room, org, agentId, record.Audience);
         }
         catch (InvalidOperationException e)
         {
@@ -57,12 +57,12 @@ public static class TurnLoader
         if (ctx.Turn.Value != turnId)
             throw new TurnCannotRunException("The turn does not belong to its trigger.");
 
-        var people = await q.Query<Person>().Where(p => p.CircleId == room.CircleId).ToListAsync(ct);
+        var people = await q.Query<Person>().Where(p => p.OrgId == room.OrgId).ToListAsync(ct);
         var names = people.ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
         var timeZones = people.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone);
-        var agentNames = (await q.Query<AgentDefinition>().Where(a => a.CircleId == room.CircleId).ToListAsync(ct))
+        var agentNames = (await q.Query<AgentDefinition>().Where(a => a.OrgId == room.OrgId).ToListAsync(ct))
             .ToDictionary(a => a.Id, a => a.DisplayName);
-        return new LoadedTurn(record, ctx, trigger, agent, circle, names, agentNames, timeZones);
+        return new LoadedTurn(record, ctx, trigger, agent, org, names, agentNames, timeZones);
     }
 
     /// <summary>
@@ -79,7 +79,7 @@ public static class TurnLoader
         var audience = new HashSet<PersonId>();
         if (record.Audience is { } pinned && await q.LoadAsync<Room>(thread.RoomId, ct) is { } room)
             audience = room.People.Where(pinned.Contains).Select(p => new PersonId(p)).ToHashSet();
-        return new TurnContext(new CircleId(thread.CircleId), new RoomId(thread.RoomId), new ThreadId(thread.Id), speaker,
+        return new TurnContext(new OrgId(thread.OrgId), new RoomId(thread.RoomId), new ThreadId(thread.Id), speaker,
             audience, agent, ActingAgent: null,
             InitiatedBy: [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(record.Id));
     }

@@ -1,6 +1,6 @@
 using System.Security.Claims;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
@@ -19,7 +19,7 @@ public static class ListStandingApprovalsEndpoint
         var caller = await session.LoadCallerAsync(user, ct);
         var since = clock.GetUtcNow() - TakenBackFor;
         var mine = await session.Query<StandingApprovalRule>()
-            .Where(r => r.Owner == caller.Id && r.CircleId == caller.CircleId)
+            .Where(r => r.Owner == caller.Id && r.OrgId == caller.OrgId)
             .ToListAsync(ct);
         var active = mine.Where(r => r.Active).OrderByDescending(r => r.CreatedAt).ToList();
         var takenBack = mine.Where(r => r is { RevokedAt: { } at, RevokedBy: { } by } && by != caller.Id && at >= since)

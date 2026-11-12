@@ -17,7 +17,7 @@ public sealed class WorkspaceCheckpoint
 {
     /// <summary>The checkpoint's id in the sandbox, <c>CheckpointId.ForTurn</c> of the turn.</summary>
     public string Id { get; set; } = "";
-    public Guid CircleId { get; set; }
+    public Guid OrgId { get; set; }
     /// <summary>The workspace's key (<see cref="Workspace.Key"/>).</summary>
     public string Workspace { get; set; } = "";
     /// <summary>The workspace's scope, as text: who it belongs to.</summary>

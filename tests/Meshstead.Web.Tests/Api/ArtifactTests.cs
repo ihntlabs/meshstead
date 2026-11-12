@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -23,8 +23,8 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task<(Family Fam, Where Group)> FamilyAsync()
     {
         var fam = await f.FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        return (fam, new Where(circle, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]));
+        var org = await f.OrgOfAsync(fam.Jeff);
+        return (fam, new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]));
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
         artifact.Id.ShouldBe(id);
         artifact.Kind.ShouldBe("tool-result");
-        artifact.CircleId.ShouldBe(group.Circle);
+        artifact.OrgId.ShouldBe(group.Org);
         artifact.CreatedInTurn.ShouldBe(turn);
         artifact.Text.ShouldBe(whole);
         artifact.Length.ShouldBe(40_000);
@@ -79,9 +79,9 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_replayed_write_answers_from_its_run_with_the_same_artifact_and_audience()
     {
         var fam = await f.FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        var bench = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
-        var jeff = new Where(circle, bench, fam.Jeff, [fam.Jeff]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var bench = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var jeff = new Where(org, bench, fam.Jeff, [fam.Jeff]);
         var whole = Numbered(2_000);
         // A turn that had read something private: its results are for Jeff alone.
         var cmd = jeff.ListCall("echo_write_tool", Echo(whole)) with { ReadPrivate = true };
@@ -145,7 +145,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task reading_past_the_end_is_an_empty_page_not_an_error()
     {
         var (fam, group) = await FamilyAsync();
-        var artifact = await f.SeedArtifactAsync(group.Circle, $"room:{fam.G}", "hello");
+        var artifact = await f.SeedArtifactAsync(group.Org, $"room:{fam.G}", "hello");
 
         var page = await f.ReadArtifactAsync(group, artifact.Id, offset: 50);
 
@@ -159,7 +159,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_read_with_a_bad_offset_or_no_id_fails_and_says_why()
     {
         var (fam, group) = await FamilyAsync();
-        var artifact = await f.SeedArtifactAsync(group.Circle, $"room:{fam.G}", "hello");
+        var artifact = await f.SeedArtifactAsync(group.Org, $"room:{fam.G}", "hello");
 
         var negative = await f.ReadArtifactAsync(group, artifact.Id, offset: -1);
         negative.Outcome.ShouldBe(ToolOutcome.Failed);
@@ -173,8 +173,8 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_agent_with_no_tools_ticked_can_still_read_a_spilled_result()
     {
         var fam = await f.FamilyAsync(provider: "fake");
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        var group = new Where(circle, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var group = new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
         var whole = Numbered(2_000) + "tail-4747";
         var spilled = group.ListCall("echo_tool", Echo(whole));
         (await f.ExecutedListAsync(spilled)).Truncated.ShouldBeTrue();
@@ -190,26 +190,26 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// The circle as each load finds it: the first load is the real one, and every later one fails, as a database that
+    /// The org as each load finds it: the first load is the real one, and every later one fails, as a database that
     /// went away would. Counts the loads.
     /// </summary>
-    private sealed class FirstLoadOnly(ICircleSnapshotSource inner) : ICircleSnapshotSource
+    private sealed class FirstLoadOnly(IOrgSnapshotSource inner) : IOrgSnapshotSource
     {
         public int Loads;
 
-        public Task<CircleSnapshot> GetAsync(CircleId circle, CancellationToken ct) =>
-            Interlocked.Increment(ref Loads) == 1 ? inner.GetAsync(circle, ct) : throw new InvalidOperationException("Test: the circle can't be read now.");
+        public Task<OrgSnapshot> GetAsync(OrgId org, CancellationToken ct) =>
+            Interlocked.Increment(ref Loads) == 1 ? inner.GetAsync(org, ct) : throw new InvalidOperationException("Test: the org can't be read now.");
     }
 
-    /// <summary>Scopes from the host, except that each resolves <see cref="ICircleSnapshotSource"/> as <paramref name="snapshots"/>.</summary>
-    private sealed class WithSnapshots(IServiceScopeFactory inner, ICircleSnapshotSource snapshots) : IServiceScopeFactory
+    /// <summary>Scopes from the host, except that each resolves <see cref="IOrgSnapshotSource"/> as <paramref name="snapshots"/>.</summary>
+    private sealed class WithSnapshots(IServiceScopeFactory inner, IOrgSnapshotSource snapshots) : IServiceScopeFactory
     {
         public IServiceScope CreateScope() => new Scope(inner.CreateScope(), snapshots);
 
-        private sealed class Scope(IServiceScope scope, ICircleSnapshotSource snapshots) : IServiceScope, IServiceProvider
+        private sealed class Scope(IServiceScope scope, IOrgSnapshotSource snapshots) : IServiceScope, IServiceProvider
         {
             public IServiceProvider ServiceProvider => this;
-            public object? GetService(Type type) => type == typeof(ICircleSnapshotSource) ? snapshots : scope.ServiceProvider.GetService(type);
+            public object? GetService(Type type) => type == typeof(IOrgSnapshotSource) ? snapshots : scope.ServiceProvider.GetService(type);
             public void Dispose() => scope.Dispose();
         }
     }
@@ -218,12 +218,12 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_spilled_result_and_its_artifact_are_narrowed_once_so_they_cannot_differ()
     {
         var fam = await f.FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        var bench = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
-        var cmd = new Where(circle, bench, fam.Jeff, [fam.Jeff]).ListCall("echo_tool", Echo(Numbered(2_000))) with { ReadPrivate = true };
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var bench = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var cmd = new Where(org, bench, fam.Jeff, [fam.Jeff]).ListCall("echo_tool", Echo(Numbered(2_000))) with { ReadPrivate = true };
         var services = f.Host.Services;
         await using var scope = services.CreateAsyncScope();
-        var snapshots = new FirstLoadOnly(scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>());
+        var snapshots = new FirstLoadOnly(scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>());
 
         var answer = (await ExecuteToolHandler.Handle(cmd, services.GetRequiredService<ToolRegistry>(), services.GetRequiredService<ToolSettings>(),
             services.GetRequiredService<Marten.IDocumentStore>(), new WithSnapshots(services.GetRequiredService<IServiceScopeFactory>(), snapshots),
@@ -288,7 +288,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var (fam, group) = await FamilyAsync();
         // The emoji's halves sit at 11,999 and 12,000: the first page's end, and a page that would start between them.
         var text = new string('a', 11_999) + Emoji + new string('b', 100);
-        var artifact = await f.SeedArtifactAsync(group.Circle, $"room:{fam.G}", text);
+        var artifact = await f.SeedArtifactAsync(group.Org, $"room:{fam.G}", text);
 
         var first = await f.ReadArtifactAsync(group, artifact.Id);
         WellFormed(first.Content).ShouldBeTrue();

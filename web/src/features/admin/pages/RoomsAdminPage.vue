@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
-import { createGroupRoom, listAgents, listGroupRooms, listPeople, setRoomPeople } from '../api'
+import { createSharedRoom, listAgents, listSharedRooms, listPeople, setRoomPeople } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
 const rooms = ref<Room[]>([])
@@ -20,7 +20,7 @@ const members = ref<Record<string, string[]>>({})
 const chat = useChat()
 
 async function reload() {
-  ;[rooms.value, people.value, agents.value] = await Promise.all([listGroupRooms(), listPeople(), listAgents()])
+  ;[rooms.value, people.value, agents.value] = await Promise.all([listSharedRooms(), listPeople(), listAgents()])
   members.value = Object.fromEntries(rooms.value.map((r) => [r.id, [...r.people]]))
 }
 onMounted(reload)
@@ -34,7 +34,7 @@ function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
 async function create() {
   try {
     const d = draft.value
-    await createGroupRoom(d.name.trim(), d.people, d.agents)
+    await createSharedRoom(d.name.trim(), d.people, d.agents)
     toast.success(`${d.name.trim()} created.`)
     draft.value = { name: '', people: [], agents: [] }
     await reload()

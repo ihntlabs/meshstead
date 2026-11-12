@@ -1,5 +1,5 @@
 export type AuthorKind = 'Person' | 'Agent'
-export type RoomKind = 'Private' | 'Group'
+export type RoomKind = 'Private' | 'Shared'
 
 export type ChatMessage = {
   messageId: string
@@ -26,7 +26,7 @@ export type TurnCompletedEvent = { turnId: string }
 /** `detail` is the provider's own error; the server sends it to admins only. */
 export type TurnFailedEvent = { turnId: string; message: string; detail?: string }
 
-export type Approval = { turnId: string; callId: string; agent: string; tool: string; arguments: string; reason: string; owner: string; ownerName: string; target: 'person' | 'room' | 'circle'; canApprove: boolean; canDeny: boolean; requestedAt: string; expiresAt: string; canAllowTurn: boolean; canAlwaysAllow: boolean; standingLabel: string | null; turnLabel: string | null }
+export type Approval = { turnId: string; callId: string; agent: string; tool: string; arguments: string; reason: string; owner: string; ownerName: string; target: 'person' | 'room' | 'org'; canApprove: boolean; canDeny: boolean; requestedAt: string; expiresAt: string; canAllowTurn: boolean; canAlwaysAllow: boolean; standingLabel: string | null; turnLabel: string | null }
 /** How far an approval reaches: `once` (default), `turn` (this reply's later calls) or `always` (a standing rule). */
 export type ApprovalMode = 'once' | 'turn' | 'always'
 /** A later turn an undo would take with it: whose it was, which agent made it, and when. */

@@ -11,7 +11,7 @@ namespace Meshstead.Rooms;
 /// time, which is all an admin is shown of its identity: the rule's id is derived from its owner, tool, target and key, so
 /// shown to someone who may not see the key it would let them confirm a guess at it. Required: nothing was stored before it existed.
 /// </summary>
-public sealed record StandingApprovalCreated(Guid RuleId, Guid CircleId, Guid Owner, string Tool, string Target, string Key, string Label,
+public sealed record StandingApprovalCreated(Guid RuleId, Guid OrgId, Guid Owner, string Tool, string Target, string Key, string Label,
     Guid FromThread, Guid FromTurn, string FromCallId, DateTimeOffset At, Guid Handle);
 
 /// <summary>A standing rule was taken back, by its owner or an admin. The next matching call asks again.</summary>
@@ -38,7 +38,7 @@ public sealed class StandingApprovalRule
     /// the rule is made, so a handle seen before a revoke names nothing after it is made again.
     /// </summary>
     public Guid Handle { get; set; }
-    public Guid CircleId { get; set; }
+    public Guid OrgId { get; set; }
     public Guid Owner { get; set; }
     public string Tool { get; set; } = "";
     public string Target { get; set; } = "";
@@ -54,7 +54,7 @@ public sealed class StandingApprovalRule
     {
         Id = e.RuleId,
         Handle = e.Handle,
-        CircleId = e.CircleId,
+        OrgId = e.OrgId,
         Owner = e.Owner,
         Tool = e.Tool,
         Target = e.Target,

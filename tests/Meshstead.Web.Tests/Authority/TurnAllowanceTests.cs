@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Rooms;
@@ -17,7 +17,7 @@ namespace Meshstead.Web.Tests.Authority;
 /// <summary>
 /// "Approve once, or allow for this turn" (Task 18). Approving a card for the turn lets the same turn's later calls with
 /// the same tool, target and turn key run without a card; nothing else. Only the card's own asker may widen it; an
-/// allowance never outlives its turn, never runs what a tool refuses outright, and is checked again against the circle
+/// allowance never outlives its turn, never runs what a tool refuses outright, and is checked again against the org
 /// as it is when it is used. Full turns, with the fake model, the stub web and the fake sandbox.
 /// </summary>
 [Collection("meshstead")]
@@ -261,9 +261,9 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_destructive_tool_can_be_allowed_for_the_turn_but_never_always()
     {
         var fam = await FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "One", fam.Jeff, "an item");
-        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "Later", fam.Jeff, "an item");
+        var org = await f.OrgOfAsync(fam.Jeff);
+        await f.SeedListAsync(org, $"person:{fam.Jeff}", "One", fam.Jeff, "an item");
+        await f.SeedListAsync(org, $"person:{fam.Jeff}", "Later", fam.Jeff, "an item");
         var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear it, fill it, clear it.",
             new FakeStep(Calls: [Clear("c1", "One")]),
             new FakeStep(Calls: [new FakeCall("c2", "list_add", JsonSerializer.Serialize(new { name = "One", items = new[] { "again" } }))]),
@@ -308,9 +308,9 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task allowing_one_of_your_lists_for_the_turn_does_not_cover_another()
     {
         var fam = await FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "One", fam.Jeff, "an item");
-        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "Two", fam.Jeff, "an item");
+        var org = await f.OrgOfAsync(fam.Jeff);
+        await f.SeedListAsync(org, $"person:{fam.Jeff}", "One", fam.Jeff, "an item");
+        await f.SeedListAsync(org, $"person:{fam.Jeff}", "Two", fam.Jeff, "an item");
         var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear them.",
             new FakeStep(Calls: [Clear("c1", "One")]),
             new FakeStep(Calls: [Clear("c2", "Two")]));
@@ -327,7 +327,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_lists_turn_key_is_its_stored_name_folded()
     {
         var fam = await FamilyAsync();
-        await f.SeedListAsync(await f.CircleOfAsync(fam.Jeff), $"person:{fam.Jeff}", " Groceries ", fam.Jeff, "milk");
+        await f.SeedListAsync(await f.OrgOfAsync(fam.Jeff), $"person:{fam.Jeff}", " Groceries ", fam.Jeff, "milk");
 
         var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear it.", new FakeStep(Calls: [Clear("c1", "groceries")]));
 
@@ -474,10 +474,10 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_allowance_in_one_workspace_does_not_cover_another_target()
     {
         var fam = await FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
+        var org = await f.OrgOfAsync(fam.Jeff);
         // Two lists of one name: Jeff's own, found first from his own conversation, and the family room's.
-        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "Groceries", fam.Jeff, "a");
-        var theRooms = await f.SeedListAsync(circle, $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
+        await f.SeedListAsync(org, $"person:{fam.Jeff}", "Groceries", fam.Jeff, "a");
+        var theRooms = await f.SeedListAsync(org, $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
         var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear them.",
             new FakeStep(Calls: [Clear("c1", "Groceries")]),
             new FakeStep(Calls: [Clear("c2", "Groceries")]));
@@ -496,9 +496,9 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_call_whose_key_changed_since_it_was_allowed_is_refused()
     {
         var fam = await FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
+        var org = await f.OrgOfAsync(fam.Jeff);
         ExecuteTool Call(string key) => new(fam.PJThread, Guid.NewGuid(), 1, new ToolCall("c1", "terminal", JsonSerializer.Serialize(new { command = "rm -rf ." })),
-            new TurnContextWire(circle, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", Guid.NewGuid()), DateTimeOffset.UtcNow.AddMinutes(1),
+            new TurnContextWire(org, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", Guid.NewGuid()), DateTimeOffset.UtcNow.AddMinutes(1),
             Approved: true, ApprovedTarget: $"person:{fam.Jeff}", BudgetSeconds: 60, ApprovedKey: key, ApprovedMode: ApprovalModes.Turn);
         async Task<ToolExecuted> RunAsync(ExecuteTool cmd)
         {
@@ -647,7 +647,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
                 f.Host.Scenario(s =>
                 {
                     s.AsPerson(fam.Jeff);
-                    s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/circle/tag-rules");
+                    s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/org/tag-rules");
                     s.StatusCodeShouldBe(204);
                 }).GetAwaiter().GetResult();
             }
@@ -673,10 +673,10 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var circle = await f.CircleOfAsync(fam.Jeff);
+        var org = await f.OrgOfAsync(fam.Jeff);
         // A composed address: its turn key is "composed-urls", its standing key names the host.
         ExecuteTool Call(string? key, string? mode) => new(fam.PJThread, Guid.NewGuid(), 1, new ToolCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = OnC })),
-            new TurnContextWire(circle, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", Guid.NewGuid()), DateTimeOffset.UtcNow.AddMinutes(1),
+            new TurnContextWire(org, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", Guid.NewGuid()), DateTimeOffset.UtcNow.AddMinutes(1),
             Approved: true, ApprovedTarget: $"person:{fam.Jeff}", ApprovedKey: key, ApprovedMode: mode);
         async Task<ToolExecuted> RunAsync(ExecuteTool cmd)
         {
@@ -725,7 +725,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
                 f.Host.Scenario(s =>
                 {
                     s.AsPerson(fam.Jeff);
-                    s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/circle/tag-rules");
+                    s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/org/tag-rules");
                     s.StatusCodeShouldBe(204);
                 }).GetAwaiter().GetResult();
             }

@@ -30,7 +30,7 @@ public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJ
 /// chose to stay quiet; it is kept so the data shows it, and it is never read back into a prompt, a projection or a
 /// payload. An event written before it existed reads it as null.
 /// <see cref="ReadPrivate"/> is true when the step's prompt held a record scoped to something other than the thread's
-/// room or circle (a person's own workspace, say): what the turn puts out from then on is only for the people it spoke
+/// room or org (a person's own workspace, say): what the turn puts out from then on is only for the people it spoke
 /// to (<see cref="TurnOutputs"/>). An event written before it existed reads it as false.
 /// </summary>
 public sealed record TurnStepDecided(
@@ -150,14 +150,14 @@ public sealed record TurnResumed(Guid TurnId, DateTimeOffset At) : ITurnEvent;
 /// <summary>
 /// The thread's older history was summarised so the next prompt fits. The summary covers the thread up to
 /// <see cref="UpToVersion"/>. <see cref="ReadPrivate"/>: what it was built from held a record scoped to something other
-/// than the room or circle (<see cref="TurnOutputs.IsPrivate"/>), or the summary it folded in did. An event written
+/// than the room or org (<see cref="TurnOutputs.IsPrivate"/>), or the summary it folded in did. An event written
 /// before it existed reads it as false.
 /// </summary>
 public sealed record ThreadCompacted(
     Guid SummaryId,
     Guid ThreadId,
     Guid RoomId,
-    Guid CircleId,
+    Guid OrgId,
     Guid TurnId,
     string Agent,
     List<Guid> Audience,

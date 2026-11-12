@@ -211,7 +211,7 @@ public static class CompactionInput
 
     /// <summary>
     /// Whether what the summary is built from (up to <paramref name="upTo"/>) holds a record scoped to something other
-    /// than the turn's room or circle, judged as <see cref="Tags"/> collects tags; or a step whose own prompt did
+    /// than the turn's room or org, judged as <see cref="Tags"/> collects tags; or a step whose own prompt did
     /// (<see cref="TurnStepRecord.ReadPrivate"/>: what it said may carry it); or the summary folded in did.
     /// </summary>
     public static bool ReadPrivate(IReadOnlyList<PromptEntry> woven, long upTo, bool previous, TurnContext ctx)

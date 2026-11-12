@@ -14,7 +14,7 @@ public class WorkspacesTests
     private static readonly RoomId Room = new(Guid.NewGuid());
 
     private static TurnContext Turn(PersonId speaker, string agent, params PersonId[] audience) =>
-        new(new CircleId(Guid.NewGuid()), Room, new ThreadId(Guid.NewGuid()), speaker, audience.ToHashSet(), new AgentId(agent), null,
+        new(new OrgId(Guid.NewGuid()), Room, new ThreadId(Guid.NewGuid()), speaker, audience.ToHashSet(), new AgentId(agent), null,
             [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(Guid.NewGuid()));
 
     [Fact]

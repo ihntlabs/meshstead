@@ -22,22 +22,22 @@ public static class StandingRules
         var id = StandingApprovals.IdFor(approval.Owner, approval.Tool, approval.Target, key);
         var rule = await session.Events.FetchForWriting<StandingApprovalRule>(id, ct);
         if (rule.Aggregate is not { Active: true })
-            rule.AppendOne(new StandingApprovalCreated(id, thread.CircleId, approval.Owner, approval.Tool, approval.Target, key,
+            rule.AppendOne(new StandingApprovalCreated(id, thread.OrgId, approval.Owner, approval.Tool, approval.Target, key,
                 approval.StandingLabel ?? "", thread.Id, approval.TurnId, approval.CallId, now, Guid.NewGuid()));
         return id;
     }
 
     /// <summary>
     /// The active rule of <paramref name="owner"/>'s that covers a call with this tool, target and key in
-    /// <paramref name="circleId"/>, or null. One fetch by id, never a query. The rule's stream is held for the rest of the
+    /// <paramref name="orgId"/>, or null. One fetch by id, never a query. The rule's stream is held for the rest of the
     /// write (<c>FetchForExclusiveWriting</c>), so a revoke and a use of the rule happen one after the other: a revoke
     /// committing while the rule is used waits for that use, and a use that comes after a revoke finds it revoked. The lock
     /// order stays thread, then rule; a revoke takes only the rule.
     /// </summary>
-    public static async Task<StandingApprovalRule?> FindAsync(IDocumentSession session, Guid circleId, Guid owner, string tool, string target,
+    public static async Task<StandingApprovalRule?> FindAsync(IDocumentSession session, Guid orgId, Guid owner, string tool, string target,
         string key, CancellationToken ct)
     {
         var rule = (await session.Events.FetchForExclusiveWriting<StandingApprovalRule>(StandingApprovals.IdFor(owner, tool, target, key), ct)).Aggregate;
-        return rule is not null && rule.CircleId == circleId && rule.Covers(owner, tool, target, key) ? rule : null;
+        return rule is not null && rule.OrgId == orgId && rule.Covers(owner, tool, target, key) ? rule : null;
     }
 }

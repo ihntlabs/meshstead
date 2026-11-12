@@ -12,7 +12,7 @@ using Marten;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Meshstead.Artifacts;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using JasperFx.Events;
 using JasperFx.Events.Projections;
@@ -68,7 +68,7 @@ builder.Services.AddOptions<KeyManagementOptions>().Configure<IConfiguration>((o
 builder.Services.AddMeshsteadAuthorization();
 
 builder.Services.AddSingleton<SetupToken>();
-builder.Services.AddScoped<ICircleSnapshotSource, MartenCircleSnapshotSource>();
+builder.Services.AddScoped<IOrgSnapshotSource, MartenOrgSnapshotSource>();
 builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 // One configured value feeds both the turn's own timeout and Wolverine's execution timeout for DecideNext
 // (which sits 30 s above it), so the two cannot drift.
@@ -153,9 +153,9 @@ builder.Services.AddMarten(sp =>
         opts.Events.AppendMode = EventAppendMode.Rich;
         opts.DisableNpgsqlLogging = true;
 
-        opts.Schema.For<Person>().Index(p => p.CircleId);
+        opts.Schema.For<Person>().Index(p => p.OrgId);
         opts.Schema.For<Invite>().Index(i => i.PersonId);
-        opts.Schema.For<Room>().Index(r => r.CircleId);
+        opts.Schema.For<Room>().Index(r => r.OrgId);
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
@@ -176,11 +176,11 @@ builder.Services.AddMarten(sp =>
         // turns two first adds at the same moment into one list; and two writes to one list can't lose an item.
         opts.Schema.For<SharedList>()
             .Index(l => l.Scope)
-            .UniqueIndex(l => l.CircleId, l => l.Scope, l => l.NameKey)
+            .UniqueIndex(l => l.OrgId, l => l.Scope, l => l.NameKey)
             .UseOptimisticConcurrency(true);
 
         // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
-        opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.CircleId)
+        opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.OrgId)
             // What an admin names a rule by (never its id, which a guessed key would confirm); one rule per handle.
             .Index(r => r.Handle, i => i.IsUnique = true);
 
@@ -253,7 +253,7 @@ builder.Services.CritterStackDefaults(x =>
     x.Production.AssertAllPreGeneratedTypesExist = true;
 });
 
-// After Marten's own startup work, so the schema exists before we look for a circle.
+// After Marten's own startup work, so the schema exists before we look for an org.
 builder.Services.AddHostedService<SetupTokenStartup>();
 
 var app = builder.Build();

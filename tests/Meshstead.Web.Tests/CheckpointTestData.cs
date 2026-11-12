@@ -32,14 +32,14 @@ public static class CheckpointTestData
     public static async Task<ToolExecuted> CallAsync(this MeshsteadFixture f, Guid thread, Guid speaker, Guid[] audience, Guid turn,
         string tool, string args, string callId = "c1")
     {
-        Guid circle, room;
+        Guid org, room;
         await using (var q = f.Query())
         {
             var t = (await q.LoadAsync<ConversationThread>(thread))!;
-            (circle, room) = (t.CircleId, t.RoomId);
+            (org, room) = (t.OrgId, t.RoomId);
         }
         var cmd = new ExecuteTool(thread, turn, 1, new ToolCall(callId, tool, args),
-            new TurnContextWire(circle, room, thread, speaker, [.. audience], "jules", turn),
+            new TurnContextWire(org, room, thread, speaker, [.. audience], "jules", turn),
             DateTimeOffset.UtcNow.AddMinutes(1), BudgetSeconds: 210);
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).InvokeMessageAndWaitAsync(cmd);
         return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages())

@@ -4,12 +4,12 @@ using Wolverine.Attributes;
 namespace Meshstead.Messages;
 
 /// <summary>A <see cref="TurnContext"/> in a shape that survives a durable queue.</summary>
-public sealed record TurnContextWire(Guid Circle, Guid Room, Guid Thread, Guid Speaker, List<Guid> Audience, string Agent, Guid Turn)
+public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Speaker, List<Guid> Audience, string Agent, Guid Turn)
 {
-    public static TurnContextWire From(TurnContext c) => new(c.Circle.Value, c.Room.Value, c.Thread.Value, c.Speaker.Value,
+    public static TurnContextWire From(TurnContext c) => new(c.Org.Value, c.Room.Value, c.Thread.Value, c.Speaker.Value,
         c.Audience.Select(p => p.Value).Order().ToList(), c.Agent.Value, c.Turn.Value);
 
-    public TurnContext ToContext() => new(new CircleId(Circle), new RoomId(Room), new ThreadId(Thread), new PersonId(Speaker),
+    public TurnContext ToContext() => new(new OrgId(Org), new RoomId(Room), new ThreadId(Thread), new PersonId(Speaker),
         Audience.Select(a => new PersonId(a)).ToHashSet(), new AgentId(Agent), null,
         [new Initiator(InitiatorKind.Person, Speaker.ToString())], new TurnId(Turn));
 }

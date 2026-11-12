@@ -2,7 +2,7 @@ using Marten;
 using Microsoft.AspNetCore.SignalR;
 using Meshstead.Addressing;
 using Meshstead.Agents;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Turns;
@@ -65,7 +65,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         HashSet<PersonId> admins;
         await using (var q = store.QuerySession())
             admins = (await q.Query<Person>()
-                    .Where(p => p.CircleId == ctx.Circle.Value && p.Role == CircleRole.Admin)
+                    .Where(p => p.OrgId == ctx.Org.Value && p.Role == OrgRole.Admin)
                     .Select(p => p.Id)
                     .ToListAsync())
                 .Select(id => new PersonId(id))
@@ -96,14 +96,14 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public async Task MessagePosted(MessageRecord record)
     {
         await using var q = store.QuerySession();
-        var circle = await new MartenCircleSnapshotSource(q).GetAsync(new CircleId(record.CircleId), CancellationToken.None);
+        var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(record.OrgId), CancellationToken.None);
         var visibility = record.ToVisibility();
 
         var authorName = record.AuthorKind == AuthorKind.Agent
             ? (await q.LoadAsync<AgentDefinition>(record.AuthorId))?.DisplayName
             : Guid.TryParse(record.AuthorId, out var pid) ? (await q.LoadAsync<Person>(pid))?.DisplayName : null;
 
-        await SendAsync(record.ThreadId, record.RoomId, p => VisibilityPolicy.CanSee(p, visibility, circle), "messagePosted", new
+        await SendAsync(record.ThreadId, record.RoomId, p => VisibilityPolicy.CanSee(p, visibility, org), "messagePosted", new
         {
             messageId = record.Id,
             threadId = record.ThreadId,
@@ -121,7 +121,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
 
     /// <summary>
     /// An approval card, computed per connection: only a connection whose person may see the card
-    /// (<see cref="ApprovalAuthority.CanSeeCard"/>, against the circle as it is now) gets it, each with its own
+    /// (<see cref="ApprovalAuthority.CanSeeCard"/>, against the org as it is now) gets it, each with its own
     /// <c>canApprove</c>, <c>canDeny</c>, <c>canAllowTurn</c> and <c>canAlwaysAllow</c>, and the card's keys.
     /// </summary>
     public async Task ApprovalRequested(TurnContext ctx, PendingApproval approval)
@@ -130,11 +130,11 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         if (joined.Count == 0) return;
 
         await using var q = store.QuerySession();
-        var circle = await new MartenCircleSnapshotSource(q).GetAsync(ctx.Circle, CancellationToken.None);
+        var org = await new MartenOrgSnapshotSource(q).GetAsync(ctx.Org, CancellationToken.None);
         var ownerName = (await q.LoadAsync<Person>(approval.Owner))?.DisplayName ?? "Someone";
         foreach (var (connection, person) in joined)
         {
-            if (ApprovalView.For(person, approval, ctx.Room, circle, ownerName) is not { } view) continue;
+            if (ApprovalView.For(person, approval, ctx.Room, org, ownerName) is not { } view) continue;
             await hub.Clients.Client(connection).SendAsync("approvalRequested", new
             {
                 threadId = ctx.Thread.Value,
@@ -173,8 +173,8 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         var joined = registry.InThread(ctx.Thread.Value);
         if (joined.Count > 0)
         {
-            var circle = await new MartenCircleSnapshotSource(q).GetAsync(ctx.Circle, CancellationToken.None);
-            var recipients = joined.Where(c => ApprovalAuthority.CanSeeCard(c.Person, approval, ctx.Room, circle)).Select(c => c.ConnectionId).ToList();
+            var org = await new MartenOrgSnapshotSource(q).GetAsync(ctx.Org, CancellationToken.None);
+            var recipients = joined.Where(c => ApprovalAuthority.CanSeeCard(c.Person, approval, ctx.Room, org)).Select(c => c.ConnectionId).ToList();
             if (recipients.Count > 0)
                 await hub.Clients.Clients(recipients).SendAsync("approvalResolved", new
                 {

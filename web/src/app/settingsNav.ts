@@ -8,8 +8,8 @@ export const personalLinks: SettingsLink[] = [
   { to: '/settings/approvals', label: 'Always allowed', icon: ShieldCheck },
 ]
 
-/** Settings that belong to the whole circle; only admins can see this group. */
-export const circleLinks: SettingsLink[] = [
+/** Settings that belong to the whole org; only admins can see this group. */
+export const orgLinks: SettingsLink[] = [
   { to: '/admin/people', label: 'People', icon: Users },
   { to: '/admin/agents', label: 'Agents', icon: Sparkles },
   { to: '/admin/providers', label: 'Model keys', icon: KeyRound },

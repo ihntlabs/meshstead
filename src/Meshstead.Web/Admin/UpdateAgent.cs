@@ -26,7 +26,7 @@ public static class UpdateAgentEndpoint
     {
         var caller = await session.LoadCallerAsync(user, ct);
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
-        if (agent is null || agent.CircleId != caller.CircleId) return Results.NotFound();
+        if (agent is null || agent.OrgId != caller.OrgId) return Results.NotFound();
 
         agent.DisplayName = cmd.DisplayName.Trim();
         agent.Soul = cmd.Soul ?? "";

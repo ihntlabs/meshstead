@@ -1,44 +1,44 @@
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Setup;
 
-public sealed record SetupCircle(string Token, string CircleName, string AdminDisplayName);
+public sealed record SetupOrg(string Token, string OrgName, string AdminDisplayName);
 
 public sealed record SetupCompleted(Guid PersonId, string InviteCode) : CreationResponse("/api/people/" + PersonId);
 
 public static class SetupEndpoint
 {
-    public static async Task<ProblemDetails> ValidateAsync(SetupCircle cmd, IQuerySession session, SetupToken token, CancellationToken ct)
+    public static async Task<ProblemDetails> ValidateAsync(SetupOrg cmd, IQuerySession session, SetupToken token, CancellationToken ct)
     {
-        if (await session.Query<Circle>().AnyAsync(ct))
+        if (await session.Query<Organization>().AnyAsync(ct))
             return new ProblemDetails { Status = 409, Title = "Setup has already been completed." };
         if (!token.Matches(cmd.Token))
             return new ProblemDetails { Status = 403, Title = "The setup token is not valid." };
-        if (Names.Invalid(cmd.CircleName) || Names.Invalid(cmd.AdminDisplayName))
-            return new ProblemDetails { Status = 400, Title = "Circle name and your name are required (up to 100 characters)." };
+        if (Names.Invalid(cmd.OrgName) || Names.Invalid(cmd.AdminDisplayName))
+            return new ProblemDetails { Status = 400, Title = "Org name and your name are required (up to 100 characters)." };
         return WolverineContinue.NoProblems;
     }
 
     [AllowAnonymous]
     [WolverinePost("/api/setup")]
-    public static SetupCompleted Post(SetupCircle cmd, IDocumentSession session, SetupToken token, TimeProvider clock)
+    public static SetupCompleted Post(SetupOrg cmd, IDocumentSession session, SetupToken token, TimeProvider clock)
     {
-        var circle = new Circle { Id = Guid.NewGuid(), Name = cmd.CircleName.Trim(), Preset = VisibilityPreset.Open };
+        var org = new Organization { Id = Guid.NewGuid(), Name = cmd.OrgName.Trim(), Preset = VisibilityPreset.Open };
         var admin = new Person
         {
             Id = Guid.NewGuid(),
-            CircleId = circle.Id,
+            OrgId = org.Id,
             DisplayName = cmd.AdminDisplayName.Trim(),
-            Role = CircleRole.Admin,
+            Role = OrgRole.Admin,
         };
         var invite = Invite.Issue(admin.Id, clock.GetUtcNow());
 
         session.Insert(new SetupLock());
-        session.Insert(circle);
+        session.Insert(org);
         session.Insert(admin);
         session.Insert(invite);
         token.Consume();

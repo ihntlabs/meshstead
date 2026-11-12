@@ -1,16 +1,16 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead;
 
 /// <summary>
-/// The one visibility rule (spec §4). Fails closed: an unknown person, room, circle or an
+/// The one visibility rule (spec §4). Fails closed: an unknown person, room, org or an
 /// unparseable scope id is never visible, and an empty audience can use nothing.
 /// </summary>
 public static class VisibilityPolicy
 {
-    public static bool CanSee(PersonId viewer, Visibility v, CircleSnapshot c)
+    public static bool CanSee(PersonId viewer, Visibility v, OrgSnapshot c)
     {
-        // 1. A viewer not in the circle sees nothing.
+        // 1. A viewer not in the org sees nothing.
         if (!c.People.TryGetValue(viewer, out var role)) return false;
 
         // 2. Every tag with a matching rule requires the viewer to be on that rule's list.
@@ -37,10 +37,10 @@ public static class VisibilityPolicy
                     && c.RoomMembers.TryGetValue(new RoomId(roomId), out var members)
                     && members.Contains(viewer);
 
-            case ScopeKind.Circle:
-                return Guid.TryParse(v.Scope.Id, out var circleId)
-                    && new CircleId(circleId) == c.Id
-                    && (role != CircleRole.Guest || v.GuestVisible);
+            case ScopeKind.Org:
+                return Guid.TryParse(v.Scope.Id, out var orgId)
+                    && new OrgId(orgId) == c.Id
+                    && (role != OrgRole.Guest || v.GuestVisible);
 
             case ScopeKind.Agent:
                 return shared;
@@ -51,6 +51,6 @@ public static class VisibilityPolicy
     }
 
     /// <summary>A record is usable in a turn only if every person in the (non-empty) audience may see it.</summary>
-    public static bool UsableFor(IReadOnlySet<PersonId> audience, Visibility v, CircleSnapshot c) =>
+    public static bool UsableFor(IReadOnlySet<PersonId> audience, Visibility v, OrgSnapshot c) =>
         audience.Count > 0 && audience.All(p => CanSee(p, v, c));
 }

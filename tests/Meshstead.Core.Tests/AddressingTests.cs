@@ -13,7 +13,7 @@ public class AddressingTests
 
     private static AddressingDecision Group(string text, IReadOnlyDictionary<string, Engagement>? engaged = null,
         string[]? people = null, RoomAgent[]? agents = null) =>
-        A.Decide(text, RoomKind.Group, agents ?? [Carlos], people ?? [], engaged ?? new Dictionary<string, Engagement>(), Now, Settings);
+        A.Decide(text, RoomKind.Shared, agents ?? [Carlos], people ?? [], engaged ?? new Dictionary<string, Engagement>(), Now, Settings);
 
     private static Dictionary<string, Engagement> EngagedCarlos(TimeSpan? ago = null, int since = 0) => new()
     {

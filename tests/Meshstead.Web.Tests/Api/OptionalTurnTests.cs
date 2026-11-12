@@ -206,7 +206,7 @@ public class OptionalTurnTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task one_person_alone_with_a_listening_agent_gets_a_required_turn_and_a_reply()
     {
         var fam = await f.FamilyAsync(provider: "fake");
-        var solo = await f.CreateGroupRoomAsync(fam.Jeff, "Solo", [fam.Jeff], ["jules"]);
+        var solo = await f.CreateSharedRoomAsync(fam.Jeff, "Solo", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, solo);
         await f.PostAndWaitAsync(fam.Jeff, thread, "@jules hi");
         f.Model.Reply = _ => "Yes, I'm listening.";

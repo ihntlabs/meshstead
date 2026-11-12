@@ -2,7 +2,7 @@
 import { ArrowLeft } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
 import { useSession } from '@/features/auth/store'
-import { circleLinks, personalLinks } from './settingsNav'
+import { orgLinks, personalLinks } from './settingsNav'
 
 withDefaults(defineProps<{ showBack?: boolean }>(), { showBack: true })
 
@@ -33,9 +33,9 @@ const session = useSession()
         {{ link.label }}
       </RouterLink>
       <template v-if="session.me?.role === 'Admin'">
-        <div class="px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Circle</div>
+        <div class="px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Org</div>
         <RouterLink
-          v-for="link in circleLinks"
+          v-for="link in orgLinks"
           :key="link.to"
           :to="link.to"
           class="group/link flex min-h-10 items-center gap-3 rounded-xl px-3 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 pointer-coarse:min-h-11"

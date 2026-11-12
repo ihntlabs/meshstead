@@ -2,7 +2,7 @@ using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 
@@ -21,19 +21,19 @@ public static class PutTagRulesEndpoint
         return WolverineContinue.NoProblems;
     }
 
-    /// <summary>Replaces the circle's tag rules. Tags are stored lowercase; duplicate tags merge their lists.</summary>
+    /// <summary>Replaces the org's tag rules. Tags are stored lowercase; duplicate tags merge their lists.</summary>
     [Authorize(Policy = Policies.Admin)]
-    [WolverinePut("/api/circle/tag-rules"), EmptyResponse]
+    [WolverinePut("/api/org/tag-rules"), EmptyResponse]
     public static async Task Put(List<TagRuleInput> rules, ClaimsPrincipal user, IDocumentSession session, CancellationToken ct)
     {
         var caller = await session.LoadCallerAsync(user, ct);
-        var circle = await session.LoadAsync<Circle>(caller.CircleId, ct)
-            ?? throw new InvalidOperationException("The caller's circle does not exist.");
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct)
+            ?? throw new InvalidOperationException("The caller's org does not exist.");
 
-        circle.TagRules = rules
+        org.TagRules = rules
             .GroupBy(r => r.Tag.Trim().ToLowerInvariant())
             .Select(g => new TagRuleDoc { Tag = g.Key, VisibleOnlyTo = g.SelectMany(r => r.VisibleOnlyTo).Distinct().ToList() })
             .ToList();
-        session.Store(circle);
+        session.Store(org);
     }
 }
