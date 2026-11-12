@@ -1,6 +1,6 @@
 # Skills: minimal skills, agent-written skills, background review — design
 
-Status: design, 2026-11-12, for Jeff's approval. Owner decisions are marked **Jeff**; everything else is
+Status: design, approved by Jeff 2026-11-12. Owner decisions are marked **Jeff**; everything else is
 Claude's call and says so. Refines the roadmap's "M1c design: self-extension"
 (`docs/superpowers/specs/2026-11-10-hermes-parity-roadmap-design.md`, ~line 141). Plugins over MCP are a
 later plan (after M1c-2) and are not designed here.
