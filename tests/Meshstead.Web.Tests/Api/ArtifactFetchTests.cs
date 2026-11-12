@@ -91,6 +91,11 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
         r.Status().ShouldBe(404);
         (await r.ReadAsTextAsync()).ShouldBeEmpty();
         r.Context.Response.Headers.Keys.Where(k => k != "Date").ShouldBeEmpty();
+
+        // Control: a GET of the same id by the same person is served, so the 404 is the method's, not the file's.
+        var get = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+        get.Status().ShouldBe(200);
+        (await get.ReadAsTextAsync()).ShouldBe("the words");
     }
 
     public static TheoryData<string, FileDisplay, string, string> NotPictures => new()

@@ -93,15 +93,31 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_fifo_is_refused_not_a_hang()
     {
-        (await Run("mkdir -p outputs/d && mkfifo outputs/p && echo text > outputs/f")).ExitCode.ShouldBe(0);
+        // A Unix socket too: opening one fails with ENXIO before fstat can look at it.
+        var made = await Run("mkdir -p outputs/d && mkfifo outputs/p && echo text > outputs/f && " +
+            "python3 -c \"import socket; socket.socket(socket.AF_UNIX).bind('outputs/s')\" && test -S outputs/s");
+        made.ExitCode.ShouldBe(0, made.Stderr);
 
-        foreach (var path in new[] { "p", "d" })
+        foreach (var path in new[] { "p", "d", "s" })
         {
             var clock = Stopwatch.StartNew();
             await ShouldRefuse(Export(path), NotAFile, path);
             clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5), path);
         }
         // Control: a regular file next to them exports.
+        (await _client.GetStringAsync(Export("f"))).ShouldBe("text\n");
+    }
+
+    [Fact]
+    public async Task a_name_too_long_for_the_filesystem_is_a_bad_path()
+    {
+        (await Run("mkdir outputs && echo text > outputs/f")).ExitCode.ShouldBe(0);
+        // 200 characters, within the route's own check, but 400 bytes in UTF-8: past the filesystem's 255.
+        var tooLong = new string('\u00E9', 200);
+
+        await ShouldRefuse(Export(tooLong), SandboxPath.TooLong);
+        await ShouldRefuse(Export($"{tooLong}/f"), SandboxPath.TooLong, "as a folder");
+        // Control: a regular file with a short name exports.
         (await _client.GetStringAsync(Export("f"))).ShouldBe("text\n");
     }
 

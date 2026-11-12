@@ -31,11 +31,15 @@ static class ExportArgv
     public const int Link = 47;
     /// <summary>The file is larger than the most asked for.</summary>
     public const int TooLarge = 48;
+    /// <summary>A name in the path is longer than the filesystem allows (<c>ENAMETOOLONG</c>): a bad path, not a failure.</summary>
+    public const int NameTooLong = 49;
 
     /// <summary>
     /// Stdout is the file's size and a newline, then up to that size plus one bytes read from the descriptor the size came
     /// from: a file that grew while it was copied shows one byte too many, a file that shrank too few.
     /// An <c>ENOTDIR</c> on a folder segment is a link when that name is a link (<c>lstat</c>), and otherwise nothing there.
+    /// <c>ENXIO</c> (a socket, or a FIFO's other end) and <c>ENODEV</c> (a device with no driver) are refused by the open
+    /// itself, before <c>fstat</c> can say so: they too are not a file.
     /// </summary>
     public const string Script = """
         import errno, os, stat, sys
@@ -49,6 +53,8 @@ static class ExportArgv
                 sys.exit(44)
             if e.errno == errno.ENOENT: sys.exit(44)
             if e.errno == errno.EACCES: sys.exit(46)
+            if e.errno in (errno.ENXIO, errno.ENODEV): sys.exit(45)
+            if e.errno == errno.ENAMETOOLONG: sys.exit(49)
             sys.exit(1)
         most = int(sys.argv[1])
         names = sys.argv[2:]

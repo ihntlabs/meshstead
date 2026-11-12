@@ -234,6 +234,7 @@ static class SandboxApi
             case ExportArgv.Unreadable: return BadRequest(CantBeRead);
             case ExportArgv.Link: return BadRequest(IsALink);
             case ExportArgv.TooLarge: return BadRequest(TooLarge);
+            case ExportArgv.NameTooLong: return BadRequest(SandboxPath.TooLong);
             default: return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
         }
 
