@@ -165,6 +165,48 @@ public class SandboxClientTests
         ex.Message.ShouldBe("The sandbox refused the request.");
     }
 
+    private static HttpResponseMessage ProblemWithDetail(HttpStatusCode status, string title, string detail) =>
+        new(status) { Content = new StringContent(JsonSerializer.Serialize(new { title, detail, status = (int)status }, Web), new MediaTypeHeaderValue("application/problem+json")) };
+
+    [Theory]
+    // The sandbox's two fixed texts (Checkpoints.NothingRestored, Checkpoints.RestoreIncomplete): which one happened matters.
+    [InlineData("The checkpoint could not be restored; the workspace's files were not changed.")]
+    [InlineData("The checkpoint was only partly put back: the workspace is half restored. Its state from before this restore is kept as checkpoint undo-0123456789abcdef0123456789abcdef; restore that to go back.")]
+    public async Task a_failed_restore_says_what_the_sandbox_said_happened(string detail)
+    {
+        var client = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "The command could not be run.", detail)));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default));
+        ex.Message.ShouldBe(detail);
+    }
+
+    [Fact]
+    public async Task a_failed_restore_without_a_usable_detail_is_a_plain_refusal()
+    {
+        foreach (var answer in new Func<HttpRequestMessage, HttpResponseMessage>[]
+        {
+            _ => Problem(HttpStatusCode.InternalServerError, "The command could not be run."),
+            _ => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", "  "),
+            _ => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", "line one\nline two"),
+            _ => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", new string('a', 1000)),
+            r => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", $"failed with {r.Headers.Authorization!.Parameter}"),
+            _ => new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("<html>oops</html>") },
+        })
+        {
+            var client = Client(Answering(answer));
+            var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default));
+            ex.Message.ShouldBe("The sandbox refused the request.");
+            ex.ToString().ShouldNotContain(Token);
+        }
+    }
+
+    [Fact]
+    public async Task only_a_restore_passes_the_detail_through()
+    {
+        var client = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "The command could not be run.", "Some detail.")));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, Run(), default));
+        ex.Message.ShouldBe("The sandbox refused the request.");
+    }
+
     [Fact]
     public async Task a_200_that_is_not_the_expected_body_is_a_refusal()
     {
@@ -252,7 +294,8 @@ public class SandboxClientTests
 
         clock.Advance(TimeSpan.FromSeconds(1));
         var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => restore.WaitAsync(TimeSpan.FromSeconds(10)));
-        ex.Message.ShouldBe("The sandbox took too long to answer.");
+        // A restore queued behind a snapshot may still finish after this: the words must allow for it.
+        ex.Message.ShouldBe("This is taking longer than expected and may still finish. Check the files before trying again.");
     }
 
     [Theory]

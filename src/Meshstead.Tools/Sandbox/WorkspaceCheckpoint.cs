@@ -1,0 +1,38 @@
+namespace Meshstead.Tools;
+
+/// <summary>
+/// Whether a turn's checkpoint can be restored. Pending: the record was written before the sandbox call, and what became
+/// of the checkpoint is not known (the call failed, or its answer could not be recorded); it is treated like None.
+/// Ready: the sandbox holds it. None: it could not be made before the turn's first change, so there is nothing to undo
+/// to. Stored as numbers: new members go at the end.
+/// </summary>
+public enum UndoPoint { Pending, Ready, None }
+
+/// <summary>
+/// One turn's changes to one workspace (a turn only ever changes its own, <see cref="Workspaces.For"/>). There is one
+/// record per turn that tried to change a workspace, whether or not it got an undo point, written before its first change
+/// reaches the sandbox. Read and written only by <see cref="CheckpointStore"/>. It belongs to its workspace's scope.
+/// </summary>
+public sealed class WorkspaceCheckpoint
+{
+    /// <summary>The checkpoint's id in the sandbox, <c>CheckpointId.ForTurn</c> of the turn.</summary>
+    public string Id { get; set; } = "";
+    public Guid CircleId { get; set; }
+    /// <summary>The workspace's key (<see cref="Workspace.Key"/>).</summary>
+    public string Workspace { get; set; } = "";
+    /// <summary>The workspace's scope, as text: who it belongs to.</summary>
+    public string Scope { get; set; } = "";
+    public Guid ThreadId { get; set; }
+    public Guid RoomId { get; set; }
+    public Guid TurnId { get; set; }
+    /// <summary>The person whose message the turn answered: who asked for the change.</summary>
+    public Guid Speaker { get; set; }
+    public string Agent { get; set; } = "";
+    /// <summary>When the turn first tried to change the workspace.</summary>
+    public DateTimeOffset CreatedAt { get; set; }
+    public UndoPoint UndoPoint { get; set; }
+    public DateTimeOffset? UndoneAt { get; set; }
+    public Guid? UndoneBy { get; set; }
+    /// <summary>The id of the checkpoint whose undo took this one with it; null when this one was undone itself.</summary>
+    public string? UndoneWith { get; set; }
+}

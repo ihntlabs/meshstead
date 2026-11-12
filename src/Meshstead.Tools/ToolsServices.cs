@@ -38,6 +38,9 @@ public static class ToolsServices
         services.AddSingleton<ITool, WebFetchTool>();
 
         services.AddScoped<ListStore>();
+        // Checkpoint records, undo and redo (Task 13): the store needs an ISandboxClient, which is always registered below.
+        services.AddSingleton<CheckpointLocks>();
+        services.AddScoped<CheckpointStore>();
         services.AddSingleton<ITool, ListReadTool>();
         services.AddSingleton<ITool, ListAddTool>();
         services.AddSingleton<ITool, ListDoneTool>();

@@ -9,8 +9,10 @@ namespace Meshstead.Tools;
 
 /// <summary>
 /// The core's side of the sandbox API. Every call carries the bearer token and its own deadline; every failure becomes a
-/// <see cref="SandboxUnavailableException"/> with one of three fixed messages (plus the sandbox's own title for a 400).
-/// Nothing from a response body or a transport exception is copied into an exception, and the client logs nothing.
+/// <see cref="SandboxUnavailableException"/> with one of three fixed messages, plus the sandbox's own title for a 400. A
+/// failed restore instead carries the sandbox's own fixed words for what became of the files (its problem's detail).
+/// Those two are read only when they are one line, short, and free of the token; nothing else from a response body, and
+/// nothing from a transport exception, is copied into an exception. The client logs nothing.
 /// </summary>
 /// <remarks>
 /// The <see cref="HttpClient"/> must have an infinite <see cref="HttpClient.Timeout"/> (the deadlines here are the only
@@ -21,6 +23,11 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     public const string CantBeReached = "The sandbox can't be reached.";
     public const string TookTooLong = "The sandbox took too long to answer.";
     public const string Refused = "The sandbox refused the request.";
+    /// <summary>
+    /// A restore given up on. The sandbox may have queued it behind a snapshot and still finish it after this, so the
+    /// words must not say it failed.
+    /// </summary>
+    public const string RestoreTookTooLong = "This is taking longer than expected and may still finish. Check the files before trying again.";
 
     /// <summary>What a run waits beyond its command's own budget: the sandbox's checkpoint, start-up and answering.</summary>
     private static readonly TimeSpan RunMargin = TimeSpan.FromSeconds(20);
@@ -32,6 +39,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// <summary>The most of an error body that is read, to look for its title.</summary>
     private const int MaxProblemBytes = 8 * 1024;
     private const int MaxTitleLength = 200;
+    /// <summary>A failed restore's detail says what became of the files and what to restore next; it names a checkpoint id.</summary>
+    private const int MaxRestoreDetailLength = 400;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -53,14 +62,22 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
         Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/entries?path={Segment(path)}", null, FileOperation,
             (response, token) => ReadOrNull<FileListing>(response, token), ct);
 
+    /// <summary>
+    /// A restore the sandbox could not finish answers 500 with fixed text in its problem's <c>detail</c>: either nothing was
+    /// changed, or the workspace is half restored and which checkpoint to restore next. That text is the exception's
+    /// message, so the person who asked sees which happened.
+    /// </summary>
     public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) =>
         Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/checkpoints/{Segment(checkpoint)}/restore", null, Restore,
             async (response, token) =>
             {
                 if (response.StatusCode == HttpStatusCode.NoContent) return true;
                 if (response.StatusCode == HttpStatusCode.NotFound) return false;
+                if (response.StatusCode == HttpStatusCode.InternalServerError
+                    && await ReadProblemText(response, "detail", MaxRestoreDetailLength, cut: false, token) is { } detail)
+                    throw new SandboxUnavailableException(detail);
                 throw await Refusal(response, token);
-            }, ct);
+            }, ct, RestoreTookTooLong);
 
     public Task<SandboxStatus> StatusAsync(CancellationToken ct) =>
         Send(HttpMethod.Get, "v1/status", null, Status, ReadBody<SandboxStatus>, ct);
@@ -73,7 +90,7 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// </summary>
     private async Task<T> Send<T>(
         HttpMethod method, string uri, object? body, TimeSpan budget,
-        Func<HttpResponseMessage, CancellationToken, Task<T>> read, CancellationToken ct)
+        Func<HttpResponseMessage, CancellationToken, Task<T>> read, CancellationToken ct, string tooLong = TookTooLong)
     {
         using var deadline = new CancellationTokenSource(budget, time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
@@ -95,7 +112,7 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
         }
         catch (OperationCanceledException)
         {
-            throw new SandboxUnavailableException(TookTooLong);
+            throw new SandboxUnavailableException(tooLong);
         }
         catch (JsonException)
         {
@@ -122,11 +139,16 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     private async Task<SandboxUnavailableException> Refusal(HttpResponseMessage response, CancellationToken ct)
     {
         if (response.StatusCode != HttpStatusCode.BadRequest) return new SandboxUnavailableException(Refused);
-        var title = await ReadTitle(response, ct);
+        var title = await ReadProblemText(response, "title", MaxTitleLength, cut: true, ct);
         return new SandboxUnavailableException(title is null ? Refused : $"{Refused} {title}");
     }
 
-    private async Task<string?> ReadTitle(HttpResponseMessage response, CancellationToken ct)
+    /// <summary>
+    /// One text member of a problem body, when it is the sandbox's own words: present, not blank, one line, and not carrying
+    /// the token. Longer than <paramref name="max"/>: cut to it, or (when <paramref name="cut"/> is false) dropped, since a
+    /// sentence that names what to do next is no use cut short. Null otherwise.
+    /// </summary>
+    private async Task<string?> ReadProblemText(HttpResponseMessage response, string member, int max, bool cut, CancellationToken ct)
     {
         try
         {
@@ -141,14 +163,15 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
             }
             using var document = JsonDocument.Parse(buffer.AsMemory(0, length));
             if (document.RootElement.ValueKind != JsonValueKind.Object
-                || !document.RootElement.TryGetProperty("title", out var element)
+                || !document.RootElement.TryGetProperty(member, out var element)
                 || element.ValueKind != JsonValueKind.String)
                 return null;
-            var title = element.GetString()?.Trim();
-            if (string.IsNullOrEmpty(title) || title.Any(char.IsControl)) return null;
-            // A title is the sandbox's own text; one that carries the token is not, and is dropped.
-            if (options.Value.Token is { Length: > 0 } token && title.Contains(token, StringComparison.Ordinal)) return null;
-            return title.Length > MaxTitleLength ? title[..MaxTitleLength] : title;
+            var text = element.GetString()?.Trim();
+            if (string.IsNullOrEmpty(text) || text.Any(char.IsControl)) return null;
+            // The sandbox's own text never carries the token; text that does is not its own, and is dropped.
+            if (options.Value.Token is { Length: > 0 } token && text.Contains(token, StringComparison.Ordinal)) return null;
+            if (text.Length <= max) return text;
+            return cut ? text[..max] : null;
         }
         catch (JsonException)
         {

@@ -1,0 +1,88 @@
+using System.Security.Claims;
+using Marten;
+using Meshstead.Circles;
+using Meshstead.Rooms;
+using Meshstead.Tools;
+using Meshstead.Web.Auth;
+
+namespace Meshstead.Web.Chat;
+
+/// <summary>A later turn an undo would take with it: whose it was, which agent made it, and when.</summary>
+public sealed record AlsoUndone(Guid TurnId, string Person, string Agent, DateTimeOffset CreatedAt);
+
+/// <summary>
+/// A turn's changes to a workspace as the caller sees them. <see cref="AlsoUndoes"/> names the later turns an undo would
+/// take with it, before anyone presses anything. <see cref="WhyNot"/> is set when the only thing stopping the caller is
+/// someone else's later changes.
+/// </summary>
+public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset CreatedAt, bool Undone, bool CanUndo, bool CanRedo,
+    AlsoUndone[] AlsoUndoes, string? WhyNot)
+{
+    public static CheckpointView For(CheckpointInfo info, IReadOnlyDictionary<Guid, string> names)
+    {
+        var c = info.Checkpoint;
+        var undone = c.UndoneAt is not null;
+        return new CheckpointView(c.TurnId, c.Agent, c.CreatedAt, undone,
+            CanUndo: !undone && info.Undo.Allowed && c.UndoPoint == UndoPoint.Ready,
+            info.CanRedo,
+            undone ? [] : [.. info.Later.Select(l => new AlsoUndone(l.TurnId, CheckpointAnswers.NameOf(l.Speaker, names), l.Agent, l.CreatedAt))],
+            info.Undo.InTheWay.Count > 0 ? CheckpointAnswers.InTheWay(info.Undo.InTheWay, names) : null);
+    }
+}
+
+/// <summary>What the undo and redo endpoints share: who is asking, which turns are still going, and the answer's words.</summary>
+internal static class CheckpointAnswers
+{
+    public const string Busy = "Something is still changing these files.";
+    public const string Gone = "That undo point is no longer kept.";
+
+    /// <summary>Why a member can't undo past later changes asked for by others: the people, by name, joined with "and".</summary>
+    public static string InTheWay(IEnumerable<Guid> people, IReadOnlyDictionary<Guid, string> names) =>
+        $"This would also undo changes {string.Join(" and ", people.Select(p => NameOf(p, names)))} asked for later. "
+        + "An admin in this room can undo it, or they can undo theirs first.";
+
+    public static string NameOf(Guid person, IReadOnlyDictionary<Guid, string> names) => names.GetValueOrDefault(person, "Someone");
+
+    public static async Task<IReadOnlyDictionary<Guid, string>> NamesAsync(IQuerySession session, Guid circle, CancellationToken ct) =>
+        (await session.Query<Person>().Where(p => p.CircleId == circle).ToListAsync(ct)).ToDictionary(p => p.Id, p => p.DisplayName);
+
+    /// <summary>
+    /// Undo or redo, for a caller in the thread's room (404 otherwise). The turns it would touch that are still going
+    /// (started, or waiting for an approval) are found here, from their turn records, which the store may not read.
+    /// </summary>
+    public static async Task<IResult> AnswerAsync(Guid threadId, Guid turnId, ClaimsPrincipal user, IQuerySession session,
+        CheckpointStore checkpoints, bool redo, CancellationToken ct)
+    {
+        var caller = await session.LoadCallerAsync(user, ct);
+        if (await session.MemberThreadAsync(threadId, caller, ct) is not var (thread, _)) return Results.NotFound();
+
+        var turns = await checkpoints.TurnsAtOrAfterAsync(threadId, turnId, ct);
+        var running = turns.Count == 0
+            ? new HashSet<Guid>()
+            : (await session.LoadManyAsync<TurnRecord>(ct, turns))
+                .Where(t => t.Status is TurnStatus.Started or TurnStatus.AwaitingApproval)
+                .Select(t => t.Id)
+                .ToHashSet();
+
+        var me = new PersonId(caller.Id);
+        var answer = redo
+            ? await checkpoints.RedoAsync(threadId, turnId, me, running, ct)
+            : await checkpoints.UndoAsync(threadId, turnId, me, running, ct);
+
+        return answer.Outcome switch
+        {
+            UndoOutcome.Done => Results.NoContent(),
+            UndoOutcome.NotAllowed when answer.InTheWay is { Count: > 0 } people =>
+                Problem(StatusCodes.Status403Forbidden, InTheWay(people, await NamesAsync(session, thread.CircleId, ct))),
+            UndoOutcome.NotAllowed => answer.Message is { } why
+                ? Problem(StatusCodes.Status403Forbidden, why)
+                : Results.StatusCode(StatusCodes.Status403Forbidden),
+            UndoOutcome.Busy => Problem(StatusCodes.Status409Conflict, Busy),
+            UndoOutcome.Gone => Problem(StatusCodes.Status410Gone, Gone),
+            UndoOutcome.Unavailable => Problem(StatusCodes.Status503ServiceUnavailable, answer.Message ?? SandboxClient.CantBeReached),
+            _ => Results.NotFound(),
+        };
+    }
+
+    private static IResult Problem(int status, string title) => Results.Problem(title: title, statusCode: status);
+}

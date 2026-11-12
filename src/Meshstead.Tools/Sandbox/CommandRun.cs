@@ -130,6 +130,7 @@ internal static class CommandRun
         if (await Workspaces.GuestBlockedBeforeChangeAsync(workspace, services, ct))
             return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         await Workspaces.TaintAsync(workspace, services, ct);
+        await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         RunResult result;
         try
         {
@@ -140,7 +141,7 @@ internal static class CommandRun
         {
             return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
         }
-        await Workspaces.NoteCheckpointAsync(ctx, workspace, result.Checkpoint, services, ct);
+        await Workspaces.NoteUndoPointAsync(ctx, workspace, result.Checkpoint, services, ct);
 
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
         // Checked again: a write without a guest may have landed while the command ran. It ran; what it printed is not shown.

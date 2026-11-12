@@ -34,6 +34,9 @@ public sealed class FakeSandbox : ISandboxClient
     public Func<string, string, Task>? OnWrite { get; set; }
 
     public bool Down { get; set; }
+
+    /// <summary>When set, <see cref="RestoreAsync"/> throws a <see cref="SandboxUnavailableException"/> with this message and changes nothing.</summary>
+    public string? RestoreFailure { get; set; }
     public bool CheckpointsFail { get; set; }
     public bool CheckpointsBusy { get; set; }
 
@@ -84,6 +87,7 @@ public sealed class FakeSandbox : ISandboxClient
         OnRead = null;
         OnWrite = null;
         Down = false;
+        RestoreFailure = null;
         CheckpointsFail = false;
         CheckpointsBusy = false;
         ListCut = false;
@@ -169,6 +173,7 @@ public sealed class FakeSandbox : ISandboxClient
     public async Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct)
     {
         await Guard();
+        if (RestoreFailure is { } failure) throw new SandboxUnavailableException(failure);
         lock (Gate)
         {
             if (Checkpoints.GetValueOrDefault(workspace)?.TryGetValue(checkpoint, out var files) is not true)

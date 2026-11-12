@@ -1,0 +1,148 @@
+using Meshstead.Sandbox.Protocol;
+
+namespace Meshstead.Web.Tests.Authority;
+
+/// <summary>
+/// The Authority suite for undo and redo, over HTTP. Jeff is the admin, Amanda a member, Gus a guest who is not in the
+/// family room. A person's own workspace answers only to them; a room's to the turn's asker or an admin in the room,
+/// and an undo that would take someone else's later changes with it needs the admin. Each test is written to fail when
+/// its rule is loosened, and checks that nothing was restored when the answer is no.
+/// </summary>
+[Collection("meshstead")]
+public class UndoAuthorityTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private FakeSandbox Sandbox => f.Sandbox;
+
+    private static Guid[] Both(Family fam) => [fam.Jeff, fam.Amanda];
+
+    [Fact]
+    public async Task amanda_cannot_see_or_undo_jeffs_private_checkpoint()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        // In the family room's thread, but the turn speaks to Jeff alone: it changes Jeff's own workspace.
+        var turn = await f.WriteAsync(fam.GThread, fam.Jeff, [fam.Jeff], "a.txt", "mine");
+        (await f.CheckpointAsync(turn))!.Scope.ShouldBe($"person:{fam.Jeff}");
+
+        var (status, listed) = await f.ListCheckpointsAsync(fam.Amanda, fam.GThread);
+        status.ShouldBe(200);
+        listed.ShouldBeEmpty();
+        (await f.UndoAsync(fam.Amanda, fam.GThread, turn)).Status.ShouldBe(404);
+        Sandbox.Restores.ShouldBeEmpty();
+
+        // Control: Jeff sees it and may undo it; then Amanda may not redo it either.
+        (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.ShouldHaveSingleItem().CanUndo.ShouldBeTrue();
+        (await f.UndoAsync(fam.Jeff, fam.GThread, turn)).Status.ShouldBe(204);
+        (await f.RedoAsync(fam.Amanda, fam.GThread, turn)).Status.ShouldBe(404);
+        Sandbox.Restores.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task in_the_family_room_the_asker_undoes_and_another_member_gets_403()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var jeffs = await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "a.txt", "jeff");
+
+        var shown = (await f.ListCheckpointsAsync(fam.Amanda, fam.GThread)).Checkpoints.ShouldHaveSingleItem();
+        shown.CanUndo.ShouldBeFalse();
+        shown.WhyNot.ShouldBeNull();
+        var (status, _) = await f.UndoAsync(fam.Amanda, fam.GThread, jeffs);
+        status.ShouldBe(403);
+        Sandbox.Restores.ShouldBeEmpty();
+        (await f.CheckpointAsync(jeffs))!.UndoneAt.ShouldBeNull();
+
+        // Amanda's own turn is hers to undo.
+        var amandas = await f.WriteAsync(fam.GThread, fam.Amanda, Both(fam), "b.txt", "amanda");
+        (await f.UndoAsync(fam.Amanda, fam.GThread, amandas)).Status.ShouldBe(204);
+        (await f.UndoAsync(fam.Jeff, fam.GThread, jeffs)).Status.ShouldBe(204);
+    }
+
+    [Fact]
+    public async Task a_member_is_told_whose_later_turns_are_in_the_way()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var amandas = await f.WriteAsync(fam.GThread, fam.Amanda, Both(fam), "a.txt", "amanda");
+        await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "b.txt", "jeff");
+        const string why = "This would also undo changes Jeff asked for later. An admin in this room can undo it, or they can undo theirs first.";
+
+        var shown = (await f.ListCheckpointsAsync(fam.Amanda, fam.GThread)).Checkpoints.Single(c => c.TurnId == amandas);
+        shown.CanUndo.ShouldBeFalse();
+        shown.WhyNot.ShouldBe(why);
+
+        var (status, title) = await f.UndoAsync(fam.Amanda, fam.GThread, amandas);
+
+        status.ShouldBe(403);
+        title.ShouldBe(why);
+        Sandbox.Restores.ShouldBeEmpty();
+        Sandbox.Files[CheckpointTestData.RoomKey(fam.G)].Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task several_people_in_the_way_are_named_with_and()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var cleo = (await f.AddPersonAsync(fam.Jeff, "Cleo")).PersonId;
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda, cleo }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); });
+        Guid[] all = [fam.Jeff, fam.Amanda, cleo];
+        var amandas = await f.WriteAsync(fam.GThread, fam.Amanda, all, "a.txt", "amanda");
+        await f.WriteAsync(fam.GThread, fam.Jeff, all, "b.txt", "jeff");
+        await f.WriteAsync(fam.GThread, cleo, all, "c.txt", "cleo");
+
+        var (status, title) = await f.UndoAsync(fam.Amanda, fam.GThread, amandas);
+
+        status.ShouldBe(403);
+        title.ShouldBe("This would also undo changes Jeff and Cleo asked for later. An admin in this room can undo it, or they can undo theirs first.");
+    }
+
+    [Fact]
+    public async Task an_admin_in_the_room_may_undo_past_anothers_turn()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var jeffs = await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "a.txt", "jeff");
+        var amandas = await f.WriteAsync(fam.GThread, fam.Amanda, Both(fam), "b.txt", "amanda");
+
+        (await f.UndoAsync(fam.Jeff, fam.GThread, jeffs)).Status.ShouldBe(204);
+
+        Sandbox.Files[CheckpointTestData.RoomKey(fam.G)].ShouldBeEmpty();
+        (await f.CheckpointAsync(amandas))!.UndoneWith.ShouldBe(CheckpointId.ForTurn(jeffs));
+    }
+
+    [Fact]
+    public async Task only_the_person_who_undid_or_an_admin_may_redo()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var amandas = await f.WriteAsync(fam.GThread, fam.Amanda, Both(fam), "a.txt", "amanda");
+        (await f.UndoAsync(fam.Jeff, fam.GThread, amandas)).Status.ShouldBe(204);
+
+        // Amanda asked for the turn, but Jeff undid it.
+        (await f.ListCheckpointsAsync(fam.Amanda, fam.GThread)).Checkpoints.ShouldHaveSingleItem().CanRedo.ShouldBeFalse();
+        (await f.RedoAsync(fam.Amanda, fam.GThread, amandas)).Status.ShouldBe(403);
+        Sandbox.Restores.Count.ShouldBe(1);
+
+        (await f.RedoAsync(fam.Jeff, fam.GThread, amandas)).Status.ShouldBe(204);
+        Sandbox.Files[CheckpointTestData.RoomKey(fam.G)]["a.txt"].ShouldBe("amanda");
+
+        // And what Amanda undid herself, an admin in the room may redo too.
+        (await f.UndoAsync(fam.Amanda, fam.GThread, amandas)).Status.ShouldBe(204);
+        (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.ShouldHaveSingleItem().CanRedo.ShouldBeTrue();
+        (await f.RedoAsync(fam.Jeff, fam.GThread, amandas)).Status.ShouldBe(204);
+    }
+
+    [Fact]
+    public async Task someone_outside_the_room_gets_404()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var jeffs = await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "a.txt", "jeff");
+
+        (await f.ListCheckpointsAsync(fam.Gus, fam.GThread)).Status.ShouldBe(404);
+        (await f.UndoAsync(fam.Gus, fam.GThread, jeffs)).Status.ShouldBe(404);
+        (await f.UndoAsync(fam.Amanda, fam.PJThread, jeffs)).Status.ShouldBe(404);
+        Sandbox.Restores.ShouldBeEmpty();
+
+        (await f.UndoAsync(fam.Jeff, fam.GThread, jeffs)).Status.ShouldBe(204);
+        (await f.RedoAsync(fam.Gus, fam.GThread, jeffs)).Status.ShouldBe(404);
+        Sandbox.Restores.Count.ShouldBe(1);
+    }
+}
