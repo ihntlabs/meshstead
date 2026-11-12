@@ -7,7 +7,11 @@ namespace Meshstead.Rooms;
 /// </summary>
 public static class RoomOwnership
 {
-    /// <summary>Adds the person to the room when absent, and records when. An existing date never moves.</summary>
+    /// <summary>
+    /// Adds the person to the room when absent, and records when. An existing date never moves. (<see cref="HandOn"/>
+    /// reads a missing date as oldest while this stamps <paramref name="at"/>; a listed person without a date is only
+    /// reachable before the startup upgrade.)
+    /// </summary>
     public static void Join(Room room, Guid person, DateTimeOffset at)
     {
         if (!room.People.Contains(person)) room.People.Add(person);

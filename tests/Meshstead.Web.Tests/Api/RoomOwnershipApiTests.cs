@@ -2,6 +2,7 @@ using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -84,6 +85,49 @@ public class RoomOwnershipApiTests(MeshsteadFixture f) : IAsyncLifetime
         after.JoinedAt.Keys.ShouldBe([member, guest], ignoreOrder: true);
 
         (await RoomUpgrade.RunAsync(Store, f.Clock, CancellationToken.None)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task a_room_in_an_org_with_no_admin_is_skipped_and_logged_by_id_without_stopping_the_others()
+    {
+        var healthyAdmin = await f.SetupOrgAsync("Admin");
+        var healthy = await StoreRoomAsync(await OrgOfAsync(healthyAdmin.PersonId), RoomKind.Shared, healthyAdmin.PersonId);
+
+        // An org with no admin at all, written straight to the store (the API can't make one).
+        var orphanOrg = Guid.NewGuid();
+        var member = Guid.NewGuid();
+        await using (var session = Store.LightweightSession())
+        {
+            session.Store(new Organization { Id = orphanOrg, Name = "Orphan org name" });
+            session.Store(new Person { Id = member, OrgId = orphanOrg, DisplayName = "Orphan member name", Role = OrgRole.Member });
+            await session.SaveChangesAsync();
+        }
+        var orphan = new Room { Id = Guid.NewGuid(), OrgId = orphanOrg, Kind = RoomKind.Shared, Name = "Orphan room name", People = [member], Agents = [] };
+        await using (var session = Store.LightweightSession())
+        {
+            session.Store(orphan);
+            await session.SaveChangesAsync();
+        }
+
+        f.Logs.Clear();
+        var log = f.Host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("RoomUpgradeTest");
+        (await RoomUpgrade.RunAsync(Store, f.Clock, CancellationToken.None, log)).ShouldBe(1);
+
+        var after = await RoomAsync(orphan.Id);
+        after.Owner.ShouldBeNull();
+        after.JoinedAt.ShouldBeEmpty();
+        (await RoomAsync(healthy)).Owner.ShouldBe(healthyAdmin.PersonId); // control: the healthy room was upgraded
+
+        var warnings = f.Logs.Entries.Where(e => e.StartsWith("Warning")).ToList();
+        warnings.ShouldContain(e => e.Contains(orphan.Id.ToString()));
+        f.Logs.Entries.ShouldNotContain(e => e.Contains("Orphan room name") || e.Contains("Orphan member name") || e.Contains("Orphan org name"));
+
+        // The orphan is tried again (logged again, still not counted); the healthy room is not touched.
+        var healthyDates = (await RoomAsync(healthy)).JoinedAt;
+        f.Logs.Clear();
+        (await RoomUpgrade.RunAsync(Store, f.Clock, CancellationToken.None, log)).ShouldBe(0);
+        f.Logs.Entries.ShouldContain(e => e.StartsWith("Warning") && e.Contains(orphan.Id.ToString()));
+        (await RoomAsync(healthy)).JoinedAt.ShouldBe(healthyDates);
     }
 
     [Fact]

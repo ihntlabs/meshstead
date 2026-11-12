@@ -1,4 +1,5 @@
 using Marten;
+using Microsoft.Extensions.Logging;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 
@@ -14,9 +15,10 @@ public static class RoomUpgrade
     /// A shared room with no owner gets the admin with the lowest person id among those listed in it, else the org's
     /// fallback admin (who does not join the room). Each listed person's joined date is now plus their list index in
     /// ticks, so the list order, which is all the old data has, becomes seniority. Private rooms are left alone.
-    /// Returns how many rooms it changed. An org with no admin at all throws (<see cref="RoomOwnership.FallbackAdmin"/>).
+    /// Returns how many rooms it changed. A room whose org has no admin at all is skipped untouched (no owner, no dates,
+    /// not counted) and logged by room id, so it is tried again next start and never stops the others or the host.
     /// </summary>
-    public static async Task<int> RunAsync(IDocumentStore store, TimeProvider clock, CancellationToken ct)
+    public static async Task<int> RunAsync(IDocumentStore store, TimeProvider clock, CancellationToken ct, ILogger? log = null)
     {
         await using var session = store.LightweightSession();
         var rooms = await session.Query<Room>()
@@ -30,24 +32,34 @@ public static class RoomUpgrade
         var admins = people.Where(p => p.Role == OrgRole.Admin).Select(p => p.Id).ToHashSet();
 
         var now = clock.GetUtcNow();
+        var changed = 0;
         foreach (var room in rooms)
         {
-            room.Owner = room.People.Where(admins.Contains).Order().Select(p => (Guid?)p).FirstOrDefault()
-                ?? RoomOwnership.FallbackAdmin(byOrg.GetValueOrDefault(room.OrgId) ?? []);
+            var orgPeople = byOrg.GetValueOrDefault(room.OrgId) ?? [];
+            var owner = room.People.Where(admins.Contains).Order().Select(p => (Guid?)p).FirstOrDefault()
+                ?? (orgPeople.Any(p => p.Role == OrgRole.Admin) ? RoomOwnership.FallbackAdmin(orgPeople) : null);
+            if (owner is null)
+            {
+                log?.LogWarning("Room {RoomId} has no owner and its org has no admin to give it to; skipped.", room.Id);
+                continue;
+            }
+
+            room.Owner = owner;
             for (var i = 0; i < room.People.Count; i++)
                 RoomOwnership.Join(room, room.People[i], now.AddTicks(i));
             session.Store(room);
+            changed++;
         }
 
         await session.SaveChangesAsync(ct);
-        return rooms.Count;
+        return changed;
     }
 }
 
 /// <summary>Runs <see cref="RoomUpgrade"/> once at startup, after Marten has made the schema.</summary>
-public sealed class RoomUpgradeStartup(IDocumentStore store, TimeProvider clock) : IHostedService
+public sealed class RoomUpgradeStartup(IDocumentStore store, TimeProvider clock, ILogger<RoomUpgradeStartup> log) : IHostedService
 {
-    public async Task StartAsync(CancellationToken ct) => await RoomUpgrade.RunAsync(store, clock, ct);
+    public async Task StartAsync(CancellationToken ct) => await RoomUpgrade.RunAsync(store, clock, ct, log);
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
 }
