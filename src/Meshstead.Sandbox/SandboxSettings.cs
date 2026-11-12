@@ -27,10 +27,10 @@ public sealed class SandboxSettings
     public int FingerprintMilliseconds { get; set; } = Protocol.SandboxLimits.FingerprintMilliseconds;
     /// <summary>
     /// The most bytes of file content a workspace's zip may hold, at most <see cref="Protocol.SandboxLimits.MaxZipBytes"/>
-    /// (a larger value counts as that, a value under 1 as 1). Both the count before the zip and the zip itself are held to it.
+    /// (a larger value counts as that). Under 1 stops startup. Both the count before the zip and the zip itself are held to it.
     /// </summary>
     public long ZipBytes { get; set; } = Protocol.SandboxLimits.MaxZipBytes;
 
-    /// <summary><see cref="ZipBytes"/> within its bounds.</summary>
-    internal long ZipLimit => Math.Clamp(ZipBytes, 1, Protocol.SandboxLimits.MaxZipBytes);
+    /// <summary><see cref="ZipBytes"/>, no more than <see cref="Protocol.SandboxLimits.MaxZipBytes"/>.</summary>
+    internal long ZipLimit => Math.Min(ZipBytes, Protocol.SandboxLimits.MaxZipBytes);
 }

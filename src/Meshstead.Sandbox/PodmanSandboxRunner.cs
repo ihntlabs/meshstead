@@ -152,9 +152,14 @@ sealed class PodmanSandboxRunner(
         using var broken = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var sink = new StdoutSink(onStdout, broken);
         var ended = await RunToEndAsync(spec, broken.Token, sink);
-        // It failed on the last piece, after the command had already ended.
+        // Defence in depth: the receiver failed, yet the run ended without taking the abandon path (the token's cancel
+        // normally reaches the wait for the stream first, and that path throws).
         if (sink.Broken) throw new OperationCanceledException("The output could not be delivered.");
-        return new StreamedRunEnd(ended.ExitCode, ended.End, sink.Bytes);
+        // The engine's stream broke before its end: the command may have exited 0, but not everything it wrote was read,
+        // so what was handed on is not its whole output.
+        var end = sink.ReadFailed && (ended.End is RunEnd.Exited or RunEnd.OutOfMemory) ? RunEnd.Lost : ended.End;
+        if (end != ended.End) log.LogWarning("The output stream of a command in {Workspace} broke before its end", spec.Workspace);
+        return new StreamedRunEnd(ended.ExitCode, end, sink.Bytes);
     }
 
     private async Task<Ended> RunToEndAsync(RunSpec spec, CancellationToken ct, StdoutSink? sink = null)
@@ -563,7 +568,9 @@ sealed class PodmanSandboxRunner(
         }
         catch (Exception)
         {
-            // The stream was closed under us (container removed, stream disposed): what was read is the output.
+            // The stream was closed under us (container removed, stream disposed), or the engine's stream broke: for a
+            // kept output, what was read is the output; a streamed one is told it was not whole.
+            output.ReadFailed();
         }
     }
 
@@ -615,9 +622,15 @@ sealed class PodmanSandboxRunner(
         private long _bytes;
         private volatile bool _broken;
 
+        private volatile bool _readFailed;
+
         /// <summary>The bytes the receiver took.</summary>
         public long Bytes => Interlocked.Read(ref _bytes);
         public bool Broken => _broken;
+        /// <summary>Reading the engine's stream threw, so it ended before the command's output did.</summary>
+        public bool ReadFailed => _readFailed;
+
+        public void MarkReadFailed() => _readFailed = true;
 
         /// <summary>The memory is the reader's buffer: it is valid only until this returns.</summary>
         public async ValueTask SendAsync(ReadOnlyMemory<byte> data)
@@ -695,6 +708,9 @@ sealed class PodmanSandboxRunner(
             }
             await StdoutAsync(data);
         }
+
+        /// <summary>The reader stopped on an exception, not at the end of the stream.</summary>
+        public void ReadFailed() => sink?.MarkReadFailed();
 
         private ValueTask StdoutAsync(ReadOnlyMemory<byte> data)
         {

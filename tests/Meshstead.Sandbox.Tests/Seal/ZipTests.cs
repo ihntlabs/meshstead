@@ -9,6 +9,7 @@ using Docker.DotNet;
 using Meshstead.Sandbox.Protocol;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Sandbox.Tests.Seal;
 
@@ -108,6 +109,67 @@ public sealed class ZipTests(PodmanFixture podman) : IAsyncLifetime
         // Control: the regular file next to them is there.
         zip.Entries.Select(e => e.FullName).ShouldBe(["f"]);
         Text(zip, "f").ShouldBe("text\n");
+    }
+
+    [Fact]
+    public async Task a_name_an_extractor_could_read_as_a_path_is_renamed_not_dropped()
+    {
+        // An extractor that reads \ as a separator would put a\..\b.txt outside its folder, and c: is a drive. Each is
+        // kept with its bytes under a safe name; e:f.txt becomes e_f.txt, which is taken by a file that needed no change.
+        var made = await Run("""
+            printf 'b' > 'a\..\b.txt' && printf 'c' > 'c:d.txt' && printf 'kept' > e_f.txt && printf 'moved' > 'e:f.txt'
+            mkdir 'x:y' && printf 'in' > 'x:y/in.txt'
+            """);
+        made.ExitCode.ShouldBe(0, made.Stderr);
+
+        using var zip = await ZipOf(_client, _key);
+
+        zip.Entries.Select(e => e.FullName).Order(StringComparer.Ordinal)
+            .ShouldBe(["a_.._b.txt", "c_d.txt", "e_f.txt", "e_f~2.txt", "x_y/in.txt"]);
+        zip.Entries.ShouldNotContain(e => e.FullName.Contains('\\') || e.FullName.Contains(':'));
+        Text(zip, "a_.._b.txt").ShouldBe("b");
+        Text(zip, "c_d.txt").ShouldBe("c");
+        Text(zip, "e_f~2.txt").ShouldBe("moved");
+        Text(zip, "x_y/in.txt").ShouldBe("in");
+        // Control: the name that needed no change keeps it, and its own bytes.
+        Text(zip, "e_f.txt").ShouldBe("kept");
+    }
+
+    [Fact]
+    public async Task a_caller_that_goes_away_ends_the_zip()
+    {
+        // A host whose runner reaps at once, so a reap shows whether the zip still counts as in flight.
+        await using var host = await podman.StartHostAsync(_prefix, b => b.Configuration.AddInMemoryCollection(new Dictionary<string, string>
+        {
+            ["Sandbox:IdleSeconds"] = "0",
+        }));
+        using var client = PodmanFixture.Client(host);
+        var made = await Run("head -c 67108864 /dev/urandom > big.bin");
+        made.ExitCode.ShouldBe(0, made.Stderr);
+
+        using (var response = await client.GetAsync(ZipUrl(_key), HttpCompletionOption.ResponseHeadersRead))
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            await using var body = await response.Content.ReadAsStreamAsync();
+            var first = new byte[4096];
+            (await body.ReadAsync(first)).ShouldBeGreaterThan(0);
+        }   // the caller goes away after its first piece
+
+        // The zip's python3 ends: nothing is left zipping 64 MiB for no one.
+        var clock = Stopwatch.StartNew();
+        RunResult left;
+        while ((left = await Run("pgrep -x python3")).ExitCode == 0 && clock.Elapsed < TimeSpan.FromSeconds(20))
+            await Task.Delay(250);
+        left.ExitCode.ShouldBe(1, $"python3 still running: {left.Stdout}");
+
+        // It no longer counts as in flight: the host's runner reaps the container as idle.
+        var runner = host.Services.GetRequiredService<PodmanSandboxRunner>();
+        await runner.Containers.ReapIdleAsync(CancellationToken.None);
+        (await ContainersOf(_key)).ShouldBeEmpty("the abandoned zip still counts as in flight");
+
+        // Control: the next zip runs to its end.
+        using var zip = await ZipOf(client, _key);
+        Bytes(zip, "big.bin").Length.ShouldBe(64 * MiB);
     }
 
     [Fact]

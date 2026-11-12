@@ -353,7 +353,8 @@ static class SandboxApi
         }
         log.LogInformation("Zip of {Workspace}: exit {ExitCode}, ended {End}, {Bytes} bytes", key, end.ExitCode, end.End, end.Bytes);
 
-        // Whole: the script reached the end of its walk and closed the archive, and every byte of it was passed on.
+        // Whole only when the script exited 0, which it does only after closing the archive, and the runner read the
+        // engine's stream to its end: a stream that broke first is reported Lost, never Exited, so this sends no truncated zip.
         if (end is { End: RunEnd.Exited, ExitCode: 0 } && started) return Results.Empty;
         if (started)
         {

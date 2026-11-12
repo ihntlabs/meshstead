@@ -1031,6 +1031,21 @@ public class SandboxApiTests
         runner.Usages.ShouldHaveSingleItem().ShouldBe(Key);
     }
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    public async Task a_zip_limit_under_1_stops_startup(string bytes)
+    {
+        var ex = await Should.ThrowAsync<Exception>(() => Start(new FakeRunner(), zipBytes: bytes));
+        ex.ToString().ShouldContain("Sandbox:ZipBytes");
+
+        // Control: 1 is enough, and a zip asks the script for at most that.
+        var runner = new FakeRunner { Usage = new WorkspaceUsage(1, 1, false) };
+        await using var host = await Start(runner, zipBytes: "1");
+        (await Client(host).GetAsync($"/v1/workspaces/{Key}/zip")).Dispose();
+        runner.OnlyRun.Argv[^1].ShouldBe("1");
+    }
+
     [Fact]
     public async Task a_workspace_with_no_files_is_an_empty_zip_and_runs_nothing()
     {
@@ -1187,9 +1202,11 @@ public class SandboxApiTests
         () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/checkpoints/delete") { Content = JsonContent.Create(new DeleteCheckpointsRequest([Ckpt])) },
     ];
 
-    private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock", TimeProvider? time = null)
+    private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock", TimeProvider? time = null,
+        string? zipBytes = null)
     {
         string[] args = endpoint is null ? [$"--Sandbox:Token={token}"] : [$"--Sandbox:Token={token}", $"--Sandbox:Endpoint={endpoint}"];
+        if (zipBytes is not null) args = [.. args, $"--Sandbox:ZipBytes={zipBytes}"];
         var builder = SandboxHost.CreateBuilder(args, b =>
         {
             b.Services.AddSingleton<ISandboxRunner>(runner);

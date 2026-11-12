@@ -14,12 +14,17 @@ namespace Meshstead.Sandbox;
 /// O_NONBLOCK</c> the same way and checked with <c>fstat</c> on that descriptor: only a regular file is written. So the
 /// open itself refuses a link, at any depth, whatever it points to and whenever it was swapped in; a FIFO opens without
 /// waiting for a writer and is left out by <c>fstat</c>; a socket is refused by the open (<c>ENXIO</c>). Nothing looks at
-/// a path string or a directory listing's type, so there is no check to race. Anything else it cannot open is left out.
+/// a path string or a directory listing's type, so there is no check to race. So links, everything that is not a regular
+/// file, and files and folders the sandbox user cannot read (<c>EACCES</c>) are left out; the usage count, which only
+/// stats, counts an unreadable file that the zip leaves out.
 /// </para>
 /// <para>
 /// Entry names are the directory entries' names joined with <c>/</c>, walked in sorted order (each directory's names
-/// sorted, depth first). A name that is not valid UTF-8 is left out: a zip entry name has to be text. Only regular files
-/// become entries. <c>-I -S</c> as <see cref="ExportArgv"/> has it: nothing the agent planted in the workspace runs.
+/// sorted, depth first). A name that is not valid UTF-8 is left out: a zip entry name has to be text. In a name, every
+/// <c>\</c> and <c>:</c> becomes <c>_</c>, so no extractor that reads <c>\</c> as a separator or <c>c:</c> as a drive
+/// can put a file outside the folder it unzips into; a name that then matches another in the same folder gets
+/// <c>~2</c>, <c>~3</c>… before its extension (names that needed no change keep theirs). Only regular files become
+/// entries. <c>-I -S</c> as <see cref="ExportArgv"/> has it: nothing the agent planted in the workspace runs.
 /// </para>
 /// </summary>
 static class ZipArgv
@@ -43,9 +48,34 @@ static class ZipArgv
         OUT_OF_DESCRIPTORS = (errno.EMFILE, errno.ENFILE)
         total = 0
         out = sys.stdout.buffer
+        def safe(name):
+            return name.replace("\\", "_").replace(":", "_")
         def names(fd):
             with os.scandir(fd) as it:
-                return iter(sorted(e.name for e in it))
+                found = sorted(e.name for e in it)
+            kept = []
+            for name in found:
+                try:
+                    name.encode("utf-8")
+                except UnicodeEncodeError:
+                    continue
+                kept.append(name)
+            taken = {name for name in kept if safe(name) == name}
+            pairs = []
+            for name in kept:
+                out = safe(name)
+                if out != name:
+                    if out in taken:
+                        stem, dot, ext = out.rpartition(".")
+                        if not stem:
+                            stem, dot, ext = out, "", ""
+                        n = 2
+                        while "%s~%d%s%s" % (stem, n, dot, ext) in taken:
+                            n += 1
+                        out = "%s~%d%s%s" % (stem, n, dot, ext)
+                    taken.add(out)
+                pairs.append((name, out))
+            return iter(pairs)
         def add(zf, fd, name, st):
             global total
             when = time.gmtime(min(max(st.st_mtime, 315532800), 4354819198))[:6]
@@ -66,15 +96,12 @@ static class ZipArgv
             stack = [(root, "", names(root))]
             while stack:
                 fd, prefix, it = stack[-1]
-                name = next(it, None)
-                if name is None:
+                pair = next(it, None)
+                if pair is None:
                     os.close(fd)
                     stack.pop()
                     continue
-                try:
-                    name.encode("utf-8")
-                except UnicodeEncodeError:
-                    continue
+                name, out = pair
                 try:
                     child = os.open(name, DIR, dir_fd=fd)
                 except OSError as e:
@@ -84,7 +111,7 @@ static class ZipArgv
                         continue
                 else:
                     try:
-                        stack.append((child, prefix + name + "/", names(child)))
+                        stack.append((child, prefix + out + "/", names(child)))
                     except OSError as e:
                         os.close(child)
                         if e.errno in OUT_OF_DESCRIPTORS:
@@ -99,7 +126,7 @@ static class ZipArgv
                 try:
                     st = os.fstat(f)
                     if stat.S_ISREG(st.st_mode):
-                        add(zf, f, prefix + name, st)
+                        add(zf, f, prefix + out, st)
                 finally:
                     os.close(f)
         try:
