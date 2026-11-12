@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Marten;
 using Meshstead.Artifacts;
 using Meshstead.Orgs;
@@ -13,6 +14,8 @@ namespace Meshstead.Web.Tests.Leak;
 /// What a shared file's live notice (<c>turnPart</c>) tells whom. It goes only to a connection whose person is in the room
 /// now and may see the part, however open the connection still is: the part's visibility is its result's, and the hub
 /// decides it per connection.
+/// <para>And who may fetch a file or see it listed: someone in the thread's room now whom the file's visibility lets see it,
+/// against the org as it is now. Every other answer is the same 404: the id is not a capability.</para>
 /// </summary>
 [Collection("meshstead")]
 public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
@@ -82,5 +85,164 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
         PartIds(owner).ShouldBe([id]); // control: the owner, still in the room, gets it
         PartIds(member).ShouldBeEmpty();
+    }
+
+    private async Task<int> FetchStatusAsync(Guid person, Guid thread, string id) => (await f.FetchAsync(person, thread, id)).Status();
+
+    [Fact]
+    public async Task a_removed_member_cannot_fetch_a_rooms_file()
+    {
+        var fam = await f.FamilyAsync();
+        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}");
+        (await FetchStatusAsync(fam.Amanda, fam.GThread, id)).ShouldBe(200); // control: a moment before, it is served
+
+        await f.SetRoomPeopleAsync(fam.Jeff, fam.G, fam.Jeff);
+
+        (await FetchStatusAsync(fam.Amanda, fam.GThread, id)).ShouldBe(404);
+        (await f.ListFilesAsync(fam.Amanda, fam.GThread)).ShouldBeNull();
+        (await FetchStatusAsync(fam.Jeff, fam.GThread, id)).ShouldBe(200); // the one still in the room still gets it
+    }
+
+    [Fact]
+    public async Task an_artifact_id_from_another_thread_fetches_nothing()
+    {
+        var fam = await f.FamilyAsync();
+        var other = await f.StartThreadAsync(fam.Jeff, fam.G, "Other");
+        // Org-wide, so visibility alone would show it anywhere in the org: only the thread match refuses it.
+        var orgScope = Scope.Org(new OrgId(await f.OrgOfAsync(fam.Jeff))).ToString();
+        var id = await f.SeedFileAsync(other, orgScope);
+        // Bytes under the same id in this thread too, as a second share of a taken id leaves them (its part projects nothing),
+        // so the byte store's per-thread folder can't be what refuses it: only the record's thread match does.
+        await f.Host.Services.GetRequiredService<IArtifactFileStore>()
+            .WriteAsync(fam.GThread, id, new MemoryStream("other bytes"u8.ToArray()), 1_000, CancellationToken.None);
+
+        (await FetchStatusAsync(fam.Amanda, other, id)).ShouldBe(200); // control: its own thread serves it
+        (await FetchStatusAsync(fam.Amanda, fam.GThread, id)).ShouldBe(404);
+    }
+
+    [Fact]
+    public async Task a_file_from_a_private_workspace_never_appears_in_a_group_room()
+    {
+        var fam = await f.FamilyAsync();
+        await using var owner = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var member = await HubClient.ConnectAsync(f, fam.Amanda);
+        await owner.JoinAsync(fam.GThread);
+        await member.JoinAsync(fam.GThread);
+        var turn = await f.StartTurnWithTwoOpenCallsAsync(fam.PJThread, fam.Jeff, fam.Jeff);
+        var id = ArtifactIds.New();
+        await f.Host.Services.GetRequiredService<IArtifactFileStore>()
+            .WriteAsync(fam.PJThread, id, new MemoryStream("their own notes"u8.ToArray()), 1_000, CancellationToken.None);
+
+        // Shared in the owner's private chat, from the owner's own workspace.
+        await f.ReplyWithFilesAsync(fam.PJThread, turn, "c1", $"person:{fam.Jeff}", id);
+        await SentinelAsync(fam.GThread, owner, member);
+
+        (await FetchStatusAsync(fam.Jeff, fam.PJThread, id)).ShouldBe(200); // control: the private chat serves it
+        (await FetchStatusAsync(fam.Jeff, fam.GThread, id)).ShouldBe(404);
+        (await FetchStatusAsync(fam.Amanda, fam.GThread, id)).ShouldBe(404);
+        (await f.ListFilesAsync(fam.Jeff, fam.GThread))!.ShouldBeEmpty();
+        (await f.ListFilesAsync(fam.Amanda, fam.GThread))!.ShouldBeEmpty();
+        PartIds(owner).ShouldBeEmpty();
+        PartIds(member).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_tag_rule_added_later_hides_a_rooms_file()
+    {
+        var fam = await f.FamilyAsync();
+        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", tags: ["work"]);
+        (await FetchStatusAsync(fam.Amanda, fam.GThread, id)).ShouldBe(200); // control: before the rule
+
+        await f.WorkTagRuleAsync(fam.Jeff); // work: visible only to the owner
+
+        (await FetchStatusAsync(fam.Amanda, fam.GThread, id)).ShouldBe(404);
+        (await f.ListFilesAsync(fam.Amanda, fam.GThread))!.ShouldBeEmpty();
+        (await FetchStatusAsync(fam.Jeff, fam.GThread, id)).ShouldBe(200);
+    }
+
+    [Fact]
+    public async Task a_person_added_later_may_fetch_when_the_rule_passes_now()
+    {
+        var fam = await f.FamilyAsync();
+        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}");
+        var later = (await f.AddPersonAsync(fam.Jeff, "Later")).PersonId;
+        (await FetchStatusAsync(later, fam.GThread, id)).ShouldBe(404); // not in the room yet
+
+        await f.SetRoomPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, later);
+
+        (await FetchStatusAsync(later, fam.GThread, id)).ShouldBe(200);
+        (await f.ListFilesAsync(later, fam.GThread))!.Select(i => i.PartIdOf()).ShouldBe([id]);
+    }
+
+    [Fact]
+    public async Task a_guest_added_later_cannot_fetch_what_is_not_guest_visible()
+    {
+        var fam = await f.FamilyAsync();
+        // Org-wide: the scope at which a guest is let in only by GuestVisible (a room-scoped file is the room's, guests included).
+        var orgScope = Scope.Org(new OrgId(await f.OrgOfAsync(fam.Jeff))).ToString();
+        var hidden = await f.SeedFileAsync(fam.GThread, orgScope);
+        var forGuests = await f.SeedFileAsync(fam.GThread, orgScope, guestVisible: true);
+
+        await f.SetRoomPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
+
+        (await FetchStatusAsync(fam.Amanda, fam.GThread, hidden)).ShouldBe(200); // control: the member's fetch
+        (await FetchStatusAsync(fam.Gus, fam.GThread, forGuests)).ShouldBe(200); // control: the guest is in the room
+        (await FetchStatusAsync(fam.Gus, fam.GThread, hidden)).ShouldBe(404);
+        (await f.ListFilesAsync(fam.Gus, fam.GThread))!.Select(i => i.PartIdOf()).ShouldBe([forGuests]);
+    }
+
+    [Fact]
+    public async Task every_refusal_is_the_same_404()
+    {
+        var fam = await f.FamilyAsync();
+        var roomFile = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}");
+        var hidden = await f.SeedFileAsync(fam.GThread, $"person:{fam.Jeff}");
+        var elsewhere = await f.SeedFileAsync(fam.PJThread, $"person:{fam.Jeff}");
+        (await FetchStatusAsync(fam.Amanda, fam.GThread, roomFile)).ShouldBe(200); // control
+
+        var refusals = new (string Why, Alba.IScenarioResult Result)[]
+        {
+            ("not a member", await f.FetchAsync(fam.Gus, fam.GThread, roomFile)),
+            ("wrong thread", await f.FetchAsync(fam.Jeff, fam.GThread, elsewhere)),
+            ("missing id", await f.FetchAsync(fam.Amanda, fam.GThread, ArtifactIds.New())),
+            ("hidden", await f.FetchAsync(fam.Amanda, fam.GThread, hidden)),
+            ("malformed id", await f.FetchAsync(fam.Amanda, fam.GThread, "NOT-AN-ID")),
+            ("no such thread", await f.FetchAsync(fam.Amanda, Guid.NewGuid(), roomFile)),
+        };
+
+        var shapes = new List<string>();
+        foreach (var (why, r) in refusals)
+        {
+            r.Status().ShouldBe(404, why);
+            var headers = r.Context.Response.Headers.Where(h => h.Key != "Date")
+                .OrderBy(h => h.Key, StringComparer.Ordinal).Select(h => $"{h.Key}: {h.Value}");
+            shapes.Add($"{r.Status()}|{string.Join(";", headers)}|{await r.ReadAsTextAsync()}");
+        }
+        shapes.Distinct().Count().ShouldBe(1, string.Join("\n", refusals.Select((x, i) => $"{x.Why}: {shapes[i]}")));
+        shapes[0].ShouldBe("404||"); // nothing at all: no body, no header that says why
+    }
+
+    [Fact]
+    public async Task the_listing_shows_only_what_the_viewer_may_see()
+    {
+        var fam = await f.FamilyAsync();
+        await using var member = await HubClient.ConnectAsync(f, fam.Amanda);
+        await member.JoinAsync(fam.GThread);
+        await f.WorkTagRuleAsync(fam.Jeff);
+        var turn = await f.StartTurnWithTwoOpenCallsAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda);
+        var forTheRoom = ArtifactIds.New();
+        await f.ReplyWithFilesAsync(fam.GThread, turn, "c1", $"room:{fam.G}", forTheRoom);
+        var ownersOwn = await f.SeedFileAsync(fam.GThread, $"person:{fam.Jeff}");
+        var work = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", tags: ["work"]);
+        await SentinelAsync(fam.GThread, member);
+
+        (await f.ListFilesAsync(fam.Jeff, fam.GThread))!.Select(i => i.PartIdOf()).ShouldBe([forTheRoom, ownersOwn, work]);
+        var memberList = (await f.ListFilesAsync(fam.Amanda, fam.GThread))!;
+        memberList.Select(i => i.PartIdOf()).ShouldBe([forTheRoom]);
+        (await f.ListFilesAsync(fam.Gus, fam.GThread)).ShouldBeNull(); // not in the room: 404
+
+        // The listed item is what the hub sent for the same part.
+        var live = member.Received.Single(r => r.Name == "turnPart").Payload;
+        FileFetchTestData.Normalized(memberList[0]).ShouldBe(FileFetchTestData.Normalized(live));
     }
 }
