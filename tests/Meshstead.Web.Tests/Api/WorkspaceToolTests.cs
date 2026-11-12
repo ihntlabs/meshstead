@@ -186,7 +186,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_nonzero_exit_is_still_a_result()
     {
         var fam = await FamilyAsync();
-        Sandbox.OnRun = (_, _) => new RunResult(2, "", "boom", false, false);
+        Sandbox.OnRun = (_, _) => new RunResult(2, "", "boom", RunEnd.Exited, false);
 
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"false"}"""));
 
@@ -198,23 +198,49 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task stdout_and_stderr_are_both_shown_and_a_cut_is_said()
     {
         var fam = await FamilyAsync();
-        Sandbox.OnRun = (_, _) => new RunResult(0, "hello\n", "warning\n", false, true);
+        Sandbox.OnRun = (_, _) => new RunResult(0, "hello\n", "warning\n", RunEnd.Exited, true);
 
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
 
         reply.Content.ShouldBe("exit 0\nhello\n[stderr]\nwarning\n[output cut]");
     }
 
-    [Fact]
-    public async Task a_timed_out_command_says_so()
+    [Theory]
+    [InlineData(124)]   // TERM ended it
+    [InlineData(137)]   // KILL was needed
+    public async Task a_timed_out_command_says_its_exit_code_and_that_it_timed_out(int code)
     {
         var fam = await FamilyAsync();
-        Sandbox.OnRun = (_, _) => new RunResult(-1, "partial", "", true, false);
+        Sandbox.OnRun = (_, _) => new RunResult(code, "partial", "", RunEnd.TimedOut, false);
 
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"sleep 1000","timeout_seconds":60}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("stopped after 60 seconds\npartial");
+        reply.Content.ShouldBe($"exit {code} (timed out after 60 seconds)\npartial");
+    }
+
+    [Fact]
+    public async Task a_command_the_memory_limit_killed_says_so()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.OnRun = (_, _) => new RunResult(137, "", "Killed\n", RunEnd.OutOfMemory, false);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"python3 big.py"}"""));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldBe("exit 137 (killed: out of memory)\n[stderr]\nKilled");
+    }
+
+    [Fact]
+    public async Task a_command_whose_workspace_went_away_says_there_is_no_exit_code()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.OnRun = (_, _) => new RunResult(-1, "partial", "", RunEnd.Lost, false);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"sleep 1000"}"""));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldBe("no exit code (stopped: the workspace was shut down while it ran)\npartial");
     }
 
     [Fact]
@@ -222,7 +248,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         Sandbox.CheckpointsFail = true;
-        Sandbox.OnRun = (_, _) => new RunResult(0, "done", "", false, false);
+        Sandbox.OnRun = (_, _) => new RunResult(0, "done", "", RunEnd.Exited, false);
 
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
 
@@ -242,16 +268,15 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_command_killed_for_memory_is_an_exit_code_not_a_timeout()
+    public async Task an_exit_137_without_evidence_is_only_an_exit_code()
     {
         var fam = await FamilyAsync();
-        Sandbox.OnRun = (_, _) => new RunResult(137, "", "", false, false);
+        Sandbox.OnRun = (_, _) => new RunResult(137, "", "", RunEnd.Exited, false);
 
-        var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"python3 big.py"}"""));
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"kill -9 $$"}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldStartWith("exit 137");
-        reply.Content.ShouldNotContain("stopped");
+        reply.Content.ShouldBe("exit 137");
     }
 
     [Fact]
@@ -259,7 +284,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         // A timed-out run says the command's own time, so each case shows both numbers.
-        Sandbox.OnRun = (_, _) => new RunResult(-1, "", "", true, false);
+        Sandbox.OnRun = (_, _) => new RunResult(124, "", "", RunEnd.TimedOut, false);
 
         var unset = await ExecutedAsync(await PrivateCallAsync(fam, Ls, callId: "c1", budget: 210));
         var longest = await ExecutedAsync(await PrivateCallAsync(fam, Ls, callId: "c2", budget: 630));
@@ -267,10 +292,10 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var asked = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":60}""", callId: "c4", budget: 210));
         var code = await ExecutedAsync(await PrivateCallAsync(fam, """{"language":"python","code":"1"}""", tool: "execute_code", callId: "c5", budget: 630));
 
-        unset.Content.ShouldBe("stopped after 180 seconds");
-        longest.Content.ShouldBe("stopped after 600 seconds");
-        asked.Content.ShouldBe("stopped after 60 seconds");
-        code.Content.ShouldBe("stopped after 600 seconds");
+        unset.Content.ShouldBe("exit 124 (timed out after 180 seconds)");
+        longest.Content.ShouldBe("exit 124 (timed out after 600 seconds)");
+        asked.Content.ShouldBe("exit 124 (timed out after 60 seconds)");
+        code.Content.ShouldBe("exit 124 (timed out after 600 seconds)");
         tooLong.Outcome.ShouldBe(ToolOutcome.Failed);
         tooLong.Content.ShouldBe("\"timeout_seconds\" must be from 1 to 180.");
         // The sandbox is given the command's time plus 20 s: one deadline for the whole request, its checkpoint included.
@@ -364,7 +389,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         var runs = 0;
-        Sandbox.OnRun = (_, _) => new RunResult(0, $"run {++runs}", "", false, false);
+        Sandbox.OnRun = (_, _) => new RunResult(0, $"run {++runs}", "", RunEnd.Exited, false);
         var cmd = await PrivateCallAsync(fam, """{"command":"date"}""");
 
         var first = await ExecutedAsync(cmd);

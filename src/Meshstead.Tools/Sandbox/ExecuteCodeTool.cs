@@ -23,7 +23,8 @@ public sealed class ExecuteCodeTool : ITool
         Name,
         "Runs a program in python, node or bash in this conversation's workspace: a Linux machine whose files are kept from "
         + "one conversation to the next. A private conversation has its own workspace; a group room shares one. The answer "
-        + "starts with the exit code (or says the program was stopped), then its output, then anything it wrote to stderr.",
+        + "starts with the exit code and, when the program was stopped, why (it timed out, or ran out of memory), or says "
+        + "there is no exit code when the workspace was shut down while it ran; then its output, then anything it wrote to stderr.",
         """{"type":"object","properties":{"language":{"type":"string","enum":["python","node","bash"]},"code":{"type":"string","description":"The whole program."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."}},"required":["language","code"]}""",
         ToolEffect.Write,
         CommandRun.Timeout);

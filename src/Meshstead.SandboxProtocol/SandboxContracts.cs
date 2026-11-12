@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Meshstead.Sandbox.Protocol;
@@ -41,7 +42,21 @@ public enum CheckpointState { None, Created, CreatedWhileBusy, Existing, Failed 
 /// the command may use whatever is left of the budget.
 /// </summary>
 public sealed record RunRequest(string Command, string? Stdin, int TimeoutSeconds, string? Checkpoint = null, int? CommandSeconds = null);
-public sealed record RunResult(int ExitCode, string Stdout, string Stderr, bool TimedOut, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None);
+/// <summary>
+/// Why a command ended. Exited: it ended by itself, and <see cref="RunResult.ExitCode"/> is its code. TimedOut: it was
+/// stopped at its time limit (124 when TERM ended it, 137 when KILL was needed). OutOfMemory: it was killed by the
+/// workspace's memory limit, which the container's own count of memory kills showed. Lost: the workspace went away
+/// while it ran, so there is no exit code.
+/// </summary>
+public enum RunEnd { Exited, TimedOut, OutOfMemory, Lost }
+
+/// <summary>A command's exit code, its output, why it ended (<see cref="RunEnd"/>), and what became of the undo point.</summary>
+public sealed record RunResult(int ExitCode, string Stdout, string Stderr, RunEnd End, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None)
+{
+    /// <summary>The command was stopped at its time limit.</summary>
+    [JsonIgnore]
+    public bool TimedOut => End == RunEnd.TimedOut;
+}
 public sealed record WriteFileRequest(string Text, string? Checkpoint = null);
 public sealed record WriteFileResult(CheckpointState Checkpoint);
 public sealed record FileContent(string Text, long Size, bool Cut, bool Binary);

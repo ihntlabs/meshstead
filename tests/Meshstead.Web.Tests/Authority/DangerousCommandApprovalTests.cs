@@ -247,7 +247,7 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task approved_it_runs_once_with_the_turns_checkpoint()
     {
         var fam = await FamilyAsync();
-        Sandbox.OnRun = (_, _) => new RunResult(0, "gone", "", false, false);
+        Sandbox.OnRun = (_, _) => new RunResult(0, "gone", "", RunEnd.Exited, false);
         var asked = (await AskAsync(fam.Jeff, fam.PJThread, Command("rm -rf ."))).ShouldNotBeNull();
 
         (await DecideAsync(fam.Jeff, fam.PJThread, asked, "grant")).ShouldBe(204);

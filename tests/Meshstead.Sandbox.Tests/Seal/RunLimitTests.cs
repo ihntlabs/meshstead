@@ -275,12 +275,59 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task memory_over_the_limit_kills_the_command_not_the_service()
     {
-        var result = await Run("python3 -c \"x = bytearray(2_000_000_000)\"", seconds: 60);
-        result.ExitCode.ShouldNotBe(0);
-        result.TimedOut.ShouldBeFalse();
+        var result = await Run(OverTheLimit, seconds: 60);
+        result.ExitCode.ShouldBe(137);
+        result.End.ShouldBe(RunEnd.OutOfMemory);
         // Control: well under the limit, the same allocation works.
         (await Run("python3 -c \"x = bytearray(200_000_000)\"", seconds: 60)).ExitCode.ShouldBe(0);
         (await Run("echo ok")).Stdout.ShouldBe("ok\n");
+    }
+
+    /// <summary>Allocates (and so touches) about 2 GB, far past the workspace's memory limit.</summary>
+    private const string OverTheLimit = "python3 -c \"x = bytearray(2_000_000_000)\"";
+
+    [Fact]
+    public async Task a_command_that_kills_itself_is_not_said_to_be_out_of_memory()
+    {
+        var fresh = await Run("kill -9 $$");
+        fresh.ExitCode.ShouldBe(137);
+        fresh.End.ShouldBe(RunEnd.Exited);
+
+        // After a real memory kill in the same container its count of them is not zero, and still a later 137 is the command's own.
+        (await Run(OverTheLimit, seconds: 60)).End.ShouldBe(RunEnd.OutOfMemory);   // control
+        var later = await Run("kill -9 $$");
+        later.ExitCode.ShouldBe(137);
+        later.End.ShouldBe(RunEnd.Exited);
+    }
+
+    [Fact]
+    public async Task a_timed_out_command_that_ends_on_term_exits_124()
+    {
+        var result = await Run("sleep 3031", seconds: 2);
+        result.End.ShouldBe(RunEnd.TimedOut);
+        result.ExitCode.ShouldBe(124);
+    }
+
+    [Fact]
+    public async Task a_timed_out_command_that_needed_kill_exits_137()
+    {
+        var result = await Run("trap '' TERM; sleep 3032", seconds: 2);
+        result.End.ShouldBe(RunEnd.TimedOut);
+        result.ExitCode.ShouldBe(137);
+    }
+
+    [Fact]
+    public async Task a_command_whose_container_is_removed_while_it_runs_has_no_exit_code()
+    {
+        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var running = Run("sleep 3033", seconds: 30);
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        (await Count("sleep 3033")).ShouldBe(1);   // control: it was running
+
+        await podman.Docker.Containers.RemoveContainerAsync(id, new ContainerRemoveParameters { Force = true });
+
+        var result = await running;
+        result.End.ShouldBe(RunEnd.Lost);
     }
 
     [Fact]
@@ -288,8 +335,8 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
     {
         var result = await Run("exit 137");
         result.ExitCode.ShouldBe(137);
-        result.TimedOut.ShouldBeFalse();
-        (await Run("exit 124")).TimedOut.ShouldBeFalse();
+        result.End.ShouldBe(RunEnd.Exited);
+        (await Run("exit 124")).End.ShouldBe(RunEnd.Exited);
     }
 
     private Task<RunResult> Run(string command, int seconds = 30, CancellationToken ct = default) =>

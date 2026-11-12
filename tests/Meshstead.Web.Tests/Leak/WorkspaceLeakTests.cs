@@ -160,7 +160,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         await f.WorkTagRuleAsync(fam.Jeff);
         await TaintedRoomFileAsync(fam, "plan.txt", "4242");
-        Sandbox.OnRun = (_, request) => new RunResult(0, request.Command == "cat plan.txt" ? "4242" : "", "", false, false);
+        Sandbox.OnRun = (_, request) => new RunResult(0, request.Command == "cat plan.txt" ? "4242" : "", "", RunEnd.Exited, false);
 
         var (read, next) = await AskInNewThreadAsync(fam.Jeff, fam.G, "terminal", CommandArgs("cat plan.txt"));
 
@@ -212,10 +212,10 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         // Turn R (untagged, Jeff and Amanda) runs cat; turn W's write lands while it runs: W tainted first, then changed the file.
         Sandbox.OnRun = (_, request) =>
         {
-            if (request.Command != "cat plan.txt") return new RunResult(0, "", "", false, false);
+            if (request.Command != "cat plan.txt") return new RunResult(0, "", "", RunEnd.Exited, false);
             TaintAsync(room, ["work"]).GetAwaiter().GetResult();
             Sandbox.Files[room.Key]["plan.txt"] = "4242";
-            return new RunResult(0, "4242", "", false, false);
+            return new RunResult(0, "4242", "", RunEnd.Exited, false);
         };
         var ran = await ExecutedAsync(await GroupCallAsync(fam, "terminal", CommandArgs("cat plan.txt")));
         ran.Content.ShouldContain("4242");
@@ -470,7 +470,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.OnRun = (workspace, _) =>
         {
             TaintAsync(new Workspace(workspace, Scope.Room(new RoomId(runRoom))), []).GetAwaiter().GetResult();
-            return new RunResult(0, "4242", "", false, false);
+            return new RunResult(0, "4242", "", RunEnd.Exited, false);
         };
         var ran = await ExecutedAsync(await GuestCallAsync(fam, runRoom, runThread, "terminal", CommandArgs("cat plan.txt")));
         Sandbox.Runs.ShouldHaveSingleItem();
