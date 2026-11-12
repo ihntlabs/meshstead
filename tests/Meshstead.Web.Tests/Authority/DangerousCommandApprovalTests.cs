@@ -124,7 +124,7 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         need.Failure.ShouldBeNull();
         need.TurnKey.ShouldBe("danger:delete-all");
         need.StandingKey.ShouldBe("danger:delete-all");
-        need.StandingLabel.ShouldBe($"{DeleteAll} (in this workspace)");
+        need.StandingLabel.ShouldBe($"{DeleteAll} (in your own workspaces, with any agent)");
     }
 
     [Fact]

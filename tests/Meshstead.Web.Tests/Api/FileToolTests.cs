@@ -728,7 +728,7 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         need.TurnKey.ShouldBe("danger:settings-file");
         need.TurnLabel.ShouldBe("This changes a settings file that other tools trust, for any file it writes in the rest of this reply");
         need.StandingKey.ShouldBe("danger:settings-file");
-        need.StandingLabel.ShouldBe($"{SettingsReason} (in this workspace)");
+        need.StandingLabel.ShouldBe($"{SettingsReason} (in your own workspaces, with any agent)");
     }
 
     [Fact]

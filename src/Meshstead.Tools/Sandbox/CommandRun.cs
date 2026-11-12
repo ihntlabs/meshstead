@@ -118,7 +118,7 @@ internal static class CommandRun
             TurnKey = key,
             TurnLabel = TurnLabelFor(only, what),
             StandingKey = own ? key : null,
-            StandingLabel = own ? only.Reason + " (in this workspace)" : null,
+            StandingLabel = own ? only.Reason + " (in your own workspaces, with any agent)" : null,
         };
     }
 

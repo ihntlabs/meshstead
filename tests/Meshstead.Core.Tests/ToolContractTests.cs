@@ -368,7 +368,7 @@ public class ToolContractTests
 
         // The card's event, and the thread's pending approval made from it: no widening offered.
         var asked = ReadStored(new ApprovalRequested(Guid.NewGuid(), 1, "c1", "jules", "terminal", "{}", Guid.NewGuid(), "person:x", [], [],
-            "why", now.AddHours(1), now, true, ["https://a.example/"], "danger:clean", "danger:clean", "Clean (in this workspace)",
+            "why", now.AddHours(1), now, true, ["https://a.example/"], "danger:clean", "danger:clean", "Clean (in your own workspaces, with any agent)",
             "Clean, for any command in the rest of this reply"), keys);
         (asked.TurnKey, asked.StandingKey, asked.StandingLabel, asked.TurnLabel).ShouldBe((null, null, null, null));
         asked.SeenUrls.ShouldBe(["https://a.example/"]);
