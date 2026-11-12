@@ -69,6 +69,7 @@ Also pinned though not in the five: the sandbox being down or slow is a failed r
 
 ## Known gaps, accepted
 
+- **A private-read step whose call never finishes stays withheld from later prompts** (final review, 2026-11-12). Its text and arguments are hidden from every later turn until the call is decided; a call that never is (a crash with no recovery) stays hidden for good. The protective direction; the asker still sees their card.
 - **No disk quota on a workspace** (Jeff, 2026-11-11: accepted for now). A runaway or injected script can fill the sandbox user's storage within one command. The README tells the operator to keep Podman's storage on a filesystem whose filling does not stop Postgres. A real quota (XFS project quotas, or a loop-mounted volume per workspace) is a later task and a host requirement. Checkpoints add to the pressure: each is a full copy, bounded by count and age.
 - **The dangerous-command check is a seatbelt, not the wall.** It reads `terminal` commands and `execute_code` in bash only. Python or Node code, a shell command that hides its verb (`$(echo rm)`, base64 piped to `sh`), and a symlink to a settings file (`ln -s .bashrc notes`, then `write_file notes`) pass it. The checkpoint and undo are the safety net; the sandbox is the wall.
 - **Link-choice steering** (Jeff, 2026-11-11: accepted). A hostile page can list many links and tell the model which to follow; the choice itself can leak a few bits to that site. Seen addresses run freely by design.
