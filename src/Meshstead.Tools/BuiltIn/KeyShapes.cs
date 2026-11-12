@@ -101,10 +101,11 @@ public static partial class KeyShapes
         if (!forms.Contains(form, StringComparer.Ordinal)) forms.Add(form);
     }
 
-    // A prefix only counts at the start of a word, so a slug such as "mask-your-data-..." is not an "sk-" key.
+    // Only "sk-" must start a word: inside one ("mask-your-data-...", "task-...", "risk-...") it is ordinary text. Every
+    // other prefix counts wherever it appears, so a character glued in front ("xAKIA...") hides nothing.
     [GeneratedRegex("""
-        (?<![A-Za-z0-9])(?:
-            sk-[A-Za-z0-9_-]{20,}
+        (?:
+            (?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}
           | gh[pousr]_[A-Za-z0-9]{36,}
           | github_pat_[A-Za-z0-9_]{22,}
           | xox[abprs]-[A-Za-z0-9-]{10,}

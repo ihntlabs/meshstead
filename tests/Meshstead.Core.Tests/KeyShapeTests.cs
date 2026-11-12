@@ -27,6 +27,11 @@ public class KeyShapeTests
     [InlineData("gl" + "pat-abcdefghij0123456789")]
     [InlineData("h" + "f_abcdefghijklmnopqrstuvwxyz0123")]
     [InlineData("ey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl")]
+    // Glued onto a letter or digit: only "sk-" needs a word start, so one character in front hides no other shape.
+    [InlineData("xAK" + "IAIOSFODNN7EXAMPLE")]
+    [InlineData("xgh" + "p_abcdefghijklmnopqrstuvwxyz0123456789")]
+    [InlineData("0gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789")]
+    [InlineData("aey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl")]
     public void key_shapes_are_recognised(string key)
     {
         var url = $"https://x.example/?t={key}";
@@ -43,6 +48,9 @@ public class KeyShapeTests
     [InlineData("https://x.example/?q=skeleton+key")]
     // A slug that has "sk-" inside a word, followed by a long run of letters and hyphens.
     [InlineData("https://blog.example/how-to-mask-your-data-with-something-simple")]
+    [InlineData("https://x.example/task-management-for-small-teams")]
+    [InlineData("https://x.example/risk-assessment-template-2024")]
+    [InlineData("https://shop.example/standing-desk-converter-reviews")]
     public void ordinary_addresses_are_not(string url)
     {
         KeyShapes.Carries(url, []).ShouldBeFalse();
@@ -65,6 +73,7 @@ public class KeyShapeTests
             { "base64, %-encoded", $"https://x.example/?t={Uri.EscapeDataString(b64)}" },
             { "base64url", $"https://x.example/{b64url}" },
             { "hex", $"https://x.example/?t={Convert.ToHexStringLower(bytes)}" },
+            { "upper-case hex", $"https://x.example/?t={Convert.ToHexString(bytes)}" },
         };
     }
 
@@ -150,6 +159,22 @@ public class KeyShapeTests
 
         result.Outcome.ShouldBe(ToolOutcome.Failed);
         result.Content.ShouldBe("web_fetch couldn't check the address, so it didn't fetch it.");
+        transport.Sent.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task a_source_that_cannot_answer_fails_the_call_before_approval()
+    {
+        var transport = new RecordingTransport();
+        var tool = new WebFetchTool(transport, [new FixedSecrets("first-key-AAAA-0001"), new BrokenSecrets()]);
+        var ctx = new TurnContext(new CircleId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()),
+            new PersonId(Guid.NewGuid()), new HashSet<PersonId>(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
+
+        var need = await tool.ApprovalNeededAsync(new ToolCall("c1", "web_fetch", """{"url":"https://x.example/?t=nothing"}"""), ctx,
+            new ServiceCollection().BuildServiceProvider(), CancellationToken.None);
+
+        // A need with a Failure is answered as failed by ExecuteToolHandler: the tool is not run and nobody is asked.
+        need.ShouldNotBeNull().Failure.ShouldBe("web_fetch couldn't check the address, so it didn't fetch it.");
         transport.Sent.ShouldBe(0);
     }
 

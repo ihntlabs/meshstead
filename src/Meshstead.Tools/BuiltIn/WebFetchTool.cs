@@ -128,7 +128,17 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         if (ReadRawUrl(call.ArgumentsJson) is not { } raw) return null;
-        return KeyShapes.Carries(raw, await KnownSecretsAsync(ct)) ? ApprovalNeed.Fails(CarriesAKey) : null;
+        IReadOnlyList<string> known;
+        try
+        {
+            known = await KnownSecretsAsync(ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // Without the list, nothing can be shown not to carry a key: the call fails, and nobody is asked.
+            return ApprovalNeed.Fails(CantCheck);
+        }
+        return KeyShapes.Carries(raw, known) ? ApprovalNeed.Fails(CarriesAKey) : null;
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
