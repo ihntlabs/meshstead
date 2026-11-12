@@ -1,10 +1,10 @@
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AgentsPage from '@/features/admin/pages/AgentsPage.vue'
 import { flush, stubApi } from './helpers'
 
-const carlos = { id: 'carlos', displayName: 'Carlos', soul: '', provider: 'deepseek', model: 'deepseek-v4.1-flash', tools: ['web_fetch'], contextWindow: 64000 }
+const carlos = { id: 'carlos', displayName: 'Carlos', soul: '', provider: 'deepseek', model: 'deepseek-v4.1-flash', tools: ['web_fetch'], contextWindow: 64000, commandSeconds: 45 }
 
 async function mountPage(models: { models: string[] | null; error?: string | null }) {
   const stub = stubApi({
@@ -78,5 +78,46 @@ describe('AgentsPage', () => {
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
     const body = JSON.parse(put![1]!.body as string)
     expect(body.contextWindow).toBeNull()
+  })
+
+  it('command_time_is_sent_when_set_and_null_when_empty', async () => {
+    const { wrapper, fetchMock } = await mountPage({ models: null })
+    const lastPut = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').at(-1)!
+
+    await wrapper.get('[data-command-seconds]').setValue('300')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    let body = JSON.parse(lastPut()[1]!.body as string)
+    expect(body.commandSeconds).toBe(300)
+
+    await wrapper.get('[data-command-seconds]').setValue('')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    body = JSON.parse(lastPut()[1]!.body as string)
+    expect(body.commandSeconds).toBeNull()
+  })
+
+  it('a_command_time_outside_30_to_600_cannot_be_saved', async () => {
+    const { wrapper, fetchMock } = await mountPage({ models: null })
+
+    for (const bad of ['29', '601']) {
+      await wrapper.get('[data-command-seconds]').setValue(bad)
+      expect(wrapper.text()).toContain('Between 30 and 600.')
+      expect((wrapper.get('button[type=submit]').element as HTMLButtonElement).disabled).toBe(true)
+    }
+    // Submitting anyway (Enter in a field) still saves nothing.
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
+
+    await wrapper.get('[data-command-seconds]').setValue('300')
+    expect(wrapper.text()).not.toContain('Between 30 and 600.')
+    expect((wrapper.get('button[type=submit]').element as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('an_agents_command_time_is_shown_when_editing', async () => {
+    const { wrapper } = await mountPage({ models: null })
+
+    expect((wrapper.get('[data-command-seconds]').element as HTMLInputElement).value).toBe('45')
   })
 })

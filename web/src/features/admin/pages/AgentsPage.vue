@@ -9,7 +9,7 @@ import { cn } from '@/shared/lib/utils'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
-import { Field, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
@@ -22,7 +22,7 @@ const agents = ref<AgentSummary[]>([])
 const providers = ref<string[]>([])
 const tools = ref<ToolInfo[]>([])
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const form = ref({ id: '', displayName: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '' })
+const form = ref({ id: '', displayName: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '' })
 const busy = ref(false)
 /** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
 const loaded = ref(false)
@@ -50,6 +50,12 @@ const notOffered = computed(() => {
   return models && form.value.model && !models.includes(form.value.model) ? form.value.model : null
 })
 
+// Non-empty and not a whole number of 30 to 600: an empty field sends null, which means the default 180.
+const commandSecondsInvalid = computed(() => {
+  const v = form.value.commandSeconds
+  return v !== '' && (!/^\d+$/.test(v) || Number(v) < 30 || Number(v) > 600)
+})
+
 const pristine = () => {
   const { tools, ...text } = form.value
   return tools.length === 0 && Object.values(text).every((v) => v === '')
@@ -72,7 +78,7 @@ onMounted(async () => {
 
 function startNew() {
   editing.value = null
-  form.value = { id: '', displayName: '', provider: providers.value[0] ?? '', model: '', soul: '', tools: [], contextWindow: '' }
+  form.value = { id: '', displayName: '', provider: providers.value[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '' }
 }
 
 function edit(agent: AgentSummary) {
@@ -85,6 +91,7 @@ function edit(agent: AgentSummary) {
     soul: agent.soul ?? '',
     tools: [...(agent.tools ?? [])],
     contextWindow: agent.contextWindow == null ? '' : String(agent.contextWindow),
+    commandSeconds: agent.commandSeconds == null ? '' : String(agent.commandSeconds),
   }
 }
 
@@ -95,9 +102,11 @@ function toggleTool(name: string) {
 }
 
 async function save() {
+  // The disabled button stops a click; this stops an Enter-key submit too.
+  if (commandSecondsInvalid.value) return
   busy.value = true
   const { id, ...rest } = form.value
-  const input = { displayName: rest.displayName, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow) }
+  const input = { displayName: rest.displayName, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }
   try {
     if (isNew.value) await createAgent(id.trim(), input)
     else await updateAgent(id, input)
@@ -190,6 +199,12 @@ async function save() {
                 <Input id="agent-context-window" v-model="form.contextWindow" type="number" min="1000" />
                 <FieldDescription>Leave it empty to use what the provider reports for this model (32,000 if it reports nothing).</FieldDescription>
               </Field>
+              <Field :data-invalid="commandSecondsInvalid ? true : undefined">
+                <FieldLabel for="agent-command-seconds">Command time (seconds)</FieldLabel>
+                <Input id="agent-command-seconds" data-command-seconds v-model="form.commandSeconds" type="number" min="30" max="600" placeholder="180" :aria-invalid="commandSecondsInvalid ? true : undefined" />
+                <FieldError v-if="commandSecondsInvalid">Between 30 and 600.</FieldError>
+                <FieldDescription v-else>How long one command may run. Leave empty for 180.</FieldDescription>
+              </Field>
             </div>
             <FieldSet>
               <FieldLegend variant="label">Tools</FieldLegend>
@@ -226,7 +241,7 @@ async function save() {
               <Textarea id="agent-soul" v-model="form.soul" class="min-h-[22rem] font-mono text-sm leading-relaxed" spellcheck="true" />
               <FieldDescription>Markdown. Meshstead adds who is in the conversation automatically; you don't need to.</FieldDescription>
             </Field>
-            <Button type="submit" size="lg" class="self-start" :disabled="busy || !form.provider">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
+            <Button type="submit" size="lg" class="self-start" :disabled="busy || !form.provider || commandSecondsInvalid">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
           </FieldGroup>
         </form>
       </CardContent>
