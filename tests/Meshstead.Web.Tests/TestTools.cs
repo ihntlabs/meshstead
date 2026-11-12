@@ -33,10 +33,11 @@ public sealed class TestTools
     public LongAskTool LongAsk { get; } = new();
     public HeldTool Held { get; } = new();
     public EchoWriteTool EchoWrite { get; } = new();
+    public FakeSearchTool FakeSearch { get; } = new();
 
     public IEnumerable<ITool> All =>
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
-            Long, LongAsk, Held, EchoWrite];
+            Long, LongAsk, Held, EchoWrite, FakeSearch];
 
     /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
     public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
@@ -60,6 +61,8 @@ public sealed class TestTools
         Write.ThrowAfterCounting = false;
         Write.BeforeApprovalCheck = null;
         EchoWrite.Runs = 0;
+        FakeSearch.Runs = 0;
+        FakeSearch.LastArguments = null;
         SlowWrite.Runs = 0;
         HangWrite.Runs = 0;
         HangWrite.Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -74,9 +77,9 @@ public sealed class TestTools
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
 
-    public abstract class TestTool(string name, ToolEffect effect, string schema = NoArgs, TimeSpan? timeout = null) : ITool
+    public abstract class TestTool(string name, ToolEffect effect, string schema = NoArgs, TimeSpan? timeout = null, bool providesAddresses = false) : ITool
     {
-        public ToolDefinition Definition { get; } = new(name, $"{name}, for tests.", schema, effect, timeout ?? TimeSpan.FromSeconds(10));
+        public ToolDefinition Definition { get; } = new(name, $"{name}, for tests.", schema, effect, timeout ?? TimeSpan.FromSeconds(10), providesAddresses);
 
         public virtual Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
             Task.FromResult<ApprovalNeed?>(null);
@@ -183,6 +186,28 @@ public sealed class TestTools
             Interlocked.Increment(ref Runs);
             if (ThrowAfterCounting) throw new InvalidOperationException("crashed mid-run");
             return Task.FromResult(ToolResult.Ok("written", Room(ctx)));
+        }
+    }
+
+    /// <summary>
+    /// Read, and a source of addresses (<see cref="ToolDefinition.ProvidesAddresses"/>), as a search would be. Takes
+    /// <c>{ "query": string }</c> and returns <see cref="Results"/> whatever its arguments: it never repeats what it was
+    /// given, so an address in its result is one the model could not have put there. Counts its runs.
+    /// </summary>
+    public sealed class FakeSearchTool() : TestTool("fake_search", ToolEffect.Read,
+        """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}""", providesAddresses: true)
+    {
+        // http, not the brief's https: the test host's web (TestWebFetch) is plain HTTP, and could not serve the page.
+        public const string Results = "Results: http://a.example/post";
+        public int Runs;
+        /// <summary>The arguments of the last call it ran, as it was given them.</summary>
+        public string? LastArguments;
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Runs);
+            LastArguments = call.ArgumentsJson;
+            return Task.FromResult(ToolResult.Ok(Results, Room(ctx)));
         }
     }
 

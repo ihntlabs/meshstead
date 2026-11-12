@@ -142,6 +142,8 @@ public sealed class PendingApproval
     public string Reason { get; set; } = "";
     public DateTimeOffset RequestedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
+    /// <summary>The call's addresses the turn had seen (<see cref="ApprovalRequested.SeenUrls"/>); null before Task 17.</summary>
+    public List<string>? SeenUrls { get; set; }
 
     /// <summary>The pending approval an <see cref="ApprovalRequested"/> describes.</summary>
     public static PendingApproval From(ApprovalRequested e) => new()
@@ -160,6 +162,7 @@ public sealed class PendingApproval
         Reason = e.Reason,
         RequestedAt = e.At,
         ExpiresAt = e.ExpiresAt,
+        SeenUrls = e.SeenUrls is null ? null : [.. e.SeenUrls],
     };
 }
 

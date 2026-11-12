@@ -7,6 +7,7 @@ using Meshstead.Circles;
 using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Secrets;
 using Meshstead.Tools;
 using Wolverine;
 
@@ -59,6 +60,7 @@ public static class DecideNextHandler
         TurnSettings settings,
         CompactionSettings compaction,
         ContextWindows windows,
+        IEnumerable<IKnownSecrets> secrets,
         TimeProvider clock,
         ILogger<DecideNext> logger,
         CancellationToken ct)
@@ -121,6 +123,8 @@ public static class DecideNextHandler
         List<string> sourceTags;
         // Whether this step's prompt holds a record scoped narrower than (or other than) the room: see TurnOutputs.
         bool readPrivate;
+        // Every address the prompt shows as coming from a person or from outside: a call's own are checked against it.
+        IReadOnlySet<string> seenUrls = new HashSet<string>();
         // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
         // can't be read) fails the turn with the factory's own sentence; any other failure here (a database
         // fault) propagates to the message's retry policy, as a failed load does.
@@ -158,6 +162,8 @@ public static class DecideNextHandler
             // What the step reads includes the summary, so its tags go on the step (and on any approval card it makes).
             sourceTags = SourceTags(history, steps, context.Summary);
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
+            // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
+            seenUrls = UrlProvenance.Sources(history, steps, catalog);
             // The tool-results rule depends only on the agent's tools and what the prompt holds, never on the
             // step, so the system head stays byte-identical from step to step (the provider's cache stays warm).
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
@@ -288,7 +294,7 @@ public static class DecideNextHandler
         if (calls.Count > 0)
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags,
-                readPrivate, circle, ToolSends.AudienceHasGuest(ctx, circle), now, Live, writer, notifier, settings, logger, ct, FailAsync);
+                readPrivate, seenUrls, secrets, circle, ToolSends.AudienceHasGuest(ctx, circle), now, Live, writer, notifier, settings, logger, ct, FailAsync);
             return;
         }
 
@@ -426,15 +432,25 @@ public static class DecideNextHandler
     /// ended (<see cref="TurnStepDecided.CallsEndBy"/>): the start window, the longest of their budgets (a call without
     /// one, its tool's timeout), and <see cref="TurnSettings.CallMargin"/>. The turn's lease runs at least that long.
     /// </para>
+    /// <para>
+    /// Each call is sent with the addresses in its arguments that the turn had seen (<see cref="UrlProvenance"/>). The
+    /// arguments stored with the decision are scrubbed of every held secret (<see cref="SecretForms.Scrub"/>): what the
+    /// model wrote is kept in the step, its open call and any approval card, and none of them may hold a key. The first
+    /// send of each call carries its arguments as the model wrote them; an approved call is sent from what was stored.
+    /// </para>
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage usage,
-        List<string> sourceTags, bool readPrivate, CircleSnapshot circle, bool audienceHasGuest, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
+        List<string> sourceTags, bool readPrivate, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets, CircleSnapshot circle,
+        bool audienceHasGuest, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail)
     {
         var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
         var requested = calls.Select(c => new RequestedCall(c.CallId, c.Name, ArgumentsJson(c),
             tools.TryGetValue(c.Name, out var tool) ? agent.BudgetSecondsFor(tool) : null)).ToList();
+        // What is stored: the same calls, held secrets taken out. Unlisted secrets take every string with them (fail closed).
+        var held = await HeldSecretsAsync(secrets, cmd, logger, ct);
+        var stored = requested.Select(c => c with { ArgumentsJson = SecretForms.Scrub(c.ArgumentsJson, held) }).ToList();
         var offeredNames = offered.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         var repeated = requested.GroupBy(c => c.CallId, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.Ordinal);
@@ -464,7 +480,7 @@ public static class DecideNextHandler
                 var sent = requested.Where((_, i) => refusals[i] is null).ToList();
                 DateTimeOffset? callsEndBy = sent.Count == 0 ? null
                     : startBy + sent.Max(c => c.BudgetSeconds is { } b ? TimeSpan.FromSeconds(b) : tools[c.Tool].Timeout) + TurnSettings.CallMargin;
-                w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, requested, usage, sourceTags, now,
+                w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, stored, usage, sourceTags, now,
                     CallsEndBy: callsEndBy, UnpostedText: unposted, ReadPrivate: readPrivate));
 
                 var open = new List<OpenCall>();
@@ -479,9 +495,10 @@ public static class DecideNextHandler
 
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
                         new ToolCall(call.CallId, call.Tool, call.ArgumentsJson), wire, startBy, BudgetSeconds: call.BudgetSeconds,
-                        SourceTags: read, AudienceHasGuest: audienceHasGuest, ReadPrivate: narrow),
+                        SourceTags: read, AudienceHasGuest: audienceHasGuest, ReadPrivate: narrow,
+                        SeenUrls: UrlProvenance.Seen(call.ArgumentsJson, seenUrls)),
                         ToolLimits.IsLong(tools[call.Tool]));
-                    open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = call.ArgumentsJson,
+                    open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = stored[i].ArgumentsJson,
                         BudgetSeconds = call.BudgetSeconds });
                     started.Add(call);
                 }
@@ -505,6 +522,27 @@ public static class DecideNextHandler
         }
         foreach (var call in started)
             await TurnNotices.NotifyAsync(logger, () => notifier.ToolStarted(ctx, call.CallId, call.Tool));
+    }
+
+    /// <summary>
+    /// Every secret every source holds, for scrubbing what is stored. Null when a source can't say: then nothing can be
+    /// shown not to hold one. Only that it failed is logged, never what any source answered.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>?> HeldSecretsAsync(IEnumerable<IKnownSecrets> secrets, DecideNext cmd, ILogger logger,
+        CancellationToken ct)
+    {
+        try
+        {
+            var all = new List<string>();
+            foreach (var source in secrets) all.AddRange(await source.ListAsync(ct));
+            return all;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning("The held secrets could not be listed for step {Step} of turn {TurnId} ({Error}); its calls' stored arguments are removed",
+                cmd.Step, cmd.TurnId, e.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>A finished call as stored on the thread, with the visibility its content carries.</summary>

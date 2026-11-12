@@ -1,5 +1,5 @@
-using System.Text;
 using System.Text.RegularExpressions;
+using Meshstead.Secrets;
 
 namespace Meshstead.Tools;
 
@@ -12,9 +12,9 @@ public static partial class KeyShapes
 {
     /// <summary>
     /// The shortest secret looked for exactly; a shorter one would match ordinary text. The same floor as the agent
-    /// module's <c>ProviderErrors.MinScrubbedLength</c>, repeated here because this module can't reference that one.
+    /// module's <c>ProviderErrors.MinScrubbedLength</c>, and the one <see cref="SecretForms"/> scrubs stored arguments by.
     /// </summary>
-    public const int MinSecretLength = 8;
+    public const int MinSecretLength = SecretForms.MinLength;
 
     private const int MaxDecodes = 3;
 
@@ -49,7 +49,8 @@ public static partial class KeyShapes
     /// True when any form of <paramref name="url"/> holds something shaped like a key, or any of
     /// <paramref name="secrets"/> of <see cref="MinSecretLength"/> characters or more: as it is, as lower-case hex of
     /// its UTF-8 bytes, or in base64 or base64url at any of the three byte alignments (so it is found inside a longer
-    /// encoded string too).
+    /// encoded string too). The encodings are <see cref="SecretForms.Encodings"/>, which the agent module also scrubs stored
+    /// arguments of.
     /// </summary>
     public static bool Carries(string url, IEnumerable<string> secrets)
     {
@@ -60,7 +61,7 @@ public static partial class KeyShapes
         foreach (var secret in secrets)
         {
             if (secret is not { Length: >= MinSecretLength }) continue;
-            var encodings = Encodings(secret);
+            var encodings = SecretForms.Encodings(secret);
             foreach (var form in forms)
             {
                 if (form.Contains(secret, StringComparison.Ordinal)) return true;
@@ -69,31 +70,6 @@ public static partial class KeyShapes
             }
         }
         return false;
-    }
-
-    /// <summary>
-    /// The secret's hex (matched ignoring case, so upper-case hex is found too) and, for each alignment, the base64 and
-    /// base64url characters that the secret alone decides, whatever bytes come before or after it.
-    /// </summary>
-    private static List<(string Text, StringComparison Comparison)> Encodings(string secret)
-    {
-        var bytes = Encoding.UTF8.GetBytes(secret);
-        var encodings = new List<(string, StringComparison)> { (Convert.ToHexStringLower(bytes), StringComparison.OrdinalIgnoreCase) };
-        for (var filler = 0; filler < 3; filler++)
-        {
-            var padded = new byte[filler + bytes.Length];
-            bytes.CopyTo(padded, filler);
-            var b64 = Convert.ToBase64String(padded).TrimEnd('=');
-            // In front: each filler byte puts its own character in, and the next one is shared with the secret.
-            var skip = filler switch { 0 => 0, 1 => 2, _ => 3 };
-            // Behind: an incomplete last group ends in a character shared with whatever byte follows.
-            var drop = padded.Length % 3 == 0 ? 0 : 1;
-            var core = b64[skip..^drop];
-            encodings.Add((core, StringComparison.Ordinal));
-            var url = core.Replace('+', '-').Replace('/', '_');
-            if (url != core) encodings.Add((url, StringComparison.Ordinal));
-        }
-        return encodings;
     }
 
     private static void Add(List<string> forms, string form)

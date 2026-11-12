@@ -1,0 +1,134 @@
+using System.Text.Json;
+using Meshstead.Rooms;
+using Meshstead.Tools;
+using Meshstead.Turns;
+
+namespace Meshstead.Core.Tests;
+
+/// <summary>
+/// Which addresses in a call's arguments the turn had seen. Only a person's message and the shown result of a tool that
+/// brings addresses in from outside count; everything else the model could have fed itself.
+/// </summary>
+public class UrlProvenanceTests
+{
+    private const string Address = "https://a.example/post";
+
+    private static readonly Guid Jeff = Guid.NewGuid();
+    private static readonly Guid Turn = Guid.NewGuid();
+
+    /// <summary><c>fake_search</c> is a source; <c>echo_tool</c> and <c>web_fetch</c>'s twin without the flag are not.</summary>
+    private sealed class Catalog : IToolCatalog
+    {
+        public IReadOnlyList<ToolDefinition> All { get; } =
+        [
+            new("echo_tool", "", "{}", ToolEffect.Read, TimeSpan.FromSeconds(1)),
+            new("fake_search", "", "{}", ToolEffect.Read, TimeSpan.FromSeconds(1), ProvidesAddresses: true),
+        ];
+
+        public IReadOnlyList<ToolDefinition> For(IEnumerable<string> names) => All.Where(t => names.Contains(t.Name)).ToList();
+        public IReadOnlyList<string> AlwaysOffered => [];
+    }
+
+    private static readonly Catalog Tools = new();
+
+    private static string Fetch(string url) => JsonSerializer.Serialize(new { url });
+
+    private static MessageRecord Person(string text) =>
+        new() { Id = Guid.NewGuid(), AuthorKind = AuthorKind.Person, AuthorId = Jeff.ToString(), Text = text };
+
+    private static MessageRecord Agent(string text, string agent = "jules") =>
+        new() { Id = Guid.NewGuid(), AuthorKind = AuthorKind.Agent, AuthorId = agent, Text = text };
+
+    private static TurnStepRecord Step(string tool, string content, ToolOutcome outcome = ToolOutcome.Succeeded, bool withheld = false,
+        StepCallState state = StepCallState.Done) => new()
+    {
+        Id = TurnStepRecord.IdFor(Turn, 1),
+        TurnId = Turn,
+        Step = 1,
+        Agent = "jules",
+        Calls = [new StepCall { CallId = "c1", Tool = tool, ArgumentsJson = "{}", State = state, Outcome = outcome, Content = content, Withheld = withheld }],
+    };
+
+    private static List<string> Seen(string args, IReadOnlyList<MessageRecord>? history = null, IReadOnlyList<TurnStepRecord>? steps = null) =>
+        UrlProvenance.Seen(args, history ?? [], steps ?? [], Tools);
+
+    [Fact]
+    public void an_address_from_a_persons_message_is_seen()
+    {
+        Seen(Fetch(Address), history: [Person($"Can you read {Address}?")]).ShouldBe([Address]);
+        Seen(Fetch(Address)).ShouldBeEmpty("with nothing in the history, the same address is composed");
+    }
+
+    [Fact]
+    public void an_address_is_compared_after_normalizing_both_sides()
+    {
+        Seen(Fetch("HTTPS://A.Example:443/post"), history: [Person($"Can you read {Address}?")]).ShouldBe([Address]);
+        Seen(Fetch(Address), history: [Person("Can you read HTTPS://A.EXAMPLE/post?")]).ShouldBe([Address]);
+    }
+
+    [Fact]
+    public void an_address_from_a_source_tools_result_is_seen()
+    {
+        Seen(Fetch(Address), steps: [Step("fake_search", $"Results: {Address}")]).ShouldBe([Address]);
+    }
+
+    [Fact]
+    public void an_address_from_a_tool_that_is_not_a_source_is_not()
+    {
+        Seen(Fetch(Address), steps: [Step("echo_tool", $"Results: {Address}")]).ShouldBeEmpty();
+        Seen(Fetch(Address), steps: [Step("no_such_tool", $"Results: {Address}")]).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void an_address_from_a_source_tools_failure_is_not()
+    {
+        Seen(Fetch(Address), steps: [Step("fake_search", $"Results: {Address}", ToolOutcome.Failed)]).ShouldBeEmpty();
+        Seen(Fetch(Address), steps: [Step("fake_search", $"Results: {Address}", ToolOutcome.Denied)]).ShouldBeEmpty();
+        Seen(Fetch(Address), steps: [Step("fake_search", $"Results: {Address}", ToolOutcome.Refused)]).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void an_address_from_the_agents_own_message_is_not()
+    {
+        Seen(Fetch(Address), history: [Agent($"I'll read {Address}.")]).ShouldBeEmpty();
+        Seen(Fetch(Address), history: [Agent($"Try {Address}.", agent: "other")]).ShouldBeEmpty("nor another agent's");
+    }
+
+    [Fact]
+    public void an_address_from_a_withheld_result_is_not()
+    {
+        Seen(Fetch(Address), steps: [Step("fake_search", $"Results: {Address}", withheld: true)]).ShouldBeEmpty();
+        Seen(Fetch(Address), steps: [Step("fake_search", $"Results: {Address}", state: StepCallState.Running)]).ShouldBeEmpty("nor an unfinished one");
+    }
+
+    // an_address_from_the_summary_is_not is a full turn (WebFetchProvenanceTests): Seen is never given the summary, so a
+    // test here could not fail on the bug it names (DecideNextHandler counting the summary's text).
+
+    [Theory]
+    [InlineData("https://a.example/post?q=what+jeff+said")]
+    [InlineData("https://a.example/post/what-jeff-said")]
+    [InlineData("https://a.example/post#what-jeff-said")]
+    public void a_seen_address_with_an_added_query_path_or_fragment_is_not(string composed)
+    {
+        Seen(Fetch(composed), history: [Person($"Read {Address}")], steps: [Step("fake_search", $"Results: {Address}")]).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void addresses_nested_in_the_arguments_are_found()
+    {
+        var args = JsonSerializer.Serialize(new
+        {
+            top = "https://top.example/",
+            nested = new { deeper = new[] { "not an address", "https://deep.example/x" } },
+            composed = "https://made-up.example/",
+            number = 3,
+        });
+        var history = new[] { Person("https://top.example and https://deep.example/x") };
+
+        Seen(args, history).ShouldBe(["https://top.example/", "https://deep.example/x"]);
+    }
+
+    [Fact]
+    public void arguments_that_are_not_json_have_nothing_seen() =>
+        Seen("{not json", history: [Person(Address)]).ShouldBeEmpty();
+}

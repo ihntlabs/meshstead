@@ -26,17 +26,26 @@ public sealed record TurnContextWire(Guid Circle, Guid Room, Guid Thread, Guid S
 /// (Task 12). A message from before they existed reads as no tags and no guest. The result carries those tags too, and
 /// when <see cref="ReadPrivate"/> (the turn has read something narrower than its room) it is only for the turn's
 /// audience. A message from before it existed reads it as false.
+/// <see cref="SeenUrls"/> is the normalized addresses (<see cref="UrlText.Normalize"/>) in this call's arguments that the turn
+/// had seen: in a person's message, or in a result of a tool that <see cref="ToolDefinition.ProvidesAddresses"/> (Task 17).
+/// It fails closed: <c>web_fetch</c> runs without asking only for an address in it, and null (a message from before it
+/// existed) holds none.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
     bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false,
-    bool ReadPrivate = false);
+    bool ReadPrivate = false, List<string>? SeenUrls = null);
 
 /// <summary>Tools → Agent: the call finished (or was refused).</summary>
 [MessageIdentity("meshstead.tool.executed.v1")]
 public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string CallId, ToolOutcome Outcome, string Content,
     string Scope, List<string> Tags, List<Guid> SharedWith, bool GuestVisible, bool Truncated) : IThreadMessage;
 
-/// <summary>Tools → Agent: the call did not run; it must be approved first. <see cref="Target"/> is a scope, as text.</summary>
+/// <summary>
+/// Tools → Agent: the call did not run; it must be approved first. <see cref="Target"/> is a scope, as text.
+/// <see cref="SeenUrls"/> echoes the call's (<see cref="ExecuteTool.SeenUrls"/>), so that the approved call is sent with the
+/// same list and asks the same question; a message from before it existed reads it as null.
+/// </summary>
 [MessageIdentity("meshstead.tool.approval-needed.v1")]
-public sealed record ToolApprovalNeeded(Guid ThreadId, Guid TurnId, int Step, string CallId, string Reason, string Target) : IThreadMessage;
+public sealed record ToolApprovalNeeded(Guid ThreadId, Guid TurnId, int Step, string CallId, string Reason, string Target,
+    List<string>? SeenUrls = null) : IThreadMessage;

@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Meshstead.Secrets;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace Meshstead.Tools;
@@ -67,6 +68,13 @@ public sealed class WebFetchTransport : IWebFetchTransport, IDisposable
 /// when approval is asked, again when the call runs, and for every redirect before it is followed. The refusal is
 /// always <see cref="CarriesAKey"/>: never the address, nor what in it matched.
 /// </para>
+/// <para>
+/// An address the agent composed itself waits for the asker (Task 17). The address is read with
+/// <see cref="UrlText.Normalize"/>, the agent module's own normalizer, and it is that string which is compared and that
+/// string which is fetched. It runs without asking only when it is in the call's <see cref="ToolCallScope.SeenUrls"/>: the
+/// addresses the turn saw in a person's message or in a page or search result. An address over
+/// <see cref="UrlText.MaxLength"/> characters fails before any card.
+/// </para>
 /// </summary>
 public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnownSecrets> secrets) : ITool
 {
@@ -92,6 +100,15 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     /// <summary>The only answer to an address that carries a key.</summary>
     public const string CarriesAKey = "web_fetch won't fetch an address that carries something shaped like a key or token.";
     private const string CantCheck = "web_fetch couldn't check the address, so it didn't fetch it.";
+    /// <summary>The answer to an address longer than <see cref="UrlText.MaxLength"/> characters.</summary>
+    public const string TooLong = "web_fetch won't fetch an address over 2,048 characters.";
+
+    /// <summary>The reason an address the agent composed is put to the asker, before the whole address.</summary>
+    public const string ComposedReason =
+        "The agent wrote this address itself; it did not come from you or from a page it read. Fetching it sends the whole address to that site: ";
+
+    /// <summary>What "allow for this turn" covers on a composed address: every composed address in the turn.</summary>
+    public const string ComposedTurnKey = "composed-urls";
 
     private const string RedirectScheme = "The page redirected to an address that isn't http or https, so web_fetch didn't follow it.";
 
@@ -101,7 +118,9 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         "Give a full http:// or https:// address. Addresses on the local network are refused.",
         """{"type":"object","properties":{"url":{"type":"string","description":"The full address of the page, starting with http:// or https://."}},"required":["url"]}""",
         ToolEffect.Read,
-        TimeSpan.FromSeconds(30));
+        TimeSpan.FromSeconds(30),
+        // A page's addresses come from outside: an address in what it read is one the turn has seen.
+        ProvidesAddresses: true);
 
     /// <summary>
     /// The handler every request goes through. It never uses a proxy (with one, the guard would be asked to vet the
@@ -129,11 +148,33 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     }
 
     /// <summary>
-    /// The key check comes first, and fails the call outright: nobody is asked to approve sending a key out.
+    /// The key check comes first, and fails the call outright: nobody is asked to approve sending a key out. So a card's
+    /// reason, which quotes the whole address, never quotes a key. Then an address that is too long fails, and an address the
+    /// turn did not see (<see cref="ToolCallScope.SeenUrls"/>) is put to the asker alone: it is theirs to send, so only they
+    /// approve it (an admin may only deny). The address is never cut: what would be sent sits in its query.
     /// </summary>
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         if (ReadRawUrl(call.ArgumentsJson) is not { } raw) return null;
+        var need = await KeyNeedAsync(raw, ct);
+        if (need is not null) return need;
+        if (IsTooLong(raw)) return ApprovalNeed.Fails(TooLong);
+        // Not an http address at all: InvokeAsync fails it in its own words, and nothing is sent.
+        if (UrlText.Normalize(raw) is not { } url) return null;
+        if (services.GetService<ToolCallScope>()?.SeenUrls is { } seen && seen.Contains(url, StringComparer.Ordinal)) return null;
+
+        var host = new Uri(url).IdnHost.ToLowerInvariant();
+        return new ApprovalNeed(ComposedReason + url, Scope.Person(ctx.Speaker))
+        {
+            TurnKey = ComposedTurnKey,
+            StandingKey = "composed-urls:host:" + host,
+            StandingLabel = $"Fetch addresses the agent writes itself on {host}",
+        };
+    }
+
+    /// <summary>Task 15's check: a failing need when <paramref name="raw"/> carries a key, or can't be shown not to.</summary>
+    private async Task<ApprovalNeed?> KeyNeedAsync(string raw, CancellationToken ct)
+    {
         IReadOnlyList<string> known;
         try
         {
@@ -151,8 +192,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     {
         var room = Visibility.Of(Scope.Room(ctx.Room));
         var raw = ReadRawUrl(call.ArgumentsJson);
-        if (raw is null || ToUri(raw) is not { } url) return ToolResult.Fail(NeedsUrl, room);
-        if (!IsHttp(url)) return ToolResult.Fail(OnlyHttp, room);
+        if (raw is null || ToUri(raw) is not { } parsed) return ToolResult.Fail(NeedsUrl, room);
+        if (!IsHttp(parsed)) return ToolResult.Fail(OnlyHttp, room);
 
         IReadOnlyList<string> known;
         try
@@ -165,6 +206,10 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
             return ToolResult.Fail(CantCheck, room);
         }
         if (KeyShapes.Carries(raw, known)) return ToolResult.Fail(CarriesAKey, room);
+        if (IsTooLong(raw)) return ToolResult.Fail(TooLong, room);
+        // The string compared with the turn's seen addresses is the string fetched: never the model's own spelling.
+        if (UrlText.Normalize(raw) is not { } normalized) return ToolResult.Fail(NeedsUrl, room);
+        var url = new Uri(normalized);
 
         var first = url.Host;
         var redirects = 0;
@@ -348,6 +393,10 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
             return null;
         }
     }
+
+    /// <summary>Over <see cref="UrlText.MaxLength"/> characters as written, or once spelled as an address.</summary>
+    private static bool IsTooLong(string raw) =>
+        raw.Length > UrlText.MaxLength || (ToUri(raw) is { } url && IsHttp(url) && url.AbsoluteUri.Length > UrlText.MaxLength);
 
     private static Uri? ToUri(string raw) => Uri.TryCreate(raw, UriKind.Absolute, out var url) ? url : null;
 

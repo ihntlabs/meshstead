@@ -5,8 +5,14 @@ public enum ToolEffect { Read, Write, Destructive }
 
 public enum ToolOutcome { Succeeded, Failed, Refused, Denied }
 
-/// <summary>A tool as the model sees it. <see cref="ParametersSchema"/> is a JSON Schema object, as text.</summary>
-public sealed record ToolDefinition(string Name, string Description, string ParametersSchema, ToolEffect Effect, TimeSpan Timeout);
+/// <summary>
+/// A tool as the model sees it. <see cref="ParametersSchema"/> is a JSON Schema object, as text.
+/// <see cref="ProvidesAddresses"/>: the tool brings addresses in from outside (a page it read, a search), so an address in
+/// what it returned counts as one the turn has seen (<c>UrlProvenance</c>). It is the only thing that makes a tool's results
+/// a source: a tool that only repeats what the model gave it never sets it.
+/// </summary>
+public sealed record ToolDefinition(string Name, string Description, string ParametersSchema, ToolEffect Effect, TimeSpan Timeout,
+    bool ProvidesAddresses = false);
 
 /// <summary>
 /// Where an ordinary tool ends and a long one begins. A long tool (a command, say) is given a budget per call from its

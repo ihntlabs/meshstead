@@ -46,10 +46,14 @@ public class WebFetchKeyTests(MeshsteadFixture f) : IAsyncLifetime
         Net.Resolver.Answer("ok.example", "93.184.216.34");
     }
 
+    /// <summary>
+    /// A call whose address the turn had seen (Task 17: it is listed in <see cref="ExecuteTool.SeenUrls"/>), so that only the
+    /// key check can stop it: a seen address carrying a key is still refused.
+    /// </summary>
     private ExecuteTool Call(string url) =>
         new(_thread, _turn, 1, new ToolCall("call_1", "web_fetch", JsonSerializer.Serialize(new { url })),
             new TurnContextWire(Guid.NewGuid(), _room, _thread, _jeff, [_jeff], "jules", _turn),
-            DateTimeOffset.UtcNow.AddMinutes(1), false, null);
+            DateTimeOffset.UtcNow.AddMinutes(1), false, null, SeenUrls: UrlText.Normalize(url) is { } seen ? [seen] : []);
 
     private async Task<(ToolExecuted Reply, ITrackedSession Tracked)> FetchAsync(string url)
     {

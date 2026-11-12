@@ -1,0 +1,162 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Meshstead.Secrets;
+
+/// <summary>
+/// The spellings a held secret (<see cref="IKnownSecrets"/>) can take in text, and the scrubbing of a call's stored
+/// arguments of all of them. <c>web_fetch</c>'s key check (<c>KeyShapes.Carries</c>) looks for these same spellings, so
+/// whatever it would refuse to send out is also what is kept out of the stored step.
+/// </summary>
+public static class SecretForms
+{
+    /// <summary>The shortest secret looked for; a shorter one would match ordinary text.</summary>
+    public const int MinLength = 8;
+
+    /// <summary>What stands where a held secret was, in a call's stored arguments.</summary>
+    public const string Removed = "[removed: a key]";
+
+    /// <summary>What stands for every string of a call's stored arguments when the held secrets could not be listed.</summary>
+    public const string Unchecked = "[removed: could not be checked for keys]";
+
+    /// <summary>How many times %-encoding is undone, as <c>KeyShapes.Forms</c> does.</summary>
+    private const int MaxDecodes = 3;
+
+    /// <summary>
+    /// The secret's encodings besides itself: lower-case hex of its UTF-8 bytes (to be matched ignoring case, so upper-case
+    /// hex is found too) and, for each of the three byte alignments, the base64 and base64url characters that the secret
+    /// alone decides, whatever bytes come before or after it (so it is found inside a longer encoded string).
+    /// </summary>
+    public static List<(string Text, StringComparison Comparison)> Encodings(string secret)
+    {
+        ArgumentNullException.ThrowIfNull(secret);
+        var bytes = Encoding.UTF8.GetBytes(secret);
+        var encodings = new List<(string, StringComparison)> { (Convert.ToHexStringLower(bytes), StringComparison.OrdinalIgnoreCase) };
+        for (var filler = 0; filler < 3; filler++)
+        {
+            var padded = new byte[filler + bytes.Length];
+            bytes.CopyTo(padded, filler);
+            var b64 = Convert.ToBase64String(padded).TrimEnd('=');
+            // In front: each filler byte puts its own character in, and the next one is shared with the secret.
+            var skip = filler switch { 0 => 0, 1 => 2, _ => 3 };
+            // Behind: an incomplete last group ends in a character shared with whatever byte follows.
+            var drop = padded.Length % 3 == 0 ? 0 : 1;
+            var core = b64[skip..^drop];
+            encodings.Add((core, StringComparison.Ordinal));
+            var url = core.Replace('+', '-').Replace('/', '_');
+            if (url != core) encodings.Add((url, StringComparison.Ordinal));
+        }
+        return encodings;
+    }
+
+    /// <summary>
+    /// <paramref name="argumentsJson"/> with every held secret in <paramref name="secrets"/> (of <see cref="MinLength"/>
+    /// characters or more) taken out of every string in it, keys included: as it is, %-encoded (in part or whole, up to three
+    /// times over), as hex, or as base64. Each spelling found is replaced with <see cref="Removed"/>; a string that would still
+    /// hold one once %-decoded is replaced whole. Arguments that hold none are returned exactly as given. When
+    /// <paramref name="secrets"/> is null (they could not be listed) every string is replaced with <see cref="Unchecked"/>.
+    /// Text that is not JSON is scrubbed as one string.
+    /// </summary>
+    public static string Scrub(string argumentsJson, IReadOnlyList<string>? secrets)
+    {
+        ArgumentNullException.ThrowIfNull(argumentsJson);
+        var held = secrets?.Where(s => s is { Length: >= MinLength }).Distinct(StringComparer.Ordinal)
+            .Select(s => (Secret: s, Encodings: Encodings(s))).ToList();
+        if (held is { Count: 0 }) return argumentsJson;
+
+        string Clean(string text) => held is null ? Unchecked : CleanString(text, held);
+
+        JsonNode? root;
+        try
+        {
+            root = JsonNode.Parse(argumentsJson);
+        }
+        catch (JsonException)
+        {
+            return argumentsJson.Length == 0 ? argumentsJson : Clean(argumentsJson);
+        }
+        var changed = false;
+        var scrubbed = Walk(root, Clean, ref changed);
+        return changed ? scrubbed?.ToJsonString() ?? "null" : argumentsJson;
+    }
+
+    private static JsonNode? Walk(JsonNode? node, Func<string, string> clean, ref bool changed)
+    {
+        switch (node)
+        {
+            case JsonObject o:
+            {
+                var copy = new JsonObject();
+                foreach (var (key, child) in o.ToList())
+                {
+                    var cleanKey = clean(key);
+                    if (cleanKey != key) changed = true;
+                    o.Remove(key);
+                    // Two keys that scrub to the same text keep the first: what was in them is gone either way.
+                    if (!copy.ContainsKey(cleanKey)) copy[cleanKey] = Walk(child, clean, ref changed);
+                }
+                return copy;
+            }
+            case JsonArray a:
+            {
+                var copy = new JsonArray();
+                foreach (var child in a.ToList())
+                {
+                    a.Remove(child);
+                    copy.Add(Walk(child, clean, ref changed));
+                }
+                return copy;
+            }
+            case JsonValue v when v.GetValueKind() == JsonValueKind.String:
+            {
+                var text = v.GetValue<string>();
+                var cleaned = clean(text);
+                if (cleaned == text) return v;
+                changed = true;
+                return JsonValue.Create(cleaned);
+            }
+            default:
+                return node;
+        }
+    }
+
+    private static string CleanString(string text, List<(string Secret, List<(string Text, StringComparison Comparison)> Encodings)> held)
+    {
+        var cleaned = text;
+        foreach (var (secret, encodings) in held)
+        {
+            cleaned = cleaned.Replace(secret, Removed, StringComparison.Ordinal);
+            cleaned = cleaned.Replace(Uri.EscapeDataString(secret), Removed, StringComparison.OrdinalIgnoreCase);
+            foreach (var (encoded, comparison) in encodings) cleaned = cleaned.Replace(encoded, Removed, comparison);
+        }
+        // Anything still there in some %-decoded form (a secret partly encoded, say) takes the whole string with it.
+        return Holds(cleaned, held) ? Removed : cleaned;
+    }
+
+    private static bool Holds(string text, List<(string Secret, List<(string Text, StringComparison Comparison)> Encodings)> held)
+    {
+        var current = text;
+        for (var i = 0; i <= MaxDecodes; i++)
+        {
+            foreach (var (secret, encodings) in held)
+            {
+                if (current.Contains(secret, StringComparison.Ordinal)) return true;
+                foreach (var (encoded, comparison) in encodings)
+                    if (current.Contains(encoded, comparison)) return true;
+            }
+            string decoded;
+            try
+            {
+                decoded = Uri.UnescapeDataString(current);
+            }
+            catch (UriFormatException)
+            {
+                return false;
+            }
+            if (decoded == current) break;
+            current = decoded;
+        }
+        return false;
+    }
+}

@@ -134,6 +134,67 @@ public class ToolContractTests
     }
 
     [Fact]
+    public void an_execute_tool_written_before_seen_urls_reads_as_null()
+    {
+        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "web_fetch", """{"url":"https://a.example/"}"""),
+            new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
+            now, SourceTags: ["work"], SeenUrls: ["https://a.example/"]);
+        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
+        json.ShouldContain("\"SeenUrls\"", Case.Insensitive);
+
+        var old = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, "SeenUrls")) })
+            .ShouldBeOfType<ExecuteTool>();
+        old.SeenUrls.ShouldBeNull();
+        old.Call.ShouldBe(message.Call);
+        old.SourceTags.ShouldBe(["work"]);
+
+        var current = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ExecuteTool>();
+        current.SeenUrls.ShouldBe(["https://a.example/"]);
+
+        // The reply that echoes it, too.
+        var asked = new ToolApprovalNeeded(Guid.NewGuid(), Guid.NewGuid(), 1, "c1", "why", "person:x", ["https://a.example/"]);
+        var askedJson = Encoding.UTF8.GetString(wolverine.Write(new Envelope(asked)));
+        askedJson.ShouldContain("\"SeenUrls\"", Case.Insensitive);
+        var oldAsked = wolverine.ReadFromData(typeof(ToolApprovalNeeded), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(askedJson, "SeenUrls")) })
+            .ShouldBeOfType<ToolApprovalNeeded>();
+        oldAsked.SeenUrls.ShouldBeNull();
+        oldAsked.Reason.ShouldBe("why");
+        oldAsked.Target.ShouldBe("person:x");
+    }
+
+    [Fact]
+    public void an_approval_requested_before_seen_urls_reads_as_null()
+    {
+        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var marten = new Marten.StoreOptions().Serializer();
+        var json = marten.ToJson(new ApprovalRequested(Guid.NewGuid(), 1, "c1", "jules", "web_fetch", "{}", Guid.NewGuid(), "person:x", [], [],
+            "why", now.AddHours(1), now, true, ["https://a.example/"]));
+        json.ShouldContain("\"SeenUrls\"", Case.Insensitive);
+
+        var old = marten.FromJson<ApprovalRequested>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "SeenUrls"))));
+        old.SeenUrls.ShouldBeNull();
+        old.BuiltWithGuest.ShouldBeTrue();
+        old.Reason.ShouldBe("why");
+        PendingApproval.From(old).SeenUrls.ShouldBeNull();
+
+        // The thread keeps it on its pending approval, and reads an older one without it.
+        var current = marten.FromJson<ApprovalRequested>(new MemoryStream(Encoding.UTF8.GetBytes(json)));
+        PendingApproval.From(current).SeenUrls.ShouldBe(["https://a.example/"]);
+        var pending = marten.ToJson(PendingApproval.From(current));
+        marten.FromJson<PendingApproval>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(pending, "SeenUrls")))).SeenUrls.ShouldBeNull();
+    }
+
+    [Fact]
+    public void a_tool_definition_does_not_provide_addresses_unless_it_says_so()
+    {
+        new ToolDefinition("t", "d", "{}", ToolEffect.Read, TimeSpan.FromSeconds(1)).ProvidesAddresses.ShouldBeFalse();
+        new ToolDefinition("t", "d", "{}", ToolEffect.Read, TimeSpan.FromSeconds(1), ProvidesAddresses: true).ProvidesAddresses.ShouldBeTrue();
+        new WebFetchTool(null!, []).Definition.ProvidesAddresses.ShouldBeTrue("web_fetch brings pages in from outside");
+    }
+
+    [Fact]
     public void an_execute_tool_written_before_source_tags_reads_as_none()
     {
         var now = new DateTimeOffset(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);

@@ -132,7 +132,7 @@ public static class Approvals
                     new ToolCall(callId, pending.Tool, pending.ArgumentsJson), TurnContextWire.From(context!),
                     startBy, Approved: true, ApprovedTarget: pending.Target, BudgetSeconds: budget,
                     SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context!, circle),
-                    ReadPrivate: ToolSends.ReadPrivate(record)), longTool: budget is not null);
+                    ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: pending.SeenUrls), longTool: budget is not null);
             }
             else
             {
@@ -250,7 +250,7 @@ public static class ToolApprovalNeededHandler
             var builtWithGuest = ctx.Audience.Any(p => loaded.Circle.People.TryGetValue(p, out var role) && role == CircleRole.Guest);
             asked = new ApprovalRequested(msg.TurnId, msg.Step, msg.CallId, record.Agent, call.Tool, call.ArgumentsJson,
                 record.Speaker, msg.Target, [.. ctx.Audience.Select(p => p.Value).Order()], [.. record.SourceTags],
-                msg.Reason, now + settings.ApprovalLifetime, now, builtWithGuest);
+                msg.Reason, now + settings.ApprovalLifetime, now, builtWithGuest, msg.SeenUrls);
             w.Stream.AppendOne(asked);
             await w.Outbox.ScheduleAsync(new ExpireApproval(msg.ThreadId, msg.TurnId, msg.CallId), asked.ExpiresAt);
 

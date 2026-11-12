@@ -142,7 +142,9 @@ public class KeyShapeTests
         }
 
         transport.Sent.ShouldBe(0);
-        (await tool.ApprovalNeededAsync(new ToolCall("c2", "web_fetch", """{"url":"https://x.example/?t=nothing"}"""), ctx, services,
+        // A clean address needs nothing, once the turn has seen it (Task 17: one it composed would ask).
+        var seen = new ServiceCollection().AddSingleton(new ToolCallScope { SeenUrls = ["https://x.example/?t=nothing"] }).BuildServiceProvider();
+        (await tool.ApprovalNeededAsync(new ToolCall("c2", "web_fetch", """{"url":"https://x.example/?t=nothing"}"""), ctx, seen,
             CancellationToken.None)).ShouldBeNull();
     }
 

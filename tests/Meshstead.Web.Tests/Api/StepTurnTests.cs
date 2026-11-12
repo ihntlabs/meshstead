@@ -540,7 +540,8 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
             scope.ServiceProvider.GetRequiredService<IConversationReader>(),
             services.GetRequiredService<IAgentChatClientFactory>(), services.GetRequiredService<IToolCatalog>(), services.GetRequiredService<ITurnNotifier>(),
             services.GetRequiredService<TurnWriter>(), Settings, services.GetRequiredService<CompactionSettings>(),
-            services.GetRequiredService<ContextWindows>(), TimeProvider.System, NullLogger<DecideNext>.Instance, CancellationToken.None));
+            services.GetRequiredService<ContextWindows>(), services.GetServices<Meshstead.Secrets.IKnownSecrets>(), TimeProvider.System,
+            NullLogger<DecideNext>.Instance, CancellationToken.None));
 
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldBeEmpty();
         (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Started);
@@ -572,7 +573,8 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
             scope.ServiceProvider.GetRequiredService<IConversationReader>(),
             new BrokenProviders(), services.GetRequiredService<IToolCatalog>(), services.GetRequiredService<ITurnNotifier>(),
             services.GetRequiredService<TurnWriter>(), Settings, services.GetRequiredService<CompactionSettings>(),
-            services.GetRequiredService<ContextWindows>(), TimeProvider.System, NullLogger<DecideNext>.Instance, CancellationToken.None));
+            services.GetRequiredService<ContextWindows>(), services.GetServices<Meshstead.Secrets.IKnownSecrets>(), TimeProvider.System,
+            NullLogger<DecideNext>.Instance, CancellationToken.None));
 
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldBeEmpty();
         (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Started);

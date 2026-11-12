@@ -69,6 +69,8 @@ public static class ExecuteToolHandler
             // What the turn had read, and whether a guest is listening: a workspace the call changes takes these on.
             call.SourceTags = cmd.SourceTags ?? [];
             call.AudienceHasGuest = cmd.AudienceHasGuest;
+            // The addresses the turn had seen, as the agent module listed them: null (an older message) holds none.
+            call.SeenUrls = cmd.SeenUrls;
 
             if (!registry.TryGet(name, out var tool))
                 return Reply(cmd, ToolOutcome.Refused, $"There is no tool named '{name}'.", room);
@@ -95,7 +97,8 @@ public static class ExecuteToolHandler
             if (!cmd.Approved)
             {
                 if (need is not null)
-                    return new ToolApprovalNeeded(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, need.Reason, need.Target.ToString());
+                    return new ToolApprovalNeeded(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, need.Reason, need.Target.ToString(),
+                        cmd.SeenUrls);
             }
             else if (need is null || !Scope.TryParse(cmd.ApprovedTarget, out var approved) || approved != need.Target)
             {
