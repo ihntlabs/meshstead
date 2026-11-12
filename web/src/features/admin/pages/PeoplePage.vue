@@ -7,6 +7,8 @@ import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import { Skeleton } from '@/shared/ui/skeleton'
+import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { addPerson, inviteLink, listPeople, reissueInvite, type Role } from '../api'
 import AdminPage from '../components/AdminPage.vue'
@@ -16,6 +18,7 @@ const people = ref<PersonSummary[]>([])
 const name = ref('')
 const role = ref<Role>('Member')
 const busy = ref(false)
+const loaded = ref(false)
 const invite = ref<{ personId: string; name: string; link: string } | null>(null)
 
 const roleHelp: Record<Role, string> = {
@@ -24,7 +27,13 @@ const roleHelp: Record<Role, string> = {
   Guest: "Sees only what's marked for guests.",
 }
 
-onMounted(async () => (people.value = await listPeople()))
+onMounted(async () => {
+  try {
+    people.value = await listPeople()
+  } finally {
+    loaded.value = true
+  }
+})
 
 async function add() {
   busy.value = true
@@ -84,13 +93,23 @@ async function newLink(person: PersonSummary) {
 
     <InviteLink v-if="invite" :link="invite.link" :name="invite.name" />
 
-    <section class="flex flex-col gap-2">
-      <h2 class="font-serif text-xl font-semibold">In the circle</h2>
-      <ul class="flex flex-col divide-y rounded-xl border bg-card">
-        <li v-for="person in people" :key="person.id" class="flex items-center gap-3 px-4 py-3">
-          <span class="min-w-0 flex-1 truncate font-semibold">{{ person.displayName }}</span>
+    <section class="flex flex-col gap-3">
+      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">In the circle</h2>
+      <ul v-if="!loaded" class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft" aria-busy="true" aria-label="Loading people">
+        <li v-for="n in 3" :key="n" class="flex items-center gap-3 px-4 py-3">
+          <Skeleton class="size-9 rounded-person" />
+          <Skeleton class="h-4" :style="{ width: `${5 + n * 2}rem` }" />
+        </li>
+      </ul>
+      <ul v-else class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft">
+        <li v-for="person in people" :key="person.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+          <SpeakerAvatar :name="person.displayName" />
+          <span class="flex min-w-0 flex-1 flex-col">
+            <span class="truncate font-semibold">{{ person.displayName }}</span>
+            <span class="text-sm text-muted-foreground">{{ roleHelp[person.role] }}</span>
+          </span>
           <Badge :variant="person.role === 'Admin' ? 'default' : 'secondary'">{{ person.role }}</Badge>
-          <Button variant="ghost" size="sm" @click="newLink(person)">New invite link</Button>
+          <Button variant="ghost" size="sm" class="max-sm:-ml-3 max-sm:basis-full max-sm:justify-start max-sm:pl-12" @click="newLink(person)">New invite link</Button>
         </li>
       </ul>
     </section>
