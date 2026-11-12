@@ -162,6 +162,27 @@ public class UndoAuthorityTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_running_turn_the_viewer_cannot_see_is_not_named()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var pa = await f.PrivateRoomAsync(fam.Amanda);
+        var paThread = await f.StartThreadAsync(fam.Amanda, pa);
+        var study = await f.CreateGroupRoomAsync(fam.Jeff, "Study", [fam.Jeff, fam.Amanda], ["jules"]);
+        var studyThread = await f.StartThreadAsync(fam.Jeff, study, "Deploy plan");
+        // Two of Amanda's own turns, the later one in the study, still running.
+        var w = await f.WriteAsync(paThread, fam.Amanda, [fam.Amanda], "a.txt", "w");
+        var x = await f.WriteAsync(studyThread, fam.Amanda, [fam.Amanda], "b.txt", "x");
+        await f.TurnInAsync(studyThread, x, Meshstead.Rooms.TurnStatus.Started);
+        // Control: while she is in the study, it is named.
+        (await f.UndoAsync(fam.Amanda, paThread, w)).ShouldBe((409, "Amanda's turn in \"Deploy plan\" is still running."));
+
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff }).ToUrl($"/api/rooms/{study}/people"); s.StatusCodeShouldBe(204); });
+
+        (await f.UndoAsync(fam.Amanda, paThread, w)).ShouldBe((409, "Another turn in this workspace is still running."));
+        Sandbox.Restores.ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task no_reason_is_given_for_a_turn_that_has_no_undo_point()
     {
         var fam = await f.CheckpointFamilyAsync();

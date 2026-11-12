@@ -14,12 +14,14 @@ public enum UndoOutcome { Done, NotFound, NotAllowed, Busy, Gone, Unavailable }
 /// <see cref="UndoOutcome.Unavailable"/>, or why a redo is refused. <see cref="InTheWay"/> names whose later changes
 /// stopped an undo (<see cref="CheckpointAuthority.CanUndo"/>), for the caller to put names to.
 /// </summary>
-public sealed record UndoAnswer(UndoOutcome Outcome, string? Message = null, IReadOnlyList<Guid>? InTheWay = null)
+/// <see cref="Blocker"/>, when it is Busy, is the running turn's record when the caller may be told of it
+/// (<see cref="CheckpointAuthority.CanSeeTurn"/>); null when every running turn is one they can't see.
+public sealed record UndoAnswer(UndoOutcome Outcome, string? Message = null, IReadOnlyList<Guid>? InTheWay = null,
+    WorkspaceCheckpoint? Blocker = null)
 {
     public static readonly UndoAnswer Done = new(UndoOutcome.Done);
     public static readonly UndoAnswer NotFound = new(UndoOutcome.NotFound);
     public static readonly UndoAnswer Gone = new(UndoOutcome.Gone);
-    public static readonly UndoAnswer Busy = new(UndoOutcome.Busy);
 }
 
 /// <summary>
@@ -199,13 +201,15 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         var later = Later(target, workspace);
         var right = CheckpointAuthority.CanUndo(by, target, later, circle);
         if (!right.Allowed) return new UndoAnswer(UndoOutcome.NotAllowed, InTheWay: right.InTheWay);
-        if (await AnyRunningAsync(workspace, running, ct)) return UndoAnswer.Busy;
+        if (await BusyAsync(by, workspace, circle, running, ct) is { } busy) return busy;
         if (target.UndoPoint != UndoPoint.Ready) return UndoAnswer.Gone;
 
         // An earlier undo whose outcome was never recorded may have left the files half restored, with the way back in
-        // the sandbox's "before undo" copy: keep that copy. Otherwise any copy there is a leftover, and is not trusted.
-        var replaceCopy = target.UndoStartedAt is null;
-        var started = clock.GetUtcNow();
+        // the sandbox's "before undo" copy: keep that copy. Unless someone has changed the files since that undo began:
+        // they built on the state it left, and that is the state to keep. Otherwise any copy there is a leftover, and is
+        // not trusted.
+        var replaceCopy = target.UndoStartedAt is not { } interrupted || workspace.Any(c => LastChange(c) > interrupted);
+        var started = Next(workspace);
         await StampAsync([target.Id], c => c.UndoStartedAt ??= started);
         var restored = await RestoreAsync(target.Workspace, target.Id, replaceCopy);
         if (restored.Kind is Restore.Gone or Restore.Failed)
@@ -250,7 +254,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         if (await HeldAsync(found, by, ct) is not var (target, workspace, circle) || target.UndoneAt is null) return UndoAnswer.NotFound;
 
         if (RedoRefusal(by, target, workspace, circle) is { } refusal) return refusal;
-        if (await AnyRunningAsync(workspace, running, ct)) return UndoAnswer.Busy;
+        if (await BusyAsync(by, workspace, circle, running, ct) is { } busy) return busy;
 
         var restored = await RestoreAsync(target.Workspace, CheckpointId.BeforeUndoOf(target.Id), replaceCopy: false);
         var now = clock.GetUtcNow();
@@ -321,7 +325,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     private DateTimeOffset Next(IEnumerable<WorkspaceCheckpoint> workspace)
     {
         var now = clock.GetUtcNow();
-        var latest = workspace.Select(c => c.UndoneAt is { } undone && undone > LastChange(c) ? undone : LastChange(c))
+        var latest = workspace.SelectMany(c => new[] { LastChange(c), c.UndoneAt ?? DateTimeOffset.MinValue, c.UndoStartedAt ?? DateTimeOffset.MinValue })
             .DefaultIfEmpty(DateTimeOffset.MinValue).Max();
         // A microsecond, not a tick: a time is also compared after Postgres has read it, to the microsecond.
         return now > latest ? now : latest.AddMicroseconds(1);
@@ -361,12 +365,20 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     }
 
     /// <summary>
-    /// Whether any turn that changed the workspace is still going: asked once the workspace is held, so a turn can't start
+    /// Busy when any turn that changed the workspace is still going: asked once the workspace is held, so a turn can't start
     /// changing it between the question and the restore (its next change waits for the lock), and a command it is running
-    /// is never killed by the restore.
+    /// is never killed by the restore. Null when none is. Busy names the running turn that changed the files last among
+    /// those <paramref name="by"/> may be told of.
     /// </summary>
-    private static async Task<bool> AnyRunningAsync(IReadOnlyList<WorkspaceCheckpoint> workspace, RunningTurns running, CancellationToken ct) =>
-        (await running(workspace.Select(c => c.TurnId).ToList(), ct)).Count > 0;
+    private static async Task<UndoAnswer?> BusyAsync(PersonId by, IReadOnlyList<WorkspaceCheckpoint> workspace, CircleSnapshot circle,
+        RunningTurns running, CancellationToken ct)
+    {
+        var going = await running(workspace.Select(c => c.TurnId).ToList(), ct);
+        if (going.Count == 0) return null;
+        var named = workspace.Where(c => going.Contains(c.TurnId) && CheckpointAuthority.CanSeeTurn(by, c, circle))
+            .OrderByDescending(LastChange).FirstOrDefault();
+        return new UndoAnswer(UndoOutcome.Busy, Blocker: named);
+    }
 
     private async Task<IReadOnlyList<WorkspaceCheckpoint>> WorkspaceAsync(string key, CancellationToken ct)
     {

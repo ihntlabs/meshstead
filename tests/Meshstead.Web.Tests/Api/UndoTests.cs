@@ -369,6 +369,27 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task an_interrupted_undo_that_has_been_built_on_since_keeps_the_newer_work()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var w = await RoomWriteAsync(fam, "a.txt", "w");
+        // The undo restores, but its marks can't be written: the records don't say it was undone.
+        f.CommitFailure.ArmUpdate(d => d is WorkspaceCheckpoint { UndoneAt: not null });
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(500);
+        f.CommitFailure.Disarm();
+        RoomFiles(fam).ShouldBeEmpty();   // control: it did restore
+        // Someone builds on the files as the interrupted undo left them.
+        await RoomWriteAsync(fam, "n.txt", "n", speaker: fam.Amanda);
+
+        // Undone again, then redone: the redo must bring back N's work, not the files from before the first undo.
+        (await f.UndoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+        Sandbox.ReplaceCopyAsked.ShouldBe([true, true]);
+        (await f.RedoAsync(fam.Jeff, fam.GThread, w)).Status.ShouldBe(204);
+
+        RoomFiles(fam).ShouldBe(new Dictionary<string, string> { ["n.txt"] = "n" });
+    }
+
+    [Fact]
     public async Task a_leftover_copy_is_replaced_by_the_next_undo()
     {
         var fam = await f.CheckpointFamilyAsync();
@@ -495,7 +516,7 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
             await f.TurnInAsync(fam.GThread, w, status);
             var (code, title) = await f.UndoAsync(fam.Jeff, fam.GThread, w);
             code.ShouldBe(409, status.ToString());
-            title.ShouldBe("Something is still changing these files.");
+            title.ShouldBe("Jeff's turn in \"Chat\" is still running.");
         }
         Sandbox.Restores.ShouldBeEmpty();
         (await f.CheckpointAsync(w))!.UndoneAt.ShouldBeNull();
@@ -517,7 +538,7 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
         var (status, title) = await f.UndoAsync(fam.Jeff, fam.GThread, w);
 
         status.ShouldBe(409);
-        title.ShouldBe("Something is still changing these files.");
+        title.ShouldBe("Amanda's turn in \"Other\" is still running.");
         Sandbox.Restores.ShouldBeEmpty();
         (await f.CheckpointAsync(w))!.UndoneAt.ShouldBeNull();
     }
@@ -533,7 +554,7 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
         var (status, title) = await f.RedoAsync(fam.Jeff, fam.GThread, w);
 
         status.ShouldBe(409);
-        title.ShouldBe("Something is still changing these files.");
+        title.ShouldBe("Jeff's turn in \"Chat\" is still running.");
         Sandbox.Restores.Count.ShouldBe(1);
     }
 

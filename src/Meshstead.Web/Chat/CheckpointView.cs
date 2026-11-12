@@ -35,7 +35,7 @@ public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset Cr
 /// <summary>What the undo and redo endpoints share: who is asking, which turns are still going, and the answer's words.</summary>
 internal static class CheckpointAnswers
 {
-    public const string Busy = "Something is still changing these files.";
+    public const string BusyUnseen = "Another turn in this workspace is still running.";
     public const string Gone = "That undo point is no longer kept.";
 
     /// <summary>Why a member can't undo past later changes asked for by others: the people, by name, joined with "and".</summary>
@@ -79,7 +79,7 @@ internal static class CheckpointAnswers
             UndoOutcome.NotAllowed => answer.Message is { } why
                 ? Problem(StatusCodes.Status403Forbidden, why)
                 : Results.StatusCode(StatusCodes.Status403Forbidden),
-            UndoOutcome.Busy => Problem(StatusCodes.Status409Conflict, Busy),
+            UndoOutcome.Busy => Problem(StatusCodes.Status409Conflict, await BusyTitleAsync(answer.Blocker, session, thread.CircleId, ct)),
             UndoOutcome.Gone => Problem(StatusCodes.Status410Gone, answer.Message ?? Gone),
             UndoOutcome.Unavailable => Problem(StatusCodes.Status503ServiceUnavailable, answer.Message ?? SandboxClient.CantBeReached),
             _ => Results.NotFound(),
@@ -87,4 +87,13 @@ internal static class CheckpointAnswers
     }
 
     private static IResult Problem(int status, string title) => Results.Problem(title: title, statusCode: status);
+
+    /// <summary>Whose turn, in which thread, is still running: the store names one only when the caller may be told of it.</summary>
+    private static async Task<string> BusyTitleAsync(WorkspaceCheckpoint? blocker, IQuerySession session, Guid circle, CancellationToken ct)
+    {
+        if (blocker is null) return BusyUnseen;
+        var title = (await session.LoadAsync<ConversationThread>(blocker.ThreadId, ct))?.Title;
+        if (string.IsNullOrWhiteSpace(title)) return BusyUnseen;
+        return $"{NameOf(blocker.Speaker, await NamesAsync(session, circle, ct))}'s turn in \"{title}\" is still running.";
+    }
 }

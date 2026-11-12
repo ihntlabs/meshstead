@@ -256,9 +256,21 @@ sealed class Checkpoints(
     private async Task<bool> HasAsync(string workspace, string id, CancellationToken ct)
     {
         if (!await containers.VolumeExistsAsync(SandboxNames.CheckpointVolume(settings.Prefix, workspace), ct)) return false;
-        return await RunHelperAsync(workspace, HelperAccess.Look, ["test", "-f", $"{HelperFlags.CheckpointsPath}/{id}.tar.gz"],
-            ShortStepTimeout, ct) == 0;
+        return PresenceOf(await RunHelperAsync(workspace, HelperAccess.Look, ["test", "-f", $"{HelperFlags.CheckpointsPath}/{id}.tar.gz"],
+            ShortStepTimeout, ct));
     }
+
+    /// <summary>
+    /// The helper's <c>test -f</c>: 0 there, 1 not there. Anything else is a fault, never an absence: to the core a checkpoint
+    /// called absent is gone for good (a redo then records its way back as lost), so a helper that couldn't look throws, and
+    /// the restore fails as nothing restored.
+    /// </summary>
+    internal static bool PresenceOf(int exit) => exit switch
+    {
+        0 => true,
+        1 => false,
+        _ => throw new InvalidOperationException($"The look at the checkpoint volume exited {exit}."),
+    };
 
     /// <summary>
     /// Both volumes, labelled as the workspace's, so a helper's mount never makes one unlabelled. A brand-new workspace

@@ -91,6 +91,8 @@ Also pinned though not in the five: the sandbox being down or slow is a failed r
 - **Parallel changing calls in one step can leave a turn with no undo point** (Task 13): when the call that wasn't the turn's first is the one whose sandbox call made the checkpoint, it is recorded as None. It errs towards no undo, never a wrong one.
 - **Turns hidden from an undo list are hidden by room membership** (Task 13): a later turn is described only to someone in its room now, and otherwise only counted.
 - **A leftover pre-undo copy can be kept** only if an undo fails without recording its outcome and the copy's deletion also fails; it errs towards the older state.
+- **A timed-out (>180 s) undo or redo can leave records reading undone while the changes are still in the files**; a later undo of an earlier turn then doesn't name them.
+- **Deploy the sandbox with or before the core, never after**: an older sandbox has no halfRestored flag and always replaces the copy.
 - **A stored key hidden by an unusual encoding** in an address is not found by Task 15's exact check (it looks for the key raw, percent-encoded, in hex, and in base64 at each of the three byte alignments). Such an address is composed, so it still asks.
 
 ## File Structure
