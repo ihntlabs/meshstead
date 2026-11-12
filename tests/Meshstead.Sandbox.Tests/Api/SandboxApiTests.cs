@@ -507,6 +507,21 @@ public class SandboxApiTests
     }
 
     [Fact]
+    public async Task a_restore_passes_on_whether_to_replace_the_before_undo_copy()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        (await client.PostAsync($"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore?replaceCopy=true", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await client.PostAsync($"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore?replaceCopy=false", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        // A client from before the field asks nothing: the copy is kept.
+        (await client.PostAsync($"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        runner.ReplaceCopy.ShouldBe([true, false, false]);
+    }
+
+    [Fact]
     public async Task a_restore_is_204_or_404()
     {
         var runner = new FakeRunner();

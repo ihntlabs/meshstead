@@ -165,6 +165,91 @@ public class SandboxClientTests
         ex.Message.ShouldBe("The sandbox refused the request.");
     }
 
+    private static HttpResponseMessage ProblemWithDetail(HttpStatusCode status, string title, string detail, bool? halfRestored = null) =>
+        new(status)
+        {
+            Content = new StringContent(halfRestored is { } half
+                ? JsonSerializer.Serialize(new { title, detail, status = (int)status, halfRestored = half }, Web)
+                : JsonSerializer.Serialize(new { title, detail, status = (int)status }, Web), new MediaTypeHeaderValue("application/problem+json")),
+        };
+
+    private const string NothingRestored = "The checkpoint could not be restored; the workspace's files were not changed.";
+    private const string HalfRestored = "The checkpoint was only partly put back: the workspace is half restored. Its state from before this restore is kept as checkpoint undo-0123456789abcdef0123456789abcdef; restore that to go back.";
+
+    [Fact]
+    public async Task a_restore_says_whether_to_replace_the_before_undo_copy()
+    {
+        var stub = Answering(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
+        var client = Client(stub);
+        var checkpoint = CheckpointId.ForTurn(Guid.NewGuid());
+
+        await client.RestoreAsync(Workspace, checkpoint, replaceCopy: true, default);
+        await client.RestoreAsync(Workspace, checkpoint, replaceCopy: false, default);
+        await client.RestoreAsync(Workspace, checkpoint, default);
+
+        // Asked only when wanted: a sandbox from before the field ignores it, and one without it keeps the copy.
+        stub.Requests.Select(r => r.Uri).ShouldBe([
+            $"/v1/workspaces/{Workspace}/checkpoints/{checkpoint}/restore?replaceCopy=true",
+            $"/v1/workspaces/{Workspace}/checkpoints/{checkpoint}/restore",
+            $"/v1/workspaces/{Workspace}/checkpoints/{checkpoint}/restore",
+        ]);
+    }
+
+    [Fact]
+    public async Task a_restore_that_changed_nothing_says_so()
+    {
+        var client = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "The command could not be run.", NothingRestored, false)));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default));
+        ex.Message.ShouldBe(NothingRestored);
+        ex.ShouldNotBeOfType<RestoreIncompleteException>();
+    }
+
+    [Fact]
+    public async Task a_restore_left_half_done_is_marked_by_the_sandbox_not_by_its_words()
+    {
+        var half = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "The command could not be run.", HalfRestored, true)));
+        var ex = await Should.ThrowAsync<RestoreIncompleteException>(() => half.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default));
+        ex.Message.ShouldBe(HalfRestored);
+
+        // Marked, with words the client won't pass on: still a half-done restore, in the client's own words.
+        var unreadable = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", "line one\nline two", true)));
+        ex = await Should.ThrowAsync<RestoreIncompleteException>(() => unreadable.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default));
+        ex.Message.ShouldBe("The restore stopped partway: the workspace's files are half put back.");
+
+        // The same words without the mark are not taken for it.
+        var unmarked = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", HalfRestored)));
+        (await Should.ThrowAsync<SandboxUnavailableException>(() => unmarked.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default)))
+            .ShouldNotBeOfType<RestoreIncompleteException>();
+    }
+
+    [Fact]
+    public async Task a_failed_restore_without_a_usable_detail_is_a_plain_refusal()
+    {
+        foreach (var answer in new Func<HttpRequestMessage, HttpResponseMessage>[]
+        {
+            _ => Problem(HttpStatusCode.InternalServerError, "The command could not be run."),
+            _ => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", "  "),
+            _ => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", "line one\nline two"),
+            _ => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", new string('a', 1000)),
+            r => ProblemWithDetail(HttpStatusCode.InternalServerError, "x", $"failed with {r.Headers.Authorization!.Parameter}"),
+            _ => new HttpResponseMessage(HttpStatusCode.InternalServerError) { Content = new StringContent("<html>oops</html>") },
+        })
+        {
+            var client = Client(Answering(answer));
+            var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RestoreAsync(Workspace, CheckpointId.ForTurn(Guid.NewGuid()), default));
+            ex.Message.ShouldBe("The sandbox refused the request.");
+            ex.ToString().ShouldNotContain(Token);
+        }
+    }
+
+    [Fact]
+    public async Task only_a_restore_passes_the_detail_through()
+    {
+        var client = Client(Answering(_ => ProblemWithDetail(HttpStatusCode.InternalServerError, "The command could not be run.", "Some detail.")));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, Run(), default));
+        ex.Message.ShouldBe("The sandbox refused the request.");
+    }
+
     [Fact]
     public async Task a_200_that_is_not_the_expected_body_is_a_refusal()
     {
@@ -252,7 +337,9 @@ public class SandboxClientTests
 
         clock.Advance(TimeSpan.FromSeconds(1));
         var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => restore.WaitAsync(TimeSpan.FromSeconds(10)));
-        ex.Message.ShouldBe("The sandbox took too long to answer.");
+        // A restore queued behind a snapshot may still finish after this: the words must allow for it, and the caller can tell.
+        ex.Message.ShouldBe("This is taking longer than expected and may still finish. Check the files before trying again.");
+        ex.ShouldBeOfType<RestoreTimedOutException>();
     }
 
     [Theory]
