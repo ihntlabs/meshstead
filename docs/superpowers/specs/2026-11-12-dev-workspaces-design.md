@@ -328,6 +328,8 @@ small against install times, and the cache pays it back.
 - **First open.** A short interstitial says this is a workspace preview written by an agent, with the
   room's name, before the first visit to each preview host.
 - **One port range**, checked in one place and passed down.
+- **Declared ports only.** A preview reaches only the port of a declared server that asked to be previewed.
+  Any other listening port (a database on 5432, a debugger) is never exposed, in range or not.
 - **Preview card.** When a declared server's port answers, the service (not the model) posts a typed turn
   part, kind `preview` v1 (rich output), rendered as a card: app name, Open (new tab) and Stop. The part
   carries the server's id and no URL; the link is computed per viewer at render time. The agent is told not
@@ -344,6 +346,7 @@ host-to-workspace lookup on each request, cached.
 - Script in preview A cannot read a response from preview B, its storage, or its cookies.
 - Script in a preview cannot call Meshstead's API as the viewer.
 - A ticket works once; a replay is refused.
+- With Postgres on 5432 and an undeclared listener on a port in range, a preview request to either is 404.
 - A server coming up posts one card; Open reaches the app on its preview host; the stored part has no URL.
 - A person removed from the room loses access on their next request.
 - Hot reload over WebSocket works; a server-sent event stream arrives incrementally.
@@ -356,6 +359,15 @@ host-to-workspace lookup on each request, cached.
   captures its log, reports its state, and starts it again after the container is replaced, the sandbox
   restarts, or a checkpoint is restored. Detaching with `setsid nohup` is no longer how servers stay up,
   and a stray process no longer keeps a container alive.
+- **Service data lives in `/workspace`.** Everything outside `/workspace` is rebuilt with the container
+  (component 3), so a database installed by apt and left in `/var/lib` would silently lose its data. A
+  declared service keeps its state under `/workspace/.services/<name>` (for example
+  `PGDATA=/workspace/.services/postgres`), and runs as 10001.
+- **Service templates.** The dev image's common services (Postgres, Redis; SQLite is already a file) ship as
+  templates the agent starts by name, with the data directory, socket and port placed correctly. A service
+  is not previewable unless it is a web server declared as such.
+- **The agent is told**, in the platform prompt's dev block: anything outside `/workspace` is rebuilt; keep
+  data there.
 - **Idle means unused.** A dev workspace is idle when no command has run and no preview request has arrived
   for the idle period. Idle workspaces are stopped. A preview request to a stopped workspace shows "asleep"
   with a wake button for room members, which starts the container and its declared servers.
@@ -381,10 +393,37 @@ of a few seconds for a stopped workspace (no replay, because of component 3).
 
 **Tests.**
 - A declared server survives a sandbox restart and a checkpoint restore, with its log intact.
+- Start Postgres from its template, write a row, rebuild the container (new package layer): the row is there.
 - A workspace running only `sleep infinity` is stopped at the idle period.
 - A preview hit on a stopped workspace shows the wake page; waking serves the app.
 - At the cap, the next start queues and reports its place; it does not fail.
 - Workplace: a memory hog in every workspace at once leaves Postgres latency flat.
+
+### 9. Workspace lifecycle and teardown
+
+**What.** A dev workspace belongs to its room, not to a chat: deleting a chat does not touch it.
+
+- **Room panel.** *Stop*: servers and container; files kept. *Reset workspace*: wipes the files after a
+  checkpoint or backup; confirmed by typing the room's name. *Turn off dev*: back to scratch; files kept.
+- **Deleting a room** schedules its workspace for deletion after a 7-day grace. Until then an admin can
+  restore it, and the nightly backup still covers the volume. Its servers stop at once.
+- **Admin Sandbox page.** Every workspace with its size, last use and running servers, and Stop, Reset and
+  Delete for each.
+- **Unused workspaces.** One unused for N days (a setting, default 30) is flagged for cleanup on that page.
+  Nothing is deleted automatically except at the end of a deleted room's grace.
+- Deleting a workspace removes its volume, its socket directory (or network), its checkpoints and its
+  package-set reference, so nothing leaks as the spike's networks did.
+
+**Why.** Dev workspaces are large and long-lived; without visible controls they accumulate, and without a
+grace period a mistaken room delete destroys work.
+**Cost.** A deletion schedule and a few UI surfaces; backup storage for volumes in grace.
+
+**Tests.**
+- Deleting a chat leaves the room's workspace and its running servers untouched.
+- Reset refuses without the typed room name, and a checkpoint from before the reset can be restored.
+- Turn off dev, then on again: the files are the same.
+- A deleted room's workspace is restorable on day 6 and gone, with every related resource, after day 7.
+- A workspace past N days is flagged and still present.
 
 ## Prove first
 
@@ -414,7 +453,8 @@ effective capability set (the spike's bug).
    10001; root filesystem writable only by root; mount flags; seccomp profile.
 2. Install by name through the service, with the tool and shims; package list in service state.
 3. Dedicated storage filesystem check in setup; soft per-workspace cap; package-set cap.
-4. Declared servers, idle stop with wake, maximum age, the list with Stop, concurrency cap.
+4. Declared servers and service templates with data under `/workspace`, idle stop with wake, maximum age,
+   concurrency cap; the room panel's Stop, Reset and Turn off dev; the admin Sandbox page; deletion grace.
 5. Per-preview hosts with the `*.localhost` path and the wildcard-domain path; tickets, cookies,
    interstitial, the preview card.
 6. Package layers (until then: live install, and a loud failure when packages are missing).
@@ -450,7 +490,7 @@ Recorded here so planning does not reopen them.
 
 ## Settled after the builder check (2026-11-12)
 
-The builder's seven questions and one test-drive finding, folded into the sections above; in short:
+The builder's seven questions and three findings from use, folded into the sections above; in short:
 
 1. **Transport** is home tier and step 1's foundation, gated by P6; the fallback network is the home
    transport if P6 fails. A seal change replaces containers once on upgrade, which is acceptable.
@@ -462,6 +502,10 @@ The builder's seven questions and one test-drive finding, folded into the sectio
 6. **Preview hosting** is by Host header on the core's port, behind the operator's reverse proxy.
 7. **Mounts.** `/workspace` exec; `/tmp` and `/dev/shm` noexec, nosuid, nodev; `HOME=/workspace`.
 8. **Preview hand-off** (owner's test drive): a server-posted `preview` card, not a path typed by the agent.
+9. **Service data** (live use): declared services keep state under `/workspace/.services`; templates for
+   common services; the prompt says so (component 8). Previews expose declared server ports only.
+10. **Lifecycle** (live use): the workspace belongs to the room; explicit Stop, Reset and Turn off dev; a
+    7-day deletion grace; unused workspaces flagged, never auto-deleted (component 9).
 
 ## Left to the builder
 
