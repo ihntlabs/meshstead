@@ -249,7 +249,11 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
             {
                 // The links are read from the raw HTML, before HtmlText.From reduces it: it drops the tags they sit in.
                 var links = HtmlText.Links(text, url);
-                if (links.Count > 0) text = LinksBlock(links) + "Text:\n" + HtmlText.From(text);
+                if (links.Count > 0)
+                {
+                    var pageText = HtmlText.From(text);
+                    text = LinksBlock(links) + "Text:\n" + (pageText.Length == 0 ? "(The page has no text.)" : pageText);
+                }
                 else text = HtmlText.From(text);
             }
             if (text.Length == 0) text = "(The page has no text.)";
@@ -271,7 +275,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         foreach (var link in links)
         {
             // The +2 is the line's end and the blank line that closes the block.
-            if (block.Length + link.Length + 2 > MaxLinksChars) break;
+            // A link too long for what is left is skipped, not the end: one huge link must not hide the rest.
+            if (block.Length + link.Length + 2 > MaxLinksChars) continue;
             block.Append(link).Append('\n');
         }
         return block.Append('\n').ToString();
