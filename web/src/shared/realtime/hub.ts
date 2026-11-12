@@ -80,6 +80,17 @@ export function createHub(handlers: HubHandlers, onReconnected: () => void, opti
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
 
   return {
+    /**
+     * Opens the connection without joining a thread, so events meant for the person (not for a thread) arrive on any
+     * page. A start that fails is retried at the restart pace instead of being thrown.
+     */
+    async start() {
+      try {
+        await ensureStarted()
+      } catch {
+        scheduleRestart()
+      }
+    },
     async join(threadId: string) {
       await ensureStarted()
       await connection.invoke('JoinThread', threadId)

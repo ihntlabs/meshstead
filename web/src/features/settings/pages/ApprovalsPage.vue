@@ -11,7 +11,7 @@ import { listStandingApprovals, revokeStandingApproval } from '../api'
 
 const queryClient = useQueryClient()
 
-// The server's answer. While it is cached, a refetch that fails keeps showing what we had.
+// The server's answer. When a refetch fails, the stale list stays and the error line above it says why.
 const rules = useQuery({ queryKey: keys.standingApprovals.mine(), queryFn: listStandingApprovals })
 const data = computed(() => rules.data.value)
 
@@ -39,6 +39,11 @@ const error = computed(() => {
           <p class="max-w-prose text-[1.0625rem] leading-relaxed text-muted-foreground">Things you told your agents they may do without asking. They apply only when you are the one asking.</p>
         </header>
 
+        <!-- Outside the chain below, so a message can never hide the list or the empty state next to it. -->
+        <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
+          {{ error }}
+        </p>
+
         <div v-if="rules.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading your standing approvals">
           <Skeleton v-for="n in 3" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
         </div>
@@ -60,10 +65,6 @@ const error = computed(() => {
               <Button variant="outline" size="sm" class="min-h-9 shrink-0 pointer-coarse:min-h-11" data-revoke @click="stop.mutate(rule.id)">Stop allowing</Button>
             </li>
           </ul>
-
-          <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
-            {{ error }}
-          </p>
 
           <section v-if="data?.takenBack.length" class="flex flex-col gap-3">
             <h2 class="font-serif text-lg font-semibold tracking-[-0.01em]">Taken back by an admin</h2>

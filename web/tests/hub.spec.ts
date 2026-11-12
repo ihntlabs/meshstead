@@ -110,4 +110,34 @@ describe('hub events and cached server answers', () => {
 
     expect(onReconnected).toHaveBeenCalledTimes(1)
   })
+
+  it('start_opens_the_connection_without_joining_a_thread', async () => {
+    const connection = fakeHubConnection()
+    const hub = createHub({}, vi.fn(), { build: () => connection as never })
+
+    await hub.start()
+
+    expect(connection.start).toHaveBeenCalledTimes(1)
+    expect(connection.invoke).not.toHaveBeenCalled()
+    await hub.join('t1') // a thread joined later reuses the open connection
+    expect(connection.start).toHaveBeenCalledTimes(1)
+    expect(connection.invoke).toHaveBeenCalledWith('JoinThread', 't1')
+  })
+
+  it('a_start_that_fails_is_retried_rather_than_thrown', async () => {
+    vi.useFakeTimers()
+    try {
+      const connection = fakeHubConnection()
+      connection.start.mockRejectedValueOnce(new Error('offline'))
+      const hub = createHub({}, vi.fn(), { build: () => connection as never })
+
+      await expect(hub.start()).resolves.toBeUndefined()
+      await vi.advanceTimersByTimeAsync(2_000)
+
+      expect(connection.start).toHaveBeenCalledTimes(2)
+      expect(connection.state).toBe('Connected')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

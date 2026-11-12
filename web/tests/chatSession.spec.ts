@@ -5,7 +5,7 @@ import { useSession } from '@/features/auth/store'
 import { useChat } from '@/features/chat/store'
 import { flush, stubApi } from './helpers'
 
-const fakeHub = { join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
+const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
 vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => fakeHub) }))
 
 const jeff = { personId: 'p1', displayName: 'Jeff', role: 'Admin' as const, circleName: 'Johnsons' }

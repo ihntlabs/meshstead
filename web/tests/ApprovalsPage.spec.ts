@@ -79,6 +79,18 @@ describe('ApprovalsPage', () => {
     expect(wrapper.get('[data-error]').text()).toBe('It is not yours.')
   })
 
+  it('a_refetch_that_fails_keeps_the_stale_list_and_says_why_above_it', async () => {
+    const { wrapper, routes, queryClient } = await mountPage([rule()], [])
+    routes['GET /api/me/standing-approvals'] = { status: 500, body: { title: 'The list could not be read.' } }
+
+    await queryClient.invalidateQueries()
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.findAll('[data-rule]')).toHaveLength(1)
+    expect(wrapper.get('[data-error]').text()).toBe('The list could not be read.')
+    expect(wrapper.find('[data-error]').element.compareDocumentPosition(wrapper.get('[data-rule]').element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
   it('rules_an_admin_took_back_are_listed_with_who_and_when_and_no_button', async () => {
     const { wrapper } = await mountPage(
       [],

@@ -55,8 +55,10 @@ only means "this changed", it invalidates a query (see below).
 
    In the template, show the skeleton while `providers.isPending.value`, and show the data only when
    `providers.data.value` exists. A failed first load has no data, and must show its error, not an empty state.
-   Show an error from `remove.error.value` or `providers.error.value` in its own line, outside any `v-if` / `v-else`
-   chain, so it can never hide the content next to it. Use an `ApiError`'s message when there is one.
+   Show an error from `remove.error.value` or `providers.error.value` in its own line, above the skeleton / data
+   chain and outside it, so it can never hide the content next to it (when a refetch fails, the stale data stays and
+   this line says why). Use an `ApiError`'s message when there is one. `ApprovalsPage.vue` and
+   `StandingApprovalsPage.vue` both do it this way.
 
 4. **Test.** Mount the page with a fresh client so no answer is cached from another test:
 
@@ -83,12 +85,20 @@ export const invalidatedBy: Record<string, () => QueryKey> = {
 The hub registers a handler for each event in that table, and refetches only the queries a page is showing. After
 any reconnect it makes every query stale, because events sent while the connection was down are lost.
 
-Test the event the way `tests/ApprovalsPage.spec.ts` does: build the hub with `fakeHubConnection()` from
-`tests/helpers.ts` and the test's query client, mount the page, change the stubbed route, call
-`connection.push('theEvent')`, and check the page. Add the control as well: with no event, the page does not change.
+**Where the hub connects.** The chat store (`features/chat/store.ts`) connects the hub as soon as a person is signed
+in, from a watcher on `session.me?.personId`, whether or not a thread is open. So a page opened directly (a reload, a
+bookmark) receives these events too. Opening a thread still joins that thread on the same connection. Nothing for a
+new page needs wiring: a page only needs its query to be one the event invalidates.
+
+Test the event the way `tests/liveSettings.spec.ts` does: it mocks only the SignalR socket (with
+`fakeHubConnection()` from `tests/helpers.ts`), sets a signed-in session, mounts the page without opening any thread,
+changes the stubbed route, calls `connection.push('theEvent')`, and checks the page. Add the control as well: with no
+event the page does not change, and signed out there is no connection.
 
 ## Things to know
 
-- Sign-out clears the whole cache (`features/auth/store.ts`), so the next person never sees the last one's answers.
-  Anything else that changes who is signed in must do the same.
+- Every change of who is signed in clears the whole cache, so the next person never sees the last one's answers.
+  `features/auth/store.ts` does this from a watcher on `me.personId` (a sign-out, or a second person signing in on the
+  same tab), and `signOut()` also clears before it sends its request so nothing refetches on the ending session. Do
+  not cache an answer anywhere else (a Pinia store, a module variable) that would outlive the person it belongs to.
 - Changing the cache directly (`setQueryData`) is for tests. In the app, change the server and invalidate.

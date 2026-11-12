@@ -473,6 +473,18 @@ export const useChat = defineStore('chat', () => {
       if (now !== before) reset()
     },
   )
+  // Connected for being signed in, not for opening a thread: events meant for the person (a rule taken back, a
+  // reconnect that makes cached answers stale) must reach a page opened directly, with no thread open. This runs
+  // after the reset above when the person changes, so the new person gets a new connection.
+  watch(
+    () => session.me?.personId ?? null,
+    (person) => {
+      if (!person) return
+      connect()
+      void hub.value?.start()
+    },
+    { immediate: true },
+  )
 
   return {
     reset,

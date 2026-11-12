@@ -9,6 +9,11 @@ import { isSettingsPath } from '@/app/settingsNav'
 import { useSession } from '@/features/auth/store'
 import { flush, stubApi, type Route } from './helpers'
 
+// A signed-in person's chat store connects its hub; these specs are about navigation, so the hub is a stand-in.
+vi.mock('@/shared/realtime/hub', () => ({
+  createHub: vi.fn(() => ({ start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) })),
+}))
+
 type Role = 'Member' | 'Admin'
 
 /** A fresh Pinia with the given person already signed in, without any network. */

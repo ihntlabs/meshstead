@@ -12,7 +12,7 @@ import AdminPage from '../components/AdminPage.vue'
 
 const queryClient = useQueryClient()
 
-// The server's answer. While it is cached, a refetch that fails keeps showing what we had.
+// The server's answer. When a refetch fails, the stale list stays and the error line above it says why.
 const list = useQuery({ queryKey: keys.standingApprovals.all(), queryFn: listAllStandingApprovals })
 const rows = computed(() => list.data.value)
 
@@ -33,6 +33,7 @@ const error = computed(() => {
 
 <template>
   <AdminPage title="Always allowed" description="What people have told their agents they may do without asking. You can take any of these back; the person is told.">
+    <!-- Outside the chain below, so a message can never hide the table or the empty state next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <div v-if="list.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading standing approvals">
       <Skeleton v-for="n in 5" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
