@@ -192,7 +192,7 @@ runs commands and keeps files, with undo. Once, in this order, from the repo roo
 `deploy/compose.yaml` refuses to run without the four sandbox settings, and every older note below runs
 `docker compose` (through `backup.sh` or directly). So: steps 1 and 2 here; then the older note you need
 ("Upgrading an install from before tools and approvals", and before that, if it applies, "Upgrading an install
-from before the public address"); then steps 3 and 4 here.
+from before the public address"); then steps 3 to 5 here.
 
 1. **Prepare the host.** The new `sandbox` service drives a rootless Podman owned by a `meshstead-sandbox` user, with
    the runtime image built in that user's storage. If your host has no Podman, install it before upgrading. Then do
@@ -207,7 +207,21 @@ from before the public address"); then steps 3 and 4 here.
 
 3. Back up: `./deploy/backup.sh`.
 
-4. **Start the sandbox with the core, or before it.** `docker compose -f deploy/compose.yaml up -d --build` starts
+4. **Upgrade with no turn running and none waiting on an approval card.** Answer or decline every open card first,
+   and wait for the turns to finish. A step the old version decided records nothing about what its turn had read, so
+   a turn that carries on across the upgrade can show what it read to people it should not. Then build the new image,
+   stop `core`, and rebuild the `TurnStepRecord` projection once: steps projected by the old version are withheld from
+   a narrower audience only by their calls' results, not by what the step read, until they are rebuilt.
+
+   ```bash
+   docker compose -f deploy/compose.yaml build core
+   docker compose -f deploy/compose.yaml stop core
+   docker compose -f deploy/compose.yaml run --rm core projections rebuild -p TurnStepRecord
+   ```
+
+   Then start `core` again, with the sandbox, as step 5 says.
+
+5. **Start the sandbox with the core, or before it.** `docker compose -f deploy/compose.yaml up -d --build` starts
    both. If you start services one at a time, start `sandbox` first: the core's sandbox tools fail until it answers.
    Then open Admin → Sandbox, and tick `terminal`, `execute_code`, `read_file`, `write_file`, `list_files` and
    `artifact_read` for the agents that should have them.
@@ -220,18 +234,21 @@ from before the public address"); then steps 3 and 4 here.
    `core` in `deploy/compose.yaml`. The four settings are then not needed, and the sandbox tools do not appear in the
    agent form.
 
-What else changes, none of which asks anything of you:
+What else changes:
 
 - *The database.* New document types (`Artifact`, `WorkspaceCheckpoint`, `WorkspaceTaint`,
   `StandingApprovalRule`) and a new stream type (standing approvals) are created at startup. `TurnRecord` gained
-  fields that read as empty on older records, so **no projection rebuild is needed**.
+  fields that read as empty on older records. `TurnStepRecord` gained fields too: rebuild it, as step 4 says.
+- *Who sees what was said before.* Agent replies and lists from before this version are untagged room records:
+  nothing on them says what their turn had read. So put a new person, and especially a guest, in a new room rather
+  than an existing one.
 - *Long commands.* A tool call may now run for up to ten and a half minutes, and its turn holds its thread that
   long. Agents get a `Command time` setting (Admin → Agents; 180 seconds when empty). Long tools run on a new durable
   local queue, `sandbox`, created at startup beside `tools`.
 - *Messages waiting across the upgrade.* No message was renamed. `ExecuteTool`, `ToolApprovalNeeded` and the
   approval events gained optional fields; a call queued by the old version is read with them empty, which makes a
-  queued `web_fetch` ask rather than run. A turn waiting on an approval across the upgrade resumes as before, and its
-  card offers only "Approve once" and "Don't allow".
+  queued `web_fetch` ask rather than run. That is not a reason to upgrade with a turn waiting (step 4): should a card
+  be left waiting anyway, it offers only "Approve once" and "Don't allow".
 - *Approvals.* A card now offers "Approve once", "Allow for this reply", "Always allow" and "Don't allow". What a
   person always allows is listed in Settings › "Always allowed", where they can take it back. An admin's page of the
   same name lists everyone's and can take any of them back; that person then sees it under "Taken back by an admin".
@@ -240,7 +257,7 @@ What else changes, none of which asks anything of you:
 
 **Upgrading an install from before tools and approvals.** That version added tools, approvals, model keys and
 summaries. Do steps 1 and 2 of "Upgrading an existing install to this version" first (its sandbox settings), and
-its steps 3 and 4 after this; where this note says `docker compose up -d core`, run `docker compose up -d --build`
+its steps 3 to 5 after this; where this note says `docker compose up -d core`, run `docker compose up -d --build`
 instead, so the sandbox starts with the core. (Coming from before `Meshstead:PublicUrl` existed? Do "Upgrading an install from before the
 public address" below first.) Once, in this order, from the repo root:
 
