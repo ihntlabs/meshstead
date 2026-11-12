@@ -11,7 +11,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
-import { createSharedRoom, listAgents, listSharedRooms, listPeople, setRoomPeople } from '../api'
+import { nouns } from '@/shared/nouns'
+import { createSharedRoom, getRoomSettings, listAgents, listSharedRooms, listPeople, saveRoomSettings, setRoomPeople } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
 const queryClient = useQueryClient()
@@ -20,6 +21,7 @@ const queryClient = useQueryClient()
 const roomsQuery = useQuery({ queryKey: keys.rooms.all(), queryFn: listSharedRooms })
 const peopleQuery = useQuery({ queryKey: keys.people.all(), queryFn: listPeople })
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
+const settingsQuery = useQuery({ queryKey: keys.rooms.settings(), queryFn: getRoomSettings })
 const rooms = computed(() => roomsQuery.data.value ?? [])
 const people = computed(() => peopleQuery.data.value ?? [])
 const agents = computed(() => agentsQuery.data.value ?? [])
@@ -67,10 +69,23 @@ const saveMembers = useMutation({
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The room was not updated.'),
 })
 
+// Saved as soon as it is changed; the box shows the server's answer, so a failed save puts it back.
+const saveSettings = useMutation({
+  mutationFn: (guestsSeeEarlierFiles: boolean) => saveRoomSettings({ guestsSeeEarlierFiles }),
+  onSuccess: () => {
+    void queryClient.invalidateQueries({ queryKey: keys.rooms.settings() })
+    toast.success('Saved.')
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The setting was not saved.'),
+})
+const guestsSeeEarlierFiles = computed(() => settingsQuery.data.value?.guestsSeeEarlierFiles ?? false)
+const guestFilesSentence = `Guests who join a ${nouns.sharedRoom} later can see files shared there before they joined.`
+
 const error = computed(() => {
   if (createRoom.error.value) return createRoom.error.value instanceof ApiError ? createRoom.error.value.message : 'The room was not created.'
   if (saveMembers.error.value) return saveMembers.error.value instanceof ApiError ? saveMembers.error.value.message : 'The room was not updated.'
-  const failed = [roomsQuery, peopleQuery, agentsQuery].find((q) => q.error.value)
+  if (saveSettings.error.value) return saveSettings.error.value instanceof ApiError ? saveSettings.error.value.message : 'The setting was not saved.'
+  const failed = [roomsQuery, peopleQuery, agentsQuery, settingsQuery].find((q) => q.error.value)
   return failed ? (failed.error.value instanceof ApiError ? failed.error.value.message : 'It could not be loaded.') : null
 })
 </script>
@@ -112,6 +127,22 @@ const error = computed(() => {
             <Button type="submit" size="lg" class="self-start" :disabled="!draft.name.trim()">Create room</Button>
           </FieldGroup>
         </form>
+      </CardContent>
+    </Card>
+
+    <Card v-if="settingsQuery.data.value" data-room-settings>
+      <CardHeader>
+        <CardTitle>Guests and earlier files</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
+          <Checkbox
+            :model-value="guestsSeeEarlierFiles"
+            :disabled="saveSettings.isPending.value"
+            @update:model-value="(v) => saveSettings.mutate(v === true)"
+          />
+          {{ guestFilesSentence }}
+        </label>
       </CardContent>
     </Card>
 

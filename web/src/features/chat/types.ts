@@ -26,6 +26,13 @@ export type TurnCompletedEvent = { turnId: string }
 /** `detail` is the provider's own error; the server sends it to admins only. */
 export type TurnFailedEvent = { turnId: string; message: string; detail?: string }
 
+/** Who put a file in the thread, and how: the person, or a tool of which agent. */
+export type FileProvenance = { class: string; by: string; tool: string | null; label: string }
+/** A file part's data: the file itself and how it is drawn, versioned by kind 1. */
+export type FilePartData = { artifactId: string; title: string; mediaType: string; size: number; sha256: string; display: 'image' | 'text' | 'download'; source: boolean; provenance: FileProvenance }
+/** A part of a turn as the chat draws it: its place in the thread and its content (see `FilePartData` for kind `file`). */
+export type TurnPart = { threadId: string; turnId: string; seq: number; at: string; part: { partId: string; kind: string; kindVersion: number; callId: string | null; summary: string; data: unknown } }
+
 export type Approval = { turnId: string; callId: string; agent: string; tool: string; arguments: string; reason: string; owner: string; ownerName: string; target: 'person' | 'room' | 'org'; canApprove: boolean; canDeny: boolean; requestedAt: string; expiresAt: string; canAllowTurn: boolean; canAlwaysAllow: boolean; standingLabel: string | null; turnLabel: string | null }
 /** How far an approval reaches: `once` (default), `turn` (this reply's later calls) or `always` (a standing rule). */
 export type ApprovalMode = 'once' | 'turn' | 'always'
@@ -46,3 +53,4 @@ export type TimelineItem =
   | { kind: 'approval'; key: string; approval: Approval }
   | { kind: 'typing'; key: string; turnId: string; agentName: string; text: string; narration: string[]; tool?: string; waiting?: 'you' | 'someone' }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }
+  | { kind: 'files'; key: string; turnId: string; parts: TurnPart[] }

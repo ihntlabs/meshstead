@@ -42,10 +42,23 @@ public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall 
     bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false,
     bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null);
 
-/// <summary>Tools → Agent: the call finished (or was refused).</summary>
+/// <summary>
+/// One part a tool result carries into the chat, as the tools module checked it: <see cref="PartId"/> is its id (a file's
+/// artifact id), <see cref="Kind"/> and <see cref="KindVersion"/> say what <see cref="DataJson"/> holds
+/// (<c>TurnPartKinds</c>), and <see cref="Summary"/> is what the model reads for it. It has no visibility of its own: it
+/// takes its <see cref="ToolExecuted"/>'s, narrowed by <see cref="WrittenWithoutGuest"/> (the tool's <c>FileOutput</c>'s:
+/// a guest is not shown it). A message from before it existed reads it as false.
+/// </summary>
+public sealed record PartOutput(string PartId, string Kind, int KindVersion, string Summary, string DataJson, bool WrittenWithoutGuest = false);
+
+/// <summary>
+/// Tools → Agent: the call finished (or was refused). <see cref="Parts"/> is what the result shows in the chat besides its
+/// text, each for exactly this result's final visibility (its <see cref="Scope"/>, <see cref="Tags"/>,
+/// <see cref="SharedWith"/> and <see cref="GuestVisible"/>). A message from before it existed reads it as null: no parts.
+/// </summary>
 [MessageIdentity("meshstead.tool.executed.v1")]
 public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string CallId, ToolOutcome Outcome, string Content,
-    string Scope, List<string> Tags, List<Guid> SharedWith, bool GuestVisible, bool Truncated) : IThreadMessage;
+    string Scope, List<string> Tags, List<Guid> SharedWith, bool GuestVisible, bool Truncated, List<PartOutput>? Parts = null) : IThreadMessage;
 
 /// <summary>
 /// Tools → Agent: the call did not run; it must be approved first. <see cref="Target"/> is a scope, as text.

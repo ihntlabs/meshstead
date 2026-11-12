@@ -18,7 +18,7 @@ public static class ToolsServices
     /// which needs a Marten session and an <see cref="Meshstead.Orgs.IOrgSnapshotSource"/> from the host. And
     /// <c>artifact_read</c>, always, with its <see cref="ArtifactStore"/>, scoped, where a result too long for the prompt is kept.
     /// Binds <see cref="SandboxOptions"/> from <c>Meshstead:Sandbox</c>. With a <c>Url</c> there, <see cref="ISandboxClient"/>
-    /// is a <see cref="SandboxClient"/> and the sandbox tools (<c>terminal</c>, <c>execute_code</c>, <c>read_file</c>, <c>write_file</c>, <c>list_files</c>) are registered; without one it is a client that says the
+    /// is a <see cref="SandboxClient"/> and the sandbox tools (<c>terminal</c>, <c>execute_code</c>, <c>read_file</c>, <c>write_file</c>, <c>list_files</c>, <c>share_file</c>) are registered; without one it is a client that says the
     /// sandbox isn't set up, and no sandbox tool exists for an admin to tick.
     /// </summary>
     public static IServiceCollection AddMeshsteadTools(this IServiceCollection services, IConfiguration config)
@@ -63,6 +63,8 @@ public static class ToolsServices
             services.AddSingleton<ITool, ReadFileTool>();
             services.AddSingleton<ITool, WriteFileTool>();
             services.AddSingleton<ITool, ListFilesTool>();
+            // Shares a file from the workspace's outputs/ folder into the chat; never registered without a sandbox.
+            services.AddSingleton<ITool, ShareFileTool>();
         }
         else
         {

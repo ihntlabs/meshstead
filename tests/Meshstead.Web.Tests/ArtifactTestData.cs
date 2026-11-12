@@ -1,6 +1,9 @@
 using System.Text.Json;
+using Meshstead.Artifacts;
 using Meshstead.Messages;
+using Meshstead.Rooms;
 using Meshstead.Tools;
+using Wolverine.Tracking;
 using static Meshstead.Web.Tests.ListTestData;
 
 namespace Meshstead.Web.Tests;
@@ -52,4 +55,37 @@ public static class ArtifactTestData
     /// <summary><c>artifact_read</c> from <paramref name="where"/>.</summary>
     public static Task<ToolExecuted> ReadArtifactAsync(this MeshsteadFixture f, Where where, string id, int? offset = null) =>
         f.ExecutedListAsync(where.ListCall("artifact_read", ReadArgs(id, offset)));
+
+    /// <summary>
+    /// Test-only: a running turn on <paramref name="thread"/> whose step 1 asked for calls <c>c1</c> and <c>c2</c>, so that a reply to
+    /// one leaves it running. Returns the turn's id.
+    /// </summary>
+    public static async Task<Guid> StartTurnWithTwoOpenCallsAsync(this MeshsteadFixture f, Guid thread, Guid asker, params Guid[] audience)
+    {
+        var trigger = await f.SeedMessageAsync(thread, asker, "share it");
+        var turn = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        session.Events.Append(thread,
+            new TurnStarted(turn, asker, "jules", trigger, At: now, Audience: [.. audience]),
+            new TurnStepDecided(turn, 1, trigger, "jules", null,
+                [new RequestedCall("c1", "file_tool", "{}"), new RequestedCall("c2", "file_tool", "{}")], null, [], now));
+        await session.SaveChangesAsync();
+        return turn;
+    }
+
+    /// <summary>Test-only: a file part as a tool result carries it.</summary>
+    public static PartOutput FilePartOutput(string id, string title = "notes.txt") =>
+        new(id, TurnPartKinds.File, TurnPartKinds.FileVersion, $"File: {title}, 12 bytes, fetched by file_tool",
+            new FilePartData(id, title, "text/plain", 12, new string('a', 64), FileDisplay.Text, Source: true, FileProvenance.FromTool("file_tool")).ToJson());
+
+    /// <summary>Test-only: delivers a tool reply carrying exactly <paramref name="parts"/> and waits until everything it set going has finished.</summary>
+    public static async Task ReplyWithPartsAsync(this MeshsteadFixture f, Guid thread, Guid turn, string callId, string scope, params PartOutput[] parts) =>
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
+            new ToolExecuted(thread, turn, 1, callId, ToolOutcome.Succeeded, "made it", scope, [], [], false, false, [.. parts]));
+
+    /// <summary>Test-only: delivers a tool reply carrying <paramref name="partIds"/> and waits until everything it set going has finished.</summary>
+    public static async Task ReplyWithFilesAsync(this MeshsteadFixture f, Guid thread, Guid turn, string callId, string scope, params string[] partIds) =>
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
+            new ToolExecuted(thread, turn, 1, callId, ToolOutcome.Succeeded, "made it", scope, [], [], false, false, [.. partIds.Select(i => FilePartOutput(i))]));
 }

@@ -77,4 +77,33 @@ public static class SandboxLimits
     public const int MaxOutputBytes = 1_000_000;
     public const int MaxFileBytes = 1_000_000;
     public const int MaxEntries = 1_000;
+    /// <summary>The largest file an export copies out of a workspace's outputs folder (100 MiB).</summary>
+    public const int MaxExportBytes = 104_857_600;
+    /// <summary>An export's whole budget: the wait for the workspace and the copy.</summary>
+    public const int ExportSeconds = 45;
+}
+
+/// <summary>
+/// The export route's query parameters: <c>path</c> is the file's path inside the workspace's <c>outputs/</c> folder,
+/// <c>max</c> the most bytes the caller takes (1 to <see cref="SandboxLimits.MaxExportBytes"/>).
+/// </summary>
+public static class ExportQuery
+{
+    public const string Path = "path";
+    public const string Max = "max";
+}
+
+/// <summary>
+/// The titles of an export's refusals, as the sandbox's problems carry them. The core compares the 404's title to
+/// <see cref="NothingThere"/> to tell "no such file" from a sandbox that has no export route.
+/// </summary>
+public static class ExportProblems
+{
+    public const string NothingThere = "There is nothing at that path.";
+    public const string NotAFile = "That is not a file.";
+    public const string CantBeRead = "That file can't be read.";
+    public const string IsALink = "That is a link. Links aren't followed: share the file itself.";
+    public const string TooLarge = "The file is larger than the most that can be shared.";
+    public const string Changed = "The file changed while it was being shared. Try again.";
+    public static readonly string BadMax = $"The most to share must be between 1 and {SandboxLimits.MaxExportBytes} bytes.";
 }

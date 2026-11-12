@@ -16,15 +16,21 @@ static class SandboxApi
     public const string CouldNotRun = "The command could not be run.";
     public const string TookTooLong = "The file operation took too long.";
     public const string OperationFailed = "The file operation failed.";
-    public const string NothingThere = "There is nothing at that path.";
-    public const string NotAFile = "That is not a file.";
+    public const string NothingThere = ExportProblems.NothingThere;
+    public const string NotAFile = ExportProblems.NotAFile;
     public const string NotAFolder = "That is not a folder.";
-    public const string CantBeRead = "That file can't be read.";
+    public const string CantBeRead = ExportProblems.CantBeRead;
+    public const string IsALink = ExportProblems.IsALink;
+    public const string TooLarge = ExportProblems.TooLarge;
+    public const string Changed = ExportProblems.Changed;
+    public static readonly string BadMax = ExportProblems.BadMax;
 
     /// <summary>A write's stdout and stderr are only mkdir's and cat's complaints.</summary>
     private const int WriteOutputBytes = 64 * 1024;
     /// <summary>The size line (at most 20 digits and a newline), then one byte more than the largest file.</summary>
     private const int ReadOutputBytes = 21 + SandboxLimits.MaxFileBytes + 1;
+    /// <summary>The longest size line an export prints: 20 digits and a newline.</summary>
+    private const int SizeLineBytes = 21;
 
     public static void Map(WebApplication app)
     {
@@ -41,6 +47,9 @@ static class SandboxApi
             WriteFile(key, path, request, runner, settings.Value, log, time, aborted));
         v1.MapGet("/workspaces/{key}/entries", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
             ListEntries(key, path, runner, settings.Value, log, time, aborted));
+        v1.MapGet("/workspaces/{key}/exports", (string key, [FromQuery(Name = ExportQuery.Path)] string? path, [FromQuery(Name = ExportQuery.Max)] string? max,
+            ISandboxRunner runner, CancellationToken aborted) =>
+            Export(key, path, max, runner, log, time, aborted));
         v1.MapPost("/workspaces/{key}/checkpoints/{id}/restore", (string key, string id, [FromQuery(Name = RestoreQuery.ReplaceCopy)] bool? replaceCopy,
             ISandboxRunner runner, CancellationToken aborted) =>
             Restore(key, id, replaceCopy == true, runner, log, aborted));
@@ -177,6 +186,67 @@ static class SandboxApi
         var cut = result.OutputCut || entries.Count > SandboxLimits.MaxEntries;
         var shown = entries.OrderBy(e => e.Name, StringComparer.Ordinal).Take(SandboxLimits.MaxEntries).ToArray();
         return TypedResults.Ok(new FileListing(shown, cut));
+    }
+
+    /// <summary>
+    /// Copies one regular file out of the workspace's <c>outputs/</c> folder, as bytes, through <see cref="ExportArgv"/>:
+    /// a command in the workspace's container, never a read of the service's own filesystem. A link anywhere in the path
+    /// is refused, not followed. The body is exactly the file's bytes, or there is no body.
+    /// </summary>
+    private static async Task<IResult> Export(string key, string? path, string? max, ISandboxRunner runner, ILogger log, TimeProvider time, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (!SandboxPath.TryNormalize(path, out var normalized, out var error)) return BadRequest(error);
+        if (normalized == ".") return BadRequest(NotAFile);
+        // Bound as text: a max that isn't a number gets the same answer as one out of range, not the framework's.
+        if (!long.TryParse(max, NumberStyles.None, CultureInfo.InvariantCulture, out var most) || most is < 1 or > SandboxLimits.MaxExportBytes)
+            return BadRequest(BadMax);
+
+        var spec = new RunSpec(key, ExportArgv.For(normalized.Split('/'), most), null, TimeSpan.FromSeconds(SandboxLimits.ExportSeconds),
+            SizeLineBytes + (int)most + 1, null);
+        RawRunResult result;
+        using (var deadline = new CancellationTokenSource(spec.Timeout, time))
+        using (var budget = CancellationTokenSource.CreateLinkedTokenSource(aborted, deadline.Token))
+        {
+            try
+            {
+                result = await runner.RunRawAsync(spec, budget.Token);
+            }
+            catch (OperationCanceledException) when (!aborted.IsCancellationRequested)
+            {
+                log.LogWarning("Export in {Workspace} ran out of time", key);
+                return Problem(StatusCodes.Status500InternalServerError, TookTooLong);
+            }
+            catch (Exception ex)
+            {
+                log.LogError("Export in {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
+                return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
+            }
+        }
+        log.LogInformation("Export in {Workspace}: exit {ExitCode}, ended {End}, {StdoutBytes} bytes of output, cut {OutputCut}",
+            key, result.ExitCode, result.End, result.Stdout.Length, result.OutputCut);
+        if (result.TimedOut) return Problem(StatusCodes.Status500InternalServerError, TookTooLong);
+        switch (result.ExitCode)
+        {
+            case 0: break;
+            case ExportArgv.Missing: return Problem(StatusCodes.Status404NotFound, NothingThere);
+            case ExportArgv.NotAFile: return BadRequest(NotAFile);
+            case ExportArgv.Unreadable: return BadRequest(CantBeRead);
+            case ExportArgv.Link: return BadRequest(IsALink);
+            case ExportArgv.TooLarge: return BadRequest(TooLarge);
+            case ExportArgv.NameTooLong: return BadRequest(SandboxPath.TooLong);
+            default: return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+        }
+
+        var stdout = result.Stdout;
+        var newline = stdout.Span[..Math.Min(stdout.Length, SizeLineBytes)].IndexOf((byte)'\n');
+        if (newline < 0 || !long.TryParse(stdout.Span[..newline], NumberStyles.None, CultureInfo.InvariantCulture, out var size))
+            return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+        if (size > most) return BadRequest(TooLarge);
+        var bytes = stdout[(newline + 1)..];
+        // One byte more or fewer than the size it reported: the file grew or shrank under the copy.
+        if (bytes.Length != size) return BadRequest(Changed);
+        return TypedResults.Bytes(bytes, "application/octet-stream");
     }
 
     private static async Task<IResult> Restore(string key, string id, bool replaceCopy, ISandboxRunner runner, ILogger log, CancellationToken aborted)

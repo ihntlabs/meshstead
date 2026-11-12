@@ -14,6 +14,7 @@ import FailedTurn from './FailedTurn.vue'
 import ListeningChips from './ListeningChips.vue'
 import MessageView from './MessageView.vue'
 import TypingBubble from './TypingBubble.vue'
+import TurnFiles from './TurnFiles.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
 
 const emit = defineEmits<{ send: [text: string] }>()
@@ -140,6 +141,7 @@ watch(
               />
               <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" />
               <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
+              <TurnFiles v-else-if="row.item.kind === 'files'" :thread-id="chat.currentThreadId ?? ''" :parts="row.item.parts" />
             </div>
           </template>
         </template>

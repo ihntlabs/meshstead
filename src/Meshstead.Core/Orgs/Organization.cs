@@ -9,6 +9,13 @@ public sealed class Organization
     public string Name { get; set; } = "";
     public VisibilityPreset Preset { get; set; } = VisibilityPreset.Open;
     public List<TagRuleDoc> TagRules { get; set; } = [];
+
+    /// <summary>
+    /// Whether a guest sees a file shared in a shared room from a workspace written while no guest was there
+    /// (<c>TurnPartAdded.WrittenWithoutGuest</c>), such as one shared before they joined. Off unless an admin turns it on:
+    /// the agent itself would not show that workspace to a guest.
+    /// </summary>
+    public bool GuestsSeeEarlierFiles { get; set; }
 }
 
 public sealed class TagRuleDoc

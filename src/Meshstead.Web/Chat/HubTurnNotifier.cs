@@ -2,6 +2,7 @@ using Marten;
 using Microsoft.AspNetCore.SignalR;
 using Meshstead.Addressing;
 using Meshstead.Agents;
+using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -52,6 +53,27 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     /// <summary>A tool call finished. Carries how it ended, never its content (which has its own visibility).</summary>
     public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "toolFinished", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, outcome });
+
+    /// <summary>
+    /// A part (a shared file) stored after its call's result. Computed per connection at send time: the connection's person must be
+    /// in the room now (<see cref="SendAsync"/>) and pass <see cref="ChatArtifactStore.CanSee(PersonId, Visibility, bool, OrgSnapshot)"/>
+    /// for the part's own visibility (the final visibility of the result that carried it) and its
+    /// <see cref="TurnPartAdded.WrittenWithoutGuest"/>, against the org as it is now: what a fetch and a reload would decide. Only a part the projection accepts
+    /// (<see cref="ChatArtifact.Accepts"/>) is sent. Carries what the chat draws, never the bytes.
+    /// </summary>
+    public async Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq)
+    {
+        // Only what a reload would show too: a part the projection rejects has no file to fetch.
+        if (!ChatArtifact.Accepts(part) || registry.InThread(ctx.Thread.Value).Count == 0) return;
+
+        OrgSnapshot org;
+        await using (var q = store.QuerySession())
+            org = await new MartenOrgSnapshotSource(q).GetAsync(ctx.Org, CancellationToken.None);
+        var visibility = RecordVisibility.From(part.Scope, part.Tags, part.SharedWith, part.GuestVisible);
+
+        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => ChatArtifactStore.CanSee(p, visibility, part.WrittenWithoutGuest, org), "turnPart",
+            TurnPartView.From(ctx.Thread.Value, part, seq));
+    }
 
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -23,6 +24,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     public const string CantBeReached = "The sandbox can't be reached.";
     public const string TookTooLong = "The sandbox took too long to answer.";
     public const string Refused = "The sandbox refused the request.";
+    /// <summary>A 404 that is not "nothing at that path": the sandbox has no export route.</summary>
+    public const string ExportUnsupported = "The sandbox is older than the core: update it to share files.";
     /// <summary>
     /// A restore given up on. The sandbox may have queued it behind a snapshot and still finish it after this, so the
     /// words must not say it failed.
@@ -37,6 +40,11 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// <summary>A restore copies the workspace twice.</summary>
     private static readonly TimeSpan Restore = TimeSpan.FromSeconds(180);
     private static readonly TimeSpan Status = TimeSpan.FromSeconds(20);
+    /// <summary>
+    /// What an export waits for its headers: the sandbox's own budget for the copy and a margin. The body is not bounded
+    /// here: it is read by the caller, who bounds it.
+    /// </summary>
+    private static readonly TimeSpan ExportHeaders = TimeSpan.FromSeconds(SandboxLimits.ExportSeconds + 5);
 
     /// <summary>The most of an error body that is read, to look for its title.</summary>
     private const int MaxProblemBytes = 8 * 1024;
@@ -90,6 +98,36 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     public Task<SandboxStatus> StatusAsync(CancellationToken ct) =>
         Send(HttpMethod.Get, "v1/status", null, Status, ReadBody<SandboxStatus>, ct);
 
+    /// <summary>
+    /// The sandbox's answer to a file in <c>outputs/</c>: headers within <see cref="ExportHeaders"/>, then the body as a
+    /// stream the caller reads, bounded by the caller's own limits and disposes. A 404 titled "nothing there" is null; any
+    /// other 404 is a sandbox that has no export route, which says it is older than the core. A 400 is the sandbox's own
+    /// title. The size is the <c>Content-Length</c>, and an answer without one, or larger than asked for, is refused.
+    /// </summary>
+    /// <remarks>
+    /// Only the wait for the headers is mapped and bounded. Reading the body is the caller's: a failure partway
+    /// (<see cref="IOException"/>, <see cref="HttpRequestException"/>) reaches it as it is, unmapped, and a stalled body
+    /// waits for ever. The caller must bound the read by time (its own token) and count the bytes it reads against
+    /// <see cref="SandboxExport.Size"/>, since the size is only what the sandbox said.
+    /// </remarks>
+    public Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct) =>
+        Send(HttpMethod.Get,
+            $"v1/workspaces/{Segment(workspace)}/exports?{ExportQuery.Path}={Segment(pathInOutputs)}&{ExportQuery.Max}={maxBytes.ToString(CultureInfo.InvariantCulture)}",
+            null, ExportHeaders,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    var title = await ReadProblem(response, token) is { } problem ? Text(problem, "title", MaxTitleLength, cut: true) : null;
+                    if (title == ExportProblems.NothingThere) return null;
+                    throw new SandboxUnavailableException(ExportUnsupported);
+                }
+                if (response.StatusCode != HttpStatusCode.OK) throw await Refusal(response, token);
+                if (response.Content.Headers.ContentLength is not { } size || size < 0 || size > maxBytes)
+                    throw new SandboxUnavailableException(Refused);
+                return new SandboxExport(await response.Content.ReadAsStreamAsync(token), size, response);
+            }, ct, keepsResponse: export => export is not null);
+
     private static string Segment(string value) => Uri.EscapeDataString(value);
 
     /// <summary>
@@ -98,17 +136,22 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// </summary>
     private async Task<T> Send<T>(
         HttpMethod method, string uri, object? body, TimeSpan budget,
-        Func<HttpResponseMessage, CancellationToken, Task<T>> read, CancellationToken ct, Func<SandboxUnavailableException>? tooLong = null)
+        Func<HttpResponseMessage, CancellationToken, Task<T>> read, CancellationToken ct, Func<SandboxUnavailableException>? tooLong = null,
+        Func<T, bool>? keepsResponse = null)
     {
         using var deadline = new CancellationTokenSource(budget, time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        // Disposed here unless the result owns it (a download's body is read after this returns, and then disposed by its reader).
+        HttpResponseMessage? response = null;
         try
         {
             using var request = new HttpRequestMessage(method, uri);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.Value.Token);
             if (body is not null) request.Content = JsonContent.Create(body, body.GetType(), options: Json);
-            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
-            return await read(response, linked.Token);
+            response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+            var result = await read(response, linked.Token);
+            if (keepsResponse?.Invoke(result) is true) response = null;
+            return result;
         }
         catch (SandboxUnavailableException)
         {
@@ -130,6 +173,10 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
         {
             // Connection refused, DNS, TLS, a reset: whatever the transport says is dropped, not copied. Nothing is chained.
             throw new SandboxUnavailableException(CantBeReached);
+        }
+        finally
+        {
+            response?.Dispose();
         }
     }
 
@@ -202,6 +249,7 @@ internal sealed class NoSandboxClient : ISandboxClient
     public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) => Fail<FileListing?>();
     public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct) => Fail<bool>();
     public Task<SandboxStatus> StatusAsync(CancellationToken ct) => Fail<SandboxStatus>();
+    public Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct) => Fail<SandboxExport?>();
 
     private static Task<T> Fail<T>() => Task.FromException<T>(new SandboxUnavailableException(NotSetUp));
 }

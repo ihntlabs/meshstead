@@ -30,6 +30,7 @@ public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapsho
             id,
             people.ToDictionary(p => new PersonId(p.Id), p => p.Role),
             roomMembers,
-            org.TagRules.Select(r => r.ToRule()).ToList());
+            org.TagRules.Select(r => r.ToRule()).ToList(),
+            org.GuestsSeeEarlierFiles);
     }
 }

@@ -168,3 +168,54 @@ public sealed record ThreadCompacted(
     TokenUsage? Usage,
     DateTimeOffset At,
     bool ReadPrivate = false) : ITurnEvent;
+
+/// <summary>
+/// A part a tool result carried into the chat (a file, say), appended straight after its <see cref="ToolCallCompleted"/>.
+/// <see cref="PartId"/> names it; for a file it is the artifact id. <see cref="Summary"/> is what a reader that does not know
+/// the kind or its version draws. <see cref="Scope"/>, <see cref="Tags"/>, <see cref="SharedWith"/> and
+/// <see cref="GuestVisible"/> are the final visibility of the result that carried it: a part is never wider than its result.
+/// <see cref="WrittenWithoutGuest"/> is true when what the part shows came from somewhere written while no guest was there
+/// (a shared room's workspace, say): a guest is then not shown it, unless the org lets guests see such files
+/// (<c>Organization.GuestsSeeEarlierFiles</c>). It narrows the visibility above and never widens it. An event written before
+/// it existed reads it as false.
+/// <para>Versioning under Marten:</para>
+/// <list type="bullet">
+/// <item>The stored name <c>turn_part_added</c> never changes. If this class is ever renamed, it is mapped with
+/// <c>MapEventType&lt;T&gt;("turn_part_added")</c>.</item>
+/// <item><see cref="DataJson"/> is a string, as <see cref="RequestedCall.ArgumentsJson"/> is: Marten never binds a payload to a
+/// CLR type, so a kind's schema can change without an upcaster. Payloads are versioned by <see cref="Kind"/> and
+/// <see cref="KindVersion"/>. A version, once shipped, is never edited; a change is a new version, and every version is kept.</item>
+/// <item>The envelope changes only by adding nullable properties with defaults, the way
+/// <see cref="TurnStepDecided.CallsEndBy"/> was added. A breaking change would be
+/// <c>MapEventTypeWithSchemaVersion&lt;TurnPartAddedV2&gt;(2)</c> with an upcaster registered under the explicit stored name.
+/// None is planned.</item>
+/// </list>
+/// </summary>
+public sealed record TurnPartAdded(
+    Guid TurnId,
+    int Step,
+    string PartId,
+    string Kind,
+    int KindVersion,
+    string? CallId,
+    string Summary,
+    string DataJson,
+    string Scope,
+    List<string> Tags,
+    List<Guid> SharedWith,
+    bool GuestVisible,
+    DateTimeOffset At,
+    bool WrittenWithoutGuest = false) : ITurnStepEvent;
+
+/// <summary>
+/// The kinds of part a tool result can carry (<c>TurnPartAdded.Kind</c>), each with the version of its data. A kind's
+/// version 1, once shipped, is never edited: a change is a new version beside it.
+/// </summary>
+public static class TurnPartKinds
+{
+    /// <summary>A file a tool shared into the chat; its data is <see cref="Meshstead.Artifacts.FilePartData"/>.</summary>
+    public const string File = "file";
+
+    /// <summary>The version of <see cref="File"/>'s data.</summary>
+    public const int FileVersion = 1;
+}

@@ -11,6 +11,7 @@ using JasperFx.CodeGeneration;
 using Marten;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
+using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Messages;
 using JasperFx.Events;
@@ -75,6 +76,20 @@ var turnSettings = TurnConfiguration.Read(builder.Configuration);
 var turnTimeoutSeconds = (int)turnSettings.Timeout.TotalSeconds;
 builder.Services.AddSingleton(turnSettings);
 builder.Services.AddSingleton<TurnWriter>();
+// Where shared files' bytes live and how big they may be; a bad limit stops the host here, not on the first share.
+var artifactSettings = new ArtifactSettings();
+var artifactSection = builder.Configuration.GetSection(ArtifactSettings.Section);
+artifactSettings.Root = artifactSection.GetValue<string?>("Root") is { Length: > 0 } artifactRoot
+    ? artifactRoot
+    : Path.Combine(builder.Configuration["Meshstead:DataDir"] ?? "/data", "artifacts");
+artifactSettings.MaxFileBytes = artifactSection.GetValue("MaxFileBytes", artifactSettings.MaxFileBytes);
+artifactSettings.MaxFilesPerTurn = artifactSection.GetValue("MaxFilesPerTurn", artifactSettings.MaxFilesPerTurn);
+artifactSettings.MaxThreadBytes = artifactSection.GetValue("MaxThreadBytes", artifactSettings.MaxThreadBytes);
+artifactSettings.Validate();
+builder.Services.AddSingleton(artifactSettings);
+builder.Services.AddSingleton<IArtifactFileStore, FileSystemArtifactFileStore>();
+// The files shared into chats, read only through here (visibility and the thread checked on every read).
+builder.Services.AddScoped<ChatArtifactStore>();
 // When a long thread is summarised; provider and model default to the agent's own.
 builder.Services.AddSingleton(_ =>
 {
@@ -147,6 +162,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ToolRun>();
+        // A file shared into a chat: loaded by id, listed by thread, counted by turn. Read only through ChatArtifactStore.
+        opts.Schema.For<ChatArtifact>().Index(a => a.ThreadId).Index(a => a.TurnId);
         // A tool result too long for the prompt, kept whole. Loaded by id only, through ArtifactStore.
         opts.Schema.For<Artifact>();
         // Written by every changing sandbox call; two at once must both leave their tags (Workspaces retries the loser).
@@ -177,6 +194,8 @@ builder.Services.AddMarten(sp =>
         opts.Projections.Add(new ProviderCallRecordProjection(), ProjectionLifecycle.Inline);
         // Inline, so the next step reads the summary its compaction just wrote.
         opts.Projections.Add(new ThreadSummaryRecordProjection(), ProjectionLifecycle.Inline);
+        // Inline, so a file is there to fetch as soon as the part that shared it is.
+        opts.Projections.Add(new ChatArtifactProjection(), ProjectionLifecycle.Inline);
         return opts;
     })
     .ApplyAllDatabaseChangesOnStartup()

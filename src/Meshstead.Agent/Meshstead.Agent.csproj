@@ -7,6 +7,9 @@
     <ProjectReference Include="..\Meshstead.Messages\Meshstead.Messages.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Meshstead.Web.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="WolverineFx.Marten" />
     <PackageReference Include="Microsoft.Extensions.AI" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />

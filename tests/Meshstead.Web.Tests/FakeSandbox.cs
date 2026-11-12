@@ -16,6 +16,18 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>Workspace → path → text.</summary>
     public Dictionary<string, Dictionary<string, string>> Files { get; } = new();
 
+    /// <summary>Workspace → path → bytes, for <see cref="ExportAsync"/>; the paths are given with the <c>outputs/</c> prefix.</summary>
+    public Dictionary<string, Dictionary<string, byte[]>> Bytes { get; } = new();
+
+    /// <summary>(Workspace, path with the <c>outputs/</c> prefix) of each link: an export refuses them, as the real route does.</summary>
+    public HashSet<(string Workspace, string Path)> Links { get; } = new();
+
+    /// <summary>Every <see cref="ExportAsync"/> call that reached the fake, in order: workspace, the path as given, and the most it was asked for.</summary>
+    public List<(string Workspace, string Path, long MaxBytes)> ExportCalls { get; } = new();
+
+    /// <summary>Wraps each export's stream, for one that fails or stalls partway. The size stays the file's.</summary>
+    public Func<Stream, Stream>? WrapExport { get; set; }
+
     /// <summary>Workspace → checkpoint id → a copy of that workspace's files.</summary>
     public Dictionary<string, Dictionary<string, Dictionary<string, string>>> Checkpoints { get; } = new();
 
@@ -95,6 +107,9 @@ public sealed class FakeSandbox : ISandboxClient
         lock (Gate)
         {
             Files.Clear();
+            Bytes.Clear();
+            Links.Clear();
+            ExportCalls.Clear();
             Checkpoints.Clear();
             Runs.Clear();
             Restores.Clear();
@@ -107,6 +122,7 @@ public sealed class FakeSandbox : ISandboxClient
         OnRun = (workspace, request) => new RunResult(0, "", "", RunEnd.Exited, false);
         OnRead = null;
         OnWrite = null;
+        WrapExport = null;
         Down = false;
         RestoreFailure = null;
         HalfRestore = false;
@@ -237,5 +253,55 @@ public sealed class FakeSandbox : ISandboxClient
         if (_real is { } real) return await real.StatusAsync(ct);
         await Guard();
         return new SandboxStatus("test", true, []);
+    }
+
+    /// <summary>
+    /// As the real route, checked in its order: the path is inside <c>outputs/</c>, given without that prefix, and normalised
+    /// by <see cref="SandboxPath.TryNormalize"/> (a bad path is refused with its error); an empty path or a folder is "not a
+    /// file"; <paramref name="maxBytes"/> outside 1 to <see cref="SandboxLimits.MaxExportBytes"/> is refused; a link, or a
+    /// path through one, is refused; a file larger than <paramref name="maxBytes"/> is refused; nothing there is null.
+    /// <see cref="Bytes"/> are exported as they are and text in <see cref="Files"/> under <c>outputs/</c> as UTF-8.
+    /// Not mirrored: the file changing under the copy, an unreadable file, and the sandbox's own time limit.
+    /// </summary>
+    public async Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct)
+    {
+        if (_real is { } real) return await real.ExportAsync(workspace, pathInOutputs, maxBytes, ct);
+        lock (Gate) ExportCalls.Add((workspace, pathInOutputs, maxBytes));
+        await Guard();
+        if (!SandboxPath.TryNormalize(pathInOutputs, out var normalized, out var error)) throw Refusal(error);
+        if (normalized == ".") throw Refusal(ExportProblems.NotAFile);
+        if (maxBytes is < 1 or > SandboxLimits.MaxExportBytes) throw Refusal(ExportProblems.BadMax);
+        var path = "outputs/" + normalized;
+        byte[] bytes;
+        lock (Gate)
+        {
+            // A link anywhere on the way, the file itself included.
+            var parts = path.Split('/');
+            for (var i = 2; i <= parts.Length; i++)
+                if (Links.Contains((workspace, string.Join('/', parts[..i])))) throw Refusal(ExportProblems.IsALink);
+            if (Bytes.GetValueOrDefault(workspace)?.TryGetValue(path, out var stored) is true) bytes = stored;
+            else if (Files.GetValueOrDefault(workspace)?.TryGetValue(path, out var text) is true) bytes = System.Text.Encoding.UTF8.GetBytes(text);
+            else
+            {
+                var folder = path + "/";
+                var isFolder = (Bytes.GetValueOrDefault(workspace)?.Keys ?? Enumerable.Empty<string>())
+                    .Concat(Files.GetValueOrDefault(workspace)?.Keys ?? Enumerable.Empty<string>())
+                    .Concat(Links.Where(l => l.Workspace == workspace).Select(l => l.Path))
+                    .Any(k => k.StartsWith(folder, StringComparison.Ordinal));
+                if (isFolder) throw Refusal(ExportProblems.NotAFile);
+                return null;
+            }
+        }
+        if (bytes.Length > maxBytes) throw Refusal(ExportProblems.TooLarge);
+        Stream content = new MemoryStream(bytes, writable: false);
+        if (WrapExport is { } wrap) content = wrap(content);
+        return new SandboxExport(content, bytes.Length, new NoOwner());
+    }
+
+    private static SandboxUnavailableException Refusal(string title) => new($"{SandboxClient.Refused} {title}");
+
+    private sealed class NoOwner : IDisposable
+    {
+        public void Dispose() { }
     }
 }

@@ -7,10 +7,12 @@ public sealed record TagRule(string Tag, IReadOnlySet<PersonId> VisibleOnlyTo);
 
 /// <summary>
 /// The org as the visibility rule sees it at one moment: who is in it, with what role, who is
-/// currently in each room, and the tag rules.
+/// currently in each room, and the tag rules. <see cref="GuestsSeeEarlierFiles"/> is the org's
+/// <see cref="Organization.GuestsSeeEarlierFiles"/>: false unless an admin turned it on.
 /// </summary>
 public sealed record OrgSnapshot(
     OrgId Id,
     IReadOnlyDictionary<PersonId, OrgRole> People,
     IReadOnlyDictionary<RoomId, IReadOnlySet<PersonId>> RoomMembers,
-    IReadOnlyList<TagRule> TagRules);
+    IReadOnlyList<TagRule> TagRules,
+    bool GuestsSeeEarlierFiles = false);

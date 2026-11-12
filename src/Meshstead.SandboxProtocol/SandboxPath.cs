@@ -5,6 +5,9 @@ public static class SandboxPath
     public const int MaxLength = 512;
     public const int MaxSegment = 255;
 
+    /// <summary>What a path too long for the check here, or for the filesystem, is told.</summary>
+    public const string TooLong = "The path is too long.";
+
     /// <summary>A path inside the workspace, '/'-separated and relative. False, with why, for anything else.</summary>
     public static bool TryNormalize(string? path, out string normalized, out string error)
     {
@@ -19,7 +22,7 @@ public static class SandboxPath
 
         if (path.Length > MaxLength)
         {
-            error = "The path is too long.";
+            error = TooLong;
             return false;
         }
 
@@ -58,7 +61,7 @@ public static class SandboxPath
 
             if (raw.Length > MaxSegment)
             {
-                error = "The path is too long.";
+                error = TooLong;
                 return false;
             }
 

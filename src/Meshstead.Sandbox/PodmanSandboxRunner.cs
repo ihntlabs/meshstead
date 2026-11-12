@@ -136,7 +136,11 @@ sealed class PodmanSandboxRunner(
     public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct) =>
         Checkpoints.RestoreAsync(workspace, checkpoint, replaceCopy, ct);
 
-    public async Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct)
+    public async Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct) => (await RunToEndAsync(spec, ct)).Decoded();
+
+    public async Task<RawRunResult> RunRawAsync(RunSpec spec, CancellationToken ct) => (await RunToEndAsync(spec, ct)).Raw();
+
+    private async Task<Ended> RunToEndAsync(RunSpec spec, CancellationToken ct)
     {
         var containers = Containers;
         var start = time.GetTimestamp();
@@ -177,11 +181,25 @@ sealed class PodmanSandboxRunner(
     }
 
     /// <summary>The request's time ran out before the command started: nothing ran, so there is no exit code.</summary>
-    private static RunResult NotStarted() => new(-1, "", "", RunEnd.NotStarted, OutputCut: false);
+    private static Ended NotStarted() => new(null, -1, RunEnd.NotStarted);
+
+    /// <summary>
+    /// How a run ended, before its output becomes a <see cref="RunResult"/> (stdout decoded) or a <see cref="RawRunResult"/>
+    /// (stdout as bytes). No output: nothing was started, or the engine never answered starting it. Made only once the
+    /// output's reader has stopped.
+    /// </summary>
+    private readonly record struct Ended(CapturedOutput? Output, int ExitCode, RunEnd End, CheckpointState Checkpoint = CheckpointState.None)
+    {
+        public RunResult Decoded() =>
+            Output?.Result(ExitCode, End, Checkpoint) ?? new RunResult(ExitCode, "", "", End, OutputCut: false, Checkpoint);
+
+        public RawRunResult Raw() =>
+            Output?.Raw(ExitCode, End, Checkpoint) ?? new RawRunResult(ExitCode, ReadOnlyMemory<byte>.Empty, "", End, OutputCut: false, Checkpoint);
+    }
 
     /// <param name="untilBudget">The request's budget (and the core's cancellation): nothing has started yet.</param>
     /// <param name="untilDeadline">The budget plus the backstop (and the core's cancellation): the command may be running.</param>
-    private async Task<RunResult> ExecAsync(RunSpec spec, string id, TimeSpan left, CancellationToken ct,
+    private async Task<Ended> ExecAsync(RunSpec spec, string id, TimeSpan left, CancellationToken ct,
         CancellationToken untilBudget, CancellationToken untilDeadline)
     {
         List<string> argv = ["sh", "-c", Wrapper, Seconds(left), .. spec.Argv];
@@ -217,7 +235,7 @@ sealed class PodmanSandboxRunner(
             log.LogWarning("Starting a command in {Workspace} got no answer", spec.Workspace);
             await Containers.RemoveIfAloneAsync(spec.Workspace, id);
             if (ct.IsCancellationRequested) throw new OperationCanceledException("The request was abandoned.", ct);
-            return new RunResult(-1, "", "", RunEnd.Unanswered, OutputCut: false);
+            return new Ended(null, -1, RunEnd.Unanswered);
         }
         using var stream = startedStream;
         var output = new CapturedOutput(spec.MaxOutputBytes);
@@ -239,14 +257,14 @@ sealed class PodmanSandboxRunner(
             await KillGroupAsync(spec.Workspace, id, output);
             await Containers.RemoveIfAloneAsync(spec.Workspace, id);
             await SettleAsync(pumping, stream);
-            return output.Result(KilledExit, RunEnd.TimedOut);
+            return new Ended(output, KilledExit, RunEnd.TimedOut);
         }
 
         var ran = time.GetElapsedTime(started);
         var exit = await ExitCodeAsync(exec.ID);
         // No exit code: the exec is gone with its container (removed, reaped, the engine restarted under it), or the engine
         // stopped answering, or still called it running after every poll.
-        if (exit is null) return output.Result(-1, RunEnd.Lost);
+        if (exit is null) return new Ended(output, -1, RunEnd.Lost);
         // Decided by the clock: a command the memory limit killed also ends 137, and one may exit 124 by itself.
         var timedOut = ran >= left && exit is TimeoutExit or KilledExit;
         // The exec ends when the command does, but its children may not have: one that ignored TERM is still running.
@@ -254,8 +272,8 @@ sealed class PodmanSandboxRunner(
         // and that is done only when no other command runs in it.
         if (timedOut && !await KillGroupAsync(spec.Workspace, id, output, afterGrace: true))
             await Containers.RemoveIfAloneAsync(spec.Workspace, id);
-        if (timedOut) return output.Result(exit.Value, RunEnd.TimedOut);
-        return output.Result(exit.Value, exit is KilledExit && await KilledForMemoryAsync(spec.Workspace, id, output, ct) ? RunEnd.OutOfMemory : RunEnd.Exited);
+        if (timedOut) return new Ended(output, exit.Value, RunEnd.TimedOut);
+        return new Ended(output, exit.Value, exit is KilledExit && await KilledForMemoryAsync(spec.Workspace, id, output, ct) ? RunEnd.OutOfMemory : RunEnd.Exited);
     }
 
     /// <summary>
@@ -462,11 +480,15 @@ sealed class PodmanSandboxRunner(
     /// <summary>
     /// Both output streams, each kept up to its cap and drained past it (so the command never blocks on a full pipe).
     /// The first line of stdout is the process group id and the count of memory kills the wrapper prints; it is read off
-    /// before any output is kept.
+    /// before any output is kept. Stderr is kept up to the same cap, but never more than <see cref="MaxStderr"/>: an
+    /// export's cap is far larger than any complaint it may print.
     /// </summary>
     private sealed class CapturedOutput(int max)
     {
         private const int MaxGroupLine = 32;
+        /// <summary>Above every cap but an export's (a read's is 1,000,022 bytes), so no other run keeps less stderr than before.</summary>
+        private const int MaxStderr = 1_048_576;
+        private readonly int _maxStderr = Math.Min(max, MaxStderr);
         private readonly MemoryStream _stdout = new();
         private readonly MemoryStream _stderr = new();
         private readonly List<byte> _groupLine = [];
@@ -483,7 +505,7 @@ sealed class PodmanSandboxRunner(
         {
             if (target == MultiplexedStream.TargetStream.StandardError)
             {
-                Keep(_stderr, ref _stderrCut, data);
+                Keep(_stderr, ref _stderrCut, data, _maxStderr);
                 return;
             }
             if (!_groupRead)
@@ -494,8 +516,8 @@ sealed class PodmanSandboxRunner(
                 {
                     // Not the wrapper's line: keep it all as output, with no group to kill.
                     _groupRead = true;
-                    Keep(_stdout, ref _stdoutCut, [.. _groupLine]);
-                    Keep(_stdout, ref _stdoutCut, data);
+                    Keep(_stdout, ref _stdoutCut, [.. _groupLine], max);
+                    Keep(_stdout, ref _stdoutCut, data, max);
                     return;
                 }
                 _groupLine.AddRange(part);
@@ -504,7 +526,7 @@ sealed class PodmanSandboxRunner(
                 ReadGroupLine(Encoding.ASCII.GetString([.. _groupLine]));
                 data = data[(newline + 1)..];
             }
-            Keep(_stdout, ref _stdoutCut, data);
+            Keep(_stdout, ref _stdoutCut, data, max);
         }
 
         /// <summary>The wrapper's line: the group id, a space, and the count of memory kills (empty when unread).</summary>
@@ -517,18 +539,30 @@ sealed class PodmanSandboxRunner(
                 _memoryKills = kills;
         }
 
-        private void Keep(MemoryStream into, ref bool cut, ReadOnlySpan<byte> data)
+        private static void Keep(MemoryStream into, ref bool cut, ReadOnlySpan<byte> data, int cap)
         {
-            var room = max - (int)into.Length;
+            var room = cap - (int)into.Length;
             if (data.Length > room) cut = true;
             if (room > 0) into.Write(data[..Math.Min(room, data.Length)]);
         }
 
-        public RunResult Result(int exitCode, RunEnd end) => new(
+        public RunResult Result(int exitCode, RunEnd end, CheckpointState checkpoint) => new(
             exitCode,
             OutputText.Decode(_stdout.GetBuffer().AsSpan(0, (int)_stdout.Length), _stdoutCut),
-            OutputText.Decode(_stderr.GetBuffer().AsSpan(0, (int)_stderr.Length), _stderrCut),
+            Stderr(),
             end,
-            _stdoutCut || _stderrCut);
+            _stdoutCut || _stderrCut,
+            checkpoint);
+
+        /// <summary>Stdout as the bytes kept, without a copy: call it only once the reader has stopped.</summary>
+        public RawRunResult Raw(int exitCode, RunEnd end, CheckpointState checkpoint) => new(
+            exitCode,
+            _stdout.GetBuffer().AsMemory(0, (int)_stdout.Length),
+            Stderr(),
+            end,
+            _stdoutCut || _stderrCut,
+            checkpoint);
+
+        private string Stderr() => OutputText.Decode(_stderr.GetBuffer().AsSpan(0, (int)_stderr.Length), _stderrCut);
     }
 }

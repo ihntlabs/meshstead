@@ -3,17 +3,23 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
+using Meshstead.Artifacts;
+using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools;
 using Meshstead.Turns;
 using Meshstead.Web.Chat;
 using Wolverine.Tracking;
+using static Meshstead.Web.Tests.ArtifactTestData;
 
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>A test client: every server event is recorded as (name, payload) in arrival order.</summary>
 public sealed class HubClient : IAsyncDisposable
 {
-    public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished",
+    public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished", "turnPart",
         "approvalRequested", "approvalResolved", "approvalDecidedForYou", "standingApprovalTakenBack", "sentinel"];
     public static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
@@ -394,5 +400,98 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         await amanda.WaitForAsync((n, _) => n == "sentinel");
         amanda.Received.Select(r => r.Name).ShouldBe(["sentinel"]);
     }
-}
 
+    [Fact]
+    public async Task a_shared_file_is_sent_as_a_turn_part_after_tool_finished()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["share_file"]);
+        var bytes = "hello from the workspace"u8.ToArray();
+        f.Sandbox.Bytes[WorkspaceKey.ForPerson(fam.Jeff, "jules")] = new() { ["outputs/notes.txt"] = bytes };
+        await using var owner = await HubClient.ConnectAsync(f, fam.Jeff);
+        await owner.JoinAsync(fam.PJThread);
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "share_file", """{"path":"outputs/notes.txt"}""")]), new FakeStep("here it is"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "@jules share the notes");
+
+        var sent = await owner.WaitForAsync((n, _) => n == "turnPart");
+        await owner.WaitForAsync((n, _) => n == "turnCompleted");
+        var events = owner.Received.ToList();
+        events.Count(e => e.Name == "turnPart").ShouldBe(1);
+        var finishedAt = events.FindIndex(e => e.Name == "toolFinished");
+        finishedAt.ShouldBeGreaterThanOrEqualTo(0);
+        events.FindIndex(e => e.Name == "turnPart").ShouldBeGreaterThan(finishedAt);
+
+        var stored = (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnPartAdded>().ShouldHaveSingleItem();
+        await using var q = f.Query();
+        var artifact = (await q.LoadAsync<ChatArtifact>(stored.PartId)).ShouldNotBeNull();
+        sent.GetProperty("threadId").GetGuid().ShouldBe(fam.PJThread);
+        sent.GetProperty("turnId").GetGuid().ShouldBe(stored.TurnId);
+        sent.GetProperty("seq").GetInt64().ShouldBe(artifact.Seq);
+        sent.GetProperty("at").GetDateTimeOffset().ShouldBe(stored.At, TimeSpan.FromMilliseconds(1));
+        var part = sent.GetProperty("part");
+        part.GetProperty("partId").GetString().ShouldBe(stored.PartId);
+        part.GetProperty("kind").GetString().ShouldBe("file");
+        part.GetProperty("kindVersion").GetInt32().ShouldBe(1);
+        part.GetProperty("callId").GetString().ShouldBe("c1");
+        part.GetProperty("summary").GetString().ShouldBe(stored.Summary);
+        var data = part.GetProperty("data");
+        data.GetProperty("artifactId").GetString().ShouldBe(stored.PartId);
+        data.GetProperty("title").GetString().ShouldBe("notes.txt");
+        data.GetProperty("size").GetInt64().ShouldBe(bytes.Length);
+        data.GetProperty("display").GetString().ShouldBe("text");
+    }
+
+    [Fact]
+    public async Task the_hubs_view_equals_the_projected_documents_view()
+    {
+        var fam = await f.FamilyAsync();
+        var turn = await f.StartTurnWithTwoOpenCallsAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda);
+        var id = ArtifactIds.New();
+
+        await f.ReplyWithFilesAsync(fam.GThread, turn, "c1", $"room:{fam.G}", id);
+
+        await using var q = f.Query();
+        var storedEvent = (await q.Events.FetchStreamAsync(fam.GThread)).Single(e => e.Data is TurnPartAdded);
+        var document = (await q.LoadAsync<ChatArtifact>(id)).ShouldNotBeNull();
+        var fromEvent = TurnPartView.From(fam.GThread, (TurnPartAdded)storedEvent.Data, storedEvent.Version);
+        var fromDocument = TurnPartView.From(document);
+
+        fromEvent.ShouldBe(fromDocument);
+        fromEvent.Seq.ShouldBe(storedEvent.Version);
+        fromDocument.Seq.ShouldBe(storedEvent.Version);
+        fromEvent.Part.Data.GetProperty("artifactId").GetString().ShouldBe(id);
+        // A different file is a different view: the equality is not vacuous.
+        var other = ArtifactIds.New();
+        await f.ReplyWithFilesAsync(fam.GThread, turn, "c2", $"room:{fam.G}", other);
+        TurnPartView.From((await q.LoadAsync<ChatArtifact>(other)).ShouldNotBeNull()).ShouldNotBe(fromDocument);
+    }
+
+    [Fact]
+    public async Task a_part_the_projection_would_reject_is_not_sent()
+    {
+        var fam = await f.FamilyAsync();
+        var turn = await f.StartTurnWithTwoOpenCallsAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda);
+        await using var owner = await HubClient.ConnectAsync(f, fam.Jeff);
+        await owner.JoinAsync(fam.GThread);
+        var good = ArtifactIds.New();
+        var notJson = ArtifactIds.New();
+        var namesAnother = ArtifactIds.New();
+        var unknownKind = ArtifactIds.New();
+        PartOutput Bad(string id, string kind, int version, string data) => new(id, kind, version, "File: x", data);
+
+        // Every one of these is stored (a part never stops its append), and none of them projects a file.
+        await f.ReplyWithPartsAsync(fam.GThread, turn, "c1", $"room:{fam.G}",
+            Bad(notJson, TurnPartKinds.File, TurnPartKinds.FileVersion, "this is not json"),
+            Bad(namesAnother, TurnPartKinds.File, TurnPartKinds.FileVersion, FilePartOutput(ArtifactIds.New()).DataJson),
+            Bad(unknownKind, "chart", 1, "{}"),
+            FilePartOutput(good));
+
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnPartAdded>().Count().ShouldBe(4);
+        await f.Host.Services.GetRequiredService<IHubContext<ChatHub>>().Clients.Group(ChatHub.Group(fam.GThread)).SendAsync("sentinel", new { });
+        await owner.WaitForAsync((n, _) => n == "sentinel");
+        // Control: the good one is sent, and it is the only one: what is sent is what a reload shows.
+        owner.Received.Where(r => r.Name == "turnPart").Select(r => r.Payload.GetProperty("part").GetProperty("partId").GetString()).ShouldBe([good]);
+        await using var q = f.Query();
+        (await q.Query<ChatArtifact>().Select(a => a.Id).ToListAsync()).ShouldBe([good]);
+    }
+}

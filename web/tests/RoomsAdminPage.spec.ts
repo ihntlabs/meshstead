@@ -12,8 +12,10 @@ const gardener: Person = { id: 'p1', displayName: 'The gardener', role: 'Member'
 const reader: Person = { id: 'p2', displayName: 'The reader', role: 'Member' }
 const cartographer: Agent = { id: 'a1', displayName: 'The cartographer', soul: '', provider: '', model: '', tools: [], contextWindow: null, commandSeconds: null }
 
-async function mountPage(rooms: Room[], roomsRoute: Route = { status: 200, body: rooms }) {
+async function mountPage(rooms: Room[], roomsRoute: Route = { status: 200, body: rooms }, guestsSeeEarlierFiles = false) {
   const stub = stubApi({
+    'GET /api/admin/room-settings': { status: 200, body: { guestsSeeEarlierFiles } },
+    'PUT /api/admin/room-settings': { status: 204 },
     'GET /api/admin/rooms': roomsRoute,
     'GET /api/people': { status: 200, body: [gardener, reader] },
     'GET /api/agents': { status: 200, body: [cartographer] },
@@ -76,6 +78,28 @@ describe('RoomsAdminPage', () => {
     expect(calls).toContain('PUT /api/rooms/r1/people')
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
     expect(JSON.parse(put![1]!.body as string)).toEqual(['p1', 'p2'])
+  })
+
+  it('the_guest_files_option_shows_the_server_s_value_and_saves_a_change', async () => {
+    const { wrapper, calls, fetchMock } = await mountPage([])
+
+    const card = wrapper.get('[data-room-settings]')
+    expect(card.text()).toContain('Guests who join a shared room later can see files shared there before they joined.')
+    const box = card.get('button[role=checkbox]')
+    expect(box.attributes('data-state')).toBe('unchecked')
+
+    await box.trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) => init?.method === 'PUT' && String(input).endsWith('/api/admin/room-settings'))
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ guestsSeeEarlierFiles: true })
+    // Read again after the save, so the box shows what the server holds.
+    expect(calls.filter((c) => c === 'GET /api/admin/room-settings')).toHaveLength(2)
+  })
+
+  it('the_guest_files_option_shows_on_when_the_server_says_so', async () => {
+    const { wrapper } = await mountPage([], undefined, true)
+    expect(wrapper.get('[data-room-settings] button[role=checkbox]').attributes('data-state')).toBe('checked')
   })
 
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
