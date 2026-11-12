@@ -12,7 +12,7 @@ namespace Meshstead.Web.Admin;
 public static class AdminRevokeStandingApprovalEndpoint
 {
     /// <summary>
-    /// An admin takes back anyone's standing rule in the circle (Jeff, 2026-11-11: revoking only reduces authority), named by
+    /// An admin takes back anyone's standing rule in the circle (allowed because revoking only reduces authority), named by
     /// the handle the admin list shows (<see cref="StandingApprovalRule.Handle"/>); a rule's id names nothing here. No route
     /// lets an admin make, change or bring back someone's rule. When the rule was someone else's, its owner is told
     /// (<see cref="StandingApprovalTakenBackNotice"/>, after the commit). 204, or 404 for no active rule with that handle.
