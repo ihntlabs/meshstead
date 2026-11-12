@@ -26,7 +26,7 @@ public class SpeakerTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@jules what's your name?");
 
         // Its soul is "# Jules"; the name line comes from the agent and org as stored, not from the soul.
-        f.Model.Calls.ShouldHaveSingleItem().SystemText().ShouldStartWith("You are Jules (agent id `jules`), an agent in Johnsons.\n\n");
+        f.Model.Calls.ShouldHaveSingleItem().SystemText().ShouldStartWith("You are Jules (agent id `jules`), an agent in Johnsons, running on Meshstead, an open-source agent harness developed by IHNT Labs.\n\n");
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using Meshstead.Agents;
+using Meshstead.Product;
 using Meshstead.Rooms;
 
 namespace Meshstead.Turns;
@@ -144,15 +145,18 @@ public static partial class PromptBuilder
     }
 
     /// <summary>
-    /// Who the agent is, said before its soul, so an agent whose soul never names it still knows its name:
-    /// "You are Jules (agent id `jules`), an agent in The Johnsons." It depends only on the agent and its org, so the
-    /// system head stays byte-stable per agent. Both names are stored text: each is kept to one line.
+    /// Who the agent is and what it runs on, said before its soul, so an agent whose soul never names it (or the product)
+    /// still knows both: "You are Jules (agent id `jules`), an agent in The Johnsons, running on Meshstead, an open-source
+    /// agent harness developed by IHNT Labs." With no org name the org clause is left out; the attribution never is. It
+    /// depends only on the agent, its org and <paramref name="product"/> (<see cref="ProductAttribution.Current"/> unless
+    /// given), so the system head stays byte-stable per agent. The names are stored text: each is kept to one line.
     /// </summary>
-    public static string NameLine(AgentDefinition agent, string? orgName)
+    public static string NameLine(AgentDefinition agent, string? orgName, ProductAttribution? product = null)
     {
         var name = OneLine(agent.DisplayName) is { Length: > 0 } shown ? shown : agent.Id;
         var org = OneLine(orgName);
-        return $"You are {name} (agent id `{agent.Id}`)" + (org.Length > 0 ? $", an agent in {org}." : ".");
+        return $"You are {name} (agent id `{agent.Id}`)" + (org.Length > 0 ? $", an agent in {org}" : "")
+            + ", " + (product ?? ProductAttribution.Current).RunningOn + ".";
     }
 
     /// <summary>The text with every run of line breaks (and other control characters) turned into one space, and trimmed.</summary>
