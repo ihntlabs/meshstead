@@ -111,6 +111,16 @@ describe('ApprovalCard', () => {
     expect(wrapper.emitted('deny')).toHaveLength(1)
   })
 
+  it('a_multi_line_command_in_the_reason_keeps_its_lines', () => {
+    // "echo tidy" then "rm -rf ." must not read as one harmless echo under the danger it names.
+    const reason = 'This deletes everything in the workspace.\n\necho tidy\nrm -rf .'
+    const w = mount(ApprovalCard, { props: { approval: { ...a, tool: 'terminal', reason }, agentName: 'Jules' } })
+    const shown = w.get('[data-reason]')
+    expect(shown.text()).toBe(reason)
+    // Its newlines are laid out as lines: the element keeps white space as written.
+    expect(shown.classes()).toContain('whitespace-pre-wrap')
+  })
+
   it('arguments_are_pretty_printed', () => {
     const wrapper = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
     expect(wrapper.get('pre').text()).toBe('{\n  "name": "Shopping"\n}')

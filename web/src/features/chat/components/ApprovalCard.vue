@@ -48,7 +48,8 @@ const waiting = computed(() =>
         <p class="text-[1.0625rem] leading-snug font-semibold break-words">
           {{ agentName }} wants to use <code class="rounded-md bg-notice-strong/12 px-1.5 py-0.5 font-mono text-[0.88em] break-all">{{ approval.tool }}</code>
         </p>
-        <p class="text-[0.9375rem] leading-relaxed break-words text-notice-foreground/85">{{ approval.reason }}</p>
+        <!-- The reason can hold a whole command or file after its dangers: every line of it stays a line. -->
+        <p data-reason class="text-[0.9375rem] leading-relaxed whitespace-pre-wrap break-words text-notice-foreground/85">{{ approval.reason }}</p>
       </div>
     </div>
     <pre class="max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ pretty }}</pre>
