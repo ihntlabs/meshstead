@@ -150,6 +150,16 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         return await q.LoadAsync<StandingApprovalRule>(rule);
     }
 
+    /// <summary>Whether some other connection to the database is waiting on a lock, in a statement on the streams table.</summary>
+    private async Task<bool> StreamLockWaitedOnAsync(CancellationToken ct)
+    {
+        await using var q = f.Query();
+        var waiting = await q.QueryAsync<int>(
+            "select count(*)::int from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() "
+            + "and wait_event_type = 'Lock' and query ilike '%mt_streams%'", ct);
+        return waiting.Single() > 0;
+    }
+
     /// <summary>The name an admin knows <paramref name="rule"/> by.</summary>
     private async Task<Guid> HandleOfAsync(Guid rule) => (await RuleAsync(rule)).ShouldNotBeNull().Handle;
 
@@ -474,22 +484,26 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         TheWebAnswers();
         var (rule, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
         // As the rule's grant commits, Jeff takes the rule back. The use holds the rule while it commits, so the revoke
-        // must wait for it; it then goes through, and the next call asks.
+        // must wait for it; it then goes through.
         Task<int>? revoke = null;
-        var waitedOut = false;
+        bool? doneWhileHeld = null, activeWhileHeld = null;
         f.CommitFailure.Arm(async (e, ct) =>
         {
             if (revoke is not null || e is not ApprovalDecided { Mode: ApprovalModes.StandingRule }) return false;
             revoke = Task.Run(() => SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/me/standing-approvals/{rule}"), ct);
-            // Held for half the host's command timeout: long enough for an unblocked revoke to finish, short enough that a
-            // blocked one does not time out waiting.
-            waitedOut = await Task.WhenAny(revoke, Task.Delay(MeshsteadFixture.CommandTimeout / 2, ct)) != revoke;
+            // Held until the revoke has either finished or is waiting on a lock on a stream: however slow the host is, the
+            // revoke gets as far as it can go, and no further than a lock lets it.
+            while (!revoke.IsCompleted && !await StreamLockWaitedOnAsync(ct)) await Task.Delay(10, ct);
+            doneWhileHeld = revoke.IsCompleted;
+            activeWhileHeld = (await RuleAsync(rule))!.Active;
             return false;
         });
 
         var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Again.", new FakeStep(Calls: [Fetch("c1", OnC2)])));
 
-        waitedOut.ShouldBeTrue("the revoke went through while the rule was being used");
+        doneWhileHeld.ShouldBe(false, "the revoke went through while the rule was being used");
+        activeWhileHeld.ShouldBe(true);
+        // Let go, the revoke completes.
         (await revoke!).ShouldBe(204);
         turn.OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.StandingRule);
         Fetches(OnC2).ShouldBe(1);
