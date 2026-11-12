@@ -7,7 +7,7 @@ declare module 'vue-router' {
   interface RouteMeta {
     /** Reachable without signing in. */
     public?: boolean
-    /** Only for circle admins. */
+    /** Only for org admins. */
     admin?: boolean
   }
 }
@@ -40,7 +40,7 @@ export function createAppRouter(history: RouterHistory) {
     const session = useSession()
     await session.loadStatus()
 
-    // A fresh install has one job: setup. Once a circle exists, setup is closed.
+    // A fresh install has one job: setup. Once an org exists, setup is closed.
     if (session.needsSetup) return to.name === 'setup' ? true : { name: 'setup' }
 
     await session.load()

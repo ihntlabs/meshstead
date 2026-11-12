@@ -62,7 +62,7 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         // Jeff alone: step 1 reads his workspace, and Amanda is added while it runs.
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         f.Sandbox.OnRun = (_, _) =>
         {
@@ -127,7 +127,7 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_turn_queued_before_someone_joins_and_started_after_speaks_to_them()
     {
         var fam = await FamilyAsync();
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         _thread = thread;
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

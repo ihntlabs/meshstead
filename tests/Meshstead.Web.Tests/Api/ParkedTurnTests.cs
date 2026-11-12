@@ -334,7 +334,7 @@ public class ParkedTurnTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
-            s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
         jeff.Clear();

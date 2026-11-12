@@ -11,13 +11,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
-import { createGroupRoom, listAgents, listGroupRooms, listPeople, setRoomPeople } from '../api'
+import { createSharedRoom, listAgents, listSharedRooms, listPeople, setRoomPeople } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
 const queryClient = useQueryClient()
 
 // The server's answer. When a refetch fails, the stale list stays and the error line above it says why.
-const roomsQuery = useQuery({ queryKey: keys.rooms.all(), queryFn: listGroupRooms })
+const roomsQuery = useQuery({ queryKey: keys.rooms.all(), queryFn: listSharedRooms })
 const peopleQuery = useQuery({ queryKey: keys.people.all(), queryFn: listPeople })
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
 const rooms = computed(() => roomsQuery.data.value ?? [])
@@ -43,7 +43,7 @@ function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
 
 // Both mutations change what the room list and the chat's directory of rooms show, so both are refetched.
 const createRoom = useMutation({
-  mutationFn: () => createGroupRoom(draft.value.name.trim(), draft.value.people, draft.value.agents),
+  mutationFn: () => createSharedRoom(draft.value.name.trim(), draft.value.people, draft.value.agents),
   onSuccess: () => {
     const name = draft.value.name.trim()
     void queryClient.invalidateQueries({ queryKey: keys.rooms.root() })

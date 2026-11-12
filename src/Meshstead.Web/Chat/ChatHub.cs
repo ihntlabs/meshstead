@@ -45,6 +45,6 @@ public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session) 
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, Group(threadId));
     }
 
-    private async Task<Meshstead.Circles.Person?> TryLoadCallerAsync() =>
-        Context.User!.GetPersonId() is { } id ? await session.LoadAsync<Meshstead.Circles.Person>(id.Value, Context.ConnectionAborted) : null;
+    private async Task<Meshstead.Orgs.Person?> TryLoadCallerAsync() =>
+        Context.User!.GetPersonId() is { } id ? await session.LoadAsync<Meshstead.Orgs.Person>(id.Value, Context.ConnectionAborted) : null;
 }

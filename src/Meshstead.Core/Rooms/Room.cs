@@ -3,13 +3,13 @@ using System.Text;
 
 namespace Meshstead.Rooms;
 
-public enum RoomKind { Private, Group }
+public enum RoomKind { Private, Shared }
 
 /// <summary>A conversation space with an explicit member list of people and agents.</summary>
 public sealed class Room
 {
     public Guid Id { get; set; }
-    public Guid CircleId { get; set; }
+    public Guid OrgId { get; set; }
     public RoomKind Kind { get; set; }
     public string Name { get; set; } = "";
     public List<Guid> People { get; set; } = [];

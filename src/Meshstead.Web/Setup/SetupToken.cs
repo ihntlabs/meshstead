@@ -2,12 +2,12 @@ using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead.Web.Setup;
 
 /// <summary>
-/// The one-time first-run secret. With no circle yet, a token is generated, written to
+/// The one-time first-run secret. With no org yet, a token is generated, written to
 /// <c>{DataDir}/setup-token</c> (0600) and logged as a link to the setup page. <c>Meshstead:SetupToken</c> overrides it.
 /// </summary>
 public sealed class SetupToken(IConfiguration config, PublicUrl publicUrl, ILogger<SetupToken> logger)
@@ -70,13 +70,13 @@ public sealed class SetupToken(IConfiguration config, PublicUrl publicUrl, ILogg
     }
 }
 
-/// <summary>Issues the setup token at startup when the install has no circle yet.</summary>
+/// <summary>Issues the setup token at startup when the install has no org yet.</summary>
 public sealed class SetupTokenStartup(SetupToken token, IDocumentStore store) : IHostedService
 {
     public async Task StartAsync(CancellationToken ct)
     {
         await using var session = store.QuerySession();
-        if (!await session.Query<Circle>().AnyAsync(ct)) token.Issue();
+        if (!await session.Query<Org>().AnyAsync(ct)) token.Issue();
     }
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;

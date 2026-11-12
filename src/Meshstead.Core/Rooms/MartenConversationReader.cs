@@ -1,5 +1,5 @@
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead.Rooms;
 
@@ -15,16 +15,16 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     private const int PageSize = 200;
     private static readonly IReadOnlySet<PersonId> NoShares = new HashSet<PersonId>();
 
-    public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, int last, CancellationToken ct) =>
-        ReadAfterAsync(thread, audience, circle, last, after: null, ct);
+    public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct) =>
+        ReadAfterAsync(thread, audience, org, last, after: null, ct);
 
     /// <summary>As <see cref="ReadAsync"/>, keeping only messages after stream version <paramref name="after"/> when it is set.</summary>
-    private async Task<IReadOnlyList<MessageRecord>> ReadAfterAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, int last, long? after, CancellationToken ct)
+    private async Task<IReadOnlyList<MessageRecord>> ReadAfterAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, long? after, CancellationToken ct)
     {
         if (last <= 0 || audience.Count == 0) return [];
         last = Math.Min(last, MaxLast);
 
-        var scopes = CandidateScopes(audience, circle);
+        var scopes = CandidateScopes(audience, org);
 
         // Walk back from the newest candidate, keeping only what the whole audience may see, until
         // we have `last` of them or run out. Candidates the policy rejects (shares to someone else,
@@ -42,7 +42,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
 
             foreach (var record in page)
             {
-                if (VisibilityPolicy.UsableFor(audience, record.ToVisibility(), circle))
+                if (VisibilityPolicy.UsableFor(audience, record.ToVisibility(), org))
                 {
                     visible.Add(record);
                     if (visible.Count == last) break;
@@ -56,7 +56,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         return visible;
     }
 
-    public async Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, CancellationToken ct,
+    public async Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, CancellationToken ct,
         TurnId? liveTurn = null)
     {
         if (audience.Count == 0) return new ConversationContext([], []);
@@ -64,12 +64,12 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         // A step and a summary were made in the thread's room, so they are only for an audience that is all in that
         // room now. A thread we cannot find has no room to check against: leave both out.
         var room = (await session.LoadAsync<ConversationThread>(thread.Value, ct))?.RoomId is { } r ? new RoomId(r) : (RoomId?)null;
-        var inRoom = room is { } roomId && VisibilityPolicy.UsableFor(audience, Visibility.Of(Scope.Room(roomId)), circle);
+        var inRoom = room is { } roomId && VisibilityPolicy.UsableFor(audience, Visibility.Of(Scope.Room(roomId)), org);
 
-        var summary = inRoom ? await UsableSummaryAsync(thread, room!.Value, audience, circle, ct) : null;
+        var summary = inRoom ? await UsableSummaryAsync(thread, room!.Value, audience, org, ct) : null;
         var after = summary?.UpToVersion;
 
-        var messages = await ReadAfterAsync(thread, audience, circle, MaxLast, after, ct);
+        var messages = await ReadAfterAsync(thread, audience, org, MaxLast, after, ct);
         if (messages.Count == 0 || !inRoom) return new ConversationContext(messages, [], summary);
 
         var replyingTo = messages.Select(m => m.Id).ToArray();
@@ -80,14 +80,14 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         // A step is decided after the message it answers, so a step answering a message after the summary is after it too.
         var steps = stored
             .OrderBy(s => s.Version).ThenBy(s => s.TurnId).ThenBy(s => s.Step)
-            .Select(s => ForAudience(s, audience, circle, s.TurnId == liveTurn?.Value))
+            .Select(s => ForAudience(s, audience, org, s.TurnId == liveTurn?.Value))
             .ToList();
         // A step whose prompt held what this audience may not see loses what it said and asked, as a withheld call's does.
         // So does a step that read something private with a call not yet done: until it is, nothing says who its result is
         // for, and what it asked was written from what it read. The turn being decided keeps its own (it is that audience's).
         var withheld = StepWithholding.Apply(steps, s =>
             (s.SourceTags.Count > 0 && !VisibilityPolicy.UsableFor(audience,
-                new Visibility(Scope.Room(room!.Value), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), circle))
+                new Visibility(Scope.Room(room!.Value), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), org))
             || (s.ReadPrivate && s.TurnId != liveTurn?.Value && s.Calls.Any(c => c.State != StepCallState.Done)),
             exempt: s => s.TurnId == liveTurn?.Value);
         return new ConversationContext(messages, withheld, summary);
@@ -100,19 +100,19 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     /// anyone in the audience is a guest today, the summary was built with a guest, because one built among members
     /// may hold what a guest must not see. A summary of another room is never used.
     /// </summary>
-    private async Task<ThreadSummaryRecord?> UsableSummaryAsync(ThreadId thread, RoomId room, IReadOnlySet<PersonId> audience, CircleSnapshot circle, CancellationToken ct)
+    private async Task<ThreadSummaryRecord?> UsableSummaryAsync(ThreadId thread, RoomId room, IReadOnlySet<PersonId> audience, OrgSnapshot org, CancellationToken ct)
     {
         var candidates = await session.Query<ThreadSummaryRecord>()
             .Where(s => s.ThreadId == thread.Value)
             .OrderByDescending(s => s.UpToVersion)
             .ToListAsync(ct);
 
-        var guestPresent = audience.Any(p => !circle.People.TryGetValue(p, out var role) || role == CircleRole.Guest);
+        var guestPresent = audience.Any(p => !org.People.TryGetValue(p, out var role) || role == OrgRole.Guest);
         return candidates.FirstOrDefault(s =>
             s.RoomId == room.Value
             && audience.All(p => s.Audience.Contains(p.Value))
             && VisibilityPolicy.UsableFor(audience,
-                new Visibility(Scope.Room(room), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), circle)
+                new Visibility(Scope.Room(room), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), org)
             && (!guestPresent || s.BuiltWithGuest));
     }
 
@@ -122,7 +122,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     /// visibility. Otherwise the content and the arguments are cleared and the call is marked withheld. A call that has not
     /// finished has no content to show, so it is handed back without any.
     /// </summary>
-    private static TurnStepRecord ForAudience(TurnStepRecord step, IReadOnlySet<PersonId> audience, CircleSnapshot circle, bool live) => new()
+    private static TurnStepRecord ForAudience(TurnStepRecord step, IReadOnlySet<PersonId> audience, OrgSnapshot org, bool live) => new()
     {
         Id = step.Id,
         ThreadId = step.ThreadId,
@@ -136,7 +136,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         Version = step.Version,
         Calls = [.. step.Calls.Select(c =>
         {
-            var usable = c.State == StepCallState.Done && VisibilityPolicy.UsableFor(audience, CallVisibility(c), circle);
+            var usable = c.State == StepCallState.Done && VisibilityPolicy.UsableFor(audience, CallVisibility(c), org);
             var withheld = c.State == StepCallState.Done && !usable;
             return new StepCall
             {
@@ -163,14 +163,14 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
 
     /// <summary>
     /// A superset of the unshared scopes <see cref="VisibilityPolicy.UsableFor"/> can accept for this
-    /// audience: the circle, every room the whole audience is in, and the person when the audience is
+    /// audience: the org, every room the whole audience is in, and the person when the audience is
     /// one person. Any shared record is also a candidate. Tags, roles and the guest flag only narrow,
     /// so they are left to the policy. Matching is on the canonical spelling, which the projection stores.
     /// </summary>
-    private static string[] CandidateScopes(IReadOnlySet<PersonId> audience, CircleSnapshot circle)
+    private static string[] CandidateScopes(IReadOnlySet<PersonId> audience, OrgSnapshot org)
     {
-        var scopes = new List<string> { Scope.Circle(circle.Id).ToString() };
-        foreach (var (room, members) in circle.RoomMembers)
+        var scopes = new List<string> { Scope.Org(org.Id).ToString() };
+        foreach (var (room, members) in org.RoomMembers)
             if (audience.All(members.Contains))
                 scopes.Add(Scope.Room(room).ToString());
         if (audience.Count == 1)

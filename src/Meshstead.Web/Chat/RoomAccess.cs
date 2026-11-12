@@ -1,5 +1,5 @@
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Web.Chat;
@@ -13,7 +13,7 @@ internal static class RoomAccess
     public static async Task<Room?> MemberRoomAsync(this IQuerySession session, Guid roomId, Person caller, CancellationToken ct)
     {
         var room = await session.LoadAsync<Room>(roomId, ct);
-        return room is not null && room.CircleId == caller.CircleId && room.People.Contains(caller.Id) ? room : null;
+        return room is not null && room.OrgId == caller.OrgId && room.People.Contains(caller.Id) ? room : null;
     }
 
     public static async Task<(ConversationThread Thread, Room Room)?> MemberThreadAsync(this IQuerySession session, Guid threadId, Person caller, CancellationToken ct)

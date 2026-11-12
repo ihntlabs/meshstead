@@ -53,7 +53,7 @@ public class MessageNameTests
         durable.ShouldContain(typeof(Meshstead.Web.Chat.RoomPeopleChanged));
         durable.ShouldContain(typeof(Meshstead.Web.Chat.BroadcastMessage));
         durable.ShouldContain(typeof(Meshstead.Web.Chat.EngagementChanged));
-        durable.ShouldNotContain(typeof(Meshstead.Web.Auth.CirclePersonRequirement));
+        durable.ShouldNotContain(typeof(Meshstead.Web.Auth.OrgPersonRequirement));
 
         var missing = durable
             .Where(t => t.GetCustomAttribute<MessageIdentityAttribute>() is not { Alias: { } alias }

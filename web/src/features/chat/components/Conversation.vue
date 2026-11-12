@@ -23,10 +23,10 @@ const scroller = ref<HTMLElement | null>(null)
 const composer = useTemplateRef<InstanceType<typeof Composer>>('composerEl')
 const draft = ref('')
 
-/** Agents that can be @mentioned here: the room's agents, in group rooms only. */
+/** Agents that can be @mentioned here: the room's agents, in shared rooms only. */
 const mentionable = computed(() => {
   const room = chat.currentRoom
-  return room?.kind === 'Group' ? chat.agents.filter((a) => room.agents.includes(a.id)) : []
+  return room?.kind === 'Shared' ? chat.agents.filter((a) => room.agents.includes(a.id)) : []
 })
 
 const rows = computed(() => groupTimeline(chat.timeline))
@@ -112,7 +112,7 @@ watch(
           <EmptyConversation
             v-if="!chat.timeline.length && chat.currentRoom"
             :room-name="chat.currentRoom.name"
-            :shared="chat.currentRoom.kind === 'Group'"
+            :shared="chat.currentRoom.kind === 'Shared'"
             :agent-names="chat.currentRoom.agents.map(chat.agentName)"
             :starters="starters"
             @pick="useStarter"

@@ -243,10 +243,10 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task jeffs_rule_does_not_approve_amandas_identical_call()
     {
         var fam = await FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
+        var org = await f.OrgOfAsync(fam.Jeff);
         // Another room's list, which both of them may see: changing it from the family room asks, for that room.
-        var h = await f.CreateGroupRoomAsync(fam.Jeff, "Chores room", [fam.Jeff, fam.Amanda], ["jules"]);
-        var chores = await f.SeedListAsync(circle, $"room:{h}", "Chores", fam.Jeff, "sweep");
+        var h = await f.CreateSharedRoomAsync(fam.Jeff, "Chores room", [fam.Jeff, fam.Amanda], ["jules"]);
+        var chores = await f.SeedListAsync(org, $"room:{h}", "Chores", fam.Jeff, "sweep");
         var (rule, card) = await AlwaysAsync(fam.Jeff, fam.GThread, "@jules add the mop", Add("c1", "Chores", "mop"));
         (card.Target, card.TurnKey, card.StandingKey, card.StandingLabel).ShouldBe(($"room:{h}", null, $"list:{chores.Id}", "Change the list “Chores”"));
 
@@ -414,9 +414,9 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_admin_approving_for_someone_else_cannot_create_a_rule()
     {
         var fam = await FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        var h = await f.CreateGroupRoomAsync(fam.Jeff, "Chores room", [fam.Jeff, fam.Amanda], ["jules"]);
-        var chores = await f.SeedListAsync(circle, $"room:{h}", "Chores", fam.Jeff, "sweep");
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var h = await f.CreateSharedRoomAsync(fam.Jeff, "Chores room", [fam.Jeff, fam.Amanda], ["jules"]);
+        var chores = await f.SeedListAsync(org, $"room:{h}", "Chores", fam.Jeff, "sweep");
         // Amanda's card for another room's list: Jeff, an admin in that room, may approve it, once.
         var asked = Asked(await AskAsync(fam.Amanda, fam.GThread, "@jules add the mop", new FakeStep(Calls: [Add("c1", "Chores", "mop")])), "c1");
         asked.StandingKey.ShouldBe($"list:{chores.Id}");
@@ -443,7 +443,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_destructive_tool_cannot_be_always_allowed()
     {
         var fam = await FamilyAsync();
-        await f.SeedListAsync(await f.CircleOfAsync(fam.Jeff), $"person:{fam.Jeff}", "One", fam.Jeff, "an item");
+        await f.SeedListAsync(await f.OrgOfAsync(fam.Jeff), $"person:{fam.Jeff}", "One", fam.Jeff, "an item");
         var asked = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Clear it.",
             new FakeStep(Calls: [new FakeCall("c1", "list_clear", JsonSerializer.Serialize(new { name = "One" }))])), "c1");
         asked.StandingKey.ShouldBeNull();
@@ -691,9 +691,9 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_rule_does_not_outlive_its_owners_authority()
     {
         var fam = await FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
+        var org = await f.OrgOfAsync(fam.Jeff);
         // The family room's list, changed from Jeff's private conversation: a list tool, with no guest guard to pass for the wrong reason.
-        var groceries = await f.SeedListAsync(circle, $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
+        var groceries = await f.SeedListAsync(org, $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
         var (rule, card) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Add eggs.", Add("c1", "Groceries", "eggs"));
         (card.Target, card.StandingKey).ShouldBe(($"room:{fam.G}", $"list:{groceries.Id}"));
         // No tag rules yet: the note is in the prompt, so the turns that follow have read something tagged "work".
@@ -709,7 +709,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         f.Tools.Secret.BeforeRun = async () => await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
         var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Add bread.",
@@ -817,7 +817,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var groceries = await f.SeedListAsync(await f.CircleOfAsync(fam.Jeff), $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
+        var groceries = await f.SeedListAsync(await f.OrgOfAsync(fam.Jeff), $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
         var (fetch, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
         var (list, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Add eggs.", Add("c1", "Groceries", "eggs"));
         var (hers, _) = await AlwaysAsync(fam.Amanda, fam.GThread, "@jules look it up", Fetch("c1", OnD));
@@ -832,8 +832,8 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         (await MineAsync(fam.Amanda)).GetProperty("active").EnumerateArray().Select(r => Text(r, "id")).ShouldBe([hers.ToString()]);
 
         // A room Jeff is not in, with a list of Amanda's there, changed from her own private conversation.
-        var den = await f.CreateGroupRoomAsync(fam.Jeff, "Amanda's den", [fam.Amanda], ["jules"]);
-        await f.SeedListAsync(await f.CircleOfAsync(fam.Jeff), $"room:{den}", "Ideas", fam.Amanda, "paint");
+        var den = await f.CreateSharedRoomAsync(fam.Jeff, "Amanda's den", [fam.Amanda], ["jules"]);
+        await f.SeedListAsync(await f.OrgOfAsync(fam.Jeff), $"room:{den}", "Ideas", fam.Amanda, "paint");
         var amandas = await f.StartThreadAsync(fam.Amanda, await f.PrivateRoomAsync(fam.Amanda));
         var (denRule, denCard) = await AlwaysAsync(fam.Amanda, amandas, "Add one.", Add("c1", "Ideas", "tiles"));
         denCard.Target.ShouldBe($"room:{den}");
@@ -870,7 +870,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_rule_in_a_room_i_have_left_does_not_name_the_room()
     {
         var fam = await FamilyAsync();
-        await f.SeedListAsync(await f.CircleOfAsync(fam.Jeff), $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
+        await f.SeedListAsync(await f.OrgOfAsync(fam.Jeff), $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
         var (list, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Add eggs.", Add("c1", "Groceries", "eggs"));
         // Control: while he is in it, the room is named.
         Text((await MineAsync(fam.Jeff)).GetProperty("active").EnumerateArray().Single(), "where").ShouldBe("Family");
@@ -935,7 +935,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_always_allowed_shared_list_change_runs_next_time()
     {
         var fam = await FamilyAsync();
-        var groceries = await f.SeedListAsync(await f.CircleOfAsync(fam.Jeff), $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
+        var groceries = await f.SeedListAsync(await f.OrgOfAsync(fam.Jeff), $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
         var (rule, card) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Add eggs.", Add("c1", "Groceries", "eggs"));
         (card.TurnKey, card.StandingKey, card.StandingLabel).ShouldBe((null, $"list:{groceries.Id}", "Change the list “Groceries”"));
 

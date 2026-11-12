@@ -19,7 +19,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task admin_creates_agent()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
 
         await using var q = f.Query();
@@ -29,13 +29,13 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
         agent.Soul.ShouldContain("Warm and direct.");
         agent.Provider.ShouldBe("echo");
         agent.Model.ShouldBe("echo-1");
-        (await q.Query<Meshstead.Circles.Circle>().SingleAsync()).Id.ShouldBe(agent.CircleId);
+        (await q.Query<Meshstead.Orgs.Org>().SingleAsync()).Id.ShouldBe(agent.OrgId);
     }
 
     [Fact]
     public async Task duplicate_agent_is_409()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(409); });
     }
@@ -47,14 +47,14 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("")]
     public async Task agent_slug_validated(string id)
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules(id)).ToUrl("/api/agents"); s.StatusCodeShouldBe(400); });
     }
 
     [Fact]
     public async Task unknown_provider_rejected()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules(provider: "nope")).ToUrl("/api/agents"); s.StatusCodeShouldBe(400); });
         await using var q = f.Query();
         (await q.LoadAsync<AgentDefinition>("jules")).ShouldBeNull();
@@ -63,7 +63,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task model_the_provider_does_not_offer_is_rejected()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         f.Model.Models = ["fake-a", "fake-b"];
         object Carlos(string model) => new { id = "carlos", displayName = "Carlos", soul = "", provider = "fake", model };
 
@@ -88,7 +88,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task member_cannot_edit_agent()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
         await f.Host.Scenario(s => { s.AsPerson(amanda.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(403); });
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
@@ -105,7 +105,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task admin_edits_agent()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
         await f.Host.Scenario(s =>
         {
@@ -129,7 +129,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task member_list_hides_soul()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
 
@@ -152,7 +152,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_agent_starts_with_no_tools()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
 
         await using (var q = f.Query())
@@ -172,7 +172,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_stored_agent_with_no_tools_field_loads_with_an_empty_list()
     {
         // Agents saved before tool lists existed have no "Tools" in their document.
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Json(Jules()).ToUrl("/api/agents"); s.StatusCodeShouldBe(201); });
         var store = f.Host.Services.GetRequiredService<Marten.IDocumentStore>();
         await using (var session = store.LightweightSession())
@@ -190,7 +190,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_admin_sets_an_agents_tools_and_window()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
@@ -240,7 +240,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_unknown_tool_on_an_agent_is_rejected()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var created = await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
@@ -268,7 +268,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData(2_000_001)]
     public async Task a_context_window_out_of_range_is_rejected(int window)
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var created = await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
@@ -296,7 +296,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData(-30)]
     public async Task command_seconds_outside_30_to_600_is_refused(int seconds)
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var created = await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
@@ -346,7 +346,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_agent_saved_before_command_seconds_loads_with_none()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
@@ -372,7 +372,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task members_do_not_see_an_agents_tools()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
         await f.CreateAgentAsync(setup.PersonId, tools: ["echo_tool"], contextWindow: 64_000);
 
@@ -389,7 +389,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task admin_lists_tools_and_members_cannot()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
 
         var listed = await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Get.Url("/api/admin/tools"); });

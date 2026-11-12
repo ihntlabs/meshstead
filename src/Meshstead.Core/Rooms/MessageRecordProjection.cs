@@ -11,7 +11,7 @@ public sealed partial class MessageRecordProjection : EventProjection
         Id = e.Data.MessageId,
         ThreadId = e.Data.ThreadId,
         RoomId = e.Data.RoomId,
-        CircleId = e.Data.CircleId,
+        OrgId = e.Data.OrgId,
         AuthorKind = e.Data.AuthorKind,
         AuthorId = e.Data.AuthorId,
         Text = e.Data.Text,

@@ -1,0 +1,35 @@
+using Marten;
+using Meshstead.Rooms;
+
+namespace Meshstead.Orgs;
+
+/// <summary>Builds a <see cref="OrgSnapshot"/> from the current Org, Person and Room documents.</summary>
+public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapshotSource
+{
+    public async Task<OrgSnapshot> GetAsync(OrgId id, CancellationToken ct)
+    {
+        var org = await session.LoadAsync<Org>(id.Value, ct);
+        if (org is null)
+        {
+            // Unknown org: nobody is in it, so nothing is visible.
+            return new OrgSnapshot(id, new Dictionary<PersonId, OrgRole>(),
+                new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
+        }
+
+        var people = await session.Query<Person>().Where(p => p.OrgId == id.Value).ToListAsync(ct);
+
+        var rooms = await session.Query<Room>().Where(r => r.OrgId == id.Value).ToListAsync(ct);
+
+        // Only people currently in the org count as room members.
+        var inOrg = people.Select(p => p.Id).ToHashSet();
+        var roomMembers = rooms.ToDictionary(
+            r => new RoomId(r.Id),
+            r => (IReadOnlySet<PersonId>)r.People.Where(inOrg.Contains).Select(p => new PersonId(p)).ToHashSet());
+
+        return new OrgSnapshot(
+            id,
+            people.ToDictionary(p => new PersonId(p.Id), p => p.Role),
+            roomMembers,
+            org.TagRules.Select(r => r.ToRule()).ToList());
+    }
+}

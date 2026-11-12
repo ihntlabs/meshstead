@@ -140,7 +140,7 @@ function save() {
 </script>
 
 <template>
-  <AdminPage title="Agents" description="Who your circle talks with: their name, their model, and their persona.">
+  <AdminPage title="Agents" description="Who your org talks with: their name, their model, and their persona.">
     <!-- Outside the chain below, so a message can never hide the list or the form next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <div class="flex flex-wrap gap-2">

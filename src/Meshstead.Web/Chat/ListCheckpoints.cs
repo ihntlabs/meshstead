@@ -22,7 +22,7 @@ public static class ListCheckpointsEndpoint
 
         var listed = await checkpoints.ListForThreadAsync(threadId, new PersonId(caller.Id), ct);
         if (listed.Count == 0) return [];
-        var names = await CheckpointAnswers.NamesAsync(session, thread.CircleId, ct);
+        var names = await CheckpointAnswers.NamesAsync(session, thread.OrgId, ct);
         return listed.Select(c => CheckpointView.For(c, names)).ToList();
     }
 }

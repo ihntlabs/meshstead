@@ -7,7 +7,7 @@ namespace Meshstead.Tools;
 /// <summary>
 /// <c>artifact_read</c>: reads a page of an artifact, such as a tool result that was too long to show whole. A page is up
 /// to <see cref="PageChars"/> characters from <c>offset</c>, followed by <c>[characters a–b of n]</c>; the next page
-/// starts at b. The result is the artifact's own visibility. An artifact the turn may not read, one from another circle
+/// starts at b. The result is the artifact's own visibility. An artifact the turn may not read, one from another org
 /// and one that does not exist all answer <see cref="NotHere"/>.
 /// </summary>
 public sealed class ArtifactReadTool : ITool

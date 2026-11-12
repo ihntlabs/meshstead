@@ -29,7 +29,7 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(admin);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = people } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = people } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
 
@@ -134,12 +134,12 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task two_changes_to_a_list_at_once_both_leave_their_tags()
     {
         var fam = await FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        var group = new ListTestData.Where(circle, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var group = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
         for (var round = 0; round < 10; round++)
         {
             var name = $"Plans {round}";
-            await f.SeedListAsync(circle, $"room:{fam.G}", name, fam.Jeff, "first");
+            await f.SeedListAsync(org, $"room:{fam.G}", name, fam.Jeff, "first");
             ExecuteTool Add(string item, string tag) =>
                 group.ListCall("list_add", Args(new { name, items = new[] { item } }), callId: $"c-{tag}") with { SourceTags = [tag] };
 
@@ -156,9 +156,9 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task ticking_items_off_records_the_tags_too_and_a_read_changes_nothing()
     {
         var fam = await FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        var group = new ListTestData.Where(circle, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
-        await f.SeedListAsync(circle, $"room:{fam.G}", "Plans", fam.Jeff, "first", "second");
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var group = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
+        await f.SeedListAsync(org, $"room:{fam.G}", "Plans", fam.Jeff, "first", "second");
 
         // A tagged read leaves the list as it was; a tagged change marks it.
         await f.ExecutedListAsync(group.ListCall("list_read", Args(new { name = "Plans" })) with { SourceTags = ["health"] });
@@ -170,34 +170,34 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>A room list written by a turn with no guest listening, and a guest-present call in the family room.</summary>
-    private async Task<(ListTestData.Where WithGuest, Guid Circle)> BlockedListAsync(Family fam, bool guestFromTheStart = false)
+    private async Task<(ListTestData.Where WithGuest, Guid Org)> BlockedListAsync(Family fam, bool guestFromTheStart = false)
     {
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        var withGuest = new ListTestData.Where(circle, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda, fam.Gus]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var withGuest = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda, fam.Gus]);
         if (guestFromTheStart) await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
-        var writer = guestFromTheStart ? withGuest : new ListTestData.Where(circle, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
+        var writer = guestFromTheStart ? withGuest : new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
         var made = await f.ExecutedListAsync(writer.ListCall("list_add", Args(new { name = "Plans", items = new[] { "launch", "picnic" } }))
             with { AudienceHasGuest = guestFromTheStart });
         made.Outcome.ShouldBe(ToolOutcome.Succeeded);
         // Gus is in the room now: its turns speak to a guest.
         if (!guestFromTheStart) await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
-        return (withGuest, circle);
+        return (withGuest, org);
     }
 
     private ExecuteTool AsGuestPresent(ExecuteTool cmd) => cmd with { AudienceHasGuest = true };
 
-    private async Task<SharedList> PlansAsync(Guid circle)
+    private async Task<SharedList> PlansAsync(Guid org)
     {
         await using var q = f.Query();
-        return (await q.Query<SharedList>().Where(l => l.CircleId == circle && l.NameKey == "plans").ToListAsync()).Single();
+        return (await q.Query<SharedList>().Where(l => l.OrgId == org && l.NameKey == "plans").ToListAsync()).Single();
     }
 
     [Fact]
     public async Task a_guest_present_change_to_a_list_written_without_one_is_refused_before_anything_changes()
     {
         var fam = await FamilyAsync();
-        var (withGuest, circle) = await BlockedListAsync(fam);
-        var before = await PlansAsync(circle);
+        var (withGuest, org) = await BlockedListAsync(fam);
+        var before = await PlansAsync(org);
 
         foreach (var (tool, args) in new[]
         {
@@ -212,7 +212,7 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
             refused.Content.ShouldBe(ListTools.GuestText, tool);
         }
 
-        var after = await PlansAsync(circle);
+        var after = await PlansAsync(org);
         after.Items.Select(i => (i.Text, i.Done)).ShouldBe(before.Items.Select(i => (i.Text, i.Done)));
         after.Tags.ShouldBe(before.Tags);
     }
@@ -222,7 +222,7 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
     {
         // The second check, on the list as the write just loaded it: what the approval check found may have changed since.
         var fam = await FamilyAsync();
-        var (withGuest, circle) = await BlockedListAsync(fam);
+        var (withGuest, org) = await BlockedListAsync(fam);
         await using var scope = f.Host.Services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<ToolCallScope>().AudienceHasGuest = true;
         var store = scope.ServiceProvider.GetRequiredService<ListStore>();
@@ -233,7 +233,7 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
         (await store.MarkDoneAsync(ctx, "Plans", ["launch"], room, DateTimeOffset.UtcNow, default)).Kind.ShouldBe(ListChangeKind.GuestBlocked);
         (await store.DeleteAsync(ctx, "Plans", room, default)).Kind.ShouldBe(ListChangeKind.GuestBlocked);
 
-        var after = await PlansAsync(circle);
+        var after = await PlansAsync(org);
         after.Items.Select(i => i.Text).ShouldBe(["launch", "picnic"]);
         after.Items.ShouldAllBe(i => !i.Done);
     }
@@ -242,7 +242,7 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_list_written_with_the_guest_present_can_be_changed_while_they_are()
     {
         var fam = await FamilyAsync();
-        var (withGuest, circle) = await BlockedListAsync(fam, guestFromTheStart: true);
+        var (withGuest, org) = await BlockedListAsync(fam, guestFromTheStart: true);
 
         var added = await f.ExecutedListAsync(AsGuestPresent(withGuest.ListCall("list_add", Args(new { name = "Plans", items = new[] { "more" } }))));
         added.Outcome.ShouldBe(ToolOutcome.Succeeded);
@@ -251,15 +251,15 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
         // The clear asks for approval, as it always does.
         (await f.ExecuteListAsync(AsGuestPresent(withGuest.ListCall("list_clear", Args(new { name = "Plans" }))))).ShouldBeOfType<ToolApprovalNeeded>();
 
-        (await PlansAsync(circle)).Items.Select(i => (i.Text, i.Done)).ShouldBe([("launch", true), ("picnic", false), ("more", false)]);
+        (await PlansAsync(org)).Items.Select(i => (i.Text, i.Done)).ShouldBe([("launch", true), ("picnic", false), ("more", false)]);
     }
 
     [Fact]
     public async Task the_owner_alone_can_clear_a_closed_list_and_a_new_one_of_that_name_starts_unmarked()
     {
         var fam = await FamilyAsync();
-        var (withGuest, circle) = await BlockedListAsync(fam);
-        var jeffAlone = new ListTestData.Where(circle, fam.PJ, fam.Jeff, [fam.Jeff]);
+        var (withGuest, org) = await BlockedListAsync(fam);
+        var jeffAlone = new ListTestData.Where(org, fam.PJ, fam.Jeff, [fam.Jeff]);
 
         // From his own conversation, with no guest listening, Jeff clears the room's list (approved for the room).
         var cleared = await f.ExecutedListAsync(jeffAlone.ListCall("list_clear", Args(new { name = "Plans" }),
@@ -281,7 +281,7 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
         // guest; from the second room it is another scope's list, so a change would otherwise ask for approval.
         var fam = await FamilyAsync();
         await BlockedListAsync(fam);
-        var den = await f.CreateGroupRoomAsync(fam.Jeff, "Den", [fam.Jeff, fam.Amanda, fam.Gus], ["jules"]);
+        var den = await f.CreateSharedRoomAsync(fam.Jeff, "Den", [fam.Jeff, fam.Amanda, fam.Gus], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, den);
 
         f.Model.Script(new FakeStep(Calls:

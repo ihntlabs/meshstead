@@ -1,16 +1,16 @@
 using Marten;
 using Meshstead.Agents;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Web.Chat;
 
 internal sealed class AuthorNames(Dictionary<Guid, string> people, Dictionary<string, string> agents)
 {
-    public static async Task<AuthorNames> LoadAsync(IQuerySession session, Guid circleId, CancellationToken ct)
+    public static async Task<AuthorNames> LoadAsync(IQuerySession session, Guid orgId, CancellationToken ct)
     {
-        var people = await session.Query<Person>().Where(p => p.CircleId == circleId).ToListAsync(ct);
-        var agents = await session.Query<AgentDefinition>().Where(a => a.CircleId == circleId).ToListAsync(ct);
+        var people = await session.Query<Person>().Where(p => p.OrgId == orgId).ToListAsync(ct);
+        var agents = await session.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToListAsync(ct);
         return new AuthorNames(people.ToDictionary(p => p.Id, p => p.DisplayName), agents.ToDictionary(a => a.Id, a => a.DisplayName));
     }
 

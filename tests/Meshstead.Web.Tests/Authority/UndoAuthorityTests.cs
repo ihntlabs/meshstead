@@ -136,7 +136,7 @@ public class UndoAuthorityTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.CheckpointFamilyAsync();
         var pa = await f.PrivateRoomAsync(fam.Amanda);
         var paThread = await f.StartThreadAsync(fam.Amanda, pa);
-        var study = await f.CreateGroupRoomAsync(fam.Jeff, "Study", [fam.Jeff, fam.Amanda], ["jules"]);
+        var study = await f.CreateSharedRoomAsync(fam.Jeff, "Study", [fam.Jeff, fam.Amanda], ["jules"]);
         var studyThread = await f.StartThreadAsync(fam.Jeff, study);
         // Both of Amanda's turns speak to her alone: both change her own workspace.
         var w = await f.WriteAsync(paThread, fam.Amanda, [fam.Amanda], "a.txt", "w");
@@ -167,7 +167,7 @@ public class UndoAuthorityTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.CheckpointFamilyAsync();
         var pa = await f.PrivateRoomAsync(fam.Amanda);
         var paThread = await f.StartThreadAsync(fam.Amanda, pa);
-        var study = await f.CreateGroupRoomAsync(fam.Jeff, "Study", [fam.Jeff, fam.Amanda], ["jules"]);
+        var study = await f.CreateSharedRoomAsync(fam.Jeff, "Study", [fam.Jeff, fam.Amanda], ["jules"]);
         var studyThread = await f.StartThreadAsync(fam.Jeff, study, "Deploy plan");
         // Two of Amanda's own turns, the later one in the study, still running.
         var w = await f.WriteAsync(paThread, fam.Amanda, [fam.Amanda], "a.txt", "w");

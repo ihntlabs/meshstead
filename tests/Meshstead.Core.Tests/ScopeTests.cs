@@ -9,7 +9,7 @@ public class ScopeTests
         [
             Scope.Person(new PersonId(Guid.NewGuid())),
             Scope.Room(new RoomId(Guid.NewGuid())),
-            Scope.Circle(new CircleId(Guid.NewGuid())),
+            Scope.Org(new OrgId(Guid.NewGuid())),
             Scope.Agent(new AgentId("jules")),
         ];
 
@@ -25,7 +25,7 @@ public class ScopeTests
         var g = Guid.NewGuid();
         Scope.Person(new PersonId(g)).ToString().ShouldBe($"person:{g}");
         Scope.Room(new RoomId(g)).ToString().ShouldBe($"room:{g}");
-        Scope.Circle(new CircleId(g)).ToString().ShouldBe($"circle:{g}");
+        Scope.Org(new OrgId(g)).ToString().ShouldBe($"org:{g}");
         Scope.Agent(new AgentId("jules")).ToString().ShouldBe("agent:jules");
     }
 

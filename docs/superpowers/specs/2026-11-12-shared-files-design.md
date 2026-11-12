@@ -18,15 +18,15 @@ works. In Meshstead today it doesn't, for three reasons:
 3. **The walls are real.** If Sam asked in her private chat, nobody else can reach any of it. That's the
    privacy model working, but there's no way for Sam to hand it over.
 
-Two things answer it: a **files panel** for each chat, and a **shelf** for the circle.
+Two things answer it: a **files panel** for each chat, and a **shelf** for the org.
 
 ## Names: artifacts in code, "Shelf" on screen (*Jeff*)
 
-Under the hood all of this is **artifacts**. "Shelf" is only what the default skin calls the circle's saved
+Under the hood all of this is **artifacts**. "Shelf" is only what the default skin calls the org's saved
 artifacts, so an install can re-skin Meshstead to sound less homey without touching the code.
 
 - **Chat artifact:** a file part in one thread (rich output §2). The files panel lists these.
-- **Saved artifact:** one that a person kept for the circle, with versions, a recipe and its own visibility.
+- **Saved artifact:** one that a person kept for the org, with versions, a recipe and its own visibility.
   The "shelf" is the list of these.
 - **No identifier says "shelf":** not events, documents, routes, storage paths, tool names or test
   names. Those use `SavedArtifact…`, `/api/artifacts/saved`, `artifacts/saved/`, `artifacts_search`, and
@@ -113,7 +113,7 @@ Layout A from the brainstorm: one list, search and quick filters (*Jeff*).
 
 ### What a saved artifact is
 
-A saved artifact belongs to the circle, not to any room. It lives until someone removes it, and deleting the
+A saved artifact belongs to the org, not to any room. It lives until someone removes it, and deleting the
 chat it came from doesn't remove it (*Claude's call*, because the bytes are copied, see below).
 
 | Part | Contents |
@@ -136,18 +136,18 @@ the shelf. Over a limit, the save fails and says which limit.
 ### Who sees an item
 
 Visibility uses the existing model, with no new rule:
-- **"Everyone in the circle":** scope `circle:<id>`.
+- **"Everyone in the org":** scope `org:<id>`.
 - **"Only these people":** scope `person:<saver>` with `SharedWith`.
 - **Guests** see an item only if it's marked guest-visible, and that's off by default.
 - **Tags** on the source (`employer`, `health` and so on) carry over and can't be dropped when saving.
-  Circle tag policy still applies.
+  Org tag policy still applies.
 
 **Widening is a person's act** (the main design: "Promoting an item to a wider scope is an explicit act,
 or one the agent offers"). The save sheet starts at the source file's own visibility, and the saver may
 widen it:
 - **A file from `person:X`** (a private chat or private workspace): only X may save it wider than X.
 - **A file from `room:Y`:** any current member of Y may save it to people who are all members of Y. Saving
-  it wider than Y (to the circle, or to someone outside Y) is allowed for a member of Y. The sheet says
+  it wider than Y (to the org, or to someone outside Y) is allowed for a member of Y. The sheet says
   plainly "People outside this room will see it." (*Jeff*: any member, not admins only.)
 - **A file whose turn read something private** carries that narrower visibility already (the M1c-1 rule).
   Only the person it's private to can widen it.
@@ -206,7 +206,7 @@ Two tools join the default set:
 
 - **`artifacts_search(query, kind?)`:** returns up to 10 items as id, title, note, saver, date, versions,
   recipe file names. It only returns items that **everyone in the turn's audience** may see, through the
-  conversation reader's audience check. In a group room with a guest, the guest-hidden items don't exist
+  conversation reader's audience check. In a shared room with a guest, the guest-hidden items don't exist
   for the agent. This is read-only and needs no approval.
 - **`artifact_open(id, version?)`:** copies the version's file and recipe into the workspace at
   `saved/<slug>/`, and answers with the paths. It re-checks visibility for this turn. It's a workspace
@@ -240,7 +240,7 @@ These are the tests that can fail on the bug they're named for:
   check the speaker instead of the audience, and it goes red.
 - **"Came from":** when the viewer isn't in the source room, there is no room or thread name anywhere in
   the response (the admin-page lesson from M1c-1).
-- **Widening:** saving a `person:X` file to the circle fails for anyone but X, with the existing
+- **Widening:** saving a `person:X` file to the org fails for anyone but X, with the existing
   visibility error; it succeeds for X.
 - **A turn that read something private:** a file it made can't be saved wider than the person it's
   private to, by anyone else.
@@ -279,7 +279,7 @@ These are the tests that can fail on the bug they're named for:
    - Uploads are later work. They'll appear in the panel when they exist.
 4. **"Only these people" is a frozen list.** "Everyone in room Y" means the members of Y at save time,
    written into `SharedWith`. People who join Y later don't gain access. The save sheet lists the names.
-   - **When a saver leaves the circle or becomes a guest,** their items stay. Admins see each one on an
+   - **When a saver leaves the org or becomes a guest,** their items stay. Admins see each one on an
      admin list, using the M1c-1 pattern: a random handle, and "Hidden" when the admin can't see it. Admins
      can remove it without seeing it. Nobody can widen it.
 5. **Widening a room's file** (*Jeff*): any current member of the room may, with the warning. See §2.

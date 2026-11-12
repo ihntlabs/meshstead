@@ -2,14 +2,14 @@ using System.Data.Common;
 using System.Text;
 using JasperFx;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead.Tools;
 
 /// <summary>
 /// The one place lists are read and written. A turn sees only the lists that everyone it speaks to may see
-/// (<see cref="VisibilityPolicy.UsableFor"/> against the circle as it is now), and a list is always found by name
-/// among those. People and rooms reach it only as a <see cref="CircleSnapshot"/>: it never loads a room or a person.
+/// (<see cref="VisibilityPolicy.UsableFor"/> against the org as it is now), and a list is always found by name
+/// among those. People and rooms reach it only as a <see cref="OrgSnapshot"/>: it never loads a room or a person.
 /// Registered scoped: one per tool call.
 /// <para>
 /// A list is shared storage, like a workspace (Task 12d): every change records on the list the tags of what the changing
@@ -19,7 +19,7 @@ namespace Meshstead.Tools;
 /// (<see cref="GuestBlocked"/>): a change's answer can say what is on it.
 /// </para>
 /// </summary>
-public sealed class ListStore(IDocumentSession session, ICircleSnapshotSource snapshots, ToolCallScope call)
+public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snapshots, ToolCallScope call)
 {
     public const int MaxNameChars = 100;
     public const int MaxItemChars = 500;
@@ -47,7 +47,7 @@ public sealed class ListStore(IDocumentSession session, ICircleSnapshotSource sn
     public static string KeyFor(string name) => name.Trim().Normalize(NormalizationForm.FormC).ToLowerInvariant();
 
     /// <summary>
-    /// The lists in the turn's circle whose scope every person in the turn's audience may see, by name. A list whose
+    /// The lists in the turn's org whose scope every person in the turn's audience may see, by name. A list whose
     /// scope can't be read is never visible.
     /// </summary>
     public async Task<IReadOnlyList<SharedList>> VisibleAsync(TurnContext ctx, CancellationToken ct) =>
@@ -90,7 +90,7 @@ public sealed class ListStore(IDocumentSession session, ICircleSnapshotSource sn
         CancellationToken ct) =>
         WriteAsync(async () =>
         {
-            var (circle, visible) = await LoadVisibleAsync(ctx, ct);
+            var (org, visible) = await LoadVisibleAsync(ctx, ct);
             var lookup = Find(ctx, visible, name);
             if (lookup.Unclear) return ListChange.Of(ListChangeKind.Unclear, null, lookup.SameName);
 
@@ -101,11 +101,11 @@ public sealed class ListStore(IDocumentSession session, ICircleSnapshotSource sn
                 var home = HomeScope(ctx);
                 if (expected != home) return ListChange.Of(ListChangeKind.Changed, null);
                 // Fail closed: never make a list that the people this turn speaks to could not all read.
-                if (!VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(home), circle)) return ListChange.Of(ListChangeKind.NotHere, null);
+                if (!VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(home), org)) return ListChange.Of(ListChangeKind.NotHere, null);
                 list = new SharedList
                 {
                     Id = Guid.NewGuid(),
-                    CircleId = ctx.Circle.Value,
+                    OrgId = ctx.Org.Value,
                     Name = name.Trim(),
                     NameKey = KeyFor(name),
                     Scope = home.ToString(),
@@ -216,7 +216,7 @@ public sealed class ListStore(IDocumentSession session, ICircleSnapshotSource sn
 
     /// <summary>
     /// A write that lost to another: the list's version moved on (optimistic concurrency), or the unique index on
-    /// (circle, scope, name) refused a second list of the same name.
+    /// (org, scope, name) refused a second list of the same name.
     /// </summary>
     private static bool IsLostRace(Exception e)
     {
@@ -229,16 +229,16 @@ public sealed class ListStore(IDocumentSession session, ICircleSnapshotSource sn
         return false;
     }
 
-    private async Task<(CircleSnapshot Circle, IReadOnlyList<SharedList> Lists)> LoadVisibleAsync(TurnContext ctx, CancellationToken ct)
+    private async Task<(OrgSnapshot Org, IReadOnlyList<SharedList> Lists)> LoadVisibleAsync(TurnContext ctx, CancellationToken ct)
     {
-        var circle = await snapshots.GetAsync(ctx.Circle, ct);
-        var all = await session.Query<SharedList>().Where(l => l.CircleId == ctx.Circle.Value).ToListAsync(ct);
+        var org = await snapshots.GetAsync(ctx.Org, ct);
+        var all = await session.Query<SharedList>().Where(l => l.OrgId == ctx.Org.Value).ToListAsync(ct);
         var visible = all
-            .Where(l => Scope.TryParse(l.Scope, out var s) && VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(s), circle))
+            .Where(l => Scope.TryParse(l.Scope, out var s) && VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(s), org))
             .OrderBy(l => l.NameKey, StringComparer.Ordinal)
             .ThenBy(l => l.Scope, StringComparer.Ordinal)
             .ToList();
-        return (circle, visible);
+        return (org, visible);
     }
 
     private static ListLookup Find(TurnContext ctx, IReadOnlyList<SharedList> visible, string name)

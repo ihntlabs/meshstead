@@ -1,4 +1,4 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 
@@ -48,17 +48,17 @@ public class StoredEnumTests
 
     [Theory]
     [InlineData(RoomKind.Private, 0)] // Room
-    [InlineData(RoomKind.Group, 1)]
+    [InlineData(RoomKind.Shared, 1)]
     public void room_kind_numbers_never_change(RoomKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
-    [InlineData(CircleRole.Admin, 0)] // Person
-    [InlineData(CircleRole.Member, 1)]
-    [InlineData(CircleRole.Guest, 2)]
-    public void circle_role_numbers_never_change(CircleRole value, int stored) => ((int)value).ShouldBe(stored);
+    [InlineData(OrgRole.Admin, 0)] // Person
+    [InlineData(OrgRole.Member, 1)]
+    [InlineData(OrgRole.Guest, 2)]
+    public void org_role_numbers_never_change(OrgRole value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
-    [InlineData(VisibilityPreset.Open, 0)] // Circle
+    [InlineData(VisibilityPreset.Open, 0)] // Org
     [InlineData(VisibilityPreset.PrivateByDefault, 1)]
     [InlineData(VisibilityPreset.Roommates, 2)]
     public void visibility_preset_numbers_never_change(VisibilityPreset value, int stored) => ((int)value).ShouldBe(stored);

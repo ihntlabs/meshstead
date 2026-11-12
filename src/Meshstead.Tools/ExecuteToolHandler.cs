@@ -277,7 +277,7 @@ public static class ExecuteToolHandler
         IServiceScopeFactory scopes, ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
     {
         var id = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
-        // Never throws: a circle that can't be read makes it visible to nobody.
+        // Never throws: an org that can't be read makes it visible to nobody.
         var final = await FinalAsync(cut, cmd, scopes, logger, ct);
         try
         {
@@ -285,7 +285,7 @@ public static class ExecuteToolHandler
             var artifact = new Artifact
             {
                 Id = id,
-                CircleId = ctx.Circle.Value,
+                OrgId = ctx.Org.Value,
                 Kind = Artifact.ToolResult,
                 Name = cmd.Call.Tool,
                 Scope = final.Scope,
@@ -398,7 +398,7 @@ public static class ExecuteToolHandler
 
     /// <summary>
     /// <paramref name="done"/> for exactly those the turn spoke to who may see it by itself (<see cref="TurnOutputs"/>),
-    /// judged against the circle as it is now. When the circle can't be read, it is visible to nobody. A message too
+    /// judged against the org as it is now. When the org can't be read, it is visible to nobody. A message too
     /// malformed to give a context is answered as it is: its answer is fixed text.
     /// </summary>
     private static async Task<ToolExecuted> NarrowedAsync(ToolExecuted done, ExecuteTool cmd, IServiceScopeFactory scopes, ILogger logger, CancellationToken ct)
@@ -408,8 +408,8 @@ public static class ExecuteToolHandler
         try
         {
             await using var s = scopes.CreateAsyncScope();
-            var circle = await s.ServiceProvider.GetRequiredService<Meshstead.Circles.ICircleSnapshotSource>().GetAsync(ctx.Circle, ct);
-            return With(done, TurnOutputs.For(own, ctx, [], readPrivate: true, circle));
+            var org = await s.ServiceProvider.GetRequiredService<Meshstead.Orgs.IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
+            return With(done, TurnOutputs.For(own, ctx, [], readPrivate: true, org));
         }
         catch (Exception e)
         {

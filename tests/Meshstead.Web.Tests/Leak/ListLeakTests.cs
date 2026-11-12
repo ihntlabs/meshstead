@@ -21,8 +21,8 @@ public class ListLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_group_turn_never_reads_a_private_list()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["list_read"]);
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "Todo", fam.Jeff, "ring for Amanda");
+        var org = await f.OrgOfAsync(fam.Jeff);
+        await f.SeedListAsync(org, $"person:{fam.Jeff}", "Todo", fam.Jeff, "ring for Amanda");
 
         f.Model.Script(
             new FakeStep(Calls: [new FakeCall("c1", "list_read", "{}"), new FakeCall("c2", "list_read", """{"name":"Todo"}""")]),
@@ -40,10 +40,10 @@ public class ListLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task reading_another_rooms_list_keeps_that_rooms_scope()
     {
         var fam = await f.FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        var k = await f.CreateGroupRoomAsync(fam.Jeff, "Just me", [fam.Jeff], ["jules"]);
-        await f.SeedListAsync(circle, $"room:{k}", "Plans", fam.Jeff, "camping");
-        var jeffAlone = new Where(circle, fam.PJ, fam.Jeff, [fam.Jeff]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var k = await f.CreateSharedRoomAsync(fam.Jeff, "Just me", [fam.Jeff], ["jules"]);
+        await f.SeedListAsync(org, $"room:{k}", "Plans", fam.Jeff, "camping");
+        var jeffAlone = new Where(org, fam.PJ, fam.Jeff, [fam.Jeff]);
 
         var reply = await f.ExecutedListAsync(jeffAlone.ListCall("list_read", Args(new { name = "Plans" })));
 
@@ -58,10 +58,10 @@ public class ListLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task reading_without_a_name_returns_only_home_lists()
     {
         var fam = await f.FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "Todo", fam.Jeff, "call the vet");
-        await f.SeedListAsync(circle, $"room:{fam.G}", "Shopping", fam.Amanda, "oat milk");
-        var jeffAlone = new Where(circle, fam.PJ, fam.Jeff, [fam.Jeff]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        await f.SeedListAsync(org, $"person:{fam.Jeff}", "Todo", fam.Jeff, "call the vet");
+        await f.SeedListAsync(org, $"room:{fam.G}", "Shopping", fam.Amanda, "oat milk");
+        var jeffAlone = new Where(org, fam.PJ, fam.Jeff, [fam.Jeff]);
 
         var reply = await f.ExecutedListAsync(jeffAlone.ListCall("list_read", "{}"));
 
@@ -78,11 +78,11 @@ public class ListLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_removed_member_no_longer_reads_the_rooms_list()
     {
         var fam = await f.FamilyAsync();
-        var circle = await f.CircleOfAsync(fam.Jeff);
-        var k = await f.CreateGroupRoomAsync(fam.Jeff, "Planning", [fam.Jeff, fam.Amanda], ["jules"]);
-        await f.SeedListAsync(circle, $"room:{k}", "Plans", fam.Jeff, "surprise party");
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var k = await f.CreateSharedRoomAsync(fam.Jeff, "Planning", [fam.Jeff, fam.Amanda], ["jules"]);
+        await f.SeedListAsync(org, $"room:{k}", "Plans", fam.Jeff, "surprise party");
         var pa = await f.PrivateRoomAsync(fam.Amanda);
-        var amandaAlone = new Where(circle, pa, fam.Amanda, [fam.Amanda]);
+        var amandaAlone = new Where(org, pa, fam.Amanda, [fam.Amanda]);
 
         var before = await f.ExecutedListAsync(amandaAlone.ListCall("list_read", Args(new { name = "Plans" })));
         before.Outcome.ShouldBe(ToolOutcome.Succeeded);

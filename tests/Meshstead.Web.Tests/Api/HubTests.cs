@@ -303,7 +303,7 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task someone_added_mid_turn_gets_none_of_that_turns_stream()
     {
         var fam = await f.FamilyAsync(provider: "fake");
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         f.Model.Reply = _ => "hello there friend"; // three chunks
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

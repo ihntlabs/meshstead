@@ -14,7 +14,7 @@ public sealed class Artifact
 
     /// <summary>For a tool result, <see cref="ToolRun.IdFor"/> its turn and call: a call run again keeps the same artifact.</summary>
     public string Id { get; set; } = "";
-    public Guid CircleId { get; set; }
+    public Guid OrgId { get; set; }
     public string Kind { get; set; } = ToolResult;
 
     /// <summary>What it is, for people: for a tool result, the tool's name.</summary>

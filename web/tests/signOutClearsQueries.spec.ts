@@ -5,8 +5,8 @@ import { queryClient } from '@/shared/query/client'
 import { keys } from '@/shared/query/keys'
 import { flush, stubApi, stubApiDeferred } from './helpers'
 
-const jeff = { personId: 'p1', displayName: 'Jeff', role: 'Admin' as const, circleName: 'Johnsons' }
-const amanda = { personId: 'p2', displayName: 'Amanda', role: 'Member' as const, circleName: 'Johnsons' }
+const jeff = { personId: 'p1', displayName: 'Jeff', role: 'Admin' as const, orgName: 'Johnsons' }
+const amanda = { personId: 'p2', displayName: 'Amanda', role: 'Member' as const, orgName: 'Johnsons' }
 
 /** What the signed-in person's pages would have cached: their own rules, and (an admin's) everyone's. */
 function cacheJeffsAnswers() {

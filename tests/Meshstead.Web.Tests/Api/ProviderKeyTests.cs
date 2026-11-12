@@ -72,7 +72,7 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_admin_saves_a_key_and_the_directory_resolves_it()
     {
-        var admin = (await f.SetupCircleAsync()).PersonId;
+        var admin = (await f.SetupOrgAsync()).PersonId;
 
         await SaveAsync(admin);
 
@@ -111,7 +111,7 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task the_stored_document_holds_only_ciphertext()
     {
-        var admin = (await f.SetupCircleAsync()).PersonId;
+        var admin = (await f.SetupOrgAsync()).PersonId;
         await SaveAsync(admin);
 
         await using var q = f.Query();
@@ -127,7 +127,7 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task configuration_wins_over_a_stored_provider_of_the_same_name()
     {
-        var admin = (await f.SetupCircleAsync()).PersonId;
+        var admin = (await f.SetupOrgAsync()).PersonId;
         const string sentence = "'echo' is set in the server's configuration and can't be changed here.";
 
         (await SaveAsync(admin, "echo", expect: 409)).ShouldContain(sentence);
@@ -148,7 +148,7 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task saving_without_a_key_keeps_the_old_one()
     {
-        var admin = (await f.SetupCircleAsync()).PersonId;
+        var admin = (await f.SetupOrgAsync()).PersonId;
         await SaveAsync(admin);
 
         await SaveAsync(admin, key: null, baseUrl: "https://elsewhere.test/v1");
@@ -163,7 +163,7 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_new_provider_needs_a_key()
     {
-        var admin = (await f.SetupCircleAsync()).PersonId;
+        var admin = (await f.SetupOrgAsync()).PersonId;
         await SaveAsync(admin, key: null, expect: 400);
         await SaveAsync(admin, key: "", expect: 400);
         (await Directory.FindAsync("deepseek", CancellationToken.None)).ShouldBeNull();
@@ -172,7 +172,7 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_short_key_shows_no_last_four()
     {
-        var admin = (await f.SetupCircleAsync()).PersonId;
+        var admin = (await f.SetupOrgAsync()).PersonId;
         await SaveAsync(admin, key: "short-key");
 
         var view = await ViewAsync(admin, "deepseek");
@@ -183,7 +183,7 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_key_too_short_to_scrub_is_refused()
     {
-        var admin = (await f.SetupCircleAsync()).PersonId;
+        var admin = (await f.SetupOrgAsync()).PersonId;
         var tooShort = new string('k', ProviderErrors.MinScrubbedLength - 1);
 
         (await SaveAsync(admin, key: tooShort, expect: 400)).ShouldContain("A key is at least 8 characters.");
@@ -200,7 +200,7 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("abcdefghijkl", "ijkl")]  // 12 characters
     public async Task the_last_four_show_from_twelve_characters(string key, string? last4)
     {
-        var admin = (await f.SetupCircleAsync()).PersonId;
+        var admin = (await f.SetupOrgAsync()).PersonId;
         await SaveAsync(admin, key: key);
 
         var view = await ViewAsync(admin, "deepseek");
@@ -240,7 +240,7 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("deepseek", "/v1")]
     public async Task a_bad_name_or_address_is_rejected(string name, string baseUrl)
     {
-        var admin = (await f.SetupCircleAsync()).PersonId;
+        var admin = (await f.SetupOrgAsync()).PersonId;
         await SaveAsync(admin, name, baseUrl: baseUrl, expect: 400);
         (await Directory.ListAsync(CancellationToken.None)).Where(p => p.Source == "stored").ShouldBeEmpty();
     }
@@ -248,7 +248,7 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_unknown_kind_is_rejected()
     {
-        var admin = (await f.SetupCircleAsync()).PersonId;
+        var admin = (await f.SetupOrgAsync()).PersonId;
         await PutAsync(admin, "deepseek", new { kind = "echo", baseUrl = StubUrl, apiKey = Key }, 400);
     }
 

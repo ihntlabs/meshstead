@@ -17,7 +17,7 @@ public sealed record StandingApprovalView(Guid Id, string Tool, string Label, st
         {
             ScopeKind.Person => own,
             ScopeKind.Room when Guid.TryParse(scope.Id, out var room) => roomNames.GetValueOrDefault(room, "A room"),
-            ScopeKind.Circle => "Everyone's things",
+            ScopeKind.Org => "Everyone's things",
             _ => "Somewhere that can't be named",
         };
 

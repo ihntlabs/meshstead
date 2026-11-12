@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.AI;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -85,7 +85,7 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(admin);
-            s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { onlyTo } } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { onlyTo } } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
 
@@ -191,7 +191,7 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_admin_who_cannot_see_the_card_cannot_deny_it()
     {
         var fam = await FamilyAsync();
-        var dee = (await f.AddPersonAsync(fam.Jeff, "Dee", Meshstead.Circles.CircleRole.Admin)).PersonId;
+        var dee = (await f.AddPersonAsync(fam.Jeff, "Dee", Meshstead.Orgs.OrgRole.Admin)).PersonId;
         // No tag rules yet: the health note is visible to both, so it is in the prompt.
         await f.SeedMessageAsync(fam.GThread, fam.Amanda, "my appointment is on Tuesday", tags: ["health"]);
         var asked = await AskAsync(fam.Amanda, fam.GThread, "danger_tool");
@@ -284,7 +284,7 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_card_made_with_someone_the_circle_does_not_know_counts_them_as_a_guest()
+    public async Task a_card_made_with_someone_the_org_does_not_know_counts_them_as_a_guest()
     {
         // The same reading as the call's own (ToolSends.AudienceHasGuest): when in doubt, someone is a guest.
         var fam = await FamilyAsync();
@@ -493,10 +493,10 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         amanda.Received.Select(r => r.Name).ShouldNotContain("approvalDecidedForYou");
     }
 
-    /// <summary>Removes <paramref name="person"/> from the room the moment the turn's loader reads the circle, so it commits between the load and the write.</summary>
-    private sealed class LeavesDuringLoad(ICircleSnapshotSource inner, IDocumentStore store, Guid roomId, Guid person) : ICircleSnapshotSource
+    /// <summary>Removes <paramref name="person"/> from the room the moment the turn's loader reads the org, so it commits between the load and the write.</summary>
+    private sealed class LeavesDuringLoad(IOrgSnapshotSource inner, IDocumentStore store, Guid roomId, Guid person) : IOrgSnapshotSource
     {
-        public async Task<Meshstead.Circles.CircleSnapshot> GetAsync(CircleId circle, CancellationToken ct)
+        public async Task<Meshstead.Orgs.OrgSnapshot> GetAsync(OrgId org, CancellationToken ct)
         {
             await using (var session = store.LightweightSession())
             {
@@ -505,7 +505,7 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
                 session.Store(room);
                 await session.SaveChangesAsync(ct);
             }
-            return await inner.GetAsync(circle, ct);
+            return await inner.GetAsync(org, ct);
         }
     }
 
@@ -526,7 +526,7 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var services = f.Host.Services;
         var store = services.GetRequiredService<IDocumentStore>();
         await using var scope = services.CreateAsyncScope();
-        var snapshots = new LeavesDuringLoad(scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>(), store, fam.G, fam.Amanda);
+        var snapshots = new LeavesDuringLoad(scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>(), store, fam.G, fam.Amanda);
 
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
             await ToolApprovalNeededHandler.Handle(new ToolApprovalNeeded(fam.GThread, turn, 1, "c1", "danger_tool can't be undone.", $"person:{fam.Amanda}"),

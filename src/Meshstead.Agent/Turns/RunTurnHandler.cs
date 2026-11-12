@@ -1,7 +1,7 @@
 using Marten;
 using Microsoft.Extensions.Logging;
 using Meshstead.Agents;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Wolverine;
 
@@ -18,7 +18,7 @@ public static class RunTurnHandler
     public static async Task<OutgoingMessages> Handle(
         RunTurn cmd,
         IDocumentStore store,
-        ICircleSnapshotSource snapshots,
+        IOrgSnapshotSource snapshots,
         ITurnNotifier notifier,
         TurnWriter writer,
         TurnSettings settings,
@@ -41,17 +41,17 @@ public static class RunTurnHandler
             }
 
             var agent = await q.LoadAsync<AgentDefinition>(cmd.Agent, ct);
-            if (agent is null || agent.CircleId != room.CircleId)
+            if (agent is null || agent.OrgId != room.OrgId)
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: agent {Agent} not found.", cmd.TriggerMessageId, cmd.Agent);
                 await LeaveTheLineAsync(cmd, writer, ct);
                 return [];
             }
 
-            var circle = await snapshots.GetAsync(new CircleId(room.CircleId), ct);
+            var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
             try
             {
-                ctx = TurnContextBuilder.Build(trigger, room, circle, agentId);
+                ctx = TurnContextBuilder.Build(trigger, room, org, agentId);
             }
             catch (InvalidOperationException e)
             {
@@ -60,7 +60,7 @@ public static class RunTurnHandler
                 return [];
             }
 
-            agentNames = (await q.Query<AgentDefinition>().Where(a => a.CircleId == room.CircleId).ToListAsync(ct))
+            agentNames = (await q.Query<AgentDefinition>().Where(a => a.OrgId == room.OrgId).ToListAsync(ct))
                 .ToDictionary(a => a.Id, a => a.DisplayName);
         }
 

@@ -1,9 +1,9 @@
-namespace Meshstead.Circles;
+namespace Meshstead.Orgs;
 
 public enum VisibilityPreset { Open, PrivateByDefault, Roommates }
 
-/// <summary>A group of people sharing an install. v1 serves one circle per install.</summary>
-public sealed class Circle
+/// <summary>A group of people sharing an install. v1 serves one org per install.</summary>
+public sealed class Org
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "";

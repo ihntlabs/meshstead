@@ -1,5 +1,5 @@
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;
 using Meshstead.Web.Tests.Api;
@@ -49,7 +49,7 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake");
         await f.SetContextWindowAsync(1_000);
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Jeff's corner", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Jeff's corner", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         await f.SeedLongAsync(thread, fam.Jeff);
         // The answer reports a small input: true of what Jeff's prompt held, not of what Amanda's will.
@@ -104,7 +104,7 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             var amanda = (await session.LoadAsync<Person>(fam.Amanda)).ShouldNotBeNull();
-            amanda.Role = CircleRole.Guest;
+            amanda.Role = OrgRole.Guest;
             session.Store(amanda);
             await session.SaveChangesAsync();
         }
@@ -141,7 +141,7 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake");
         await f.SetContextWindowAsync(1_000);
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Jeff's corner", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Jeff's corner", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         await f.SeedLongAsync(thread, fam.Jeff);
         f.Model.Script(new FakeStep("SUMMARY-JEFF"), new FakeStep("answer"));
@@ -159,7 +159,7 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
-            s.Put.Json(new[] { new { tag = "kids", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "kids", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });

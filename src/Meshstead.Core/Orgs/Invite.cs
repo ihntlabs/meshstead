@@ -1,7 +1,7 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
 
-namespace Meshstead.Circles;
+namespace Meshstead.Orgs;
 
 /// <summary>A one-time code that lets a person register a passkey. The id is the code.</summary>
 public sealed class Invite

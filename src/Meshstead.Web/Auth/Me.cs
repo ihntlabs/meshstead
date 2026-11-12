@@ -1,6 +1,6 @@
 using System.Security.Claims;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
@@ -11,7 +11,7 @@ public static class MeEndpoint
     public static async Task<MeResponse> Get(ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
     {
         var person = await session.LoadCallerAsync(user, ct);
-        var circle = await session.LoadAsync<Circle>(person.CircleId, ct);
-        return new MeResponse(person.Id, person.DisplayName, person.Role, circle?.Name ?? "");
+        var org = await session.LoadAsync<Org>(person.OrgId, ct);
+        return new MeResponse(person.Id, person.DisplayName, person.Role, org?.Name ?? "");
     }
 }

@@ -2,7 +2,7 @@ namespace Meshstead.Rooms;
 
 public enum AuthorKind { Person, Agent }
 
-public sealed record ThreadStarted(Guid ThreadId, Guid RoomId, Guid CircleId, string Title, Guid StartedBy);
+public sealed record ThreadStarted(Guid ThreadId, Guid RoomId, Guid OrgId, string Title, Guid StartedBy);
 
 /// <summary>
 /// A message in a thread. <see cref="AuthorId"/> is a PersonId (as a guid string) or an AgentId slug,
@@ -13,7 +13,7 @@ public sealed record MessagePosted(
     Guid MessageId,
     Guid ThreadId,
     Guid RoomId,
-    Guid CircleId,
+    Guid OrgId,
     AuthorKind AuthorKind,
     string AuthorId,
     string Text,

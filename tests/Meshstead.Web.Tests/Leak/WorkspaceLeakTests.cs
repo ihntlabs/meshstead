@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
@@ -42,17 +42,17 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(admin);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = people } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = people } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
 
     private async Task SetPeopleAsync(Guid admin, Guid room, params Guid[] people) =>
         await f.Host.Scenario(s => { s.AsPerson(admin); s.Put.Json(people).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
 
-    private async Task<Guid> CircleAsync(Guid thread)
+    private async Task<Guid> OrgAsync(Guid thread)
     {
         await using var q = f.Query();
-        return (await q.LoadAsync<ConversationThread>(thread))!.CircleId;
+        return (await q.LoadAsync<ConversationThread>(thread))!.OrgId;
     }
 
     /// <summary>A call as the agent module sends it: <paramref name="tags"/> are what its turn had read.</summary>
@@ -61,7 +61,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var t = turn ?? Guid.NewGuid();
         return new ExecuteTool(thread, t, 1, new ToolCall("c1", tool, args),
-            new TurnContextWire(await CircleAsync(thread), room, thread, speaker, [.. audience], "jules", t),
+            new TurnContextWire(await OrgAsync(thread), room, thread, speaker, [.. audience], "jules", t),
             DateTimeOffset.UtcNow.AddMinutes(1), BudgetSeconds: 210, SourceTags: [.. tags ?? []], AudienceHasGuest: guest);
     }
 
@@ -222,7 +222,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         ran.Tags.ShouldContain("work");
 
         // The same for read_file, on another workspace with no taint yet.
-        var other = await f.CreateGroupRoomAsync(fam.Jeff, "Shed", [fam.Jeff, fam.Amanda], ["jules"]);
+        var other = await f.CreateSharedRoomAsync(fam.Jeff, "Shed", [fam.Jeff, fam.Amanda], ["jules"]);
         var otherThread = await f.StartThreadAsync(fam.Jeff, other);
         var shed = RoomWorkspace(other);
         Sandbox.Files[shed.Key] = new() { ["plan.txt"] = "nothing yet" };
@@ -298,12 +298,12 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
         await using var scope = f.Host.Services.CreateAsyncScope();
-        var circle = await scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>().GetAsync(new CircleId(await CircleAsync(fam.GThread)), default);
-        circle.People[new PersonId(fam.Gus)].ShouldBe(CircleRole.Guest);
+        var org = await scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>().GetAsync(new OrgId(await OrgAsync(fam.GThread)), default);
+        org.People[new PersonId(fam.Gus)].ShouldBe(OrgRole.Guest);
 
         var record = Visibility.Of(Scope.Room(new RoomId(fam.G)));
         record.GuestVisible.ShouldBeFalse();
-        VisibilityPolicy.CanSee(new PersonId(fam.Gus), record, circle).ShouldBeTrue();
+        VisibilityPolicy.CanSee(new PersonId(fam.Gus), record, org).ShouldBeTrue();
     }
 
     [Fact]
@@ -363,7 +363,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "save the plan");
         Sandbox.Files[JeffsKey(fam)]["plan.txt"].ShouldBe("4242");
 
-        var bench = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var bench = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var (read, next) = await AskInNewThreadAsync(fam.Jeff, bench, "read_file", PathArgs("plan.txt"));
 
         read.Content.ShouldBe("4242");
@@ -378,7 +378,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         // A room that holds only Jeff, so his command runs in his own workspace. The token is only in the command.
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
         f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", CommandArgs("echo token-5150 > notes.txt"))]), new FakeStep("done"));
         await f.PostAndWaitAsync(fam.Jeff, thread, "@jules write my notes");
@@ -398,9 +398,9 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         // Nor does the reader hand it to anything else that reads the history for this audience (a summary, say).
         await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
         await using var scope = f.Host.Services.CreateAsyncScope();
-        var circle = await scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>().GetAsync(new CircleId(await CircleAsync(thread)), default);
+        var org = await scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>().GetAsync(new OrgId(await OrgAsync(thread)), default);
         var context = await new MartenConversationReader(session).ReadContextAsync(new ThreadId(thread),
-            new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) }, circle, default);
+            new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) }, org, default);
         var call = context.Steps.ShouldHaveSingleItem().Calls.ShouldHaveSingleItem();
         call.Withheld.ShouldBeTrue();
         call.ArgumentsJson.ShouldNotContain("token-5150");
@@ -434,7 +434,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>A new room with Jeff and Amanda in it, and a thread there.</summary>
     private async Task<(Guid Room, Guid Thread)> RoomAsync(Family fam, string name)
     {
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, name, [fam.Jeff, fam.Amanda], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, name, [fam.Jeff, fam.Amanda], ["jules"]);
         return (room, await f.StartThreadAsync(fam.Jeff, room));
     }
 

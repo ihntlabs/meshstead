@@ -551,7 +551,7 @@ public static class CompactionTestData
         await using var session = f.Host.DocumentStore().LightweightSession();
         var thread = (await session.LoadAsync<ConversationThread>(threadId)).ShouldNotBeNull();
         var version = (await session.Events.FetchStreamStateAsync(threadId)).ShouldNotBeNull().Version;
-        session.Events.Append(threadId, new ThreadCompacted(Guid.NewGuid(), threadId, thread.RoomId, thread.CircleId, Guid.NewGuid(), "jules",
+        session.Events.Append(threadId, new ThreadCompacted(Guid.NewGuid(), threadId, thread.RoomId, thread.OrgId, Guid.NewGuid(), "jules",
             [.. audience.Order()], builtWithGuest, version, text, [.. tags], null, DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
     }

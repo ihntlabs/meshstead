@@ -9,13 +9,13 @@ export const keys = {
   people: {
     /** Everyone's people list: the people page, and the pick lists on pages that build rooms or agents. */
     root: () => ['people'] as const,
-    /** Everyone in the circle. */
+    /** Everyone in the org. */
     all: () => ['people', 'all'] as const,
   },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */
     root: () => ['agents'] as const,
-    /** Every agent in the circle: the agents page, and the pick list when building a room. */
+    /** Every agent in the org: the agents page, and the pick list when building a room. */
     all: () => ['agents', 'all'] as const,
   },
   providers: {

@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -29,7 +29,7 @@ public class PasskeyEndpointTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task register_options_require_valid_invite()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var used = await f.AddPersonAsync(setup.PersonId, "Amanda");
         var expired = await f.AddPersonAsync(setup.PersonId, "Gus");
         await EditInvite(used.InviteCode, i => i.UsedAt = DateTimeOffset.UtcNow);
@@ -44,7 +44,7 @@ public class PasskeyEndpointTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task register_options_for_valid_invite_return_challenge()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var result = await RegisterOptions(setup.InviteCode, 200);
 
         using var json = JsonDocument.Parse(await result.ReadAsTextAsync());
@@ -56,7 +56,7 @@ public class PasskeyEndpointTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task register_rejects_invalid_invite_before_any_ceremony()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         await EditInvite(setup.InviteCode, i => i.UsedAt = DateTimeOffset.UtcNow);
         await f.Host.Scenario(s =>
         {
@@ -68,7 +68,7 @@ public class PasskeyEndpointTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task signin_options_return_challenge()
     {
-        await f.SetupCircleAsync();
+        await f.SetupOrgAsync();
         var result = await f.Host.Scenario(s => { s.Post.Url("/api/auth/passkey/signin/options"); s.StatusCodeShouldBe(200); });
         using var json = JsonDocument.Parse(await result.ReadAsTextAsync());
         json.RootElement.GetProperty("challenge").GetString().ShouldNotBeNullOrEmpty();
@@ -78,7 +78,7 @@ public class PasskeyEndpointTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task signin_with_garbage_credential_is_401()
     {
-        await f.SetupCircleAsync();
+        await f.SetupOrgAsync();
         await f.Host.Scenario(s =>
         {
             s.Post.Json(new { credential = new { id = "x" } }).ToUrl("/api/auth/passkey/signin");
@@ -89,19 +89,19 @@ public class PasskeyEndpointTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task me_requires_auth()
     {
-        await f.SetupCircleAsync();
+        await f.SetupOrgAsync();
         await f.Host.Scenario(s => { s.Get.Url("/api/me"); s.StatusCodeShouldBe(401); });
     }
 
     [Fact]
     public async Task me_returns_person()
     {
-        var setup = await f.SetupCircleAsync("Jeff", "Johnsons");
+        var setup = await f.SetupOrgAsync("Jeff", "Johnsons");
         var result = await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Get.Url("/api/me"); });
         using var json = JsonDocument.Parse(await result.ReadAsTextAsync());
         json.RootElement.GetProperty("personId").GetGuid().ShouldBe(setup.PersonId);
         json.RootElement.GetProperty("displayName").GetString().ShouldBe("Jeff");
         json.RootElement.GetProperty("role").GetString().ShouldBe("Admin");
-        json.RootElement.GetProperty("circleName").GetString().ShouldBe("Johnsons");
+        json.RootElement.GetProperty("orgName").GetString().ShouldBe("Johnsons");
     }
 }

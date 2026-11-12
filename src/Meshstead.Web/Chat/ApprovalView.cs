@@ -1,11 +1,11 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Web.Chat;
 
 /// <summary>
 /// An approval card as one person sees it. <see cref="Target"/> is what the call acts on: <c>"person"</c>,
-/// <c>"room"</c> or <c>"circle"</c> (<c>"unknown"</c> for one that cannot be placed). <see cref="CanApprove"/> and
+/// <c>"room"</c> or <c>"org"</c> (<c>"unknown"</c> for one that cannot be placed). <see cref="CanApprove"/> and
 /// <see cref="CanDeny"/> are what the caller may do, from <see cref="ApprovalAuthority.For"/>. <see cref="TurnKey"/>,
 /// <see cref="StandingKey"/> and <see cref="StandingLabel"/> are what the card could be widened to (null: not offered), and
 /// <see cref="TurnLabel"/> the words for what the turn would cover (null: the card does not offer the turn);
@@ -19,13 +19,13 @@ public sealed record ApprovalView(Guid TurnId, string CallId, string Agent, stri
     /// <summary>
     /// The card for <paramref name="viewer"/>, or null when they may not see it (<see cref="ApprovalAuthority.CanSeeCard"/>).
     /// </summary>
-    public static ApprovalView? For(PersonId viewer, PendingApproval a, RoomId threadRoom, CircleSnapshot circle, string ownerName)
+    public static ApprovalView? For(PersonId viewer, PendingApproval a, RoomId threadRoom, OrgSnapshot org, string ownerName)
     {
-        if (!ApprovalAuthority.CanSeeCard(viewer, a, threadRoom, circle)) return null;
-        var (approve, deny) = ApprovalAuthority.For(viewer, a, threadRoom, circle);
+        if (!ApprovalAuthority.CanSeeCard(viewer, a, threadRoom, org)) return null;
+        var (approve, deny) = ApprovalAuthority.For(viewer, a, threadRoom, org);
         return new ApprovalView(a.TurnId, a.CallId, a.Agent, a.Tool, a.ArgumentsJson, a.Reason, a.Owner, ownerName,
             TargetKind(a.Target), approve, deny, a.RequestedAt, a.ExpiresAt, a.TurnKey, a.StandingKey, a.StandingLabel,
-            ApprovalAuthority.MayAllowForTurn(viewer, a, threadRoom, circle), ApprovalAuthority.MayAlwaysAllow(viewer, a, threadRoom, circle),
+            ApprovalAuthority.MayAllowForTurn(viewer, a, threadRoom, org), ApprovalAuthority.MayAlwaysAllow(viewer, a, threadRoom, org),
             a.TurnLabel);
     }
 
@@ -36,7 +36,7 @@ public sealed record ApprovalView(Guid TurnId, string CallId, string Agent, stri
         {
             ScopeKind.Person => "person",
             ScopeKind.Room => "room",
-            ScopeKind.Circle => "circle",
+            ScopeKind.Org => "org",
             _ => "unknown",
         };
 }

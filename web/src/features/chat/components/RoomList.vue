@@ -13,7 +13,7 @@ const emit = defineEmits<{ openRoom: [roomId: string]; openAgent: [agentId: stri
 const chat = useChat()
 
 const privateRooms = computed(() => chat.rooms.filter((r) => r.kind === 'Private'))
-const groupRooms = computed(() => chat.rooms.filter((r) => r.kind === 'Group'))
+const sharedRooms = computed(() => chat.rooms.filter((r) => r.kind === 'Shared'))
 /** Agents you haven't talked with privately yet: one tap opens that room. */
 const newAgents = computed(() => chat.agents.filter((a) => !privateRooms.value.some((r) => r.agents.includes(a.id))))
 
@@ -61,9 +61,9 @@ const itemClass = (active: boolean) =>
       <p v-if="!privateRooms.length && !newAgents.length" class="px-3 text-sm text-muted-foreground">No agents yet.</p>
     </section>
 
-    <section v-if="groupRooms.length" class="flex flex-col gap-1">
+    <section v-if="sharedRooms.length" class="flex flex-col gap-1">
       <h2 class="px-3 pb-1 text-[0.8125rem] font-semibold text-muted-foreground">Together</h2>
-      <div v-for="room in groupRooms" :key="room.id" class="relative">
+      <div v-for="room in sharedRooms" :key="room.id" class="relative">
         <button
           :class="itemClass(room.id === chat.currentRoomId)"
           :aria-current="room.id === chat.currentRoomId ? 'page' : undefined"

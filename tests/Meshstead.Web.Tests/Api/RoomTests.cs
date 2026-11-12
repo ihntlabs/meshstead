@@ -30,7 +30,7 @@ public class RoomTests(MeshsteadFixture f) : IAsyncLifetime
         (await Rooms(fam.Gus)).ShouldBeEmpty();
 
         var g = (await Rooms(fam.Jeff)).Single(r => r.GetProperty("id").GetGuid() == fam.G);
-        g.GetProperty("kind").GetString().ShouldBe("Group");
+        g.GetProperty("kind").GetString().ShouldBe("Shared");
         g.GetProperty("name").GetString().ShouldBe("Family");
         g.GetProperty("agents").EnumerateArray().Select(a => a.GetString()).ShouldBe(["jules"]);
         g.GetProperty("people").EnumerateArray().Select(p => p.GetGuid()).ShouldBe([fam.Jeff, fam.Amanda], ignoreOrder: true);
@@ -158,7 +158,7 @@ public class RoomTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task room_rejects_people_and_agents_outside_the_circle()
+    public async Task room_rejects_people_and_agents_outside_the_org()
     {
         var fam = await f.FamilyAsync();
         await f.Host.Scenario(s =>
@@ -182,9 +182,9 @@ public class RoomTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync();
         await using var q = f.Query();
-        var circle = (await q.Query<Meshstead.Circles.Circle>().SingleAsync()).Id;
+        var org = (await q.Query<Meshstead.Orgs.Org>().SingleAsync()).Id;
         using var scope = f.Host.Services.CreateScope();
-        var snap = await scope.ServiceProvider.GetRequiredService<Meshstead.Circles.ICircleSnapshotSource>().GetAsync(new CircleId(circle), CancellationToken.None);
+        var snap = await scope.ServiceProvider.GetRequiredService<Meshstead.Orgs.IOrgSnapshotSource>().GetAsync(new OrgId(org), CancellationToken.None);
         snap.RoomMembers[new RoomId(fam.G)].ShouldBe(new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) });
         snap.RoomMembers[new RoomId(fam.PJ)].ShouldBe(new HashSet<PersonId> { new(fam.Jeff) });
     }

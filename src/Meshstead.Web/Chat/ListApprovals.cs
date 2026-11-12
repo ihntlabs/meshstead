@@ -1,6 +1,6 @@
 using System.Security.Claims;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 
@@ -14,18 +14,18 @@ public static class ListApprovalsEndpoint
     /// </summary>
     [WolverineGet("/api/threads/{threadId}/approvals")]
     public static async Task<IReadOnlyList<ApprovalView>?> Get(Guid threadId, ClaimsPrincipal user, IQuerySession session,
-        ICircleSnapshotSource snapshots, CancellationToken ct)
+        IOrgSnapshotSource snapshots, CancellationToken ct)
     {
         var caller = await session.LoadCallerAsync(user, ct);
         if (await session.MemberThreadAsync(threadId, caller, ct) is not var (thread, room)) return null;
 
-        var circle = await snapshots.GetAsync(new CircleId(thread.CircleId), ct);
-        var names = (await session.Query<Person>().Where(p => p.CircleId == thread.CircleId).ToListAsync(ct))
+        var org = await snapshots.GetAsync(new OrgId(thread.OrgId), ct);
+        var names = (await session.Query<Person>().Where(p => p.OrgId == thread.OrgId).ToListAsync(ct))
             .ToDictionary(p => p.Id, p => p.DisplayName);
         var me = new PersonId(caller.Id);
         return thread.PendingApprovals.Values
             .OrderBy(a => a.RequestedAt)
-            .Select(a => ApprovalView.For(me, a, new RoomId(room.Id), circle, names.GetValueOrDefault(a.Owner, "Someone")))
+            .Select(a => ApprovalView.For(me, a, new RoomId(room.Id), org, names.GetValueOrDefault(a.Owner, "Someone")))
             .OfType<ApprovalView>()
             .ToList();
     }

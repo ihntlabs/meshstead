@@ -25,28 +25,28 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
 
     private Task<Family> FamilyAsync() => f.FamilyAsync(provider: "fake", tools: AgentTools);
 
-    private async Task<Guid> CircleAsync(Guid thread)
+    private async Task<Guid> OrgAsync(Guid thread)
     {
         await using var q = f.Query();
-        return (await q.LoadAsync<ConversationThread>(thread))!.CircleId;
+        return (await q.LoadAsync<ConversationThread>(thread))!.OrgId;
     }
 
     /// <summary>A call as the agent module would send it, for <paramref name="speaker"/> speaking to <paramref name="audience"/>.</summary>
-    private static ExecuteTool Call(Guid circle, Guid room, Guid thread, Guid speaker, Guid[] audience, string tool, string args,
+    private static ExecuteTool Call(Guid org, Guid room, Guid thread, Guid speaker, Guid[] audience, string tool, string args,
         Guid? turn = null, string callId = "c1", int? budget = 210, DateTimeOffset? startBy = null)
     {
         var t = turn ?? Guid.NewGuid();
         return new ExecuteTool(thread, t, 1, new ToolCall(callId, tool, args),
-            new TurnContextWire(circle, room, thread, speaker, [.. audience], "jules", t),
+            new TurnContextWire(org, room, thread, speaker, [.. audience], "jules", t),
             startBy ?? DateTimeOffset.UtcNow.AddMinutes(1), BudgetSeconds: budget);
     }
 
     private async Task<ExecuteTool> PrivateCallAsync(Family fam, string args, string tool = "terminal", Guid? turn = null, string callId = "c1",
         int? budget = 210, DateTimeOffset? startBy = null) =>
-        Call(await CircleAsync(fam.PJThread), fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], tool, args, turn, callId, budget, startBy);
+        Call(await OrgAsync(fam.PJThread), fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], tool, args, turn, callId, budget, startBy);
 
     private async Task<ExecuteTool> GroupCallAsync(Family fam, string args, string tool = "terminal") =>
-        Call(await CircleAsync(fam.GThread), fam.G, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], tool, args);
+        Call(await OrgAsync(fam.GThread), fam.G, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], tool, args);
 
     /// <summary>Runs the message on the host and returns the one reply it cascaded.</summary>
     private async Task<ToolExecuted> ExecutedAsync(ExecuteTool cmd)
@@ -81,7 +81,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var paThread = await f.StartThreadAsync(fam.Amanda, pa);
 
         await ExecutedAsync(await PrivateCallAsync(fam, Ls));
-        (await ExecutedAsync(Call(await CircleAsync(paThread), pa, paThread, fam.Amanda, [fam.Amanda], "terminal", Ls)))
+        (await ExecutedAsync(Call(await OrgAsync(paThread), pa, paThread, fam.Amanda, [fam.Amanda], "terminal", Ls)))
             .Outcome.ShouldBe(ToolOutcome.Succeeded);
 
         Sandbox.Runs.Count.ShouldBe(2);
@@ -146,12 +146,12 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_guest_cannot_run_a_command()
     {
         var fam = await FamilyAsync();
-        var circle = await CircleAsync(fam.GThread);
+        var org = await OrgAsync(fam.GThread);
 
-        var guest = await ExecutedAsync(Call(circle, fam.G, fam.GThread, fam.Gus, [fam.Jeff, fam.Gus], "terminal", Ls));
-        // Someone the circle does not hold at all is treated the same.
+        var guest = await ExecutedAsync(Call(org, fam.G, fam.GThread, fam.Gus, [fam.Jeff, fam.Gus], "terminal", Ls));
+        // Someone the org does not hold at all is treated the same.
         var stranger = Guid.NewGuid();
-        var nobody = await ExecutedAsync(Call(circle, fam.G, fam.GThread, stranger, [stranger], "execute_code",
+        var nobody = await ExecutedAsync(Call(org, fam.G, fam.GThread, stranger, [stranger], "execute_code",
             """{"language":"bash","code":"ls"}"""));
 
         foreach (var reply in new[] { guest, nobody })

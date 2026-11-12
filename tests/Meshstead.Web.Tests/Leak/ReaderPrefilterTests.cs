@@ -1,5 +1,5 @@
 using Npgsql;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Web.Tests.Leak;
@@ -30,10 +30,10 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         var counter = new QueryCounter();
         await using var session = f.Query();
         session.Logger = counter;
-        var circle = await SnapshotAsync(fam.GThread);
+        var org = await SnapshotAsync(fam.GThread);
         var reader = new MartenConversationReader(session);
 
-        var records = await reader.ReadAsync(new ThreadId(fam.GThread), new HashSet<PersonId> { new(fam.Jeff) }, circle, 3, default);
+        var records = await reader.ReadAsync(new ThreadId(fam.GThread), new HashSet<PersonId> { new(fam.Jeff) }, org, 3, default);
 
         records.Select(r => r.Text).ShouldBe(["room one", "room two", "room three"]);
         counter.Commands.ShouldBe(1, "the invisible records should be skipped in SQL, not paged through");
@@ -44,8 +44,8 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync();
         await f.WorkTagRuleAsync(fam.Jeff);
-        var circleId = (await SnapshotAsync(fam.GThread)).Id.Value;
-        var otherCircle = Guid.NewGuid();
+        var orgId = (await SnapshotAsync(fam.GThread)).Id.Value;
+        var otherOrg = Guid.NewGuid();
         var otherRoom = Guid.NewGuid();
 
         // Every scope kind (and an unparseable one), unshared and shared with each person, plus a tag
@@ -54,12 +54,12 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         [
             $"person:{fam.Jeff}", $"person:{fam.Amanda}", $"person:{fam.Gus}",
             $"room:{fam.G}", $"room:{fam.PJ}", $"room:{otherRoom}",
-            $"circle:{circleId}", $"circle:{otherCircle}",
+            $"org:{orgId}", $"org:{otherOrg}",
             "agent:jules",
             "nonsense",
             // Not the canonical spelling, but Scope.TryParse (Guid "D", any case) accepts it.
             $"room:{fam.G.ToString().ToUpperInvariant()}", $"person:{fam.Jeff.ToString().ToUpperInvariant()}",
-            $"circle:{circleId.ToString().ToUpperInvariant()}",
+            $"org:{orgId.ToString().ToUpperInvariant()}",
         ];
         Guid[][] shares = [[], [fam.Jeff], [fam.Amanda], [fam.Gus], [fam.Jeff, fam.Amanda]];
         var seeds = new List<Seed>();
@@ -73,7 +73,7 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         await using var q = f.Query();
         var history = (await q.Query<MessageRecord>().Where(m => m.ThreadId == fam.GThread).ToListAsync()).OrderBy(m => m.Version).ToList();
         history.Count.ShouldBe(seeds.Count);
-        var circle = await SnapshotAsync(fam.GThread);
+        var org = await SnapshotAsync(fam.GThread);
         var reader = new MartenConversationReader(q);
 
         HashSet<PersonId>[] audiences =
@@ -83,13 +83,13 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         ];
         foreach (var audience in audiences)
         {
-            var expected = history.Where(r => VisibilityPolicy.UsableFor(audience, r.ToVisibility(), circle)).Select(r => r.Text).ToList();
-            var actual = (await reader.ReadAsync(new ThreadId(fam.GThread), audience, circle, MartenConversationReader.MaxLast, default)).Select(r => r.Text).ToList();
+            var expected = history.Where(r => VisibilityPolicy.UsableFor(audience, r.ToVisibility(), org)).Select(r => r.Text).ToList();
+            var actual = (await reader.ReadAsync(new ThreadId(fam.GThread), audience, org, MartenConversationReader.MaxLast, default)).Select(r => r.Text).ToList();
             actual.ShouldBe(expected, $"audience {{{string.Join(", ", audience.Select(p => p.Value))}}}");
         }
         // The table must exercise the policy on both sides, or equality proves nothing.
-        history.Count(r => VisibilityPolicy.UsableFor(audiences[0], r.ToVisibility(), circle)).ShouldBeGreaterThan(0);
-        history.Count(r => !VisibilityPolicy.UsableFor(audiences[0], r.ToVisibility(), circle)).ShouldBeGreaterThan(0);
+        history.Count(r => VisibilityPolicy.UsableFor(audiences[0], r.ToVisibility(), org)).ShouldBeGreaterThan(0);
+        history.Count(r => !VisibilityPolicy.UsableFor(audiences[0], r.ToVisibility(), org)).ShouldBeGreaterThan(0);
     }
 
     [Fact]
@@ -98,21 +98,21 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync();
         var question = await PostAsync(fam.GThread, fam.Jeff, "what's my code?");
         await StepAsync(fam.GThread, question, new Result("c1", $"person:{fam.Jeff}", Content: "4242"), new Result("c2", $"room:{fam.G}", Content: "room fact"));
-        var circle = await SnapshotAsync(fam.GThread);
+        var org = await SnapshotAsync(fam.GThread);
 
         // One session with an identity map for both reads: withholding must change only the copy handed
         // back, never the stored record, or the second read would inherit the first audience's cut.
         await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().IdentitySession();
         var reader = new MartenConversationReader(session);
 
-        var both = await reader.ReadContextAsync(new ThreadId(fam.GThread), new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) }, circle, default);
+        var both = await reader.ReadContextAsync(new ThreadId(fam.GThread), new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) }, org, default);
         var calls = both.Steps.ShouldHaveSingleItem().Calls;
         calls[0].Content.ShouldBeNull();
         calls[0].Withheld.ShouldBeTrue();
         calls[1].Content.ShouldBe("room fact");
         calls[1].Withheld.ShouldBeFalse();
 
-        var jeff = (await reader.ReadContextAsync(new ThreadId(fam.GThread), new HashSet<PersonId> { new(fam.Jeff) }, circle, default)).Steps.ShouldHaveSingleItem().Calls[0];
+        var jeff = (await reader.ReadContextAsync(new ThreadId(fam.GThread), new HashSet<PersonId> { new(fam.Jeff) }, org, default)).Steps.ShouldHaveSingleItem().Calls[0];
         jeff.Content.ShouldBe("4242");
         jeff.Withheld.ShouldBeFalse();
     }
@@ -124,15 +124,15 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         await f.WorkTagRuleAsync(fam.Jeff);
         var question = await PostAsync(fam.GThread, fam.Jeff, "what's on at work?");
         await StepAsync(fam.GThread, question, new Result("c1", $"room:{fam.G}", ["work"], "9000"));
-        var circle = await SnapshotAsync(fam.GThread);
+        var org = await SnapshotAsync(fam.GThread);
 
         foreach (var audience in new[] { new[] { fam.Jeff, fam.Amanda }, [fam.Amanda] })
         {
-            var call = (await ReadContextAsync(fam.GThread, circle, audience)).Steps.ShouldHaveSingleItem().Calls.ShouldHaveSingleItem();
+            var call = (await ReadContextAsync(fam.GThread, org, audience)).Steps.ShouldHaveSingleItem().Calls.ShouldHaveSingleItem();
             call.Content.ShouldBeNull($"{audience.Length} in the audience");
             call.Withheld.ShouldBeTrue();
         }
-        (await ReadContextAsync(fam.GThread, circle, fam.Jeff)).Steps.ShouldHaveSingleItem().Calls[0].Content.ShouldBe("9000");
+        (await ReadContextAsync(fam.GThread, org, fam.Jeff)).Steps.ShouldHaveSingleItem().Calls[0].Content.ShouldBe("9000");
     }
 
     [Fact]
@@ -145,11 +145,11 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
             new Result("c1", "nonsense", Content: "x1", SharedWith: [fam.Jeff, fam.Amanda], GuestVisible: true),
             new Result("c2", "", Content: "x2", SharedWith: [fam.Jeff, fam.Amanda]),
             new Result("c3", $"room:not-a-guid", Content: "x3", SharedWith: [fam.Jeff, fam.Amanda]));
-        var circle = await SnapshotAsync(fam.GThread);
+        var org = await SnapshotAsync(fam.GThread);
 
         foreach (var audience in new[] { new[] { fam.Jeff }, [fam.Amanda], [fam.Jeff, fam.Amanda] })
         {
-            var calls = (await ReadContextAsync(fam.GThread, circle, audience)).Steps.ShouldHaveSingleItem().Calls;
+            var calls = (await ReadContextAsync(fam.GThread, org, audience)).Steps.ShouldHaveSingleItem().Calls;
             calls.Count.ShouldBe(3);
             calls.ShouldAllBe(c => c.Content == null && c.Withheld);
         }
@@ -161,9 +161,9 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync();
         var question = await PostAsync(fam.GThread, fam.Jeff, "go");
         await StepAsync(fam.GThread, question, new Result("c1", null, Content: null));
-        var circle = await SnapshotAsync(fam.GThread);
+        var org = await SnapshotAsync(fam.GThread);
 
-        var call = (await ReadContextAsync(fam.GThread, circle, fam.Jeff, fam.Amanda)).Steps.ShouldHaveSingleItem().Calls.ShouldHaveSingleItem();
+        var call = (await ReadContextAsync(fam.GThread, org, fam.Jeff, fam.Amanda)).Steps.ShouldHaveSingleItem().Calls.ShouldHaveSingleItem();
         call.State.ShouldBe(StepCallState.Running);
         call.Content.ShouldBeNull();
         call.Withheld.ShouldBeFalse();
@@ -178,9 +178,9 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         var newest = await PostAsync(fam.GThread, fam.Jeff, "newest");
         await StepAsync(fam.GThread, oldest, new Result("old", $"room:{fam.G}", Content: "old result"));
         await StepAsync(fam.GThread, newest, new Result("new", $"room:{fam.G}", Content: "new result"));
-        var circle = await SnapshotAsync(fam.GThread);
+        var org = await SnapshotAsync(fam.GThread);
 
-        var context = await ReadContextAsync(fam.GThread, circle, fam.Jeff);
+        var context = await ReadContextAsync(fam.GThread, org, fam.Jeff);
 
         context.Messages.Count.ShouldBe(MartenConversationReader.MaxLast);
         context.Messages.ShouldNotContain(m => m.Id == oldest);
@@ -192,18 +192,18 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task steps_are_left_out_when_the_audience_is_not_all_in_the_threads_room()
     {
         var fam = await f.FamilyAsync();
-        var circleId = (await SnapshotAsync(fam.GThread)).Id.Value;
-        // Gus (a guest, not in G) may read this circle-wide message, so it comes back for {Jeff, Gus}...
-        await SeedAsync(fam.GThread, fam.Jeff, [new Seed("for everyone", $"circle:{circleId}", GuestVisible: true)]);
+        var orgId = (await SnapshotAsync(fam.GThread)).Id.Value;
+        // Gus (a guest, not in G) may read this org-wide message, so it comes back for {Jeff, Gus}...
+        await SeedAsync(fam.GThread, fam.Jeff, [new Seed("for everyone", $"org:{orgId}", GuestVisible: true)]);
         var question = await IdOfAsync(fam.GThread, "for everyone");
-        await StepAsync(fam.GThread, question, new Result("c1", $"circle:{circleId}", Content: "everyone's", GuestVisible: true));
-        var circle = await SnapshotAsync(fam.GThread);
+        await StepAsync(fam.GThread, question, new Result("c1", $"org:{orgId}", Content: "everyone's", GuestVisible: true));
+        var org = await SnapshotAsync(fam.GThread);
 
         // ...but the step was taken in G, which Gus is not in.
-        var mixed = await ReadContextAsync(fam.GThread, circle, fam.Jeff, fam.Gus);
+        var mixed = await ReadContextAsync(fam.GThread, org, fam.Jeff, fam.Gus);
         mixed.Messages.ShouldHaveSingleItem().Id.ShouldBe(question);
         mixed.Steps.ShouldBeEmpty();
-        (await ReadContextAsync(fam.GThread, circle, fam.Jeff)).Steps.ShouldHaveSingleItem();
+        (await ReadContextAsync(fam.GThread, org, fam.Jeff)).Steps.ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -214,17 +214,17 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         var turn = Guid.NewGuid();
         await StepAsync(fam.GThread, question, turn, 2, new Result("b", $"room:{fam.G}", Content: "two"));
         await StepAsync(fam.GThread, question, turn, 1, new Result("a", $"room:{fam.G}", Content: "one"));
-        var circle = await SnapshotAsync(fam.GThread);
+        var org = await SnapshotAsync(fam.GThread);
 
-        (await ReadContextAsync(fam.GThread, circle, fam.Jeff)).Steps.Select(s => s.Step).ShouldBe([2, 1]);
+        (await ReadContextAsync(fam.GThread, org, fam.Jeff)).Steps.Select(s => s.Step).ShouldBe([2, 1]);
     }
 
     private sealed record Result(string CallId, string? Scope, string[]? Tags = null, string? Content = "out", Guid[]? SharedWith = null, bool GuestVisible = false);
 
-    private async Task<ConversationContext> ReadContextAsync(Guid threadId, CircleSnapshot circle, params Guid[] audience)
+    private async Task<ConversationContext> ReadContextAsync(Guid threadId, OrgSnapshot org, params Guid[] audience)
     {
         await using var q = f.Query();
-        return await new MartenConversationReader(q).ReadContextAsync(new ThreadId(threadId), audience.Select(p => new PersonId(p)).ToHashSet(), circle, default);
+        return await new MartenConversationReader(q).ReadContextAsync(new ThreadId(threadId), audience.Select(p => new PersonId(p)).ToHashSet(), org, default);
     }
 
     /// <summary>Test-only: posts one room message and returns its id.</summary>
@@ -267,17 +267,17 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         var thread = (await session.LoadAsync<ConversationThread>(threadId))!;
         foreach (var s in seeds)
             session.Events.Append(threadId, new MessagePosted(
-                Guid.NewGuid(), threadId, thread.RoomId, thread.CircleId, AuthorKind.Person, author.ToString(), s.Text,
+                Guid.NewGuid(), threadId, thread.RoomId, thread.OrgId, AuthorKind.Person, author.ToString(), s.Text,
                 s.Scope ?? $"room:{thread.RoomId}", [.. s.Tags ?? []], [.. s.SharedWith ?? []], s.GuestVisible, DateTimeOffset.UtcNow, null));
         await session.SaveChangesAsync();
     }
 
-    private async Task<CircleSnapshot> SnapshotAsync(Guid threadId)
+    private async Task<OrgSnapshot> SnapshotAsync(Guid threadId)
     {
         await using var q = f.Query();
         var thread = (await q.LoadAsync<ConversationThread>(threadId))!;
         await using var scope = f.Host.Services.CreateAsyncScope();
-        return await scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>().GetAsync(new CircleId(thread.CircleId), default);
+        return await scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>().GetAsync(new OrgId(thread.OrgId), default);
     }
 
     /// <summary>Counts the database round trips a session makes.</summary>

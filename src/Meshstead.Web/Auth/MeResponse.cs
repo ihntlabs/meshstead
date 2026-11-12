@@ -1,5 +1,5 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead.Web.Auth;
 
-public sealed record MeResponse(Guid PersonId, string DisplayName, CircleRole Role, string CircleName);
+public sealed record MeResponse(Guid PersonId, string DisplayName, OrgRole Role, string OrgName);

@@ -21,7 +21,7 @@ vi.mock('@microsoft/signalr', async (original) => {
   return { ...real, HubConnectionBuilder: FakeBuilder }
 })
 
-const jeff = { personId: 'p1', displayName: 'Jeff', role: 'Admin' as const, circleName: 'Johnsons' }
+const jeff = { personId: 'p1', displayName: 'Jeff', role: 'Admin' as const, orgName: 'Johnsons' }
 const rule = { id: 'r1', tool: 'Send email', label: 'Send an email', where: 'Your own things', createdAt: '2026-11-01T00:00:00Z', revokedByName: null, revokedAt: null }
 
 function mountSettings() {

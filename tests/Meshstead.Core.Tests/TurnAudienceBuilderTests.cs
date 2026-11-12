@@ -1,4 +1,4 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;
 
@@ -13,12 +13,12 @@ public class TurnAudienceBuilderTests
     private static readonly Guid Jeff = Guid.NewGuid();
     private static readonly Guid Amanda = Guid.NewGuid();
     private static readonly Guid Bob = Guid.NewGuid();
-    private static readonly CircleSnapshot Circle = new(new CircleId(Guid.NewGuid()), new Dictionary<PersonId, CircleRole>(),
+    private static readonly OrgSnapshot Org = new(new OrgId(Guid.NewGuid()), new Dictionary<PersonId, OrgRole>(),
         new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
 
     private static (MessageRecord Trigger, Room Room) Scene(params Guid[] people)
     {
-        var room = new Room { Id = Guid.NewGuid(), CircleId = Circle.Id.Value, People = [.. people], Agents = ["jules"] };
+        var room = new Room { Id = Guid.NewGuid(), OrgId = Org.Id.Value, People = [.. people], Agents = ["jules"] };
         var trigger = new MessageRecord
         {
             Id = Guid.NewGuid(), ThreadId = Guid.NewGuid(), RoomId = room.Id, AuthorKind = AuthorKind.Person, AuthorId = Jeff.ToString(),
@@ -33,7 +33,7 @@ public class TurnAudienceBuilderTests
     {
         var (trigger, room) = Scene(Jeff, Amanda, Bob);
 
-        var ctx = TurnContextBuilder.Build(trigger, room, Circle, new AgentId("jules"), pinned: [Jeff, Amanda]);
+        var ctx = TurnContextBuilder.Build(trigger, room, Org, new AgentId("jules"), pinned: [Jeff, Amanda]);
 
         Audience(ctx).ShouldBe(new[] { Jeff, Amanda }.Order());
     }
@@ -43,7 +43,7 @@ public class TurnAudienceBuilderTests
     {
         var (trigger, room) = Scene(Jeff);
 
-        var ctx = TurnContextBuilder.Build(trigger, room, Circle, new AgentId("jules"), pinned: [Jeff, Amanda]);
+        var ctx = TurnContextBuilder.Build(trigger, room, Org, new AgentId("jules"), pinned: [Jeff, Amanda]);
 
         Audience(ctx).ShouldBe([Jeff]);
     }
@@ -53,7 +53,7 @@ public class TurnAudienceBuilderTests
     {
         var (trigger, room) = Scene(Jeff, Amanda, Bob);
 
-        var ctx = TurnContextBuilder.Build(trigger, room, Circle, new AgentId("jules"), pinned: null);
+        var ctx = TurnContextBuilder.Build(trigger, room, Org, new AgentId("jules"), pinned: null);
 
         Audience(ctx).ShouldBe(new[] { Jeff, Amanda, Bob }.Order());
     }
