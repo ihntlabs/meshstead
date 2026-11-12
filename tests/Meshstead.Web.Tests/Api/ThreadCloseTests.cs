@@ -56,13 +56,16 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         }
     }
 
-    /// <summary>The number of statements in this database that are waiting on a lock.</summary>
+    /// <summary>
+    /// The number of statements in this database that are waiting on a lock while touching the event streams table: the request
+    /// held at the thread's stream row (<c>FetchForExclusiveWriting</c> locks that row), not any waiter there happens to be.
+    /// </summary>
     private async Task<long> WaitingOnALockAsync()
     {
         await using var connection = new NpgsqlConnection(f.ConnectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand(
-            "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()", connection);
+            "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid() and query ilike '%mt_streams%'", connection);
         return (long)(await command.ExecuteScalarAsync())!;
     }
 
@@ -251,6 +254,22 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         f.Tools.Write.Runs.ShouldBe(1);
         control.Sent.AllMessages().Concat(control.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
         await using (var q = f.Query()) (await q.LoadAsync<ToolRun>($"{openTurn:N}:c1")).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task a_tool_call_for_a_thread_that_never_existed_never_runs()
+    {
+        var fam = await FamilyAsync("write_tool");
+        var (missingThread, turn) = (Guid.NewGuid(), Guid.NewGuid());
+
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
+            .InvokeMessageAndWaitAsync(CallFor(missingThread, fam.G, fam.Jeff, turn, "write_tool", "c1"));
+
+        f.Tools.Write.Runs.ShouldBe(0);
+        tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldBeEmpty();
+        await using var q = f.Query();
+        (await q.LoadAsync<ToolRun>($"{turn:N}:c1")).ShouldBeNull();
+        (await q.Events.FetchStreamStateAsync(missingThread)).ShouldBeNull();
     }
 
     [Fact]
