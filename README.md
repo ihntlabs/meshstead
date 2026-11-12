@@ -172,8 +172,16 @@ docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < mes
 docker compose start core
 ```
 
-**Workspaces** are backed up by a second script, `deploy/backup-workspaces.sh`, run under the sandbox user's own
-crontab (its header comment gives the line); undo copies are not backed up.
+**Workspaces** are backed up by a second script, which the sandbox user's own crontab runs from an installed copy —
+that user cannot read `deploy/`. Once, and again after an upgrade that changes the script:
+
+```bash
+sudo install -o meshstead-sandbox -g meshstead-sandbox -m 700 deploy/backup-workspaces.sh \
+  ~meshstead-sandbox/backup-workspaces.sh
+```
+
+Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the user has `nologin`) and point the
+line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up.
 
 **Upgrading an existing install to this version.** This version adds tools, approvals, model keys and
 summaries. (Coming from before `Meshstead:PublicUrl` existed? Do "Upgrading an install from before the
@@ -334,9 +342,22 @@ stopped after five idle minutes.
    `sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/$(id -u meshstead-sandbox) …`):
    `systemctl --user enable --now podman.socket`
 
-4. As that user, build the image agents run in — Debian 13 + Node 24 (`node:24-trixie-slim`):
-   `podman build -t meshstead-sandbox-runtime:local -f deploy/sandbox-runtime.Dockerfile deploy` (again after every
-   upgrade that changes that file).
+4. Build the image agents run in — Debian 13 + Node 24 (`node:24-trixie-slim`) — into that user's Podman storage.
+   The user can't read `deploy/` (below), and its Podman can't read a pipe from your shell, so copy the Dockerfile
+   into a temporary folder the user owns and build from there (it has no COPY from its context). From the
+   repository folder:
+
+   ```bash
+   cd /tmp
+   ctx=$(sudo -u meshstead-sandbox mktemp -d)
+   sudo -u meshstead-sandbox tee "$ctx/Dockerfile" > /dev/null < /srv/meshstead/deploy/sandbox-runtime.Dockerfile
+   sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/$(id -u meshstead-sandbox) \
+     podman build -t meshstead-sandbox-runtime:local -f "$ctx/Dockerfile" "$ctx"
+   sudo -u meshstead-sandbox rm -rf "$ctx"
+   ```
+
+   Replace `/srv/meshstead` with where you installed Meshstead. Run it again after every upgrade that changes the
+   Dockerfile.
 
 5. Memory and process limits need cgroup v2 with the `memory` and `pids` controllers delegated to users (the default
    on current Debian and Ubuntu). For the CPU limit, also delegate `cpu`: if it is missing (check
