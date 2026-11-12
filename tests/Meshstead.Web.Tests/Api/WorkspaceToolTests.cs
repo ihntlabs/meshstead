@@ -264,7 +264,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":60}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("no exit code (the sandbox got no answer starting the command: it may not have run, or may still be running)");
+        reply.Content.ShouldBe("no exit code (the sandbox got no answer starting the command within its time: it may not have run, or may still be running)");
     }
 
     [Fact]

@@ -197,7 +197,7 @@ internal static class CommandRun
             RunEnd.OutOfMemory => exit + " (killed: out of memory in the workspace)",
             RunEnd.Lost => "no exit code (the sandbox lost track of the command: the workspace was shut down or stopped answering)",
             RunEnd.NotStarted => "no exit code (not started: its time ran out before the command could start)",
-            RunEnd.Unanswered => "no exit code (the sandbox got no answer starting the command: it may not have run, or may still be running)",
+            RunEnd.Unanswered => "no exit code (the sandbox got no answer starting the command within its time: it may not have run, or may still be running)",
             _ => exit,
         };
     }
