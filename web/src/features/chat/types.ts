@@ -18,7 +18,7 @@ export type Listening = { agent: string; expiresAt: string }
 export type Thread = { id: string; title: string; startedAt: string; listening: Listening[] }
 export type ListeningChangedEvent = { threadId: string; listening: Listening[] }
 export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member' | 'Guest' }
-export type AgentSummary = { id: string; displayName: string; soul?: string; provider?: string; model?: string; tools?: string[]; contextWindow?: number | null }
+export type AgentSummary = { id: string; displayName: string; soul?: string; provider?: string; model?: string; tools?: string[]; contextWindow?: number | null; commandSeconds?: number | null }
 
 export type TurnStartedEvent = { turnId: string; threadId: string; agent: string }
 export type TurnDeltaEvent = { turnId: string; text: string }
@@ -38,5 +38,5 @@ export type TurnResetEvent = { turnId: string }
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
-  | { kind: 'typing'; key: string; turnId: string; agentName: string; text: string; narration: string[]; tool?: string }
+  | { kind: 'typing'; key: string; turnId: string; agentName: string; text: string; narration: string[]; tool?: string; waiting?: 'you' | 'someone' }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }

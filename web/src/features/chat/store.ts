@@ -61,12 +61,25 @@ export const useChat = defineStore('chat', () => {
   const personName = (id: string) => people.value.find((p) => p.id === id)?.displayName ?? 'Someone'
   const agentName = (id: string) => agents.value.find((a) => a.id === id)?.displayName ?? id
 
-  const timeline = computed<TimelineItem[]>(() => [
-    ...messages.value.map((m) => ({ kind: 'message' as const, key: m.messageId, message: m })),
-    ...approvals.value.map((a) => ({ kind: 'approval' as const, key: `approval:${a.turnId}:${a.callId}`, approval: a })),
-    ...failures.value.map((f) => ({ kind: 'failed' as const, key: `failed:${f.turnId}`, turnId: f.turnId, message: f.message, detail: f.detail })),
-    ...typing.value.map((t) => ({ kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agentName: agentName(t.agent), text: t.text, narration: t.narration, tool: t.tool })),
-  ])
+  /**
+   * A turn's bubble stays while its approval card is up, and sits above the card so the log reads top
+   * to bottom: what the agent said, then what it's asking. `waiting` says whose decision it waits on.
+   */
+  const timeline = computed<TimelineItem[]>(() => {
+    const bubble = (t: Typing) => {
+      const asks = approvals.value.filter((a) => a.turnId === t.turnId)
+      const waiting = asks.length ? (asks.some((a) => a.canApprove) ? ('you' as const) : ('someone' as const)) : undefined
+      return { kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agentName: agentName(t.agent), text: t.text, narration: t.narration, tool: t.tool, waiting }
+    }
+    const asking = new Set(approvals.value.map((a) => a.turnId))
+    return [
+      ...messages.value.map((m) => ({ kind: 'message' as const, key: m.messageId, message: m })),
+      ...typing.value.filter((t) => asking.has(t.turnId)).map(bubble),
+      ...approvals.value.map((a) => ({ kind: 'approval' as const, key: `approval:${a.turnId}:${a.callId}`, approval: a })),
+      ...failures.value.map((f) => ({ kind: 'failed' as const, key: `failed:${f.turnId}`, turnId: f.turnId, message: f.message, detail: f.detail })),
+      ...typing.value.filter((t) => !asking.has(t.turnId)).map(bubble),
+    ]
+  })
 
   /** Agents listening in the open thread right now. */
   const listening = computed(() =>
@@ -152,7 +165,15 @@ export const useChat = defineStore('chat', () => {
     if (e.threadId !== currentThreadId.value) return
     const { threadId: _threadId, ...approval } = e
     if (!approvals.value.some((x) => x.turnId === e.turnId && x.callId === e.callId)) approvals.value.push(approval)
-    typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
+    // The turn pauses for a decision, it doesn't end: keep its bubble and what it has said so far (the
+    // live text becomes a narration line, as when a tool starts), and drop the live text and tool line.
+    const bubble = typing.value.find((t) => t.turnId === e.turnId)
+    if (bubble) {
+      const said = bubble.text.trim()
+      if (said) bubble.narration.push(said)
+      bubble.text = ''
+      bubble.tool = undefined
+    }
   }
 
   function onApprovalResolved(e: ApprovalResolvedEvent) {

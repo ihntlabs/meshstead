@@ -81,6 +81,12 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     /// <summary>Put before a page's text when the page was longer than <see cref="MaxBytes"/>.</summary>
     public const string CutNotice = "[Only the first 2 MB of this page was read.]\n";
 
+    /// <summary>The most links of one page that go in the result.</summary>
+    public const int MaxLinks = 100;
+
+    /// <summary>The most characters the result's links block is; it is cut at a line end, before the text.</summary>
+    public const int MaxLinksChars = 6_000;
+
     private const string NeedsUrl = "web_fetch needs a full web address, starting with http:// or https://.";
     private const string OnlyHttp = "web_fetch only fetches http and https addresses.";
     /// <summary>The only answer to an address that carries a key.</summary>
@@ -239,7 +245,17 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
                 return ToolResult.Fail($"{url.Host} sent something that isn't text, so web_fetch can't read it.", room);
 
             var text = EncodingOf(contentType).GetString(bytes).TrimStart('﻿');
-            if (kind == Kind.Html) text = HtmlText.From(text);
+            if (kind == Kind.Html)
+            {
+                // The links are read from the raw HTML, before HtmlText.From reduces it: it drops the tags they sit in.
+                var links = HtmlText.Links(text, url);
+                if (links.Count > 0)
+                {
+                    var pageText = HtmlText.From(text);
+                    text = LinksBlock(links) + "Text:\n" + (pageText.Length == 0 ? "(The page has no text.)" : pageText);
+                }
+                else text = HtmlText.From(text);
+            }
             if (text.Length == 0) text = "(The page has no text.)";
             return ToolResult.Ok(cut ? CutNotice + text : text, room);
         }
@@ -247,6 +263,23 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    /// <summary>
+    /// A <c>Links:</c> line, one link per line, then a blank line: cut, at a line end, so it never runs longer than
+    /// <see cref="MaxLinksChars"/>. The links come before the text so that the result's cap can never cut them off.
+    /// </summary>
+    private static string LinksBlock(IReadOnlyList<string> links)
+    {
+        var block = new StringBuilder("Links:\n");
+        foreach (var link in links)
+        {
+            // The +2 is the line's end and the blank line that closes the block.
+            // A link too long for what is left is skipped, not the end: one huge link must not hide the rest.
+            if (block.Length + link.Length + 2 > MaxLinksChars) continue;
+            block.Append(link).Append('\n');
+        }
+        return block.Append('\n').ToString();
     }
 
     private enum Kind { Html, Text, Other }

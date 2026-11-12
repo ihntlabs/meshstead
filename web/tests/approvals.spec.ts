@@ -28,7 +28,7 @@ describe('approvals', () => {
   beforeEach(() => setActivePinia(createPinia()))
   afterEach(() => vi.unstubAllGlobals())
 
-  it('an_approval_request_adds_a_card_and_drops_the_typing_bubble', () => {
+  it('an_approval_request_adds_a_card_and_keeps_the_typing_bubble_above_it', () => {
     const chat = useChat()
     chat.currentThreadId = 't1'
     chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
@@ -37,7 +37,90 @@ describe('approvals', () => {
     const approvals = chat.timeline.filter((i) => i.kind === 'approval')
     expect(approvals).toHaveLength(1)
     expect(approvals[0]).toMatchObject({ approval: { tool: 'list_clear' } })
+    expect(chat.timeline.map((i) => i.kind)).toEqual(['typing', 'approval'])
+  })
+
+  it('narration_survives_an_approval_request', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'Found the list.' })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c0', tool: 'list_read' })
+    chat.onToolFinished({ threadId: 't1', turnId: 'u1', callId: 'c0', outcome: 'Succeeded' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'Clearing it now.' })
+
+    chat.onApprovalRequested({ ...a, threadId: 't1' })
+
+    expect(chat.timeline.find((i) => i.kind === 'typing')).toMatchObject({ narration: ['Found the list.', 'Clearing it now.'], text: '', tool: undefined })
+  })
+
+  it('a_waiting_bubble_says_whose_approval_it_waits_for', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onApprovalRequested({ ...a, threadId: 't1' })
+    expect(chat.timeline.find((i) => i.kind === 'typing')).toMatchObject({ waiting: 'you' })
+
+    chat.onApprovalResolved({ threadId: 't1', turnId: 'u1', callId: 'c1', granted: true, reason: '', by: 'p1', byName: 'Jeff' })
+    chat.onApprovalRequested({ ...a, callId: 'c2', canApprove: false, canDeny: false, threadId: 't1' })
+    expect(chat.timeline.find((i) => i.kind === 'typing')).toMatchObject({ waiting: 'someone' })
+  })
+
+  it('after_the_approval_a_tool_start_carries_on_in_the_same_bubble', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'Clearing it now.' })
+    chat.onApprovalRequested({ ...a, threadId: 't1' })
+
+    chat.onApprovalResolved({ threadId: 't1', turnId: 'u1', callId: 'c1', granted: true, reason: '', by: 'p1', byName: 'Jeff' })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'list_clear' })
+    chat.onToolFinished({ threadId: 't1', turnId: 'u1', callId: 'c1', outcome: 'Succeeded' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'Done, checking.' })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c3', tool: 'list_read' })
+
+    const bubbles = chat.timeline.filter((i) => i.kind === 'typing')
+    expect(bubbles).toHaveLength(1)
+    expect(bubbles[0]).toMatchObject({ narration: ['Clearing it now.', 'Done, checking.'], tool: 'list_read' })
+    expect(bubbles[0]).not.toHaveProperty('waiting', expect.anything())
+  })
+
+  it('two_approvals_in_one_turn_keep_one_bubble', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onApprovalRequested({ ...a, threadId: 't1' })
+    chat.onApprovalRequested({ ...a, callId: 'c2', threadId: 't1' })
+    expect(chat.timeline.map((i) => i.kind)).toEqual(['typing', 'approval', 'approval'])
+  })
+
+  it('a_completed_turn_removes_the_waiting_bubble', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onApprovalRequested({ ...a, threadId: 't1' })
+    expect(chat.timeline.filter((i) => i.kind === 'typing')).toHaveLength(1)
+
+    chat.onApprovalResolved({ threadId: 't1', turnId: 'u1', callId: 'c1', granted: true, reason: '', by: 'p1', byName: 'Jeff' })
+    chat.onTurnCompleted({ turnId: 'u1' })
     expect(chat.timeline.filter((i) => i.kind === 'typing')).toHaveLength(0)
+  })
+
+  it('a_denial_that_ends_the_turn_removes_the_bubble', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'Clearing it now.' })
+    chat.onApprovalRequested({ ...a, threadId: 't1' })
+
+    // What the server sends for a denial: the card resolves, the call finishes as Denied; the turn then winds up.
+    chat.onApprovalResolved({ threadId: 't1', turnId: 'u1', callId: 'c1', granted: false, reason: 'Declined.', by: 'p1', byName: 'Jeff' })
+    chat.onToolFinished({ threadId: 't1', turnId: 'u1', callId: 'c1', outcome: 'Denied' })
+    expect(chat.timeline.filter((i) => i.kind === 'typing')).toHaveLength(1) // the agent is still answering
+
+    chat.onTurnCompleted({ turnId: 'u1' })
+    expect(chat.timeline.filter((i) => i.kind === 'typing')).toHaveLength(0)
+    expect(chat.timeline.filter((i) => i.kind === 'approval')).toHaveLength(0)
   })
 
   it('the_same_request_twice_is_one_card', () => {

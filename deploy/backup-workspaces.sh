@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Nightly Meshstead workspace backup: every Podman volume a workspace lives in, gzipped, kept 14 days. Run by the
+# sandbox user's own crontab from an installed copy — rootless Podman is only reachable as that user, and that user
+# cannot read deploy/ (README, "The sandbox"). Install the copy (and again after an upgrade that changes this
+# script), then edit the user's crontab with sudo crontab -u meshstead-sandbox -e (the user has nologin):
+#   sudo install -o meshstead-sandbox -g meshstead-sandbox -m 700 deploy/backup-workspaces.sh \
+#     ~meshstead-sandbox/backup-workspaces.sh
+#   crontab:  30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1
+# Backups go to ~/backups/meshstead-ws-<date> unless MESHSTEAD_WORKSPACE_BACKUP_DIR says otherwise.
+set -euo pipefail
+umask 077
+base="${MESHSTEAD_WORKSPACE_BACKUP_DIR:-$HOME/backups}"
+dest="$base/meshstead-ws-$(date +%F)"
+mkdir -p "$dest"
+vols="$(podman volume ls --format '{{.Name}}')" || { echo "podman volume ls failed" >&2; exit 1; }
+backed_up=0
+matched=0
+failed=0
+while IFS= read -r v; do
+  case "$v" in
+    meshstead-ws-p-*|meshstead-ws-r-*) ;; # workspaces
+    *) continue ;; # undo copies (meshstead-ws-ckpt-…) and everything else are not backed up
+  esac
+  matched=1
+  # One volume failing must not stop the others: note it, carry on, and fail the run at the end.
+  if podman volume export "$v" | gzip > "$dest/$v.tar.gz.partial"; then
+    mv "$dest/$v.tar.gz.partial" "$dest/$v.tar.gz"
+    backed_up=1
+    echo "$(date -Is) wrote $dest/$v.tar.gz ($(du -h "$dest/$v.tar.gz" | cut -f1))"
+  else
+    rm -f "$dest/$v.tar.gz.partial"
+    echo "$(date -Is) could not export $v" >&2
+    failed=1
+  fi
+done <<< "$vols"
+if ((failed)); then
+  echo "$(date -Is) some workspaces were not backed up; old backups are kept" >&2
+  exit 1
+fi
+# Retention runs only after a run in which every workspace was written, or an engine that listed none — never after
+# a failure, which exits above before reaching it.
+if ((backed_up)) || ((matched == 0)); then
+  find "$base" -mindepth 1 -maxdepth 1 -type d -name 'meshstead-ws-*' -mtime +14 -exec rm -rf {} +
+fi
