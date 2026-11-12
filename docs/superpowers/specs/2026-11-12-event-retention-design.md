@@ -1,5 +1,8 @@
 # Meshstead: event retention, stream shape and chat deletion (design note)
 
+> **Renamed 2026-11-12:** circle → org; group rooms → shared rooms; "group" is reserved for a planned nestable
+> subdivision with flat membership. The text below keeps the old words.
+
 Date: 2026-11-12. Owner: Jeff Johnson. Reads with the roadmap
 (`2026-11-10-hermes-parity-roadmap-design.md`) and the release list (`docs/release-0.1.0.md`):
 partitioning is on the 0.1.0 exit checklist; per-turn streams and "delete this chat" are 0.2.

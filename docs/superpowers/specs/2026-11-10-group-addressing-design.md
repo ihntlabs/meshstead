@@ -1,5 +1,8 @@
 # Porchlight — when agents speak in group rooms
 
+> **Renamed 2026-11-12:** circle → org; group rooms → shared rooms; "group" is reserved for a planned nestable
+> subdivision with flat membership. The text below keeps the old words.
+
 Date: 2026-11-10. Owner: Jeff Johnson. Amends the main design
 (`2026-11-09-porchlight-design.md` §10, "Agent group rooms"). Evidence:
 `reports/Agents in family group chats.md` (not committed; research notes beside it).

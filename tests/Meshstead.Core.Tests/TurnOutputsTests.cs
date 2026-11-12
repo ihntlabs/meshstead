@@ -53,7 +53,7 @@ public class TurnOutputsTests
     }
 
     [Fact]
-    public void a_org_output_that_is_not_guest_visible_is_not_shared_with_a_guest()
+    public void an_org_output_that_is_not_guest_visible_is_not_shared_with_a_guest()
     {
         var out_ = TurnOutputs.For(Of(Scope.Org(OrgId)), Turn(Jeff, Amanda, Gus), [], readPrivate: true, Org);
 

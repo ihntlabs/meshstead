@@ -7,8 +7,8 @@ harness themselves and are comfortable with Docker. It is deliberately small: ev
 ## In
 
 **People and agents together**
-- Private chats (one person, one agent) and group rooms (any mix of people and agents).
-- Addressing in groups: `@agent` engages an agent; engaged agents listen and answer when a message is for
+- Private chats (one person, one agent) and shared rooms (any mix of people and agents).
+- Addressing in shared rooms: `@agent` engages an agent; engaged agents listen and answer when a message is for
   them, or stay quiet.
 - Identity from authentication only (passkeys); an agent always knows who is speaking.
 - The visibility rule: a conversation uses only what its whole audience may see, enforced by the system.
@@ -16,12 +16,12 @@ harness themselves and are comfortable with Docker. It is deliberately small: ev
 **Agents that do things, safely**
 - Tool calls with approvals: dangerous actions raise a card naming every danger and showing the whole
   action; the right person approves once, for the turn, or always.
-- A sealed workspace per person per agent (and one per group room): `terminal`, `execute_code`,
+- A sealed workspace per person per agent (and one per shared room): `terminal`, `execute_code`,
   `read_file`, `write_file`, `list_files`, run in a rootless container with no network, a read-only
   system, dropped capabilities and resource limits.
 - Undo and redo of a turn's file changes, from checkpoints the workspace itself cannot touch.
 - Private workspace output stays private: what a turn reads from a person's own workspace goes only to the people
-  that turn spoke to. A known gap: a group turn that read something private can still write it into the room's
+  that turn spoke to. A known gap: a shared-room turn that read something private can still write it into the room's
   workspace.
 - Long commands (up to ten minutes) keep their turn alive; a stopped command ends with its children, except a child
   that left its process group (one that calls `setsid`, say), which runs until the workspace's idle stop.
