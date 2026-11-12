@@ -418,8 +418,10 @@ public class ToolContractTests
 
         var execute = ReadSent(new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "terminal", "{}"),
             new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
-            now, Approved: true, ApprovedTarget: "person:x", BudgetSeconds: 210, ApprovedKey: "danger:clean"), "ApprovedKey");
+            now, Approved: true, ApprovedTarget: "person:x", BudgetSeconds: 210, ApprovedKey: "danger:clean", ApprovedMode: ApprovalModes.Turn),
+            "ApprovedKey", "ApprovedMode");
         execute.ApprovedKey.ShouldBeNull();
+        execute.ApprovedMode.ShouldBeNull();
         (execute.Approved, execute.ApprovedTarget, execute.BudgetSeconds).ShouldBe((true, "person:x", 210));
     }
 

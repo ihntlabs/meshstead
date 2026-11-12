@@ -362,8 +362,12 @@ public sealed class ListClearTool : ITool
 
         var target = ListStore.ScopeOf(list);
         store.RememberChecked(call.CallId, target);
-        // Destructive: it may be allowed for the turn, never always.
-        return new ApprovalNeed(ListTools.ClearReason(list.Name), target) { TurnKey = ExecuteToolHandler.DestructiveTurnKey(ListTools.Clear) };
+        // Destructive: it may be allowed for the turn, never always, and only for this list. The key is the stored name,
+        // folded as names are compared (so a list made again under that name in the same turn is covered), never the model's text.
+        return new ApprovalNeed(ListTools.ClearReason(list.Name), target)
+        {
+            TurnKey = ExecuteToolHandler.DestructiveTurnKey(ListTools.Clear) + ":" + ListStore.KeyFor(list.Name),
+        };
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)

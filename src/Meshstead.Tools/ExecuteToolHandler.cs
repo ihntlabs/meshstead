@@ -28,6 +28,17 @@ public static class ExecuteToolHandler
     /// </summary>
     public static string DestructiveTurnKey(string tool) => "destructive:" + tool;
 
+    /// <summary>
+    /// Which of <paramref name="need"/>'s keys a call widened with <paramref name="mode"/> must still match: the turn key for a
+    /// grant for the turn, the standing key for "always" and a standing rule. Null (never matched) for any other mode, or none.
+    /// </summary>
+    private static string? KeyOf(ApprovalNeed need, string? mode) => mode switch
+    {
+        Meshstead.Rooms.ApprovalModes.Turn or Meshstead.Rooms.ApprovalModes.TurnAllowance => need.TurnKey,
+        Meshstead.Rooms.ApprovalModes.Always or Meshstead.Rooms.ApprovalModes.StandingRule => need.StandingKey,
+        _ => null,
+    };
+
     public static async Task<object> Handle(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
     {
@@ -110,9 +121,9 @@ public static class ExecuteToolHandler
                         cmd.SeenUrls, need.TurnKey, need.StandingKey, need.StandingLabel);
             }
             else if (need is null || !Scope.TryParse(cmd.ApprovedTarget, out var approved) || approved != need.Target
-                     || (cmd.ApprovedKey is { } key && key != need.TurnKey && key != need.StandingKey))
+                     || (cmd.ApprovedKey is { } key && key != KeyOf(need, cmd.ApprovedMode)))
             {
-                // An approval widened to a key covers only a call the tool still finds under that key.
+                // An approval widened to a key covers only a call the tool still finds under that key, for its own mode.
                 return Reply(cmd, ToolOutcome.Refused, "What this would change is no longer what was approved. Ask again.", room);
             }
 

@@ -169,7 +169,8 @@ public static class Approvals
     /// with <c>OnBehalfOf</c> the owner whenever someone else decided, and <paramref name="mode"/> and <paramref name="rule"/>;
     /// a grant for the turn (<see cref="ApprovalModes.Turn"/>) also names what it allows (the approval's tool, target and turn
     /// key), which the turn's record keeps. The call is sent approved, as its owner, for exactly the approval's target and
-    /// under <paramref name="approvedKey"/> (null for "once"), with <paramref name="context"/> (the turn's, rebuilt from the
+    /// under <paramref name="approvedKey"/> (null for "once") and, with a key, <paramref name="mode"/> as its
+    /// <c>ApprovedMode</c> (the tool matches the key against that mode's key only), with <paramref name="context"/> (the turn's, rebuilt from the
     /// room as it is now), what the turn has read, whether it speaks to a guest, its seen addresses, the budget stored on the
     /// call (so a long tool's goes to the sandbox queue), and <see cref="TurnSettings.ToolStartWindow"/> to start in. The grant
     /// says when that call must have ended (<see cref="ApprovalDecided.CallsEndBy"/>). It moves the turn nowhere: the call is
@@ -196,7 +197,8 @@ public static class Approvals
             new ToolCall(callId, approval.Tool, approval.ArgumentsJson), TurnContextWire.From(context),
             startBy, Approved: true, ApprovedTarget: approval.Target, BudgetSeconds: budget,
             SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context, circle),
-            ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey), longTool: budget is not null);
+            ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
+            ApprovedMode: approvedKey is null ? null : mode), longTool: budget is not null);
         return decided;
     }
 
@@ -332,9 +334,11 @@ public static class ToolApprovalNeededHandler
                         ApprovalModes.TurnAllowance, turnKey, null, now);
                     return;
                 }
+                // Not covered after all: the card is put, made from the same reads under the lock.
+                asked = allowed;
             }
 
-            asked = Asked(msg, record, call, loaded!.Context, loaded.Circle, settings, now);
+            asked ??= Asked(msg, record, call, loaded!.Context, loaded.Circle, settings, now);
             w.Stream.AppendOne(asked);
             await w.Outbox.ScheduleAsync(new ExpireApproval(msg.ThreadId, msg.TurnId, msg.CallId), asked.ExpiresAt);
 

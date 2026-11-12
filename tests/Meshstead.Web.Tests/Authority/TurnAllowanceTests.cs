@@ -33,7 +33,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     private const string Key = "zq9-PLAIN-key-000111222333";
     private const string CantWiden = "This approval can't be widened.";
 
-    private static readonly string[] AgentTools = ["web_fetch", "fake_search", "terminal", "list_clear", "danger_tool", "secret_tool"];
+    private static readonly string[] AgentTools = ["web_fetch", "fake_search", "terminal", "list_clear", "list_add", "danger_tool", "secret_tool"];
 
     private TestWebFetch Net => f.WebFetch;
     private FakeSandbox Sandbox => f.Sandbox;
@@ -257,13 +257,14 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         var circle = await f.CircleOfAsync(fam.Jeff);
-        foreach (var name in new[] { "One", "Two", "Three" })
-            await f.SeedListAsync(circle, $"person:{fam.Jeff}", name, fam.Jeff, "an item");
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear them.",
+        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "One", fam.Jeff, "an item");
+        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "Later", fam.Jeff, "an item");
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear it, fill it, clear it.",
             new FakeStep(Calls: [Clear("c1", "One")]),
-            new FakeStep(Calls: [Clear("c2", "Two")]));
+            new FakeStep(Calls: [new FakeCall("c2", "list_add", JsonSerializer.Serialize(new { name = "One", items = new[] { "again" } }))]),
+            new FakeStep(Calls: [Clear("c3", "one")]));
         var asked = Asked(events, "c1");
-        (asked.TurnKey, asked.StandingKey, asked.StandingLabel).ShouldBe(("destructive:list_clear", null, null));
+        (asked.TurnKey, asked.StandingKey, asked.StandingLabel).ShouldBe(("destructive:list_clear:one", null, null));
         var card = (await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem();
         Flag(card, "canAllowTurn").ShouldBeTrue();
         Flag(card, "canAlwaysAllow").ShouldBeFalse();
@@ -278,17 +279,74 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await DecideAsync(fam.Jeff, fam.PJThread, asked, mode: "turn")).ShouldBe(204);
 
+        // A list made again under that name in the same turn is the same thing to clear: it runs with no card.
         var after = await f.ThreadEventsAsync(fam.PJThread);
-        after.OfType<ApprovalRequested>().Select(a => a.CallId).ShouldBe(["c1", "c2"]);
+        after.OfType<ApprovalRequested>().Select(a => (a.CallId, a.TurnKey)).ShouldBe(
+            [("c1", "destructive:list_clear:one"), ("c3", "destructive:list_clear:one")]);
         after.OfType<ApprovalDecided>().Select(d => d.Mode).ShouldBe([ApprovalModes.Turn, ApprovalModes.TurnAllowance]);
-        after.OfType<ToolCallCompleted>().Select(c => c.Outcome).ShouldBe([ToolOutcome.Succeeded, ToolOutcome.Succeeded]);
-        (await f.AllListsAsync()).Select(l => l.Name).ShouldBe(["Three"]);
+        after.OfType<ToolCallCompleted>().Select(c => (c.CallId, c.Outcome)).ShouldBe(
+            [("c1", ToolOutcome.Succeeded), ("c2", ToolOutcome.Succeeded), ("c3", ToolOutcome.Succeeded)]);
+        (await f.AllListsAsync()).Select(l => l.Name).ShouldBe(["Later"]);
 
-        // The next turn asks again.
-        var next = await AskAsync(fam.Jeff, fam.PJThread, "And the last.", new FakeStep(Calls: [Clear("c1", "Three")]));
-        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().TurnId.ShouldNotBe(asked.TurnId);
-        next.OfType<ApprovalRequested>().Count().ShouldBe(3);
-        (await f.AllListsAsync()).Select(l => l.Name).ShouldBe(["Three"]);
+        // The next turn asks again, for the same list.
+        await AskAsync(fam.Jeff, fam.PJThread, "Once more.",
+            new FakeStep(Calls: [new FakeCall("c1", "list_add", JsonSerializer.Serialize(new { name = "One", items = new[] { "again" } }))]),
+            new FakeStep(Calls: [Clear("c2", "One")]));
+        var pending = (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem();
+        (pending.TurnId == asked.TurnId, pending.TurnKey).ShouldBe((false, "destructive:list_clear:one"));
+        (await f.AllListsAsync()).Select(l => l.Name).Order().ShouldBe(["Later", "One"]);
+    }
+
+    [Fact]
+    public async Task allowing_one_of_your_lists_for_the_turn_does_not_cover_another()
+    {
+        var fam = await FamilyAsync();
+        var circle = await f.CircleOfAsync(fam.Jeff);
+        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "One", fam.Jeff, "an item");
+        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "Two", fam.Jeff, "an item");
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear them.",
+            new FakeStep(Calls: [Clear("c1", "One")]),
+            new FakeStep(Calls: [Clear("c2", "Two")]));
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
+
+        // Same tool, same target (Jeff's own things), another list: asked again.
+        var pending = (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem();
+        (pending.CallId, pending.Target, pending.TurnKey).ShouldBe(("c2", $"person:{fam.Jeff}", "destructive:list_clear:two"));
+        (await f.AllListsAsync()).Select(l => l.Name).ShouldBe(["Two"]);
+    }
+
+    [Fact]
+    public async Task a_lists_turn_key_is_its_stored_name_folded()
+    {
+        var fam = await FamilyAsync();
+        await f.SeedListAsync(await f.CircleOfAsync(fam.Jeff), $"person:{fam.Jeff}", " Groceries ", fam.Jeff, "milk");
+
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear it.", new FakeStep(Calls: [Clear("c1", "groceries")]));
+
+        Asked(events, "c1").TurnKey.ShouldBe("destructive:list_clear:groceries");
+    }
+
+    [Fact]
+    public async Task someone_who_may_not_approve_is_refused_403_whatever_the_mode()
+    {
+        var fam = await FamilyAsync();
+        var sam = (await f.AddPersonAsync(fam.Jeff, "Sam")).PersonId;
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda, sam }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); });
+        // Amanda's two cards on the room's workspace: one that offers "for this turn", one that offers no widening.
+        var events = await AskAsync(fam.Amanda, fam.GThread, "@jules tidy up",
+            new FakeStep(Calls: [Terminal("c1", "git clean -fd"), Terminal("c2", "rm -rf . && git push --force")]));
+        var keyed = Asked(events, "c1");
+        var unkeyed = Asked(events, "c2");
+        (keyed.TurnKey, unkeyed.TurnKey).ShouldBe(("danger:clean", null));
+
+        // Sam sees both and may approve neither: 403 for every mode, never the 400 that would say what the card offers.
+        foreach (var (card, mode) in new[] { (keyed, "always"), (keyed, "turn"), (unkeyed, "turn"), (unkeyed, "always"), (keyed, (string?)null) })
+            (await DecideAsync(sam, fam.GThread, card, mode: mode)).ShouldBe(403, $"{card.CallId} {mode}");
+        // The asker, who may approve, is told the card can't be widened.
+        (await DecideAsync(fam.Amanda, fam.GThread, unkeyed, mode: "turn")).ShouldBe(400);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldBeEmpty();
+        Sandbox.Runs.ShouldBeEmpty();
     }
 
     [Fact]
@@ -379,19 +437,21 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         var circle = await f.CircleOfAsync(fam.Jeff);
-        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "Mine", fam.Jeff, "a");
-        await f.SeedListAsync(circle, $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
+        // Two lists of one name: Jeff's own, found first from his own conversation, and the family room's.
+        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "Groceries", fam.Jeff, "a");
+        var theRooms = await f.SeedListAsync(circle, $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
         var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear them.",
-            new FakeStep(Calls: [Clear("c1", "Mine")]),
+            new FakeStep(Calls: [Clear("c1", "Groceries")]),
             new FakeStep(Calls: [Clear("c2", "Groceries")]));
+        Asked(events, "c1").Target.ShouldBe($"person:{fam.Jeff}");
 
         (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
 
         // The same tool and the same key, for the room's list: asked again.
         var asked = Asked(await f.ThreadEventsAsync(fam.PJThread), "c2");
-        (asked.Target, asked.TurnKey).ShouldBe(($"room:{fam.G}", "destructive:list_clear"));
+        (asked.Target, asked.TurnKey).ShouldBe(($"room:{fam.G}", "destructive:list_clear:groceries"));
         (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");
-        (await f.AllListsAsync()).Select(l => l.Name).ShouldBe(["Groceries"]);
+        (await f.AllListsAsync()).ShouldHaveSingleItem().Id.ShouldBe(theRooms.Id);
     }
 
     [Fact]
@@ -401,7 +461,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         var circle = await f.CircleOfAsync(fam.Jeff);
         ExecuteTool Call(string key) => new(fam.PJThread, Guid.NewGuid(), 1, new ToolCall("c1", "terminal", JsonSerializer.Serialize(new { command = "rm -rf ." })),
             new TurnContextWire(circle, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", Guid.NewGuid()), DateTimeOffset.UtcNow.AddMinutes(1),
-            Approved: true, ApprovedTarget: $"person:{fam.Jeff}", BudgetSeconds: 60, ApprovedKey: key);
+            Approved: true, ApprovedTarget: $"person:{fam.Jeff}", BudgetSeconds: 60, ApprovedKey: key, ApprovedMode: ApprovalModes.Turn);
         async Task<ToolExecuted> RunAsync(ExecuteTool cmd)
         {
             var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(cmd);
@@ -568,5 +628,96 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         after.OfType<ApprovalDecided>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
         (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");
         (await RecordAsync(Asked(events, "c1").TurnId)).Allowances.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task an_approved_call_must_still_match_the_key_of_its_own_mode()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        var circle = await f.CircleOfAsync(fam.Jeff);
+        // A composed address: its turn key is "composed-urls", its standing key names the host.
+        ExecuteTool Call(string? key, string? mode) => new(fam.PJThread, Guid.NewGuid(), 1, new ToolCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = OnC })),
+            new TurnContextWire(circle, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", Guid.NewGuid()), DateTimeOffset.UtcNow.AddMinutes(1),
+            Approved: true, ApprovedTarget: $"person:{fam.Jeff}", ApprovedKey: key, ApprovedMode: mode);
+        async Task<ToolExecuted> RunAsync(ExecuteTool cmd)
+        {
+            var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(cmd);
+            return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().Distinct().ShouldHaveSingleItem();
+        }
+
+        (string? Key, string? Mode)[] refused =
+        [
+            ("composed-urls:host:c.example", ApprovalModes.Turn),
+            ("composed-urls:host:c.example", ApprovalModes.TurnAllowance),
+            ("composed-urls", ApprovalModes.Always),
+            ("composed-urls", ApprovalModes.StandingRule),
+            ("composed-urls", null),
+            ("composed-urls", "sometimes"),
+            ("composed-urls", ApprovalModes.Once),
+        ];
+        foreach (var (key, mode) in refused)
+        {
+            var reply = await RunAsync(Call(key, mode));
+            (reply.Outcome, reply.Content).ShouldBe((ToolOutcome.Refused, "What this would change is no longer what was approved. Ask again."), $"{key} {mode}");
+        }
+        Net.Web.Requests.ShouldBeEmpty();
+
+        // The controls: each mode's own key runs it, and so does a call approved once (no key, no mode).
+        (await RunAsync(Call("composed-urls", ApprovalModes.Turn))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await RunAsync(Call("composed-urls", ApprovalModes.TurnAllowance))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await RunAsync(Call("composed-urls:host:c.example", ApprovalModes.Always))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await RunAsync(Call(null, null))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        Net.Web.Requests.Count(r => r == "c.example /collect?d=1").ShouldBe(4);
+    }
+
+    [Fact]
+    public async Task the_card_an_allowance_falls_back_to_is_for_the_room_as_it_is_now()
+    {
+        var fam = await FamilyAsync();
+        // The note is in the prompt (no tag rules yet), so the turn has read something tagged "health".
+        await f.SeedMessageAsync(fam.GThread, fam.Amanda, "the clinic said Tuesday", tags: ["health"]);
+        var walled = false;
+        Sandbox.OnRun = (_, _) =>
+        {
+            // While the allowed call runs, health notes become Amanda's alone: the allowance no longer holds for Jeff.
+            if (!walled)
+            {
+                walled = true;
+                f.Host.Scenario(s =>
+                {
+                    s.AsPerson(fam.Jeff);
+                    s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/circle/tag-rules");
+                    s.StatusCodeShouldBe(204);
+                }).GetAwaiter().GetResult();
+            }
+            return new RunResult(0, "", "", false, false);
+        };
+        // Between the turn being loaded and the card being written, Amanda leaves the room: the first commit of the
+        // fallback card fails as a lost race does, and the write runs again under the lock with the room as it is now.
+        f.CommitFailure.Arm(e =>
+        {
+            if (e is not ApprovalRequested { CallId: "c2" }) return false;
+            using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+            var room = session.LoadAsync<Room>(fam.G).GetAwaiter().GetResult()!;
+            room.People.Remove(fam.Amanda);
+            session.Store(room);
+            session.SaveChangesAsync().GetAwaiter().GetResult();
+            return true;
+        });
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules reset it twice",
+            new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
+            new FakeStep(Calls: [Terminal("c2", "git reset --hard")]));
+        Asked(events, "c1").Audience.Order().ShouldBe(new[] { fam.Jeff, fam.Amanda }.Order());
+
+        (await DecideAsync(fam.Jeff, fam.GThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
+
+        walled.ShouldBeTrue();
+        f.CommitFailure.Fired.ShouldBe(1);
+        Sandbox.Runs.Count.ShouldBe(1);
+        var card = Asked(await f.ThreadEventsAsync(fam.GThread), "c2");
+        card.Audience.ShouldBe([fam.Jeff], "the card is for who is in the room now, not who was when the turn was loaded");
+        card.BuiltWithGuest.ShouldBeFalse();
+        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().Audience.ShouldBe([fam.Jeff]);
     }
 }

@@ -33,11 +33,14 @@ public sealed record TurnContextWire(Guid Circle, Guid Room, Guid Thread, Guid S
 /// <see cref="ApprovedKey"/> is the key an approved call was widened under (Task 18): null for a call approved once, the need's
 /// <c>TurnKey</c> for "for this turn", and its <c>StandingKey</c> for "always". When set, the call is refused unless the need
 /// the tool finds again names that key. A message from before it existed reads it as null: approved once.
+/// <see cref="ApprovedMode"/> is the grant's mode (<c>ApprovalModes</c>) whenever <see cref="ApprovedKey"/> is set: it says which
+/// of the need's keys the call must still match (the turn key for "turn" and "turn-allowance", the standing key for "always"
+/// and "standing-rule"). A key with no mode, or a mode it doesn't know, is refused.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
     bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false,
-    bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null);
+    bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null);
 
 /// <summary>Tools → Agent: the call finished (or was refused).</summary>
 [MessageIdentity("meshstead.tool.executed.v1")]
