@@ -39,10 +39,13 @@ public static class ListTools
     /// <summary>The approval reason for deleting a list.</summary>
     public static string ClearReason(string name) => $"This deletes “{name}” and everything on it. It can't be undone.";
 
+    /// <summary>What a list written with no guest listening reads as while a guest is.</summary>
+    public const string GuestText = "This list was written when no guest was in the room, so it can't be read while a guest is here.";
+
     internal static ListStore Store(IServiceProvider services) => services.GetRequiredService<ListStore>();
 
     internal static Visibility Home(TurnContext ctx) => Visibility.Of(ListStore.HomeScope(ctx));
-    internal static Visibility Of(SharedList list) => Visibility.Of(ListStore.ScopeOf(list));
+    internal static Visibility Of(SharedList list) => ListStore.VisibilityOf(list);
 
     /// <summary>The arguments of a call, or the message a failed result gives when they won't do.</summary>
     internal sealed record Arguments(string? Name, IReadOnlyList<string> Items);
@@ -199,7 +202,8 @@ public sealed class ListReadTool : ITool
         if (args.Name is { } name)
         {
             var lookup = await store.FindAsync(ctx, name, ct);
-            if (lookup.List is { } list) return ToolResult.Ok(ListTools.Show(list), ListTools.Of(list));
+            if (lookup.List is { } list)
+                return store.GuestBlocked(list) ? ToolResult.Fail(ListTools.GuestText, ListTools.Of(list)) : ToolResult.Ok(ListTools.Show(list), ListTools.Of(list));
             return ToolResult.Fail(lookup.Unclear ? ListTools.Unclear(name, lookup.SameName) : ListTools.NotFound(name), ListTools.Home(ctx));
         }
 
@@ -209,10 +213,13 @@ public sealed class ListReadTool : ITool
         var others = visible.Count - mine.Count;
 
         var parts = new List<string>();
-        parts.Add(mine.Count == 0 ? "No lists belong to this conversation yet." : string.Join("\n\n", mine.Select(ListTools.Show)));
+        parts.Add(mine.Count == 0 ? "No lists belong to this conversation yet."
+            : string.Join("\n\n", mine.Select(l => store.GuestBlocked(l) ? $"“{l.Name}”: {ListTools.GuestText}" : ListTools.Show(l))));
         if (others > 0)
             parts.Add(others == 1 ? "1 other list can be read by name." : $"{others.ToString(CultureInfo.InvariantCulture)} other lists can be read by name.");
-        return ToolResult.Ok(string.Join("\n\n", parts), Visibility.Of(home));
+        // What is shown carries the tags of every list it shows.
+        var tags = mine.SelectMany(l => l.Tags).ToHashSet(StringComparer.Ordinal);
+        return ToolResult.Ok(string.Join("\n\n", parts), new Visibility(home, tags, new HashSet<PersonId>(), false));
     }
 }
 
