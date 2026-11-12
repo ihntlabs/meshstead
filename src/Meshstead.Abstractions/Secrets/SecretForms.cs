@@ -1,6 +1,6 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace Meshstead.Secrets;
 
@@ -73,23 +73,28 @@ public static class SecretForms
 
         string Clean(string text) => held is null ? Unchecked : CleanString(text, held);
 
-        JsonNode? root;
         try
         {
-            root = JsonNode.Parse(argumentsJson);
+            // JsonDocument, not JsonNode: it reads a repeated property name (which JSON allows, and a provider's nested
+            // value can carry) without throwing, and gives every string with its escapes undone.
+            using var doc = JsonDocument.Parse(argumentsJson);
+            var changed = false;
+            var buffer = new ArrayBufferWriter<byte>();
+            using (var writer = new Utf8JsonWriter(buffer))
+                Write(doc.RootElement, writer, Clean, ref changed);
+            return changed ? Encoding.UTF8.GetString(buffer.WrittenSpan) : argumentsJson;
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or ArgumentException)
         {
+            // Not JSON, or JSON this can't walk: scrubbed as one string, which takes any key anywhere in the text.
             return argumentsJson.Length == 0 ? argumentsJson : Clean(argumentsJson);
         }
-        var changed = false;
-        var scrubbed = Walk(root, Clean, ref changed);
-        return changed ? scrubbed?.ToJsonString() ?? "null" : argumentsJson;
     }
 
     /// <summary>
-    /// <paramref name="text"/> (a tool name, say) with every held secret in it replaced as <see cref="Scrub"/> replaces one
-    /// in a string; <see cref="Unchecked"/> when <paramref name="secrets"/> is null. Text holding none is returned as given.
+    /// <paramref name="text"/> (a tool name or a call id, say) with every held secret in it replaced as <see cref="Scrub"/>
+    /// replaces one in a string; <see cref="Unchecked"/> when <paramref name="secrets"/> is null. Text holding none is
+    /// returned as given.
     /// </summary>
     public static string ScrubText(string text, IReadOnlyList<string>? secrets)
     {
@@ -100,43 +105,36 @@ public static class SecretForms
         return held.Count == 0 ? text : CleanString(text, held);
     }
 
-    private static JsonNode? Walk(JsonNode? node, Func<string, string> clean, ref bool changed)
+    private static void Write(JsonElement element, Utf8JsonWriter writer, Func<string, string> clean, ref bool changed)
     {
-        switch (node)
+        switch (element.ValueKind)
         {
-            case JsonObject o:
-            {
-                var copy = new JsonObject();
-                foreach (var (key, child) in o.ToList())
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in element.EnumerateObject())
                 {
-                    var cleanKey = clean(key);
-                    if (cleanKey != key) changed = true;
-                    o.Remove(key);
-                    // Two keys that scrub to the same text keep the first: what was in them is gone either way.
-                    if (!copy.ContainsKey(cleanKey)) copy[cleanKey] = Walk(child, clean, ref changed);
+                    var name = clean(property.Name);
+                    if (name != property.Name) changed = true;
+                    // Every property is kept, a repeated name too: what is stored has the shape the model sent.
+                    writer.WritePropertyName(name);
+                    Write(property.Value, writer, clean, ref changed);
                 }
-                return copy;
-            }
-            case JsonArray a:
-            {
-                var copy = new JsonArray();
-                foreach (var child in a.ToList())
-                {
-                    a.Remove(child);
-                    copy.Add(Walk(child, clean, ref changed));
-                }
-                return copy;
-            }
-            case JsonValue v when v.GetValueKind() == JsonValueKind.String:
-            {
-                var text = v.GetValue<string>();
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray()) Write(item, writer, clean, ref changed);
+                writer.WriteEndArray();
+                break;
+            case JsonValueKind.String:
+                var text = element.GetString()!;
                 var cleaned = clean(text);
-                if (cleaned == text) return v;
-                changed = true;
-                return JsonValue.Create(cleaned);
-            }
+                if (cleaned != text) changed = true;
+                writer.WriteStringValue(cleaned);
+                break;
             default:
-                return node;
+                element.WriteTo(writer);
+                break;
         }
     }
 

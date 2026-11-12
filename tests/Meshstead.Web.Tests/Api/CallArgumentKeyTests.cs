@@ -143,6 +143,60 @@ public class CallArgumentKeyTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_call_with_a_nested_duplicate_key_still_completes_its_step()
+    {
+        var fam = await FamilyAsync();
+
+        var (events, _) = await AskAsync(fam, new FakeStep(Calls: [new FakeCall("c1", "echo_tool", """{"text":"hi","a":{"x":1,"x":2}}""")]));
+
+        var stored = events.OfType<TurnStepDecided>().First().Calls.ShouldHaveSingleItem().ArgumentsJson;
+        using (var doc = JsonDocument.Parse(stored))
+            doc.RootElement.GetProperty("a").EnumerateObject().Select(p => p.Name).ShouldBe(["x", "x"], "kept as the model sent it");
+        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("hi");
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem("the step was decided, not thrown and retried");
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_held_key_inside_a_duplicate_value_is_still_removed()
+    {
+        var fam = await FamilyAsync();
+        await StoreProviderKeyAsync();
+        var args = "{\"text\":\"hi\",\"a\":{\"x\":\"k=" + Key + "\",\"x\":\"" + Key + "\"}}";
+
+        var (events, sent) = await AskAsync(fam, new FakeStep(Calls: [new FakeCall("c1", "echo_tool", args)]));
+
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+        var stored = events.OfType<TurnStepDecided>().First().Calls.ShouldHaveSingleItem().ArgumentsJson;
+        HoldsNoPartOfTheKey(stored);
+        stored.ShouldContain(SecretForms.Removed);
+        HoldsNoPartOfTheKey(sent.First(m => m.Call.CallId == "c1").Call.ArgumentsJson);
+    }
+
+    [Fact]
+    public async Task a_call_id_carrying_a_key_is_stored_and_answered_without_it()
+    {
+        var fam = await FamilyAsync();
+        await StoreProviderKeyAsync();
+
+        var (events, sent) = await AskAsync(fam, new FakeStep(Calls: [new FakeCall($"call_{Key}", "echo_tool", """{"text":"hi"}""")]));
+
+        var scrubbedId = $"call_{SecretForms.Removed}";
+        events.OfType<TurnStepDecided>().First().Calls.ShouldHaveSingleItem().CallId.ShouldBe(scrubbedId);
+        sent.Select(m => m.Call.CallId).Distinct().ShouldHaveSingleItem().ShouldBe(scrubbedId);
+        // One id throughout: the result pairs with the stored call, and the turn goes on.
+        var done = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        done.CallId.ShouldBe(scrubbedId);
+        done.Content.ShouldBe("hi");
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+        var marten = f.Host.Services.GetRequiredService<IDocumentStore>().Options.Serializer();
+        await using var q = f.Query();
+        var step = (await q.LoadAsync<TurnStepRecord>(TurnStepRecord.IdFor(done.TurnId, 1))).ShouldNotBeNull();
+        foreach (var text in events.Select(e => marten.ToJson(e)).Append(marten.ToJson(step))) HoldsNoPartOfTheKey(text);
+        f.Model.Calls[^1].Everything().ShouldAllBe(t => !t.Contains(Key));
+    }
+
+    [Fact]
     public async Task a_tool_name_carrying_a_key_is_stored_without_it()
     {
         var fam = await FamilyAsync();

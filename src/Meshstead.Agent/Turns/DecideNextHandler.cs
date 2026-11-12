@@ -448,12 +448,16 @@ public static class DecideNextHandler
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail)
     {
         var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
-        var requested = calls.Select(c => new RequestedCall(c.CallId, c.Name, ArgumentsJson(c),
+        var held = await HeldSecretsAsync(secrets, cmd, logger, ct);
+        // The call id is the model's text too: scrubbed once, here, and that one id is used from now on, for the stored
+        // call, its send, its run (ToolRun.IdFor), its result and the prompt. Unlisted secrets: every call is refused, each
+        // under its own placeholder id so that its result still pairs with it.
+        var requested = calls.Select((c, i) => new RequestedCall(
+            held is null ? $"{SecretForms.Unchecked}:{cmd.Step}:{i}" : SecretForms.ScrubText(c.CallId, held), c.Name, ArgumentsJson(c),
             tools.TryGetValue(c.Name, out var tool) ? agent.BudgetSecondsFor(tool) : null)).ToList();
         // What is stored and sent: the same calls, held secrets taken out of their arguments, and of a tool name that isn't
         // one offered (an offered name is ours). Unlisted secrets take every string with them, and every call is refused.
         var offeredNames = offered.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
-        var held = await HeldSecretsAsync(secrets, cmd, logger, ct);
         var stored = requested.Select(c => c with
         {
             Tool = offeredNames.Contains(c.Tool) ? c.Tool : SecretForms.ScrubText(c.Tool, held),

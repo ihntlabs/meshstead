@@ -90,6 +90,23 @@ public class SecretFormsTests
     }
 
     [Fact]
+    public void a_nested_duplicate_key_does_not_throw_and_hides_no_secret()
+    {
+        // JSON allows a repeated name; a provider's nested value can carry one through to the stored arguments.
+        const string plain = """{"a":{"x":1,"x":2}}""";
+        Should.NotThrow(() => SecretForms.Scrub(plain, [Key])).ShouldBe(plain);
+        Should.NotThrow(() => SecretForms.Scrub(plain, null)).ShouldNotContain("\"a\"");
+
+        var withKey = "{\"a\":{\"x\":\"k=" + Key + "\",\"x\":\"" + string.Concat(Key.Select(c => $"\\u{(int)c:X4}")) + "\"}}";
+        var scrubbed = Should.NotThrow(() => SecretForms.Scrub(withKey, [Key]));
+
+        HoldsNoPartOfTheKey(scrubbed);
+        using var doc = JsonDocument.Parse(scrubbed);
+        doc.RootElement.GetProperty("a").EnumerateObject().Select(p => $"{p.Name}={p.Value.GetString()}").ToList()
+            .ShouldBe(new List<string> { $"x=k={SecretForms.Removed}", $"x={SecretForms.Removed}" });
+    }
+
+    [Fact]
     public void arguments_without_a_secret_are_returned_exactly_as_given()
     {
         const string args = """{ "url" : "https://x.example/?k=plain",  "n": 1 }""";
