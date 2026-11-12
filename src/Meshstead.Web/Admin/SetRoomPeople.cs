@@ -14,7 +14,7 @@ public sealed class RoomPeople : List<Guid>;
 
 public static class SetRoomPeopleEndpoint
 {
-    /// <summary>Replaces a group room's people. Removed people lose the room's history at once.</summary>
+    /// <summary>Replaces a shared room's people. Removed people lose the room's history at once.</summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/rooms/{roomId}/people")]
     public static async Task<(IResult, OutgoingMessages)> Put(Guid roomId, RoomPeople people, ClaimsPrincipal user, IDocumentSession session, CancellationToken ct)
@@ -22,11 +22,11 @@ public static class SetRoomPeopleEndpoint
         var none = new OutgoingMessages();
         var caller = await session.LoadCallerAsync(user, ct);
         var room = await session.LoadAsync<Room>(roomId, ct);
-        if (room is null || room.CircleId != caller.CircleId) return (Results.NotFound(), none);
-        if (room.Kind != RoomKind.Group) return (Results.Problem(statusCode: 400, title: "A private room's people can't be changed."), none);
+        if (room is null || room.OrgId != caller.OrgId) return (Results.NotFound(), none);
+        if (room.Kind != RoomKind.Shared) return (Results.Problem(statusCode: 400, title: "A private room's people can't be changed."), none);
 
         var next = people.Distinct().ToList();
-        if (await RoomRules.CheckPeopleAsync(session, caller.CircleId, next, ct) is { } problem)
+        if (await RoomRules.CheckPeopleAsync(session, caller.OrgId, next, ct) is { } problem)
             return (Results.Problem(statusCode: 400, title: problem), none);
 
         var removed = room.People.Except(next).ToList();

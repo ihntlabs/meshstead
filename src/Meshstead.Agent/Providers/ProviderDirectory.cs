@@ -25,7 +25,7 @@ public sealed record ResolvedProvider(
 }
 
 /// <summary>
-/// The circle's model providers: those in the server's configuration (<c>Meshstead:Providers</c>) and those
+/// The org's model providers: those in the server's configuration (<c>Meshstead:Providers</c>) and those
 /// an admin stored in the app. Configuration wins over a stored provider of the same name. The store is read
 /// on every call, so a saved key is used at once. Names are matched ignoring case between the two, so a
 /// configured <c>DeepSeek</c> also wins over a stored <c>deepseek</c>.

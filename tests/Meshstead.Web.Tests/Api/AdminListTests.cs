@@ -9,15 +9,15 @@ public class AdminListTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
-    public async Task admin_lists_every_group_room_including_ones_they_are_not_in()
+    public async Task admin_lists_every_shared_room_including_ones_they_are_not_in()
     {
         var fam = await f.FamilyAsync();
-        var kidsRoom = await f.CreateGroupRoomAsync(fam.Jeff, "Kids", [fam.Amanda], ["jules"]);
+        var kidsRoom = await f.CreateSharedRoomAsync(fam.Jeff, "Kids", [fam.Amanda], ["jules"]);
 
         var r = await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url("/api/admin/rooms"); });
         using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
         var ids = json.RootElement.EnumerateArray().Select(e => e.GetProperty("id").GetGuid()).ToList();
-        ids.ShouldBe([fam.G, kidsRoom], ignoreOrder: true); // group rooms only; private rooms are never listed
+        ids.ShouldBe([fam.G, kidsRoom], ignoreOrder: true); // shared rooms only; private rooms are never listed
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead.Core.Tests;
 
@@ -8,21 +8,21 @@ public class VisibilityPolicyTests
     private static readonly PersonId Jeff = new(Guid.NewGuid());
     private static readonly PersonId Amanda = new(Guid.NewGuid());
     private static readonly PersonId Gus = new(Guid.NewGuid());
-    private static readonly CircleId C = new(Guid.NewGuid());
+    private static readonly OrgId C = new(Guid.NewGuid());
     private static readonly RoomId G = new(Guid.NewGuid());
     private static readonly RoomId PJ = new(Guid.NewGuid());
 
-    private static CircleSnapshot Snapshot(IEnumerable<PersonId>? groupMembers = null) => new(
+    private static OrgSnapshot Snapshot(IEnumerable<PersonId>? roomMembers = null) => new(
         C,
-        new Dictionary<PersonId, CircleRole>
+        new Dictionary<PersonId, OrgRole>
         {
-            [Jeff] = CircleRole.Admin,
-            [Amanda] = CircleRole.Member,
-            [Gus] = CircleRole.Guest,
+            [Jeff] = OrgRole.Admin,
+            [Amanda] = OrgRole.Member,
+            [Gus] = OrgRole.Guest,
         },
         new Dictionary<RoomId, IReadOnlySet<PersonId>>
         {
-            [G] = (groupMembers ?? [Jeff, Amanda]).ToHashSet(),
+            [G] = (roomMembers ?? [Jeff, Amanda]).ToHashSet(),
             [PJ] = new HashSet<PersonId> { Jeff },
         },
         [new TagRule("work", new HashSet<PersonId> { Jeff })]);
@@ -30,7 +30,7 @@ public class VisibilityPolicyTests
     private static Visibility V(Scope s, string[]? tags = null, PersonId[]? sharedWith = null, bool guestVisible = false) =>
         new(s, (tags ?? []).ToHashSet(), (sharedWith ?? []).ToHashSet(), guestVisible);
 
-    private static bool See(PersonId p, Visibility v, CircleSnapshot? c = null) =>
+    private static bool See(PersonId p, Visibility v, OrgSnapshot? c = null) =>
         VisibilityPolicy.CanSee(p, v, c ?? Snapshot());
 
     [Fact]
@@ -57,7 +57,7 @@ public class VisibilityPolicyTests
         See(Amanda, v).ShouldBeTrue();
         See(Gus, v).ShouldBeFalse();
 
-        var afterRemoval = Snapshot(groupMembers: [Jeff]);
+        var afterRemoval = Snapshot(roomMembers: [Jeff]);
         See(Amanda, v, afterRemoval).ShouldBeFalse();
     }
 
@@ -70,17 +70,17 @@ public class VisibilityPolicyTests
     }
 
     [Fact]
-    public void circle_scope_hides_from_guests_unless_marked()
+    public void org_scope_hides_from_guests_unless_marked()
     {
-        See(Gus, Visibility.Of(Scope.Circle(C))).ShouldBeFalse();
-        See(Amanda, Visibility.Of(Scope.Circle(C))).ShouldBeTrue();
-        See(Gus, V(Scope.Circle(C), guestVisible: true)).ShouldBeTrue();
+        See(Gus, Visibility.Of(Scope.Org(C))).ShouldBeFalse();
+        See(Amanda, Visibility.Of(Scope.Org(C))).ShouldBeTrue();
+        See(Gus, V(Scope.Org(C), guestVisible: true)).ShouldBeTrue();
     }
 
     [Fact]
-    public void circle_scope_of_other_circle_is_invisible()
+    public void org_scope_of_other_org_is_invisible()
     {
-        See(Jeff, Visibility.Of(Scope.Circle(new CircleId(Guid.NewGuid())))).ShouldBeFalse();
+        See(Jeff, Visibility.Of(Scope.Org(new OrgId(Guid.NewGuid())))).ShouldBeFalse();
     }
 
     [Fact]
@@ -89,7 +89,7 @@ public class VisibilityPolicyTests
         Visibility[] tagged =
         [
             V(Scope.Room(G), tags: ["work"]),
-            V(Scope.Circle(C), tags: ["work"]),
+            V(Scope.Org(C), tags: ["work"]),
             V(Scope.Person(Jeff), tags: ["work"], sharedWith: [Amanda]),
         ];
 
@@ -131,18 +131,18 @@ public class VisibilityPolicyTests
     [Fact]
     public void empty_audience_sees_nothing()
     {
-        VisibilityPolicy.UsableFor(new HashSet<PersonId>(), Visibility.Of(Scope.Circle(C)), Snapshot()).ShouldBeFalse();
+        VisibilityPolicy.UsableFor(new HashSet<PersonId>(), Visibility.Of(Scope.Org(C)), Snapshot()).ShouldBeFalse();
     }
 
     [Fact]
     public void unknown_person_sees_nothing()
     {
         var stranger = new PersonId(Guid.NewGuid());
-        See(stranger, Visibility.Of(Scope.Circle(C))).ShouldBeFalse();
-        See(stranger, V(Scope.Circle(C), guestVisible: true)).ShouldBeFalse();
+        See(stranger, Visibility.Of(Scope.Org(C))).ShouldBeFalse();
+        See(stranger, V(Scope.Org(C), guestVisible: true)).ShouldBeFalse();
         See(stranger, V(Scope.Person(Jeff), sharedWith: [stranger])).ShouldBeFalse();
         See(stranger, Visibility.Of(Scope.Person(stranger))).ShouldBeFalse();
-        VisibilityPolicy.UsableFor(new HashSet<PersonId> { Jeff, stranger }, Visibility.Of(Scope.Circle(C)), Snapshot()).ShouldBeFalse();
+        VisibilityPolicy.UsableFor(new HashSet<PersonId> { Jeff, stranger }, Visibility.Of(Scope.Org(C)), Snapshot()).ShouldBeFalse();
     }
 
     [Fact]

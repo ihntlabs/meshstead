@@ -11,7 +11,7 @@ vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: 
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writable: true, configurable: true })
 
 const privateRoom: Room = { id: 'r1', kind: 'Private', name: 'Jules', agents: ['jules'], people: ['p1'] }
-const sharedRoom: Room = { id: 'r2', kind: 'Group', name: 'Family', agents: ['jules', 'sage'], people: ['p1', 'p2'] }
+const sharedRoom: Room = { id: 'r2', kind: 'Shared', name: 'Family', agents: ['jules', 'sage'], people: ['p1', 'p2'] }
 
 function open(room: Room) {
   const pinia = createPinia()
@@ -39,7 +39,7 @@ describe('starterPrompts', () => {
 
   it('no_room_or_a_shared_room_without_an_agent_has_none', () => {
     expect(starterPrompts(null)).toEqual([])
-    expect(starterPrompts({ kind: 'Group', agents: [] })).toEqual([])
+    expect(starterPrompts({ kind: 'Shared', agents: [] })).toEqual([])
   })
 })
 

@@ -1,6 +1,6 @@
 using System.Text.Json;
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
@@ -74,7 +74,7 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         await using var q = f.Query();
         var t = (await q.LoadAsync<ConversationThread>(thread))!;
-        return new TurnContext(new CircleId(t.CircleId), new RoomId(t.RoomId), new ThreadId(thread), new PersonId(speaker),
+        return new TurnContext(new OrgId(t.OrgId), new RoomId(t.RoomId), new ThreadId(thread), new PersonId(speaker),
             audience.Select(p => new PersonId(p)).ToHashSet(), new AgentId("jules"), null,
             [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(Guid.NewGuid()));
     }
@@ -193,27 +193,27 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
             stored = (await q.LoadAsync<ConversationThread>(fam.PJThread))!.PendingApprovals.Values.ShouldHaveSingleItem();
         stored.Target.ShouldBe(asked.Target);
         stored.Audience.Add(fam.Amanda);
-        CircleSnapshot now;
+        OrgSnapshot now;
         await using (var scope = f.Host.Services.CreateAsyncScope())
-            now = await scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>().GetAsync(new CircleId(await CircleIdAsync(fam.PJThread)), default);
-        var people = new Dictionary<PersonId, CircleRole>(now.People) { [new PersonId(fam.Amanda)] = CircleRole.Admin };
+            now = await scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>().GetAsync(new OrgId(await OrgIdAsync(fam.PJThread)), default);
+        var people = new Dictionary<PersonId, OrgRole>(now.People) { [new PersonId(fam.Amanda)] = OrgRole.Admin };
         var rooms = new Dictionary<RoomId, IReadOnlySet<PersonId>>(now.RoomMembers)
         {
             [new RoomId(fam.PJ)] = new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) },
         };
-        var circle = now with { People = people, RoomMembers = rooms };
+        var org = now with { People = people, RoomMembers = rooms };
 
-        ApprovalAuthority.For(new PersonId(fam.Amanda), stored, new RoomId(fam.PJ), circle).ShouldBe((false, true));
-        ApprovalAuthority.For(new PersonId(fam.Jeff), stored, new RoomId(fam.PJ), circle).ShouldBe((true, true));
+        ApprovalAuthority.For(new PersonId(fam.Amanda), stored, new RoomId(fam.PJ), org).ShouldBe((false, true));
+        ApprovalAuthority.For(new PersonId(fam.Jeff), stored, new RoomId(fam.PJ), org).ShouldBe((true, true));
 
         (await DecideAsync(fam.Amanda, fam.PJThread, asked, "grant")).ShouldBe(404);
         Sandbox.Runs.ShouldBeEmpty();
     }
 
-    private async Task<Guid> CircleIdAsync(Guid thread)
+    private async Task<Guid> OrgIdAsync(Guid thread)
     {
         await using var q = f.Query();
-        return (await q.LoadAsync<ConversationThread>(thread))!.CircleId;
+        return (await q.LoadAsync<ConversationThread>(thread))!.OrgId;
     }
 
     [Fact]

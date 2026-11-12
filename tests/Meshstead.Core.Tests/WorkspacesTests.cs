@@ -5,7 +5,7 @@ namespace Meshstead.Core.Tests;
 
 /// <summary>
 /// Which workspace a turn's commands run in: a persistent one per person per agent when the turn speaks to one person,
-/// and the room's when it speaks to a group (main §4). Decided from the turn's context alone, never from arguments.
+/// and the room's when it speaks in a shared room (main §4). Decided from the turn's context alone, never from arguments.
 /// </summary>
 public class WorkspacesTests
 {
@@ -14,7 +14,7 @@ public class WorkspacesTests
     private static readonly RoomId Room = new(Guid.NewGuid());
 
     private static TurnContext Turn(PersonId speaker, string agent, params PersonId[] audience) =>
-        new(new CircleId(Guid.NewGuid()), Room, new ThreadId(Guid.NewGuid()), speaker, audience.ToHashSet(), new AgentId(agent), null,
+        new(new OrgId(Guid.NewGuid()), Room, new ThreadId(Guid.NewGuid()), speaker, audience.ToHashSet(), new AgentId(agent), null,
             [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(Guid.NewGuid()));
 
     [Fact]
@@ -29,14 +29,14 @@ public class WorkspacesTests
     }
 
     [Fact]
-    public void a_group_gets_the_rooms_workspace()
+    public void a_shared_room_gets_the_rooms_workspace()
     {
         var jeffs = Workspaces.For(Turn(Jeff, "jules", Jeff, Amanda));
         var amandas = Workspaces.For(Turn(Amanda, "jules", Jeff, Amanda));
 
         jeffs.Key.ShouldBe(WorkspaceKey.ForRoom(Room.Value));
         jeffs.Scope.ShouldBe(Scope.Room(Room));
-        // Whoever speaks, a group shares one workspace.
+        // Whoever speaks, a shared room has one workspace.
         amandas.ShouldBe(jeffs);
     }
 

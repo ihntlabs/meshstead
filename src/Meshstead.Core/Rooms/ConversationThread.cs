@@ -7,7 +7,7 @@ public sealed class ConversationThread
 {
     public Guid Id { get; set; }
     public Guid RoomId { get; set; }
-    public Guid CircleId { get; set; }
+    public Guid OrgId { get; set; }
     public string Title { get; set; } = "";
     public DateTimeOffset StartedAt { get; set; }
     public Guid? ActiveTurn { get; set; }
@@ -26,7 +26,7 @@ public sealed class ConversationThread
     {
         Id = e.Data.ThreadId,
         RoomId = e.Data.RoomId,
-        CircleId = e.Data.CircleId,
+        OrgId = e.Data.OrgId,
         Title = e.Data.Title,
         StartedAt = e.Timestamp,
     };

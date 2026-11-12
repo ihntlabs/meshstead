@@ -123,7 +123,7 @@ public class CompactionTests
     public void a_summary_has_read_something_private_when_its_input_or_the_summary_it_folds_in_did()
     {
         var room = new RoomId(Guid.NewGuid());
-        var ctx = new TurnContext(new CircleId(Guid.NewGuid()), room, new ThreadId(Guid.NewGuid()), new PersonId(Guid.NewGuid()),
+        var ctx = new TurnContext(new OrgId(Guid.NewGuid()), room, new ThreadId(Guid.NewGuid()), new PersonId(Guid.NewGuid()),
             new HashSet<PersonId>(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
         PromptEntry Scoped(long version, string scope) =>
             new(new MessageRecord { Id = IdOf(version), Version = version, Text = "x", AuthorKind = AuthorKind.Person, AuthorId = "jeff", Scope = scope }, null);

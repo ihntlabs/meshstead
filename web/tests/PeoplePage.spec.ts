@@ -31,13 +31,13 @@ describe('PeoplePage', () => {
     document.body.innerHTML = ''
   })
 
-  it('lists_everyone_in_the_circle_with_their_role', async () => {
+  it('lists_everyone_in_the_org_with_their_role', async () => {
     const { wrapper } = await mountPage([gardener, reader])
 
     expect(wrapper.text()).toContain('The gardener')
     expect(wrapper.text()).toContain('Can add people, agents and rooms.')
     expect(wrapper.text()).toContain('The reader')
-    expect(wrapper.text()).toContain('A full part of the circle.')
+    expect(wrapper.text()).toContain('A full part of the organization.')
   })
 
   it('adding_a_person_shows_their_invite_link_and_refreshes_the_list', async () => {

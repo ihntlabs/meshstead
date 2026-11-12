@@ -15,7 +15,7 @@ public sealed class ThreadSummaryRecord
     public Guid Id { get; set; }
     public Guid ThreadId { get; set; }
     public Guid RoomId { get; set; }
-    public Guid CircleId { get; set; }
+    public Guid OrgId { get; set; }
     /// <summary>Everyone the summary was built for, sorted.</summary>
     public List<Guid> Audience { get; set; } = [];
     /// <summary>The audience held a guest, so nothing a guest may not see went in.</summary>
@@ -26,7 +26,7 @@ public sealed class ThreadSummaryRecord
     /// <summary>Every tag on what the summary was built from, the summary it folded in included.</summary>
     public List<string> SourceTags { get; set; } = [];
     /// <summary>
-    /// What it was built from held a record scoped to something other than the thread's room or circle (or the summary it
+    /// What it was built from held a record scoped to something other than the thread's room or org (or the summary it
     /// folded in did): a turn that reads it has read something private (<see cref="TurnOutputs"/>). False when built before it existed.
     /// </summary>
     public bool ReadPrivate { get; set; }
@@ -41,7 +41,7 @@ public sealed partial class ThreadSummaryRecordProjection : EventProjection
         Id = e.Data.SummaryId,
         ThreadId = e.Data.ThreadId,
         RoomId = e.Data.RoomId,
-        CircleId = e.Data.CircleId,
+        OrgId = e.Data.OrgId,
         Audience = [.. e.Data.Audience],
         BuiltWithGuest = e.Data.BuiltWithGuest,
         UpToVersion = e.Data.UpToVersion,

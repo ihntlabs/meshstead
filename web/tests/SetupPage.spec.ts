@@ -43,14 +43,14 @@ describe('SetupPage', () => {
     expect(replaceState).toHaveBeenCalledWith(null, '', '/setup')
     expect(window.location.hash).toBe('')
 
-    await wrapper.get('#circle').setValue('The Johnsons')
+    await wrapper.get('#org').setValue('The Johnsons')
     await wrapper.get('#name').setValue('Jeff')
     await wrapper.get('form').trigger('submit')
     await flush()
     await flush()
 
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
-    expect(JSON.parse(post![1]!.body as string)).toEqual({ token: 'abc123', circleName: 'The Johnsons', adminDisplayName: 'Jeff' })
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ token: 'abc123', orgName: 'The Johnsons', adminDisplayName: 'Jeff' })
     expect(wrapper.text()).toContain("That setup link has expired or isn't valid. Print a new one with setup-link.")
     expect(wrapper.find('#token').exists()).toBe(false)
   })
@@ -64,7 +64,7 @@ describe('SetupPage', () => {
     window.location.hash = '#token=%20a%2Bb%26c%23d%25e%20f%20'
     const wrapper = await mountPage()
     await flush()
-    await wrapper.get('#circle').setValue('The Johnsons')
+    await wrapper.get('#org').setValue('The Johnsons')
     await wrapper.get('#name').setValue('Jeff')
     await wrapper.get('form').trigger('submit')
     await flush()

@@ -7,7 +7,7 @@ public sealed record RoomRef(Guid RoomId);
 public sealed record ThreadRef(Guid ThreadId);
 
 /// <summary>
-/// A circle with Jeff (Admin), Amanda (Member) and Gus (Guest); agent jules (echo); group room G =
+/// An org with Jeff (Admin), Amanda (Member) and Gus (Guest); agent jules (echo); shared room G =
 /// {Jeff, Amanda} with jules; Jeff's private room PJ with jules; and one thread in each.
 /// </summary>
 public sealed record Family(Guid Jeff, Guid Amanda, Guid Gus, Guid G, Guid PJ, Guid GThread, Guid PJThread);
@@ -23,7 +23,7 @@ public static class RoomTestData
             s.StatusCodeShouldBe(201);
         });
 
-    public static async Task<Guid> CreateGroupRoomAsync(this MeshsteadFixture f, Guid admin, string name, Guid[] people, string[] agents)
+    public static async Task<Guid> CreateSharedRoomAsync(this MeshsteadFixture f, Guid admin, string name, Guid[] people, string[] agents)
     {
         var r = await f.Host.Scenario(s =>
         {
@@ -49,11 +49,11 @@ public static class RoomTestData
     /// <summary><paramref name="tools"/>: the tools jules may call (none by default).</summary>
     public static async Task<Family> FamilyAsync(this MeshsteadFixture f, string provider = "echo", string[]? tools = null)
     {
-        var setup = await f.SetupCircleAsync("Jeff");
+        var setup = await f.SetupOrgAsync("Jeff");
         var amanda = (await f.AddPersonAsync(setup.PersonId, "Amanda")).PersonId;
-        var gus = (await f.AddPersonAsync(setup.PersonId, "Gus", Meshstead.Circles.CircleRole.Guest)).PersonId;
+        var gus = (await f.AddPersonAsync(setup.PersonId, "Gus", Meshstead.Orgs.OrgRole.Guest)).PersonId;
         await f.CreateAgentAsync(setup.PersonId, provider: provider, tools: tools);
-        var g = await f.CreateGroupRoomAsync(setup.PersonId, "Family", [setup.PersonId, amanda], ["jules"]);
+        var g = await f.CreateSharedRoomAsync(setup.PersonId, "Family", [setup.PersonId, amanda], ["jules"]);
         var pj = await f.PrivateRoomAsync(setup.PersonId);
         var gThread = await f.StartThreadAsync(setup.PersonId, g);
         var pjThread = await f.StartThreadAsync(setup.PersonId, pj);
@@ -64,7 +64,7 @@ public static class RoomTestData
         await f.Host.Scenario(s =>
         {
             s.AsPerson(jeff);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { jeff } } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { jeff } } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
 
@@ -76,7 +76,7 @@ public static class RoomTestData
         var thread = (await session.LoadAsync<ConversationThread>(threadId))!;
         var id = Guid.NewGuid();
         session.Events.Append(threadId, new MessagePosted(
-            id, threadId, thread.RoomId, thread.CircleId, AuthorKind.Person, author.ToString(), text,
+            id, threadId, thread.RoomId, thread.OrgId, AuthorKind.Person, author.ToString(), text,
             scope ?? $"room:{thread.RoomId}", [.. tags ?? []], [.. sharedWith ?? []], false, DateTimeOffset.UtcNow, null));
         await session.SaveChangesAsync();
         return id;

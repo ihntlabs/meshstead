@@ -1,5 +1,8 @@
 # Meshstead: product direction, hosting and module boundaries (design note)
 
+> **Renamed 2026-11-12:** circle → org; group rooms → shared rooms; "group" is reserved for a planned nestable
+> subdivision with flat membership. The text below keeps the old words.
+
 Date: 2026-11-10. Owner: Jeff Johnson. Amends the main design (`2026-11-09-porchlight-design.md`)
 §2 (non-goals), §5 (architecture) and the "API keys from config only" rule. Decisions marked
 **Jeff** were made in conversation on 2026-11-10; the rest are *Claude's call*.

@@ -17,13 +17,13 @@ public static class ArtifactTestData
     public static string Numbered(int count) => string.Concat(Enumerable.Range(0, count).Select(i => $"{i:D9}|"));
 
     /// <summary>Test-only: stores an artifact straight into the store, bypassing the spill.</summary>
-    public static async Task<Artifact> SeedArtifactAsync(this MeshsteadFixture f, Guid circle, string scope, string text,
+    public static async Task<Artifact> SeedArtifactAsync(this MeshsteadFixture f, Guid org, string scope, string text,
         string[]? tags = null, string? id = null, Guid[]? sharedWith = null)
     {
         var artifact = new Artifact
         {
             Id = id ?? $"{Guid.NewGuid():N}:seeded",
-            CircleId = circle,
+            OrgId = org,
             Kind = Artifact.ToolResult,
             Name = "seeded",
             Scope = scope,

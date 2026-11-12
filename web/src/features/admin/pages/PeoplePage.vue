@@ -4,6 +4,7 @@ import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import type { PersonSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
+import { nouns } from '@/shared/nouns'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -40,7 +41,7 @@ const busy = computed(() => addPersonMutation.isPending.value)
 
 const roleHelp: Record<Role, string> = {
   Admin: 'Can add people, agents and rooms.',
-  Member: 'A full part of the circle.',
+  Member: `A full part of the ${nouns.org}.`,
   Guest: "Sees only what's marked for guests.",
 }
 
@@ -59,7 +60,7 @@ async function newLink(person: PersonSummary) {
 </script>
 
 <template>
-  <AdminPage title="People" description="Everyone in your circle, and invite links for newcomers.">
+  <AdminPage title="People" :description="`Everyone in your ${nouns.org}, and invite links for newcomers.`">
     <Card>
       <CardHeader>
         <CardTitle>Add a person</CardTitle>
@@ -100,7 +101,7 @@ async function newLink(person: PersonSummary) {
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 
     <section class="flex flex-col gap-3">
-      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">In the circle</h2>
+      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">In the {{ nouns.org }}</h2>
       <ul v-if="list.isPending.value" class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft" aria-busy="true" aria-label="Loading people">
         <li v-for="n in 3" :key="n" class="flex items-center gap-3 px-4 py-3">
           <Skeleton class="size-9 rounded-person" />

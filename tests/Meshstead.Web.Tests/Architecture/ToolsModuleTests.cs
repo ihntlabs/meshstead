@@ -9,7 +9,7 @@ public class ToolsModuleTests
 {
     private const string ToolsAssembly = "Meshstead.Tools";
 
-    // The documents the tools module owns. People, circles and rooms reach it as a CircleSnapshot.
+    // The documents the tools module owns. People, orgs and rooms reach it as an OrgSnapshot.
     private static readonly Type[] OwnDocuments = [typeof(Artifact), typeof(SharedList), typeof(ToolRun), typeof(WorkspaceTaint), typeof(WorkspaceCheckpoint)];
 
     private const string AnotherModulesNamespaces = @"^Meshstead\.(Rooms|Agents|Turns|Providers|Addressing)(\..*)?$";
@@ -32,7 +32,7 @@ public class ToolsModuleTests
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint); people, circles and rooms reach it as a CircleSnapshot. Offending reads:\n");
+        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint); people, orgs and rooms reach it as an OrgSnapshot. Offending reads:\n");
     }
 
     [Fact]
@@ -46,9 +46,9 @@ public class ToolsModuleTests
             ArchitectureModel.Source.Types.Any(t => t.Namespace.FullName == "Meshstead." + ns || t.Namespace.FullName.StartsWith("Meshstead." + ns + "."))
                 .ShouldBeTrue($"no type in Meshstead.{ns}; the namespace was renamed, update this rule");
 
-        // The dependency model sees the module's real dependencies (it uses Meshstead.Circles' types), so "none found" means none.
-        tools.SelectMany(t => t.Dependencies).Any(d => d.Target.Namespace.FullName.StartsWith("Meshstead.Circles", StringComparison.Ordinal))
-            .ShouldBeTrue("no dependency from Tools on Meshstead.Circles found; dependency detection is not working");
+        // The dependency model sees the module's real dependencies (it uses Meshstead.Orgs' types), so "none found" means none.
+        tools.SelectMany(t => t.Dependencies).Any(d => d.Target.Namespace.FullName.StartsWith("Meshstead.Orgs", StringComparison.Ordinal))
+            .ShouldBeTrue("no dependency from Tools on Meshstead.Orgs found; dependency detection is not working");
 
         Types().That().ResideInAssembly(typeof(ListStore).Assembly)
             .Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(AnotherModulesNamespaces)

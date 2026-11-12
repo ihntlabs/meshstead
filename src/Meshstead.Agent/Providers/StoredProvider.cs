@@ -8,7 +8,7 @@ public sealed class StoredProvider
 {
     /// <summary>The provider's name, such as <c>deepseek</c>.</summary>
     public string Id { get; set; } = "";
-    public Guid CircleId { get; set; }
+    public Guid OrgId { get; set; }
     public string Kind { get; set; } = ProviderKinds.OpenAiCompatible;
     public string? BaseUrl { get; set; }
     /// <summary>The API key, encrypted by <see cref="ISecretProtector"/>. Never the key itself.</summary>

@@ -1,4 +1,4 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 
 namespace Meshstead.Turns;
@@ -11,7 +11,7 @@ public static class TurnContextBuilder
     /// <paramref name="pinned"/> (the turn's <see cref="TurnRecord.Audience"/>), only those of them who were there when the
     /// turn started. Null pins nothing: a turn starting, or one started before audiences were pinned.
     /// </summary>
-    public static TurnContext Build(MessageRecord trigger, Room room, CircleSnapshot c, AgentId agent, IReadOnlyCollection<Guid>? pinned = null)
+    public static TurnContext Build(MessageRecord trigger, Room room, OrgSnapshot c, AgentId agent, IReadOnlyCollection<Guid>? pinned = null)
     {
         if (trigger.AuthorKind != AuthorKind.Person || !Guid.TryParse(trigger.AuthorId, out var speakerId))
             throw new InvalidOperationException("A turn can only be triggered by a person's message.");

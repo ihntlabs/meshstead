@@ -6,7 +6,7 @@ namespace Meshstead.Agents;
 public sealed class AgentDefinition
 {
     public string Id { get; set; } = "";
-    public Guid CircleId { get; set; }
+    public Guid OrgId { get; set; }
     public string DisplayName { get; set; } = "";
     /// <summary>The persona file (SOUL.md), as markdown.</summary>
     public string Soul { get; set; } = "";

@@ -49,7 +49,7 @@ public sealed class TurnRecord
     /// <summary>Every tag on what the turn has read: the union of its steps' source tags. An approval card quotes it.</summary>
     public List<string> SourceTags { get; set; } = [];
     /// <summary>
-    /// Whether any step has read a record scoped to something other than the turn's room or circle
+    /// Whether any step has read a record scoped to something other than the turn's room or org
     /// (<see cref="TurnStepDecided.ReadPrivate"/>): from then on what the turn puts out is only for its audience.
     /// </summary>
     public bool ReadPrivate { get; set; }

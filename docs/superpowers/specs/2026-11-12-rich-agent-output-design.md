@@ -107,11 +107,11 @@ directive in prose (the report on Hermes's `MEDIA:` and issue #59044).
 - **Publishing copies the bytes** into the artifact store. Resetting or undoing a workspace never breaks
   an old message.
 - **The artifact store** is new: `IArtifactStore` in Core. An `Artifact` document holds the id (a random
-  128-bit value), thread, room, circle, title, size, SHA-256, the sniffed media type, provenance, and the
+  128-bit value), thread, room, org, title, size, SHA-256, the sniffed media type, provenance, and the
   visibility. Bytes live on a volume under `artifacts/<thread>/<id>`. The nightly backup adds that
   folder.
 - **Visibility** is the workspace's, read with `Workspaces.VisibilityAsync` as every workspace tool does.
-  A private workspace's file therefore cannot be published into a group room.
+  A private workspace's file therefore cannot be published into a shared room.
 - **Limits**, all settings: 25 MB a file, 10 files a turn, 500 MB a thread. Over a limit, the call fails
   and says which.
 - **Media type comes from the bytes**, never the name. PNG, JPEG, GIF and WebP up to 1 MiB show inline.
@@ -119,7 +119,7 @@ directive in prose (the report on Hermes's `MEDIA:` and issue #59044).
   a row with a name, size and Download. HTML and SVG are download-only in 0.2, with their source shown as
   text. There is no artifact frame yet.
 - **Every fetch is checked.** `GET /api/threads/{thread}/artifacts/{id}` needs the session cookie, a
-  viewer who is in the room now, and `VisibilityPolicy.CanSee` against the circle as it is now. The id is
+  viewer who is in the room now, and `VisibilityPolicy.CanSee` against the org as it is now. The id is
   not a capability. The response carries `X-Content-Type-Options: nosniff`, `Cache-Control: private,
   no-store`, `Cross-Origin-Resource-Policy: same-origin`, `Content-Security-Policy: sandbox;
   default-src 'none'`, and `Content-Disposition: attachment` for anything that is not one of the four
@@ -263,7 +263,7 @@ Open-Meteo.com" line (the licence asks for it); the text and its link are in the
   `Units` (metric or imperial) and `PlaceInRooms` (off by default). The person sets it in Settings by
   searching a name; the core geocodes it and stores rounded coordinates.
 - **Which place.** With `place`, the tool geocodes that name. Without it, in a private chat, it uses the
-  speaker's place. Without it in a group room, it uses the speaker's place only if they switched
+  speaker's place. Without it in a shared room, it uses the speaker's place only if they switched
   `PlaceInRooms` on; otherwise it fails with "Say which place." A profile place is the person's own, and
   the visibility rule says a room uses only what its whole audience may see.
 - **The skill** is `skills/bundled/weather/SKILL.md`, shipped in the image. Its index line: "weather:
@@ -360,7 +360,7 @@ redacted in `TurnPartsRecord` and in every payload. Pattern redaction is a net, 
 report); the real control is that secrets do not enter prompts.
 
 **Reasoning.** A provider's reasoning text becomes a `reasoning` part only when the audience is one
-person. It is collapsed and labelled "The model's reasoning. It may be wrong." In a group room it is not
+person. It is collapsed and labelled "The model's reasoning. It may be wrong." In a shared room it is not
 stored and not sent; hiding it in the client would not be enough. An admin can switch it off everywhere.
 
 ## 6. Renderer security baseline
@@ -439,7 +439,7 @@ control.
 ## 8. Multi-person privacy
 
 One rule covers all of it: a part carries a visibility, and every send, load and fetch is checked for
-that viewer against the circle as it is now.
+that viewer against the org as it is now.
 
 | Item | Who gets it | Joined later | Telegram (0.3) |
 |---|---|---|---|
@@ -466,7 +466,7 @@ Server tests run against real Postgres, in the leak suite's style. Each has a co
 - `a_link_in_outputs_that_points_outside_is_not_followed` (control: a regular file beside it is shared).
 - `a_shared_file_survives_its_workspace_being_reset`.
 - `a_removed_member_cannot_fetch_a_rooms_file` (control: they could a moment before).
-- `a_file_from_a_private_workspace_never_appears_in_a_group_room`.
+- `a_file_from_a_private_workspace_never_appears_in_a_shared_room`.
 - `an_artifact_id_from_another_thread_fetches_nothing` (control: its own thread serves it).
 - `a_card_that_fails_its_schema_is_not_stored_or_sent` (control: a valid one is both).
 - `a_stored_turn_part_added_payload_from_0_2_still_reads` (a pasted JSON fixture, not a round trip).
@@ -478,7 +478,7 @@ Server tests run against real Postgres, in the leak suite's style. Each has a co
 - `a_secret_in_tool_output_is_in_no_event_document_or_hub_payload` (control: an ordinary word is in all
   three).
 - `a_secret_split_across_two_deltas_is_never_sent`.
-- `reasoning_is_not_stored_or_sent_in_a_group_room` (control: it is stored in a private chat).
+- `reasoning_is_not_stored_or_sent_in_a_shared_room` (control: it is stored in a private chat).
 - `a_message_from_someone_else_does_not_steer_the_speakers_turn` (control: the speaker's does).
 - `a_person_who_joins_mid_run_sees_the_same_parts_as_one_who_watched`.
 - `an_old_thread_gets_a_step_log_when_the_projection_is_rebuilt`.

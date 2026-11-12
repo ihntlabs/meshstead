@@ -37,13 +37,13 @@ public static class PostMessageEndpoint
         var thread = stream.Aggregate ?? found.Thread;
         var now = clock.GetUtcNow();
         var posted = new MessagePosted(
-            Guid.NewGuid(), threadId, room.Id, room.CircleId,
+            Guid.NewGuid(), threadId, room.Id, room.OrgId,
             AuthorKind.Person, caller.Id.ToString(), cmd.Text,
             Scope.Room(new RoomId(room.Id)).ToString(), [], [], false,
             now, null);
         stream.AppendOne(posted);
 
-        var names = await AuthorNames.LoadAsync(session, room.CircleId, ct);
+        var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
         var agents = room.Agents.Select(a => new RoomAgent(a, names.Agent(a))).ToList();
         var otherPeople = room.People.Where(p => p != caller.Id).Select(names.Person).ToList();
         var decision = Meshstead.Addressing.Addressing.Decide(cmd.Text, room.Kind, agents, otherPeople, thread.Engaged, now, engagement);

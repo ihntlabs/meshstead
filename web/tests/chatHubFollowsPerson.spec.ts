@@ -15,8 +15,8 @@ vi.mock('@/shared/realtime/hub', () => ({
   }),
 }))
 
-const jeff = { personId: 'p1', displayName: 'Jeff', role: 'Admin' as const, circleName: 'Johnsons' }
-const amanda = { personId: 'p2', displayName: 'Amanda', role: 'Member' as const, circleName: 'Johnsons' }
+const jeff = { personId: 'p1', displayName: 'Jeff', role: 'Admin' as const, orgName: 'Johnsons' }
+const amanda = { personId: 'p2', displayName: 'Amanda', role: 'Member' as const, orgName: 'Johnsons' }
 
 describe("the chat hub follows the signed-in person's connection", () => {
   beforeEach(() => {

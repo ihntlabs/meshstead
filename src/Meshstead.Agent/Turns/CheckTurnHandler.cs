@@ -54,7 +54,7 @@ public static class CheckTurnHandler
         await using (var q = store.QuerySession())
         {
             var thread = await q.LoadAsync<ConversationThread>(record.ThreadId, ct);
-            agentNames = thread is null ? [] : (await q.Query<AgentDefinition>().Where(a => a.CircleId == thread.CircleId).ToListAsync(ct))
+            agentNames = thread is null ? [] : (await q.Query<AgentDefinition>().Where(a => a.OrgId == thread.OrgId).ToListAsync(ct))
                 .ToDictionary(a => a.Id, a => a.DisplayName);
         }
         // Announcing needs where the turn was, not who it was for: every send checks the room's members itself.

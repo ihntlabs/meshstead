@@ -1,7 +1,7 @@
 using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 
@@ -18,7 +18,7 @@ public static class ReissueInviteEndpoint
     {
         var caller = await session.LoadCallerAsync(user, ct);
         var person = await session.LoadAsync<Person>(id, ct);
-        if (person is null || person.CircleId != caller.CircleId) return null;
+        if (person is null || person.OrgId != caller.OrgId) return null;
 
         session.DeleteWhere<Invite>(i => i.PersonId == id && i.UsedAt == null);
         var invite = Invite.Issue(id, clock.GetUtcNow());

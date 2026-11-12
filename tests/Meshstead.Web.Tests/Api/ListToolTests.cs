@@ -8,7 +8,7 @@ namespace Meshstead.Web.Tests.Api;
 /// <summary>
 /// The list tools through <see cref="ExecuteTool"/>: where a new list belongs, when a change needs approval, and that
 /// the approval target is always the stored list's own scope. Unless a test says otherwise, Jeff speaks: privately in
-/// his own room (PJ, audience Jeff), or in the group room G (audience Jeff and Amanda).
+/// his own room (PJ, audience Jeff), or in the shared room G (audience Jeff and Amanda).
 /// </summary>
 [Collection("meshstead")]
 public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
@@ -19,16 +19,16 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     private const string Changed = "What this would change is no longer what was approved. Ask again.";
 
     private Family _fam = null!;
-    private Guid _circle;
-    private Where Private => new(_circle, _fam.PJ, _fam.Jeff, [_fam.Jeff]);
-    private Where Group => new(_circle, _fam.G, _fam.Jeff, [_fam.Jeff, _fam.Amanda]);
+    private Guid _org;
+    private Where Private => new(_org, _fam.PJ, _fam.Jeff, [_fam.Jeff]);
+    private Where SharedRoom => new(_org, _fam.G, _fam.Jeff, [_fam.Jeff, _fam.Amanda]);
     private string JeffScope => $"person:{_fam.Jeff}";
     private string GScope => $"room:{_fam.G}";
 
     private async Task FamilyAsync()
     {
         _fam = await f.FamilyAsync();
-        _circle = await f.CircleOfAsync(_fam.Jeff);
+        _org = await f.OrgOfAsync(_fam.Jeff);
     }
 
     private static string Args(object o) => JsonSerializer.Serialize(o);
@@ -47,7 +47,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         reply.Scope.ShouldBe(JeffScope);
         var list = (await f.AllListsAsync()).ShouldHaveSingleItem();
         list.Scope.ShouldBe(JeffScope);
-        list.CircleId.ShouldBe(_circle);
+        list.OrgId.ShouldBe(_org);
         list.Name.ShouldBe("Todo");
         list.NameKey.ShouldBe("todo");
         var item = list.Items.ShouldHaveSingleItem();
@@ -57,11 +57,11 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_list_made_in_a_group_room_belongs_to_the_room()
+    public async Task a_list_made_in_a_shared_room_belongs_to_the_room()
     {
         await FamilyAsync();
 
-        var reply = await f.ExecutedListAsync(Group.ListCall("list_add", Args(new { name = "Shopping", items = new[] { "milk" } })));
+        var reply = await f.ExecutedListAsync(SharedRoom.ListCall("list_add", Args(new { name = "Shopping", items = new[] { "milk" } })));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
         reply.Scope.ShouldBe(GScope);
@@ -72,7 +72,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task adding_to_a_shared_list_from_a_private_room_needs_approval()
     {
         await FamilyAsync();
-        await f.SeedListAsync(_circle, GScope, "Shopping", _fam.Amanda, "milk");
+        await f.SeedListAsync(_org, GScope, "Shopping", _fam.Amanda, "milk");
 
         var asked = (await f.ExecuteListAsync(Private.ListCall("list_add", Args(new { name = "shopping", items = new[] { "eggs" } }))))
             .ShouldBeOfType<ToolApprovalNeeded>();
@@ -94,7 +94,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task adding_to_ones_own_list_needs_no_approval()
     {
         await FamilyAsync();
-        await f.SeedListAsync(_circle, JeffScope, "Todo", _fam.Jeff, "a");
+        await f.SeedListAsync(_org, JeffScope, "Todo", _fam.Jeff, "a");
 
         // The name is compared trimmed and ignoring case.
         var reply = await f.ExecutedListAsync(Private.ListCall("list_add", Args(new { name = "  TODO ", items = new[] { "b" } })));
@@ -110,7 +110,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task clearing_a_list_needs_approval()
     {
         await FamilyAsync();
-        await f.SeedListAsync(_circle, JeffScope, "Todo", _fam.Jeff, "a");
+        await f.SeedListAsync(_org, JeffScope, "Todo", _fam.Jeff, "a");
 
         var asked = (await f.ExecuteListAsync(Private.ListCall("list_clear", Args(new { name = "Todo" })))).ShouldBeOfType<ToolApprovalNeeded>();
         asked.Target.ShouldBe(JeffScope);
@@ -127,8 +127,8 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task every_built_in_destructive_tool_declares_its_target()
     {
         await FamilyAsync();
-        var shopping = await f.SeedListAsync(_circle, GScope, "Shopping", _fam.Amanda, "milk");
-        var todo = await f.SeedListAsync(_circle, JeffScope, "Todo", _fam.Jeff, "a");
+        var shopping = await f.SeedListAsync(_org, GScope, "Shopping", _fam.Amanda, "milk");
+        var todo = await f.SeedListAsync(_org, JeffScope, "Todo", _fam.Jeff, "a");
 
         // For each built-in destructive tool: calls on existing resources, and the scope of each resource.
         var cases = new Dictionary<string, (string Args, string Target)[]>
@@ -158,12 +158,12 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_approved_clear_does_not_touch_a_different_list_of_the_same_name()
     {
         await FamilyAsync();
-        await f.SeedListAsync(_circle, GScope, "Shopping", _fam.Amanda, "milk");
+        await f.SeedListAsync(_org, GScope, "Shopping", _fam.Amanda, "milk");
         var asked = (await f.ExecuteListAsync(Private.ListCall("list_clear", Args(new { name = "Shopping" })))).ShouldBeOfType<ToolApprovalNeeded>();
         asked.Target.ShouldBe(GScope);
 
         // Before the approved call runs, "Shopping" here comes to mean Jeff's own list.
-        await f.SeedListAsync(_circle, JeffScope, "Shopping", _fam.Jeff, "socks");
+        await f.SeedListAsync(_org, JeffScope, "Shopping", _fam.Jeff, "socks");
         var reply = await f.ExecutedListAsync(Private.ListCall("list_clear", Args(new { name = "Shopping" }), approved: true, approvedTarget: asked.Target));
 
         reply.Outcome.ShouldBe(ToolOutcome.Refused);
@@ -175,15 +175,15 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task the_approval_target_is_the_lists_own_scope()
     {
         await FamilyAsync();
-        await f.SeedListAsync(_circle, GScope, "Shopping", _fam.Amanda, "milk");
-        await f.SeedListAsync(_circle, JeffScope, "Todo", _fam.Jeff, "a");
+        await f.SeedListAsync(_org, GScope, "Shopping", _fam.Amanda, "milk");
+        await f.SeedListAsync(_org, JeffScope, "Todo", _fam.Jeff, "a");
         var amanda = _fam.Amanda.ToString();
 
         async Task<string> TargetAsync(Where where, string tool, object args) =>
             (await f.ExecuteListAsync(where.ListCall(tool, Args(args)))).ShouldBeOfType<ToolApprovalNeeded>().Target;
 
         (await TargetAsync(Private, "list_clear", new { name = "Shopping" })).ShouldBe(GScope);
-        (await TargetAsync(Group, "list_clear", new { name = "Shopping" })).ShouldBe(GScope);
+        (await TargetAsync(SharedRoom, "list_clear", new { name = "Shopping" })).ShouldBe(GScope);
         (await TargetAsync(Private, "list_clear", new { name = "Todo" })).ShouldBe(JeffScope);
 
         // Arguments that try to name a scope or an owner change nothing.
@@ -198,7 +198,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_list_over_its_limits_is_a_failed_result()
     {
         await FamilyAsync();
-        await f.SeedListAsync(_circle, JeffScope, "Full", _fam.Jeff, [.. Enumerable.Range(1, 199).Select(i => $"item {i}")]);
+        await f.SeedListAsync(_org, JeffScope, "Full", _fam.Jeff, [.. Enumerable.Range(1, 199).Select(i => $"item {i}")]);
 
         async Task<ToolExecuted> AddAsync(string name, params string[] items) =>
             await f.ExecutedListAsync(Private.ListCall("list_add", Args(new { name, items })));
@@ -233,9 +233,9 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task two_lists_with_one_name_ask_which()
     {
         await FamilyAsync();
-        var k = await f.CreateGroupRoomAsync(_fam.Jeff, "Camping", [_fam.Jeff, _fam.Amanda], ["jules"]);
-        await f.SeedListAsync(_circle, GScope, "Plans", _fam.Jeff, "zoo");
-        await f.SeedListAsync(_circle, $"room:{k}", "Plans", _fam.Jeff, "tent");
+        var k = await f.CreateSharedRoomAsync(_fam.Jeff, "Camping", [_fam.Jeff, _fam.Amanda], ["jules"]);
+        await f.SeedListAsync(_org, GScope, "Plans", _fam.Jeff, "zoo");
+        await f.SeedListAsync(_org, $"room:{k}", "Plans", _fam.Jeff, "tent");
 
         var read = await f.ExecutedListAsync(Private.ListCall("list_read", Args(new { name = "plans" })));
         read.Outcome.ShouldBe(ToolOutcome.Failed);
@@ -250,7 +250,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.AllListsAsync()).Count.ShouldBe(2, "an unclear name makes no new list");
 
         // A list that belongs to this conversation comes first.
-        await f.SeedListAsync(_circle, JeffScope, "Plans", _fam.Jeff, "nap");
+        await f.SeedListAsync(_org, JeffScope, "Plans", _fam.Jeff, "nap");
         var mine = await f.ExecutedListAsync(Private.ListCall("list_read", Args(new { name = "Plans" })));
         mine.Outcome.ShouldBe(ToolOutcome.Succeeded);
         mine.Scope.ShouldBe(JeffScope);
@@ -261,7 +261,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task marking_items_done_ignores_case()
     {
         await FamilyAsync();
-        await f.SeedListAsync(_circle, JeffScope, "Todo", _fam.Jeff, "Call the vet", "buy stamps");
+        await f.SeedListAsync(_org, JeffScope, "Todo", _fam.Jeff, "Call the vet", "buy stamps");
 
         var reply = await f.ExecutedListAsync(Private.ListCall("list_done", Args(new { name = "Todo", items = new[] { " call THE vet", "walk" } })));
 
@@ -290,7 +290,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task two_adds_at_once_both_land()
     {
         await FamilyAsync();
-        await f.SeedListAsync(_circle, JeffScope, "Todo", _fam.Jeff, "first");
+        await f.SeedListAsync(_org, JeffScope, "Todo", _fam.Jeff, "first");
 
         // Both read the list before either writes; the second's write must not drop the first's item.
         f.ListGate.Arm();
@@ -325,8 +325,8 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_list_that_changes_after_its_check_is_not_written()
     {
         await FamilyAsync();
-        var mine = await f.SeedListAsync(_circle, JeffScope, "Shopping", _fam.Jeff, "socks");
-        await f.SeedListAsync(_circle, GScope, "Shopping", _fam.Amanda, "milk");
+        var mine = await f.SeedListAsync(_org, JeffScope, "Shopping", _fam.Jeff, "socks");
+        await f.SeedListAsync(_org, GScope, "Shopping", _fam.Amanda, "milk");
         var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
         registry.TryGet("list_add", out var add).ShouldBeTrue();
         var call = new ToolCall("c1", "list_add", Args(new { name = "Shopping", items = new[] { "eggs" } }));
@@ -336,7 +336,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         // Checked against Jeff's own list: no approval needed.
         (await add.ApprovalNeededAsync(call, ctx, scope.ServiceProvider, CancellationToken.None)).ShouldBeNull();
 
-        // Before it runs, Jeff's list goes, so "Shopping" now means the group's.
+        // Before it runs, Jeff's list goes, so "Shopping" now means the shared room's.
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             session.Delete<SharedList>(mine.Id);
@@ -374,7 +374,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_list_with_an_unreadable_scope_is_never_touched()
     {
         await FamilyAsync();
-        var garbage = await f.SeedListAsync(_circle, "garbage", "Shopping", _fam.Jeff, "milk");
+        var garbage = await f.SeedListAsync(_org, "garbage", "Shopping", _fam.Jeff, "milk");
 
         var all = await f.ExecutedListAsync(Private.ListCall("list_read", "{}"));
         all.Outcome.ShouldBe(ToolOutcome.Succeeded);
@@ -413,15 +413,15 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task changing_another_rooms_list_from_a_group_names_that_room_as_the_reason()
+    public async Task changing_another_rooms_list_from_a_shared_room_names_that_room_as_the_reason()
     {
         await FamilyAsync();
-        var k = await f.CreateGroupRoomAsync(_fam.Jeff, "Camping", [_fam.Jeff, _fam.Amanda], ["jules"]);
-        await f.SeedListAsync(_circle, $"room:{k}", "Plans", _fam.Jeff, "tent");
+        var k = await f.CreateSharedRoomAsync(_fam.Jeff, "Camping", [_fam.Jeff, _fam.Amanda], ["jules"]);
+        await f.SeedListAsync(_org, $"room:{k}", "Plans", _fam.Jeff, "tent");
 
         foreach (var tool in new[] { "list_add", "list_done" })
         {
-            var asked = (await f.ExecuteListAsync(Group.ListCall(tool, Args(new { name = "Plans", items = new[] { "tent" } }))))
+            var asked = (await f.ExecuteListAsync(SharedRoom.ListCall(tool, Args(new { name = "Plans", items = new[] { "tent" } }))))
                 .ShouldBeOfType<ToolApprovalNeeded>(tool);
             asked.Reason.ShouldBe(OtherRoomReason("Plans"), tool);
             asked.Target.ShouldBe($"room:{k}", tool);

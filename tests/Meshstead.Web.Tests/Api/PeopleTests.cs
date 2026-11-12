@@ -1,4 +1,4 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -11,7 +11,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task non_admin_cannot_create_people()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
 
         await f.Host.Scenario(s =>
@@ -25,7 +25,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task unknown_person_cannot_create_people()
     {
-        await f.SetupCircleAsync();
+        await f.SetupOrgAsync();
         await f.Host.Scenario(s =>
         {
             s.AsPerson(Guid.NewGuid());
@@ -37,7 +37,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task admin_creates_person_with_invite()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var before = DateTimeOffset.UtcNow;
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
 
@@ -45,7 +45,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         var person = await q.LoadAsync<Person>(amanda.PersonId);
         person.ShouldNotBeNull();
         person.DisplayName.ShouldBe("Amanda");
-        person.Role.ShouldBe(CircleRole.Member);
+        person.Role.ShouldBe(OrgRole.Member);
 
         var invite = await q.LoadAsync<Invite>(amanda.InviteCode);
         invite.ShouldNotBeNull();
@@ -57,7 +57,7 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task reissued_invite_replaces_the_old_one()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
 
         var result = await f.Host.Scenario(s =>
@@ -77,21 +77,21 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task unauthenticated_cannot_list_people()
     {
-        await f.SetupCircleAsync();
+        await f.SetupOrgAsync();
         await f.Host.Scenario(s => { s.Get.Url("/api/people"); s.StatusCodeShouldBe(401); });
     }
 
     [Fact]
     public async Task unknown_person_cannot_list_people()
     {
-        await f.SetupCircleAsync();
+        await f.SetupOrgAsync();
         await f.Host.Scenario(s => { s.AsPerson(Guid.NewGuid()); s.Get.Url("/api/people"); s.StatusCodeShouldBe(403); });
     }
 
     [Fact]
     public async Task member_lists_people()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
 
         var result = await f.Host.Scenario(s => { s.AsPerson(amanda.PersonId); s.Get.Url("/api/people"); });
@@ -104,28 +104,28 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task tag_rules_admin_only()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
         var rules = new[] { new { tag = "work", visibleOnlyTo = new[] { setup.PersonId } } };
 
         await f.Host.Scenario(s =>
         {
             s.AsPerson(amanda.PersonId);
-            s.Put.Json(rules).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(rules).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(403);
         });
         await using (var q = f.Query())
-            (await q.Query<Circle>().SingleAsync()).TagRules.ShouldBeEmpty();
+            (await q.Query<Organization>().SingleAsync()).TagRules.ShouldBeEmpty();
 
         await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
-            s.Put.Json(rules).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(rules).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
         await using (var q = f.Query())
         {
-            var rule = (await q.Query<Circle>().SingleAsync()).TagRules.ShouldHaveSingleItem();
+            var rule = (await q.Query<Organization>().SingleAsync()).TagRules.ShouldHaveSingleItem();
             rule.Tag.ShouldBe("work");
             rule.VisibleOnlyTo.ShouldBe([setup.PersonId]);
         }
@@ -134,26 +134,26 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task snapshot_reflects_people_and_tag_rules()
     {
-        var setup = await f.SetupCircleAsync();
+        var setup = await f.SetupOrgAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
-        var gus = await f.AddPersonAsync(setup.PersonId, "Gus", CircleRole.Guest);
+        var gus = await f.AddPersonAsync(setup.PersonId, "Gus", OrgRole.Guest);
         await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { setup.PersonId } } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { setup.PersonId } } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
 
         await using var q = f.Query();
-        var circleId = (await q.Query<Circle>().SingleAsync()).Id;
+        var orgId = (await q.Query<Organization>().SingleAsync()).Id;
         using var scope = f.Host.Services.CreateScope();
-        var source = scope.ServiceProvider.GetRequiredService<ICircleSnapshotSource>();
-        var snap = await source.GetAsync(new CircleId(circleId), CancellationToken.None);
+        var source = scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>();
+        var snap = await source.GetAsync(new OrgId(orgId), CancellationToken.None);
 
-        snap.Id.ShouldBe(new CircleId(circleId));
-        snap.People[new PersonId(setup.PersonId)].ShouldBe(CircleRole.Admin);
-        snap.People[new PersonId(amanda.PersonId)].ShouldBe(CircleRole.Member);
-        snap.People[new PersonId(gus.PersonId)].ShouldBe(CircleRole.Guest);
+        snap.Id.ShouldBe(new OrgId(orgId));
+        snap.People[new PersonId(setup.PersonId)].ShouldBe(OrgRole.Admin);
+        snap.People[new PersonId(amanda.PersonId)].ShouldBe(OrgRole.Member);
+        snap.People[new PersonId(gus.PersonId)].ShouldBe(OrgRole.Guest);
         var rule = snap.TagRules.ShouldHaveSingleItem();
         rule.VisibleOnlyTo.ShouldBe(new HashSet<PersonId> { new(setup.PersonId) });
     }

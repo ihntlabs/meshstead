@@ -131,7 +131,7 @@ public class KeyShapeTests
     {
         var transport = new RecordingTransport();
         var tool = new WebFetchTool(transport, [new FixedSecrets("first-key-AAAA-0001"), new FixedSecrets("second-key-BBBB-0002")]);
-        var ctx = new TurnContext(new CircleId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()),
+        var ctx = new TurnContext(new OrgId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()),
             new PersonId(Guid.NewGuid()), new HashSet<PersonId>(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
         var services = new ServiceCollection().BuildServiceProvider();
 
@@ -160,7 +160,7 @@ public class KeyShapeTests
     {
         var transport = new RecordingTransport();
         var tool = new WebFetchTool(transport, [new FixedSecrets("first-key-AAAA-0001"), new BrokenSecrets()]);
-        var ctx = new TurnContext(new CircleId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()),
+        var ctx = new TurnContext(new OrgId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()),
             new PersonId(Guid.NewGuid()), new HashSet<PersonId>(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
 
         var result = await tool.InvokeAsync(new ToolCall("c1", "web_fetch", """{"url":"https://x.example/?t=nothing"}"""), ctx,
@@ -176,7 +176,7 @@ public class KeyShapeTests
     {
         var transport = new RecordingTransport();
         var tool = new WebFetchTool(transport, [new FixedSecrets("first-key-AAAA-0001"), new BrokenSecrets()]);
-        var ctx = new TurnContext(new CircleId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()),
+        var ctx = new TurnContext(new OrgId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()),
             new PersonId(Guid.NewGuid()), new HashSet<PersonId>(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
 
         var need = await tool.ApprovalNeededAsync(new ToolCall("c1", "web_fetch", """{"url":"https://x.example/?t=nothing"}"""), ctx,

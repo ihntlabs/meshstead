@@ -18,11 +18,11 @@ const session = useSession()
 
 /** From the setup link's fragment (`/setup#token=...`). Empty when the page was opened without one. */
 const token = ref(new URLSearchParams(location.hash.slice(1)).get('token') ?? '')
-const circleName = ref('')
+const orgName = ref('')
 const yourName = ref('')
 const busy = ref(false)
 const error = ref('')
-/** Set once the circle exists, so a failed passkey step can be retried without re-running setup. */
+/** Set once the org exists, so a failed passkey step can be retried without re-running setup. */
 const inviteCode = ref('')
 
 function setupError(e: unknown): string {
@@ -42,7 +42,7 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    if (!inviteCode.value) inviteCode.value = (await completeSetup(token.value, circleName.value, yourName.value)).inviteCode
+    if (!inviteCode.value) inviteCode.value = (await completeSetup(token.value, orgName.value, yourName.value)).inviteCode
   } catch (e) {
     error.value = setupError(e)
     busy.value = false
@@ -73,8 +73,8 @@ async function submit() {
       <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
       <FieldGroup v-if="!inviteCode">
         <Field>
-          <FieldLabel for="circle">What should we call your group?</FieldLabel>
-          <Input id="circle" v-model="circleName" placeholder="The Johnsons" maxlength="100" required />
+          <FieldLabel for="org">What should we call your organization or household?</FieldLabel>
+          <Input id="org" v-model="orgName" placeholder="Maple Street, or Acme Ltd" maxlength="100" required />
         </Field>
         <Field>
           <FieldLabel for="name">Your name</FieldLabel>

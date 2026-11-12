@@ -49,7 +49,7 @@ public sealed class TurnStepRecord
     /// </summary>
     public List<string> SourceTags { get; set; } = [];
     /// <summary>
-    /// The step's prompt held a record scoped to something other than its room or circle
+    /// The step's prompt held a record scoped to something other than its room or org
     /// (<see cref="TurnStepDecided.ReadPrivate"/>): what it said may carry it. False on a record projected before it existed.
     /// </summary>
     public bool ReadPrivate { get; set; }

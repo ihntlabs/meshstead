@@ -9,7 +9,7 @@ public readonly record struct Initiator(InitiatorKind Kind, string Id);
 /// to everything a turn touches; never stored in ambient state.
 /// </summary>
 public sealed record TurnContext(
-    CircleId Circle,
+    OrgId Org,
     RoomId Room,
     ThreadId Thread,
     PersonId Speaker,

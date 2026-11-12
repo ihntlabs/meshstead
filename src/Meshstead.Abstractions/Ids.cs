@@ -7,7 +7,7 @@ public readonly record struct PersonId(Guid Value)
     public override string ToString() => Value.ToString();
 }
 
-public readonly record struct CircleId(Guid Value)
+public readonly record struct OrgId(Guid Value)
 {
     public override string ToString() => Value.ToString();
 }

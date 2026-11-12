@@ -17,7 +17,7 @@ vi.mock('@/shared/realtime/hub', () => ({
 type Role = 'Member' | 'Admin'
 
 /** A fresh Pinia with the given person already signed in, without any network. */
-function signIn(role: Role) {
+function signIn(role: Role, orgName: string) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const session = useSession(pinia)
@@ -25,13 +25,13 @@ function signIn(role: Role) {
     personId: 'p1',
     displayName: role === 'Admin' ? 'owner' : 'member',
     role,
-    circleName: 'The Circle',
+    orgName,
   }
   return pinia
 }
 
-async function mountNav(role: Role) {
-  const pinia = signIn(role)
+async function mountNav(role: Role, orgName = 'Riverside Workshop') {
+  const pinia = signIn(role, orgName)
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
@@ -47,7 +47,7 @@ async function mountSidebar(path: string, role: Role) {
     'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
     'GET /api/me': {
       status: 200,
-      body: { personId: 'p1', displayName: role === 'Admin' ? 'owner' : 'member', role, circleName: 'The Circle' },
+      body: { personId: 'p1', displayName: role === 'Admin' ? 'owner' : 'member', role, orgName: 'Riverside Workshop' },
     },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -87,14 +87,15 @@ describe('the settings space', () => {
   it('a_member_sees_only_their_own_settings', async () => {
     const wrapper = await mountNav('Member')
 
-    expect(wrapper.text()).not.toContain('Circle')
+    expect(wrapper.text()).not.toContain('Riverside Workshop')
     const hrefs = wrapper.findAll('a').map((a) => a.attributes('href'))
     expect(hrefs).toContain('/settings/approvals')
     expect(hrefs).not.toContain('/admin/people')
   })
 
-  it('an_admin_sees_the_circle_group_in_order', async () => {
+  it('an_admin_sees_the_org_section_headed_by_its_name_in_order', async () => {
     const wrapper = await mountNav('Admin')
+    expect(wrapper.text()).toContain('Riverside Workshop')
     const links = wrapper.get('nav[aria-label="Settings"]').findAll('a')
 
     expect(links.map((a) => a.attributes('href'))).toEqual([
@@ -108,6 +109,12 @@ describe('the settings space', () => {
       '/admin/approvals',
     ])
     expect(links.at(-1)!.text()).toContain('Always allowed (everyone)')
+  })
+
+  it('the_org_section_falls_back_to_the_noun_when_the_org_has_no_name', async () => {
+    const wrapper = await mountNav('Admin', '')
+
+    expect(wrapper.text()).toContain('Organization')
   })
 
   it('the_sidebar_shows_rooms_on_a_chat_and_the_settings_menu_on_an_admin_page', async () => {

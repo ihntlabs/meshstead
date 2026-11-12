@@ -1,5 +1,5 @@
 using Marten;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 
 namespace Meshstead.Web.Auth;
 

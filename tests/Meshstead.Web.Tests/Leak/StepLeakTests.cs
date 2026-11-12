@@ -25,7 +25,7 @@ public class StepLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: AgentTools);
         // A room that holds only Jeff: his commands run in his own workspace, and their results are his alone.
-        var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         return (fam, room, await f.StartThreadAsync(fam.Jeff, room));
     }
 
@@ -45,7 +45,7 @@ public class StepLeakTests(MeshsteadFixture f) : IAsyncLifetime
         prompt.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ToList();
 
     [Fact]
-    public async Task a_steps_narration_beside_a_withheld_call_never_reaches_a_later_group_prompt()
+    public async Task a_steps_narration_beside_a_withheld_call_never_reaches_a_later_shared_room_prompt()
     {
         var (fam, room, thread) = await WorkbenchAsync();
         f.Model.Script(new FakeStep("Reading your token-6161 notes.", Calls: [new FakeCall("c1", "terminal", Command("cat notes.txt"))]), new FakeStep("done"));
@@ -67,7 +67,7 @@ public class StepLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { fam.Jeff, fam.Amanda } } }).ToUrl("/api/circle/tag-rules");
+            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { fam.Jeff, fam.Amanda } } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
         await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the launch code is token-7070", tags: ["work"]);

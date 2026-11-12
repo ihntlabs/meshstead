@@ -40,7 +40,7 @@ public static class PutProviderEndpoint
     }
 
     /// <summary>
-    /// Saves a provider for the circle, encrypting its key. The key is never echoed back: the answer is an
+    /// Saves a provider for the org, encrypting its key. The key is never echoed back: the answer is an
     /// empty 204, and <c>GET /api/admin/provider-settings</c> shows only whether a key is set.
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
@@ -50,7 +50,7 @@ public static class PutProviderEndpoint
     {
         var caller = await session.LoadCallerAsync(user, ct);
         var provider = existing ?? new StoredProvider { Id = name };
-        provider.CircleId = caller.CircleId;
+        provider.OrgId = caller.OrgId;
         provider.Kind = cmd.Kind;
         provider.BaseUrl = cmd.BaseUrl!.Trim();
         if (Key(cmd) is { } key)

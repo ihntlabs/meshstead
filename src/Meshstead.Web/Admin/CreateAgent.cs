@@ -38,7 +38,7 @@ public static class CreateAgentEndpoint
         session.Insert(new AgentDefinition
         {
             Id = cmd.Id,
-            CircleId = caller.CircleId,
+            OrgId = caller.OrgId,
             DisplayName = cmd.DisplayName.Trim(),
             Soul = cmd.Soul ?? "",
             Provider = cmd.Provider,

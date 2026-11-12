@@ -1,6 +1,6 @@
 using Marten;
 using Microsoft.AspNetCore.Authorization;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Setup;
@@ -12,5 +12,5 @@ public static class SetupStatusEndpoint
     [AllowAnonymous]
     [WolverineGet("/api/setup/status")]
     public static async Task<SetupStatus> Get(IQuerySession session, CancellationToken ct) =>
-        new(!await session.Query<Circle>().AnyAsync(ct));
+        new(!await session.Query<Organization>().AnyAsync(ct));
 }

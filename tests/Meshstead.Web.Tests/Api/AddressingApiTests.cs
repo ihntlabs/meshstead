@@ -13,7 +13,7 @@ public class AddressingApiTests(MeshsteadFixture f) : IAsyncLifetime
     private IDocumentStore Store => f.Host.DocumentStore();
 
     [Fact]
-    public async Task unnamed_group_message_runs_no_turn()
+    public async Task unnamed_shared_room_message_runs_no_turn()
     {
         var fam = await f.FamilyAsync(provider: "fake");
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "dinner at 6?");

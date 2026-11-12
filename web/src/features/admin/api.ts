@@ -36,8 +36,8 @@ export type AdminStandingApproval = { id: string; ownerName: string; tool: strin
 export const listAllStandingApprovals = () => api<AdminStandingApproval[]>('/api/admin/standing-approvals')
 export const takeBackStandingApproval = (id: string) => api(`/api/admin/standing-approvals/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
-export const listGroupRooms = () => api<Room[]>('/api/admin/rooms')
-export const createGroupRoom = (name: string, people: string[], agents: string[]) =>
+export const listSharedRooms = () => api<Room[]>('/api/admin/rooms')
+export const createSharedRoom = (name: string, people: string[], agents: string[]) =>
   api<{ roomId: string }>('/api/rooms', { method: 'POST', body: { name, people, agents } })
 export const setRoomPeople = (roomId: string, people: string[]) => api(`/api/rooms/${roomId}/people`, { method: 'PUT', body: people })
 

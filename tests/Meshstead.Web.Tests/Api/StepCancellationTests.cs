@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Logging;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -37,7 +37,7 @@ public class StepCancellationTests(MeshsteadFixture f) : IAsyncLifetime
         await using var scope = f.Host.Services.CreateAsyncScope();
         var sp = scope.ServiceProvider;
         await DecideNextHandler.Handle(new DecideNext(thread, turn, 1),
-            sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<ICircleSnapshotSource>(), sp.GetRequiredService<IConversationReader>(),
+            sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<IOrgSnapshotSource>(), sp.GetRequiredService<IConversationReader>(),
             sp.GetRequiredService<IAgentChatClientFactory>(), sp.GetRequiredService<IToolCatalog>(), sp.GetRequiredService<ITurnNotifier>(),
             sp.GetRequiredService<TurnWriter>(), sp.GetRequiredService<TurnSettings>(), sp.GetRequiredService<CompactionSettings>(),
             sp.GetRequiredService<ContextWindows>(), sp.GetServices<Meshstead.Secrets.IKnownSecrets>(), sp.GetRequiredService<TimeProvider>(),

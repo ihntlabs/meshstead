@@ -1,4 +1,4 @@
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Wolverine;
@@ -34,11 +34,11 @@ public static class ToolSends
         [.. record.SourceTags.Concat(step ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
     /// <summary>
-    /// Whether the turn speaks to a guest (<see cref="ExecuteTool.AudienceHasGuest"/>). Someone not in the circle counts as
+    /// Whether the turn speaks to a guest (<see cref="ExecuteTool.AudienceHasGuest"/>). Someone not in the org counts as
     /// one, as they do for a summary: when in doubt, the workspace is kept from them.
     /// </summary>
-    public static bool AudienceHasGuest(TurnContext ctx, CircleSnapshot circle) =>
-        ctx.Audience.Any(p => !circle.People.TryGetValue(p, out var role) || role == CircleRole.Guest);
+    public static bool AudienceHasGuest(TurnContext ctx, OrgSnapshot org) =>
+        ctx.Audience.Any(p => !org.People.TryGetValue(p, out var role) || role == OrgRole.Guest);
 
     /// <summary>Whether the turn has read something narrower than its room: its record's steps, or the step being decided.</summary>
     public static bool ReadPrivate(TurnRecord record, bool step = false) => record.ReadPrivate || step;

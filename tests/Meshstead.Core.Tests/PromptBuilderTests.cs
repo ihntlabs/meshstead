@@ -17,7 +17,7 @@ public class PromptBuilderTests
     private static readonly AgentDefinition Jules = new() { Id = "jules", DisplayName = "Jules", Soul = "# Jules\nWarm.", Provider = "fake", Model = "m" };
 
     private static TurnContext Ctx(PersonId speaker, params PersonId[] audience) => new(
-        new CircleId(Guid.NewGuid()), G, T, speaker, audience.ToHashSet(), new AgentId("jules"), null,
+        new OrgId(Guid.NewGuid()), G, T, speaker, audience.ToHashSet(), new AgentId("jules"), null,
         [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(Guid.NewGuid()));
 
     private static MessageRecord Msg(AuthorKind kind, string author, string text) => new()
@@ -465,16 +465,16 @@ public class TurnContextBuilderTests
 {
     private static readonly Guid Jeff = Guid.NewGuid();
     private static readonly Guid Amanda = Guid.NewGuid();
-    private static readonly Room G = new() { Id = Guid.NewGuid(), CircleId = Guid.NewGuid(), Kind = RoomKind.Group, People = [Jeff, Amanda], Agents = ["jules", "sage"] };
+    private static readonly Room G = new() { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Kind = RoomKind.Shared, People = [Jeff, Amanda], Agents = ["jules", "sage"] };
 
-    private static Meshstead.Circles.CircleSnapshot Snap() => new(new CircleId(G.CircleId),
-        new Dictionary<PersonId, Meshstead.Circles.CircleRole>(), new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
+    private static Meshstead.Orgs.OrgSnapshot Snap() => new(new OrgId(G.OrgId),
+        new Dictionary<PersonId, Meshstead.Orgs.OrgRole>(), new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
 
     private static readonly AgentId Jules = new("jules");
 
     private static MessageRecord Trigger(AuthorKind kind, string author, string text = "hello") => new()
     {
-        Id = Guid.NewGuid(), ThreadId = Guid.NewGuid(), RoomId = G.Id, CircleId = G.CircleId, AuthorKind = kind, AuthorId = author, Text = text,
+        Id = Guid.NewGuid(), ThreadId = Guid.NewGuid(), RoomId = G.Id, OrgId = G.OrgId, AuthorKind = kind, AuthorId = author, Text = text,
     };
 
     [Fact]
@@ -486,7 +486,7 @@ public class TurnContextBuilderTests
         ctx.Agent.ShouldBe(new AgentId("jules"));
         ctx.ActingAgent.ShouldBeNull();
         ctx.Room.ShouldBe(new RoomId(G.Id));
-        ctx.Circle.ShouldBe(new CircleId(G.CircleId));
+        ctx.Org.ShouldBe(new OrgId(G.OrgId));
     }
 
     [Fact]

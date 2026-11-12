@@ -4,7 +4,7 @@ using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Meshstead.Agents;
-using Meshstead.Circles;
+using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Rooms;
 using Wolverine;
@@ -38,7 +38,7 @@ public static class CompactThreadHandler
     public static async Task Handle(
         CompactThread cmd,
         IDocumentStore store,
-        ICircleSnapshotSource snapshots,
+        IOrgSnapshotSource snapshots,
         IConversationReader reader,
         IAgentChatClientFactory providers,
         ITurnNotifier notifier,
@@ -71,7 +71,7 @@ public static class CompactThreadHandler
             return;
         }
 
-        var (record, ctx, trigger, agent, circle, names, agentNames, _) = loaded;
+        var (record, ctx, trigger, agent, org, names, agentNames, _) = loaded;
         var summaryId = SummaryIdFor(cmd.TurnId, cmd.Step);
         await using (var q = store.QuerySession())
         {
@@ -90,7 +90,7 @@ public static class CompactThreadHandler
         var summarizer = new AgentDefinition
         {
             Id = agent.Id,
-            CircleId = agent.CircleId,
+            OrgId = agent.OrgId,
             DisplayName = agent.DisplayName,
             Provider = provider,
             Model = model,
@@ -105,7 +105,7 @@ public static class CompactThreadHandler
         {
             timeout.CancelAfter(settings.Timeout);
 
-            var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, circle, timeout.Token);
+            var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, org, timeout.Token);
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: (record.Mode ?? TurnMode.Required) == TurnMode.Optional);
             var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);
 
@@ -133,9 +133,9 @@ public static class CompactThreadHandler
             var text = response.Text.Trim();
             if (text.Length == 0) throw new InvalidOperationException("The model returned an empty summary.");
 
-            compacted = new ThreadCompacted(summaryId, ctx.Thread.Value, ctx.Room.Value, ctx.Circle.Value, cmd.TurnId, agent.Id,
+            compacted = new ThreadCompacted(summaryId, ctx.Thread.Value, ctx.Room.Value, ctx.Org.Value, cmd.TurnId, agent.Id,
                 [.. ctx.Audience.Select(p => p.Value).Order()],
-                ctx.Audience.Any(p => !circle.People.TryGetValue(p, out var role) || role == CircleRole.Guest),
+                ctx.Audience.Any(p => !org.People.TryGetValue(p, out var role) || role == OrgRole.Guest),
                 upTo, text, CompactionInput.Tags(woven, upTo, context.Summary?.SourceTags),
                 new TokenUsage(summarizer.Provider, summarizer.Model, response.Usage?.InputTokenCount, response.Usage?.OutputTokenCount, response.Usage?.CachedInputTokenCount),
                 clock.GetUtcNow(),
