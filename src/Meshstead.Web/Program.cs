@@ -116,6 +116,8 @@ builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>()
 builder.Services.AddSingleton(sp => new ProviderDirectory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>()),
     sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<ISecretProtector>()));
 builder.Services.AddSingleton<IAgentChatClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>()));
+// Every provider key is a secret web_fetch won't send out in an address.
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ProviderDirectory>());
 
 builder.Services.AddMarten(sp =>
     {

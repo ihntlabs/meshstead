@@ -178,7 +178,7 @@ public class WebFetchProxyTests
             using var page = new LoopbackPage();
             var resolver = new MapResolver(("nas.test", "127.0.0.1"), ("proxy.test", "127.0.0.1"));
             using var transport = new WebFetchTransport(resolver, Options.Create(new WebFetchOptions { AllowHosts = ["nas.test", "proxy.test"] }));
-            var tool = new WebFetchTool(transport);
+            var tool = new WebFetchTool(transport, []);
             var ctx = new TurnContext(new CircleId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()),
                 new PersonId(Guid.NewGuid()), new HashSet<PersonId>(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));

@@ -12,7 +12,8 @@ public static class ToolsServices
     /// built from every <see cref="ITool"/> registered with the container. Tools are singletons and keep no scoped
     /// service; each call hands them the scope of the message being handled.
     /// Also registers the built-in tools, <c>current_time</c> and <c>web_fetch</c>, with what <c>web_fetch</c> needs:
-    /// its settings from <c>Meshstead:Tools:WebFetch</c>, DNS lookups, and its guarded transport. And the list tools
+    /// its settings from <c>Meshstead:Tools:WebFetch</c>, DNS lookups, its guarded transport, and the sandbox token as
+    /// one of the secrets it won't send (<see cref="SandboxTokenSecret"/>). And the list tools
     /// (<c>list_read</c>, <c>list_add</c>, <c>list_done</c>, <c>list_clear</c>) with their <see cref="ListStore"/>, scoped,
     /// which needs a Marten session and an <see cref="Meshstead.Circles.ICircleSnapshotSource"/> from the host.
     /// Binds <see cref="SandboxOptions"/> from <c>Meshstead:Sandbox</c>. With a <c>Url</c> there, <see cref="ISandboxClient"/>
@@ -31,6 +32,8 @@ public static class ToolsServices
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IHostResolver, DnsHostResolver>();
         services.TryAddSingleton<IWebFetchTransport, WebFetchTransport>();
+        // web_fetch refuses an address carrying any secret a registered IKnownSecrets holds; the host adds its own.
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SandboxTokenSecret>();
         services.AddSingleton<ITool, CurrentTimeTool>();
         services.AddSingleton<ITool, WebFetchTool>();
 
