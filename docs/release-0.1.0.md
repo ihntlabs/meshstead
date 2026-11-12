@@ -54,6 +54,11 @@ Every item is required before tagging `v0.1.0`.
 **0.2 — easier to run, more reach**
 - An installer (`meshstead install`) and `meshstead doctor` for the host steps.
 - Minimal skills (SKILL.md, an index in the prompt).
+- Bundled skills that ship with Meshstead, weather first (Open-Meteo, no key; the person's place from their
+  profile), so common asks get current data instead of improvised scripts.
+- Result cards: a tool may return structured data with a declared type (weather first), and the chat draws
+  it as a proper card instead of text; later calendar days, tracking, charts.
+- Images agents make are shared through Meshstead (served by the core), never hotlinked.
 - Agents on your own machine over SSH, as their own unprivileged user, with background jobs.
   This also gives a basic browser: the agent can run Playwright and headless Chromium on its machine.
 - Per-turn event streams, and "delete this chat" (the chat's creator owns its lifecycle).
