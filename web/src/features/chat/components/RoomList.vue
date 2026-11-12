@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { MessageCircle, Users } from '@lucide/vue'
+import { Users } from '@lucide/vue'
 import { computed } from 'vue'
 import { cn } from '@/shared/lib/utils'
+import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { useChat } from '../store'
 
 const emit = defineEmits<{ openRoom: [roomId: string]; openAgent: [agentId: string] }>()
@@ -14,30 +15,30 @@ const newAgents = computed(() => chat.agents.filter((a) => !privateRooms.value.s
 
 const itemClass = (active: boolean) =>
   cn(
-    'flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[0.95rem] transition-colors',
-    active ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground' : 'text-sidebar-foreground hover:bg-sidebar-accent/60',
+    'flex min-h-12 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors',
+    active ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground shadow-soft' : 'text-sidebar-foreground hover:bg-sidebar-accent/70',
   )
 </script>
 
 <template>
   <nav class="flex flex-col gap-6" aria-label="Rooms">
     <section class="flex flex-col gap-1">
-      <h2 class="px-3 pb-1 text-sm font-semibold text-muted-foreground">Just you and</h2>
+      <h2 class="px-3 pb-1 text-[0.8125rem] font-semibold text-muted-foreground">Just you and</h2>
       <button v-for="room in privateRooms" :key="room.id" :class="itemClass(room.id === chat.currentRoomId)" @click="emit('openRoom', room.id)">
-        <MessageCircle class="size-4 shrink-0 text-muted-foreground" />
+        <SpeakerAvatar :name="room.name" agent size="sm" />
         <span class="truncate">{{ room.name }}</span>
       </button>
       <button v-for="agent in newAgents" :key="agent.id" :class="itemClass(false)" @click="emit('openAgent', agent.id)">
-        <MessageCircle class="size-4 shrink-0 text-muted-foreground" />
+        <SpeakerAvatar :name="agent.displayName" agent size="sm" />
         <span class="truncate">{{ agent.displayName }}</span>
       </button>
       <p v-if="!privateRooms.length && !newAgents.length" class="px-3 text-sm text-muted-foreground">No agents yet.</p>
     </section>
 
     <section v-if="groupRooms.length" class="flex flex-col gap-1">
-      <h2 class="px-3 pb-1 text-sm font-semibold text-muted-foreground">Together</h2>
+      <h2 class="px-3 pb-1 text-[0.8125rem] font-semibold text-muted-foreground">Together</h2>
       <button v-for="room in groupRooms" :key="room.id" :class="itemClass(room.id === chat.currentRoomId)" @click="emit('openRoom', room.id)">
-        <Users class="size-4 shrink-0 text-muted-foreground" />
+        <span class="grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-secondary-foreground" aria-hidden="true"><Users class="size-4" /></span>
         <span class="truncate">{{ room.name }}</span>
       </button>
     </section>
