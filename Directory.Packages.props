@@ -26,6 +26,8 @@
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
     <PackageVersion Include="Alba" Version="8.5.3" />
     <PackageVersion Include="Shouldly" Version="4.3.0" />
+    <!-- Architecture rules over the compiled assemblies (LayoutTests) -->
+    <PackageVersion Include="TngTech.ArchUnitNET.xUnitV3" Version="0.13.5" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.16.0" />
     <!-- Sandbox -->
     <PackageVersion Include="Docker.DotNet.Enhanced" Version="4.3.3" />
