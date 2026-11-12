@@ -1,6 +1,10 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChat } from '@/features/chat/store'
+import { flush, stubApi, stubApiDeferred } from './helpers'
+
+const fakeHub = { join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
+vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => fakeHub) }))
 
 const posted = (over: Partial<Record<string, unknown>> = {}) => ({
   messageId: 'm1',
@@ -80,5 +84,41 @@ describe('chat store', () => {
     chat.onMessagePosted(posted({ authorKind: 'Person', turnId: null }))
     chat.onMessagePosted(posted({ authorKind: 'Person', turnId: null }))
     expect(chat.timeline.filter((i) => i.kind === 'message')).toHaveLength(1)
+  })
+
+  it('checkpoints_reload_when_a_turn_completes', async () => {
+    const { calls } = stubApi({ 'GET /api/threads/t1/checkpoints': { status: 200, body: [{ turnId: 'u1', agent: 'jules', createdAt: '2026-11-10T12:15:00Z', undone: false, canUndo: true, canRedo: false, alsoUndoes: [], whyNot: null }] } })
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+
+    chat.onTurnCompleted({ turnId: 'u1' })
+    await flush()
+
+    expect(calls).toContain('GET /api/threads/t1/checkpoints')
+    expect(chat.checkpoints).toHaveLength(1)
+  })
+
+  it('a_late_checkpoint_answer_for_another_thread_is_dropped', async () => {
+    const t2 = [{ turnId: 'u9', agent: 'jules', createdAt: '2026-11-09T09:00:00Z', undone: false, canUndo: true, canRedo: false, alsoUndoes: [], whyNot: null }]
+    const { release } = stubApiDeferred(
+      {
+        'GET /api/threads/t2/messages': { status: 200, body: [] },
+        'GET /api/threads/t2/approvals': { status: 200, body: [] },
+        'GET /api/threads/t2/checkpoints': { status: 200, body: t2 },
+      },
+      'GET /api/threads/t1/checkpoints',
+    )
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+
+    chat.onTurnCompleted({ turnId: 'u1' }) // fires a reload of t1's checkpoints, left in flight
+    await flush()
+    await chat.openThread('t2')
+    await flush()
+    release({ status: 200, body: [{ turnId: 'u1', agent: 'jules', createdAt: 'x', undone: false, canUndo: true, canRedo: false, alsoUndoes: [], whyNot: null }] })
+    await flush()
+
+    // t2 keeps its own checkpoints; t1's late list never lands here.
+    expect(chat.checkpoints).toEqual(t2)
   })
 })

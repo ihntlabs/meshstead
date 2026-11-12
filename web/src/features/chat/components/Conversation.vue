@@ -14,6 +14,7 @@ import FailedTurn from './FailedTurn.vue'
 import ListeningChips from './ListeningChips.vue'
 import MessageView from './MessageView.vue'
 import TypingBubble from './TypingBubble.vue'
+import WorkspaceUndo from './WorkspaceUndo.vue'
 
 const emit = defineEmits<{ send: [text: string] }>()
 const chat = useChat()
@@ -132,7 +133,9 @@ watch(
                 :approval="row.item.approval"
                 :agent-name="chat.agentName(row.item.approval.agent)"
                 :busy="chat.isPending(row.item.approval)"
-                @grant="chat.approve(row.item.approval)"
+                @approve="chat.approve(row.item.approval)"
+                @approve-turn="chat.approve(row.item.approval, 'turn')"
+                @approve-always="chat.approve(row.item.approval, 'always')"
                 @deny="chat.deny(row.item.approval)"
               />
               <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" />
@@ -157,6 +160,7 @@ watch(
       </Transition>
       <div class="mx-auto w-full max-w-[46rem] px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8">
         <ListeningChips class="mb-2" />
+        <WorkspaceUndo />
         <Composer
           ref="composerEl"
           v-model="draft"

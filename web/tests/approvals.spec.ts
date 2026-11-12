@@ -22,6 +22,9 @@ const a = {
   canDeny: true,
   requestedAt: '2026-11-10T12:00:00Z',
   expiresAt: '2026-11-11T12:00:00Z',
+  canAllowTurn: false,
+  canAlwaysAllow: false,
+  standingLabel: null as string | null,
 }
 
 describe('approvals', () => {
@@ -121,6 +124,25 @@ describe('approvals', () => {
     chat.onTurnCompleted({ turnId: 'u1' })
     expect(chat.timeline.filter((i) => i.kind === 'typing')).toHaveLength(0)
     expect(chat.timeline.filter((i) => i.kind === 'approval')).toHaveLength(0)
+  })
+
+  it('approve_sends_its_mode_in_the_url_and_once_sends_none', async () => {
+    const { fetchMock } = stubApi({ 'POST /api/threads/t1/approvals/u1/c1/grant': { status: 204 } })
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    const urls = () => fetchMock.mock.calls.map((c) => String(c[0]))
+
+    await chat.approve(a, 'turn')
+    await chat.approve(a, 'always')
+    await chat.approve(a, 'once')
+    await chat.approve(a)
+
+    expect(urls()).toEqual([
+      '/api/threads/t1/approvals/u1/c1/grant?mode=turn',
+      '/api/threads/t1/approvals/u1/c1/grant?mode=always',
+      '/api/threads/t1/approvals/u1/c1/grant',
+      '/api/threads/t1/approvals/u1/c1/grant',
+    ])
   })
 
   it('the_same_request_twice_is_one_card', () => {

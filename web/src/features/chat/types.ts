@@ -26,7 +26,13 @@ export type TurnCompletedEvent = { turnId: string }
 /** `detail` is the provider's own error; the server sends it to admins only. */
 export type TurnFailedEvent = { turnId: string; message: string; detail?: string }
 
-export type Approval = { turnId: string; callId: string; agent: string; tool: string; arguments: string; reason: string; owner: string; ownerName: string; target: 'person' | 'room' | 'circle'; canApprove: boolean; canDeny: boolean; requestedAt: string; expiresAt: string }
+export type Approval = { turnId: string; callId: string; agent: string; tool: string; arguments: string; reason: string; owner: string; ownerName: string; target: 'person' | 'room' | 'circle'; canApprove: boolean; canDeny: boolean; requestedAt: string; expiresAt: string; canAllowTurn: boolean; canAlwaysAllow: boolean; standingLabel: string | null }
+/** How far an approval reaches: `once` (default), `turn` (this reply's later calls) or `always` (a standing rule). */
+export type ApprovalMode = 'once' | 'turn' | 'always'
+/** A later turn an undo would take with it: whose it was, which agent made it, and when. */
+export type AlsoUndone = { turnId: string; person: string; agent: string; createdAt: string }
+/** A turn's changes to a workspace as the viewer sees them, newest first. */
+export type Checkpoint = { turnId: string; agent: string; createdAt: string; undone: boolean; canUndo: boolean; canRedo: boolean; alsoUndoes: AlsoUndone[]; whyNot: string | null }
 export type ApprovalRequestedEvent = Approval & { threadId: string }
 export type ApprovalResolvedEvent = { threadId: string; turnId: string; callId: string; granted: boolean; reason: string; by: string | null; byName: string | null }
 /** Sent to the owner when someone else (an admin) decided their approval. */
