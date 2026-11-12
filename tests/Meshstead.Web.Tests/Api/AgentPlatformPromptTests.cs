@@ -1,0 +1,85 @@
+using System.Text.Json;
+using Meshstead.Agents;
+using Meshstead.Turns;
+
+namespace Meshstead.Web.Tests.Api;
+
+[Collection("meshstead")]
+public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private async Task<JsonElement> PromptAsync(Guid admin, string id = "jules")
+    {
+        var body = await (await f.Host.Scenario(s => { s.AsPerson(admin); s.Get.Url($"/api/agents/{id}/platform-prompt"); })).ReadAsTextAsync();
+        return JsonDocument.Parse(body).RootElement.Clone();
+    }
+
+    private static (string Key, string Title, string Text)[] Blocks(JsonElement view) =>
+        view.GetProperty("blocks").EnumerateArray()
+            .Select(b => (b.GetProperty("key").GetString()!, b.GetProperty("title").GetString()!, b.GetProperty("text").GetString()!))
+            .ToArray();
+
+    [Fact]
+    public async Task shows_the_blocks_that_apply_to_this_agent()
+    {
+        var family = await f.FamilyAsync(); // jules with no tools
+        var none = await PromptAsync(family.Jeff);
+        none.GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("key").GetString()).ShouldBe([PlatformPrompt.CoreKey]);
+        Blocks(none).ShouldBe(PlatformPrompt.For([], toolsOffered: false).Select(b => (b.Key, b.Title, b.Text)));
+        none.GetProperty("tailExample").GetString().ShouldBe(
+            "## This turn\nYou are talking with {speaker}. Also here: {others}.\nIt is {date and time} in {zone}, {speaker}'s time zone.");
+
+        await f.CreateAgentAsync(family.Jeff, id: "ada", displayName: "Ada", tools: ["terminal", "share_file"]);
+        var some = await PromptAsync(family.Jeff, "ada");
+        some.GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("key").GetString())
+            .ShouldBe([PlatformPrompt.CoreKey, PlatformPrompt.ToolsKey, PlatformPrompt.WorkspaceKey, PlatformPrompt.FilesKey, PlatformPrompt.ToolResultsKey]);
+        Blocks(some).ShouldBe(PlatformPrompt.For(["terminal", "share_file"], toolsOffered: true).Select(b => (b.Key, b.Title, b.Text)));
+    }
+
+    [Fact]
+    public async Task the_name_line_is_the_one_the_agent_gets()
+    {
+        var family = await f.FamilyAsync();
+        await using var q = f.Query();
+        var agent = (await q.LoadAsync<AgentDefinition>("jules"))!;
+        var orgName = (await q.LoadAsync<Meshstead.Orgs.Organization>(agent.OrgId))!.Name;
+
+        var view = await PromptAsync(family.Jeff);
+        view.GetProperty("nameLine").GetString().ShouldBe(PromptBuilder.NameLine(agent, orgName));
+    }
+
+    [Fact]
+    public async Task another_orgs_agent_is_not_found()
+    {
+        var setup = await f.SetupOrgAsync();
+        await f.CreateAgentAsync(setup.PersonId);
+        var store = f.Host.Services.GetRequiredService<Marten.IDocumentStore>();
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(new AgentDefinition { Id = "grumpy", OrgId = Guid.NewGuid(), DisplayName = "Grumpy", Provider = "echo", Model = "m" });
+            await session.SaveChangesAsync();
+        }
+
+        await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Get.Url("/api/agents/grumpy/platform-prompt"); s.StatusCodeShouldBe(404); });
+        await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Get.Url("/api/agents/nobody/platform-prompt"); s.StatusCodeShouldBe(404); });
+    }
+
+    [Fact]
+    public async Task members_cannot_read_it()
+    {
+        var family = await f.FamilyAsync();
+        await f.Host.Scenario(s => { s.AsPerson(family.Amanda); s.Get.Url("/api/agents/jules/platform-prompt"); s.StatusCodeShouldBe(403); });
+    }
+
+    [Fact]
+    public async Task the_endpoint_has_no_write_verb()
+    {
+        var family = await f.FamilyAsync();
+        var put = await f.Host.Scenario(s => { s.AsPerson(family.Jeff); s.Put.Json(new { }).ToUrl("/api/agents/jules/platform-prompt"); s.IgnoreStatusCode(); });
+        ((int)put.Context.Response.StatusCode).ShouldBeOneOf(404, 405);
+        var post = await f.Host.Scenario(s => { s.AsPerson(family.Jeff); s.Post.Json(new { }).ToUrl("/api/agents/jules/platform-prompt"); s.IgnoreStatusCode(); });
+        ((int)post.Context.Response.StatusCode).ShouldBeOneOf(404, 405);
+    }
+}

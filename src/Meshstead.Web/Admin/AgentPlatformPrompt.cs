@@ -1,0 +1,36 @@
+using System.Security.Claims;
+using Marten;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Meshstead.Agents;
+using Meshstead.Orgs;
+using Meshstead.Turns;
+using Meshstead.Web.Auth;
+using Wolverine.Http;
+
+namespace Meshstead.Web.Admin;
+
+/// <summary>What every agent is told about the system it runs in, assembled for one agent: the blocks, the name line, and the tail note's shape.</summary>
+public sealed record PlatformPromptView(string NameLine, IReadOnlyList<PromptBlock> Blocks, string TailExample);
+
+public static class AgentPlatformPromptEndpoint
+{
+    // The "This turn" note that every turn ends with, in its shape with placeholders — not a real person.
+    private const string TailExample =
+        "## This turn\nYou are talking with {speaker}. Also here: {others}.\nIt is {date and time} in {zone}, {speaker}'s time zone.";
+
+    [Authorize(Policy = Policies.Admin)]
+    [WolverineGet("/api/agents/{id}/platform-prompt")]
+    public static async Task<IResult> Get(string id, ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
+    {
+        var caller = await session.LoadCallerAsync(user, ct);
+        var agent = await session.LoadAsync<AgentDefinition>(id, ct);
+        if (agent is null || agent.OrgId != caller.OrgId) return Results.NotFound();
+
+        var orgName = (await session.LoadAsync<Organization>(agent.OrgId, ct))?.Name ?? "";
+        return Results.Ok(new PlatformPromptView(
+            PromptBuilder.NameLine(agent, orgName),
+            PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0),
+            TailExample));
+    }
+}
