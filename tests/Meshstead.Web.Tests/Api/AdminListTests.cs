@@ -12,7 +12,7 @@ public class AdminListTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task admin_lists_every_shared_room_including_ones_they_are_not_in()
     {
         var fam = await f.FamilyAsync();
-        var kidsRoom = await f.CreateSharedRoomAsync(fam.Jeff, "Kids", [fam.Amanda], ["jules"]);
+        var kidsRoom = await f.CreateSharedRoomAsync(fam.Amanda, "Kids", [], ["jules"]); // a member's room; the admin is not in it
 
         var r = await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url("/api/admin/rooms"); });
         using var json = JsonDocument.Parse(await r.ReadAsTextAsync());

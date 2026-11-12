@@ -13,9 +13,9 @@ public static class ListRoomsEndpoint
     {
         var caller = await session.LoadCallerAsync(user, ct);
         var rooms = await session.Query<Room>()
-            .Where(r => r.OrgId == caller.OrgId && r.People.Contains(caller.Id))
+            .Where(r => r.OrgId == caller.OrgId && r.People.Contains(caller.Id) && r.DeletingAt == null)
             .OrderBy(r => r.Name)
             .ToListAsync(ct);
-        return rooms.Select(r => new RoomView(r.Id, r.Kind, r.Name, r.Agents, r.People)).ToList();
+        return rooms.Select(r => RoomView.For(r, caller)).ToList();
     }
 }

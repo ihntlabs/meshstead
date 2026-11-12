@@ -80,12 +80,12 @@ public static class ListTestData
 }
 
 /// <summary>
-/// A gate on saving lists, for the concurrency tests. Armed, it holds the first save of a <see cref="SharedList"/> until
-/// a second save of one arrives, and holds that second save until the first has committed. Both have read the list
+/// A gate on saving one document type, for the concurrency tests. Armed, it holds the first save of a <typeparamref name="T"/> until
+/// a second save of one arrives, and holds that second save until the first has committed. Both have read the document
 /// before either wrote, so the second writes over a version that is gone. Disarmed after that one round; retries
 /// pass freely. Every wait is bounded, so a broken gate fails the test instead of hanging it.
 /// </summary>
-public sealed class ListSaveGate : IDocumentSessionListener
+public sealed class SaveGate<T> : IDocumentSessionListener where T : notnull
 {
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
     private readonly Lock _lock = new();
@@ -122,7 +122,7 @@ public sealed class ListSaveGate : IDocumentSessionListener
 
     public async Task BeforeSaveChangesAsync(IDocumentSession session, CancellationToken token)
     {
-        if (!session.PendingChanges.AllChangedFor<SharedList>().Any() && !session.PendingChanges.InsertsFor<SharedList>().Any()) return;
+        if (!session.PendingChanges.AllChangedFor<T>().Any() && !session.PendingChanges.InsertsFor<T>().Any()) return;
 
         Task wait;
         lock (_lock)

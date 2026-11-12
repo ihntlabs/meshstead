@@ -20,7 +20,7 @@ namespace Meshstead.Web.Tests.Api;
 public sealed class HubClient : IAsyncDisposable
 {
     public static readonly string[] Events = ["messagePosted", "turnStarted", "turnDelta", "turnCompleted", "turnFailed", "listeningChanged", "toolStarted", "toolFinished", "turnPart",
-        "approvalRequested", "approvalResolved", "approvalDecidedForYou", "standingApprovalTakenBack", "sentinel"];
+        "approvalRequested", "approvalResolved", "approvalDecidedForYou", "standingApprovalTakenBack", "roomChanged", "roomDeleted", "threadDeleted", "sentinel"];
     public static readonly TimeSpan Wait = TimeSpan.FromSeconds(20);
 
     private readonly ConcurrentQueue<(string Name, JsonElement Payload)> _received = new();
@@ -224,7 +224,9 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         await Post(fam.Jeff, fam.GThread, "@jules after");
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
-        amanda.Received.ShouldBeEmpty();
+        // Nothing of the thread. The one thing she hears is that the room changed (ids only), which is how her page learns she left.
+        amanda.Received.Where(r => r.Name != "roomChanged").ShouldBeEmpty();
+        amanda.Received.Where(r => r.Name == "roomChanged").ShouldAllBe(r => r.Payload.GetProperty("roomId").GetGuid() == fam.G);
         await Should.ThrowAsync<HubException>(() => amanda.JoinAsync(fam.GThread));
     }
 
@@ -271,7 +273,9 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         await Post(fam.Jeff, fam.GThread, "@jules after");
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
-        amanda.Received.ShouldBeEmpty();
+        // Nothing of the thread. The one thing she hears is that the room changed (ids only), which is how her page learns she left.
+        amanda.Received.Where(r => r.Name != "roomChanged").ShouldBeEmpty();
+        amanda.Received.Where(r => r.Name == "roomChanged").ShouldAllBe(r => r.Payload.GetProperty("roomId").GetGuid() == fam.G);
     }
 
     [Fact]

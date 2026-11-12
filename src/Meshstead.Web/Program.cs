@@ -124,6 +124,7 @@ builder.Services.AddSignalR()
 builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<HubTurnNotifier>();
+builder.Services.AddSingleton<HubRoomNotifier>();
 builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<HubTurnNotifier>());
 // Providers come from configuration and from what admins store in the app (keys encrypted with Data
 // Protection, so they are readable only by this install); configuration wins.
@@ -157,6 +158,9 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Invite>().Index(i => i.PersonId);
         // Leave, the people list and a transfer can race; the loser gets a 409, never a last write that puts someone back.
         opts.Schema.For<Room>().Index(r => r.OrgId).UseOptimisticConcurrency(true);
+        // Ids only, never a name (see RoomRecords). The audit outlives the room; notices go with it.
+        opts.Schema.For<RoomNotice>().Index(n => n.RoomId);
+        opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId);
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);

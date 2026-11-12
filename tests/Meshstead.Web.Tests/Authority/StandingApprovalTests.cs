@@ -832,7 +832,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         (await MineAsync(fam.Amanda)).GetProperty("active").EnumerateArray().Select(r => Text(r, "id")).ShouldBe([hers.ToString()]);
 
         // A room Jeff is not in, with a list of Amanda's there, changed from her own private conversation.
-        var den = await f.CreateSharedRoomAsync(fam.Jeff, "Amanda's den", [fam.Amanda], ["jules"]);
+        var den = await f.CreateSharedRoomAsync(fam.Amanda, "Amanda's den", [], ["jules"]);
         await f.SeedListAsync(await f.OrgOfAsync(fam.Jeff), $"room:{den}", "Ideas", fam.Amanda, "paint");
         var amandas = await f.StartThreadAsync(fam.Amanda, await f.PrivateRoomAsync(fam.Amanda));
         var (denRule, denCard) = await AlwaysAsync(fam.Amanda, amandas, "Add one.", Add("c1", "Ideas", "tiles"));

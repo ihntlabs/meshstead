@@ -62,6 +62,18 @@ public static class RoomPeopleChangedHandler
     }
 }
 
+/// <summary>
+/// A room or a chat changed in a way open pages must re-read: <c>roomChanged</c>, <c>roomDeleted</c> or <c>threadDeleted</c>,
+/// sent after the commit to every connection of each listed person. Ids only; each page re-reads through its own gate.
+/// </summary>
+[MessageIdentity("meshstead.lifecycle.notice.v1")]
+public sealed record LifecycleNotice(string Event, Guid RoomId, Guid? ThreadId, List<Guid> People);
+
+public static class LifecycleNoticeHandler
+{
+    public static Task Handle(LifecycleNotice m, HubRoomNotifier notifier) => notifier.Send(m);
+}
+
 /// <summary>Someone other than its owner took back a standing rule: its owner's open pages are told, after the commit.</summary>
 [MessageIdentity("meshstead.standing-approval.taken-back.v1")]
 public sealed record StandingApprovalTakenBackNotice(Guid Owner, Guid RuleId);
