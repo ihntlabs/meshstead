@@ -5,6 +5,7 @@ import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
+import { plainTitle } from '@/shared/lib/plainTitle'
 import { Button } from '@/shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/shared/ui/empty'
 import Conversation from '../components/Conversation.vue'
@@ -48,7 +49,9 @@ async function send(text: string) {
   }
 }
 
-const title = computed(() => (composingNew.value ? 'New conversation' : chat.currentThread?.title ?? chat.currentRoom?.name ?? ''))
+const title = computed(() =>
+  composingNew.value ? 'New conversation' : chat.currentThread ? plainTitle(chat.currentThread.title) : (chat.currentRoom?.name ?? ''),
+)
 </script>
 
 <template>

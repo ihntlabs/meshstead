@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Plus } from '@lucide/vue'
+import { plainTitle } from '@/shared/lib/plainTitle'
 import { shortWhen } from '@/shared/lib/time'
 import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
@@ -25,7 +26,7 @@ const chat = useChat()
           :aria-current="thread.id === chat.currentThreadId ? 'page' : undefined"
           @click="emit('openThread', thread.id)"
         >
-          <span class="line-clamp-2 text-[0.95rem] font-semibold text-foreground">{{ thread.title }}</span>
+          <span class="line-clamp-2 text-[0.95rem] font-semibold text-foreground">{{ plainTitle(thread.title) }}</span>
           <time class="text-xs text-muted-foreground" :datetime="thread.startedAt">{{ shortWhen(thread.startedAt) }}</time>
         </button>
       </li>
