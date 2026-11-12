@@ -21,7 +21,10 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
- && node --version && npm --version
+ && node --version && npm --version \
+ # npm leaves a compile cache in /tmp, and the container's /tmp tmpfs copies the image's /tmp up: a new workspace must
+ # start with an empty /tmp.
+ && rm -rf /tmp/* /tmp/.[!.]* /root/.npm
 
 # The sandbox user. A new named volume mounted at /workspace takes this folder's ownership the first time.
 RUN groupadd --gid 10001 agent \
