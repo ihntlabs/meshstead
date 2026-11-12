@@ -40,7 +40,7 @@ defineProps<{ agentName: string; text: string; tool?: string }>()
   height: 1em;
   margin-left: 0.15em;
   vertical-align: -0.12em;
-  border-radius: 0.2em;
+  border-radius: var(--radius-xs);
   background: var(--hearth);
   animation: blink 1.1s steps(2, start) infinite;
 }

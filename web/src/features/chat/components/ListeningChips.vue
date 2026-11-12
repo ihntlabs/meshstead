@@ -28,12 +28,12 @@ async function sendAway(agent: string) {
 
 <template>
   <div v-if="chat.listening.length" class="flex flex-wrap items-center gap-2" aria-live="polite">
-    <div v-for="l in chat.listening" :key="l.agent" class="flex items-center gap-1 rounded-full bg-secondary py-0.5 pr-0.5 pl-3">
+    <div v-for="l in chat.listening" :key="l.agent" class="flex items-center gap-1 rounded-pill bg-secondary py-0.5 pr-0.5 pl-3">
       <Badge variant="secondary" class="h-auto gap-2 px-0 text-[0.8125rem]">
         <span class="listening-dot" aria-hidden="true" />
         {{ chat.agentName(l.agent) }} is listening
       </Badge>
-      <Button variant="ghost" size="sm" class="rounded-full text-muted-foreground hover:bg-card" @click="sendAway(l.agent)">Send away</Button>
+      <Button variant="ghost" size="sm" class="rounded-pill text-muted-foreground hover:bg-card" @click="sendAway(l.agent)">Send away</Button>
     </div>
   </div>
   <p v-else-if="hint" class="px-1 text-[0.8125rem] text-muted-foreground">{{ hint }}</p>

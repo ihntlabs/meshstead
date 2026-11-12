@@ -4,7 +4,7 @@ import BrandMark from './BrandMark.vue'
 
 <template>
   <main class="auth-field relative flex min-h-dvh items-center px-4 py-10 sm:px-8">
-    <div class="relative mx-auto flex w-full max-w-[26rem] flex-col gap-8 sm:rounded-[2rem] sm:border sm:bg-card/85 sm:p-10 sm:shadow-lift sm:backdrop-blur-sm">
+    <div class="relative mx-auto flex w-full max-w-[26rem] flex-col gap-8 sm:rounded-4xl sm:border sm:bg-card/85 sm:p-10 sm:shadow-lift sm:backdrop-blur-sm">
       <div class="flex items-center gap-3">
         <BrandMark :size="52" />
         <span class="font-serif text-2xl font-semibold tracking-[-0.01em]">Meshstead</span>

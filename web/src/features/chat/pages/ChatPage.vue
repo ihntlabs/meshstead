@@ -70,7 +70,7 @@ const title = computed(() => (composingNew.value ? 'New conversation' : chat.cur
         aria-label="Conversations"
       >
         <header class="flex min-h-16 items-center gap-2 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
-          <Button v-if="!wide" variant="ghost" size="icon" class="rounded-full" aria-label="Back to rooms" @click="router.push('/')"><ArrowLeft /></Button>
+          <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to rooms" @click="router.push('/')"><ArrowLeft /></Button>
           <h1 class="truncate font-serif text-xl font-semibold">{{ chat.currentRoom?.name }}</h1>
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -84,7 +84,7 @@ const title = computed(() => (composingNew.value ? 'New conversation' : chat.cur
       <!-- The conversation -->
       <section v-if="wide || depth === 2" class="flex min-w-0 flex-1 flex-col" aria-label="Conversation">
         <header class="flex min-h-16 items-center gap-2 border-b bg-background/90 px-3 py-2.5 backdrop-blur sm:px-6">
-          <Button v-if="!wide" variant="ghost" size="icon" class="rounded-full" aria-label="Back to conversations" @click="router.push(`/rooms/${roomId}`)"><ArrowLeft /></Button>
+          <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to conversations" @click="router.push(`/rooms/${roomId}`)"><ArrowLeft /></Button>
           <div class="flex min-w-0 flex-col">
             <h2 class="truncate font-serif text-lg leading-tight font-semibold">{{ title }}</h2>
             <p v-if="chat.currentRoom" class="truncate text-sm text-muted-foreground">

@@ -83,13 +83,13 @@ function onKeydown(e: KeyboardEvent) {
 
 <template>
   <form class="flex flex-col gap-1.5" @submit.prevent="submit">
-    <div class="relative flex items-end gap-1.5 rounded-[1.6rem] border border-input bg-card p-1.5 shadow-soft transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/25 has-[textarea:disabled]:opacity-60">
+    <div class="relative flex items-end gap-1.5 rounded-composer border border-input bg-card p-1.5 shadow-soft transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/25 has-[textarea:disabled]:opacity-60">
       <MentionMenu v-if="suggestions.length" :items="suggestions" :active="active" @pick="(i) => pick(i)" />
       <label for="composer" class="sr-only">Message</label>
       <Textarea
         id="composer"
         v-model="text"
-        class="max-h-[40dvh] min-h-11 resize-none rounded-[1.2rem] border-0 bg-transparent px-3 py-2.5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+        class="max-h-[40dvh] min-h-11 resize-none rounded-xl border-0 bg-transparent px-3 py-2.5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
         :placeholder="placeholder ?? 'Write a message'"
         :disabled="disabled"
         rows="1"
@@ -99,7 +99,7 @@ function onKeydown(e: KeyboardEvent) {
         @click="track"
         @keyup="track"
       />
-      <Button type="submit" size="icon-lg" class="rounded-full" :disabled="!canSend" aria-label="Send">
+      <Button type="submit" size="icon-lg" class="rounded-pill" :disabled="!canSend" aria-label="Send">
         <Spinner v-if="busy" />
         <ArrowUp v-else />
       </Button>

@@ -17,8 +17,8 @@ const initial = computed(() => props.name.trim().slice(0, 1).toUpperCase() || '?
       'grid shrink-0 place-items-center font-bold select-none',
       size === 'sm' ? 'size-7 text-[0.8rem]' : 'size-9 text-[0.95rem]',
       agent
-        ? 'rounded-[34%] bg-avatar-agent text-avatar-agent-foreground'
-        : 'rounded-full bg-avatar-person text-avatar-person-foreground',
+        ? 'rounded-agent bg-avatar-agent text-avatar-agent-foreground'
+        : 'rounded-person bg-avatar-person text-avatar-person-foreground',
     )"
   >{{ initial }}</span>
 </template>

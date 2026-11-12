@@ -38,7 +38,7 @@ const itemClass = (active: boolean) =>
     <section v-if="groupRooms.length" class="flex flex-col gap-1">
       <h2 class="px-3 pb-1 text-[0.8125rem] font-semibold text-muted-foreground">Together</h2>
       <button v-for="room in groupRooms" :key="room.id" :class="itemClass(room.id === chat.currentRoomId)" @click="emit('openRoom', room.id)">
-        <span class="grid size-7 shrink-0 place-items-center rounded-full bg-secondary text-secondary-foreground" aria-hidden="true"><Users class="size-4" /></span>
+        <span class="grid size-7 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground" aria-hidden="true"><Users class="size-4" /></span>
         <span class="truncate">{{ room.name }}</span>
       </button>
     </section>
