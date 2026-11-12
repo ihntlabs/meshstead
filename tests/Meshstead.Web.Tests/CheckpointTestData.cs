@@ -10,7 +10,7 @@ namespace Meshstead.Web.Tests;
 
 /// <summary>One checkpoint as <c>GET /api/threads/{id}/checkpoints</c> shows it.</summary>
 public sealed record ShownCheckpoint(Guid TurnId, string Agent, bool Undone, bool CanUndo, bool CanRedo, List<ShownAlso> AlsoUndoes, int OtherChanges,
-    string? WhyNot);
+    string? WhyNot, bool ChangedFiles);
 
 public sealed record ShownAlso(Guid TurnId, string Person, string Agent);
 
@@ -56,6 +56,10 @@ public static class CheckpointTestData
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded, reply.Content);
         return id;
     }
+
+    /// <summary>The turn has ended: its files are measured, as <see cref="SettleCheckpoint"/> from the turn's last write has them.</summary>
+    public static async Task SettleAsync(this MeshsteadFixture f, Guid thread, Guid turn) =>
+        await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).InvokeMessageAndWaitAsync(new SettleCheckpoint(thread, turn));
 
     public static async Task<WorkspaceCheckpoint?> CheckpointAsync(this MeshsteadFixture f, Guid turn)
     {

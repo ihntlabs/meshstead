@@ -37,6 +37,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// <summary>A restore copies the workspace twice.</summary>
     private static readonly TimeSpan Restore = TimeSpan.FromSeconds(180);
     private static readonly TimeSpan Status = TimeSpan.FromSeconds(20);
+    /// <summary>The sandbox gives a fingerprint 10 s, and may first have to start the workspace's container.</summary>
+    private static readonly TimeSpan Fingerprint = TimeSpan.FromSeconds(30);
 
     /// <summary>The most of an error body that is read, to look for its title.</summary>
     private const int MaxProblemBytes = 8 * 1024;
@@ -89,6 +91,16 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
 
     public Task<SandboxStatus> StatusAsync(CancellationToken ct) =>
         Send(HttpMethod.Get, "v1/status", null, Status, ReadBody<SandboxStatus>, ct);
+
+    /// <summary>A sandbox from before fingerprints has no such route: its 404 is "no fingerprint", not an error.</summary>
+    public Task<string?> FingerprintAsync(string workspace, CancellationToken ct) =>
+        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/fingerprint", null, Fingerprint,
+            async (response, token) => response.StatusCode == HttpStatusCode.NotFound
+                ? null
+                : (await ReadBody<WorkspaceFingerprint>(response, token)).Value is { } value && IsFingerprint(value) ? value : null, ct);
+
+    /// <summary>Only a sha256 in lower-case hex is kept: whatever else came back is not stored.</summary>
+    private static bool IsFingerprint(string value) => value.Length == 64 && value.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
 
     private static string Segment(string value) => Uri.EscapeDataString(value);
 

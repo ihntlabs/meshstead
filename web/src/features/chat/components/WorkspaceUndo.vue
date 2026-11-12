@@ -29,7 +29,7 @@ function ask(open: boolean) {
   <div v-if="checkpoint && (undoable(checkpoint) || blocked(checkpoint) || redone(checkpoint))" class="mb-2 rounded-2xl border border-border bg-card px-4 py-3 shadow-soft">
     <div v-if="undoable(checkpoint)" data-undo>
       <div v-if="!confirming" class="flex items-center justify-between gap-3">
-        <p class="min-w-0 text-[0.9375rem] break-words text-muted-foreground">{{ chat.agentName(checkpoint.agent) }} changed files here at {{ clockTime(checkpoint.createdAt) }}.</p>
+        <p class="min-w-0 text-[0.9375rem] break-words text-muted-foreground">{{ chat.agentName(checkpoint.agent) }} {{ checkpoint.changedFiles ? 'changed files' : 'ran commands' }} here at {{ clockTime(checkpoint.createdAt) }}.</p>
         <Button type="button" size="sm" :disabled="chat.undoBusy" @click="ask(true)">Undo</Button>
       </div>
       <div v-else data-undo-confirm class="flex flex-col gap-2.5">

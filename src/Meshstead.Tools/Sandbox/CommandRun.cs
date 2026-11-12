@@ -150,7 +150,7 @@ internal static class CommandRun
         {
             return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
         }
-        await Workspaces.NoteUndoPointAsync(ctx, workspace, result.Checkpoint, firstChange, services, ct);
+        await Workspaces.NoteUndoPointAsync(ctx, workspace, result.Checkpoint, firstChange, result.Fingerprint, services, ct);
 
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
         // Checked again: a write without a guest may have landed while the command ran. It ran; what it printed is not shown.

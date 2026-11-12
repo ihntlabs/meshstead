@@ -162,17 +162,18 @@ public static class Workspaces
     }
 
     /// <summary>
-    /// Records what became of this turn's undo point, after the sandbox call (<see cref="CheckpointStore.NoteUndoPointAsync"/>).
+    /// Records what became of this turn's undo point, and the files' fingerprint as it was made, after the sandbox call
+    /// (<see cref="CheckpointStore.NoteUndoPointAsync"/>).
     /// The change has been made whatever happens here: a failure is logged with the turn's id and the call carries on. The
     /// record then stays Pending, which is treated as having no undo point.
     /// </summary>
     public static async Task NoteUndoPointAsync(TurnContext ctx, Workspace workspace, CheckpointState state, bool firstChange,
-        IServiceProvider services, CancellationToken ct)
+        string? fingerprint, IServiceProvider services, CancellationToken ct)
     {
         try
         {
             // Not the call's token: the change has been made, and what became of its undo point must be kept.
-            await services.GetRequiredService<CheckpointStore>().NoteUndoPointAsync(ctx.Turn.Value, state, firstChange, CancellationToken.None);
+            await services.GetRequiredService<CheckpointStore>().NoteUndoPointAsync(ctx.Turn.Value, state, firstChange, fingerprint, CancellationToken.None);
         }
         catch (Exception e)
         {

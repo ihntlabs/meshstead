@@ -30,4 +30,9 @@ public interface ISandboxClient
     /// <summary>A restore that keeps any "before undo" copy already there.</summary>
     Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => RestoreAsync(workspace, checkpoint, false, ct);
     Task<SandboxStatus> StatusAsync(CancellationToken ct);
+    /// <summary>
+    /// The workspace's fingerprint now (<see cref="WorkspaceFingerprint"/>), or null when it can't be taken, including by a
+    /// sandbox from before fingerprints. Throws <see cref="SandboxUnavailableException"/> when the sandbox can't be reached.
+    /// </summary>
+    Task<string?> FingerprintAsync(string workspace, CancellationToken ct) => Task.FromResult<string?>(null);
 }

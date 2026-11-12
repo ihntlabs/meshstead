@@ -15,6 +15,7 @@ import type {
   ApprovalResolvedEvent,
   ChatMessage,
   Checkpoint,
+  CheckpointsChangedEvent,
   Listening,
   ListeningChangedEvent,
   PersonSummary,
@@ -297,6 +298,10 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
+  function onCheckpointsChanged(e: CheckpointsChangedEvent) {
+    if (e.threadId === currentThreadId.value) void reloadCheckpoints(e.threadId)
+  }
+
   function onListeningChanged(e: ListeningChangedEvent) {
     now.value = Date.now()
     listeningByThread.value = { ...listeningByThread.value, [e.threadId]: e.listening }
@@ -324,6 +329,7 @@ export const useChat = defineStore('chat', () => {
         turnCompleted: onTurnCompleted as (p: never) => void,
         turnFailed: onTurnFailed as (p: never) => void,
         listeningChanged: onListeningChanged as (p: never) => void,
+        checkpointsChanged: onCheckpointsChanged as (p: never) => void,
         toolStarted: onToolStarted as (p: never) => void,
         toolFinished: onToolFinished as (p: never) => void,
         approvalRequested: onApprovalRequested as (p: never) => void,
@@ -492,7 +498,7 @@ export const useChat = defineStore('chat', () => {
     currentRoom, currentThread, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
-    checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, undo, redo,
+    checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
     loadDirectory, openRoom, openThread, openPrivateRoom, startThread, send, sendAway,
   }
 })

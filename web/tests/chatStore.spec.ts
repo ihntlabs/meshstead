@@ -100,6 +100,23 @@ describe('chat store', () => {
     expect(chat.checkpoints).toHaveLength(1)
   })
 
+  it('checkpoints_reload_when_the_server_says_they_changed_for_this_thread_only', async () => {
+    const { calls } = stubApi({ 'GET /api/threads/t1/checkpoints': { status: 200, body: [] } })
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.checkpoints = [{ turnId: 'u1', agent: 'jules', createdAt: '2026-11-10T12:15:00Z', undone: false, canUndo: true, canRedo: false, alsoUndoes: [], whyNot: null, changedFiles: false }]
+
+    chat.onCheckpointsChanged({ threadId: 't2' })
+    await flush()
+    expect(calls).not.toContain('GET /api/threads/t1/checkpoints')
+
+    // A turn that only read was measured after it ended: its card goes away.
+    chat.onCheckpointsChanged({ threadId: 't1' })
+    await flush()
+    expect(calls).toContain('GET /api/threads/t1/checkpoints')
+    expect(chat.checkpoints).toEqual([])
+  })
+
   it('a_late_checkpoint_answer_for_another_thread_is_dropped', async () => {
     const t2 = [{ turnId: 'u9', agent: 'jules', createdAt: '2026-11-09T09:00:00Z', undone: false, canUndo: true, canRedo: false, alsoUndoes: [], whyNot: null }]
     const { release } = stubApiDeferred(

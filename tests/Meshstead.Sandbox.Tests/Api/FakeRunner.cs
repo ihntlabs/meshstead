@@ -21,7 +21,7 @@ public sealed class FakeRunner : ISandboxRunner
     /// <summary>When set, every call throws it.</summary>
     public Exception? Throws { get; set; }
 
-    public bool SawAnything => !Runs.IsEmpty || !Restores.IsEmpty || StatusCalls > 0;
+    public bool SawAnything => !Runs.IsEmpty || !Restores.IsEmpty || !Fingerprints.IsEmpty || StatusCalls > 0;
     public RunSpec OnlyRun => Runs.ShouldHaveSingleItem();
 
     public void Answer(RunResult result) => _answers.Enqueue((_, _) => Task.FromResult(result));
@@ -44,6 +44,17 @@ public sealed class FakeRunner : ISandboxRunner
         ReplaceCopy.Enqueue(replaceCopy);
         if (Throws is not null) throw Throws;
         return Task.FromResult(CheckpointExists);
+    }
+
+    /// <summary>What <see cref="FingerprintAsync"/> answers.</summary>
+    public string? Fingerprint { get; set; }
+    public ConcurrentQueue<string> Fingerprints { get; } = new();
+
+    public Task<string?> FingerprintAsync(string workspace, CancellationToken ct)
+    {
+        Fingerprints.Enqueue(workspace);
+        if (Throws is not null) throw Throws;
+        return Task.FromResult(Fingerprint);
     }
 
     public Task<SandboxStatus> StatusAsync(CancellationToken ct)

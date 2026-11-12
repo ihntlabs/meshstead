@@ -9,6 +9,15 @@ namespace Meshstead.Tools;
 public enum UndoPoint { Pending, Ready, None }
 
 /// <summary>
+/// Whether the turn's commands changed the workspace's files, as measured: the fingerprint when its undo point was made
+/// (<see cref="WorkspaceCheckpoint.Fingerprint"/>) against the one when the turn ended. Unmeasured: not (yet) known, so
+/// the turn ran commands and may have changed files; a record from before fingerprints is this too. Changed: they differ.
+/// Unchanged: the same, so the turn left the files as they were; it is shown to nobody and stands in no one's way.
+/// Stored as numbers: new members go at the end.
+/// </summary>
+public enum FileChanges { Unmeasured, Changed, Unchanged }
+
+/// <summary>
 /// One turn's changes to one workspace (a turn only ever changes its own, <see cref="Workspaces.For"/>). There is one
 /// record per turn that tried to change a workspace, whether or not it got an undo point, written before its first change
 /// reaches the sandbox. Read and written only by <see cref="CheckpointStore"/>. It belongs to its workspace's scope.
@@ -36,6 +45,13 @@ public sealed class WorkspaceCheckpoint
     /// </summary>
     public DateTimeOffset LastChangedAt { get; set; }
     public UndoPoint UndoPoint { get; set; }
+    /// <summary>
+    /// The workspace's fingerprint as the turn's undo point was made, from the call that made it; null when there was none
+    /// (no undo point made by the turn's first change, a sandbox from before fingerprints, or it could not be taken).
+    /// </summary>
+    public string? Fingerprint { get; set; }
+    /// <summary>What the turn did to the files, as far as was measured (<see cref="FileChanges"/>).</summary>
+    public FileChanges Changes { get; set; }
     public DateTimeOffset? UndoneAt { get; set; }
     public Guid? UndoneBy { get; set; }
     /// <summary>The id of the checkpoint whose undo took this one with it; null when this one was undone itself.</summary>

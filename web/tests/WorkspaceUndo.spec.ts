@@ -15,6 +15,7 @@ const cp = (over: Partial<Record<string, unknown>> = {}) => ({
   canRedo: false,
   alsoUndoes: [] as unknown[],
   whyNot: null,
+  changedFiles: true,
   ...over,
 })
 
@@ -57,6 +58,16 @@ describe('WorkspaceUndo', () => {
     const line = wrapper.get('[data-undo]')
     expect(line.text()).toContain('Jules changed files here at')
     expect(line.text()).not.toContain('Sam')
+  })
+
+  it('says_only_that_commands_ran_when_no_one_measured_a_change', () => {
+    // The sandbox could not say whether the files changed (or is from before it could): claim no more than was seen.
+    const { wrapper } = mountWith([cp({ changedFiles: false })])
+    const line = wrapper.get('[data-undo]')
+    expect(line.text()).toContain(`Jules ran commands here at ${clockTime('2026-11-10T12:15:00Z')}.`)
+    expect(line.text()).not.toContain('changed files')
+    // Control: measured as changed, it says so.
+    expect(mountWith([cp({ changedFiles: true })]).wrapper.get('[data-undo]').text()).toContain('Jules changed files here at')
   })
 
   it('asks_before_undoing', async () => {

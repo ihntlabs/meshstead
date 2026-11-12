@@ -105,6 +105,8 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             else
             {
                 existing.LastChangedAt = now;
+                // A change after the files were measured (a call that started after its turn ended): no longer known.
+                existing.Changes = FileChanges.Unmeasured;
                 session.Update(existing);
             }
             try
@@ -120,25 +122,36 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     }
 
     /// <summary>
-    /// Records what the sandbox said of the turn's checkpoint, once: only a record still Pending changes. Found already
-    /// made is Ready. Made by this call is Ready only when this call was the turn's first change
+    /// Records what the sandbox said of the turn's checkpoint, once: only a record still Pending takes an undo point. Found
+    /// already made is Ready. Made by this call is Ready only when this call was the turn's first change
     /// (<paramref name="firstChange"/>): one made by a later call comes after an earlier change whose own answer never
-    /// came back, and restoring it would leave that change in place. Anything else is None.
+    /// came back, and restoring it would leave that change in place. Anything else is None. A Ready point made by this
+    /// call keeps <paramref name="fingerprint"/>, the files as they were when it was made.
+    /// <para>
+    /// Every call writes the record, so a measurement of the files under way (<see cref="SettleAsync"/>) is tried again
+    /// after it; and a call that ends after its turn's files were measured leaves them unmeasured again.
+    /// </para>
     /// </summary>
-    public async Task NoteUndoPointAsync(Guid turn, CheckpointState state, bool firstChange, CancellationToken ct)
+    public async Task NoteUndoPointAsync(Guid turn, CheckpointState state, bool firstChange, string? fingerprint, CancellationToken ct)
     {
+        var made = state is CheckpointState.Created or CheckpointState.CreatedWhileBusy && firstChange;
         var point = state switch
         {
             CheckpointState.Existing => UndoPoint.Ready,
-            CheckpointState.Created or CheckpointState.CreatedWhileBusy when firstChange => UndoPoint.Ready,
+            _ when made => UndoPoint.Ready,
             _ => UndoPoint.None,
         };
         for (var attempt = 1; ; attempt++)
         {
             await using var session = store.LightweightSession();
             var record = await session.LoadAsync<WorkspaceCheckpoint>(CheckpointId.ForTurn(turn), ct);
-            if (record is null || record.UndoPoint != UndoPoint.Pending) return;
-            record.UndoPoint = point;
+            if (record is null) return;
+            if (record.UndoPoint == UndoPoint.Pending)
+            {
+                record.UndoPoint = point;
+                if (made) record.Fingerprint = fingerprint;
+            }
+            record.Changes = FileChanges.Unmeasured;
             session.Update(record);
             try
             {
@@ -153,7 +166,62 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     }
 
     /// <summary>
-    /// The thread's checkpoints that <paramref name="viewer"/> may see, newest first, at most <see cref="MaxListed"/>.
+    /// Measures, once its turn has ended, whether the turn changed the workspace's files: the fingerprint now against the
+    /// one its undo point was made with. The same is <see cref="FileChanges.Unchanged"/>, and the record is then shown to
+    /// nobody and in no one's way; different is <see cref="FileChanges.Changed"/>. Left unmeasured (the card then says
+    /// only that commands ran) when there is nothing to compare with, the sandbox gives no fingerprint or can't be
+    /// reached, the record was already measured, or it was undone before this ran. Done while the workspace is held, so no
+    /// undo or redo restores in the middle of it and no change is recorded during it; a call of the turn that ends during
+    /// it (one still running when the turn ended) writes the record, and the measurement is taken again after it.
+    /// Returns the record when this changed it.
+    /// </summary>
+    public async Task<WorkspaceCheckpoint?> SettleAsync(Guid turn, CancellationToken ct)
+    {
+        var id = CheckpointId.ForTurn(turn);
+        string workspace;
+        await using (var query = store.QuerySession())
+        {
+            if (await query.LoadAsync<WorkspaceCheckpoint>(id, ct) is not { } found) return null;
+            workspace = found.Workspace;
+        }
+        await using var held = await locks.EnterAsync(workspace, ct);
+        for (var attempt = 1; ; attempt++)
+        {
+            await using var session = store.LightweightSession();
+            var record = await session.LoadAsync<WorkspaceCheckpoint>(id, ct);
+            if (record is not { Changes: FileChanges.Unmeasured, UndoneAt: null, UndoPoint: UndoPoint.Ready, Fingerprint: { } before }) return null;
+            string? now;
+            try
+            {
+                now = await sandbox.FingerprintAsync(record.Workspace, ct);
+            }
+            catch (SandboxUnavailableException)
+            {
+                logger.LogWarning("Turn {TurnId}'s files could not be measured: the sandbox can't be reached", turn);
+                return null;
+            }
+            if (now is null) return null;
+            record.Changes = now == before ? FileChanges.Unchanged : FileChanges.Changed;
+            session.Update(record);
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                logger.LogInformation("Turn {TurnId}'s files: {Changes}", turn, record.Changes);
+                return record;
+            }
+            catch (Exception e) when (attempt < WriteAttempts && IsConflict(e))
+            {
+                // A call of the turn ended meanwhile: measure again, after it.
+            }
+        }
+    }
+
+    /// <summary>A record whose turn left the files as they were: no undo is offered for it, and it is in no other's way.</summary>
+    private static bool Unchanged(WorkspaceCheckpoint c) => c.Changes == FileChanges.Unchanged;
+
+    /// <summary>
+    /// The thread's checkpoints that <paramref name="viewer"/> may see, newest first, at most <see cref="MaxListed"/>. A
+    /// turn that left the files as they were is not one of them.
     /// </summary>
     public async Task<IReadOnlyList<CheckpointInfo>> ListForThreadAsync(Guid threadId, PersonId viewer, CancellationToken ct)
     {
@@ -163,7 +231,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
 
         var org = await snapshots.GetAsync(new OrgId(inThread[0].OrgId), ct);
         var shown = inThread
-            .Where(c => CheckpointAuthority.CanSee(viewer, c, org))
+            .Where(c => !Unchanged(c) && CheckpointAuthority.CanSee(viewer, c, org))
             .OrderByDescending(c => c.CreatedAt)
             .Take(MaxListed)
             .ToList();
@@ -208,7 +276,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         // the sandbox's "before undo" copy: keep that copy. Unless someone has changed the files since that undo began:
         // they built on the state it left, and that is the state to keep. Otherwise any copy there is a leftover, and is
         // not trusted.
-        var replaceCopy = target.UndoStartedAt is not { } interrupted || workspace.Any(c => LastChange(c) > interrupted);
+        var replaceCopy = target.UndoStartedAt is not { } interrupted || workspace.Any(c => !Unchanged(c) && LastChange(c) > interrupted);
         var started = Next(workspace);
         // A copy made afresh supersedes the interrupted one: this undo's start is what later changes are measured from.
         await StampAsync([target.Id], c => c.UndoStartedAt = replaceCopy ? started : c.UndoStartedAt ?? started);
@@ -308,8 +376,8 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         if (target.WayBackLostAt is not null) return new UndoAnswer(UndoOutcome.Gone, WayBackLost);
         // After undoing X and then the earlier W, redoing X would bring W's changes back while W still reads "undone".
         if (workspace.Any(c => c.UndoneAt > undoneAt)) return new UndoAnswer(UndoOutcome.NotAllowed, NotLatest);
-        // Any change since, by any turn, even one that began before the undo.
-        if (workspace.Any(c => LastChange(c) > undoneAt)) return new UndoAnswer(UndoOutcome.NotAllowed, ChangedSince);
+        // Any change since, by any turn, even one that began before the undo; a turn that left the files as they were is none.
+        if (workspace.Any(c => !Unchanged(c) && LastChange(c) > undoneAt)) return new UndoAnswer(UndoOutcome.NotAllowed, ChangedSince);
         return null;
     }
 
@@ -334,20 +402,24 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
 
     /// <summary>
     /// What an undo of <paramref name="checkpoint"/> takes with it: every other record of the workspace, not undone, whose
-    /// turn changed the files after the checkpoint was taken (however early it began), oldest first.
+    /// turn changed the files after the checkpoint was taken (however early it began), oldest first. A turn measured as
+    /// leaving the files as they were changed nothing, so an undo takes nothing of it.
     /// </summary>
     private static IReadOnlyList<WorkspaceCheckpoint> Later(WorkspaceCheckpoint checkpoint, IEnumerable<WorkspaceCheckpoint> workspace) =>
         workspace
-            .Where(c => c.Id != checkpoint.Id && c.UndoneAt is null && LastChange(c) > checkpoint.CreatedAt)
+            .Where(c => c.Id != checkpoint.Id && c.UndoneAt is null && !Unchanged(c) && LastChange(c) > checkpoint.CreatedAt)
             .OrderBy(c => c.CreatedAt)
             .ToList();
 
-    /// <summary>The thread's checkpoint for the turn, when <paramref name="by"/> may see it; null otherwise.</summary>
+    /// <summary>
+    /// The thread's checkpoint for the turn, when <paramref name="by"/> may see it; null otherwise, and for a turn that left
+    /// the files as they were, which is not listed either.
+    /// </summary>
     private async Task<WorkspaceCheckpoint?> FindAsync(Guid threadId, Guid turnId, PersonId by, CancellationToken ct)
     {
         await using var query = store.QuerySession();
         var found = await query.LoadAsync<WorkspaceCheckpoint>(CheckpointId.ForTurn(turnId), ct);
-        if (found is null || found.ThreadId != threadId) return null;
+        if (found is null || found.ThreadId != threadId || Unchanged(found)) return null;
         var org = await snapshots.GetAsync(new OrgId(found.OrgId), ct);
         return CheckpointAuthority.CanSee(by, found, org) ? found : null;
     }
@@ -362,7 +434,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         var workspace = await WorkspaceAsync(found.Workspace, ct);
         var org = await snapshots.GetAsync(new OrgId(found.OrgId), ct);
         var target = workspace.FirstOrDefault(c => c.Id == found.Id);
-        return target is not null && CheckpointAuthority.CanSee(by, target, org) ? (target, workspace, org) : null;
+        return target is not null && !Unchanged(target) && CheckpointAuthority.CanSee(by, target, org) ? (target, workspace, org) : null;
     }
 
     /// <summary>

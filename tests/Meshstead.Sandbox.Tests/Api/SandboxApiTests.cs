@@ -51,7 +51,7 @@ public class SandboxApiTests
             using var response = await host.Server.CreateClient().SendAsync(request);
             ((int)response.StatusCode).ShouldBeLessThan(300, $"{request.Method} {request.RequestUri}");
         }
-        (runner.Runs.Count + runner.Restores.Count + runner.StatusCalls).ShouldBe(AllRoutes().Count);
+        (runner.Runs.Count + runner.Restores.Count + runner.Fingerprints.Count + runner.StatusCalls).ShouldBe(AllRoutes().Count);
     }
 
     [Fact]
@@ -107,7 +107,44 @@ public class SandboxApiTests
         await ShouldBe400(client.PutAsJsonAsync($"/v1/workspaces/{key}/files?path=a.txt", new WriteFileRequest("hi")), "That is not a workspace key.");
         await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/entries?path=."), "That is not a workspace key.");
         await ShouldBe400(client.PostAsync($"/v1/workspaces/{key}/checkpoints/{Ckpt}/restore", null), "That is not a workspace key.");
+        await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/fingerprint"), "That is not a workspace key.");
         runner.SawAnything.ShouldBeFalse();
+    }
+
+    // ---- the fingerprint -------------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task the_fingerprint_route_answers_the_runners_value_or_null()
+    {
+        var runner = new FakeRunner { Fingerprint = new string('a', 64) };
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        (await client.GetFromJsonAsync<WorkspaceFingerprint>($"/v1/workspaces/{Key}/fingerprint")).ShouldBe(new WorkspaceFingerprint(new string('a', 64)));
+        runner.Fingerprints.ShouldBe([Key]);
+
+        // One that can't be taken is a null value, not an error: the core then says only that commands ran.
+        runner.Fingerprint = null;
+        (await client.GetFromJsonAsync<WorkspaceFingerprint>($"/v1/workspaces/{Key}/fingerprint")).ShouldBe(new WorkspaceFingerprint(null));
+        runner.Throws = new InvalidOperationException("engine said MARKER");
+        using var faulted = await client.GetAsync($"/v1/workspaces/{Key}/fingerprint");
+        faulted.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await faulted.Content.ReadFromJsonAsync<WorkspaceFingerprint>()).ShouldBe(new WorkspaceFingerprint(null));
+    }
+
+    [Fact]
+    public async Task a_write_that_made_the_checkpoint_passes_its_fingerprint_on()
+    {
+        var runner = new FakeRunner();
+        runner.Answer(new RunResult(0, "", "", RunEnd.Exited, false, CheckpointState.Created, new string('b', 64)));
+        runner.Answer(new RunResult(0, "", "", RunEnd.Exited, false, CheckpointState.Existing));
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        using var first = await client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest("hi", Ckpt));
+        (await first.Content.ReadFromJsonAsync<WriteFileResult>()).ShouldBe(new WriteFileResult(CheckpointState.Created, new string('b', 64)));
+        using var second = await client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest("hi", Ckpt));
+        (await second.Content.ReadFromJsonAsync<WriteFileResult>()).ShouldBe(new WriteFileResult(CheckpointState.Existing));
     }
 
     [Theory]
@@ -665,6 +702,7 @@ public class SandboxApiTests
         () => new HttpRequestMessage(HttpMethod.Put, $"/v1/workspaces/{Key}/files?path=a.txt") { Content = JsonContent.Create(new WriteFileRequest("hi")) },
         () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/entries?path=."),
         () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore"),
+        () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/fingerprint"),
     ];
 
     private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock", TimeProvider? time = null)

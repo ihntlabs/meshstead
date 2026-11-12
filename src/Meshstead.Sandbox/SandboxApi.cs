@@ -41,6 +41,8 @@ static class SandboxApi
             WriteFile(key, path, request, runner, settings.Value, log, time, aborted));
         v1.MapGet("/workspaces/{key}/entries", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
             ListEntries(key, path, runner, settings.Value, log, time, aborted));
+        v1.MapGet("/workspaces/{key}/fingerprint", (string key, ISandboxRunner runner, CancellationToken aborted) =>
+            Fingerprint(key, runner, log, aborted));
         v1.MapPost("/workspaces/{key}/checkpoints/{id}/restore", (string key, string id, [FromQuery(Name = RestoreQuery.ReplaceCopy)] bool? replaceCopy,
             ISandboxRunner runner, CancellationToken aborted) =>
             Restore(key, id, replaceCopy == true, runner, log, aborted));
@@ -141,7 +143,7 @@ static class SandboxApi
         var (result, failure) = await RunFileOperation("Write", spec, runner, log, time, aborted);
         if (failure is not null) return failure;
         return result!.ExitCode == 0
-            ? TypedResults.Ok(new WriteFileResult(result.Checkpoint))
+            ? TypedResults.Ok(new WriteFileResult(result.Checkpoint, result.Fingerprint))
             : Problem(StatusCodes.Status500InternalServerError, OperationFailed);
     }
 
@@ -177,6 +179,28 @@ static class SandboxApi
         var cut = result.OutputCut || entries.Count > SandboxLimits.MaxEntries;
         var shown = entries.OrderBy(e => e.Name, StringComparer.Ordinal).Take(SandboxLimits.MaxEntries).ToArray();
         return TypedResults.Ok(new FileListing(shown, cut));
+    }
+
+    /// <summary>Always 200 for a valid key: a fingerprint that can't be taken is a null value, not an error.</summary>
+    private static async Task<IResult> Fingerprint(string key, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        try
+        {
+            var value = await runner.FingerprintAsync(key, aborted);
+            log.LogInformation("Fingerprint of {Workspace}: {Taken}", key, value is not null);
+            return TypedResults.Ok(new WorkspaceFingerprint(value));
+        }
+        catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+        {
+            log.LogInformation("Fingerprint of {Workspace} was abandoned by the caller", key);
+            return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
+        }
+        catch (Exception ex)
+        {
+            log.LogError("Fingerprint of {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
+            return TypedResults.Ok(new WorkspaceFingerprint(null));
+        }
     }
 
     private static async Task<IResult> Restore(string key, string id, bool replaceCopy, ISandboxRunner runner, ILogger log, CancellationToken aborted)

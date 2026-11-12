@@ -58,6 +58,10 @@ public sealed class FakeSandbox : ISandboxClient
     public const string HalfFile = "half-unpacked.tmp";
     public bool CheckpointsFail { get; set; }
     public bool CheckpointsBusy { get; set; }
+    /// <summary>No fingerprint can be taken: not as a checkpoint is made, and not by <see cref="FingerprintAsync"/>.</summary>
+    public bool FingerprintsFail { get; set; }
+    /// <summary>Every <see cref="FingerprintAsync"/> call's workspace, in order.</summary>
+    public List<string> FingerprintsTaken { get; } = new();
 
     /// <summary>Paths whose content <see cref="ReadFileAsync"/> reports as binary.</summary>
     private readonly Dictionary<string, HashSet<string>> _binary = new();
@@ -99,6 +103,7 @@ public sealed class FakeSandbox : ISandboxClient
             Runs.Clear();
             Restores.Clear();
             ReplaceCopyAsked.Clear();
+            FingerprintsTaken.Clear();
             _binary.Clear();
             _cut.Clear();
             _entries.Clear();
@@ -113,6 +118,7 @@ public sealed class FakeSandbox : ISandboxClient
         RestoreTimesOut = false;
         CheckpointsFail = false;
         CheckpointsBusy = false;
+        FingerprintsFail = false;
         ListCut = false;
     }
 
@@ -147,7 +153,9 @@ public sealed class FakeSandbox : ISandboxClient
         {
             Runs.Add((workspace, request));
             var checkpoint = Checkpoint(workspace, request.Checkpoint);
-            return OnRun(workspace, request) with { Checkpoint = checkpoint };
+            // As the sandbox does: the call that made the checkpoint carries the files' fingerprint from before its command.
+            var fingerprint = Made(checkpoint) ? FingerprintOf(workspace) : null;
+            return OnRun(workspace, request) with { Checkpoint = checkpoint, Fingerprint = fingerprint };
         }
     }
 
@@ -174,8 +182,9 @@ public sealed class FakeSandbox : ISandboxClient
         lock (Gate)
         {
             var checkpoint = Checkpoint(workspace, request.Checkpoint);
+            var fingerprint = Made(checkpoint) ? FingerprintOf(workspace) : null;
             GetOrAdd(Files, workspace)[path] = request.Text;
-            return new WriteFileResult(checkpoint);
+            return new WriteFileResult(checkpoint, fingerprint);
         }
     }
 
@@ -230,6 +239,26 @@ public sealed class FakeSandbox : ISandboxClient
         }
         if (RestoreTimesOut) throw new RestoreTimedOutException();
         return true;
+    }
+
+    public async Task<string?> FingerprintAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) return await real.FingerprintAsync(workspace, ct);
+        lock (Gate) FingerprintsTaken.Add(workspace);
+        await Guard();
+        lock (Gate) return FingerprintOf(workspace);
+    }
+
+    private static bool Made(CheckpointState state) => state is CheckpointState.Created or CheckpointState.CreatedWhileBusy;
+
+    /// <summary>A hash of the workspace's paths and texts (and of the other entries a listing reports), or null when they fail.</summary>
+    private string? FingerprintOf(string workspace)
+    {
+        if (FingerprintsFail) return null;
+        var entries = (Files.GetValueOrDefault(workspace) ?? []).Select(f => $"f\0{f.Key}\0{f.Value}")
+            .Concat((_entries.GetValueOrDefault(workspace) ?? []).Select(e => $"{e.Value}\0{e.Key}"))
+            .Order(StringComparer.Ordinal);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(string.Join("\0\0", entries))));
     }
 
     public async Task<SandboxStatus> StatusAsync(CancellationToken ct)
