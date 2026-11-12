@@ -81,7 +81,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
         // A room that holds only Jeff: his command runs in his own workspace, so its result is his alone.
         var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
-        f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", false, false);
+        f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", RunEnd.Exited, false);
         f.Model.Script(
             new FakeStep(Calls: [new FakeCall("c1", "terminal", Command("cat notes.txt"))]),
             new FakeStep(Calls: [new FakeCall("c2", "echo_tool", Echo("echo-9292"))]),
@@ -208,7 +208,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
         {
             if (request.Command.StartsWith("echo", StringComparison.Ordinal) && amandaJoins)
                 SetPeopleAsync(fam.Jeff, room, fam.Jeff, fam.Amanda).GetAwaiter().GetResult();
-            return new RunResult(0, request.Command == "cat notes.txt" ? "the code is 9090" : "", "", false, false);
+            return new RunResult(0, request.Command == "cat notes.txt" ? "the code is 9090" : "", "", RunEnd.Exited, false);
         };
         var before = f.Model.Calls.Count;
         f.Model.Script(
@@ -293,7 +293,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
-        f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", false, false);
+        f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", RunEnd.Exited, false);
         f.Model.Script(
             new FakeStep(Calls: [new FakeCall("c1", "terminal", Command("cat notes.txt"))]),
             new FakeStep(Calls: [new FakeCall("c2", "room_danger_tool", "{}")]));
@@ -327,7 +327,7 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
-        f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", false, false);
+        f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", RunEnd.Exited, false);
         f.Model.Script(
             new FakeStep(Calls: [privateRead
                 ? new FakeCall("a1", "terminal", Command("cat notes.txt"))

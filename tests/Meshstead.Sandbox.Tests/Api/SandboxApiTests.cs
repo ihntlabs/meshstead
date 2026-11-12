@@ -224,12 +224,12 @@ public class SandboxApiTests
     public async Task a_run_reaches_the_runner_as_bash_lc()
     {
         var runner = new FakeRunner();
-        runner.Answer(new RunResult(3, "hi\n", "warn\n", false, true, CheckpointState.Created));
+        runner.Answer(new RunResult(3, "hi\n", "warn\n", RunEnd.Exited, true, CheckpointState.Created));
         await using var host = await Start(runner);
 
         var response = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", "the input", 40, Ckpt));
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await response.Content.ReadFromJsonAsync<RunResult>()).ShouldBe(new RunResult(3, "hi\n", "warn\n", false, true, CheckpointState.Created));
+        (await response.Content.ReadFromJsonAsync<RunResult>()).ShouldBe(new RunResult(3, "hi\n", "warn\n", RunEnd.Exited, true, CheckpointState.Created));
 
         var spec = runner.OnlyRun;
         spec.Workspace.ShouldBe(Key);
@@ -295,7 +295,7 @@ public class SandboxApiTests
             ct.Register(() => cancelled.TrySetResult());
             started.SetResult();
             await Task.Delay(Timeout.Infinite, ct);
-            return new RunResult(0, "", "", false, false);
+            return new RunResult(0, "", "", RunEnd.Exited, false);
         });
         await using var host = await Start(runner);
 
@@ -610,7 +610,7 @@ public class SandboxApiTests
             ct.Register(() => fired.TrySetResult());
             started.SetResult();
             await Task.Delay(Timeout.Infinite, ct);   // never answers on its own
-            return new RunResult(0, "", "", false, false);
+            return new RunResult(0, "", "", RunEnd.Exited, false);
         });
         await using var host = await Start(runner, time: time);
         var client = Client(host);

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace Meshstead.Sandbox.Protocol;
@@ -41,7 +42,23 @@ public enum CheckpointState { None, Created, CreatedWhileBusy, Existing, Failed 
 /// the command may use whatever is left of the budget.
 /// </summary>
 public sealed record RunRequest(string Command, string? Stdin, int TimeoutSeconds, string? Checkpoint = null, int? CommandSeconds = null);
-public sealed record RunResult(int ExitCode, string Stdout, string Stderr, bool TimedOut, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None);
+/// <summary>
+/// Why a command ended. Exited: it ended by itself, and <see cref="RunResult.ExitCode"/> is its code. TimedOut: it was
+/// stopped at its time limit (124 when TERM ended it, 137 when KILL was needed). OutOfMemory: it ended 137 while the
+/// workspace's memory limit killed something, which the container's own count of memory kills showed. Lost: the
+/// sandbox lost track of it (the workspace was shut down, or the engine stopped answering), so there is no exit code.
+/// NotStarted: the request's time ran out before the command could start; nothing ran. Unanswered: the engine never
+/// answered starting it, so it may not have run, or may still be running.
+/// </summary>
+public enum RunEnd { Exited, TimedOut, OutOfMemory, Lost, NotStarted, Unanswered }
+
+/// <summary>A command's exit code, its output, why it ended (<see cref="RunEnd"/>), and what became of the undo point.</summary>
+public sealed record RunResult(int ExitCode, string Stdout, string Stderr, RunEnd End, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None)
+{
+    /// <summary>The run ran out of its time: the command was stopped at its limit, never started within it, or never got an answer starting.</summary>
+    [JsonIgnore]
+    public bool TimedOut => End is RunEnd.TimedOut or RunEnd.NotStarted or RunEnd.Unanswered;
+}
 public sealed record WriteFileRequest(string Text, string? Checkpoint = null);
 public sealed record WriteFileResult(CheckpointState Checkpoint);
 public sealed record FileContent(string Text, long Size, bool Cut, bool Binary);

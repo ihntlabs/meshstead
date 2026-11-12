@@ -154,7 +154,7 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
         // Jeff alone: his command runs in his own workspace, so the turn has read something private.
         var bench = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, bench);
-        f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", false, false);
+        f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", RunEnd.Exited, false);
         f.Model.Script(
             new FakeStep(Calls: [new FakeCall("c1", "terminal", JsonSerializer.Serialize(new { command = "cat notes.txt" }))]),
             // The echo is the room's by the tool's own account; it is long, so it spills.

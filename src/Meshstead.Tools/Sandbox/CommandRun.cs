@@ -163,18 +163,12 @@ internal static class CommandRun
         ToolResult.Fail(message, await Workspaces.VisibilityAsync(Workspaces.For(ctx), services, ct));
 
     /// <summary>
-    /// <c>exit &lt;code&gt;</c> (or <c>stopped after &lt;n&gt; seconds</c>), then stdout, then <c>[stderr]</c> and stderr when
-    /// there is any, <c>[output cut]</c> when the sandbox cut it, and last what became of the undo point when it is not
-    /// what it should be.
+    /// How the command ended (<see cref="Ending"/>), then stdout, then <c>[stderr]</c> and stderr when there is any,
+    /// <c>[output cut]</c> when the sandbox cut it, and last what became of the undo point when it is not what it should be.
     /// </summary>
     public static string Describe(RunResult result, int seconds)
     {
-        var lines = new List<string>
-        {
-            result.TimedOut
-                ? $"stopped after {seconds.ToString(CultureInfo.InvariantCulture)} seconds"
-                : $"exit {result.ExitCode.ToString(CultureInfo.InvariantCulture)}",
-        };
+        var lines = new List<string> { Ending(result, seconds) };
         var stdout = WithoutFinalNewline(result.Stdout);
         if (stdout.Length > 0) lines.Add(stdout);
         var stderr = WithoutFinalNewline(result.Stderr);
@@ -186,6 +180,26 @@ internal static class CommandRun
         if (result.OutputCut) lines.Add("[output cut]");
         if (UndoNote(result.Checkpoint) is { } note) lines.Add(note);
         return string.Join("\n", lines);
+    }
+
+    /// <summary>
+    /// The first line of a result: <c>exit &lt;code&gt;</c> for a command that ended by itself, the code and the reason
+    /// for one that was stopped (<c>exit 124 (timed out after 60 seconds)</c>,
+    /// <c>exit 137 (killed: out of memory in the workspace)</c>), and <c>no exit code</c> with the reason when no process
+    /// returned one: the sandbox lost track of it, it never started, or its start got no answer.
+    /// </summary>
+    public static string Ending(RunResult result, int seconds)
+    {
+        var exit = "exit " + result.ExitCode.ToString(CultureInfo.InvariantCulture);
+        return result.End switch
+        {
+            RunEnd.TimedOut => $"{exit} (timed out after {seconds.ToString(CultureInfo.InvariantCulture)} seconds)",
+            RunEnd.OutOfMemory => exit + " (killed: out of memory in the workspace)",
+            RunEnd.Lost => "no exit code (the sandbox lost track of the command: the workspace was shut down or stopped answering)",
+            RunEnd.NotStarted => "no exit code (not started: its time ran out before the command could start)",
+            RunEnd.Unanswered => "no exit code (the sandbox got no answer starting the command within its time: it may not have run, or may still be running)",
+            _ => exit,
+        };
     }
 
     /// <summary>What to tell the model about a turn's undo point when it is not what it should be, or null.</summary>

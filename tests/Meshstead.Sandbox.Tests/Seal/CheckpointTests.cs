@@ -131,6 +131,7 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(15));
         result.Checkpoint.ShouldBe(CheckpointState.Failed);
         result.TimedOut.ShouldBeTrue();
+        result.End.ShouldBe(RunEnd.NotStarted);
         await Task.Delay(TimeSpan.FromSeconds(2));
         (await Run(runner, "test -e ran")).ExitCode.ShouldBe(1, "a command was started after its budget ran out");
 
