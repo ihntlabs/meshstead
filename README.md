@@ -157,7 +157,7 @@ and 2 of "Upgrading an existing install to this version" before it: without the 
 backup first:
 
 ```bash
-./deploy/backup.sh                     # pg_dump and the key ring to backups/ in the checkout, keeps 14 days
+./deploy/backup.sh                     # pg_dump and the key ring to backups/ in the checkout, keeps MESHSTEAD_BACKUP_DAYS days (14 unless set)
 docker compose -f deploy/compose.yaml up -d --build
 ```
 
@@ -166,8 +166,11 @@ docker compose -f deploy/compose.yaml up -d --build
 stored model keys and sign-in cookies; it is readable only by the backup's owner), and
 `meshstead-artifacts-<date>.tar.gz` (the shared files, which live in the data volume at `/data/artifacts`). It
 writes to `MESHSTEAD_BACKUP_DIR` if set, and also copies all three off the box when `MESHSTEAD_BACKUP_OFFBOX`
-is set to an rsync destination. Run it nightly from cron. It asks the postgres container for its database
-and user, so it works under whatever names the install uses. Keep the files of one date together:
+is set to an rsync destination. Backups are kept `MESHSTEAD_BACKUP_DAYS` days (14 unless set): deleted chats
+and rooms leave the backups within `MESHSTEAD_BACKUP_DAYS` days, and off-box copies are the operator's to
+remove; dead letters expire on the same number. The app reads it from `deploy/.env`; the two scripts run from
+cron, so set the same value in both crontab lines when it isn't 14. Run it nightly from cron. It asks the postgres container
+for its database and user, so it works under whatever names the install uses. Keep the files of one date together:
 the key ring is a secret, as the database is. Restore them, while the app is stopped: the dump, the
 key ring, and the shared files by unpacking the artifacts archive into `/data`:
 
@@ -179,6 +182,8 @@ docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < mes
 docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < meshstead-artifacts-<date>.tar.gz
 docker compose start core
 ```
+
+Restoring a backup brings back chats and rooms deleted after it was taken.
 
 How much an agent may share is set, with defaults, by `Meshstead:Artifacts:MaxFileBytes` (26,214,400 bytes, 25 MB,
 per file), `Meshstead:Artifacts:MaxFilesPerTurn` (10 files per turn) and `Meshstead:Artifacts:MaxThreadBytes`
@@ -237,6 +242,8 @@ from before the public address"); then steps 3 to 5 here.
 
 5. **Start the sandbox with the core, or before it.** `docker compose -f deploy/compose.yaml up -d --build` starts
    both. If you start services one at a time, start `sandbox` first: the core's sandbox tools fail until it answers.
+   The sandbox service must be updated with the core (protocol 2) for download, archive and delete to reach
+   workspaces.
    Then open Admin → Sandbox, and tick `terminal`, `execute_code`, `read_file`, `write_file`, `list_files` and
    `artifact_read` for the agents that should have them.
 

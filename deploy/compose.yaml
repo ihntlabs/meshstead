@@ -29,6 +29,8 @@ services:
     environment:
       Meshstead__Sandbox__Url: "http://sandbox:8090"
       Meshstead__Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:?set MESHSTEAD_SANDBOX_TOKEN in .env}"
+      Meshstead__Backup__Days: "${MESHSTEAD_BACKUP_DAYS:-14}"
+      Meshstead__Backup__OffBox: "${MESHSTEAD_BACKUP_OFFBOX:+true}"
       ConnectionStrings__Meshstead: "Host=postgres;Port=5432;Database=${MESHSTEAD_DB:-meshstead};Username=${MESHSTEAD_DB_USER:-meshstead};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
     depends_on:
       postgres:

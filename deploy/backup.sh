@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Nightly Meshstead backup: a custom-format pg_dump, the Data Protection key ring from the data volume (stored
-# provider keys cannot be read without it), and the shared files, kept 14 days, then an optional off-box copy.
+# provider keys cannot be read without it), and the shared files, kept MESHSTEAD_BACKUP_DAYS days, 14
+# unless set, then an optional off-box copy.
 #   crontab:  15 3 * * *  /srv/meshstead/deploy/backup.sh >> /srv/meshstead/backups/backup.log 2>&1
 # Backups go to <repo>/backups unless MESHSTEAD_BACKUP_DIR says otherwise.
 # Off-box copy: set MESHSTEAD_BACKUP_OFFBOX to an rsync destination (e.g. user@nas:/backups/meshstead/).
@@ -15,6 +16,11 @@ umask 077
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="${MESHSTEAD_BACKUP_DIR:-${PORCHLIGHT_BACKUP_DIR:-$(cd "$here/.." && pwd)/backups}}"
 offbox="${MESHSTEAD_BACKUP_OFFBOX:-${PORCHLIGHT_BACKUP_OFFBOX:-}}"
+days="${MESHSTEAD_BACKUP_DAYS:-14}"
+if [[ ! "$days" =~ ^[0-9]+$ ]] || (( 10#$days < 1 || 10#$days > 365 )); then
+  echo "$(date -Is) MESHSTEAD_BACKUP_DAYS must be a whole number from 1 to 365; got '$days'" >&2
+  exit 2
+fi
 mkdir -p "$dir"
 day="$(date +%F)"
 file="$dir/meshstead-$day.dump"
@@ -57,7 +63,7 @@ write "$artifacts" docker compose -f "$here/compose.yaml" run --rm --no-deps -T 
   'mkdir -m 0700 -p /data/artifacts && { tar --exclude="*.partial" -C /data -czf - artifacts; status=$?; [ "$status" -le 1 ] || exit "$status"; }'
 
 # Whatever failed above, the old ones are still pruned and what was made is still copied off the box.
-find "$dir" \( -name 'meshstead-*.dump' -o -name 'meshstead-keys-*.tar.gz' -o -name 'meshstead-artifacts-*.tar.gz' \) -mtime +14 -delete \
+find "$dir" \( -name 'meshstead-*.dump' -o -name 'meshstead-keys-*.tar.gz' -o -name 'meshstead-artifacts-*.tar.gz' \) -mtime "+$days" -delete \
   || { failed=1; echo "$(date -Is) FAILED to prune old backups" >&2; }
 
 if [[ -n "$offbox" ]]; then
