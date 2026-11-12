@@ -58,7 +58,8 @@ public sealed record ApprovalNeed(string Reason, Scope Target)
     public string? Failure { get; private init; }
 
     /// <summary>
-    /// What "allow for this turn" would cover. Null: the card does not offer it. Carried, and not yet acted on (Task 18).
+    /// What "allow for this turn" would cover. Null: the card does not offer it. Once the asker allows a card for the turn,
+    /// the turn's later calls of the same tool, target and turn key run without a card (Task 18).
     /// </summary>
     public string? TurnKey { get; init; }
 

@@ -25,12 +25,20 @@ public enum ApprovalAnswer
     OwnerLeft,
     /// <summary>The turn can no longer act in its room as it was asked (its agent has left); nothing was written.</summary>
     CannotRun,
+    /// <summary>A grant asked to reach further than the card offers (<see cref="Approvals.CantWiden"/>); nothing was written.</summary>
+    CannotWiden,
 }
 
-/// <summary>A decision to write: a grant, or a decline with the words the model is given as the call's result.</summary>
-public sealed record ApprovalDecision(bool Granted, Guid? By, string Reason, string Content)
+/// <summary>How far a person's grant reaches: this call, the rest of its turn, or always (Task 19).</summary>
+public enum ApprovalMode { Once, Turn, Always }
+
+/// <summary>
+/// A decision to write: a grant, or a decline with the words the model is given as the call's result. <see cref="Mode"/> is
+/// how far a grant reaches; a decline is always <see cref="ApprovalMode.Once"/>.
+/// </summary>
+public sealed record ApprovalDecision(bool Granted, Guid? By, string Reason, string Content, ApprovalMode Mode = ApprovalMode.Once)
 {
-    public static ApprovalDecision Grant(Guid by) => new(true, by, "granted", "");
+    public static ApprovalDecision Grant(Guid by, ApprovalMode mode = ApprovalMode.Once) => new(true, by, "granted", "", mode);
     public static ApprovalDecision Decline(Guid? by, string reason, string content) => new(false, by, reason, content);
 }
 
@@ -68,6 +76,10 @@ public static class Approvals
     public const string OwnerLeftReason = "owner-left";
     /// <summary>A grant of a call stored without its keys checked (<see cref="SecretForms.Unchecked"/>): refused, never run.</summary>
     public const string UncheckedReason = "unchecked";
+    /// <summary>A grant for the turn (or always) of a card that does not offer it.</summary>
+    public const string CantWiden = "This approval can't be widened.";
+    /// <summary>A call a turn allowance would have run, declined because its turn can no longer act in its room.</summary>
+    public const string CannotRunHere = "This turn can no longer act in its room, so this was not run.";
 
     /// <summary>How a call that was declined ends: refused when its arguments were never checked for keys, else denied.</summary>
     public static ToolOutcome DeclinedOutcome(string reason) => reason == UncheckedReason ? ToolOutcome.Refused : ToolOutcome.Denied;
@@ -123,28 +135,22 @@ public static class Approvals
                 return;
             }
 
-            var onBehalfOf = decision.By is { } by && by != pending.Owner ? pending.Owner : (Guid?)null;
-            // The call's budget was decided with its step and stored on it; the grant copies it and needs no agent.
-            var budget = record.OpenCalls.First(o => o.CallId == callId).BudgetSeconds;
-            var startBy = now + settings.ToolStartWindow;
-            // An ordinary call (no budget) runs for at most an ordinary tool's time.
-            DateTimeOffset? callsEndBy = decision.Granted
-                ? startBy + (budget is { } b ? TimeSpan.FromSeconds(b) : ToolLimits.Ordinary) + TurnSettings.CallMargin
-                : null;
-            w.Stream.AppendOne(new ApprovalDecided(turnId, pending.Step, callId, decision.Granted, decision.By, onBehalfOf, decision.Reason, now,
-                callsEndBy));
             if (decision.Granted)
             {
-                // The tool runs as the owner: an admin's approval lets the owner's action through, it does not make it theirs.
-                // It carries what the turn has read and who it speaks to now, for the workspace it may change.
-                await ToolSends.SendAsync(w, new ExecuteTool(threadId, turnId, pending.Step,
-                    new ToolCall(callId, pending.Tool, pending.ArgumentsJson), TurnContextWire.From(context!),
-                    startBy, Approved: true, ApprovedTarget: pending.Target, BudgetSeconds: budget,
-                    SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context!, circle),
-                    ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: pending.SeenUrls), longTool: budget is not null);
+                // A grant reaches only as far as the card offers: for the turn, its turn key. "Always" is Task 19's.
+                var key = decision.Mode == ApprovalMode.Turn ? pending.TurnKey : null;
+                if (decision.Mode != ApprovalMode.Once && key is null)
+                {
+                    outcome = outcome with { Answer = ApprovalAnswer.CannotWiden };
+                    return;
+                }
+                await SendGrantedAsync(w, settings, threadId, record, pending, context!, circle, decision.By!.Value,
+                    decision.Mode == ApprovalMode.Turn ? ApprovalModes.Turn : ApprovalModes.Once, key, null, now);
             }
             else
             {
+                w.Stream.AppendOne(new ApprovalDecided(turnId, pending.Step, callId, false, decision.By,
+                    decision.By is { } by && by != pending.Owner ? pending.Owner : null, decision.Reason, now));
                 // The decline is the agent's own words, so it is as visible as the room.
                 w.Stream.AppendOne(new ToolCallCompleted(turnId, pending.Step, callId, DeclinedOutcome(decision.Reason), decision.Content,
                     Scope.Room(new RoomId(thread.RoomId)).ToString(), [], [], false, false, now));
@@ -154,6 +160,44 @@ public static class Approvals
         }, ct);
 
         return wrote ? outcome : Nothing;
+    }
+
+    /// <summary>
+    /// Writes a grant of <paramref name="approval"/> and sends its call to run, in the write <paramref name="w"/>: the one way an
+    /// approved call is sent, whether a person pressed the button (<see cref="DecideAsync"/>) or an earlier grant covers it
+    /// (<see cref="ToolApprovalNeededHandler"/>). It appends <see cref="ApprovalDecided"/>, granted, by <paramref name="by"/>,
+    /// with <c>OnBehalfOf</c> the owner whenever someone else decided, and <paramref name="mode"/> and <paramref name="rule"/>;
+    /// a grant for the turn (<see cref="ApprovalModes.Turn"/>) also names what it allows (the approval's tool, target and turn
+    /// key), which the turn's record keeps. The call is sent approved, as its owner, for exactly the approval's target and
+    /// under <paramref name="approvedKey"/> (null for "once"), with <paramref name="context"/> (the turn's, rebuilt from the
+    /// room as it is now), what the turn has read, whether it speaks to a guest, its seen addresses, the budget stored on the
+    /// call (so a long tool's goes to the sandbox queue), and <see cref="TurnSettings.ToolStartWindow"/> to start in. The grant
+    /// says when that call must have ended (<see cref="ApprovalDecided.CallsEndBy"/>). It moves the turn nowhere: the call is
+    /// now running, and its result does that.
+    /// </summary>
+    public static async Task<ApprovalDecided> SendGrantedAsync(TurnWrite w, TurnSettings settings, Guid threadId, TurnRecord record,
+        PendingApproval approval, TurnContext context, CircleSnapshot circle, Guid by, string mode, string? approvedKey, Guid? rule,
+        DateTimeOffset now)
+    {
+        var callId = approval.CallId;
+        // The call's budget was decided with its step and stored on it; the grant copies it and needs no agent.
+        var budget = record.OpenCalls.First(o => o.CallId == callId).BudgetSeconds;
+        var startBy = now + settings.ToolStartWindow;
+        // An ordinary call (no budget) runs for at most an ordinary tool's time.
+        var callsEndBy = startBy + (budget is { } b ? TimeSpan.FromSeconds(b) : ToolLimits.Ordinary) + TurnSettings.CallMargin;
+        var forTurn = mode == ApprovalModes.Turn;
+        var decided = new ApprovalDecided(record.Id, approval.Step, callId, true, by, by != approval.Owner ? approval.Owner : null, "granted", now,
+            callsEndBy, mode, rule, forTurn ? approval.Tool : null, forTurn ? approval.Target : null, forTurn ? approval.TurnKey : null);
+        w.Stream.AppendOne(decided);
+
+        // The tool runs as the owner: an admin's approval lets the owner's action through, it does not make it theirs.
+        // It carries what the turn has read and who it speaks to now, for the workspace it may change.
+        await ToolSends.SendAsync(w, new ExecuteTool(threadId, record.Id, approval.Step,
+            new ToolCall(callId, approval.Tool, approval.ArgumentsJson), TurnContextWire.From(context),
+            startBy, Approved: true, ApprovedTarget: approval.Target, BudgetSeconds: budget,
+            SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context, circle),
+            ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey), longTool: budget is not null);
+        return decided;
     }
 
     /// <summary>Tells those who may see the card how it ended, once the decision is committed. Best-effort.</summary>
@@ -171,7 +215,7 @@ public static class Approvals
     /// The turn's context from the room as it is now, its audience pinned to who it started with; null when the speaker
     /// or the agent has left it.
     /// </summary>
-    private static async Task<TurnContext?> ContextAsync(IQuerySession session, TurnRecord record, Room room, CircleSnapshot circle, CancellationToken ct)
+    internal static async Task<TurnContext?> ContextAsync(IQuerySession session, TurnRecord record, Room room, CircleSnapshot circle, CancellationToken ct)
     {
         var trigger = await session.LoadAsync<MessageRecord>(record.TriggerMessageId, ct);
         if (trigger is null || trigger.ThreadId != record.ThreadId || !AgentId.TryParse(record.Agent, out var agent)) return null;
@@ -190,7 +234,9 @@ public static class Approvals
 /// <summary>
 /// A call that must be approved before it runs. Declined at once in a turn nobody asked for (optional), when the
 /// speaker has left the room (checked again under the thread lock), and when it acts on a person's things that are
-/// not the speaker's. Otherwise the approval is put to the people in the room:
+/// not the speaker's. Then, when an earlier card of the same turn was allowed for the turn with this call's tool, target
+/// and turn key, and its asker may still approve this one, it is granted at once ("turn-allowance"), with no card.
+/// Otherwise the approval is put to the people in the room:
 /// the call is marked waiting, its expiry is scheduled, and when nothing else is still running the turn parks,
 /// letting go of the thread. The target is the one the tool found on the server, never what the model said.
 /// </summary>
@@ -255,11 +301,40 @@ public static class ToolApprovalNeededHandler
                 return;
             }
 
-            var ctx = loaded!.Context;
-            var builtWithGuest = ctx.Audience.Any(p => loaded.Circle.People.TryGetValue(p, out var role) && role == CircleRole.Guest);
-            asked = new ApprovalRequested(msg.TurnId, msg.Step, msg.CallId, record.Agent, call.Tool, call.ArgumentsJson,
-                record.Speaker, msg.Target, [.. ctx.Audience.Select(p => p.Value).Order()], [.. record.SourceTags],
-                msg.Reason, now + settings.ApprovalLifetime, now, builtWithGuest, msg.SeenUrls);
+            // "Allow for this turn" given on an earlier card of this turn covers this call: granted with no card.
+            if (msg.TurnKey is { } turnKey && room is not null
+                && record.Allowances.FirstOrDefault(a => a.Tool == call.Tool && a.Target == msg.Target && a.Key == turnKey) is { } allowance
+                // A call stored with placeholders where its arguments couldn't be checked for keys never runs (Task 17).
+                && !call.ArgumentsJson.Contains(SecretForms.Unchecked, StringComparison.Ordinal))
+            {
+                var circle = await new MartenCircleSnapshotSource(session).GetAsync(new CircleId(thread.CircleId), ct);
+                var context = await Approvals.ContextAsync(session, record, room, circle, ct);
+                if (context is null)
+                {
+                    // Fail closed, as a grant does: never sent with a context the room no longer supports.
+                    declined = new ToolCallCompleted(msg.TurnId, msg.Step, msg.CallId, ToolOutcome.Denied, Approvals.CannotRunHere,
+                        Scope.Room(new RoomId(thread.RoomId)).ToString(), [], [], false, false, now);
+                    w.Stream.AppendOne(declined);
+                    await ToolReplies.MoveOnAsync(w, msg.ThreadId, record, others, now);
+                    return;
+                }
+
+                // The card that would be asked, for the turn's audience as it is now. Its asker must still be able to
+                // approve it, against the circle as it is now: an allowance never runs a call for someone who couldn't.
+                var allowed = Asked(msg, record, call, context, circle, settings, now);
+                var approval = PendingApproval.From(allowed);
+                if (ApprovalAuthority.MayAllowForTurn(new PersonId(allowance.GrantedBy), approval, new RoomId(thread.RoomId), circle))
+                {
+                    // The turn's record of it: the card and its grant, in one write; the thread adds and drops the pending
+                    // entry. No card is sent, no expiry scheduled, and the turn does not move: the call is running.
+                    w.Stream.AppendOne(allowed);
+                    await Approvals.SendGrantedAsync(w, settings, msg.ThreadId, record, approval, context, circle, allowance.GrantedBy,
+                        ApprovalModes.TurnAllowance, turnKey, null, now);
+                    return;
+                }
+            }
+
+            asked = Asked(msg, record, call, loaded!.Context, loaded.Circle, settings, now);
             w.Stream.AppendOne(asked);
             await w.Outbox.ScheduleAsync(new ExpireApproval(msg.ThreadId, msg.TurnId, msg.CallId), asked.ExpiresAt);
 
@@ -283,6 +358,19 @@ public static class ToolApprovalNeededHandler
                 if (await TurnLoader.NoticeContextAsync(store, record!, CancellationToken.None) is { } notice)
                     await notifier.ToolFinished(notice, msg.CallId, ToolOutcome.Denied);
             });
+    }
+
+    /// <summary>
+    /// The card the call asks for: for <paramref name="ctx"/>'s audience (who may see it), quoting what the turn has read,
+    /// with the need's keys, so the card says what it may be widened to.
+    /// </summary>
+    private static ApprovalRequested Asked(ToolApprovalNeeded msg, TurnRecord record, OpenCall call, TurnContext ctx, CircleSnapshot circle,
+        TurnSettings settings, DateTimeOffset now)
+    {
+        var builtWithGuest = ctx.Audience.Any(p => circle.People.TryGetValue(p, out var role) && role == CircleRole.Guest);
+        return new ApprovalRequested(msg.TurnId, msg.Step, msg.CallId, record.Agent, call.Tool, call.ArgumentsJson,
+            record.Speaker, msg.Target, [.. ctx.Audience.Select(p => p.Value).Order()], [.. record.SourceTags],
+            msg.Reason, now + settings.ApprovalLifetime, now, builtWithGuest, msg.SeenUrls, msg.TurnKey, msg.StandingKey, msg.StandingLabel);
     }
 }
 

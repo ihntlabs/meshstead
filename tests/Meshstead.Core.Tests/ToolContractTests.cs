@@ -352,4 +352,104 @@ public class ToolContractTests
         old.WrittenWithoutGuest.ShouldBeFalse();
         old.Name.ShouldBe("Plans");
     }
+
+    [Fact]
+    public void events_written_before_approval_modes_read_as_once()
+    {
+        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var marten = new Marten.StoreOptions().Serializer();
+        T ReadStored<T>(T value, params string[] added)
+        {
+            var json = marten.ToJson(value!);
+            foreach (var name in added) json.ShouldContain($"\"{name}\"", Case.Insensitive);
+            return marten.FromJson<T>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, added))));
+        }
+        string[] keys = ["TurnKey", "StandingKey", "StandingLabel"];
+
+        // The card's event, and the thread's pending approval made from it: no widening offered.
+        var asked = ReadStored(new ApprovalRequested(Guid.NewGuid(), 1, "c1", "jules", "terminal", "{}", Guid.NewGuid(), "person:x", [], [],
+            "why", now.AddHours(1), now, true, ["https://a.example/"], "danger:clean", "danger:clean", "Clean (in this workspace)"), keys);
+        (asked.TurnKey, asked.StandingKey, asked.StandingLabel).ShouldBe((null, null, null));
+        asked.SeenUrls.ShouldBe(["https://a.example/"]);
+        asked.Reason.ShouldBe("why");
+        var pending = PendingApproval.From(asked);
+        (pending.TurnKey, pending.StandingKey, pending.StandingLabel).ShouldBe((null, null, null));
+        var stored = ReadStored(new PendingApproval { CallId = "c1", TurnKey = "k", StandingKey = "s", StandingLabel = "l" }, keys);
+        (stored.TurnKey, stored.StandingKey, stored.StandingLabel).ShouldBe((null, null, null));
+        stored.CallId.ShouldBe("c1");
+
+        // The decision: approved once, by no rule, allowing nothing.
+        var by = Guid.NewGuid();
+        var decided = ReadStored(new ApprovalDecided(Guid.NewGuid(), 1, "c1", true, by, null, "granted", now, now.AddSeconds(90),
+            ApprovalModes.Turn, Guid.NewGuid(), "terminal", "person:x", "danger:clean"), "Mode", "Rule", "AllowTool", "AllowTarget", "AllowKey");
+        decided.Mode.ShouldBe(ApprovalModes.Once);
+        decided.Rule.ShouldBeNull();
+        (decided.AllowTool, decided.AllowTarget, decided.AllowKey).ShouldBe((null, null, null));
+        (decided.Granted, decided.By, decided.CallsEndBy).ShouldBe((true, by, now.AddSeconds(90)));
+
+        // A record stored before allowances: none, and a grant read from an older event adds none.
+        var turn = Guid.NewGuid();
+        var record = ReadStored(new TurnRecord
+        {
+            Id = turn,
+            Status = TurnStatus.Started,
+            Allowances = [new TurnAllowance("terminal", "person:x", "danger:clean", by)],
+            OpenCalls = [new OpenCall { Step = 1, CallId = "c1", Tool = "terminal", ArgumentsJson = "{}", AwaitingApproval = true }],
+        }, "Allowances");
+        record.Allowances.ShouldNotBeNull().ShouldBeEmpty();
+        record.OpenCalls.ShouldHaveSingleItem().CallId.ShouldBe("c1");
+        var after = new TurnRecordProjection().Evolve(record, turn, new JasperFx.Events.Event<ApprovalDecided>(decided with { TurnId = turn }));
+        after.Allowances.ShouldBeEmpty();
+        after.OpenCalls.ShouldHaveSingleItem().Granted.ShouldBeTrue();
+
+        // The durable messages, as Wolverine stores and reads them.
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        T ReadSent<T>(T message, params string[] added)
+        {
+            var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message!)));
+            foreach (var name in added) json.ShouldContain($"\"{name}\"", Case.Insensitive);
+            return wolverine.ReadFromData(typeof(T), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, added)) }).ShouldBeOfType<T>();
+        }
+        var needed = ReadSent(new ToolApprovalNeeded(Guid.NewGuid(), Guid.NewGuid(), 1, "c1", "why", "person:x", ["https://a.example/"],
+            "composed-urls", "composed-urls:host:a.example", "Fetch addresses the agent writes itself on a.example"), keys);
+        (needed.TurnKey, needed.StandingKey, needed.StandingLabel).ShouldBe((null, null, null));
+        (needed.Reason, needed.Target).ShouldBe(("why", "person:x"));
+        needed.SeenUrls.ShouldBe(["https://a.example/"]);
+
+        var execute = ReadSent(new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "terminal", "{}"),
+            new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
+            now, Approved: true, ApprovedTarget: "person:x", BudgetSeconds: 210, ApprovedKey: "danger:clean"), "ApprovedKey");
+        execute.ApprovedKey.ShouldBeNull();
+        (execute.Approved, execute.ApprovedTarget, execute.BudgetSeconds).ShouldBe((true, "person:x", 210));
+    }
+
+    [Fact]
+    public void a_turn_allowance_comes_only_from_a_grant_for_the_turn_that_names_what_it_allows()
+    {
+        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var jeff = Guid.NewGuid();
+        var projection = new TurnRecordProjection();
+        List<TurnAllowance> After(ApprovalDecided decided)
+        {
+            var turn = Guid.NewGuid();
+            var record = new TurnRecord
+            {
+                Id = turn,
+                Status = TurnStatus.Started,
+                OpenCalls = [new OpenCall { Step = 1, CallId = "c1", Tool = "terminal", ArgumentsJson = "{}", AwaitingApproval = true }],
+            };
+            return projection.Evolve(record, turn, new JasperFx.Events.Event<ApprovalDecided>(decided with { TurnId = turn })).Allowances;
+        }
+        var turnGrant = new ApprovalDecided(Guid.Empty, 1, "c1", true, jeff, null, "granted", now, null, ApprovalModes.Turn, null,
+            "terminal", "person:x", "danger:clean");
+
+        After(turnGrant).ShouldBe([new TurnAllowance("terminal", "person:x", "danger:clean", jeff)]);
+        After(turnGrant with { Granted = false, Reason = "denied" }).ShouldBeEmpty();
+        foreach (var mode in new[] { ApprovalModes.Once, ApprovalModes.Always, ApprovalModes.TurnAllowance, ApprovalModes.StandingRule })
+            After(turnGrant with { Mode = mode }).ShouldBeEmpty(mode);
+        After(turnGrant with { AllowTool = null }).ShouldBeEmpty();
+        After(turnGrant with { AllowTarget = null }).ShouldBeEmpty();
+        After(turnGrant with { AllowKey = null }).ShouldBeEmpty();
+        After(turnGrant with { By = null }).ShouldBeEmpty();
+    }
 }

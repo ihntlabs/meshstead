@@ -122,7 +122,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     /// <summary>
     /// An approval card, computed per connection: only a connection whose person may see the card
     /// (<see cref="ApprovalAuthority.CanSeeCard"/>, against the circle as it is now) gets it, each with its own
-    /// <c>canApprove</c> and <c>canDeny</c>.
+    /// <c>canApprove</c>, <c>canDeny</c>, <c>canAllowTurn</c> and <c>canAlwaysAllow</c>, and the card's keys.
     /// </summary>
     public async Task ApprovalRequested(TurnContext ctx, PendingApproval approval)
     {
@@ -151,6 +151,11 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
                 view.CanDeny,
                 view.RequestedAt,
                 view.ExpiresAt,
+                view.TurnKey,
+                view.StandingKey,
+                view.StandingLabel,
+                view.CanAllowTurn,
+                view.CanAlwaysAllow,
             });
         }
     }

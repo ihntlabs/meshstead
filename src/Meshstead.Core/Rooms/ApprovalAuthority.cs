@@ -69,4 +69,13 @@ public static class ApprovalAuthority
                 return (false, owner || admin);
         }
     }
+
+    /// <summary>
+    /// Whether <paramref name="viewer"/> may widen the card to "allow for this turn": the card names a turn key, the viewer
+    /// is the person who asked, and <see cref="For"/> says they may approve it. Someone approving another's request (an
+    /// admin, "by X for Y") may approve it once, and only once. Asked again, against the circle as it is then, each time an
+    /// allowance is used.
+    /// </summary>
+    public static bool MayAllowForTurn(PersonId viewer, PendingApproval approval, RoomId threadRoom, CircleSnapshot circle) =>
+        approval.TurnKey is not null && viewer.Value == approval.Owner && For(viewer, approval, threadRoom, circle).Approve;
 }

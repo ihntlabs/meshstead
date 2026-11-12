@@ -39,7 +39,8 @@ public class ApprovalAuthorityTests
         rules);
 
     /// <summary>A card asked for by <paramref name="owner"/> in a thread of G, seen by everyone in G when it was made.</summary>
-    private static PendingApproval Card(PersonId owner, string target, string[]? tags = null, bool builtWithGuest = false, PersonId[]? audience = null) => new()
+    private static PendingApproval Card(PersonId owner, string target, string[]? tags = null, bool builtWithGuest = false, PersonId[]? audience = null,
+        string? turnKey = null) => new()
     {
         TurnId = Guid.NewGuid(),
         Step = 1,
@@ -55,6 +56,7 @@ public class ApprovalAuthorityTests
         Reason = "why",
         RequestedAt = DateTimeOffset.UtcNow,
         ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
+        TurnKey = turnKey,
     };
 
     private static string PersonOf(PersonId p) => Scope.Person(p).ToString();
@@ -163,5 +165,45 @@ public class ApprovalAuthorityTests
             For(Jeff, Card(Amanda, target)).ShouldBe((false, true), target);
             For(Sam, Card(Amanda, target)).ShouldBe((false, false), target);
         }
+    }
+
+    private static bool MayAllowForTurn(PersonId viewer, PendingApproval card, CircleSnapshot? circle = null) =>
+        ApprovalAuthority.MayAllowForTurn(viewer, card, G, circle ?? Circle());
+
+    [Fact]
+    public void the_asker_may_allow_their_own_card_for_the_turn()
+    {
+        MayAllowForTurn(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "composed-urls")).ShouldBeTrue();
+        MayAllowForTurn(Amanda, Card(Amanda, RoomOf(G), turnKey: "danger:clean")).ShouldBeTrue();
+        MayAllowForTurn(Amanda, Card(Amanda, CircleOf(), turnKey: "destructive:list_clear")).ShouldBeTrue();
+
+        // Only while they may approve it: not someone else's things, nor a card a tag rule now hides from them.
+        MayAllowForTurn(Amanda, Card(Amanda, PersonOf(Sam), turnKey: "composed-urls")).ShouldBeFalse();
+        var hidden = Card(Amanda, RoomOf(G), tags: ["health"], turnKey: "danger:clean");
+        MayAllowForTurn(Amanda, hidden, Circle(rules: new TagRule("health", new HashSet<PersonId> { Sam }))).ShouldBeFalse();
+        // Nor once they have left the thread's room.
+        MayAllowForTurn(Amanda, Card(Amanda, RoomOf(G), turnKey: "danger:clean"), Circle(inG: [Jeff, Sam, Gus])).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void an_admin_approving_for_someone_else_may_not()
+    {
+        // Jeff, an admin in the room, may approve Amanda's room card once, and only once.
+        var card = Card(Amanda, RoomOf(G), turnKey: "danger:clean");
+        For(Jeff, card).ShouldBe((true, true));
+        MayAllowForTurn(Jeff, card).ShouldBeFalse();
+        MayAllowForTurn(Jeff, Card(Amanda, CircleOf(), turnKey: "destructive:list_clear")).ShouldBeFalse();
+        // Another member may not either.
+        MayAllowForTurn(Sam, card).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void nobody_may_for_a_card_without_a_turn_key()
+    {
+        var card = Card(Amanda, RoomOf(G));
+        For(Amanda, card).Approve.ShouldBeTrue();
+        MayAllowForTurn(Amanda, card).ShouldBeFalse();
+        MayAllowForTurn(Jeff, card).ShouldBeFalse();
+        MayAllowForTurn(Amanda, Card(Amanda, PersonOf(Amanda))).ShouldBeFalse();
     }
 }

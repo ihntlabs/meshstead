@@ -22,6 +22,12 @@ public static class ExecuteToolHandler
 {
     public const int MaxErrorChars = 2_048;
 
+    /// <summary>
+    /// What "allow for this turn" covers on a destructive tool's card: that tool, for the rest of the turn (and, as always, for
+    /// the same target). A destructive tool has no standing key: it is never allowed always.
+    /// </summary>
+    public static string DestructiveTurnKey(string tool) => "destructive:" + tool;
+
     public static async Task<object> Handle(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
     {
@@ -71,6 +77,8 @@ public static class ExecuteToolHandler
             call.AudienceHasGuest = cmd.AudienceHasGuest;
             // The addresses the turn had seen, as the agent module listed them: null (an older message) holds none.
             call.SeenUrls = cmd.SeenUrls;
+            // The key an approved call was widened under (Task 18): null for one approved once.
+            call.ApprovedKey = cmd.ApprovedKey;
 
             if (!registry.TryGet(name, out var tool))
                 return Reply(cmd, ToolOutcome.Refused, $"There is no tool named '{name}'.", room);
@@ -91,17 +99,20 @@ public static class ExecuteToolHandler
             // The tool declined the call: answered as failed, approved or not, before any card or claim.
             if (need?.Failure is { } failure)
                 return Reply(cmd, ToolOutcome.Failed, failure, room);
+            // A destructive tool may be allowed for the turn, never always (Jeff, 2026-11-11).
             if (need is null && def.Effect == ToolEffect.Destructive)
-                need = new ApprovalNeed($"{def.Name} can't be undone.", Scope.Person(ctx.Speaker));
+                need = new ApprovalNeed($"{def.Name} can't be undone.", Scope.Person(ctx.Speaker)) { TurnKey = DestructiveTurnKey(def.Name) };
 
             if (!cmd.Approved)
             {
                 if (need is not null)
                     return new ToolApprovalNeeded(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, need.Reason, need.Target.ToString(),
-                        cmd.SeenUrls);
+                        cmd.SeenUrls, need.TurnKey, need.StandingKey, need.StandingLabel);
             }
-            else if (need is null || !Scope.TryParse(cmd.ApprovedTarget, out var approved) || approved != need.Target)
+            else if (need is null || !Scope.TryParse(cmd.ApprovedTarget, out var approved) || approved != need.Target
+                     || (cmd.ApprovedKey is { } key && key != need.TurnKey && key != need.StandingKey))
             {
+                // An approval widened to a key covers only a call the tool still finds under that key.
                 return Reply(cmd, ToolOutcome.Refused, "What this would change is no longer what was approved. Ask again.", room);
             }
 

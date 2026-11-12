@@ -30,11 +30,14 @@ public sealed record TurnContextWire(Guid Circle, Guid Room, Guid Thread, Guid S
 /// had seen: in a person's message, or in a result of a tool that <see cref="ToolDefinition.ProvidesAddresses"/> (Task 17).
 /// It fails closed: <c>web_fetch</c> runs without asking only for an address in it, and null (a message from before it
 /// existed) holds none.
+/// <see cref="ApprovedKey"/> is the key an approved call was widened under (Task 18): null for a call approved once, the need's
+/// <c>TurnKey</c> for "for this turn", and its <c>StandingKey</c> for "always". When set, the call is refused unless the need
+/// the tool finds again names that key. A message from before it existed reads it as null: approved once.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
     bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false,
-    bool ReadPrivate = false, List<string>? SeenUrls = null);
+    bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null);
 
 /// <summary>Tools → Agent: the call finished (or was refused).</summary>
 [MessageIdentity("meshstead.tool.executed.v1")]
@@ -45,7 +48,10 @@ public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string C
 /// Tools → Agent: the call did not run; it must be approved first. <see cref="Target"/> is a scope, as text.
 /// <see cref="SeenUrls"/> echoes the call's (<see cref="ExecuteTool.SeenUrls"/>), so that the approved call is sent with the
 /// same list and asks the same question; a message from before it existed reads it as null.
+/// <see cref="TurnKey"/>, <see cref="StandingKey"/> and <see cref="StandingLabel"/> are the need's (<c>ApprovalNeed</c>): what
+/// "allow for this turn" and "always allow" would cover. A message from before they existed reads them as null, so its card
+/// offers only "approve once" and "don't allow".
 /// </summary>
 [MessageIdentity("meshstead.tool.approval-needed.v1")]
 public sealed record ToolApprovalNeeded(Guid ThreadId, Guid TurnId, int Step, string CallId, string Reason, string Target,
-    List<string>? SeenUrls = null) : IThreadMessage;
+    List<string>? SeenUrls = null, string? TurnKey = null, string? StandingKey = null, string? StandingLabel = null) : IThreadMessage;

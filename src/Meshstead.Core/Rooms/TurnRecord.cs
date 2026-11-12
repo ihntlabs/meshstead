@@ -58,7 +58,18 @@ public sealed class TurnRecord
     /// started before audiences were pinned, which speaks to the room as it is at each step.
     /// </summary>
     public List<Guid>? Audience { get; set; }
+    /// <summary>
+    /// What the turn may run without asking again: one per "allow for this turn" granted on one of its cards. It lives here
+    /// and nowhere else, so it ends with the turn. A record stored before allowances existed reads it as empty.
+    /// </summary>
+    public List<TurnAllowance> Allowances { get; set; } = [];
 }
+
+/// <summary>
+/// "Allow for this turn": a later call of the same turn runs without a card when its tool, its target (as text) and its
+/// turn key are all these. <see cref="GrantedBy"/> is the person who pressed it, the card's own asker.
+/// </summary>
+public sealed record TurnAllowance(string Tool, string Target, string Key, Guid GrantedBy);
 
 /// <summary>A tool call a turn asked for and has not seen the end of.</summary>
 public sealed class OpenCall
@@ -152,6 +163,12 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                     granted.Granted = true;
                     // The call runs from the grant: the turn's calls end no sooner than the grant allows.
                     snapshot.CallsEndBy = Later(snapshot.CallsEndBy, g.CallsEndBy);
+                }
+                // "Allow for this turn", naming what it allows: kept for the rest of the turn. Nothing else makes one.
+                if (g is { Mode: ApprovalModes.Turn, AllowTool: { } tool, AllowTarget: { } target, AllowKey: { } key, By: { } by })
+                {
+                    var allowance = new TurnAllowance(tool, target, key, by);
+                    if (!snapshot.Allowances.Contains(allowance)) snapshot.Allowances.Add(allowance);
                 }
                 break;
             case TurnParked:

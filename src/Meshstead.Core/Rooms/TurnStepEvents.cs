@@ -72,6 +72,8 @@ public sealed record ToolCallCompleted(
 /// approval card. An event written before <see cref="BuiltWithGuest"/> existed reads it as false: no guest sees it.
 /// <see cref="SeenUrls"/> is the call's list of addresses the turn had seen (Task 17), kept so that the approved call is sent
 /// with it; an event written before it existed reads it as null.
+/// <see cref="TurnKey"/>, <see cref="StandingKey"/> and <see cref="StandingLabel"/> are what "allow for this turn" and "always
+/// allow" would cover (Task 18); null where the card does not offer them, and on every event written before they existed.
 /// </summary>
 public sealed record ApprovalRequested(
     Guid TurnId,
@@ -88,7 +90,10 @@ public sealed record ApprovalRequested(
     DateTimeOffset ExpiresAt,
     DateTimeOffset At,
     bool BuiltWithGuest = false,
-    List<string>? SeenUrls = null) : ITurnStepEvent;
+    List<string>? SeenUrls = null,
+    string? TurnKey = null,
+    string? StandingKey = null,
+    string? StandingLabel = null) : ITurnStepEvent;
 
 /// <summary>
 /// An approval was answered, by a person or by time. <see cref="OnBehalfOf"/> is the owner when someone
@@ -96,6 +101,11 @@ public sealed record ApprovalRequested(
 /// its keys checked, refused instead of run).
 /// <see cref="CallsEndBy"/>, on a grant, is when the call it sends must have ended: <see cref="At"/> plus the start
 /// window, the call's stored budget, and a margin. Null on a decline, and on every event written before it existed.
+/// <see cref="Mode"/> is how far a grant reaches (<see cref="ApprovalModes"/>): a person's "once", "turn" or "always", or, for
+/// a grant nobody pressed, "turn-allowance" or "standing-rule"; <see cref="Rule"/> names the standing rule (Task 19). A grant
+/// with <see cref="Mode"/> "turn" carries what it allows, from the approval it decides: <see cref="AllowTool"/>,
+/// <see cref="AllowTarget"/> and <see cref="AllowKey"/> (its <c>TurnKey</c>). The turn's record keeps them as a
+/// <see cref="TurnAllowance"/>. An event written before they existed reads as "once", with no rule and nothing allowed.
 /// </summary>
 public sealed record ApprovalDecided(
     Guid TurnId,
@@ -106,7 +116,27 @@ public sealed record ApprovalDecided(
     Guid? OnBehalfOf,
     string Reason,
     DateTimeOffset At,
-    DateTimeOffset? CallsEndBy = null) : ITurnStepEvent;
+    DateTimeOffset? CallsEndBy = null,
+    string Mode = ApprovalModes.Once,
+    Guid? Rule = null,
+    string? AllowTool = null,
+    string? AllowTarget = null,
+    string? AllowKey = null) : ITurnStepEvent;
+
+/// <summary>What <see cref="ApprovalDecided.Mode"/> holds.</summary>
+public static class ApprovalModes
+{
+    /// <summary>This call only. Every decline, and every decision stored before modes existed.</summary>
+    public const string Once = "once";
+    /// <summary>This call, and the turn's later calls with the same tool, target and turn key.</summary>
+    public const string Turn = "turn";
+    /// <summary>This call, and a standing rule for later ones (Task 19).</summary>
+    public const string Always = "always";
+    /// <summary>Granted by nobody pressing anything: an allowance an earlier card of the same turn gave.</summary>
+    public const string TurnAllowance = "turn-allowance";
+    /// <summary>Granted by nobody pressing anything: a standing rule (Task 19).</summary>
+    public const string StandingRule = "standing-rule";
+}
 
 /// <summary>Every open call waits on a person: the turn lets go of its thread until they answer.</summary>
 public sealed record TurnParked(Guid TurnId, DateTimeOffset At) : ITurnEvent;

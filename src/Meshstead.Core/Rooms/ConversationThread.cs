@@ -144,6 +144,12 @@ public sealed class PendingApproval
     public DateTimeOffset ExpiresAt { get; set; }
     /// <summary>The call's addresses the turn had seen (<see cref="ApprovalRequested.SeenUrls"/>); null before Task 17.</summary>
     public List<string>? SeenUrls { get; set; }
+    /// <summary>What "allow for this turn" would cover (<see cref="ApprovalRequested.TurnKey"/>); null: the card does not offer it.</summary>
+    public string? TurnKey { get; set; }
+    /// <summary>What "always allow" would cover (<see cref="ApprovalRequested.StandingKey"/>); null: the card does not offer it.</summary>
+    public string? StandingKey { get; set; }
+    /// <summary>One line naming the standing rule "always allow" would make.</summary>
+    public string? StandingLabel { get; set; }
 
     /// <summary>The pending approval an <see cref="ApprovalRequested"/> describes.</summary>
     public static PendingApproval From(ApprovalRequested e) => new()
@@ -163,6 +169,9 @@ public sealed class PendingApproval
         RequestedAt = e.At,
         ExpiresAt = e.ExpiresAt,
         SeenUrls = e.SeenUrls is null ? null : [.. e.SeenUrls],
+        TurnKey = e.TurnKey,
+        StandingKey = e.StandingKey,
+        StandingLabel = e.StandingLabel,
     };
 }
 

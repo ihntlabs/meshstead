@@ -12,12 +12,15 @@ namespace Meshstead.Web.Chat;
 /// (<see cref="Approvals.DecideAsync"/>). 404: not in the room, no such pending approval, or a card the caller may
 /// not see. 403: they see it but may not do this. 409: it has lapsed, or (for a grant) its owner has left the room.
 /// An owner who has left declines the approval there and then, "owner-left", whichever button was pressed.
+/// A grant for the turn (<paramref name="mode"/>): 400 (<see cref="Approvals.CantWiden"/>) when the card offers no turn key,
+/// 403 unless the caller is its asker and may approve it (<see cref="Meshstead.Rooms.ApprovalAuthority.MayAllowForTurn"/>).
+/// "Always" answers that 400 until Task 19.
 /// </summary>
 internal static class ApprovalDecisions
 {
     public static async Task<IResult> DecideAsync(bool grant, Guid threadId, Guid turnId, string callId, ClaimsPrincipal user,
         IQuerySession session, IDocumentStore store, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
-        TimeProvider clock, ILogger logger, CancellationToken ct)
+        TimeProvider clock, ILogger logger, CancellationToken ct, ApprovalMode mode = ApprovalMode.Once)
     {
         var caller = await session.LoadCallerAsync(user, ct);
         if (await session.MemberThreadAsync(threadId, caller, ct) is null) return Results.NotFound();
@@ -29,8 +32,13 @@ internal static class ApprovalDecisions
             var room = new RoomId(scene.Thread.RoomId);
             if (!Meshstead.Rooms.ApprovalAuthority.CanSeeCard(me, approval, room, scene.Circle))
                 return new ApprovalVerdict(ApprovalAnswer.NotFound);
+            // Widening: offered by the card, and only to its own asker. "Always" is Task 19's.
+            if (grant && (mode == ApprovalMode.Always || (mode == ApprovalMode.Turn && approval.TurnKey is null)))
+                return new ApprovalVerdict(ApprovalAnswer.CannotWiden);
             var (approve, deny) = Meshstead.Rooms.ApprovalAuthority.For(me, approval, room, scene.Circle);
             if (!(grant ? approve : deny)) return new ApprovalVerdict(ApprovalAnswer.Forbidden);
+            if (grant && mode == ApprovalMode.Turn && !Meshstead.Rooms.ApprovalAuthority.MayAllowForTurn(me, approval, room, scene.Circle))
+                return new ApprovalVerdict(ApprovalAnswer.Forbidden);
             if (approval.ExpiresAt <= scene.Now) return new ApprovalVerdict(ApprovalAnswer.Expired);
 
             // The owner has gone: nothing is granted, and nobody acts for someone who is no longer here. A grant is
@@ -39,7 +47,7 @@ internal static class ApprovalDecisions
                 return new ApprovalVerdict(grant ? ApprovalAnswer.OwnerLeft : ApprovalAnswer.Decided, ApprovalDecision.Decline(null,
                     Approvals.OwnerLeftReason, Approvals.OwnerLeft(await scene.NameOfAsync(approval.Owner))));
             return new ApprovalVerdict(ApprovalAnswer.Decided, grant
-                ? ApprovalDecision.Grant(caller.Id)
+                ? ApprovalDecision.Grant(caller.Id, mode)
                 : ApprovalDecision.Decline(caller.Id, "denied", Approvals.Declined(caller.DisplayName)));
         }, ct);
 
@@ -48,6 +56,7 @@ internal static class ApprovalDecisions
         {
             ApprovalAnswer.Decided when outcome.Decision is not null => Results.NoContent(),
             ApprovalAnswer.Forbidden => Results.StatusCode(StatusCodes.Status403Forbidden),
+            ApprovalAnswer.CannotWiden => Results.Problem(statusCode: 400, title: Approvals.CantWiden),
             ApprovalAnswer.Expired or ApprovalAnswer.OwnerLeft or ApprovalAnswer.CannotRun => Results.Conflict(),
             _ => Results.NotFound(),
         };

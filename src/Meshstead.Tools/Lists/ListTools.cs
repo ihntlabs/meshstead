@@ -362,7 +362,8 @@ public sealed class ListClearTool : ITool
 
         var target = ListStore.ScopeOf(list);
         store.RememberChecked(call.CallId, target);
-        return new ApprovalNeed(ListTools.ClearReason(list.Name), target);
+        // Destructive: it may be allowed for the turn, never always.
+        return new ApprovalNeed(ListTools.ClearReason(list.Name), target) { TurnKey = ExecuteToolHandler.DestructiveTurnKey(ListTools.Clear) };
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
