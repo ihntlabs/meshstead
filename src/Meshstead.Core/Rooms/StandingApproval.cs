@@ -9,11 +9,10 @@ namespace Meshstead.Rooms;
 /// label come from the card, never from the request. <see cref="FromThread"/>, <see cref="FromTurn"/> and
 /// <see cref="FromCallId"/> name the card it was made from. <see cref="Handle"/> is a random name for the rule as made this
 /// time, which is all an admin is shown of its identity: the rule's id is derived from its owner, tool, target and key, so
-/// shown to someone who may not see the key it would let them confirm a guess at it. Null on an event written before it
-/// existed.
+/// shown to someone who may not see the key it would let them confirm a guess at it. Required: nothing was stored before it existed.
 /// </summary>
 public sealed record StandingApprovalCreated(Guid RuleId, Guid CircleId, Guid Owner, string Tool, string Target, string Key, string Label,
-    Guid FromThread, Guid FromTurn, string FromCallId, DateTimeOffset At, Guid? Handle = null);
+    Guid FromThread, Guid FromTurn, string FromCallId, DateTimeOffset At, Guid Handle);
 
 /// <summary>A standing rule was taken back, by its owner or an admin. The next matching call asks again.</summary>
 public sealed record StandingApprovalRevoked(Guid RuleId, Guid By, DateTimeOffset At);
@@ -36,8 +35,7 @@ public sealed class StandingApprovalRule
     public Guid Id { get; set; }
     /// <summary>
     /// The rule's random name for those who may not see its key (<see cref="StandingApprovalCreated.Handle"/>): new each time
-    /// the rule is made, so a handle seen before a revoke names nothing after it is made again. A rule made before handles
-    /// existed (none was ever stored) falls back to its id.
+    /// the rule is made, so a handle seen before a revoke names nothing after it is made again.
     /// </summary>
     public Guid Handle { get; set; }
     public Guid CircleId { get; set; }
@@ -55,7 +53,7 @@ public sealed class StandingApprovalRule
     public static StandingApprovalRule Create(StandingApprovalCreated e) => new()
     {
         Id = e.RuleId,
-        Handle = e.Handle ?? e.RuleId,
+        Handle = e.Handle,
         CircleId = e.CircleId,
         Owner = e.Owner,
         Tool = e.Tool,
@@ -68,7 +66,7 @@ public sealed class StandingApprovalRule
     /// <summary>Made again after a revoke: active again, with the new date, label and handle.</summary>
     public void Apply(StandingApprovalCreated e)
     {
-        Handle = e.Handle ?? Handle;
+        Handle = e.Handle;
         Label = e.Label;
         CreatedAt = e.At;
         RevokedAt = null;

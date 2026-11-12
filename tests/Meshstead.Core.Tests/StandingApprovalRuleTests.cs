@@ -54,7 +54,7 @@ public class StandingApprovalRuleTests
         var again = first.AddDays(9);
         var id = StandingApprovals.IdFor(Jeff, "web_fetch", $"person:{Jeff}", "composed-urls:host:a.example");
         StandingApprovalCreated Created(DateTimeOffset at) => new(id, Guid.NewGuid(), Jeff, "web_fetch", $"person:{Jeff}",
-            "composed-urls:host:a.example", "Fetch addresses the agent writes itself on a.example", Guid.NewGuid(), Guid.NewGuid(), "c1", at);
+            "composed-urls:host:a.example", "Fetch addresses the agent writes itself on a.example", Guid.NewGuid(), Guid.NewGuid(), "c1", at, Guid.NewGuid());
 
         var rule = StandingApprovalRule.Create(Created(first));
         (rule.Id, rule.Owner, rule.Active, rule.CreatedAt).ShouldBe((id, Jeff, true, first));
@@ -74,7 +74,7 @@ public class StandingApprovalRuleTests
     {
         var target = $"person:{Jeff}";
         var rule = StandingApprovalRule.Create(new StandingApprovalCreated(Guid.NewGuid(), Guid.NewGuid(), Jeff, "terminal", target,
-            "danger:reset-hard", "label", Guid.NewGuid(), Guid.NewGuid(), "c1", DateTimeOffset.UnixEpoch));
+            "danger:reset-hard", "label", Guid.NewGuid(), Guid.NewGuid(), "c1", DateTimeOffset.UnixEpoch, Guid.NewGuid()));
 
         rule.Covers(Jeff, "terminal", target, "danger:reset-hard").ShouldBeTrue("the control");
         // One part different at a time, so each check can fail on its own.
