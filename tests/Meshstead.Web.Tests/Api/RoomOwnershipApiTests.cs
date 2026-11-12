@@ -128,6 +128,28 @@ public class RoomOwnershipApiTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_room_saved_from_a_stale_copy_is_refused()
+    {
+        var admin = await f.SetupOrgAsync("Admin");
+        var room = await StoreRoomAsync(await OrgOfAsync(admin.PersonId), RoomKind.Shared, admin.PersonId);
+
+        await using var first = Store.LightweightSession();
+        await using var second = Store.LightweightSession();
+        var a = (await first.LoadAsync<Room>(room))!;
+        var b = (await second.LoadAsync<Room>(room))!;
+
+        a.Name = "First";
+        first.Store(a);
+        await first.SaveChangesAsync(); // control: the first writer succeeds
+
+        b.Name = "Second";
+        second.Store(b);
+        await Should.ThrowAsync<JasperFx.ConcurrencyException>(() => second.SaveChangesAsync());
+
+        (await RoomAsync(room)).Name.ShouldBe("First");
+    }
+
+    [Fact]
     public async Task people_get_a_creation_date_when_they_are_added()
     {
         var admin = await f.SetupOrgAsync("Admin");

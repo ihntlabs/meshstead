@@ -23,7 +23,8 @@ public class RoomOwnershipTests
     [Fact]
     public void the_longest_standing_member_takes_over()
     {
-        var (owner, second, third) = (Id(1), Id(2), Id(3));
+        // Neither the list order nor the ids favour the second member: only the dates do.
+        var (owner, second, third) = (Id(1), Id(3), Id(2));
         var room = RoomOf(owner, owner, third, second); // listed out of order: the dates decide, not the list
         room.JoinedAt[owner] = T0;
         room.JoinedAt[second] = T0.AddDays(1);
