@@ -75,11 +75,15 @@ public static class StandingApprovals
 {
     /// <summary>
     /// The id of the one rule an owner can have for a tool, target and key: derived from them, so two presses of "always"
-    /// for the same thing name the same stream, and the rule is found with one load, never a query.
+    /// for the same thing name the same stream, and the rule is found with one load, never a query. It is SHA-256 of
+    /// <c>meshstead:standing:</c> and then each part as <c>{length}:{part}</c>, so no two sets of parts spell the same string,
+    /// whatever they hold (a target and a key both contain ':'). A later part (a box, say) is appended the same way only when
+    /// it is set, so the ids of rules made before it do not change.
     /// </summary>
     public static Guid IdFor(Guid owner, string tool, string target, string key)
     {
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:standing:{owner:N}:{tool}:{target}:{key}"));
+        static string Part(string p) => $"{p.Length}:{p}";
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes("meshstead:standing:" + Part(owner.ToString("N")) + Part(tool) + Part(target) + Part(key)));
         var bytes = hash.AsSpan(0, 16).ToArray();
         bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80); // version 8 (custom), RFC 9562
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // variant

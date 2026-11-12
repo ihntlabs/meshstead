@@ -30,13 +30,26 @@ public class StandingApprovalRuleTests
     [Fact]
     public void the_id_is_the_hash_of_its_parts()
     {
-        // Pinned, since a stored rule's stream id must never change. The exact shape: SHA-256 of meshstead:standing:{owner:N}:{tool}:{target}:{key}, as TurnIds.ForTrigger shapes its ids.
+        // Each part length-prefixed, so no two sets of parts spell the same string. SHA-256 of
+        // meshstead:standing:{len}:{owner:N}{len}:{tool}{len}:{target}{len}:{key}, shaped as TurnIds.ForTrigger shapes its ids.
+        static string Part(string p) => $"{p.Length}:{p}";
+        var target = $"person:{Jeff}";
         var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
-            $"meshstead:standing:{Jeff:N}:terminal:person:{Jeff}:danger:delete-all"));
+            "meshstead:standing:" + Part(Jeff.ToString("N")) + Part("terminal") + Part(target) + Part("danger:delete-all")));
         var bytes = hash.AsSpan(0, 16).ToArray();
         bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80);
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
-        StandingApprovals.IdFor(Jeff, "terminal", $"person:{Jeff}", "danger:delete-all").ShouldBe(new Guid(bytes));
+        StandingApprovals.IdFor(Jeff, "terminal", target, "danger:delete-all").ShouldBe(new Guid(bytes));
+    }
+
+    [Fact]
+    public void parts_that_would_run_together_name_different_rules()
+    {
+        // Joined on ':' these two spell the same string; their parts are not the same.
+        StandingApprovals.IdFor(Jeff, "web_fetch", "person:x", "k")
+            .ShouldNotBe(StandingApprovals.IdFor(Jeff, "web_fetch:person", "x", "k"));
+        StandingApprovals.IdFor(Jeff, "list_add", $"room:{Amanda}", "list:1:2")
+            .ShouldNotBe(StandingApprovals.IdFor(Jeff, "list_add", $"room:{Amanda}:list", "1:2"));
     }
 
     [Fact]
