@@ -41,6 +41,7 @@ public static class StepWithholding
         InReplyTo = step.InReplyTo,
         Text = null,
         SourceTags = [.. step.SourceTags],
+        ReadPrivate = step.ReadPrivate,
         Version = step.Version,
         Calls = [.. step.Calls.Select(c => new StepCall
         {

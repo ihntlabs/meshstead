@@ -48,6 +48,11 @@ public sealed class TurnStepRecord
     /// them is not shown the step's text or its calls' arguments. Empty on a record projected before it existed.
     /// </summary>
     public List<string> SourceTags { get; set; } = [];
+    /// <summary>
+    /// The step's prompt held a record scoped to something other than its room or circle
+    /// (<see cref="TurnStepDecided.ReadPrivate"/>): what it said may carry it. False on a record projected before it existed.
+    /// </summary>
+    public bool ReadPrivate { get; set; }
     public List<StepCall> Calls { get; set; } = [];
     /// <summary>
     /// Position in the thread stream of the event that decided the step. Ignored by Marten's
@@ -83,6 +88,7 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                     InReplyTo = d.InReplyTo,
                     Text = d.Text,
                     SourceTags = [.. d.SourceTags ?? []],
+                    ReadPrivate = d.ReadPrivate,
                     Version = e.Version,
                     Calls = [.. d.Calls.Select(c => new StepCall { CallId = c.CallId, Tool = c.Tool, ArgumentsJson = c.ArgumentsJson, State = StepCallState.Running })],
                 };

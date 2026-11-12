@@ -128,6 +128,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         InReplyTo = step.InReplyTo,
         Text = step.Text,
         SourceTags = [.. step.SourceTags],
+        ReadPrivate = step.ReadPrivate,
         Version = step.Version,
         Calls = [.. step.Calls.Select(c =>
         {

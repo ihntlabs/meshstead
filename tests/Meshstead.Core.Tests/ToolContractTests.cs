@@ -228,4 +228,52 @@ public class ToolContractTests
         old.Text.ShouldBe("SUMMARY");
         old.SourceTags.ShouldBe(["work"]);
     }
+
+    [Fact]
+    public void a_turn_started_before_audiences_were_pinned_reads_as_unpinned()
+    {
+        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var jeff = Guid.NewGuid();
+        var marten = new Marten.StoreOptions().Serializer();
+        var json = marten.ToJson(new TurnStarted(Guid.NewGuid(), jeff, "jules", Guid.NewGuid(), TurnMode.Required, now, false, Audience: [jeff]));
+        json.ShouldContain("\"Audience\"", Case.Insensitive);
+
+        var old = marten.FromJson<TurnStarted>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "Audience"))));
+        old.Audience.ShouldBeNull();
+        old.Speaker.ShouldBe(jeff);
+
+        // The record keeps what the start said, and nothing when it said nothing.
+        var projection = new TurnRecordProjection();
+        var turn = Guid.NewGuid();
+        projection.Evolve(null, turn, new JasperFx.Events.Event<TurnStarted>(old with { TurnId = turn })).Audience.ShouldBeNull();
+        projection.Evolve(null, turn, new JasperFx.Events.Event<TurnStarted>(new TurnStarted(turn, jeff, "jules", Guid.NewGuid(), Audience: [jeff])))
+            .Audience.ShouldBe([jeff]);
+    }
+
+    [Fact]
+    public void a_step_record_stored_before_read_private_reads_as_not_private()
+    {
+        var marten = new Marten.StoreOptions().Serializer();
+        var json = marten.ToJson(new TurnStepRecord { Id = "t:1", Text = "x", ReadPrivate = true });
+        json.ShouldContain("\"ReadPrivate\"", Case.Insensitive);
+
+        marten.FromJson<TurnStepRecord>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadPrivate")))).ReadPrivate.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void a_steps_record_says_whether_its_prompt_held_something_private()
+    {
+        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var projection = new TurnStepRecordProjection();
+        TurnStepRecord Project(bool readPrivate)
+        {
+            var turn = Guid.NewGuid();
+            var decided = new TurnStepDecided(turn, 1, Guid.NewGuid(), "jules", "x", [new RequestedCall("c1", "echo_tool", "{}")], null, [], now,
+                ReadPrivate: readPrivate);
+            return projection.Evolve(null, TurnStepRecord.IdFor(turn, 1), new JasperFx.Events.Event<TurnStepDecided>(decided))!;
+        }
+
+        Project(true).ReadPrivate.ShouldBeTrue();
+        Project(false).ReadPrivate.ShouldBeFalse();
+    }
 }

@@ -158,14 +158,17 @@ public static class Approvals
             await TurnNotices.NotifyAsync(logger, () => notifier.ToolFinished(ctx, approval.CallId, ToolOutcome.Denied));
     }
 
-    /// <summary>The turn's context from the room as it is now; null when the speaker or the agent has left it.</summary>
+    /// <summary>
+    /// The turn's context from the room as it is now, its audience pinned to who it started with; null when the speaker
+    /// or the agent has left it.
+    /// </summary>
     private static async Task<TurnContext?> ContextAsync(IQuerySession session, TurnRecord record, Room room, CircleSnapshot circle, CancellationToken ct)
     {
         var trigger = await session.LoadAsync<MessageRecord>(record.TriggerMessageId, ct);
         if (trigger is null || trigger.ThreadId != record.ThreadId || !AgentId.TryParse(record.Agent, out var agent)) return null;
         try
         {
-            var ctx = TurnContextBuilder.Build(trigger, room, circle, agent);
+            var ctx = TurnContextBuilder.Build(trigger, room, circle, agent, record.Audience);
             return ctx.Turn.Value == record.Id ? ctx : null;
         }
         catch (InvalidOperationException)

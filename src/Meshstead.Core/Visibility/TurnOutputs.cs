@@ -1,9 +1,11 @@
+using Meshstead.Circles;
+
 namespace Meshstead;
 
 /// <summary>
 /// Who may see what a turn puts out: its reply, and each tool result. Every output carries the tags of everything the
 /// turn has read so far, on top of its own; and once the turn has read a record scoped to something other than its room
-/// or circle (a person's own workspace, say), the output is only for the people the turn spoke to.
+/// or circle (a person's own workspace, say), the output is only for those people the turn spoke to who may see it.
 /// </summary>
 public static class TurnOutputs
 {
@@ -16,17 +18,23 @@ public static class TurnOutputs
 
     /// <summary>
     /// <paramref name="own"/>, the visibility the output has by itself, with <paramref name="read"/> (the tags of what
-    /// the turn has read) added. When <paramref name="readPrivate"/>, an output as wide as the turn's room or its circle
-    /// (both hold the whole audience) is narrowed to exactly the turn's audience: the speaker, shared with everyone else
-    /// the turn spoke to. Any other scope (a person's, another room's) is kept as the tool gave it, with its shares cut
-    /// to the audience. Nothing here widens <paramref name="own"/>.
+    /// the turn has read) added. When <paramref name="readPrivate"/>, it is for exactly those of the turn's audience who
+    /// may see it by itself (<see cref="VisibilityPolicy.CanSee"/> against <paramref name="circle"/>): the speaker's,
+    /// or the first such person's when the speaker may not, shared with the rest of them. When none may, nobody may.
+    /// So a circle output that is not guest-visible is never shared with a guest, and another room's output only with
+    /// those of the audience in that room. Nothing here widens <paramref name="own"/>.
     /// </summary>
-    public static Visibility For(Visibility own, TurnContext ctx, IEnumerable<string> read, bool readPrivate)
+    public static Visibility For(Visibility own, TurnContext ctx, IEnumerable<string> read, bool readPrivate, CircleSnapshot circle)
     {
-        var tags = own.Tags.Concat(read).ToHashSet(StringComparer.Ordinal);
-        if (!readPrivate) return own with { Tags = tags };
-        if (own.Scope == Scope.Room(ctx.Room) || own.Scope == Scope.Circle(ctx.Circle))
-            return new Visibility(Scope.Person(ctx.Speaker), tags, ctx.Audience.Where(p => p != ctx.Speaker).ToHashSet(), false);
-        return own with { Tags = tags, SharedWith = own.SharedWith.Where(ctx.Audience.Contains).ToHashSet() };
+        var tagged = own with { Tags = own.Tags.Concat(read).ToHashSet(StringComparer.Ordinal) };
+        if (!readPrivate) return tagged;
+        var viewers = ctx.Audience.Where(p => VisibilityPolicy.CanSee(p, tagged, circle)).OrderBy(p => p.Value).ToList();
+        if (viewers.Count == 0) return Nobody(ctx, tagged.Tags);
+        var holder = viewers.Contains(ctx.Speaker) ? ctx.Speaker : viewers[0];
+        return new Visibility(Scope.Person(holder), tagged.Tags, viewers.Where(p => p != holder).ToHashSet(), false);
     }
+
+    /// <summary>Visible to no person: an agent's scope with no shares.</summary>
+    public static Visibility Nobody(TurnContext ctx, IEnumerable<string> tags) =>
+        new(Scope.Agent(ctx.Agent), tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>(), false);
 }

@@ -146,9 +146,9 @@ public static class DecideNextHandler
         {
             timeout.CancelAfter(settings.Timeout);
 
-            // The turn keeps its own steps' words only while it has read nothing private: after that, someone who joined
-            // since its last step would be shown them.
-            var ownTurnExempt = !record.ReadPrivate;
+            // The turn keeps its own steps' words. A pinned turn's audience never gains anyone, so always; a turn from
+            // before pinning only while it has read nothing private: after that, someone who joined since would be shown them.
+            var ownTurnExempt = record.Audience is not null || !record.ReadPrivate;
             var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, circle, timeout.Token, ownTurnExempt ? ctx.Turn : null);
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: optional);
             var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);
@@ -286,7 +286,7 @@ public static class DecideNextHandler
         if (calls.Count > 0)
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags,
-                readPrivate, ToolSends.AudienceHasGuest(ctx, circle), now, Live, writer, notifier, settings, logger, ct, FailAsync);
+                readPrivate, circle, ToolSends.AudienceHasGuest(ctx, circle), now, Live, writer, notifier, settings, logger, ct, FailAsync);
             return;
         }
 
@@ -304,7 +304,7 @@ public static class DecideNextHandler
             UnpostedText: reply is null ? unposted : null, ReadPrivate: readPrivate);
         // The reply carries what the turn has read, as its tool results do (TurnOutputs).
         var said = TurnOutputs.For(Visibility.Of(Scope.Room(ctx.Room)), ctx, ToolSends.SourceTags(record, sourceTags),
-            ToolSends.ReadPrivate(record, readPrivate));
+            ToolSends.ReadPrivate(record, readPrivate), circle);
         var posted = reply is null ? null : new MessagePosted(
             Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Circle.Value,
             AuthorKind.Agent, ctx.Agent.Value, reply,
@@ -427,7 +427,7 @@ public static class DecideNextHandler
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage usage,
-        List<string> sourceTags, bool readPrivate, bool audienceHasGuest, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
+        List<string> sourceTags, bool readPrivate, CircleSnapshot circle, bool audienceHasGuest, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail)
     {
         var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
@@ -451,7 +451,7 @@ public static class DecideNextHandler
                 var read = ToolSends.SourceTags(w.Record, sourceTags);
                 var narrow = ToolSends.ReadPrivate(w.Record, readPrivate);
                 // A refusal's words are fixed, but they can name the tool the model asked for: they carry what the turn read too.
-                var refusedVisibility = TurnOutputs.For(Visibility.Of(Scope.Room(ctx.Room)), ctx, read, narrow);
+                var refusedVisibility = TurnOutputs.For(Visibility.Of(Scope.Room(ctx.Room)), ctx, read, narrow, circle);
 
                 // Which calls are refused is decided first, so the decision can say when the calls it sends end.
                 var refusals = requested.Select((call, i) =>

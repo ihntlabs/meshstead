@@ -36,9 +36,12 @@ public interface ITurnEvent
 /// <summary>
 /// A turn claimed its thread. <see cref="At"/> is when, from the turn runner's clock; it is null only on
 /// events written before turns had a lease, and such a turn counts as expired. <see cref="NamedPlainly"/>:
-/// the agent was named without <c>@</c>, so it may be talked about.
+/// the agent was named without <c>@</c>, so it may be talked about. <see cref="Audience"/>: the room's people when the
+/// turn started; the turn speaks to them, less anyone who has left since, for its whole life
+/// (TurnContextBuilder, in the agent module). Null on a start written before audiences were pinned.
 /// </summary>
-public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required, DateTimeOffset? At = null, bool NamedPlainly = false) : ITurnEvent;
+public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required, DateTimeOffset? At = null, bool NamedPlainly = false,
+    List<Guid>? Audience = null) : ITurnEvent;
 
 /// <summary>
 /// A turn found its thread held by another turn and waits for it, in arrival order. It carries everything

@@ -68,7 +68,9 @@ public static class RunTurnHandler
         var claim = await ThreadClaim.TakeAsync(writer, cmd.ThreadId, ctx.Turn.Value, ClaimKind.Start, cmd, async w =>
         {
             var now = clock.GetUtcNow();
-            w.Stream.AppendOne(new TurnStarted(ctx.Turn.Value, ctx.Speaker.Value, ctx.Agent.Value, cmd.TriggerMessageId, cmd.Mode, now, cmd.NamedPlainly));
+            // The audience is pinned here, when the turn starts: who it speaks to for the rest of its life.
+            w.Stream.AppendOne(new TurnStarted(ctx.Turn.Value, ctx.Speaker.Value, ctx.Agent.Value, cmd.TriggerMessageId, cmd.Mode, now, cmd.NamedPlainly,
+                [.. ctx.Audience.Select(p => p.Value).Order()]));
             await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, ctx.Turn.Value, 1));
             await w.Outbox.ScheduleAsync(new CheckTurn(cmd.ThreadId, ctx.Turn.Value), now + lease);
         }, settings, clock, logger, ct);

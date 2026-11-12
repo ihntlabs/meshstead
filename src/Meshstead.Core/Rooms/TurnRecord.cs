@@ -53,6 +53,11 @@ public sealed class TurnRecord
     /// (<see cref="TurnStepDecided.ReadPrivate"/>): from then on what the turn puts out is only for its audience.
     /// </summary>
     public bool ReadPrivate { get; set; }
+    /// <summary>
+    /// Who the turn speaks to: the room's people when it started (<see cref="TurnStarted.Audience"/>). Null for a turn
+    /// started before audiences were pinned, which speaks to the room as it is at each step.
+    /// </summary>
+    public List<Guid>? Audience { get; set; }
 }
 
 /// <summary>A tool call a turn asked for and has not seen the end of.</summary>
@@ -103,6 +108,7 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.Speaker = s.Speaker;
                 snapshot.TriggerMessageId = s.TriggerMessageId;
                 snapshot.NamedPlainly = s.NamedPlainly;
+                snapshot.Audience = s.Audience is null ? null : [.. s.Audience];
                 snapshot.LastActivityAt = s.At;
                 snapshot.Status = TurnStatus.Started;
                 break;

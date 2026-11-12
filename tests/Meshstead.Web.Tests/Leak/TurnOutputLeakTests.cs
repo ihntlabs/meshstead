@@ -196,11 +196,14 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
     /// Jeff alone in a room: step 1 reads his workspace (the code), step 2 says it and passes it on, then step 3. With
     /// <paramref name="amandaJoins"/>, Amanda is added while step 2's command runs. Returns step 3's prompt.
     /// </summary>
+    private Guid _thread, _jeff, _amanda;
+
     private async Task<IList<ChatMessage>> ThirdStepAsync(bool amandaJoins)
     {
         var fam = await FamilyAsync();
         var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
+        (_thread, _jeff, _amanda) = (thread, fam.Jeff, fam.Amanda);
         f.Sandbox.OnRun = (_, request) =>
         {
             if (request.Command.StartsWith("echo", StringComparison.Ordinal) && amandaJoins)
@@ -219,9 +222,15 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task someone_who_joins_mid_turn_is_not_shown_what_the_turn_said_after_a_private_read()
     {
+        // Since Task 12c the turn speaks only to who it started with, so step 3 is Jeff's alone and keeps its own words;
+        // what Amanda must not get is anything the turn puts out.
         var third = (await ThirdStepAsync(amandaJoins: true)).Everything().ToList();
 
-        third.ShouldNotContain(t => t.Contains("9090") || t.Contains("code-9191") || t.Contains("code-9292"));
+        third.ShouldContain(t => t.Contains("code-9191"));
+        var reply = (await f.AgentMessagesAsync(_thread)).Single(m => m.Text == "done");
+        reply.Scope.ShouldBe($"person:{_jeff}");
+        reply.SharedWith.ShouldBeEmpty();
+        (await f.MessagesAsync(_amanda, _thread)).Texts().ShouldNotContain("done");
     }
 
     [Fact]

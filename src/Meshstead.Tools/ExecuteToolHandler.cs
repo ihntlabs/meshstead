@@ -25,6 +25,14 @@ public static class ExecuteToolHandler
     public static async Task<object> Handle(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
     {
+        var answer = await AnswerAsync(cmd, registry, settings, store, scopes, clock, logger, ct);
+        // A turn that has read something private: the answer is only for those it spoke to who may see it.
+        return answer is ToolExecuted done && cmd.ReadPrivate ? await NarrowedAsync(done, cmd, scopes, logger, ct) : answer;
+    }
+
+    private static async Task<object> AnswerAsync(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
+        IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
+    {
         // Read with care: everything that can fail is inside the try, so that even a malformed message is answered.
         var room = Visibility.Of(Scope.Room(new RoomId(cmd.Context?.Room ?? Guid.Empty)));
         var name = cmd.Call.Tool;
@@ -262,18 +270,45 @@ public static class ExecuteToolHandler
         $"{tool} may or may not have finished: it was interrupted. Check before trying again.";
 
     /// <summary>
-    /// The answer, on every path. Its visibility is the tool's own plus what the turn has read (<see cref="TurnOutputs"/>):
-    /// a result can echo its arguments, and they came from that. A message whose context can't be read gets the tags alone.
+    /// The answer, on every path. Its visibility is the tool's own plus the tags of what the turn has read: a result can
+    /// echo its arguments, and they came from that. A turn that has read something private narrows it on the way out
+    /// (<see cref="NarrowedAsync"/>).
     /// </summary>
     private static ToolExecuted Reply(ExecuteTool cmd, ToolOutcome outcome, string content, Visibility own, bool truncated = false)
     {
-        var read = cmd.SourceTags ?? [];
-        var visibility = ContextOf(cmd) is { } ctx
-            ? TurnOutputs.For(own, ctx, read, cmd.ReadPrivate)
-            : own with { Tags = own.Tags.Concat(read).ToHashSet(StringComparer.Ordinal) };
-        return new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, visibility.Scope.ToString(),
-            [.. visibility.Tags.Order(StringComparer.Ordinal)], [.. visibility.SharedWith.Select(p => p.Value).Order()],
-            visibility.GuestVisible, truncated);
+        var visibility = own with { Tags = own.Tags.Concat(cmd.SourceTags ?? []).ToHashSet(StringComparer.Ordinal) };
+        return With(new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, "", [], [], false, truncated), visibility);
+    }
+
+    private static ToolExecuted With(ToolExecuted done, Visibility visibility) => done with
+    {
+        Scope = visibility.Scope.ToString(),
+        Tags = [.. visibility.Tags.Order(StringComparer.Ordinal)],
+        SharedWith = [.. visibility.SharedWith.Select(p => p.Value).Order()],
+        GuestVisible = visibility.GuestVisible,
+    };
+
+    /// <summary>
+    /// <paramref name="done"/> for exactly those the turn spoke to who may see it by itself (<see cref="TurnOutputs"/>),
+    /// judged against the circle as it is now. When the circle can't be read, it is visible to nobody. A message too
+    /// malformed to give a context is answered as it is: its answer is fixed text.
+    /// </summary>
+    private static async Task<ToolExecuted> NarrowedAsync(ToolExecuted done, ExecuteTool cmd, IServiceScopeFactory scopes, ILogger logger, CancellationToken ct)
+    {
+        if (ContextOf(cmd) is not { } ctx || !Scope.TryParse(done.Scope, out var scope)) return done;
+        var own = new Visibility(scope, done.Tags.ToHashSet(StringComparer.Ordinal), done.SharedWith.Select(p => new PersonId(p)).ToHashSet(), done.GuestVisible);
+        try
+        {
+            await using var s = scopes.CreateAsyncScope();
+            var circle = await s.ServiceProvider.GetRequiredService<Meshstead.Circles.ICircleSnapshotSource>().GetAsync(ctx.Circle, ct);
+            return With(done, TurnOutputs.For(own, ctx, [], readPrivate: true, circle));
+        }
+        catch (Exception e)
+        {
+            logger.LogError(e, "Who may see the answer of tool call {CallId} for turn {TurnId} could not be decided; it is kept from everyone",
+                cmd.Call.CallId, cmd.TurnId);
+            return With(done, TurnOutputs.Nobody(ctx, own.Tags));
+        }
     }
 
     /// <summary>The call's turn, or null for a message too malformed to say (it is answered all the same).</summary>

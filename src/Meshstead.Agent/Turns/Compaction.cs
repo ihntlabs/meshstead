@@ -210,22 +210,24 @@ public static class CompactionInput
     }
 
     /// <summary>
-    /// Every tag on what a summary is built from: the messages up to <paramref name="upTo"/>, the readable results of
-    /// the steps up to it (cleared from the input, but their content may still show through the conversation), and
-    /// the summary being folded in.
-    /// </summary>
-    /// <summary>
     /// Whether what the summary is built from (up to <paramref name="upTo"/>) holds a record scoped to something other
-    /// than the turn's room or circle, judged as <see cref="Tags"/> collects tags; or the summary folded in did.
+    /// than the turn's room or circle, judged as <see cref="Tags"/> collects tags; or a step whose own prompt did
+    /// (<see cref="TurnStepRecord.ReadPrivate"/>: what it said may carry it); or the summary folded in did.
     /// </summary>
     public static bool ReadPrivate(IReadOnlyList<PromptEntry> woven, long upTo, bool previous, TurnContext ctx)
     {
         var version = Versions(woven);
         return previous || woven.Where(e => version(e) <= upTo).Any(e => e.Message is { } m
             ? TurnOutputs.IsPrivate(m.Scope, ctx)
-            : e.Step!.Calls.Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null }).Any(c => TurnOutputs.IsPrivate(c.Scope, ctx)));
+            : e.Step!.ReadPrivate
+              || e.Step.Calls.Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null }).Any(c => TurnOutputs.IsPrivate(c.Scope, ctx)));
     }
 
+    /// <summary>
+    /// Every tag on what a summary is built from: the messages up to <paramref name="upTo"/>, the readable results of
+    /// the steps up to it (cleared from the input, but their content may still show through the conversation), and
+    /// the summary being folded in.
+    /// </summary>
     public static List<string> Tags(IReadOnlyList<PromptEntry> woven, long upTo, IEnumerable<string>? previous)
     {
         var version = Versions(woven);

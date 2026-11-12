@@ -135,6 +135,13 @@ public class CompactionTests
         CompactionInput.ReadPrivate(withPrivate, upTo: 2, previous: false, ctx).ShouldBeTrue();
         // Past the boundary, it is not in the summary.
         CompactionInput.ReadPrivate(withPrivate, upTo: 1, previous: false, ctx).ShouldBeFalse();
+
+        // A step whose own prompt held something private: what it said may carry it, though nothing private is shown here.
+        var step = new TurnStepRecord { Version = 2, Agent = "jules", Text = "said", ReadPrivate = true,
+            Calls = [new StepCall { CallId = "c1", Tool = "echo_tool", ArgumentsJson = "{}", State = StepCallState.Done, Content = "x", Scope = $"room:{room.Value}" }] };
+        CompactionInput.ReadPrivate([Scoped(1, $"room:{room.Value}"), new(null, step)], upTo: 2, previous: false, ctx).ShouldBeTrue();
+        step.ReadPrivate = false;
+        CompactionInput.ReadPrivate([Scoped(1, $"room:{room.Value}"), new(null, step)], upTo: 2, previous: false, ctx).ShouldBeFalse();
     }
 
     [Fact]
