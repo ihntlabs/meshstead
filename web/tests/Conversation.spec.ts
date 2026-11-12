@@ -24,6 +24,9 @@ const a1 = {
   canDeny: true,
   requestedAt: '2026-11-10T12:00:00Z',
   expiresAt: '2026-11-11T12:00:00Z',
+  canAllowTurn: false,
+  canAlwaysAllow: false,
+  standingLabel: null as string | null,
 }
 const a2 = { ...a1, turnId: 'u2', callId: 'c2' }
 
@@ -60,13 +63,27 @@ describe('Conversation', () => {
     const approveSpy = vi.spyOn(chat, 'approve')
     const denySpy = vi.spyOn(chat, 'deny')
 
-    await button(wrapper, 'Approve').trigger('click')
+    await button(wrapper, 'Approve once').trigger('click')
     await button(wrapper, "Don't allow").trigger('click')
     await flush()
 
     expect(approveSpy).toHaveBeenCalledWith(a1)
     expect(denySpy).toHaveBeenCalledWith(a2)
-    expect(wrapper.findAll('button').map((b) => b.text())).not.toContain('Approve')
+    expect(wrapper.findAll('button').map((b) => b.text())).not.toContain('Approve once')
+  })
+
+  it('allow_for_this_reply_and_always_allow_reach_the_store_with_their_modes', async () => {
+    const wide = { ...a1, canAllowTurn: true, canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }
+    const { pinia, chat } = withStore([wide])
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const approveSpy = vi.spyOn(chat, 'approve').mockResolvedValue(undefined)
+
+    await button(wrapper, 'Allow for this reply').trigger('click')
+    await button(wrapper, 'Always allow').trigger('click')
+    await button(wrapper, 'Approve once').trigger('click')
+
+    // A mislabelled click that became a standing rule is the failure that matters: pin each mode exactly.
+    expect(approveSpy.mock.calls).toEqual([[wide, 'turn'], [wide, 'always'], [wide]])
   })
 
   it('the_card_is_disabled_while_the_decision_is_in_flight', async () => {
@@ -74,10 +91,10 @@ describe('Conversation', () => {
     const { pinia } = withStore([a1])
     const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
 
-    await button(wrapper, 'Approve').trigger('click')
+    await button(wrapper, 'Approve once').trigger('click')
     await flush()
 
-    expect(button(wrapper, 'Approve').attributes('disabled')).toBeDefined()
+    expect(button(wrapper, 'Approve once').attributes('disabled')).toBeDefined()
     expect(button(wrapper, "Don't allow").attributes('disabled')).toBeDefined()
   })
 })

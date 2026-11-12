@@ -31,6 +31,11 @@ export const listUsage = (days = 30) => api<UsageRow[]>(`/api/admin/usage?days=$
 export type SandboxView = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null }
 export const getSandbox = () => api<SandboxView>('/api/admin/sandbox')
 
+/** `label` is null for a rule on something the admin can't see; `where` then says so in words. */
+export type AdminStandingApproval = { id: string; ownerName: string; tool: string; label: string | null; where: string; createdAt: string }
+export const listAllStandingApprovals = () => api<AdminStandingApproval[]>('/api/admin/standing-approvals')
+export const takeBackStandingApproval = (id: string) => api(`/api/admin/standing-approvals/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
 export const listGroupRooms = () => api<Room[]>('/api/admin/rooms')
 export const createGroupRoom = (name: string, people: string[], agents: string[]) =>
   api<{ roomId: string }>('/api/rooms', { method: 'POST', body: { name, people, agents } })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Activity, Box, ChevronsUpDown, KeyRound, LogOut, Settings2, Sparkles, Users } from '@lucide/vue'
+import { Activity, Box, ChevronsUpDown, KeyRound, LogOut, Settings2, ShieldCheck, Sparkles, Users } from '@lucide/vue'
 import { computed } from 'vue'
 import { RouterLink, useRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
@@ -48,6 +48,7 @@ const adminLinks = [
   { to: '/admin/rooms', label: 'Shared rooms', icon: Settings2 },
   { to: '/admin/usage', label: 'Usage', icon: Activity },
   { to: '/admin/sandbox', label: 'Sandbox', icon: Box },
+  { to: '/admin/approvals', label: 'Always allowed', icon: ShieldCheck },
 ]
 </script>
 
@@ -67,6 +68,15 @@ const adminLinks = [
     </div>
 
     <div class="flex flex-col gap-0.5 border-t border-sidebar-border px-2 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+      <RouterLink
+        v-if="session.me"
+        to="/settings/approvals"
+        class="group/link flex min-h-10 items-center gap-3 rounded-xl px-3 text-sm text-sidebar-foreground transition-colors hover:bg-sidebar-accent/70 pointer-coarse:min-h-11"
+        active-class="bg-sidebar-accent font-semibold text-primary shadow-soft"
+      >
+        <ShieldCheck class="size-4 opacity-75 transition-transform group-hover/link:scale-110" />
+        Always allowed
+      </RouterLink>
       <nav v-if="session.me?.role === 'Admin'" class="flex flex-col gap-0.5" aria-label="Settings">
         <RouterLink
           v-for="link in adminLinks"
