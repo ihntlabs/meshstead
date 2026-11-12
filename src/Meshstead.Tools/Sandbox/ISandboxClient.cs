@@ -55,7 +55,9 @@ public interface ISandboxClient
     /// <summary>
     /// One file from the workspace's <c>outputs/</c> folder. <paramref name="pathInOutputs"/> is the path inside it, without
     /// the <c>outputs/</c> prefix. Null when there is nothing at that path; a refusal (a link, a folder, too large) throws
-    /// <see cref="SandboxUnavailableException"/> with the sandbox's title. The caller disposes the result.
+    /// <see cref="SandboxUnavailableException"/> with the sandbox's title. The caller disposes the result. Errors reading the
+    /// body (<see cref="IOException"/>, <see cref="HttpRequestException"/>) are not mapped: the caller bounds the read by
+    /// time and counts the bytes against <see cref="SandboxExport.Size"/>.
     /// </summary>
     Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct);
 }

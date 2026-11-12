@@ -104,6 +104,12 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// other 404 is a sandbox that has no export route, which says it is older than the core. A 400 is the sandbox's own
     /// title. The size is the <c>Content-Length</c>, and an answer without one, or larger than asked for, is refused.
     /// </summary>
+    /// <remarks>
+    /// Only the wait for the headers is mapped and bounded. Reading the body is the caller's: a failure partway
+    /// (<see cref="IOException"/>, <see cref="HttpRequestException"/>) reaches it as it is, unmapped, and a stalled body
+    /// waits for ever. The caller must bound the read by time (its own token) and count the bytes it reads against
+    /// <see cref="SandboxExport.Size"/>, since the size is only what the sandbox said.
+    /// </remarks>
     public Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct) =>
         Send(HttpMethod.Get,
             $"v1/workspaces/{Segment(workspace)}/exports?{ExportQuery.Path}={Segment(pathInOutputs)}&{ExportQuery.Max}={maxBytes.ToString(CultureInfo.InvariantCulture)}",

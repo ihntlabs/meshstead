@@ -203,6 +203,77 @@ public class SandboxClientExportTests
         await Should.ThrowAsync<OperationCanceledException>(() => call);
     }
 
+    [Theory]
+    [InlineData("nothing there", HttpStatusCode.NotFound)]
+    [InlineData("older sandbox", HttpStatusCode.NotFound)]
+    [InlineData("refused", HttpStatusCode.BadRequest)]
+    [InlineData("server error", HttpStatusCode.InternalServerError)]
+    [InlineData("over the most", HttpStatusCode.OK)]
+    [InlineData("no size", HttpStatusCode.OK)]
+    public async Task a_refused_export_releases_the_response(string case_, HttpStatusCode status)
+    {
+        // An unread body held open would keep a pooled connection: every way out but a good export disposes the response.
+        var body = Encoding.UTF8.GetBytes($$"""{"title":"{{(case_ == "nothing there" ? ExportProblems.NothingThere : "x")}}"}""");
+        var content = case_ switch
+        {
+            "over the most" => new Tracked(new byte[2000], "application/octet-stream"),
+            "no size" => new Tracked(new NoLength(new byte[10]), "application/octet-stream"),
+            _ => new Tracked(body, "application/problem+json"),
+        };
+        var client = Client(new Stub((_, _) => Task.FromResult(new HttpResponseMessage(status) { Content = content })));
+
+        try
+        {
+            var export = await client.ExportAsync("w1", "a.bin", 1000, default);
+            export.ShouldBeNull();
+            case_.ShouldBe("nothing there");
+        }
+        catch (SandboxUnavailableException)
+        {
+            case_.ShouldNotBe("nothing there");
+        }
+
+        content.Disposed.ShouldBeTrue($"'{case_}' left the response open");
+    }
+
+    [Fact]
+    public async Task a_good_export_keeps_the_response_until_it_is_disposed()
+    {
+        var content = new Tracked(new byte[10], "application/octet-stream");
+        var client = Client(new Stub((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content })));
+
+        var export = (await client.ExportAsync("w1", "a.bin", 1000, default)).ShouldNotBeNull();
+        content.Disposed.ShouldBeFalse("the body is still to be read");
+        (await ReadAll(export.Content)).Length.ShouldBe(10);
+        content.Disposed.ShouldBeFalse("reading it to the end is not disposing it");
+
+        await export.DisposeAsync();
+        content.Disposed.ShouldBeTrue();
+    }
+
+    private static async Task<byte[]> ReadAll(Stream stream)
+    {
+        using var copy = new MemoryStream();
+        await stream.CopyToAsync(copy);
+        return copy.ToArray();
+    }
+
+    /// <summary>A body that records being disposed (the response disposes its content).</summary>
+    private sealed class Tracked : StreamContent
+    {
+        public Tracked(byte[] bytes, string type) : this(new MemoryStream(bytes), type) { }
+
+        public Tracked(Stream stream, string type) : base(stream) => Headers.ContentType = new MediaTypeHeaderValue(type);
+
+        public bool Disposed { get; private set; }
+
+        protected override void Dispose(bool disposing)
+        {
+            Disposed = true;
+            base.Dispose(disposing);
+        }
+    }
+
     private static SandboxClient Client(Stub stub, TimeProvider? time = null)
     {
         var http = new HttpClient(stub, disposeHandler: false)

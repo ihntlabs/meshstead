@@ -23,7 +23,7 @@ static class SandboxApi
     public const string IsALink = ExportProblems.IsALink;
     public const string TooLarge = ExportProblems.TooLarge;
     public const string Changed = ExportProblems.Changed;
-    public static readonly string BadMax = $"The most to share must be between 1 and {SandboxLimits.MaxExportBytes} bytes.";
+    public static readonly string BadMax = ExportProblems.BadMax;
 
     /// <summary>A write's stdout and stderr are only mkdir's and cat's complaints.</summary>
     private const int WriteOutputBytes = 64 * 1024;

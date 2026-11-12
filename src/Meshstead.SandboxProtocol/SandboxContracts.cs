@@ -105,4 +105,5 @@ public static class ExportProblems
     public const string IsALink = "That is a link. Links aren't followed: share the file itself.";
     public const string TooLarge = "The file is larger than the most that can be shared.";
     public const string Changed = "The file changed while it was being shared. Try again.";
+    public static readonly string BadMax = $"The most to share must be between 1 and {SandboxLimits.MaxExportBytes} bytes.";
 }

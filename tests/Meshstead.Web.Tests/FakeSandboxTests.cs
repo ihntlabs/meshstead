@@ -164,6 +164,44 @@ public class FakeSandboxTests
     }
 
     [Fact]
+    public async Task the_fake_checks_an_export_as_the_real_route_does()
+    {
+        var sandbox = new FakeSandbox();
+        sandbox.Bytes["w"] = new() { ["outputs/sub/real.bin"] = [7], ["outputs/linked/inside.bin"] = [8] };
+        sandbox.Files["w"] = new() { ["outputs/notes.md"] = "hi" };
+        sandbox.Links.Add(("w", "outputs/linked"));
+
+        async Task<string> Refused(string path, long max = 1000) =>
+            (await Should.ThrowAsync<SandboxUnavailableException>(() => sandbox.ExportAsync("w", path, max, default))).Message;
+        string Said(string title) => $"{SandboxClient.Refused} {title}";
+
+        // The most: 1 to the sandbox's cap, with the sandbox's own title.
+        (await Refused("notes.md", 0)).ShouldBe(Said(ExportProblems.BadMax));
+        (await Refused("notes.md", -1)).ShouldBe(Said(ExportProblems.BadMax));
+        (await Refused("notes.md", SandboxLimits.MaxExportBytes + 1L)).ShouldBe(Said(ExportProblems.BadMax));
+        await using (await sandbox.ExportAsync("w", "notes.md", SandboxLimits.MaxExportBytes, default)) { }
+        await using (await sandbox.ExportAsync("w", "notes.md", 2, default)) { }
+
+        // The path, by SandboxPath's rules: not empty, not above or outside the workspace, no dash, no backslash.
+        foreach (var bad in new[] { "../x", "/etc/passwd", "~/x", "a\\b", "-rf", "sub/../../x", new string('a', 513) })
+        {
+            SandboxPath.TryNormalize(bad, out _, out var why).ShouldBeFalse(bad);
+            (await Refused(bad)).ShouldBe(Said(why));
+        }
+        // Empty, "." and a folder are not files.
+        foreach (var notFile in new[] { "", " ", ".", "./", "sub", "sub/" })
+            (await Refused(notFile)).ShouldBe(Said(ExportProblems.NotAFile), $"'{notFile}'");
+
+        // An unnormalised path finds the same file as its normal form.
+        await using (var export = (await sandbox.ExportAsync("w", "./sub//real.bin", 1000, default)).ShouldNotBeNull())
+            (await ReadAll(export.Content)).ShouldBe([7]);
+
+        // A link anywhere on the way is refused: a folder that is a link too, not only a file.
+        (await Refused("linked/inside.bin")).ShouldBe(Said(ExportProblems.IsALink));
+        (await Refused("linked")).ShouldBe(Said(ExportProblems.IsALink));
+    }
+
+    [Fact]
     public async Task an_export_can_be_wrapped_to_fail_partway_and_reset_clears_it()
     {
         var sandbox = new FakeSandbox();
