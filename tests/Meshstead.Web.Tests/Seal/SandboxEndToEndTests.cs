@@ -376,6 +376,9 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         var p = await PeopleAsync();
         await WriteAsync(p.Jeff, p.JeffThread, "a.txt", "one");
         await WriteAsync(p.Jeff, p.JeffThread, "b.txt", "two");
+        // A folder really named "-delete": without it the sandbox's script stops at "no such folder" before find runs,
+        // and neither the path rule nor the "./" before a path would be tested.
+        (await RunAsync(p.Jeff, p.JeffThread, "mkdir -- -delete")).Tool.Content.ShouldBe("exit 0");
 
         var asked = await SayAsync(p.Jeff, p.JeffThread, Tool("list_files", new { path = "-delete" }));
 
@@ -383,6 +386,7 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         var listing = await ListAsync(p.Jeff, p.JeffThread);
         ShouldList(listing, "a.txt");
         ShouldList(listing, "b.txt");
+        ShouldList(listing, "-delete/");
     }
 
     [Fact]
