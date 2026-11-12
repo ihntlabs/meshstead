@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHub } from '@/shared/realtime/hub'
+import { keys } from '@/shared/query/keys'
+import { fakeHubConnection, testQueryClient } from './helpers'
 
 /** A stand-in for @microsoft/signalr's HubConnection: just the surface createHub uses. */
 function fakeConnection() {
@@ -46,5 +48,66 @@ describe('chat hub connection', () => {
     connection.drop()
     await vi.advanceTimersByTimeAsync(60_000)
     expect(connection.start).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('hub events and cached server answers', () => {
+  const answer = { active: [], takenBack: [] }
+
+  it('a_rule_taken_back_makes_the_owners_list_stale_and_nothing_else', () => {
+    const queryClient = testQueryClient()
+    queryClient.setQueryData(keys.standingApprovals.mine(), answer)
+    queryClient.setQueryData(keys.standingApprovals.all(), [])
+    const connection = fakeHubConnection()
+    createHub({}, vi.fn(), { build: () => connection as never, queryClient })
+
+    connection.push('standingApprovalTakenBack', { ruleId: 'r1' })
+
+    expect(queryClient.getQueryState(keys.standingApprovals.mine())?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(keys.standingApprovals.all())?.isInvalidated).toBe(false)
+  })
+
+  it('an_automatic_reconnect_makes_every_answer_stale_and_still_tells_the_caller', () => {
+    const queryClient = testQueryClient()
+    queryClient.setQueryData(keys.standingApprovals.mine(), answer)
+    queryClient.setQueryData(keys.standingApprovals.all(), [])
+    const connection = fakeHubConnection()
+    const onReconnected = vi.fn()
+    createHub({}, onReconnected, { build: () => connection as never, queryClient })
+
+    connection.reconnect()
+
+    expect(queryClient.getQueryState(keys.standingApprovals.mine())?.isInvalidated).toBe(true)
+    expect(queryClient.getQueryState(keys.standingApprovals.all())?.isInvalidated).toBe(true)
+    expect(onReconnected).toHaveBeenCalledTimes(1)
+  })
+
+  it('a_restart_after_automatic_reconnect_gave_up_makes_every_answer_stale_too', async () => {
+    vi.useFakeTimers()
+    try {
+      const queryClient = testQueryClient()
+      queryClient.setQueryData(keys.standingApprovals.mine(), answer)
+      const connection = fakeHubConnection()
+      createHub({}, vi.fn(), { build: () => connection as never, queryClient })
+
+      connection.drop()
+      await vi.advanceTimersByTimeAsync(2_000)
+
+      expect(connection.start).toHaveBeenCalled()
+      expect(queryClient.getQueryState(keys.standingApprovals.mine())?.isInvalidated).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a_hub_without_a_query_client_still_works', async () => {
+    const connection = fakeHubConnection()
+    const onReconnected = vi.fn()
+    createHub({}, onReconnected, { build: () => connection as never })
+
+    connection.push('standingApprovalTakenBack', { ruleId: 'r1' })
+    connection.reconnect()
+
+    expect(onReconnected).toHaveBeenCalledTimes(1)
   })
 })

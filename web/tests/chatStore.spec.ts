@@ -1,6 +1,8 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChat } from '@/features/chat/store'
+import { queryClient } from '@/shared/query/client'
+import { createHub } from '@/shared/realtime/hub'
 import { flush, stubApi, stubApiDeferred } from './helpers'
 
 const fakeHub = { join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
@@ -120,5 +122,20 @@ describe('chat store', () => {
 
     // t2 keeps its own checkpoints; t1's late list never lands here.
     expect(chat.checkpoints).toEqual(t2)
+  })
+
+  it('the_chat_hub_is_built_with_the_apps_query_client_so_server_events_refresh_cached_answers', async () => {
+    vi.mocked(createHub).mockClear()
+    stubApi({
+      'GET /api/threads/t1/messages': { status: 200, body: [] },
+      'GET /api/threads/t1/approvals': { status: 200, body: [] },
+      'GET /api/threads/t1/checkpoints': { status: 200, body: [] },
+    })
+    const chat = useChat()
+
+    await chat.openThread('t1')
+
+    expect(createHub).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(createHub).mock.calls[0][2]).toMatchObject({ queryClient })
   })
 })

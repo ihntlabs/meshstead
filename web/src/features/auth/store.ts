@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { ApiError } from '@/shared/api/client'
+import { queryClient } from '@/shared/query/client'
 import { getSetupStatus } from '@/features/setup/api'
 import { getMe, type Me, signOut as apiSignOut } from './api'
 
@@ -28,6 +29,8 @@ export const useSession = defineStore('session', () => {
 
   async function signOut() {
     await apiSignOut()
+    // Cached answers belong to the person who asked. Showing one to whoever signs in next would leak it for a moment.
+    queryClient.clear()
     me.value = null
     meLoaded.value = true
   }

@@ -3,6 +3,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
+import { queryClient } from '@/shared/query/client'
 import { createHub } from '@/shared/realtime/hub'
 import * as chatApi from './api'
 import type {
@@ -334,6 +335,7 @@ export const useChat = defineStore('chat', () => {
         // Anything said while we were away arrives with the reload.
         if (currentThreadId.value) void openThread(currentThreadId.value, true)
       },
+      { queryClient },
     )
   }
 

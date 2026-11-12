@@ -2,13 +2,13 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import StandingApprovalsPage from '@/features/admin/pages/StandingApprovalsPage.vue'
-import { flush, type Route, stubApi } from './helpers'
+import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 type Row = { id: string; ownerName: string; tool: string; label: string | null; where: string; createdAt: string }
 
-async function mountPage(rows: Row[], revoke: Route = { status: 204 }) {
+async function mountPage(rows: Row[], revoke: Route = { status: 204 }, listing: Route = { status: 200, body: rows }) {
   const stub = stubApi({
-    'GET /api/admin/standing-approvals': { status: 200, body: rows },
+    'GET /api/admin/standing-approvals': listing,
     [`DELETE /api/admin/standing-approvals/${rows[0]?.id ?? 'none'}`]: revoke,
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
@@ -17,7 +17,7 @@ async function mountPage(rows: Row[], revoke: Route = { status: 204 }) {
   } satisfies Record<string, Route>)
   const pinia = createPinia()
   setActivePinia(pinia)
-  const wrapper = mount(StandingApprovalsPage, { global: { plugins: [pinia] }, attachTo: document.body })
+  const wrapper = mount(StandingApprovalsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, ...stub }
 }
@@ -84,5 +84,12 @@ describe('StandingApprovalsPage', () => {
 
     expect(wrapper.get('[data-error]').text()).toBe('You are not an admin.')
     expect(wrapper.findAll('tr[data-rule]')).toHaveLength(1)
+  })
+
+  it('a_failed_load_says_so_instead_of_claiming_nobody_has_allowed_anything', async () => {
+    const { wrapper } = await mountPage([], { status: 204 }, { status: 500, body: { title: 'The list could not be read.' } })
+
+    expect(wrapper.get('[data-error]').text()).toBe('The list could not be read.')
+    expect(wrapper.find('[data-empty]').exists()).toBe(false)
   })
 })

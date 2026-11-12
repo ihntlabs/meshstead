@@ -1,4 +1,6 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr'
+import type { QueryClient } from '@tanstack/vue-query'
+import { hubInvalidations } from '@/shared/query/hubInvalidation'
 
 export type HubHandlers = Record<string, (payload: never) => void>
 
@@ -6,6 +8,11 @@ type Options = {
   url?: string
   /** For tests: supply the connection instead of building a real one. */
   build?: () => HubConnection
+  /**
+   * The query client whose cached answers the hub's events make stale (see `hubInvalidation.ts` for which events do what).
+   * After any reconnect every cached answer is made stale. Without it the hub only calls the handlers it was given.
+   */
+  queryClient?: QueryClient
 }
 
 /** After automatic reconnect gives up (a sleeping phone, a server restart), keep trying at this pace. */
@@ -26,7 +33,15 @@ export function createHub(handlers: HubHandlers, onReconnected: () => void, opti
       .build()
 
   for (const [event, handler] of Object.entries(handlers)) connection.on(event, handler as (p: unknown) => void)
-  connection.onreconnected(() => onReconnected())
+
+  const invalidations = options.queryClient ? hubInvalidations(options.queryClient) : null
+  for (const event of invalidations?.events ?? []) connection.on(event, () => invalidations!.onEvent(event))
+  // Whichever way the connection came back, the caller re-joins what it had open and cached answers are refetched.
+  const reconnected = () => {
+    invalidations?.onReconnected()
+    onReconnected()
+  }
+  connection.onreconnected(reconnected)
 
   let stopped = false
   let starting: Promise<void> | null = null
@@ -46,7 +61,7 @@ export function createHub(handlers: HubHandlers, onReconnected: () => void, opti
       if (stopped || connection.state !== HubConnectionState.Disconnected) return
       try {
         await ensureStarted()
-        onReconnected()
+        reconnected()
       } catch {
         scheduleRestart(attempt + 1)
       }
