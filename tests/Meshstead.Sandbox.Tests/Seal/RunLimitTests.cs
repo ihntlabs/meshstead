@@ -203,11 +203,14 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
     {
         var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
         var clock = Stopwatch.StartNew();
-        await Run(":(){ :|:& };:", seconds: 10);
+        // setsid: the bomb leaves the command's process group, so the runner's group kill cannot end it first and the
+        // pid limit is what has to hold it. (Left in the group, a bomb sometimes dies with its command, which is safe but
+        // proves nothing about the limit; the full suite's load made that race flaky.)
+        await Run("setsid -f bash -c ':(){ :|:& };:' >/dev/null 2>&1 </dev/null", seconds: 10);
         clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(12));
 
-        // Control: the bomb outlived its command (its first shell returns at once) and holds the container at its limit,
-        // where nothing more can start. A model's next call comes seconds later; give the bomb that long to fill it.
+        // Control: the bomb outlived its command and holds the container at its limit, where nothing more can start.
+        // A model's next call comes seconds later; give the bomb that long to fill it.
         await Task.Delay(TimeSpan.FromSeconds(2));
         var pids = await Pids(id);
         pids.ShouldBeGreaterThan(podman.Settings(_prefix).PidsLimit / 2);
