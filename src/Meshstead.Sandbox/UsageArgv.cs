@@ -10,18 +10,23 @@ namespace Meshstead.Sandbox;
 /// nothing a request carries reaches the script.
 /// <para>
 /// The script walks from <c>/workspace</c> with <c>os.scandir</c> on directory descriptors, each opened relative to its
-/// parent with <c>O_RDONLY | O_DIRECTORY | O_NOFOLLOW</c>: a link is never followed, so it can neither lead the walk out of
-/// the workspace nor be counted twice. An entry is counted only when <c>is_file(follow_symlinks=False)</c> (a regular file:
-/// not a link, a folder, a FIFO or a socket). A folder it cannot open or read is skipped. It stops at the entry after the
-/// cap and says so. <c>-I -S</c> as <see cref="ExportArgv"/> has it: nothing the agent planted in the workspace runs.
+/// parent with <c>O_RDONLY | O_DIRECTORY | O_NOFOLLOW</c>. That open is the only thing that decides whether to descend: an
+/// entry that is not a regular file by <c>lstat</c> (<c>is_file(follow_symlinks=False)</c>, which is what is counted) is
+/// opened that way, and a link (<c>ELOOP</c>), a FIFO, a socket or a device (<c>ENOTDIR</c>) is refused by the open itself,
+/// before anything is read or waited for. So a link is never followed, whether it was a link when scandir listed it or was
+/// swapped in after, and it can neither lead the walk out of the workspace nor be counted twice. A folder it cannot open
+/// or read is skipped. It stops at the entry after the cap and says so. <c>-I -S</c> as <see cref="ExportArgv"/> has it:
+/// nothing the agent planted in the workspace runs.
 /// </para>
 /// </summary>
 static partial class UsageArgv
 {
     /// <summary>
     /// <c>sys.argv[1]</c> is the most entries (files, folders, links, anything) to look at. Prints <c>files bytes cut</c> on one
-    /// line, <c>cut</c> being 1 when there were more entries than that. The stack of open folders is one descriptor and one
-    /// iterator per level, so no depth hits the recursion limit; a tree too deep for the descriptors is cut, not fatal.
+    /// line, <c>cut</c> being 1 when there were more entries than that. The byte total never passes 10**18 - 1, so the line
+    /// always fits <see cref="Read"/> (sparse files can be far larger than the disk). The stack of open folders is one
+    /// descriptor and one iterator per level, so no depth hits the recursion limit; a tree too deep for the descriptors is
+    /// cut, not fatal.
     /// </summary>
     public const string Script = """
         import os, sys
@@ -53,16 +58,16 @@ static partial class UsageArgv
                 cut = 1
                 break
             try:
-                if entry.is_dir(follow_symlinks=False):
+                if entry.is_file(follow_symlinks=False):
+                    size = min(size + entry.stat(follow_symlinks=False).st_size, 10**18 - 1)
+                    files += 1
+                else:
                     child = os.open(entry.name, flags, dir_fd=fd)
                     try:
                         stack.append((child, os.scandir(child)))
                     except OSError:
                         os.close(child)
                         raise
-                elif entry.is_file(follow_symlinks=False):
-                    size += entry.stat(follow_symlinks=False).st_size
-                    files += 1
             except OSError as e:
                 if e.errno in (24, 23):
                     cut = 1

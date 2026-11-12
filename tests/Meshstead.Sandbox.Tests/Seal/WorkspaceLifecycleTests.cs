@@ -264,6 +264,32 @@ public sealed class WorkspaceLifecycleTests(PodmanFixture podman) : IAsyncLifeti
     }
 
     [Fact]
+    public async Task deleting_checkpoints_waits_for_a_restore_that_is_reading_one()
+    {
+        var hold = new HoldRestore();
+        var runner = await podman.StartRunnerAsync(_prefix, hold);
+        var id = NewId();
+        (await Bash("printf before > f", runner: runner)).ExitCode.ShouldBe(0);
+        (await Bash("printf after > f", checkpoint: id, runner: runner)).Checkpoint.ShouldBe(CheckpointState.Created);
+
+        // The restore is past its look at the archive and about to empty the workspace and unpack it.
+        var restoring = runner.RestoreAsync(_key, id, CancellationToken.None);
+        await hold.Reached.WaitAsync(TimeSpan.FromSeconds(30));
+        var deleting = runner.DeleteCheckpointsAsync(_key, [id], CancellationToken.None);
+
+        // The delete must not take the archive out from under it: it is still waiting after the time it needs.
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        deleting.IsCompleted.ShouldBeFalse("the delete ran while a restore was reading the checkpoint");
+
+        hold.Release();
+        (await restoring.WaitAsync(TimeSpan.FromSeconds(60))).ShouldBeTrue();
+        await deleting.WaitAsync(TimeSpan.FromSeconds(60));
+        (await Bash("cat f", runner: runner)).Stdout.ShouldBe("before");
+        // Control: once the restore is over the delete did its work.
+        (await runner.RestoreAsync(_key, id, CancellationToken.None)).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task deleting_checkpoints_of_a_workspace_that_has_none_is_fine_and_makes_nothing()
     {
         var fresh = PodmanFixture.NewKey();
@@ -283,8 +309,25 @@ public sealed class WorkspaceLifecycleTests(PodmanFixture podman) : IAsyncLifeti
 
     private static string NewId() => CheckpointId.ForTurn(Guid.NewGuid());
 
-    private Task<RunResult> Bash(string command, string key = null, string checkpoint = null, int seconds = 30, CancellationToken ct = default) =>
-        _runner.RunAsync(new RunSpec(key ?? _key, ["bash", "-lc", command], null, TimeSpan.FromSeconds(seconds), SandboxLimits.MaxOutputBytes, checkpoint), ct);
+    /// <summary>Stops a restore where it is about to empty the workspace, until released.</summary>
+    private sealed class HoldRestore : IRunnerDelays
+    {
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task Reached => _reached.Task;
+        public void Release() => _release.TrySetResult();
+        public Task BeforeContainerReadyAsync() => Task.CompletedTask;
+        public Task BeforeSnapshotAsync() => Task.CompletedTask;
+        public Task BeforeRestoreAsync()
+        {
+            _reached.TrySetResult();
+            return _release.Task;
+        }
+    }
+
+    private Task<RunResult> Bash(string command, string key = null, string checkpoint = null, int seconds = 30, CancellationToken ct = default,
+        PodmanSandboxRunner runner = null) =>
+        (runner ?? _runner).RunAsync(new RunSpec(key ?? _key, ["bash", "-lc", command], null, TimeSpan.FromSeconds(seconds), SandboxLimits.MaxOutputBytes, checkpoint), ct);
 
     private async Task<RunResult> RunThroughApi(HttpClient client, string command, string checkpoint = null)
     {

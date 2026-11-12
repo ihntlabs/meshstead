@@ -109,7 +109,6 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     public async Task<T> PreemptAsync<T>(string workspace, Func<Task<T>> work, CancellationToken ct, TimeSpan wait = default)
     {
         var w = For(workspace);
-        var start = time.GetTimestamp();
         HoldOut(w);
         try
         {
@@ -118,9 +117,10 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             {
                 if (wait > TimeSpan.Zero)
                 {
+                    // The grace starts here, not when another exclusive or preempt that came first let go of the lock.
                     Task drained;
                     lock (w) drained = w.InFlight == 0 ? Task.CompletedTask : (w.Drained ??= NewSignal()).Task;
-                    await EndsWithinAsync(drained, wait - time.GetElapsedTime(start), ct);
+                    await EndsWithinAsync(drained, wait, ct);
                 }
                 await w.Container.WaitAsync(ct);
                 try
