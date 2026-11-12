@@ -60,13 +60,13 @@ describe('Conversation', () => {
     const approveSpy = vi.spyOn(chat, 'approve')
     const denySpy = vi.spyOn(chat, 'deny')
 
-    await button(wrapper, 'Approve').trigger('click')
+    await button(wrapper, 'Approve once').trigger('click')
     await button(wrapper, "Don't allow").trigger('click')
     await flush()
 
     expect(approveSpy).toHaveBeenCalledWith(a1)
     expect(denySpy).toHaveBeenCalledWith(a2)
-    expect(wrapper.findAll('button').map((b) => b.text())).not.toContain('Approve')
+    expect(wrapper.findAll('button').map((b) => b.text())).not.toContain('Approve once')
   })
 
   it('the_card_is_disabled_while_the_decision_is_in_flight', async () => {
@@ -74,10 +74,10 @@ describe('Conversation', () => {
     const { pinia } = withStore([a1])
     const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
 
-    await button(wrapper, 'Approve').trigger('click')
+    await button(wrapper, 'Approve once').trigger('click')
     await flush()
 
-    expect(button(wrapper, 'Approve').attributes('disabled')).toBeDefined()
+    expect(button(wrapper, 'Approve once').attributes('disabled')).toBeDefined()
     expect(button(wrapper, "Don't allow").attributes('disabled')).toBeDefined()
   })
 })

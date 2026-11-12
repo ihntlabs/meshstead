@@ -9,9 +9,11 @@ import type {
   AgentSummary,
   Approval,
   ApprovalDecidedForYouEvent,
+  ApprovalMode,
   ApprovalRequestedEvent,
   ApprovalResolvedEvent,
   ChatMessage,
+  Checkpoint,
   Listening,
   ListeningChangedEvent,
   PersonSummary,
@@ -42,6 +44,8 @@ export const useChat = defineStore('chat', () => {
   const messages = ref<ChatMessage[]>([])
   const typing = ref<Typing[]>([])
   const approvals = ref<Approval[]>([])
+  const checkpoints = ref<Checkpoint[]>([])
+  const undoError = ref<string | null>(null)
   const failures = ref<Failure[]>([])
   // Tool events can arrive out of order: started and finished call ids per turn, so a late start can't stick a line.
   const startedCalls = new Map<string, Set<string>>()
@@ -117,6 +121,7 @@ export const useChat = defineStore('chat', () => {
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
     startedCalls.delete(e.turnId)
     finishedCalls.delete(e.turnId)
+    if (currentThreadId.value) void reloadCheckpoints(currentThreadId.value)
   }
 
   function onTurnFailed(e: TurnFailedEvent) {
@@ -126,6 +131,7 @@ export const useChat = defineStore('chat', () => {
     if (!typing.value.some((t) => t.turnId === e.turnId)) return
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
     failures.value.push({ turnId: e.turnId, message: e.message, detail: e.detail })
+    if (currentThreadId.value) void reloadCheckpoints(currentThreadId.value)
   }
 
   function onToolStarted(e: ToolStartedEvent) {
@@ -193,12 +199,46 @@ export const useChat = defineStore('chat', () => {
     if (fresh && currentThreadId.value === threadId) approvals.value = fresh
   }
 
-  async function approve(a: Approval) {
+  /** Re-reads the thread's checkpoints; a late answer never lands in a thread we've moved on from. */
+  async function reloadCheckpoints(threadId: string) {
+    const fresh = await chatApi.listCheckpoints(threadId).catch(() => null)
+    if (fresh && currentThreadId.value === threadId) checkpoints.value = fresh
+  }
+
+  /** Puts the turn's files back; on the server's own words when it can't. */
+  async function undo(c: Checkpoint) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    try {
+      await chatApi.undoCheckpoint(threadId, c.turnId)
+      undoError.value = null
+    } catch (e) {
+      undoError.value = e instanceof ApiError ? e.message : 'That could not be undone.'
+    } finally {
+      await reloadCheckpoints(threadId)
+    }
+  }
+
+  /** Puts back what the undo removed; only the latest undo, so it happens at once. */
+  async function redo(c: Checkpoint) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    try {
+      await chatApi.redoCheckpoint(threadId, c.turnId)
+      undoError.value = null
+    } catch (e) {
+      undoError.value = e instanceof ApiError ? e.message : 'That could not be redone.'
+    } finally {
+      await reloadCheckpoints(threadId)
+    }
+  }
+
+  async function approve(a: Approval, mode: ApprovalMode = 'once') {
     const threadId = currentThreadId.value
     if (!threadId) return
     pendingApprovals.value.add(`${a.turnId}:${a.callId}`)
     try {
-      await chatApi.grantApproval(threadId, a.turnId, a.callId)
+      await chatApi.grantApproval(threadId, a.turnId, a.callId, mode)
       approvals.value = approvals.value.filter((x) => !(x.turnId === a.turnId && x.callId === a.callId))
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : 'That could not be approved.')
@@ -284,6 +324,8 @@ export const useChat = defineStore('chat', () => {
     if (!reload) {
       typing.value = []
       approvals.value = []
+      checkpoints.value = []
+      undoError.value = null
       failures.value = []
       messages.value = []
       startedCalls.clear()
@@ -307,6 +349,7 @@ export const useChat = defineStore('chat', () => {
       // A failed load keeps what we already show: the next push or reload corrects it.
       const pending = await chatApi.listApprovals(threadId).catch(() => null)
       if (pending && currentThreadId.value === threadId) approvals.value = pending
+      void reloadCheckpoints(threadId)
     } finally {
       loadingThread.value = false
     }
@@ -378,6 +421,8 @@ export const useChat = defineStore('chat', () => {
     messages.value = []
     typing.value = []
     approvals.value = []
+    checkpoints.value = []
+    undoError.value = null
     failures.value = []
     startedCalls.clear()
     finishedCalls.clear()
@@ -400,6 +445,7 @@ export const useChat = defineStore('chat', () => {
     currentRoom, currentThread, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
+    checkpoints, undoError, reloadCheckpoints, undo, redo,
     loadDirectory, openRoom, openThread, openPrivateRoom, startThread, send, sendAway,
   }
 })

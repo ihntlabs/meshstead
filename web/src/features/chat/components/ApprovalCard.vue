@@ -6,7 +6,7 @@ import { Alert } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 
 const props = defineProps<{ approval: Approval; agentName: string; busy?: boolean }>()
-defineEmits<{ grant: []; deny: [] }>()
+defineEmits<{ approve: []; approveTurn: []; approveAlways: []; deny: [] }>()
 
 const pretty = computed(() => {
   try {
@@ -38,10 +38,15 @@ const waiting = computed(() =>
       </div>
     </div>
     <pre class="max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ pretty }}</pre>
-    <div v-if="approval.canApprove || approval.canDeny" class="flex flex-col-reverse gap-2 pt-1 min-[380px]:flex-row">
-      <Button v-if="approval.canApprove" type="button" size="lg" class="flex-1 min-[380px]:flex-none" :disabled="busy" @click="$emit('grant')">Approve</Button>
-      <Button v-if="approval.canDeny" type="button" size="lg" variant="outline" class="flex-1 min-[380px]:flex-none" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
+    <div v-if="approval.canApprove || approval.canDeny" class="flex flex-wrap justify-end gap-2 pt-1">
+      <Button v-if="approval.canApprove" data-approve type="button" size="lg" :disabled="busy" @click="$emit('approve')">Approve once</Button>
+      <Button v-if="approval.canApprove && approval.canAllowTurn" data-approve-turn type="button" size="lg" :disabled="busy" @click="$emit('approveTurn')">Allow for this reply</Button>
+      <Button v-if="approval.canApprove && approval.canAlwaysAllow" data-approve-always type="button" size="lg" :disabled="busy" @click="$emit('approveAlways')">Always allow</Button>
+      <Button v-if="approval.canDeny" type="button" size="lg" variant="outline" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
     </div>
+    <p v-if="approval.canApprove && approval.canAlwaysAllow" data-always-label class="text-sm text-notice-foreground/85">
+      Always allow: {{ approval.standingLabel }}. You can take this back in Settings.
+    </p>
     <p v-if="!approval.canApprove" class="flex items-center gap-2 text-sm text-notice-foreground/80">
       <Clock class="size-4 shrink-0" aria-hidden="true" />
       {{ waiting }}
