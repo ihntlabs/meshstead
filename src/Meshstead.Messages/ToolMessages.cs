@@ -21,10 +21,13 @@ public sealed record TurnContextWire(Guid Circle, Guid Room, Guid Thread, Guid S
 /// <see cref="BudgetSeconds"/> is the call's stored budget, copied from its open call by every send: the tool runs for at
 /// most that or its own timeout, whichever is shorter. A long tool's message from before budgets existed has none, and
 /// gets the default long budget, never the tool's full timeout.
+/// <see cref="SourceTags"/> is every tag on what the turn had read up to the step that asked for the call, and
+/// <see cref="AudienceHasGuest"/> whether the turn's audience holds a guest: a workspace the call changes takes on both
+/// (Task 12). A message from before they existed reads as no tags and no guest.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
-    bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null);
+    bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false);
 
 /// <summary>Tools → Agent: the call finished (or was refused).</summary>
 [MessageIdentity("meshstead.tool.executed.v1")]

@@ -76,7 +76,8 @@ internal static class FileRun
 
 /// <summary>
 /// <c>read_file</c>: the lines of a text file in the turn's workspace, a page at a time. A read, so a guest may read
-/// what a room's workspace holds (only changing it is refused them), and its call is never claimed against redelivery.
+/// what a room's workspace holds (only changing it is refused them) unless it was written with no guest present
+/// (<see cref="Workspaces.GuestBlockedAsync"/>), and its call is never claimed against redelivery.
 /// </summary>
 public sealed class ReadFileTool : ITool
 {
@@ -104,6 +105,8 @@ public sealed class ReadFileTool : ITool
             return await CommandRun.FailAsync(ctx, services, error, ct);
 
         var workspace = Workspaces.For(ctx);
+        if (await Workspaces.GuestBlockedAsync(workspace, services, ct))
+            return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         FileContent? file;
         try
         {
@@ -114,6 +117,8 @@ public sealed class ReadFileTool : ITool
             return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
         }
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
+        // Checked again: a write without a guest may have landed while the file was read.
+        if (await Workspaces.GuestBlockedAsync(workspace, services, ct)) return ToolResult.Fail(Workspaces.GuestText, visibility);
 
         if (file is null) return ToolResult.Fail($"There is no file at {ask.Path}.", visibility);
         if (file.Binary) return ToolResult.Ok($"{ask.Path} is not text ({FileRun.Number(file.Size)} bytes).", visibility);
@@ -241,7 +246,10 @@ public sealed class WriteFileTool : ITool
         var characters = file.Content.EnumerateRunes().Count();
         var wrote = $"Wrote {file.Path} ({FileRun.Number(characters)} {(characters == 1 ? "character" : "characters")}).";
         var text = CommandRun.UndoNote(result.Checkpoint) is { } note ? $"{wrote}\n{note}" : wrote;
-        return ToolResult.Ok(text, await Workspaces.VisibilityAsync(workspace, services, ct));
+        var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
+        // The file was written. Its answer only names it, but every tool that has been in the workspace answers the same way.
+        if (await Workspaces.GuestBlockedAsync(workspace, services, ct)) return ToolResult.Ok(Workspaces.GuestText, visibility);
+        return ToolResult.Ok(text, visibility);
     }
 
     private sealed record Written(string Path, string Content);
@@ -302,6 +310,8 @@ public sealed class ListFilesTool : ITool
             return await CommandRun.FailAsync(ctx, services, error, ct);
 
         var workspace = Workspaces.For(ctx);
+        if (await Workspaces.GuestBlockedAsync(workspace, services, ct))
+            return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         FileListing? listing;
         try
         {
@@ -312,6 +322,8 @@ public sealed class ListFilesTool : ITool
             return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
         }
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
+        // Checked again: a write without a guest may have landed while the folder was listed.
+        if (await Workspaces.GuestBlockedAsync(workspace, services, ct)) return ToolResult.Fail(Workspaces.GuestText, visibility);
 
         if (listing is null) return ToolResult.Fail($"There is no folder at {path}.", visibility);
         var lines = listing.Entries

@@ -42,6 +42,9 @@ public static class ExecuteToolHandler
             call.TurnId = cmd.TurnId;
             call.Step = cmd.Step;
             call.CallId = cmd.Call.CallId;
+            // What the turn had read, and whether a guest is listening: a workspace the call changes takes these on.
+            call.SourceTags = cmd.SourceTags ?? [];
+            call.AudienceHasGuest = cmd.AudienceHasGuest;
 
             if (!registry.TryGet(name, out var tool))
                 return Reply(cmd, ToolOutcome.Refused, $"There is no tool named '{name}'.", room);

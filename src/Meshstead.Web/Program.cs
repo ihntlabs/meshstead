@@ -145,6 +145,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ToolRun>();
+        // Written by every changing sandbox call; two at once must both leave their tags (Workspaces retries the loser).
+        opts.Schema.For<WorkspaceTaint>().UseOptimisticConcurrency(true);
         opts.Schema.For<StoredProvider>();
         // Lists are found by owner (Scope) and name. One owner never has two lists of one name, which is also what
         // turns two first adds at the same moment into one list; and two writes to one list can't lose an item.

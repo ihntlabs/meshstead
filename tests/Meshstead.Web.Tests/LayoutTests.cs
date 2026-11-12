@@ -125,7 +125,7 @@ public partial class LayoutTests
         TypedRead().Match("await session.Query<Person>().ToListAsync()").Groups[4].Value.ShouldBe("Person");
         TypedRead().Match("session.LoadAsync<Meshstead.Circles.Circle>(id)").Groups[4].Value.ShouldBe("Circle");
 
-        string[] own = ["SharedList", "ToolRun"];
+        string[] own = ["SharedList", "ToolRun", "WorkspaceTaint"];
         var root = RepoRoot();
         var offenders = Directory.EnumerateFiles(Path.Combine(root, "src", "Meshstead.Tools"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
@@ -133,7 +133,7 @@ public partial class LayoutTests
             .Where(x => !own.Contains(x.Type))
             .Select(x => $"{x.File} reads {x.Type}")
             .ToList();
-        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (SharedList, ToolRun); people, circles and rooms reach it as a CircleSnapshot.");
+        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (SharedList, ToolRun, WorkspaceTaint); people, circles and rooms reach it as a CircleSnapshot.");
     }
 
     private const string ListStoreFile = "src/Meshstead.Tools/Lists/ListStore.cs";
@@ -155,6 +155,27 @@ public partial class LayoutTests
 
         offenders.ShouldBeEmpty("Lists are read only through ListStore, which applies VisibilityPolicy for the whole audience. "
             + "These files read SharedList:\n" + string.Join("\n", offenders));
+    }
+
+    private const string WorkspacesFile = "src/Meshstead.Tools/Sandbox/Workspaces.cs";
+
+    [Fact]
+    public void workspace_taint_is_queried_only_by_workspaces()
+    {
+        var root = RepoRoot();
+        File.Exists(Path.Combine(root, WorkspacesFile)).ShouldBeTrue($"{WorkspacesFile} moved; update this guard");
+        bool ReadsTaint(string text) => TypedRead().Matches(text).Any(m => m.Groups[4].Value == "WorkspaceTaint");
+        // The pattern must recognise Workspaces' own reads, or the guard below passes vacuously.
+        ReadsTaint(File.ReadAllText(Path.Combine(root, WorkspacesFile))).ShouldBeTrue("the pattern no longer matches Workspaces' own reads");
+
+        var offenders = SourceFiles(root)
+            .Select(f => Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/'))
+            .Where(f => f != WorkspacesFile && ReadsTaint(File.ReadAllText(Path.Combine(root, f))))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        offenders.ShouldBeEmpty("A workspace's taint is read only through Workspaces, which every sandbox tool goes through. "
+            + "These files read WorkspaceTaint:\n" + string.Join("\n", offenders));
     }
 
     private static IEnumerable<string> SourceFiles(string root) =>

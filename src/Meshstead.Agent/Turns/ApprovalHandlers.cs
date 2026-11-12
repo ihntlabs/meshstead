@@ -127,9 +127,11 @@ public static class Approvals
             if (decision.Granted)
             {
                 // The tool runs as the owner: an admin's approval lets the owner's action through, it does not make it theirs.
+                // It carries what the turn has read and who it speaks to now, for the workspace it may change.
                 await ToolSends.SendAsync(w, new ExecuteTool(threadId, turnId, pending.Step,
                     new ToolCall(callId, pending.Tool, pending.ArgumentsJson), TurnContextWire.From(context!),
-                    startBy, Approved: true, ApprovedTarget: pending.Target, BudgetSeconds: budget), longTool: budget is not null);
+                    startBy, Approved: true, ApprovedTarget: pending.Target, BudgetSeconds: budget,
+                    SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context!, circle)), longTool: budget is not null);
             }
             else
             {

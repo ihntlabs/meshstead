@@ -278,8 +278,8 @@ public static class DecideNextHandler
 
         if (calls.Count > 0)
         {
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags, now,
-                Live, writer, notifier, settings, logger, ct, FailAsync);
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags,
+                ToolSends.AudienceHasGuest(ctx, circle), now, Live, writer, notifier, settings, logger, ct, FailAsync);
             return;
         }
 
@@ -416,7 +416,7 @@ public static class DecideNextHandler
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage usage,
-        List<string> sourceTags, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
+        List<string> sourceTags, bool audienceHasGuest, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail)
     {
         var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
@@ -437,6 +437,8 @@ public static class DecideNextHandler
             {
                 started.Clear();
                 var used = w.Record!.CallIds.ToHashSet(StringComparer.Ordinal);
+                // What the turn has read up to this step: a workspace a call changes takes it on.
+                var read = ToolSends.SourceTags(w.Record, sourceTags);
 
                 // Which calls are refused is decided first, so the decision can say when the calls it sends end.
                 var refusals = requested.Select((call, i) =>
@@ -461,7 +463,8 @@ public static class DecideNextHandler
                     }
 
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
-                        new ToolCall(call.CallId, call.Tool, call.ArgumentsJson), wire, startBy, BudgetSeconds: call.BudgetSeconds),
+                        new ToolCall(call.CallId, call.Tool, call.ArgumentsJson), wire, startBy, BudgetSeconds: call.BudgetSeconds,
+                        SourceTags: read, AudienceHasGuest: audienceHasGuest),
                         ToolLimits.IsLong(tools[call.Tool]));
                     open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = call.ArgumentsJson,
                         BudgetSeconds = call.BudgetSeconds });

@@ -116,7 +116,8 @@ internal static class CommandRun
     /// <summary>
     /// Runs <paramref name="command"/> in the turn's workspace with the turn's undo point, for at most
     /// <paramref name="seconds"/>. A command that ran is a result whatever its exit code: the model needs its output.
-    /// A sandbox that can't be reached is a failed result. Who may see either is read after the sandbox call.
+    /// A sandbox that can't be reached is a failed result. Who may see either is read after the sandbox call; while a guest
+    /// is listening to files written without one, the output is <see cref="Workspaces.GuestText"/>.
     /// </summary>
     public static async Task<ToolResult> RunAsync(TurnContext ctx, IServiceProvider services, string command, string? stdin, int seconds,
         CancellationToken ct)
@@ -137,7 +138,10 @@ internal static class CommandRun
         }
         await Workspaces.NoteCheckpointAsync(ctx, workspace, result.Checkpoint, services, ct);
 
-        return ToolResult.Ok(Describe(result, seconds), await Workspaces.VisibilityAsync(workspace, services, ct));
+        var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
+        // The command ran; what it printed may come from files a guest must not see.
+        if (await Workspaces.GuestBlockedAsync(workspace, services, ct)) return ToolResult.Ok(Workspaces.GuestText, visibility);
+        return ToolResult.Ok(Describe(result, seconds), visibility);
     }
 
     /// <summary>A failed result for arguments that won't do, scoped to the workspace like every other answer of these tools.</summary>

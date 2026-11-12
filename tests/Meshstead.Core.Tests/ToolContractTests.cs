@@ -132,4 +132,30 @@ public class ToolContractTests
         read.Approved.ShouldBeTrue();
         read.ApprovedTarget.ShouldBe("person:x");
     }
+
+    [Fact]
+    public void an_execute_tool_written_before_source_tags_reads_as_none()
+    {
+        var now = new DateTimeOffset(2026, 11, 11, 12, 0, 0, TimeSpan.Zero);
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "terminal", "{}"),
+            new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
+            now, BudgetSeconds: 210, SourceTags: ["work"], AudienceHasGuest: true);
+        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
+        json.ShouldContain("\"SourceTags\"", Case.Insensitive);
+        json.ShouldContain("\"AudienceHasGuest\"", Case.Insensitive);
+
+        var old = Encoding.UTF8.GetBytes(WrittenBefore(json, "SourceTags", "AudienceHasGuest"));
+        var read = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = old }).ShouldBeOfType<ExecuteTool>();
+
+        (read.SourceTags ?? []).ShouldBeEmpty();
+        read.AudienceHasGuest.ShouldBeFalse();
+        read.Call.ShouldBe(message.Call);
+        read.BudgetSeconds.ShouldBe(210);
+
+        // And the new fields survive the wire when they are there.
+        var current = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ExecuteTool>();
+        current.SourceTags.ShouldBe(["work"]);
+        current.AudienceHasGuest.ShouldBeTrue();
+    }
 }

@@ -1,4 +1,6 @@
+using Meshstead.Circles;
 using Meshstead.Messages;
+using Meshstead.Rooms;
 using Wolverine;
 
 namespace Meshstead.Turns;
@@ -23,4 +25,18 @@ public static class ToolSends
         if (longTool) await w.Outbox.EndpointFor(LongQueue).SendAsync(message);
         else await w.Outbox.PublishAsync(message);
     }
+
+    /// <summary>
+    /// Every tag on what the turn has read: its record's (each step decided so far) and <paramref name="step"/>'s, the
+    /// step being decided now. A call carries them (<see cref="ExecuteTool.SourceTags"/>) to the workspace it may change.
+    /// </summary>
+    public static List<string> SourceTags(TurnRecord record, IEnumerable<string>? step = null) =>
+        [.. record.SourceTags.Concat(step ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// Whether the turn speaks to a guest (<see cref="ExecuteTool.AudienceHasGuest"/>). Someone not in the circle counts as
+    /// one, as they do for a summary: when in doubt, the workspace is kept from them.
+    /// </summary>
+    public static bool AudienceHasGuest(TurnContext ctx, CircleSnapshot circle) =>
+        ctx.Audience.Any(p => !circle.People.TryGetValue(p, out var role) || role == CircleRole.Guest);
 }
