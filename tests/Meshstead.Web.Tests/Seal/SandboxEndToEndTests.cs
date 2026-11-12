@@ -66,23 +66,39 @@ public sealed class RealSandbox : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        if (_host is not null) await _host.DisposeAsync();
-        if (_docker is null) return;
-        await RemoveAllAsync(_docker, Prefix);
-        _docker.Dispose();
+        try
+        {
+            if (_host is not null) await _host.DisposeAsync();
+        }
+        finally
+        {
+            // Whatever the host's shutdown did: the prefix's containers and volumes always go, and a leak fails the run.
+            if (_docker is not null)
+            {
+                try { await RemoveAllAsync(_docker, Prefix); }
+                finally { _docker.Dispose(); }
+            }
+        }
     }
 
-    /// <summary>Removes every container and volume whose name starts with the prefix.</summary>
+    /// <summary>
+    /// Removes every container and volume whose name starts with the prefix. A container already gone is fine; any other
+    /// failure, and any volume that can't be removed, is collected and thrown at the end, after everything has been tried.
+    /// </summary>
     private static async Task RemoveAllAsync(DockerClient docker, string prefix)
     {
+        var failures = new List<string>();
         var containers = await docker.Containers.ListContainersAsync(new ContainersListParameters { All = true });
         foreach (var c in containers.Where(c => c.Names.Any(n => n.TrimStart('/').StartsWith(prefix + "-", StringComparison.Ordinal))))
             try { await docker.Containers.RemoveContainerAsync(c.ID, new ContainerRemoveParameters { Force = true }); }
             catch (DockerContainerNotFoundException) { }
+            catch (Exception e) { failures.Add($"container {c.Names.FirstOrDefault()}: {e.GetType().Name}"); }
         var volumes = await docker.Volumes.ListAsync(new VolumesListParameters());
         foreach (var v in (volumes.Volumes ?? []).Where(v => v.Name.StartsWith(prefix + "-", StringComparison.Ordinal)))
             try { await docker.Volumes.RemoveAsync(v.Name, force: true); }
-            catch (DockerApiException) { }
+            catch (Exception e) { failures.Add($"volume {v.Name}: {e.GetType().Name}"); }
+        if (failures.Count > 0)
+            throw new InvalidOperationException($"Left on Podman after the end-to-end tests ({prefix}): {string.Join("; ", failures)}");
     }
 
     /// <summary>As the seal suite finds it: <c>MESHSTEAD_TEST_PODMAN</c>, else the user's own Podman socket.</summary>
