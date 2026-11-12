@@ -20,6 +20,8 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Textarea } from '@/shared/ui/textarea'
 import { createAgent, listAgents, listProviderModels, listProviders, listTools, type AgentInput, type ProviderModels, updateAgent } from '../api'
 import AdminPage from '../components/AdminPage.vue'
+import PlatformPromptPanel from '../components/PlatformPromptPanel.vue'
+import SoulTemplatePicker from '../components/SoulTemplatePicker.vue'
 
 const queryClient = useQueryClient()
 
@@ -110,6 +112,11 @@ function toggleTool(name: string) {
   const i = form.value.tools.indexOf(name)
   if (i === -1) form.value.tools.push(name)
   else form.value.tools.splice(i, 1)
+}
+
+// The soul picker's suggested tools: add the given names to the form, keeping it sorted and free of duplicates.
+function addSuggestedTools(names: string[]) {
+  form.value.tools = [...new Set([...form.value.tools, ...names])].sort()
 }
 
 // Saving changes what the list and the chat's directory of agents show, so both are refetched.
@@ -256,11 +263,13 @@ function save() {
                 </label>
               </div>
             </FieldSet>
+            <SoulTemplatePicker :soul="form.soul" :tools="form.tools" @update:soul="form.soul = $event" @turn-on="addSuggestedTools" />
             <Field>
               <FieldLabel for="agent-soul">Persona (SOUL.md)</FieldLabel>
               <Textarea id="agent-soul" v-model="form.soul" class="min-h-[22rem] font-mono text-sm leading-relaxed" spellcheck="true" />
-              <FieldDescription>Markdown. Meshstead adds who is in the conversation automatically; you don't need to.</FieldDescription>
+              <FieldDescription>Optional. With no persona the agent is plain and still follows every platform rule.</FieldDescription>
             </Field>
+            <PlatformPromptPanel v-if="!isNew" :agent-id="form.id" />
             <Button type="submit" size="lg" class="self-start" :disabled="busy || !form.provider || commandSecondsInvalid">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
           </FieldGroup>
         </form>

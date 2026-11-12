@@ -28,6 +28,16 @@ export const updateAgent = (id: string, input: AgentInput) => api(`/api/agents/$
 export type UsageRow = { day: string; agent: string; provider: string; model: string; calls: number; inputTokens: number; outputTokens: number; cachedInputTokens: number }
 export const listUsage = (days = 30) => api<UsageRow[]>(`/api/admin/usage?days=${days}`)
 
+/** A starter soul template: its picker lines and the soul text it fills into the persona field. */
+export type SoulTemplate = { id: string; title: string; summary: string; suggestedTools: string[]; soul: string }
+export const listSoulTemplates = () => api<SoulTemplate[]>('/api/admin/soul-templates')
+
+/** One part of the prompt every agent gets before the persona. */
+export type PromptBlock = { key: string; title: string; text: string }
+/** What every agent is told about the system it runs in, assembled for one agent. */
+export type PlatformPromptView = { nameLine: string; blocks: PromptBlock[]; tailExample: string }
+export const getPlatformPrompt = (id: string) => api<PlatformPromptView>(`/api/agents/${encodeURIComponent(id)}/platform-prompt`)
+
 export type SandboxView = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null }
 export const getSandbox = () => api<SandboxView>('/api/admin/sandbox')
 

@@ -17,6 +17,14 @@ export const keys = {
     root: () => ['agents'] as const,
     /** Every agent in the org: the agents page, and the pick list when building a room. */
     all: () => ['agents', 'all'] as const,
+    /** What every agent is told, for one agent: the platform-prompt panel on the agent form. */
+    platformPrompt: (id: string) => ['agents', 'platform-prompt', id] as const,
+  },
+  soulTemplates: {
+    /** Every soul-template query. */
+    root: () => ['soul-templates'] as const,
+    /** The starter soul templates, for the agent form's persona field. */
+    all: () => ['soul-templates', 'all'] as const,
   },
   providers: {
     /** Every provider query. Invalidate this when a provider is saved or removed. */
