@@ -26,9 +26,16 @@ public static class ExecuteToolHandler
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
     {
         var answer = await AnswerAsync(cmd, registry, settings, store, scopes, clock, logger, ct);
-        // A turn that has read something private: the answer is only for those it spoke to who may see it.
-        return answer is ToolExecuted done && cmd.ReadPrivate ? await NarrowedAsync(done, cmd, scopes, logger, ct) : answer;
+        return answer is ToolExecuted done ? await FinalAsync(done, cmd, scopes, logger, ct) : answer;
     }
+
+    /// <summary>
+    /// The answer as it goes back: a turn that has read something private makes it only for those it spoke to who may see
+    /// it (<see cref="NarrowedAsync"/>). A spilled result's artifact is given this same visibility (<see cref="SpillAsync"/>).
+    /// </summary>
+    private static async Task<ToolExecuted> FinalAsync(ToolExecuted done, ExecuteTool cmd, IServiceScopeFactory scopes, ILogger logger,
+        CancellationToken ct) =>
+        cmd.ReadPrivate ? await NarrowedAsync(done, cmd, scopes, logger, ct) : done;
 
     private static async Task<object> AnswerAsync(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
@@ -96,7 +103,7 @@ public static class ExecuteToolHandler
                        ?? Uncertain(cmd, def.Name, room);
             }
 
-            (var reply, running) = await InvokeAsync(tool, cmd, call.Budget, ctx, room, services, settings, clock, logger, ct);
+            (var reply, running) = await InvokeAsync(tool, cmd, call.Budget, ctx, room, services, scopes, settings, clock, logger, ct);
 
             if (claimed) await FinishAsync(store, runId, def.Name, reply, clock, logger);
             return reply;
@@ -163,7 +170,7 @@ public static class ExecuteToolHandler
 
     /// <summary>Runs the tool under its budget. Also returns the tool's own task, which may still be running if it was given up on.</summary>
     private static async Task<(ToolExecuted Reply, Task? Running)> InvokeAsync(ITool tool, ExecuteTool cmd, TimeSpan budget, TurnContext ctx, Visibility room,
-        IServiceProvider services, ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
+        IServiceProvider services, IServiceScopeFactory scopes, ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
     {
         var def = tool.Definition;
         using var timeout = new CancellationTokenSource(budget, clock);
@@ -206,10 +213,66 @@ public static class ExecuteToolHandler
             return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave a result without saying who may see it.", room), running);
 
         var text = result.Content ?? "";
-        var truncated = text.Length > settings.MaxResultChars;
-        if (truncated)
-            text = text[..settings.MaxResultChars] + $"\n[Result cut at {settings.MaxResultChars.ToString("N0", CultureInfo.InvariantCulture)} characters.]";
-        return (Reply(cmd, result.Outcome, text, result.Visibility, truncated), running);
+        if (text.Length <= settings.MaxResultChars)
+            return (Reply(cmd, result.Outcome, text, result.Visibility), running);
+
+        // Too long for the prompt: cut, and kept whole as an artifact. Still through Reply, so it carries what the turn had read.
+        var cut = Reply(cmd, result.Outcome, text[..settings.MaxResultChars] + "\n" + CutNotice(settings, null), result.Visibility, truncated: true);
+        return (await SpillAsync(cut, text, cmd, ctx, services, scopes, settings, clock, logger, ct), running);
+    }
+
+    /// <summary>
+    /// Keeps <paramref name="whole"/> (up to <see cref="ToolSettings.MaxArtifactChars"/>) as an artifact, and returns
+    /// <paramref name="cut"/> naming it. The artifact has the visibility the answer finally goes back with
+    /// (<see cref="FinalAsync"/>), never just the tool's own: so after a private read it is only for those of the turn's
+    /// audience who may see it. Its id is the call's (<see cref="ToolRun.IdFor"/>): a call run again keeps one artifact.
+    /// A write's run stores the answer that names it, so a later delivery gives the same answer.
+    /// When it can't be saved, <paramref name="cut"/> goes back as it is, and only the artifact's id is logged.
+    /// </summary>
+    private static async Task<ToolExecuted> SpillAsync(ToolExecuted cut, string whole, ExecuteTool cmd, TurnContext ctx, IServiceProvider services,
+        IServiceScopeFactory scopes, ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
+    {
+        var id = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
+        try
+        {
+            var final = await FinalAsync(cut, cmd, scopes, logger, ct);
+            var kept = Cut(whole, settings.MaxArtifactChars);
+            var artifact = new Artifact
+            {
+                Id = id,
+                CircleId = ctx.Circle.Value,
+                Kind = Artifact.ToolResult,
+                Name = cmd.Call.Tool,
+                Scope = final.Scope,
+                Tags = [.. final.Tags],
+                SharedWith = [.. final.SharedWith],
+                GuestVisible = final.GuestVisible,
+                Text = kept,
+                Length = whole.Length,
+                Cut = kept.Length < whole.Length,
+                CreatedInTurn = cmd.TurnId,
+                CreatedAt = clock.GetUtcNow(),
+            };
+            await services.GetRequiredService<ArtifactStore>().SaveAsync(artifact, ct);
+            return cut with { Content = whole[..settings.MaxResultChars] + "\n" + CutNotice(settings, artifact) };
+        }
+        catch (Exception)
+        {
+            // The id only: never the result, nor an exception that might quote it.
+            logger.LogError("Artifact {ArtifactId} could not be saved; its result is answered cut, without it", id);
+            return cut;
+        }
+    }
+
+    /// <summary>What ends a cut result: where it was cut and, when it was kept, the artifact that holds it.</summary>
+    private static string CutNotice(ToolSettings settings, Artifact? kept)
+    {
+        static string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
+        var at = $"Result cut at {N(settings.MaxResultChars)} characters.";
+        if (kept is null) return $"[{at}]";
+        return kept.Cut
+            ? $"[{at} The first {N(kept.Text.Length)} of its {N(kept.Length)} characters are saved as artifact {kept.Id}.]"
+            : $"[{at} All {N(kept.Length)} characters are saved as artifact {kept.Id}.]";
     }
 
     /// <summary>

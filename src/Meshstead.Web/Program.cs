@@ -147,6 +147,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ToolRun>();
+        // A tool result too long for the prompt, kept whole. Loaded by id only, through ArtifactStore.
+        opts.Schema.For<Artifact>();
         // Written by every changing sandbox call; two at once must both leave their tags (Workspaces retries the loser).
         opts.Schema.For<WorkspaceTaint>().UseOptimisticConcurrency(true);
         opts.Schema.For<StoredProvider>();

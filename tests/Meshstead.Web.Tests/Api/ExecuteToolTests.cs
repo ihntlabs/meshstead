@@ -296,7 +296,8 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(Call("echo_tool", """{"text":"0123456789abcdef"}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("0123456789\n[Result cut at 10 characters.]");
+        // Kept whole as an artifact (ArtifactTests).
+        reply.Content.ShouldBe($"0123456789\n[Result cut at 10 characters. All 16 characters are saved as artifact {_turn:N}:call_1.]");
         reply.Truncated.ShouldBeTrue();
 
         var exact = await ExecutedAsync(Call("echo_tool", """{"text":"0123456789"}""", callId: "call_2"));

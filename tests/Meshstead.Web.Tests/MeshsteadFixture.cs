@@ -176,6 +176,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         ListGate.Disarm();
         CommitFailure.Disarm();
         Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;
+        Host.Services.GetRequiredService<ToolSettings>().MaxArtifactChars = new ToolSettings().MaxArtifactChars;
         var turns = Host.Services.GetRequiredService<TurnSettings>();
         turns.Timeout = TurnSettings.DefaultTimeout;
         turns.CommitDelays = CommitRetry.ProductionDelays;

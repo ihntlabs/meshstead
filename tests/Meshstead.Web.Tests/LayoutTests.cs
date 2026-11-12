@@ -125,7 +125,7 @@ public partial class LayoutTests
         TypedRead().Match("await session.Query<Person>().ToListAsync()").Groups[4].Value.ShouldBe("Person");
         TypedRead().Match("session.LoadAsync<Meshstead.Circles.Circle>(id)").Groups[4].Value.ShouldBe("Circle");
 
-        string[] own = ["SharedList", "ToolRun", "WorkspaceTaint"];
+        string[] own = ["Artifact", "SharedList", "ToolRun", "WorkspaceTaint"];
         var root = RepoRoot();
         var offenders = Directory.EnumerateFiles(Path.Combine(root, "src", "Meshstead.Tools"), "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"))
@@ -133,7 +133,7 @@ public partial class LayoutTests
             .Where(x => !own.Contains(x.Type))
             .Select(x => $"{x.File} reads {x.Type}")
             .ToList();
-        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (SharedList, ToolRun, WorkspaceTaint); people, circles and rooms reach it as a CircleSnapshot.");
+        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint); people, circles and rooms reach it as a CircleSnapshot.");
     }
 
     private const string ListStoreFile = "src/Meshstead.Tools/Lists/ListStore.cs";
@@ -155,6 +155,27 @@ public partial class LayoutTests
 
         offenders.ShouldBeEmpty("Lists are read only through ListStore, which applies VisibilityPolicy for the whole audience. "
             + "These files read SharedList:\n" + string.Join("\n", offenders));
+    }
+
+    private const string ArtifactStoreFile = "src/Meshstead.Tools/Artifacts/ArtifactStore.cs";
+
+    [Fact]
+    public void artifacts_are_queried_only_by_the_artifact_store()
+    {
+        var root = RepoRoot();
+        File.Exists(Path.Combine(root, ArtifactStoreFile)).ShouldBeTrue($"{ArtifactStoreFile} moved; update this guard");
+        bool ReadsArtifacts(string text) => TypedRead().Matches(text).Any(m => m.Groups[4].Value == "Artifact");
+        // The pattern must recognise the store's own reads, or the guard below passes vacuously.
+        ReadsArtifacts(File.ReadAllText(Path.Combine(root, ArtifactStoreFile))).ShouldBeTrue("the pattern no longer matches the artifact store's own reads");
+
+        var offenders = SourceFiles(root)
+            .Select(f => Path.GetRelativePath(root, f).Replace(Path.DirectorySeparatorChar, '/'))
+            .Where(f => f != ArtifactStoreFile && ReadsArtifacts(File.ReadAllText(Path.Combine(root, f))))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        offenders.ShouldBeEmpty("Artifacts are read only through ArtifactStore, which applies VisibilityPolicy for the whole audience. "
+            + "These files read Artifact:\n" + string.Join("\n", offenders));
     }
 
     private const string WorkspacesFile = "src/Meshstead.Tools/Sandbox/Workspaces.cs";

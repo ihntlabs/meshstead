@@ -32,10 +32,11 @@ public sealed class TestTools
     public LongTool Long { get; } = new();
     public LongAskTool LongAsk { get; } = new();
     public HeldTool Held { get; } = new();
+    public EchoWriteTool EchoWrite { get; } = new();
 
     public IEnumerable<ITool> All =>
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
-            Long, LongAsk, Held];
+            Long, LongAsk, Held, EchoWrite];
 
     /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
     public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
@@ -58,6 +59,7 @@ public sealed class TestTools
         Write.Runs = 0;
         Write.ThrowAfterCounting = false;
         Write.BeforeApprovalCheck = null;
+        EchoWrite.Runs = 0;
         SlowWrite.Runs = 0;
         HangWrite.Runs = 0;
         HangWrite.Started = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -181,6 +183,20 @@ public sealed class TestTools
             Interlocked.Increment(ref Runs);
             if (ThrowAfterCounting) throw new InvalidOperationException("crashed mid-run");
             return Task.FromResult(ToolResult.Ok("written", Room(ctx)));
+        }
+    }
+
+    /// <summary>Write, needing no approval. Returns its <c>text</c> argument, scoped to the room. Counts its runs.</summary>
+    public sealed class EchoWriteTool() : TestTool("echo_write_tool", ToolEffect.Write, TextSchema)
+    {
+        public int Runs;
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Runs);
+            using var args = JsonDocument.Parse(call.ArgumentsJson);
+            var text = args.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+            return Task.FromResult(ToolResult.Ok(text, Room(ctx)));
         }
     }
 
