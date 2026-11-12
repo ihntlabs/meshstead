@@ -51,6 +51,46 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
         Header(r, "Content-Length").ShouldBe(SeedFile.PngBytes.Length.ToString());
         ShouldHaveTheFixedHeaders(r);
         Header(r, "Content-Disposition").ShouldBeNull();
+        // Nothing else: no Accept-Ranges, ETag or Last-Modified (range requests and revalidation are not offered).
+        r.Context.Response.Headers.Keys.Where(k => k != "Date").Order(StringComparer.OrdinalIgnoreCase)
+            .ShouldBe(new[] { "Cache-Control", "Content-Length", "Content-Security-Policy", "Content-Type", "Cross-Origin-Resource-Policy",
+                "X-Content-Type-Options" }, ignoreOrder: false, customMessage: "a header beyond the listed ones");
+    }
+
+    [Fact]
+    public async Task an_image_type_that_is_not_one_of_the_four_is_a_text_attachment()
+    {
+        // The parser refuses image/svg+xml, so no part can project it: the record is stored directly, as a store that let it
+        // through would leave it. The route must still decide by its own four-type list, not by "image/".
+        var fam = await f.FamilyAsync();
+        var bytes = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>"u8.ToArray();
+        var id = await f.SeedArtifactRecordAsync(fam.GThread, $"room:{fam.G}", bytes, "image/svg+xml", "text", "drawing.svg");
+
+        var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+
+        r.Status().ShouldBe(200);
+        Header(r, "Content-Type").ShouldBe("text/plain; charset=utf-8");
+        Header(r, "Content-Disposition").ShouldBe("attachment; filename*=UTF-8''drawing.svg");
+        ShouldHaveTheFixedHeaders(r);
+    }
+
+    [Fact]
+    public async Task a_head_request_never_returns_the_file()
+    {
+        var fam = await f.FamilyAsync();
+        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", SeedFile.Text("the words", "notes.txt"));
+
+        var r = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Head.Url($"/api/threads/{fam.GThread}/artifacts/{id}");
+            s.IgnoreStatusCode();
+        });
+
+        // Only GET is routed, so HEAD matches no endpoint: the same bare 404 as every refusal, with nothing about the file.
+        r.Status().ShouldBe(404);
+        (await r.ReadAsTextAsync()).ShouldBeEmpty();
+        r.Context.Response.Headers.Keys.Where(k => k != "Date").ShouldBeEmpty();
     }
 
     public static TheoryData<string, FileDisplay, string, string> NotPictures => new()

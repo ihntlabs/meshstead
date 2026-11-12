@@ -18,6 +18,8 @@ public static class FetchArtifactEndpoint
     /// in this thread, its visibility lets them see it against the org as it is now, and its bytes are there: the id is not
     /// a capability. A picture is shown inline; anything else is an attachment, as plain text or as bytes. Every answer is
     /// sandboxed, never sniffed and never cached. <see cref="IResult"/> because the body is streamed.
+    /// <para>A request with no signed-in person is answered 401 by the authorization policy before any of this runs, so it
+    /// looks nothing up and says nothing about the thread or the file.</para>
     /// </summary>
     [WolverineGet("/api/threads/{threadId}/artifacts/{id}")]
     public static async Task<IResult> Get(Guid threadId, string id, ClaimsPrincipal user, IQuerySession session, ChatArtifactStore artifacts,

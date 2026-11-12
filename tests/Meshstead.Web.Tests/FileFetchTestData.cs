@@ -44,6 +44,31 @@ public static class FileFetchTestData
     public static Task<IScenarioResult> FetchAsync(this MeshsteadFixture f, Guid person, Guid thread, string id) =>
         f.Host.Scenario(s => { s.AsPerson(person); s.Get.Url($"/api/threads/{thread}/artifacts/{id}"); s.IgnoreStatusCode(); });
 
+    /// <summary>GET <paramref name="url"/> as <paramref name="person"/>, whatever the status: for a path no Guid can build.</summary>
+    public static Task<IScenarioResult> FetchUrlAsync(this MeshsteadFixture f, Guid person, string url) =>
+        f.Host.Scenario(s => { s.AsPerson(person); s.Get.Url(url); s.IgnoreStatusCode(); });
+
+    /// <summary>
+    /// Test-only: stores a <see cref="ChatArtifact"/> record straight into Marten, bypassing the part and its parser, with its
+    /// bytes, for a record no well-formed part could make. Returns the artifact id.
+    /// </summary>
+    public static async Task<string> SeedArtifactRecordAsync(this MeshsteadFixture f, Guid thread, string scope, byte[] bytes,
+        string mediaType, string display, string title)
+    {
+        var id = ArtifactIds.New();
+        await f.Host.Services.GetRequiredService<IArtifactFileStore>()
+            .WriteAsync(thread, id, new MemoryStream(bytes), 1_000_000, CancellationToken.None);
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        session.Store(new ChatArtifact
+        {
+            Id = id, ThreadId = thread, TurnId = Guid.NewGuid(), Step = 1, Seq = 1, Title = title, MediaType = mediaType,
+            Size = bytes.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)), Display = display,
+            Summary = $"File: {title}", DataJson = "{}", Scope = scope, At = DateTimeOffset.UtcNow,
+        });
+        await session.SaveChangesAsync();
+        return id;
+    }
+
     public static int Status(this IScenarioResult r) => r.Context.Response.StatusCode;
 
     /// <summary>The thread's file listing as <paramref name="person"/>: the items when 200, null otherwise.</summary>

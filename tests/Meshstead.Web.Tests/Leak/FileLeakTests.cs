@@ -208,6 +208,7 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
             ("hidden", await f.FetchAsync(fam.Amanda, fam.GThread, hidden)),
             ("malformed id", await f.FetchAsync(fam.Amanda, fam.GThread, "NOT-AN-ID")),
             ("no such thread", await f.FetchAsync(fam.Amanda, Guid.NewGuid(), roomFile)),
+            ("malformed thread id", await f.FetchUrlAsync(fam.Amanda, $"/api/threads/not-a-guid/artifacts/{roomFile}")),
         };
 
         var shapes = new List<string>();
