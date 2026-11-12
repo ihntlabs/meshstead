@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/shared/ui/card'
 
 /**
  * The first screen of a shared text file, read over the checked fetch. The preview stops at 40 lines;
  * "Show all" drops the limit (the server still caps the file at 2 MiB). A file that cannot be read says so.
+ * The file is fetched when the card first comes into view, not when the thread opens: a long thread with many text
+ * files fetches only the ones someone scrolls to. Without IntersectionObserver it is fetched at once.
  */
 const props = defineProps<{ url: string; title: string; label: string }>()
 
@@ -21,7 +23,7 @@ const preview = computed(() => {
 })
 const canShowAll = computed(() => content.value !== null && !showAll.value && lineCount(content.value) > PREVIEW_LINES)
 
-onMounted(async () => {
+async function load() {
   try {
     const res = await fetch(props.url, { credentials: 'same-origin' })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -29,11 +31,29 @@ onMounted(async () => {
   } catch {
     failed.value = true
   }
+}
+
+const card = useTemplateRef<{ $el: Element }>('card')
+let observer: IntersectionObserver | null = null
+onMounted(() => {
+  const el = card.value?.$el
+  if (typeof IntersectionObserver === 'undefined' || !(el instanceof Element)) {
+    void load()
+    return
+  }
+  observer = new IntersectionObserver((entries) => {
+    if (!entries.some((e) => e.isIntersecting)) return
+    observer?.disconnect()
+    observer = null
+    void load()
+  })
+  observer.observe(el)
 })
+onBeforeUnmount(() => observer?.disconnect())
 </script>
 
 <template>
-  <Card class="py-4">
+  <Card ref="card" class="py-4">
     <CardHeader class="border-b">
       <CardTitle class="text-base break-words">{{ title }}</CardTitle>
       <CardDescription class="text-xs">{{ label }}</CardDescription>

@@ -151,6 +151,53 @@ describe('chat store', () => {
     })
   })
 
+  it('a_part_whose_turn_is_older_than_the_loaded_messages_is_not_shown', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    // The oldest message loaded; the part's turn answered before it, beyond the last 100.
+    chat.onMessagePosted(posted({ messageId: 'm5', turnId: 'u5', at: '2026-11-09T20:15:00Z' }))
+    chat.onTurnPart(part({ turnId: 'u0', at: '2026-11-09T20:00:00Z', part: { ...part().part, partId: 'old' } }))
+    // Control: a part with its answer loaded is shown, right after it.
+    chat.onTurnPart(part({ turnId: 'u5', seq: 9, at: '2026-11-09T20:14:00Z', part: { ...part().part, partId: 'mine' } }))
+
+    const files = chat.timeline.filter((i) => i.kind === 'files')
+    expect(files.map((i) => i.kind === 'files' && i.turnId)).toEqual(['u5'])
+    expect(chat.timeline.map((i) => i.key)).toEqual(['m5', 'files:u5'])
+  })
+
+  it('a_part_from_a_failed_turn_after_reload_sits_by_time_not_at_the_end', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    // The question, and a later turn's answer; the failed turn between them left a file and no message.
+    chat.onMessagePosted(posted({ messageId: 'ask', authorKind: 'Person', turnId: null, at: '2026-11-09T20:15:00Z' }))
+    chat.onMessagePosted(posted({ messageId: 'later', turnId: 'u2', at: '2026-11-09T20:30:00Z' }))
+    chat.onTurnPart(part({ turnId: 'u1', seq: 4, at: '2026-11-09T20:16:00Z' }))
+    // Control: a part with its answer loaded sits right after it.
+    chat.onTurnPart(part({ turnId: 'u2', seq: 7, at: '2026-11-09T20:29:00Z', part: { ...part().part, partId: 'p2' } }))
+
+    expect(chat.timeline.map((i) => i.key)).toEqual(['ask', 'files:u1', 'later', 'files:u2'])
+  })
+
+  it('a_reload_drops_a_live_part_the_server_no_longer_lists', async () => {
+    stubApi({
+      'GET /api/threads/t1/messages': { status: 200, body: [] },
+      'GET /api/threads/t1/approvals': { status: 200, body: [] },
+      'GET /api/threads/t1/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t1/files': { status: 200, body: [part({ seq: 3, part: { ...part().part, partId: 'listed' } })] },
+    })
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    // Shown live earlier, and since hidden from this viewer (a tag rule, say): the server's list leaves it out.
+    chat.onTurnPart(part({ seq: 1, part: { ...part().part, partId: 'hidden' } }))
+    // Control: pushed after the list was read, newer than anything in it, so kept.
+    chat.onTurnPart(part({ seq: 5, part: { ...part().part, partId: 'newer' } }))
+
+    await chat.openThread('t1', true)
+    await flush()
+
+    expect((chat.parts.u1 ?? []).map((p) => p.part.partId)).toEqual(['listed', 'newer'])
+  })
+
   it('a_part_for_another_thread_is_ignored', () => {
     const chat = useChat()
     chat.currentThreadId = 't1'

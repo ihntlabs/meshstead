@@ -96,14 +96,30 @@ export const useChat = defineStore('chat', () => {
       ...failures.value.map((f) => ({ kind: 'failed' as const, key: `failed:${f.turnId}`, turnId: f.turnId, message: f.message, detail: f.detail })),
       ...typing.value.filter((t) => !asking.has(t.turnId)).map(bubble),
     ]
-    // A turn's files sit straight after its last message; with none, after its bubble, then its failure; else at the end.
+    // A turn's files sit straight after its last message; with none, after its bubble, then its failure.
+    const unanchored: { turnId: string; list: TurnPart[] }[] = []
     for (const [turnId, list] of Object.entries(parts.value)) {
       if (!list.length) continue
       const afterMessage = items.reduce((last, item, i) => (item.kind === 'message' && item.message.turnId === turnId ? i : last), -1)
       const afterTyping = items.findIndex((item) => item.kind === 'typing' && item.turnId === turnId)
       const afterFailed = items.findIndex((item) => item.kind === 'failed' && item.turnId === turnId)
-      const at = afterMessage >= 0 ? afterMessage : afterTyping >= 0 ? afterTyping : afterFailed >= 0 ? afterFailed : items.length
-      items.splice(at + 1, 0, { kind: 'files', key: `files:${turnId}`, turnId, parts: list })
+      const at = afterMessage >= 0 ? afterMessage : afterTyping >= 0 ? afterTyping : afterFailed
+      if (at >= 0) items.splice(at + 1, 0, { kind: 'files', key: `files:${turnId}`, turnId, parts: list })
+      else unanchored.push({ turnId, list })
+    }
+    // With nothing of its turn loaded (its answer is older than the last 100 messages, or it failed before this reload), a
+    // turn's files sit by time among the messages: after the last one no newer than its first file, ahead of what is live
+    // now. A file older than the oldest loaded message belongs to history that isn't loaded, so it isn't shown.
+    const oldest = messages.value.reduce((min, m) => Math.min(min, Date.parse(m.at)), Infinity)
+    const shown = unanchored
+      .map(({ turnId, list }) => ({ turnId, list: oldest === Infinity ? list : list.filter((p) => Date.parse(p.at) >= oldest) }))
+      .filter((row) => row.list.length)
+      .sort((a, b) => Date.parse(a.list[0]!.at) - Date.parse(b.list[0]!.at) || a.list[0]!.seq - b.list[0]!.seq)
+    for (const { turnId, list } of shown) {
+      const t = Date.parse(list[0]!.at)
+      const newer = items.findIndex((item) =>
+        item.kind === 'message' ? Date.parse(item.message.at) > t : item.kind === 'typing' || item.kind === 'approval' || item.kind === 'failed')
+      items.splice(newer >= 0 ? newer : items.length, 0, { kind: 'files', key: `files:${turnId}`, turnId, parts: list })
     }
     return items
   })
@@ -409,8 +425,12 @@ export const useChat = defineStore('chat', () => {
       if (pending && currentThreadId.value === threadId) approvals.value = pending
       // The turn's files as they stand now: a part drawn while we were away is here, and an undo is in them.
       const files = await chatApi.listFiles(threadId).catch(() => null)
-      // Merged, not replaced: a part pushed while this list was on its way is kept.
-      if (files && currentThreadId.value === threadId) parts.value = filesByTurn([...files, ...Object.values(parts.value).flat()])
+      // The server's list replaces what is shown, so a part the viewer may no longer see goes. The only live parts kept are
+      // ones newer than everything in it: pushed while the list was on its way.
+      if (files && currentThreadId.value === threadId) {
+        const newest = files.reduce((max, p) => Math.max(max, p.seq), -Infinity)
+        parts.value = filesByTurn([...files, ...Object.values(parts.value).flat().filter((p) => p.seq > newest)])
+      }
       void reloadCheckpoints(threadId)
     } finally {
       loadingThread.value = false

@@ -80,6 +80,47 @@ describe('TurnFiles', () => {
     expect(w.get('pre').text()).toContain('line 50')
   })
 
+  it('a_text_file_is_fetched_only_when_it_first_comes_into_view', async () => {
+    // An observer the test drives: `show` reports the observed card as visible, as scrolling to it would.
+    const observers: { callback: IntersectionObserverCallback; targets: Element[]; disconnected: boolean }[] = []
+    class FakeObserver {
+      entry: (typeof observers)[number]
+      constructor(callback: IntersectionObserverCallback) {
+        this.entry = { callback, targets: [], disconnected: false }
+        observers.push(this.entry)
+      }
+      observe(el: Element) { this.entry.targets.push(el) }
+      disconnect() { this.entry.disconnected = true }
+    }
+    vi.stubGlobal('IntersectionObserver', FakeObserver)
+    const show = (i: number) =>
+      observers[i]!.callback(observers[i]!.targets.map((target) => ({ target, isIntersecting: true }) as IntersectionObserverEntry), {} as IntersectionObserver)
+    const fetchMock = vi.fn(async () => new Response('the words', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const text = (artifactId: string, partId: string): TurnPart => {
+      const p = file({ artifactId, title: `${artifactId}.txt`, mediaType: 'text/plain', display: 'text', size: 9 })
+      return { ...p, part: { ...p.part, partId } }
+    }
+
+    const w = mount(TurnFiles, { props: { threadId: 't1', parts: [text('a1', 'p1'), text('a2', 'p2')] } })
+    await flush()
+    // Opened, not yet seen: nothing fetched.
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    show(1)
+    await flush()
+    expect(fetchMock.mock.calls).toEqual([['/api/threads/t1/artifacts/a2', { credentials: 'same-origin' }]])
+    expect(w.findAll('pre').map((p) => p.text())).toEqual(['the words'])
+    // Once is enough: the observer stops watching.
+    expect(observers[1]!.disconnected).toBe(true)
+
+    // Control: the other comes into view, and is fetched then.
+    show(0)
+    await flush()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/threads/t1/artifacts/a1', { credentials: 'same-origin' })
+  })
+
   it('a_download_part_is_a_row_with_name_size_label_and_download', () => {
     const w = mount(TurnFiles, {
       props: {
