@@ -97,13 +97,19 @@ internal static class ToolReplies
             return null;
         }
 
+        TurnContext? notice = null;
         await TurnNotices.NotifyAsync(logger, async () =>
         {
-            if (await TurnLoader.NoticeContextAsync(store, record!, CancellationToken.None) is { } ctx)
-                await notifier.ToolFinished(ctx, callId, written!.Outcome);
+            notice = await TurnLoader.NoticeContextAsync(store, record!, CancellationToken.None);
+            if (notice is { } ctx) await notifier.ToolFinished(ctx, callId, written!.Outcome);
         });
         // Read after the commit, when every appended event has its version.
-        return [.. appended.Select(e => new AppendedPart((TurnPartAdded)e.Data, e.Version))];
+        var result = appended.Select(e => new AppendedPart((TurnPartAdded)e.Data, e.Version)).ToList();
+        // After ToolFinished, one notice each: a part that could not be announced does not stop the next.
+        if (notice is { } partsCtx)
+            foreach (var (part, version) in result)
+                await TurnNotices.NotifyAsync(logger, () => notifier.TurnPart(partsCtx, part, version));
+        return result;
     }
 
     /// <summary>

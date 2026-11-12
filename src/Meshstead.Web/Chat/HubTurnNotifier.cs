@@ -53,6 +53,24 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "toolFinished", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, outcome });
 
+    /// <summary>
+    /// A part (a shared file) stored after its call's result. Computed per connection at send time: the connection's person must be
+    /// in the room now (<see cref="SendAsync"/>) and pass <see cref="VisibilityPolicy.CanSee"/> for the part's own visibility, the
+    /// final visibility of the result that carried it, against the org as it is now. Carries what the chat draws, never the bytes.
+    /// </summary>
+    public async Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq)
+    {
+        if (registry.InThread(ctx.Thread.Value).Count == 0) return;
+
+        OrgSnapshot org;
+        await using (var q = store.QuerySession())
+            org = await new MartenOrgSnapshotSource(q).GetAsync(ctx.Org, CancellationToken.None);
+        var visibility = RecordVisibility.From(part.Scope, part.Tags, part.SharedWith, part.GuestVisible);
+
+        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => VisibilityPolicy.CanSee(p, visibility, org), "turnPart",
+            TurnPartView.From(ctx.Thread.Value, part, seq));
+    }
+
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });
 

@@ -23,6 +23,12 @@ public interface ITurnNotifier
     /// <summary>A tool call that was sent to run has its result stored. Says how it ended, never what it returned.</summary>
     Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome);
     /// <summary>
+    /// A part (a shared file, say) was stored straight after its call's result, at <paramref name="seq"/> in the thread's stream.
+    /// Sent only to people who are in the room now and may see <paramref name="part"/> (the final visibility of the result that
+    /// carried it), each connection decided on its own.
+    /// </summary>
+    Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq);
+    /// <summary>
     /// A call waits on a person's approval. Sent only to those who may see the card
     /// (<see cref="ApprovalAuthority.CanSeeCard"/>), each with what they themselves may do with it.
     /// </summary>
@@ -49,6 +55,7 @@ public sealed class NullTurnNotifier : ITurnNotifier
     public Task StepRetrying(TurnContext ctx) => Task.CompletedTask;
     public Task ToolStarted(TurnContext ctx, string callId, string tool) => Task.CompletedTask;
     public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) => Task.CompletedTask;
+    public Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq) => Task.CompletedTask;
     public Task ApprovalRequested(TurnContext ctx, PendingApproval approval) => Task.CompletedTask;
     public Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by) => Task.CompletedTask;
     public Task StandingApprovalTakenBack(Guid owner, Guid ruleId) => Task.CompletedTask;
