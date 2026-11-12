@@ -228,7 +228,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"python3 big.py"}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("exit 137 (killed: out of memory)\n[stderr]\nKilled");
+        reply.Content.ShouldBe("exit 137 (killed: out of memory in the workspace)\n[stderr]\nKilled");
     }
 
     [Fact]
@@ -240,7 +240,31 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"sleep 1000"}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("no exit code (stopped: the workspace was shut down while it ran)\npartial");
+        reply.Content.ShouldBe("no exit code (the sandbox lost track of the command: the workspace was shut down or stopped answering)\npartial");
+    }
+
+    [Fact]
+    public async Task a_command_that_never_started_says_so_and_claims_no_exit_code()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.OnRun = (_, _) => new RunResult(124, "", "", RunEnd.NotStarted, false);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":60}"""));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldBe("no exit code (not started: its time ran out before the command could start)");
+    }
+
+    [Fact]
+    public async Task a_command_whose_start_got_no_answer_does_not_say_it_was_stopped()
+    {
+        var fam = await FamilyAsync();
+        Sandbox.OnRun = (_, _) => new RunResult(137, "", "", RunEnd.Unanswered, false);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":60}"""));
+
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        reply.Content.ShouldBe("no exit code (the sandbox got no answer starting the command: it may not have run, or may still be running)");
     }
 
     [Fact]

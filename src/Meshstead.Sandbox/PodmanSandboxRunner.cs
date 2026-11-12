@@ -176,7 +176,8 @@ sealed class PodmanSandboxRunner(
         }
     }
 
-    private static RunResult NotStarted() => new(TimeoutExit, "", "", RunEnd.TimedOut, OutputCut: false);
+    /// <summary>The request's time ran out before the command started: nothing ran, so there is no exit code.</summary>
+    private static RunResult NotStarted() => new(-1, "", "", RunEnd.NotStarted, OutputCut: false);
 
     /// <param name="untilBudget">The request's budget (and the core's cancellation): nothing has started yet.</param>
     /// <param name="untilDeadline">The budget plus the backstop (and the core's cancellation): the command may be running.</param>
@@ -216,7 +217,7 @@ sealed class PodmanSandboxRunner(
             log.LogWarning("Starting a command in {Workspace} got no answer", spec.Workspace);
             await Containers.RemoveIfAloneAsync(spec.Workspace, id);
             if (ct.IsCancellationRequested) throw new OperationCanceledException("The request was abandoned.", ct);
-            return NotStarted() with { ExitCode = KilledExit };
+            return new RunResult(-1, "", "", RunEnd.Unanswered, OutputCut: false);
         }
         using var stream = startedStream;
         var output = new CapturedOutput(spec.MaxOutputBytes);
@@ -243,7 +244,8 @@ sealed class PodmanSandboxRunner(
 
         var ran = time.GetElapsedTime(started);
         var exit = await ExitCodeAsync(exec.ID);
-        // No exit code: the exec is gone, with its container (removed, reaped, or the engine restarted under it).
+        // No exit code: the exec is gone with its container (removed, reaped, the engine restarted under it), or the engine
+        // stopped answering, or still called it running after every poll.
         if (exit is null) return output.Result(-1, RunEnd.Lost);
         // Decided by the clock: a command the memory limit killed also ends 137, and one may exit 124 by itself.
         var timedOut = ran >= left && exit is TimeoutExit or KilledExit;
@@ -253,24 +255,26 @@ sealed class PodmanSandboxRunner(
         if (timedOut && !await KillGroupAsync(spec.Workspace, id, output, afterGrace: true))
             await Containers.RemoveIfAloneAsync(spec.Workspace, id);
         if (timedOut) return output.Result(exit.Value, RunEnd.TimedOut);
-        return output.Result(exit.Value, exit is KilledExit && await KilledForMemoryAsync(spec.Workspace, id, output) ? RunEnd.OutOfMemory : RunEnd.Exited);
+        return output.Result(exit.Value, exit is KilledExit && await KilledForMemoryAsync(spec.Workspace, id, output, ct) ? RunEnd.OutOfMemory : RunEnd.Exited);
     }
 
     /// <summary>
     /// Whether the memory limit killed anything in the container while this command ran: its count of memory kills is now
     /// higher than the wrapper read at the start. False whenever either count is unknown: a kill is never said to be for
-    /// memory without that evidence.
+    /// memory without that evidence. The count is the container's, not the command's: when another command in the
+    /// workspace is killed for memory while this one exits 137 by itself, this one is said to be out of memory too.
     /// </summary>
-    private async Task<bool> KilledForMemoryAsync(string workspace, string id, CapturedOutput output)
+    private async Task<bool> KilledForMemoryAsync(string workspace, string id, CapturedOutput output, CancellationToken ct)
     {
         if (output.MemoryKillsBefore is not { } before) return false;
         try
         {
-            using var bound = new CancellationTokenSource(AbandonGrace, time);
+            using var grace = new CancellationTokenSource(AbandonGrace, time);
+            using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct, grace.Token);
             var after = await MemoryKillsAsync(id, bound.Token).WaitAsync(bound.Token);
             return after > before;
         }
-        catch (Exception e)
+        catch (Exception e) when (!ct.IsCancellationRequested)
         {
             log.LogWarning("Could not read the memory kills in {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
             return false;

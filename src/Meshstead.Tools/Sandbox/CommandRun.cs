@@ -184,8 +184,9 @@ internal static class CommandRun
 
     /// <summary>
     /// The first line of a result: <c>exit &lt;code&gt;</c> for a command that ended by itself, the code and the reason
-    /// for one that was stopped (<c>exit 124 (timed out after 60 seconds)</c>, <c>exit 137 (killed: out of memory)</c>),
-    /// and no code at all for one whose workspace went away while it ran.
+    /// for one that was stopped (<c>exit 124 (timed out after 60 seconds)</c>,
+    /// <c>exit 137 (killed: out of memory in the workspace)</c>), and <c>no exit code</c> with the reason when no process
+    /// returned one: the sandbox lost track of it, it never started, or its start got no answer.
     /// </summary>
     public static string Ending(RunResult result, int seconds)
     {
@@ -193,8 +194,10 @@ internal static class CommandRun
         return result.End switch
         {
             RunEnd.TimedOut => $"{exit} (timed out after {seconds.ToString(CultureInfo.InvariantCulture)} seconds)",
-            RunEnd.OutOfMemory => exit + " (killed: out of memory)",
-            RunEnd.Lost => "no exit code (stopped: the workspace was shut down while it ran)",
+            RunEnd.OutOfMemory => exit + " (killed: out of memory in the workspace)",
+            RunEnd.Lost => "no exit code (the sandbox lost track of the command: the workspace was shut down or stopped answering)",
+            RunEnd.NotStarted => "no exit code (not started: its time ran out before the command could start)",
+            RunEnd.Unanswered => "no exit code (the sandbox got no answer starting the command: it may not have run, or may still be running)",
             _ => exit,
         };
     }

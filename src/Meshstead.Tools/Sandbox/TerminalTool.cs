@@ -17,7 +17,7 @@ public sealed class TerminalTool : ITool
         "Runs a shell command (bash) in this conversation's workspace: a Linux machine whose files are kept from one "
         + "conversation to the next. A private conversation has its own workspace; a group room shares one. The answer "
         + "starts with the exit code and, when the command was stopped, why (it timed out, or ran out of memory), or says "
-        + "there is no exit code when the workspace was shut down while it ran; then its output, then anything it wrote to stderr. "
+        + "there is no exit code and why (it never started, or the sandbox lost track of it); then its output, then anything it wrote to stderr. "
         + "Commands that could destroy work are put to a person first.",
         """{"type":"object","properties":{"command":{"type":"string","description":"The command to run, as you would type it in bash."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."}},"required":["command"]}""",
         ToolEffect.Write,

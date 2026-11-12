@@ -192,6 +192,7 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         var slow = await podman.StartRunnerAsync(_prefix, new SlowStart(TimeSpan.FromSeconds(3)));
         var result = await PodmanFixture.Bash(slow, _key, "touch started", seconds: 2);
         result.TimedOut.ShouldBeTrue();
+        result.End.ShouldBe(RunEnd.NotStarted);   // not a made-up exit 124: nothing ran
         (await Run("test -e started")).ExitCode.ShouldBe(1);
         // Control: with a budget that outlasts the delay, it runs.
         (await PodmanFixture.Bash(slow, _key, "touch started", seconds: 10)).ExitCode.ShouldBe(0);
@@ -276,6 +277,8 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
     public async Task memory_over_the_limit_kills_the_command_not_the_service()
     {
         var result = await Run(OverTheLimit, seconds: 60);
+        // Exactly 137 and OutOfMemory relies on the sealed limits' overcommit: the allocation is granted and the kernel's
+        // memory killer ends it as it is touched. Under strict overcommit it would be refused instead (MemoryError, exit 1).
         result.ExitCode.ShouldBe(137);
         result.End.ShouldBe(RunEnd.OutOfMemory);
         // Control: well under the limit, the same allocation works.
