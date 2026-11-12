@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ArrowDown } from '@lucide/vue'
-import { computed, nextTick, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, ref, useTemplateRef, type VNode, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { useSession } from '@/features/auth/store'
@@ -53,6 +53,10 @@ function jumpToLatest() {
 /**
  * Rows animate in only when they arrive live. A thread opening (or reloading) lays its history
  * down at once: `live` is off for that render and back on right after.
+ *
+ * The mark is set as the row mounts, not with a <TransitionGroup>: a transition group keeps a
+ * leaving row in the page for a frame, so the typing bubble and the reply that replaces it would
+ * both show for a moment. This way the swap is one patch.
  */
 const live = ref(false)
 watch(
@@ -63,6 +67,10 @@ watch(
   },
   { immediate: true },
 )
+
+function arrive(vnode: VNode) {
+  if (live.value && vnode.el instanceof HTMLElement) vnode.el.dataset.arrive = ''
+}
 
 watch(
   () => [chat.timeline.length, chat.timeline.at(-1)?.kind === 'typing' ? (chat.timeline.at(-1) as { text: string }).text.length : 0, chat.currentThreadId],
@@ -108,31 +116,29 @@ watch(
             :starters="starters"
             @pick="useStarter"
           />
-          <TransitionGroup :name="live ? 'row' : 'row-still'">
-            <template v-for="row in rows" :key="row.key">
-              <div v-if="row.kind === 'day'" class="day-line" role="separator">
-                <time :datetime="row.iso">{{ row.label }}</time>
-              </div>
-              <div v-else class="row" :data-continues="row.continues ? '' : undefined">
-                <MessageView
-                  v-if="row.item.kind === 'message'"
-                  :message="row.item.message"
-                  :mine="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId"
-                  :grouped="row.continues"
-                />
-                <ApprovalCard
-                  v-else-if="row.item.kind === 'approval'"
-                  :approval="row.item.approval"
-                  :agent-name="chat.agentName(row.item.approval.agent)"
-                  :busy="chat.isPending(row.item.approval)"
-                  @grant="chat.approve(row.item.approval)"
-                  @deny="chat.deny(row.item.approval)"
-                />
-                <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" />
-                <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
-              </div>
-            </template>
-          </TransitionGroup>
+          <template v-for="row in rows" :key="row.key">
+            <div v-if="row.kind === 'day'" class="day-line" role="separator" @vue:mounted="arrive">
+              <time :datetime="row.iso">{{ row.label }}</time>
+            </div>
+            <div v-else class="row" :data-continues="row.continues ? '' : undefined" @vue:mounted="arrive">
+              <MessageView
+                v-if="row.item.kind === 'message'"
+                :message="row.item.message"
+                :mine="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId"
+                :grouped="row.continues"
+              />
+              <ApprovalCard
+                v-else-if="row.item.kind === 'approval'"
+                :approval="row.item.approval"
+                :agent-name="chat.agentName(row.item.approval.agent)"
+                :busy="chat.isPending(row.item.approval)"
+                @grant="chat.approve(row.item.approval)"
+                @deny="chat.deny(row.item.approval)"
+              />
+              <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" />
+              <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
+            </div>
+          </template>
         </template>
       </div>
     </div>
@@ -189,9 +195,8 @@ watch(
 }
 .day-line + .row { margin-top: 1rem; }
 
-/* A row that arrives live rises into place. History laid down on open ('row-still') doesn't move. */
-.row-enter-active { transition: opacity var(--motion-base) var(--ease-settle), translate var(--motion-base) var(--ease-settle); }
-.row-enter-from { opacity: 0; translate: 0 0.625rem; }
+/* A row that arrives live rises into place. History laid down on open carries no mark and doesn't move. */
+[data-arrive] { animation: rise-in var(--motion-base) var(--ease-settle) both; }
 
 .thread-in { animation: thread-in var(--motion-base) var(--ease-settle) both; }
 @keyframes thread-in {

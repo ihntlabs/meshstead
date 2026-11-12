@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref, type VNode } from 'vue'
 import AgentTag from '@/shared/ui/AgentTag.vue'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 
@@ -16,6 +16,13 @@ const expanded = ref(false)
 const hidden = computed(() => (expanded.value ? 0 : Math.max(0, props.narration.length - VISIBLE)))
 const shown = computed(() => props.narration.slice(hidden.value).map((line, i) => ({ line, index: hidden.value + i })))
 const folded = computed(() => props.narration.length > VISIBLE)
+
+/** A step that is added while the bubble is on the page rises into place; the ones it opened with don't. */
+let onPage = false
+onMounted(() => (onPage = true))
+function arrive(vnode: VNode) {
+  if (onPage && !expanded.value && vnode.el instanceof HTMLElement) vnode.el.dataset.arrive = ''
+}
 </script>
 
 <template>
@@ -40,11 +47,9 @@ const folded = computed(() => props.narration.length > VISIBLE)
             {{ expanded ? 'Show fewer' : `+${narration.length - VISIBLE} earlier` }}
           </button>
           <ol class="worklog">
-            <TransitionGroup name="step">
-              <li v-for="step in shown" :key="step.index" class="step">
-                <span data-narration-line class="line-clamp-4 text-bubble-agent-foreground/75">{{ step.line }}</span>
-              </li>
-            </TransitionGroup>
+            <li v-for="step in shown" :key="step.index" class="step" @vue:mounted="arrive">
+              <span data-narration-line class="line-clamp-4 text-bubble-agent-foreground/75">{{ step.line }}</span>
+            </li>
             <li v-if="!text" class="step step-now">
               <span v-if="tool">Using <code class="font-mono text-[0.85em]">{{ tool }}</code>…</span>
               <span v-else class="flex items-center gap-2">
@@ -120,8 +125,7 @@ const folded = computed(() => props.narration.length > VISIBLE)
   animation: ember-pulse 1.8s ease-out infinite;
 }
 
-.step-enter-active { transition: opacity var(--motion-base) var(--ease-settle), translate var(--motion-base) var(--ease-settle); }
-.step-enter-from { opacity: 0; translate: 0 0.4rem; }
+.step[data-arrive] { animation: rise-in var(--motion-base) var(--ease-settle) both; }
 
 .dots { display: inline-flex; gap: 3px; }
 .dots i {
