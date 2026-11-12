@@ -106,7 +106,8 @@ public static class PromptBuilder
 
         var messages = new List<ChatMessage> { new(ChatRole.System, system) };
         if (summary is not null) messages.Add(new ChatMessage(ChatRole.User, SummaryPrefix + summary));
-        var own = (steps ?? []).Where(s => s.Agent == agent.Id).ToList();
+        // Fail closed even for steps the reader did not cut: a withheld call takes its step's words with it (StepWithholding).
+        var own = StepWithholding.Apply([.. (steps ?? []).Where(s => s.Agent == agent.Id)]);
         foreach (var entry in PromptHistory.Weave(history, own))
         {
             if (entry.Step is { } step)
@@ -168,8 +169,7 @@ public static class PromptBuilder
         _ => InterruptedResult,
     };
 
-    /// <summary>Marked withheld, or finished with no content to show: either way, nothing of the call is shown.</summary>
-    private static bool IsWithheld(StepCall call) => call.Withheld || call is { State: StepCallState.Done, Content: null };
+    private static bool IsWithheld(StepCall call) => StepWithholding.IsWithheld(call);
 
     /// <summary>
     /// Content with every closing tag of the wrapper (in any case) turned into <c>&lt;\/tool_output</c>, so

@@ -15,9 +15,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     private const int PageSize = 200;
     private static readonly IReadOnlySet<PersonId> NoShares = new HashSet<PersonId>();
 
-    /// <summary>A withheld call's arguments: an empty object, which every provider accepts and which still pairs with its result.</summary>
-    public const string WithheldArguments = "{}";
-
     public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, CircleSnapshot circle, int last, CancellationToken ct) =>
         ReadAfterAsync(thread, audience, circle, last, after: null, ct);
 
@@ -84,7 +81,10 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             .OrderBy(s => s.Version).ThenBy(s => s.TurnId).ThenBy(s => s.Step)
             .Select(s => ForAudience(s, audience, circle))
             .ToList();
-        return new ConversationContext(messages, steps, summary);
+        // A step whose prompt held what this audience may not see loses what it said and asked, as a withheld call's does.
+        var withheld = StepWithholding.Apply(steps, s => s.SourceTags.Count > 0 && !VisibilityPolicy.UsableFor(audience,
+            new Visibility(Scope.Room(room!.Value), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), circle));
+        return new ConversationContext(messages, withheld, summary);
     }
 
     /// <summary>
@@ -125,6 +125,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         Agent = step.Agent,
         InReplyTo = step.InReplyTo,
         Text = step.Text,
+        SourceTags = [.. step.SourceTags],
         Version = step.Version,
         Calls = [.. step.Calls.Select(c =>
         {
@@ -135,7 +136,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 CallId = c.CallId,
                 Tool = c.Tool,
                 // What a withheld call was asked to do goes with its result: a command or a file's text says as much.
-                ArgumentsJson = withheld ? WithheldArguments : c.ArgumentsJson,
+                ArgumentsJson = withheld ? StepWithholding.NoArguments : c.ArgumentsJson,
                 State = c.State,
                 Outcome = c.Outcome,
                 Content = usable ? c.Content : null,

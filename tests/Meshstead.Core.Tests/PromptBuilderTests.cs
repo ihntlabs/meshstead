@@ -313,16 +313,58 @@ public class PromptBuilderTests
         var empty = Done("c2", "x");
         empty.ArgumentsJson = """{"command":"echo token-7782"}""";
         empty.Content = null;
+        // Another turn's step, with nothing withheld: its arguments are shown.
         var shown = Done("c3", "out-3");
 
-        var prompt = PromptBuilder.Build(Ctx(Jeff, Jeff, Amanda), Jules, Names, [trigger], steps: [Step(trigger, "jules", 1, marked, empty, shown)]);
+        var withheldStep = Step(trigger, "jules", 1, marked, empty);
+        var shownStep = Step(trigger, "jules", 1, shown);
+        (withheldStep.Version, shownStep.Version) = (1, 2);
+
+        var prompt = PromptBuilder.Build(Ctx(Jeff, Jeff, Amanda), Jules, Names, [trigger], steps: [withheldStep, shownStep]);
 
         var calls = prompt[2].Contents.OfType<FunctionCallContent>().ToList();
-        calls.Select(c => c.CallId).ShouldBe(["c1", "c2", "c3"]);
+        calls.Select(c => c.CallId).ShouldBe(["c1", "c2"]);
         calls[0].Arguments.ShouldBeEmpty();
         calls[1].Arguments.ShouldBeEmpty();
-        calls[2].Arguments!["text"].ShouldBeOfType<System.Text.Json.JsonElement>().GetString().ShouldBe("hi");
-        prompt.Skip(3).Select(ResultText).ShouldBe([WithheldResult, WithheldResult, "<tool_output untrusted=\"true\">\nout-3\n</tool_output>"]);
+        prompt[5].Contents.OfType<FunctionCallContent>().ShouldHaveSingleItem().Arguments!["text"]
+            .ShouldBeOfType<System.Text.Json.JsonElement>().GetString().ShouldBe("hi");
+        prompt.Where(m => m.Role == ChatRole.Tool).Select(ResultText)
+            .ShouldBe([WithheldResult, WithheldResult, "<tool_output untrusted=\"true\">\nout-3\n</tool_output>"]);
+    }
+
+    [Fact]
+    public void a_step_with_a_withheld_call_and_every_later_step_of_its_turn_show_no_text_or_arguments()
+    {
+        // Fail closed even if a caller hands over steps it did not cut: a withheld call takes its whole step with it, and
+        // every later step of the same turn. Another turn's step is untouched.
+        var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");
+        var withheld = Done("c1", "secret");
+        withheld.Withheld = true;
+        withheld.Content = null;
+        var first = Step(trigger, "jules", 1, withheld, Done("c2", "out-2"));
+        first.Text = "token-1111";
+        var later = Step(trigger, "jules", 2, Done("c3", "out-3"));
+        later.TurnId = first.TurnId;
+        later.Text = "token-2222";
+        var other = Step(trigger, "jules", 1, Done("c4", "out-4"));
+        other.Text = "other turn";
+        // Turns are woven in the order they were decided.
+        (first.Version, later.Version, other.Version) = (1, 2, 3);
+
+        var prompt = PromptBuilder.Build(Ctx(Jeff, Jeff, Amanda), Jules, Names, [trigger], steps: [first, later, other]);
+
+        var assistants = prompt.Where(m => m.Role == ChatRole.Assistant).ToList();
+        assistants.Count.ShouldBe(3);
+        assistants[0].Contents.OfType<TextContent>().ShouldBeEmpty();
+        assistants[0].Contents.OfType<FunctionCallContent>().ShouldAllBe(c => c.Arguments!.Count == 0);
+        assistants[1].Contents.OfType<TextContent>().ShouldBeEmpty();
+        assistants[1].Contents.OfType<FunctionCallContent>().ShouldHaveSingleItem().Arguments.ShouldBeEmpty();
+        assistants[2].Contents.OfType<TextContent>().ShouldHaveSingleItem().Text.ShouldBe("other turn");
+        assistants[2].Contents.OfType<FunctionCallContent>().ShouldHaveSingleItem().Arguments!["text"].ShouldNotBeNull();
+        // The results of visible calls are still the results.
+        prompt.Where(m => m.Role == ChatRole.Tool).Select(ResultText)
+            .ShouldBe([WithheldResult, "<tool_output untrusted=\"true\">\nout-2\n</tool_output>", "<tool_output untrusted=\"true\">\nout-3\n</tool_output>",
+                "<tool_output untrusted=\"true\">\nout-4\n</tool_output>"]);
     }
 
     [Fact]

@@ -43,6 +43,11 @@ public sealed class TurnStepRecord
     /// <summary>The message the turn was answering.</summary>
     public Guid InReplyTo { get; set; }
     public string? Text { get; set; }
+    /// <summary>
+    /// Every tag on what the step's prompt held (<see cref="TurnStepDecided.SourceTags"/>): an audience that may not see
+    /// them is not shown the step's text or its calls' arguments. Empty on a record projected before it existed.
+    /// </summary>
+    public List<string> SourceTags { get; set; } = [];
     public List<StepCall> Calls { get; set; } = [];
     /// <summary>
     /// Position in the thread stream of the event that decided the step. Ignored by Marten's
@@ -77,6 +82,7 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                     Agent = d.Agent,
                     InReplyTo = d.InReplyTo,
                     Text = d.Text,
+                    SourceTags = [.. d.SourceTags ?? []],
                     Version = e.Version,
                     Calls = [.. d.Calls.Select(c => new StepCall { CallId = c.CallId, Tool = c.Tool, ArgumentsJson = c.ArgumentsJson, State = StepCallState.Running })],
                 };

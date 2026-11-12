@@ -158,4 +158,17 @@ public class ToolContractTests
         current.SourceTags.ShouldBe(["work"]);
         current.AudienceHasGuest.ShouldBeTrue();
     }
+
+    [Fact]
+    public void a_turn_step_record_stored_before_source_tags_reads_as_none()
+    {
+        var marten = new Marten.StoreOptions().Serializer();
+        var json = marten.ToJson(new TurnStepRecord { Id = "t:1", Text = "x", SourceTags = ["work"] });
+        json.ShouldContain("\"SourceTags\"", Case.Insensitive);
+
+        var old = marten.FromJson<TurnStepRecord>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "SourceTags"))));
+
+        old.SourceTags.ShouldNotBeNull().ShouldBeEmpty();
+        old.Text.ShouldBe("x");
+    }
 }

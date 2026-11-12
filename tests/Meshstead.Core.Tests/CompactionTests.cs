@@ -96,6 +96,30 @@ public class CompactionTests
         });
 
     [Fact]
+    public void the_summarizer_gets_no_text_or_arguments_of_a_step_with_a_withheld_call_or_of_a_later_step_of_its_turn()
+    {
+        var turn = Guid.NewGuid();
+        var withheld = new TurnStepRecord
+        {
+            Version = 2, TurnId = turn, Step = 1, Agent = "jules", Text = "token-1111",
+            Calls = [new StepCall { CallId = "c1", Tool = "terminal", ArgumentsJson = """{"command":"token-1112"}""", State = StepCallState.Done, Withheld = true }],
+        };
+        var later = new TurnStepRecord
+        {
+            Version = 3, TurnId = turn, Step = 2, Agent = "jules", Text = "token-2221",
+            Calls = [new StepCall { CallId = "c2", Tool = "echo_tool", ArgumentsJson = """{"text":"token-2222"}""", State = StepCallState.Done, Content = "x" }],
+        };
+        List<PromptEntry> woven = [Said(1, "go"), new(null, withheld), new(null, later), LookedFor(4, null, "shown")];
+
+        var lines = CompactionInput.Lines(woven, upTo: 4, previous: null, _ => "Jeff", "Jules", maxChars: 10_000);
+
+        lines.ShouldNotContain("token-");
+        lines.Split('\n').ShouldBe([
+            "[Jeff] go", "[Jules called terminal] {} [tool output cleared]", "[Jules called echo_tool] {} [tool output cleared]",
+            "[Jules] looking", "[Jules called work_tool] {} [tool output cleared]"]);
+    }
+
+    [Fact]
     public void the_summarizer_input_clears_tool_output_and_drops_the_oldest_lines_first()
     {
         List<PromptEntry> woven = [Said(1, "oldest words"), Looked(2, "bonus 9000"), Said(3, "middle words"), Said(4, "newest words"), Said(5, "after the cut")];

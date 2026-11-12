@@ -172,6 +172,10 @@ public static class CompactionInput
         string agentName, int maxChars)
     {
         var version = Versions(woven);
+        // What a step said and asked goes only as far as it would go in a prompt (StepWithholding).
+        var steps = woven.Select(e => e.Step).OfType<TurnStepRecord>().ToList();
+        var shown = new Dictionary<TurnStepRecord, TurnStepRecord>(ReferenceEqualityComparer.Instance);
+        foreach (var (stored, cut) in steps.Zip(StepWithholding.Apply(steps))) shown[stored] = cut;
         var lines = new List<string>();
         foreach (var entry in woven.Where(e => version(e) <= upTo))
         {
@@ -180,7 +184,7 @@ public static class CompactionInput
                 lines.Add($"[{author(m)}] {m.Text}");
                 continue;
             }
-            var step = entry.Step!;
+            var step = shown[entry.Step!];
             if (!string.IsNullOrEmpty(step.Text)) lines.Add($"[{agentName}] {step.Text}");
             foreach (var call in step.Calls)
                 lines.Add($"[{agentName} called {call.Tool}] {call.ArgumentsJson} {SummaryPrompt.ClearedOutput}");
