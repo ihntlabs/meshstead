@@ -146,9 +146,9 @@ public static class DecideNextHandler
         {
             timeout.CancelAfter(settings.Timeout);
 
-            // The turn keeps its own steps' words. A pinned turn's audience never gains anyone, so always; a turn from
-            // before pinning only while it has read nothing private: after that, someone who joined since would be shown them.
-            var ownTurnExempt = record.Audience is not null || !record.ReadPrivate;
+            // A pinned turn keeps its own steps' words: its audience never gains anyone. A turn from before pinning does
+            // not: someone who joined since its last step could be shown them (fail closed).
+            var ownTurnExempt = record.Audience is not null;
             var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, circle, timeout.Token, ownTurnExempt ? ctx.Turn : null);
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: optional);
             var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);

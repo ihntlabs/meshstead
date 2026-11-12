@@ -18,7 +18,7 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private static readonly string[] AgentTools = ["terminal", "echo_tool", "room_danger_tool"];
+    private static readonly string[] AgentTools = ["terminal", "echo_tool", "room_danger_tool", "read_file"];
 
     private static string Command(string command) => JsonSerializer.Serialize(new { command });
 
@@ -201,5 +201,39 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
         third.ShouldContain(Meshstead.Turns.PromptBuilder.WithheldResult);
         third.ShouldContain(t => t.Contains("plan-8383"));
         third.ShouldContain(t => t.Contains("plan-8384"));
+    }
+
+    [Fact]
+    public async Task a_turn_from_before_pinning_does_not_keep_its_own_words_beside_a_withheld_call()
+    {
+        var fam = await FamilyAsync();
+        // The room's workspace holds work files; work is Jeff's alone, so read_file's result is withheld from this audience.
+        await f.WorkTagRuleAsync(fam.Jeff);
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var call = scope.ServiceProvider.GetRequiredService<Meshstead.Tools.ToolCallScope>();
+            call.SourceTags = ["work"];
+            await Meshstead.Tools.Workspaces.TaintAsync(new Meshstead.Tools.Workspace(WorkspaceKey.ForRoom(fam.G), Scope.Room(new RoomId(fam.G))),
+                scope.ServiceProvider, default);
+        }
+        f.Sandbox.Files[WorkspaceKey.ForRoom(fam.G)] = new() { ["plan-7676.txt"] = "x" };
+        // While step 1's call runs, the turn is made to look like one started before audiences were pinned.
+        f.Sandbox.OnRead = async (_, _) =>
+        {
+            await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+            var record = (await session.Query<TurnRecord>().Where(r => r.ThreadId == fam.GThread).ToListAsync()).Single();
+            record.Audience = null;
+            session.Store(record);
+            await session.SaveChangesAsync();
+        };
+        var before = f.Model.Calls.Count;
+        f.Model.Script(
+            new FakeStep("Reading plan-7677.", Calls: [new FakeCall("c1", "read_file", JsonSerializer.Serialize(new { path = "plan-7676.txt" }))]),
+            new FakeStep("done"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules read the plan");
+
+        var own = f.Model.Calls[before + 1].Everything().ToList();
+        own.ShouldContain(Meshstead.Turns.PromptBuilder.WithheldResult);
+        own.ShouldNotContain(t => t.Contains("plan-767"));
     }
 }
