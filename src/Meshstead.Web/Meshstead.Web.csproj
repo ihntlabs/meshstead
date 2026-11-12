@@ -18,4 +18,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Meshstead.Web.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\templates\souls\*.md" Link="templates\souls\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

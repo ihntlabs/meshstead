@@ -17,6 +17,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY global.json nuget.config Directory.Build.props Directory.Packages.props Meshstead.slnx ./
 COPY src/ src/
+COPY templates/ templates/
 # Pre-generate Wolverine's handler and endpoint code so production runs in Static mode, without Roslyn.
 RUN cd src/Meshstead.Web && dotnet run -- codegen write
 COPY --from=web /src/src/Meshstead.Web/wwwroot src/Meshstead.Web/wwwroot
