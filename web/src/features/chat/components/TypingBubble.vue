@@ -7,7 +7,8 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
  * A turn in progress, drawn as a short timeline: what the agent has said between tool calls
  * (`narration`, oldest first; the last few show, the rest fold), then what it is doing right now.
  */
-const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[] }>(), {
+/** `waiting`: the turn is paused on an approval card below — `you` can decide it, or `someone` else must. */
+const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; waiting?: 'you' | 'someone' }>(), {
   narration: () => [],
 })
 
@@ -50,7 +51,10 @@ function arrive(vnode: VNode) {
             <li v-for="step in shown" :key="step.index" class="step" @vue:mounted="arrive">
               <span data-narration-line class="line-clamp-4 text-bubble-agent-foreground/75">{{ step.line }}</span>
             </li>
-            <li v-if="!text" class="step step-now">
+            <li v-if="!text && waiting" class="step step-waiting">
+              <span>{{ waiting === 'you' ? 'Waiting for your approval' : 'Waiting for approval' }}</span>
+            </li>
+            <li v-else-if="!text" class="step step-now">
               <span v-if="tool">Using <code class="font-mono text-[0.85em]">{{ tool }}</code>…</span>
               <span v-else class="flex items-center gap-2">
                 <span>{{ agentName }} is thinking</span>
@@ -123,6 +127,17 @@ function arrive(vnode: VNode) {
   height: 0.6875rem;
   background: var(--hearth);
   animation: ember-pulse 1.8s ease-out infinite;
+}
+
+/* Paused on a decision: a steady lavender mark, no ember, no motion. */
+.step-waiting { font-weight: 600; color: var(--notice-strong); }
+.step-waiting::before {
+  left: 0.0625rem;
+  top: 0.5rem;
+  width: 0.6875rem;
+  height: 0.6875rem;
+  background: transparent;
+  border: 2px solid var(--notice-strong);
 }
 
 .step[data-arrive] { animation: rise-in var(--motion-base) var(--ease-settle) both; }

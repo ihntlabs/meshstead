@@ -36,4 +36,14 @@ describe('TypingBubble', () => {
     expect(wrapper.findAll('[data-narration-line]')).toHaveLength(6)
     expect(wrapper.text()).toContain('live')
   })
+
+  it('a_waiting_bubble_shows_the_waiting_line_instead_of_thinking', () => {
+    const mine = mount(TypingBubble, { props: { agentName: 'Jules', text: '', narration: ['Clearing it now.'], waiting: 'you' } })
+    expect(mine.text()).toContain('Clearing it now.')
+    expect(mine.text()).toContain('Waiting for your approval')
+    expect(mine.text()).not.toContain('is thinking')
+    const theirs = mount(TypingBubble, { props: { agentName: 'Jules', text: '', waiting: 'someone' } })
+    expect(theirs.text()).toContain('Waiting for approval')
+    expect(theirs.text()).not.toContain('your approval')
+  })
 })
