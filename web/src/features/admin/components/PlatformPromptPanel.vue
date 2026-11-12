@@ -6,7 +6,10 @@ import { getPlatformPrompt } from '../api'
 
 const props = defineProps<{ agentId: string }>()
 
-const prompt = useQuery({ queryKey: keys.agents.platformPrompt(props.agentId), queryFn: () => getPlatformPrompt(props.agentId) })
+const prompt = useQuery({
+  queryKey: computed(() => keys.agents.platformPrompt(props.agentId)),
+  queryFn: () => getPlatformPrompt(props.agentId),
+})
 const data = computed(() => prompt.data.value ?? null)
 </script>
 

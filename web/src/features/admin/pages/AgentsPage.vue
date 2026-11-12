@@ -263,13 +263,13 @@ function save() {
                 </label>
               </div>
             </FieldSet>
-            <SoulTemplatePicker :soul="form.soul" :tools="form.tools" @update:soul="form.soul = $event" @turn-on="addSuggestedTools" />
+            <SoulTemplatePicker :key="form.id || 'new'" :soul="form.soul" :tools="form.tools" @update:soul="form.soul = $event" @turn-on="addSuggestedTools" />
             <Field>
               <FieldLabel for="agent-soul">Persona (SOUL.md)</FieldLabel>
               <Textarea id="agent-soul" v-model="form.soul" class="min-h-[22rem] font-mono text-sm leading-relaxed" spellcheck="true" />
               <FieldDescription>Optional. With no persona the agent is plain and still follows every platform rule.</FieldDescription>
             </Field>
-            <PlatformPromptPanel v-if="!isNew" :agent-id="form.id" />
+            <PlatformPromptPanel v-if="!isNew" :key="form.id" :agent-id="form.id" />
             <Button type="submit" size="lg" class="self-start" :disabled="busy || !form.provider || commandSecondsInvalid">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
           </FieldGroup>
         </form>

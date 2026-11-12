@@ -45,6 +45,22 @@ describe('PlatformPromptPanel', () => {
     expect(wrapper.find('details').exists()).toBe(true)
   })
 
+  it('asks_again_when_the_agent_changes', async () => {
+    const ada = { ...view, nameLine: 'You are Ada, one of the agents in the Acme org.' }
+    const stub = stubApi({
+      'GET /api/agents/jules/platform-prompt': { status: 200, body: view },
+      'GET /api/agents/ada/platform-prompt': { status: 200, body: ada },
+    })
+    const wrapper = mount(PlatformPromptPanel, { props: { agentId: 'jules' }, attachTo: document.body, global: { plugins: [queryPlugin(testQueryClient())] } })
+    for (let i = 0; i < 3; i++) await flush()
+
+    await wrapper.setProps({ agentId: 'ada' })
+    for (let i = 0; i < 3; i++) await flush()
+
+    expect(stub.calls).toContain('GET /api/agents/ada/platform-prompt')
+    expect(wrapper.text()).toContain(ada.nameLine)
+  })
+
   it('shows_the_name_line_each_block_and_the_tail_example', async () => {
     const { wrapper } = mountPanel()
     for (let i = 0; i < 3; i++) await flush()

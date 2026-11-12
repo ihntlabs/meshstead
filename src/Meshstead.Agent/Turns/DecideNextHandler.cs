@@ -164,9 +164,11 @@ public static class DecideNextHandler
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
             seenUrls = UrlProvenance.Sources(history, steps, catalog);
-            // The head depends only on the agent, its tools and whether any tool is offered, never on the step, so it stays
-            // byte-identical from step to step (the provider's cache stays warm). The tail's time is the turn's start, the
-            // same for every step.
+            // The head depends on the agent's tools and on whether the prompt holds tool steps, so it stays byte-identical
+            // from step to step (the provider's cache stays warm) except when that holding changes: an agent with no ticked
+            // tools that calls the always-offered artifact_read gets the tool blocks from its next step on (one cache miss),
+            // so the tool-results rule is present whenever results are. The tail's time is the turn's start, the same for
+            // every step.
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
                 steps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
                 ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow());

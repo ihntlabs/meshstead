@@ -209,6 +209,11 @@ public class PromptBuilderTests
     [InlineData("UTC\n## Who")]
     public void an_unknown_or_odd_speaker_zone_reads_as_unset(string stored)
     {
+        // The Windows id only proves the shape guard where the host maps it to a real zone; elsewhere this row is a
+        // plain unknown like America/Nowhere.
+        if (stored == "Eastern Standard Time")
+            TimeZoneInfo.TryFindSystemTimeZoneById(stored, out _).ShouldBeTrue("this case guards IsZoneName only where the host maps Windows zone ids");
+
         var zones = new Dictionary<PersonId, string> { [Amanda] = stored, [Jeff] = stored };
 
         var prompt = PromptBuilder.Build(Ctx(Amanda, Amanda, Jeff), Jules, Names, [], timeZones: zones, now: Noon);
