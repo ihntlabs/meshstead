@@ -77,13 +77,16 @@ public sealed class WorkspaceTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task listing_a_path_named_like_an_option_deletes_nothing()
     {
-        const string three = "touch a b c";
+        // A folder really named "-delete": the script's own checks (it exists, it is a folder) pass, so the name reaches
+        // find, and only the script's argv keeps it a path there. With no such folder the script stops before find.
+        const string three = "touch a b c && mkdir -- -delete";
         (await Run(three)).ExitCode.ShouldBe(0);
 
         // Bypassing the path rule: the script's own argv still keeps it a path.
         var list = await _runner.RunAsync(new RunSpec(_key, FileArgv.List("-delete"), null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, null), CancellationToken.None);
-        list.ExitCode.ShouldBe(FileArgv.Missing);
-        (await Run("ls -A")).Stdout.ShouldBe("a\nb\nc\n");
+        (await Run("LC_ALL=C ls -A")).Stdout.ShouldBe("-delete\na\nb\nc\n");
+        list.ExitCode.ShouldBe(0, list.Stderr);
+        list.Stdout.ShouldBeEmpty("the folder is empty");
 
         // Control: the same words as a bare argv, by hand in another workspace, do delete them.
         var other = PodmanFixture.NewKey();
