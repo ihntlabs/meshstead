@@ -30,16 +30,10 @@ public class StandingApprovalRuleTests
     [Fact]
     public void the_id_is_the_hash_of_its_parts()
     {
-        // Each part length-prefixed, so no two sets of parts spell the same string. SHA-256 of
+        // Pinned to a literal, since a stored rule's stream id must never change: SHA-256 of
         // meshstead:standing:{len}:{owner:N}{len}:{tool}{len}:{target}{len}:{key}, shaped as TurnIds.ForTrigger shapes its ids.
-        static string Part(string p) => $"{p.Length}:{p}";
-        var target = $"person:{Jeff}";
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
-            "meshstead:standing:" + Part(Jeff.ToString("N")) + Part("terminal") + Part(target) + Part("danger:delete-all")));
-        var bytes = hash.AsSpan(0, 16).ToArray();
-        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80);
-        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
-        StandingApprovals.IdFor(Jeff, "terminal", target, "danger:delete-all").ShouldBe(new Guid(bytes));
+        StandingApprovals.IdFor(Jeff, "terminal", $"person:{Jeff}", "danger:delete-all")
+            .ShouldBe(Guid.Parse("6fe914e6-2c10-8dc9-a2a1-bef19cba40c6"));
     }
 
     [Fact]
