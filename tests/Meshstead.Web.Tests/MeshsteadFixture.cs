@@ -30,6 +30,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public IAlbaHost Host { get; private set; } = null!;
     public FakeChatClient Model { get; } = new();
     public TestTools Tools { get; } = new();
+    public TestSecrets Secrets { get; } = new();
     public TestWebFetch WebFetch { get; } = new();
     /// <summary>Holds two list saves so that they collide (see <see cref="ListSaveGate"/>). Disarmed unless a test arms it.</summary>
     public ListSaveGate ListGate { get; } = new();
@@ -108,6 +109,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.RunWolverineInSoloMode();
                 foreach (var tool in Tools.All) services.AddSingleton(tool);
                 services.AddScoped<TestTools.ScopeProbe>();
+                services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(Secrets);
                 services.ConfigureMarten(o => { o.Listeners.Add(ListGate); o.Listeners.Add(CommitFailure); });
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
@@ -171,6 +173,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Logs.Clear();
         Provider.Reset();
         Tools.Reset();
+        Secrets.Fails = false;
         WebFetch.Reset();
         Sandbox.Reset();
         ListGate.Disarm();

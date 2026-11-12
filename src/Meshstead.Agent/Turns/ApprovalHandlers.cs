@@ -4,6 +4,7 @@ using Meshstead.Agents;
 using Meshstead.Circles;
 using Meshstead.Messages;
 using Meshstead.Rooms;
+using Meshstead.Secrets;
 using Meshstead.Tools;
 using Wolverine;
 
@@ -65,6 +66,11 @@ public static class Approvals
     public const string NobodyInTime = "Nobody approved this in time.";
     public const string Expired = "expired";
     public const string OwnerLeftReason = "owner-left";
+    /// <summary>A grant of a call stored without its keys checked (<see cref="SecretForms.Unchecked"/>): refused, never run.</summary>
+    public const string UncheckedReason = "unchecked";
+
+    /// <summary>How a call that was declined ends: refused when its arguments were never checked for keys, else denied.</summary>
+    public static ToolOutcome DeclinedOutcome(string reason) => reason == UncheckedReason ? ToolOutcome.Refused : ToolOutcome.Denied;
 
     public static string Declined(string name) => $"{name} declined this.";
     public static string OwnerLeft(string name) => $"{name} is no longer in this room.";
@@ -105,6 +111,9 @@ public static class Approvals
             var verdict = await decide(new ApprovalScene(pending, record, thread, room, circle, session, now));
             outcome = new ApprovalOutcome(verdict.Answer, pending, null, record);
             if (verdict.Decision is not { } decision) return;
+            // A call stored with placeholders where its arguments couldn't be checked for keys never runs, granted or not.
+            if (decision.Granted && pending.ArgumentsJson.Contains(SecretForms.Unchecked, StringComparison.Ordinal))
+                decision = ApprovalDecision.Decline(decision.By, UncheckedReason, SecretForms.NotChecked);
             // Built only for a grant, so a card someone may not see, or may not act on, costs no more than none at all.
             var context = decision.Granted && room is not null ? await ContextAsync(session, record, room, circle, ct) : null;
             if (decision.Granted && context is null)
@@ -137,7 +146,7 @@ public static class Approvals
             else
             {
                 // The decline is the agent's own words, so it is as visible as the room.
-                w.Stream.AppendOne(new ToolCallCompleted(turnId, pending.Step, callId, ToolOutcome.Denied, decision.Content,
+                w.Stream.AppendOne(new ToolCallCompleted(turnId, pending.Step, callId, DeclinedOutcome(decision.Reason), decision.Content,
                     Scope.Room(new RoomId(thread.RoomId)).ToString(), [], [], false, false, now));
                 await ToolReplies.MoveOnAsync(w, threadId, record, record.OpenCalls.Where(o => o.CallId != callId).ToList(), now);
             }
@@ -155,7 +164,7 @@ public static class Approvals
         if (ctx is null) return;
         await TurnNotices.NotifyAsync(logger, () => notifier.ApprovalResolved(ctx, approval, decision.Granted, decision.Reason, decision.By));
         if (!decision.Granted)
-            await TurnNotices.NotifyAsync(logger, () => notifier.ToolFinished(ctx, approval.CallId, ToolOutcome.Denied));
+            await TurnNotices.NotifyAsync(logger, () => notifier.ToolFinished(ctx, approval.CallId, DeclinedOutcome(decision.Reason)));
     }
 
     /// <summary>

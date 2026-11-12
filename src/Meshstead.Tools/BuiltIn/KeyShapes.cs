@@ -49,14 +49,18 @@ public static partial class KeyShapes
     /// True when any form of <paramref name="url"/> holds something shaped like a key, or any of
     /// <paramref name="secrets"/> of <see cref="MinSecretLength"/> characters or more: as it is, as lower-case hex of
     /// its UTF-8 bytes, or in base64 or base64url at any of the three byte alignments (so it is found inside a longer
-    /// encoded string too). The encodings are <see cref="SecretForms.Encodings"/>, which the agent module also scrubs stored
-    /// arguments of.
+    /// encoded string too). The encodings are <see cref="SecretForms.Encodings"/>, which the agent module also scrubs a call's
+    /// arguments of before it is sent; so an address holding <see cref="SecretForms.Removed"/> (or
+    /// <see cref="SecretForms.Unchecked"/>) counts as carrying a key, and is refused as one.
     /// </summary>
     public static bool Carries(string url, IEnumerable<string> secrets)
     {
         ArgumentNullException.ThrowIfNull(secrets);
         var forms = Forms(url);
         if (forms.Any(LooksLikeAKey)) return true;
+        // Where the agent module took a held key out (SecretForms.Scrub), the call is sent with its marker: that is a key too.
+        if (forms.Any(f => f.Contains(SecretForms.Removed, StringComparison.Ordinal) || f.Contains(SecretForms.Unchecked, StringComparison.Ordinal)))
+            return true;
 
         foreach (var secret in secrets)
         {

@@ -11,11 +11,20 @@ public class UrlTextTests
     [InlineData("https://x.example:8443/p", "https://x.example:8443/p")]
     public void an_address_is_spelled_one_way(string given, string normalized) => UrlText.Normalize(given).ShouldBe(normalized);
 
+    [Fact]
+    public void a_unicode_host_is_spelled_in_punycode_and_is_one_address_with_it()
+    {
+        // "\u0430pple": its first letter is Cyrillic, a look-alike of the Latin one.
+        UrlText.Normalize("https://\u0430pple.example:443/p?q=1#f").ShouldBe("https://xn--pple-43d.example/p?q=1#f");
+        UrlText.Normalize("https://XN--PPLE-43D.example/p?q=1#f").ShouldBe("https://xn--pple-43d.example/p?q=1#f");
+        UrlText.Normalize("http://b\u00FCcher.example:8080/").ShouldBe("http://xn--bcher-kva.example:8080/");
+    }
+
     [Theory]
-    [InlineData(" https://x.example/a")]
-    [InlineData(" https://x.example/a")]
+    [InlineData("\u00A0https://x.example/a")]
+    [InlineData("\u2003https://x.example/a")]
     [InlineData("https://x.example/a   ")]
-    [InlineData(" \t https://x.example/a  \n")]
+    [InlineData(" \t\u00A0https://x.example/a\u2003 \n")]
     public void white_space_of_every_kind_around_it_is_trimmed(string given) => UrlText.Normalize(given).ShouldBe("https://x.example/a");
 
     [Theory]

@@ -111,6 +111,13 @@ public class KeyShapeTests
         KeyShapes.Carries(url64, [Stored]).ShouldBeTrue($"base64url after {before} other bytes");
     }
 
+    [Theory]
+    [InlineData("https://x.example/?k=[removed: a key]")]
+    [InlineData("https://x.example/?k=%5Bremoved%3A%20a%20key%5D")]
+    [InlineData("https://x.example/[removed: could not be checked for keys]")]
+    public void an_address_whose_key_the_agent_module_took_out_still_carries_one(string url) =>
+        KeyShapes.Carries(url, []).ShouldBeTrue();
+
     [Fact]
     public void a_secret_shorter_than_eight_characters_is_not_matched_exactly()
     {

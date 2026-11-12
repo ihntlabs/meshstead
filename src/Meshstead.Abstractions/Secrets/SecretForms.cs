@@ -20,6 +20,12 @@ public static class SecretForms
     /// <summary>What stands for every string of a call's stored arguments when the held secrets could not be listed.</summary>
     public const string Unchecked = "[removed: could not be checked for keys]";
 
+    /// <summary>
+    /// The answer to a call whose arguments could not be checked for keys: it is refused before it is sent, and a grant of
+    /// one stored that way is refused too, so no tool ever runs on <see cref="Unchecked"/> placeholders.
+    /// </summary>
+    public const string NotChecked = "The call couldn't be checked for keys, so it wasn't run; ask again.";
+
     /// <summary>How many times %-encoding is undone, as <c>KeyShapes.Forms</c> does.</summary>
     private const int MaxDecodes = 3;
 
@@ -79,6 +85,19 @@ public static class SecretForms
         var changed = false;
         var scrubbed = Walk(root, Clean, ref changed);
         return changed ? scrubbed?.ToJsonString() ?? "null" : argumentsJson;
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> (a tool name, say) with every held secret in it replaced as <see cref="Scrub"/> replaces one
+    /// in a string; <see cref="Unchecked"/> when <paramref name="secrets"/> is null. Text holding none is returned as given.
+    /// </summary>
+    public static string ScrubText(string text, IReadOnlyList<string>? secrets)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (secrets is null) return Unchecked;
+        var held = secrets.Where(s => s is { Length: >= MinLength }).Distinct(StringComparer.Ordinal)
+            .Select(s => (Secret: s, Encodings: Encodings(s))).ToList();
+        return held.Count == 0 ? text : CleanString(text, held);
     }
 
     private static JsonNode? Walk(JsonNode? node, Func<string, string> clean, ref bool changed)

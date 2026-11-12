@@ -17,7 +17,8 @@ public class SecretFormsTests
     {
         for (var start = 0; start + 8 <= Key.Length; start++)
             text.ShouldNotContain(Key.Substring(start, 8));
-        KeyShapes.Carries(text, [Key]).ShouldBeFalse();
+        // The markers themselves count as a key to web_fetch (KeyShapes), so they are taken out before asking about the rest.
+        KeyShapes.Carries(text.Replace(SecretForms.Removed, "").Replace(SecretForms.Unchecked, ""), [Key]).ShouldBeFalse();
     }
 
     public static TheoryData<string> Spellings()

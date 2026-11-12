@@ -433,10 +433,12 @@ public static class DecideNextHandler
     /// one, its tool's timeout), and <see cref="TurnSettings.CallMargin"/>. The turn's lease runs at least that long.
     /// </para>
     /// <para>
-    /// Each call is sent with the addresses in its arguments that the turn had seen (<see cref="UrlProvenance"/>). The
-    /// arguments stored with the decision are scrubbed of every held secret (<see cref="SecretForms.Scrub"/>): what the
-    /// model wrote is kept in the step, its open call and any approval card, and none of them may hold a key. The first
-    /// send of each call carries its arguments as the model wrote them; an approved call is sent from what was stored.
+    /// Each call's arguments are scrubbed of every held secret (<see cref="SecretForms.Scrub"/>) before anything is stored
+    /// or sent: the step, its open call, any approval card and every send of it hold the same scrubbed text, so what a
+    /// person approves is what runs and no key reaches an envelope. A tool sees the marker where a key was (<c>web_fetch</c>
+    /// refuses an address holding one as carrying a key). When the held secrets can't be listed, every call of the step is
+    /// refused with <see cref="SecretForms.NotChecked"/>: no tool runs on placeholders. Each call is sent with the addresses
+    /// in its (scrubbed) arguments that the turn had seen (<see cref="UrlProvenance"/>).
     /// </para>
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
@@ -448,10 +450,15 @@ public static class DecideNextHandler
         var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
         var requested = calls.Select(c => new RequestedCall(c.CallId, c.Name, ArgumentsJson(c),
             tools.TryGetValue(c.Name, out var tool) ? agent.BudgetSecondsFor(tool) : null)).ToList();
-        // What is stored: the same calls, held secrets taken out. Unlisted secrets take every string with them (fail closed).
-        var held = await HeldSecretsAsync(secrets, cmd, logger, ct);
-        var stored = requested.Select(c => c with { ArgumentsJson = SecretForms.Scrub(c.ArgumentsJson, held) }).ToList();
+        // What is stored and sent: the same calls, held secrets taken out of their arguments, and of a tool name that isn't
+        // one offered (an offered name is ours). Unlisted secrets take every string with them, and every call is refused.
         var offeredNames = offered.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        var held = await HeldSecretsAsync(secrets, cmd, logger, ct);
+        var stored = requested.Select(c => c with
+        {
+            Tool = offeredNames.Contains(c.Tool) ? c.Tool : SecretForms.ScrubText(c.Tool, held),
+            ArgumentsJson = SecretForms.Scrub(c.ArgumentsJson, held),
+        }).ToList();
         var repeated = requested.GroupBy(c => c.CallId, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.Ordinal);
         var startBy = now + settings.ToolStartWindow;
@@ -473,9 +480,10 @@ public static class DecideNextHandler
 
                 // Which calls are refused is decided first, so the decision can say when the calls it sends end.
                 var refusals = requested.Select((call, i) =>
-                    used.Contains(call.CallId) || repeated.Contains(call.CallId) ? UsedCallId
+                    held is null ? SecretForms.NotChecked
+                    : used.Contains(call.CallId) || repeated.Contains(call.CallId) ? UsedCallId
                     : calls[i].Exception is not null || cutOff ? CutOffArguments
-                    : !offeredNames.Contains(call.Tool) ? $"{call.Tool} isn't available here."
+                    : !offeredNames.Contains(call.Tool) ? $"{stored[i].Tool} isn't available here."
                     : null).ToList();
                 var sent = requested.Where((_, i) => refusals[i] is null).ToList();
                 DateTimeOffset? callsEndBy = sent.Count == 0 ? null
@@ -493,10 +501,12 @@ public static class DecideNextHandler
                         continue;
                     }
 
+                    // Sent scrubbed, as stored: what a person approves is what runs, and no envelope holds a key.
+                    var args = stored[i].ArgumentsJson;
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
-                        new ToolCall(call.CallId, call.Tool, call.ArgumentsJson), wire, startBy, BudgetSeconds: call.BudgetSeconds,
+                        new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds,
                         SourceTags: read, AudienceHasGuest: audienceHasGuest, ReadPrivate: narrow,
-                        SeenUrls: UrlProvenance.Seen(call.ArgumentsJson, seenUrls)),
+                        SeenUrls: UrlProvenance.Seen(args, seenUrls)),
                         ToolLimits.IsLong(tools[call.Tool]));
                     open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = stored[i].ArgumentsJson,
                         BudgetSeconds = call.BudgetSeconds });

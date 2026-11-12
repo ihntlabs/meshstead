@@ -20,7 +20,9 @@ public static class UrlText
 
     /// <summary>
     /// <paramref name="url"/> trimmed (of every kind of white space), as <see cref="Uri.AbsoluteUri"/> spells it: lower-case
-    /// scheme and host, default port dropped, path, query and fragment kept. Null unless it is an absolute http or https
+    /// scheme and host, default port dropped, path, query and fragment kept; and its host in punycode
+    /// (<see cref="Uri.IdnHost"/>), so a Unicode host and its punycode spelling are one address, and a look-alike host is
+    /// shown as what it is. Null unless it is an absolute http or https
     /// address with a host, of at most <see cref="MaxLength"/> characters as given and as spelled.
     /// </summary>
     public static string? Normalize(string? url)
@@ -31,7 +33,8 @@ public static class UrlText
         if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed)) return null;
         if (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps) return null;
         if (string.IsNullOrEmpty(parsed.Host)) return null;
-        var absolute = parsed.AbsoluteUri;
+        var absolute = parsed.Host == parsed.IdnHost ? parsed.AbsoluteUri
+            : new UriBuilder(parsed) { Host = parsed.IdnHost }.Uri.AbsoluteUri;
         return absolute.Length <= MaxLength ? absolute : null;
     }
 

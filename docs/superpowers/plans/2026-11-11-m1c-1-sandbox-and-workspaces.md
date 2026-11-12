@@ -96,6 +96,9 @@ Also pinned though not in the five: the sandbox being down or slow is a failed r
 - **A child that leaves its command's process group outlives the command's timeout.** A timed-out command's whole group is sent TERM, then KILL after a 2 s grace (and, if that kill cannot be sent, its container is removed when no other command runs in it). A child that calls `setsid` or `setpgid` (`setsid sleep 1000 &`, a daemonizing server) is no longer in that group and is not reached. It is caught only by the idle reap, or by the pids check when it fills the container.
 - **"stopped after N seconds" can overstate how long the command ran.** The sandbox request gets the command's N seconds plus a 20 s margin (`CommandRun.RequestMarginSeconds`, inside the call's budget of N + 30 s) for waiting on the workspace and taking the checkpoint; the command itself is held to N. When the wait and the checkpoint together take more than the 20 s, the command gets less than N, and the result still says N.
 - **A stored key hidden by an unusual encoding** in an address is not found by Task 15's exact check (it looks for the key raw, percent-encoded, in hex, and in base64 at each of the three byte alignments). Such an address is composed, so it still asks.
+- **A tool result that echoes a held key (e.g. a terminal echo) is stored unscrubbed in `ToolCallCompleted`** (Task 17); follow-up. Only a call's arguments and tool name are scrubbed (`SecretForms`).
+- **Choosing which of a page's (up to 100) links to fetch can leak a few bits per fetch without a card** (Task 17). Seen addresses run freely by design; see link-choice steering above.
+- **An address typed without a scheme (`example.com/x`), or ending in `)` (Wikipedia), always asks** (Task 17). `UrlText.Extract` finds only `http(s)://` runs and trims a trailing `)`, so the address the model fetches is not one the person was seen to type.
 
 ## File Structure
 
