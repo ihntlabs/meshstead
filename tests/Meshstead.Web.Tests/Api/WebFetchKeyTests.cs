@@ -57,6 +57,7 @@ public class WebFetchKeyTests(MeshsteadFixture f) : IAsyncLifetime
 
     private async Task<(ToolExecuted Reply, ITrackedSession Tracked)> FetchAsync(string url)
     {
+        await f.EnsureThreadAsync(_thread);
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(45)).InvokeMessageAndWaitAsync(Call(url));
         var all = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).ToList();
         all.OfType<ToolApprovalNeeded>().ShouldBeEmpty("nobody is asked to approve a refused call");

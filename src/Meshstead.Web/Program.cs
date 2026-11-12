@@ -69,6 +69,7 @@ builder.Services.AddMeshsteadAuthorization();
 
 builder.Services.AddSingleton<SetupToken>();
 builder.Services.AddScoped<IOrgSnapshotSource, MartenOrgSnapshotSource>();
+builder.Services.AddScoped<Meshstead.IThreadStatus, MartenThreadStatus>();
 builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 // One configured value feeds both the turn's own timeout and Wolverine's execution timeout for DecideNext
 // (which sits 30 s above it), so the two cannot drift.

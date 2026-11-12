@@ -1,0 +1,278 @@
+using Marten;
+using Meshstead.Messages;
+using Meshstead.Rooms;
+using Meshstead.Tools;
+using Meshstead.Turns;
+using Npgsql;
+using Wolverine.Tracking;
+
+namespace Meshstead.Web.Tests.Api;
+
+/// <summary>
+/// Nothing writes to a closed thread: not a post, not a queued turn, not a late tool result, not a queued tool call; and a
+/// write to a thread that does not exist starts no stream there. A thread is closed here by calling
+/// <see cref="ThreadCloser.Close"/> in a session and saving, as deleting a chat does.
+/// </summary>
+[Collection("meshstead")]
+public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+
+    public ValueTask DisposeAsync()
+    {
+        // Nothing a test held is left running into the next one.
+        f.Tools.Held.Gate.Release();
+        return ValueTask.CompletedTask;
+    }
+
+    private Task<Family> FamilyAsync(params string[] tools) => f.FamilyAsync(provider: "fake", tools: tools);
+
+    private static readonly DateTimeOffset Now = new(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+
+    private async Task CloseAsync(Guid thread, Guid by)
+    {
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(thread);
+        ThreadCloser.Close(stream, by, Now).ShouldBeTrue();
+        await session.SaveChangesAsync();
+    }
+
+    private async Task PostAsync(Guid person, Guid thread, string text, int expect) =>
+        await f.Host.Scenario(s => { s.AsPerson(person); s.Post.Json(new { text }).ToUrl($"/api/threads/{thread}/messages"); s.StatusCodeShouldBe(expect); });
+
+    private async Task<TurnRecord> RecordAsync(Guid turn)
+    {
+        await using var q = f.Query();
+        return (await q.LoadAsync<TurnRecord>(turn)).ShouldNotBeNull();
+    }
+
+    private static async Task EventuallyAsync(Func<Task<bool>> done, string what)
+    {
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (!await done())
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException($"Timed out waiting for {what}.");
+            await Task.Delay(25);
+        }
+    }
+
+    /// <summary>The number of statements in this database that are waiting on a lock.</summary>
+    private async Task<long> WaitingOnALockAsync()
+    {
+        await using var connection = new NpgsqlConnection(f.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()", connection);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    private ExecuteTool CallFor(Guid thread, Guid room, Guid person, Guid turn, string tool, string callId) =>
+        new(thread, turn, 1, new ToolCall(callId, tool, "{}"),
+            new TurnContextWire(Guid.NewGuid(), room, thread, person, [person], "jules", turn), DateTimeOffset.UtcNow.AddMinutes(1));
+
+    [Fact]
+    public async Task a_closed_thread_accepts_no_post()
+    {
+        var fam = await FamilyAsync();
+        var other = await f.StartThreadAsync(fam.Jeff, fam.G, "Beside it");
+        await CloseAsync(fam.GThread, fam.Jeff);
+
+        await PostAsync(fam.Jeff, fam.GThread, "hello", expect: 404);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<MessagePosted>().ShouldBeEmpty();
+
+        // Control: the thread beside it, in the same room, takes the post.
+        await PostAsync(fam.Jeff, other, "hello", expect: 202);
+        (await f.ThreadEventsAsync(other)).OfType<MessagePosted>().ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task a_post_that_was_waiting_for_the_lock_when_the_thread_closed_is_refused()
+    {
+        var fam = await FamilyAsync();
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+
+        // The post passes its gate (the thread is still open) and then waits on the lock.
+        var post = PostAsync(fam.Jeff, fam.GThread, "too late", expect: 404);
+        await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the post to wait for the thread's lock");
+
+        ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
+        await holder.SaveChangesAsync();
+        await post;
+
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<MessagePosted>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_closed_thread_cannot_be_read()
+    {
+        var fam = await FamilyAsync();
+        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "hello");
+        await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "hello");
+        await CloseAsync(fam.GThread, fam.Jeff);
+
+        await f.MessagesAsync(fam.Jeff, fam.GThread, expect: 404);
+        // Control: the thread that stays open is read.
+        (await f.MessagesAsync(fam.Jeff, fam.PJThread)).Texts().ShouldBe(["hello"]);
+    }
+
+    [Fact]
+    public async Task a_send_away_that_was_waiting_for_the_lock_when_the_thread_closed_appends_nothing()
+    {
+        var fam = await FamilyAsync();
+        await using (var seed = f.Host.DocumentStore().LightweightSession())
+        {
+            seed.Events.Append(fam.GThread, new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), Now));
+            await seed.SaveChangesAsync();
+        }
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+
+        var sendAway = f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Url($"/api/threads/{fam.GThread}/agents/jules/send-away");
+            s.StatusCodeShouldBe(404);
+        });
+        await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the send-away to wait for the thread's lock");
+
+        ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
+        await holder.SaveChangesAsync();
+        await sendAway;
+
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<AgentDisengaged>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task deleting_a_chat_stops_its_running_turn_and_drops_the_late_result()
+    {
+        var fam = await FamilyAsync("held_tool");
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "held_tool", "{}")]));
+        f.Model.Reply = _ => "all done";
+        await PostAsync(fam.Jeff, fam.GThread, "@jules run it", expect: 202);
+        await f.Tools.Held.Gate.WaitForStartsAsync(1);
+        var turn = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepDecided>().ShouldHaveSingleItem().TurnId;
+
+        await CloseAsync(fam.GThread, fam.Jeff);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnFailed>().ShouldHaveSingleItem().ShouldBe(new TurnFailed(turn, "chat-deleted"));
+
+        // The tool finishes after the thread is gone: its result is dropped.
+        f.Tools.Held.Gate.Release();
+        await EventuallyAsync(() => Task.FromResult(f.Logs.Entries.Any(e =>
+            e.Contains($"Result for call c1 of turn {turn} came when the call was not open; dropping it."))), "the late result to be dropped");
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ToolCallCompleted>().ShouldBeEmpty();
+        events.OfType<MessagePosted>().Where(m => m.AuthorKind == AuthorKind.Agent).ShouldBeEmpty();
+        (await RecordAsync(turn)).Status.ShouldBe(TurnStatus.Failed);
+
+        // Control: the same call, in a thread that stays open, has its reply appended.
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "held_tool", "{}")]));
+        f.Model.Reply = _ => "all done";
+        await PostAsync(fam.Jeff, fam.PJThread, "run it", expect: 202);
+        await EventuallyAsync(async () => (await f.ThreadEventsAsync(fam.PJThread)).OfType<ToolCallCompleted>().Any(), "the control's result");
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldContain("held");
+    }
+
+    [Fact]
+    public async Task a_write_to_a_closed_thread_writes_nothing_whatever_its_guard_says()
+    {
+        var fam = await FamilyAsync();
+        var writer = f.Host.Services.GetRequiredService<TurnWriter>();
+        var turn = Guid.NewGuid();
+        var before = (await f.ThreadEventsAsync(fam.GThread)).Count;
+
+        // Control: an open thread takes the write.
+        (await writer.WriteAsync(fam.PJThread, turn, _ => true, w => { w.Stream.AppendOne(new TurnPassed(turn)); return ValueTask.CompletedTask; }, CancellationToken.None))
+            .ShouldBeTrue();
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnPassed>().ShouldHaveSingleItem();
+
+        await CloseAsync(fam.GThread, fam.Jeff);
+        var closed = (await f.ThreadEventsAsync(fam.GThread)).Count;
+        var guardAsked = false;
+        (await writer.WriteAsync(fam.GThread, turn, _ => { guardAsked = true; return true; },
+            w => { w.Stream.AppendOne(new TurnPassed(turn)); return ValueTask.CompletedTask; }, CancellationToken.None)).ShouldBeFalse();
+
+        guardAsked.ShouldBeFalse();
+        (await f.ThreadEventsAsync(fam.GThread)).Count.ShouldBe(closed);
+        closed.ShouldBe(before + 1, "only the close itself was added");
+    }
+
+    [Fact]
+    public async Task a_queued_turn_for_a_closed_thread_never_starts()
+    {
+        var fam = await FamilyAsync();
+        var open = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "@jules hi");
+        var closed = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "@jules hi");
+        await CloseAsync(fam.GThread, fam.Jeff);
+
+        // The turn that was queued behind the close finds its thread closed and ends there.
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout)
+            .InvokeMessageAndWaitAsync(new RunTurn(fam.GThread, closed, "jules", TurnMode.Required));
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().ShouldBeEmpty();
+
+        // Control: the same start, in a thread that is open, begins its turn.
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout)
+            .InvokeMessageAndWaitAsync(new RunTurn(fam.PJThread, open, "jules", TurnMode.Required));
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnStarted>().ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public async Task a_write_to_a_missing_thread_starts_no_stream()
+    {
+        var writer = f.Host.Services.GetRequiredService<TurnWriter>();
+        var thread = Guid.NewGuid();
+        var turn = Guid.NewGuid();
+
+        // A guard that passes: only the missing thread stops the write.
+        (await writer.WriteAsync(thread, turn, _ => true, w => { w.Stream.AppendOne(new TurnPassed(turn)); return ValueTask.CompletedTask; }, CancellationToken.None))
+            .ShouldBeFalse();
+
+        await using var q = f.Query();
+        (await q.Events.FetchStreamStateAsync(thread)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task a_tool_call_queued_before_the_close_never_runs()
+    {
+        var fam = await FamilyAsync("write_tool");
+        var (closedTurn, openTurn) = (Guid.NewGuid(), Guid.NewGuid());
+        await CloseAsync(fam.GThread, fam.Jeff);
+
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
+            .InvokeMessageAndWaitAsync(CallFor(fam.GThread, fam.G, fam.Jeff, closedTurn, "write_tool", "c1"));
+
+        f.Tools.Write.Runs.ShouldBe(0);
+        tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldBeEmpty();
+        await using (var q = f.Query()) (await q.LoadAsync<ToolRun>($"{closedTurn:N}:c1")).ShouldBeNull();
+
+        // Control: the same call for an open thread runs, and is claimed.
+        var control = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30))
+            .InvokeMessageAndWaitAsync(CallFor(fam.PJThread, fam.PJ, fam.Jeff, openTurn, "write_tool", "c1"));
+        f.Tools.Write.Runs.ShouldBe(1);
+        control.Sent.AllMessages().Concat(control.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+        await using (var q = f.Query()) (await q.LoadAsync<ToolRun>($"{openTurn:N}:c1")).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task the_starter_is_read_from_the_first_event_when_the_snapshot_predates_it()
+    {
+        var fam = await FamilyAsync();
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            // The snapshot as an older version stored it: no StartedBy.
+            var old = (await session.LoadAsync<ConversationThread>(fam.GThread))!;
+            old.StartedBy = null;
+            session.Store(old);
+            await session.SaveChangesAsync();
+        }
+
+        await using var q = f.Query();
+        var thread = (await q.LoadAsync<ConversationThread>(fam.GThread))!;
+        thread.StartedBy.ShouldBeNull();
+        (await ThreadStarter.OfAsync(q, thread, CancellationToken.None)).ShouldBe(fam.Jeff);
+
+        // A snapshot that has it is believed, with no read of the stream.
+        var amanda = new ConversationThread { Id = Guid.NewGuid(), StartedBy = fam.Amanda };
+        (await ThreadStarter.OfAsync(q, amanda, CancellationToken.None)).ShouldBe(fam.Amanda);
+    }
+}

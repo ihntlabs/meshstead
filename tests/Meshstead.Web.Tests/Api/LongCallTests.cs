@@ -319,12 +319,13 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>Runs the handler directly on <paramref name="clock"/>, whose timers the test fires by moving it.</summary>
+    /// <remarks>The thread must exist already (<see cref="RoomTestData.EnsureThreadAsync"/>): a call for one that does not is not run.</remarks>
     private Task<object> HandleAsync(ExecuteTool cmd, TimeProvider clock)
     {
         var services = f.Host.Services;
         return ExecuteToolHandler.Handle(cmd, services.GetRequiredService<ToolRegistry>(), services.GetRequiredService<ToolSettings>(),
             services.GetRequiredService<IDocumentStore>(), services.GetRequiredService<IServiceScopeFactory>(), clock,
-            NullLogger<ExecuteTool>.Instance, CancellationToken.None);
+            NullLogger<ExecuteTool>.Instance, CancellationToken.None)!;
     }
 
     /// <summary>Moves <paramref name="clock"/> to <paramref name="seconds"/> after <paramref name="from"/>, and lets a fired timer land.</summary>
@@ -339,7 +340,9 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var clock = new TestClock(jumpTimers: true);
         var start = clock.GetUtcNow();
-        var handling = HandleAsync(LongCall(null, start), clock);
+        var call = LongCall(null, start);
+        await f.EnsureThreadAsync(call.ThreadId);
+        var handling = HandleAsync(call, clock);
         await f.Tools.Long.Gate.WaitForStartsAsync(1);
         f.Tools.Long.Gate.Calls.ShouldHaveSingleItem().Budget.ShouldBe(ToolRegistry.DefaultLongBudget);
         ToolRegistry.DefaultLongBudget.ShouldBe(Seconds210);
@@ -358,7 +361,9 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var clock = new TestClock(jumpTimers: true);
         var start = clock.GetUtcNow();
-        var handling = HandleAsync(LongCall(300, start), clock);
+        var call = LongCall(300, start);
+        await f.EnsureThreadAsync(call.ThreadId);
+        var handling = HandleAsync(call, clock);
         await f.Tools.Long.Gate.WaitForStartsAsync(1);
         f.Tools.Long.Gate.Calls.ShouldHaveSingleItem().Budget.ShouldBe(TimeSpan.FromSeconds(300));
 

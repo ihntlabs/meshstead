@@ -48,7 +48,7 @@ public static class ThreadClaim
         if (kind == ClaimKind.Start && start is null) throw new ArgumentNullException(nameof(start), "A start claim needs its RunTurn.");
 
         ClaimResult result = null!;
-        await writer.WriteAsync(threadId, turnId, _ => true, async w =>
+        var wrote = await writer.WriteAsync(threadId, turnId, _ => true, async w =>
         {
             // Runs once per attempt: everything it decides is decided afresh under the lock.
             var now = clock.GetUtcNow();
@@ -56,6 +56,12 @@ public static class ThreadClaim
                 ? await StartAsync(w, turnId, start!, onTaken, settings, now, logger, ct)
                 : await ResumeAsync(w, turnId, onTaken, settings, now, logger, ct);
         }, ct);
+        // Nothing ran: the thread is missing or closed, so there is nothing to claim, now or later.
+        if (!wrote)
+        {
+            logger.LogInformation("Turn {TurnId} found its thread {ThreadId} missing or closed; it will not run.", turnId, threadId);
+            return Done;
+        }
         return result;
     }
 

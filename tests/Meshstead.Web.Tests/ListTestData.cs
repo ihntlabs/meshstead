@@ -63,6 +63,7 @@ public static class ListTestData
     /// <summary>Runs the message on the host and returns the one reply it cascaded.</summary>
     public static async Task<object> ExecuteListAsync(this MeshsteadFixture f, ExecuteTool cmd)
     {
+        await f.EnsureThreadAsync(cmd.ThreadId);
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).InvokeMessageAndWaitAsync(cmd);
         return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages())
             .Where(m => m is ToolExecuted or ToolApprovalNeeded).Distinct().ShouldHaveSingleItem();
@@ -74,6 +75,7 @@ public static class ListTestData
     /// <summary>Runs the message through the bus without tracking, so several can run side by side.</summary>
     public static async Task<ToolExecuted> InvokeListAsync(this MeshsteadFixture f, ExecuteTool cmd)
     {
+        await f.EnsureThreadAsync(cmd.ThreadId);
         await using var scope = f.Host.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<IMessageBus>().InvokeAsync<ToolExecuted>(cmd, timeout: TimeSpan.FromSeconds(30));
     }

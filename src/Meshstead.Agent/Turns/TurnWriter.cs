@@ -36,7 +36,7 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
 {
     /// <summary>
     /// Writes under the thread lock when <paramref name="guard"/> passes. Returns false, having written
-    /// nothing, when it does not. <paramref name="write"/> may run more than once (once per attempt);
+    /// nothing, when it does not, and always when the thread is missing or closed (the guard is not asked). <paramref name="write"/> may run more than once (once per attempt);
     /// it must only append and publish through the <see cref="TurnWrite"/> it is given.
     /// </summary>
     public async Task<bool> WriteAsync(Guid threadId, Guid turnId, Func<TurnRecord?, bool> guard, Func<TurnWrite, ValueTask> write, CancellationToken ct)
@@ -51,6 +51,10 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             outbox.Enroll(session);
 
             var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
+            // A thread that does not exist or is closed (deleted) is written by nothing. The first check is what keeps an
+            // append to a deleted thread's id from starting a stream there again; the second is what a late result, a
+            // queued turn or a queued tool call meets when its chat is gone.
+            if (stream.Aggregate is not { Closed: false }) return;
             var record = await session.LoadAsync<TurnRecord>(turnId, ct);
             if (!guard(record)) return;
 

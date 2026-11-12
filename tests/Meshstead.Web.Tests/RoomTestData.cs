@@ -60,6 +60,18 @@ public static class RoomTestData
         return new Family(setup.PersonId, amanda, gus, g, pj, gThread, pjThread);
     }
 
+    /// <summary>
+    /// Test-only: makes sure a thread stream exists under <paramref name="thread"/>, as a started chat would. A tool call for a
+    /// thread that does not exist is not run, so a test that calls a tool for an id of its own makes the thread first.
+    /// </summary>
+    public static async Task EnsureThreadAsync(this MeshsteadFixture f, Guid thread)
+    {
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        if (await session.Events.FetchStreamStateAsync(thread) is not null) return;
+        session.Events.StartStream<ConversationThread>(thread, new ThreadStarted(thread, Guid.NewGuid(), Guid.NewGuid(), "Chat", Guid.NewGuid()));
+        await session.SaveChangesAsync();
+    }
+
     public static async Task WorkTagRuleAsync(this MeshsteadFixture f, Guid jeff) =>
         await f.Host.Scenario(s =>
         {

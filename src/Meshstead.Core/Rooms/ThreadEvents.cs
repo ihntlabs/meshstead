@@ -5,6 +5,13 @@ public enum AuthorKind { Person, Agent }
 public sealed record ThreadStarted(Guid ThreadId, Guid RoomId, Guid OrgId, string Title, Guid StartedBy);
 
 /// <summary>
+/// The chat was deleted (stored name <c>thread_closed</c>). Nothing writes to a closed thread: a post, a queued turn, a late
+/// tool result and a queued tool call all find it closed and stop (see <see cref="ThreadCloser"/>). <see cref="By"/> is
+/// the person who deleted it, or whoever the delete was done for.
+/// </summary>
+public sealed record ThreadClosed(Guid By, DateTimeOffset At);
+
+/// <summary>
 /// A message in a thread. <see cref="AuthorId"/> is a PersonId (as a guid string) or an AgentId slug,
 /// always taken from the authenticated author, never from the text. An agent's reply carries
 /// <see cref="InReplyTo"/>: the message its turn answered.

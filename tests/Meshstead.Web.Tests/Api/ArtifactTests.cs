@@ -221,6 +221,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await f.OrgOfAsync(fam.Jeff);
         var bench = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var cmd = new Where(org, bench, fam.Jeff, [fam.Jeff]).ListCall("echo_tool", Echo(Numbered(2_000))) with { ReadPrivate = true };
+        await f.EnsureThreadAsync(cmd.ThreadId);
         var services = f.Host.Services;
         await using var scope = services.CreateAsyncScope();
         var snapshots = new FirstLoadOnly(scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>());

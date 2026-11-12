@@ -53,6 +53,7 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
 
     private async Task<ToolExecuted> ExecutedAsync(ExecuteTool cmd)
     {
+        await f.EnsureThreadAsync(cmd.ThreadId);
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(45)).InvokeMessageAndWaitAsync(cmd);
         return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages())
             .OfType<ToolExecuted>().Distinct().ShouldHaveSingleItem();

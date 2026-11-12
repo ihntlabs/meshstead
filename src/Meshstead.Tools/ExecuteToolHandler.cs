@@ -11,7 +11,8 @@ namespace Meshstead.Tools;
 /// <summary>
 /// Runs one tool call for the agent module and answers with a <see cref="ToolExecuted"/>, or with a
 /// <see cref="ToolApprovalNeeded"/> when the call must be approved first. The reply is cascaded back.
-/// This handler never throws: every path, including a broken tool, answers.
+/// This handler never throws: every path, including a broken tool, answers, except a call for a thread that is missing or
+/// closed (deleted): that runs nothing, stores nothing and answers nothing, because there is no turn left to hear it.
 /// <para>
 /// The tool runs for at most the shorter of its own timeout and the call's budget (<see cref="ExecuteTool.BudgetSeconds"/>).
 /// A long tool's call that arrives with no budget (a message from before budgets) gets <see cref="ToolRegistry.DefaultLongBudget"/>,
@@ -42,7 +43,7 @@ public static class ExecuteToolHandler
         _ => null,
     };
 
-    public static async Task<object> Handle(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
+    public static async Task<object?> Handle(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
     {
         var answer = await AnswerAsync(cmd, registry, settings, store, scopes, clock, logger, ct);
@@ -66,7 +67,7 @@ public static class ExecuteToolHandler
         CancellationToken ct) =>
         cmd.ReadPrivate ? await NarrowedAsync(done, cmd, scopes, logger, ct) : done;
 
-    private static async Task<object> AnswerAsync(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
+    private static async Task<object?> AnswerAsync(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
     {
         // Read with care: everything that can fail is inside the try, so that even a malformed message is answered.
@@ -82,6 +83,14 @@ public static class ExecuteToolHandler
             // directly, so the handler opens the message's scope itself.)
             scope = scopes.CreateAsyncScope();
             var services = scope.Value.ServiceProvider;
+            // Before anything is run or stored: a call queued before its chat was deleted must not run, and a call for a thread
+            // that never existed has no turn to hear it. Closing a thread is committed before its tools are told.
+            if (!await services.GetRequiredService<IThreadStatus>().IsOpenAsync(cmd.ThreadId, ct))
+            {
+                logger.LogInformation("Tool call {CallId} ({Tool}) for turn {TurnId} found its thread {ThreadId} missing or closed; not run.",
+                    cmd.Call.CallId, name, cmd.TurnId, cmd.ThreadId);
+                return null;
+            }
             var call = services.GetRequiredService<ToolCallScope>();
             call.TurnId = cmd.TurnId;
             call.Step = cmd.Step;

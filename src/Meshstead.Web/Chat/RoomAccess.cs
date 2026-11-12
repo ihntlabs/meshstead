@@ -24,7 +24,8 @@ internal static class RoomAccess
     public static async Task<(ConversationThread Thread, Room Room)?> MemberThreadAsync(this IQuerySession session, Guid threadId, Person caller, CancellationToken ct)
     {
         var thread = await session.LoadAsync<ConversationThread>(threadId, ct);
-        if (thread is null) return null;
+        // A closed (deleted) thread answers as one that does not exist.
+        if (thread is null or { Closed: true }) return null;
         var room = await session.MemberRoomAsync(thread.RoomId, caller, ct);
         return room is null ? null : (thread, room);
     }
