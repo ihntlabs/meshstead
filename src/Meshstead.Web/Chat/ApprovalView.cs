@@ -9,7 +9,7 @@ namespace Meshstead.Web.Chat;
 /// <see cref="CanDeny"/> are what the caller may do, from <see cref="ApprovalAuthority.For"/>. <see cref="TurnKey"/>,
 /// <see cref="StandingKey"/> and <see cref="StandingLabel"/> are what the card could be widened to (null: not offered);
 /// <see cref="CanAllowTurn"/> is whether the caller may allow it for the turn (<see cref="ApprovalAuthority.MayAllowForTurn"/>),
-/// and <see cref="CanAlwaysAllow"/> whether they may always allow it (false until Task 19).
+/// and <see cref="CanAlwaysAllow"/> whether they may always allow it (<see cref="ApprovalAuthority.MayAlwaysAllow"/>).
 /// </summary>
 public sealed record ApprovalView(Guid TurnId, string CallId, string Agent, string Tool, string Arguments, string Reason,
     Guid Owner, string OwnerName, string Target, bool CanApprove, bool CanDeny, DateTimeOffset RequestedAt, DateTimeOffset ExpiresAt,
@@ -24,7 +24,7 @@ public sealed record ApprovalView(Guid TurnId, string CallId, string Agent, stri
         var (approve, deny) = ApprovalAuthority.For(viewer, a, threadRoom, circle);
         return new ApprovalView(a.TurnId, a.CallId, a.Agent, a.Tool, a.ArgumentsJson, a.Reason, a.Owner, ownerName,
             TargetKind(a.Target), approve, deny, a.RequestedAt, a.ExpiresAt, a.TurnKey, a.StandingKey, a.StandingLabel,
-            ApprovalAuthority.MayAllowForTurn(viewer, a, threadRoom, circle), CanAlwaysAllow: false);
+            ApprovalAuthority.MayAllowForTurn(viewer, a, threadRoom, circle), ApprovalAuthority.MayAlwaysAllow(viewer, a, threadRoom, circle));
     }
 
     /// <summary>The kind of thing a target scope names, as the card shows it.</summary>

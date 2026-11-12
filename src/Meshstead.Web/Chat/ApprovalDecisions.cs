@@ -12,9 +12,10 @@ namespace Meshstead.Web.Chat;
 /// (<see cref="Approvals.DecideAsync"/>). 404: not in the room, no such pending approval, or a card the caller may
 /// not see. 403: they see it but may not do this. 409: it has lapsed, or (for a grant) its owner has left the room.
 /// An owner who has left declines the approval there and then, "owner-left", whichever button was pressed.
-/// A grant for the turn (<paramref name="mode"/>), from someone who may approve the card (403 otherwise, whatever the mode):
-/// 400 (<see cref="Approvals.CantWiden"/>) when the card offers no turn key, 403 unless the caller is its asker (<see cref="Meshstead.Rooms.ApprovalAuthority.MayAllowForTurn"/>).
-/// "Always" answers that 400 until Task 19.
+/// A grant for the turn or always (<paramref name="mode"/>), from someone who may approve the card (403 otherwise, whatever
+/// the mode): 400 (<see cref="Approvals.CantWiden"/>) when the card offers no turn key, or no standing key; 403 unless the
+/// caller is its asker (<see cref="Meshstead.Rooms.ApprovalAuthority.MayAllowForTurn"/>,
+/// <see cref="Meshstead.Rooms.ApprovalAuthority.MayAlwaysAllow"/>). "Always" also makes the standing rule, in the same write.
 /// </summary>
 internal static class ApprovalDecisions
 {
@@ -34,11 +35,13 @@ internal static class ApprovalDecisions
                 return new ApprovalVerdict(ApprovalAnswer.NotFound);
             var (approve, deny) = Meshstead.Rooms.ApprovalAuthority.For(me, approval, room, scene.Circle);
             if (!(grant ? approve : deny)) return new ApprovalVerdict(ApprovalAnswer.Forbidden);
-            // Widening: offered by the card, and only to its own asker. "Always" is Task 19's. Asked only of someone who may
-            // approve the card at all, so nobody else learns from the answer what the card offers.
-            if (grant && (mode == ApprovalMode.Always || (mode == ApprovalMode.Turn && approval.TurnKey is null)))
+            // Widening: offered by the card, and only to its own asker. Asked only of someone who may approve the card at all,
+            // so nobody else learns from the answer what the card offers.
+            if (grant && ((mode == ApprovalMode.Turn && approval.TurnKey is null) || (mode == ApprovalMode.Always && approval.StandingKey is null)))
                 return new ApprovalVerdict(ApprovalAnswer.CannotWiden);
             if (grant && mode == ApprovalMode.Turn && !Meshstead.Rooms.ApprovalAuthority.MayAllowForTurn(me, approval, room, scene.Circle))
+                return new ApprovalVerdict(ApprovalAnswer.Forbidden);
+            if (grant && mode == ApprovalMode.Always && !Meshstead.Rooms.ApprovalAuthority.MayAlwaysAllow(me, approval, room, scene.Circle))
                 return new ApprovalVerdict(ApprovalAnswer.Forbidden);
             if (approval.ExpiresAt <= scene.Now) return new ApprovalVerdict(ApprovalAnswer.Expired);
 

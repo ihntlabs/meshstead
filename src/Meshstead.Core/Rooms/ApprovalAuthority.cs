@@ -78,4 +78,12 @@ public static class ApprovalAuthority
     /// </summary>
     public static bool MayAllowForTurn(PersonId viewer, PendingApproval approval, RoomId threadRoom, CircleSnapshot circle) =>
         approval.TurnKey is not null && viewer.Value == approval.Owner && For(viewer, approval, threadRoom, circle).Approve;
+
+    /// <summary>
+    /// Whether <paramref name="viewer"/> may "always allow" the card, making a standing rule: the card names a standing key,
+    /// the viewer is the person who asked, and <see cref="For"/> says they may approve it. Someone approving another's request
+    /// is never offered it. Asked again, against the circle as it is then, each time a rule is used.
+    /// </summary>
+    public static bool MayAlwaysAllow(PersonId viewer, PendingApproval approval, RoomId threadRoom, CircleSnapshot circle) =>
+        approval.StandingKey is not null && viewer.Value == approval.Owner && For(viewer, approval, threadRoom, circle).Approve;
 }

@@ -40,7 +40,7 @@ public class ApprovalAuthorityTests
 
     /// <summary>A card asked for by <paramref name="owner"/> in a thread of G, seen by everyone in G when it was made.</summary>
     private static PendingApproval Card(PersonId owner, string target, string[]? tags = null, bool builtWithGuest = false, PersonId[]? audience = null,
-        string? turnKey = null) => new()
+        string? turnKey = null, string? standingKey = null) => new()
     {
         TurnId = Guid.NewGuid(),
         Step = 1,
@@ -57,6 +57,7 @@ public class ApprovalAuthorityTests
         RequestedAt = DateTimeOffset.UtcNow,
         ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
         TurnKey = turnKey,
+        StandingKey = standingKey,
     };
 
     private static string PersonOf(PersonId p) => Scope.Person(p).ToString();
@@ -205,5 +206,50 @@ public class ApprovalAuthorityTests
         MayAllowForTurn(Amanda, card).ShouldBeFalse();
         MayAllowForTurn(Jeff, card).ShouldBeFalse();
         MayAllowForTurn(Amanda, Card(Amanda, PersonOf(Amanda))).ShouldBeFalse();
+    }
+
+    private static bool MayAlwaysAllow(PersonId viewer, PendingApproval card, CircleSnapshot? circle = null) =>
+        ApprovalAuthority.MayAlwaysAllow(viewer, card, G, circle ?? Circle());
+
+    [Fact]
+    public void the_asker_may_always_allow_their_own_card()
+    {
+        MayAlwaysAllow(Amanda, Card(Amanda, PersonOf(Amanda), standingKey: "composed-urls:host:c.example")).ShouldBeTrue();
+        MayAlwaysAllow(Amanda, Card(Amanda, RoomOf(H), standingKey: "list:1")).ShouldBeTrue();
+        // Not someone else's things, even on their own card.
+        MayAlwaysAllow(Amanda, Card(Amanda, PersonOf(Sam), standingKey: "composed-urls:host:c.example")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void an_admin_approving_for_someone_else_may_not_always_allow()
+    {
+        // Jeff, an admin in H, may approve Amanda's card for H's things, and only once.
+        var card = Card(Amanda, RoomOf(H), standingKey: "list:1");
+        For(Jeff, card).Approve.ShouldBeTrue();
+        MayAlwaysAllow(Jeff, card).ShouldBeFalse();
+        MayAlwaysAllow(Jeff, Card(Amanda, CircleOf(), standingKey: "list:2")).ShouldBeFalse();
+        MayAlwaysAllow(Sam, card).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void nobody_may_always_allow_a_card_without_a_standing_key()
+    {
+        // A turn key alone (a destructive tool, a room workspace's danger) offers no "always".
+        var card = Card(Amanda, PersonOf(Amanda), turnKey: "destructive:list_clear:one");
+        For(Amanda, card).Approve.ShouldBeTrue();
+        MayAllowForTurn(Amanda, card).ShouldBeTrue();
+        MayAlwaysAllow(Amanda, card).ShouldBeFalse();
+        MayAlwaysAllow(Jeff, card).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void someone_who_cannot_see_the_card_may_not_always_allow()
+    {
+        // A tag rule made after the card hides what it quotes from its own asker.
+        var hidden = Card(Amanda, PersonOf(Amanda), tags: ["work"], standingKey: "composed-urls:host:c.example");
+        MayAlwaysAllow(Amanda, hidden).ShouldBeTrue("the control: with no tag rule, she may");
+        MayAlwaysAllow(Amanda, hidden, Circle(rules: new TagRule("work", new HashSet<PersonId> { Sam }))).ShouldBeFalse();
+        // Nor once she has left the thread's room.
+        MayAlwaysAllow(Amanda, Card(Amanda, PersonOf(Amanda), standingKey: "composed-urls:host:c.example"), Circle(inG: [Jeff, Sam, Gus])).ShouldBeFalse();
     }
 }

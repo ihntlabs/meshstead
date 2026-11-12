@@ -137,15 +137,34 @@ public static class Approvals
 
             if (decision.Granted)
             {
-                // A grant reaches only as far as the card offers: for the turn, its turn key. "Always" is Task 19's.
-                var key = decision.Mode == ApprovalMode.Turn ? pending.TurnKey : null;
+                // A grant reaches only as far as the card offers: for the turn, its turn key; always, its standing key.
+                var key = decision.Mode switch
+                {
+                    ApprovalMode.Turn => pending.TurnKey,
+                    ApprovalMode.Always => pending.StandingKey,
+                    _ => null,
+                };
                 if (decision.Mode != ApprovalMode.Once && key is null)
                 {
                     outcome = outcome with { Answer = ApprovalAnswer.CannotWiden };
                     return;
                 }
+                // A standing rule is only ever its owner's own: nobody makes one for somebody else.
+                if (decision.Mode == ApprovalMode.Always && decision.By != pending.Owner)
+                {
+                    outcome = outcome with { Answer = ApprovalAnswer.Forbidden };
+                    return;
+                }
+                var rule = decision.Mode == ApprovalMode.Always
+                    ? await StandingRules.MakeAsync(session, thread, pending, key!, now, ct)
+                    : (Guid?)null;
                 await SendGrantedAsync(w, settings, threadId, record, pending, context!, circle, decision.By!.Value,
-                    decision.Mode == ApprovalMode.Turn ? ApprovalModes.Turn : ApprovalModes.Once, key, null, now);
+                    decision.Mode switch
+                    {
+                        ApprovalMode.Turn => ApprovalModes.Turn,
+                        ApprovalMode.Always => ApprovalModes.Always,
+                        _ => ApprovalModes.Once,
+                    }, key, rule, now);
             }
             else
             {
@@ -237,8 +256,9 @@ public static class Approvals
 /// A call that must be approved before it runs. Declined at once in a turn nobody asked for (optional), when the
 /// speaker has left the room (checked again under the thread lock), and when it acts on a person's things that are
 /// not the speaker's. Then, when an earlier card of the same turn was allowed for the turn with this call's tool, target
-/// and turn key, and its asker may still approve this one, it is granted at once ("turn-allowance"), with no card.
-/// Otherwise the approval is put to the people in the room:
+/// and turn key, and its asker may still approve this one, it is granted at once ("turn-allowance"), with no card; or else,
+/// when the asker has an active standing rule for its tool, target and standing key, and may still approve it, it is
+/// granted by that rule ("standing-rule"), with no card. Otherwise the approval is put to the people in the room:
 /// the call is marked waiting, its expiry is scheduled, and when nothing else is still running the turn parks,
 /// letting go of the thread. The target is the one the tool found on the server, never what the model said.
 /// </summary>
@@ -303,14 +323,22 @@ public static class ToolApprovalNeededHandler
                 return;
             }
 
-            // "Allow for this turn" given on an earlier card of this turn covers this call: granted with no card.
-            if (msg.TurnKey is { } turnKey && room is not null
-                && record.Allowances.FirstOrDefault(a => a.Tool == call.Tool && a.Target == msg.Target && a.Key == turnKey) is { } allowance
-                // A call stored with placeholders where its arguments couldn't be checked for keys never runs (Task 17).
-                && !call.ArgumentsJson.Contains(SecretForms.Unchecked, StringComparison.Ordinal))
+            // An earlier grant covers this call, and it is granted with no card: "allow for this turn" on an earlier card of
+            // this turn, or else a standing rule of the turn's asker. A call stored with placeholders where its arguments
+            // couldn't be checked for keys never runs (Task 17), so nothing covers it.
+            var cover = room is null || call.ArgumentsJson.Contains(SecretForms.Unchecked, StringComparison.Ordinal) ? null
+                : msg.TurnKey is { } turnKey
+                  && record.Allowances.FirstOrDefault(a => a.Tool == call.Tool && a.Target == msg.Target && a.Key == turnKey) is { } allowance
+                    ? new Cover(allowance.GrantedBy, ApprovalModes.TurnAllowance, turnKey, null)
+                // Looked up by the turn's asker, so a rule approves only its owner's own calls.
+                : msg.StandingKey is { } standingKey
+                  && await StandingRules.FindAsync(session, thread.CircleId, record.Speaker, call.Tool, msg.Target, standingKey, ct) is { } rule
+                    ? new Cover(record.Speaker, ApprovalModes.StandingRule, standingKey, rule.Id)
+                : null;
+            if (cover is not null)
             {
                 var circle = await new MartenCircleSnapshotSource(session).GetAsync(new CircleId(thread.CircleId), ct);
-                var context = await Approvals.ContextAsync(session, record, room, circle, ct);
+                var context = await Approvals.ContextAsync(session, record, room!, circle, ct);
                 if (context is null)
                 {
                     // Fail closed, as a grant does: never sent with a context the room no longer supports.
@@ -321,17 +349,22 @@ public static class ToolApprovalNeededHandler
                     return;
                 }
 
-                // The card that would be asked, for the turn's audience as it is now. Its asker must still be able to
-                // approve it, against the circle as it is now: an allowance never runs a call for someone who couldn't.
+                // The card that would be asked, for the turn's audience as it is now. Whoever gave the grant must still be able
+                // to give it on this card, against the circle as it is now: neither an allowance nor a rule ever runs a call for
+                // someone who couldn't approve it. (An allowance's giver is the asker too, so when it fails here a rule would.)
                 var allowed = Asked(msg, record, call, context, circle, settings, now);
                 var approval = PendingApproval.From(allowed);
-                if (ApprovalAuthority.MayAllowForTurn(new PersonId(allowance.GrantedBy), approval, new RoomId(thread.RoomId), circle))
+                var by = new PersonId(cover.By);
+                var threadRoom = new RoomId(thread.RoomId);
+                if (cover.Mode == ApprovalModes.StandingRule
+                        ? ApprovalAuthority.MayAlwaysAllow(by, approval, threadRoom, circle)
+                        : ApprovalAuthority.MayAllowForTurn(by, approval, threadRoom, circle))
                 {
                     // The turn's record of it: the card and its grant, in one write; the thread adds and drops the pending
                     // entry. No card is sent, no expiry scheduled, and the turn does not move: the call is running.
                     w.Stream.AppendOne(allowed);
-                    await Approvals.SendGrantedAsync(w, settings, msg.ThreadId, record, approval, context, circle, allowance.GrantedBy,
-                        ApprovalModes.TurnAllowance, turnKey, null, now);
+                    await Approvals.SendGrantedAsync(w, settings, msg.ThreadId, record, approval, context, circle, cover.By,
+                        cover.Mode, cover.Key, cover.Rule, now);
                     return;
                 }
                 // Not covered after all: the card is put, made from the same reads under the lock.
@@ -363,6 +396,9 @@ public static class ToolApprovalNeededHandler
                     await notifier.ToolFinished(notice, msg.CallId, ToolOutcome.Denied);
             });
     }
+
+    /// <summary>What covers a call without a card: who gave the grant, its mode, the key it was given under, and the rule, if one.</summary>
+    private sealed record Cover(Guid By, string Mode, string Key, Guid? Rule);
 
     /// <summary>
     /// The card the call asks for: for <paramref name="ctx"/>'s audience (who may see it), quoting what the turn has read,

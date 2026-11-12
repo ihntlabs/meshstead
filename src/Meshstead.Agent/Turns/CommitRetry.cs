@@ -4,9 +4,11 @@ using Marten.Exceptions;
 namespace Meshstead.Turns;
 
 /// <summary>
-/// Retries a commit that lost a lock race. A finished reply cost a model call, so a transient lock
-/// conflict on the thread stream must not throw it away. Only the two conflict types are retried;
-/// every other failure, and the conflict once the delays run out, is rethrown as it was.
+/// Retries a commit that lost a race. A finished reply cost a model call, so a transient lock
+/// conflict on the thread stream must not throw it away. Only the conflict types are retried: a lock
+/// that was taken, a version that moved, and a stream two writes both started (a standing rule made
+/// by two presses at once, Task 19). Every other failure, and a conflict once the delays run out,
+/// is rethrown as it was.
 /// </summary>
 public static class CommitRetry
 {
@@ -30,7 +32,7 @@ public static class CommitRetry
                 await commit();
                 return;
             }
-            catch (Exception e) when (e is StreamLockedException or ConcurrencyException && attempt < delays.Count)
+            catch (Exception e) when (e is StreamLockedException or ConcurrencyException or ExistingStreamIdCollisionException && attempt < delays.Count)
             {
                 await Task.Delay(delays[attempt], clock, ct);
             }

@@ -62,6 +62,15 @@ public static class RoomPeopleChangedHandler
     }
 }
 
+/// <summary>Someone other than its owner took back a standing rule: its owner's open pages are told, after the commit.</summary>
+[MessageIdentity("meshstead.standing-approval.taken-back.v1")]
+public sealed record StandingApprovalTakenBackNotice(Guid Owner, Guid RuleId);
+
+public static class StandingApprovalTakenBackNoticeHandler
+{
+    public static Task Handle(StandingApprovalTakenBackNotice m, ITurnNotifier notifier) => notifier.StandingApprovalTakenBack(m.Owner, m.RuleId);
+}
+
 public static class EngagementChangedHandler
 {
     public static Task Handle(EngagementChanged m, HubTurnNotifier hub) => hub.ListeningChanged(m.ThreadId);

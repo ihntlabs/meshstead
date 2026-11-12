@@ -110,6 +110,15 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     /// <summary>What "allow for this turn" covers on a composed address: every composed address in the turn.</summary>
     public const string ComposedTurnKey = "composed-urls";
 
+    /// <summary>What a standing rule for composed addresses on one host is keyed by, before the host (<see cref="ApprovalNeededAsync"/>).</summary>
+    public const string ComposedHostKeyPrefix = "composed-urls:host:";
+
+    /// <summary>
+    /// The answer to a redirect off the host a call was always allowed for: a rule for one site never reaches another through
+    /// that site's redirects (an open redirector would make it reach every site).
+    /// </summary>
+    public static string RedirectedOffHost(string host) => $"The page redirected to another site ({host}). Ask again to follow it.";
+
     private const string RedirectScheme = "The page redirected to an address that isn't http or https, so web_fetch didn't follow it.";
 
     public ToolDefinition Definition { get; } = new(
@@ -167,7 +176,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         return new ApprovalNeed(ComposedReason + url, Scope.Person(ctx.Speaker))
         {
             TurnKey = ComposedTurnKey,
-            StandingKey = "composed-urls:host:" + host,
+            StandingKey = ComposedHostKeyPrefix + host,
             StandingLabel = $"Fetch addresses the agent writes itself on {host}",
         };
     }
@@ -213,6 +222,11 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
 
         var first = url.Host;
         var redirects = 0;
+        // Approved under a host's standing key (always allowed, or by its rule): the call stays on that host.
+        var approvedKey = services.GetService<ToolCallScope>()?.ApprovedKey;
+        var onlyHost = approvedKey is not null && approvedKey.StartsWith(ComposedHostKeyPrefix, StringComparison.Ordinal)
+            ? approvedKey[ComposedHostKeyPrefix.Length..]
+            : null;
         try
         {
             var invoker = transport.Create();
@@ -241,6 +255,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
                     if (!IsHttp(next)) return ToolResult.Fail(RedirectScheme, room);
                     if (KeyShapes.Carries(location, known) || KeyShapes.Carries(next.AbsoluteUri, known))
                         return ToolResult.Fail(CarriesAKey, room);
+                    if (onlyHost is not null && !string.Equals(next.IdnHost, onlyHost, StringComparison.OrdinalIgnoreCase))
+                        return ToolResult.Fail(RedirectedOffHost(next.IdnHost.ToLowerInvariant()), room);
                     url = next;
                     redirects++;
                     continue;
