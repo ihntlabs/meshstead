@@ -26,7 +26,7 @@ public sealed class FakeRunner : ISandboxRunner
 
     public void Answer(RunResult result) => _answers.Enqueue((_, _) => Task.FromResult(result));
     public void Answer(int exitCode, string stdout = "", bool cut = false, bool timedOut = false) =>
-        Answer(new RunResult(exitCode, stdout, "", timedOut, cut));
+        Answer(new RunResult(exitCode, stdout, "", timedOut ? RunEnd.TimedOut : RunEnd.Exited, cut));
     public void Answer(Func<RunSpec, CancellationToken, Task<RunResult>> answer) => _answers.Enqueue(answer);
 
     public Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct)
@@ -35,7 +35,7 @@ public sealed class FakeRunner : ISandboxRunner
         if (Throws is not null) throw Throws;
         return _answers.TryDequeue(out var answer)
             ? answer(spec, ct)
-            : Task.FromResult(new RunResult(0, "", "", false, false));
+            : Task.FromResult(new RunResult(0, "", "", RunEnd.Exited, false));
     }
 
     public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct)

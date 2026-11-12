@@ -92,8 +92,8 @@ static class SandboxApi
             log.LogError("Run in {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
             return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
         }
-        log.LogInformation("Run in {Workspace}: exit {ExitCode}, timed out {TimedOut}, {StdoutBytes} + {StderrBytes} bytes of output, cut {OutputCut}",
-            key, result.ExitCode, result.TimedOut, Bytes(result.Stdout), Bytes(result.Stderr), result.OutputCut);
+        log.LogInformation("Run in {Workspace}: exit {ExitCode}, ended {End}, {StdoutBytes} + {StderrBytes} bytes of output, cut {OutputCut}",
+            key, result.ExitCode, result.End, Bytes(result.Stdout), Bytes(result.Stderr), result.OutputCut);
         return TypedResults.Ok(result);
     }
 
@@ -217,8 +217,8 @@ static class SandboxApi
         try
         {
             var result = await runner.RunAsync(spec, budget.Token);
-            log.LogInformation("{Operation} in {Workspace}: exit {ExitCode}, timed out {TimedOut}, {StdoutBytes} bytes of output",
-                operation, spec.Workspace, result.ExitCode, result.TimedOut, Bytes(result.Stdout));
+            log.LogInformation("{Operation} in {Workspace}: exit {ExitCode}, ended {End}, {StdoutBytes} bytes of output",
+                operation, spec.Workspace, result.ExitCode, result.End, Bytes(result.Stdout));
             return result.TimedOut ? (null, Problem(StatusCodes.Status500InternalServerError, TookTooLong)) : (result, null);
         }
         catch (OperationCanceledException) when (!aborted.IsCancellationRequested)

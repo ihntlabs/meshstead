@@ -32,12 +32,21 @@ sealed class PodmanSandboxRunner(
     public const string CpuNotEnforced = "The CPU limit is not enforced: the cpu controller is not delegated to the sandbox user.";
 
     /// <summary>
-    /// Prints the process group id as seen inside the container, then becomes GNU timeout, which makes itself the leader
-    /// of a new process group and signals that whole group: <c>$0</c> is the time left, <c>"$@"</c> the command.
+    /// Prints the process group id as seen inside the container and, after a space, the container's count of memory
+    /// kills so far (<see cref="MemoryEvents"/>; left out when it can't be read), then becomes GNU timeout, which makes
+    /// itself the leader of a new process group and signals that whole group: <c>$0</c> is the time left, <c>"$@"</c> the
+    /// command. The count is read with builtins only, so it forks nothing.
     /// Its KILL after the grace reaches only a command that outlived TERM itself: when the command dies on TERM, timeout
     /// exits at once, and a child that ignored TERM is left to <see cref="GroupKiller"/>.
     /// </summary>
-    internal const string Wrapper = "echo $$; exec timeout --signal=TERM --kill-after=2 \"$0\" \"$@\"";
+    internal const string Wrapper =
+        "o=; [ -r " + MemoryEvents + " ] && while read -r k v; do [ \"$k\" = oom_kill ] && o=$v; done <" + MemoryEvents + "; " +
+        "echo \"$$ $o\"; exec timeout --signal=TERM --kill-after=2 \"$0\" \"$@\"";
+    /// <summary>
+    /// The container's own cgroup v2 memory events, as a process inside it sees them (the engine gives each container its
+    /// own cgroup namespace). Its <c>oom_kill</c> line counts the processes the memory limit has killed in the container.
+    /// </summary>
+    internal const string MemoryEvents = "/sys/fs/cgroup/memory.events";
     /// <summary>
     /// Run by /bin/bash after a command was stopped by its timeout: waits up to the same 2 s grace for the rest of its
     /// process group (<c>$0</c>) to end on the TERM it was sent, then KILLs whatever of it is left. Returns at once for a
@@ -167,7 +176,8 @@ sealed class PodmanSandboxRunner(
         }
     }
 
-    private static RunResult NotStarted() => new(TimeoutExit, "", "", TimedOut: true, OutputCut: false);
+    /// <summary>The request's time ran out before the command started: nothing ran, so there is no exit code.</summary>
+    private static RunResult NotStarted() => new(-1, "", "", RunEnd.NotStarted, OutputCut: false);
 
     /// <param name="untilBudget">The request's budget (and the core's cancellation): nothing has started yet.</param>
     /// <param name="untilDeadline">The budget plus the backstop (and the core's cancellation): the command may be running.</param>
@@ -207,7 +217,7 @@ sealed class PodmanSandboxRunner(
             log.LogWarning("Starting a command in {Workspace} got no answer", spec.Workspace);
             await Containers.RemoveIfAloneAsync(spec.Workspace, id);
             if (ct.IsCancellationRequested) throw new OperationCanceledException("The request was abandoned.", ct);
-            return NotStarted() with { ExitCode = KilledExit };
+            return new RunResult(-1, "", "", RunEnd.Unanswered, OutputCut: false);
         }
         using var stream = startedStream;
         var output = new CapturedOutput(spec.MaxOutputBytes);
@@ -229,11 +239,14 @@ sealed class PodmanSandboxRunner(
             await KillGroupAsync(spec.Workspace, id, output);
             await Containers.RemoveIfAloneAsync(spec.Workspace, id);
             await SettleAsync(pumping, stream);
-            return output.Result(KilledExit, timedOut: true);
+            return output.Result(KilledExit, RunEnd.TimedOut);
         }
 
         var ran = time.GetElapsedTime(started);
         var exit = await ExitCodeAsync(exec.ID);
+        // No exit code: the exec is gone with its container (removed, reaped, the engine restarted under it), or the engine
+        // stopped answering, or still called it running after every poll.
+        if (exit is null) return output.Result(-1, RunEnd.Lost);
         // Decided by the clock: a command the memory limit killed also ends 137, and one may exit 124 by itself.
         var timedOut = ran >= left && exit is TimeoutExit or KilledExit;
         // The exec ends when the command does, but its children may not have: one that ignored TERM is still running.
@@ -241,7 +254,58 @@ sealed class PodmanSandboxRunner(
         // and that is done only when no other command runs in it.
         if (timedOut && !await KillGroupAsync(spec.Workspace, id, output, afterGrace: true))
             await Containers.RemoveIfAloneAsync(spec.Workspace, id);
-        return output.Result(exit ?? -1, timedOut);
+        if (timedOut) return output.Result(exit.Value, RunEnd.TimedOut);
+        return output.Result(exit.Value, exit is KilledExit && await KilledForMemoryAsync(spec.Workspace, id, output, ct) ? RunEnd.OutOfMemory : RunEnd.Exited);
+    }
+
+    /// <summary>
+    /// Whether the memory limit killed anything in the container while this command ran: its count of memory kills is now
+    /// higher than the wrapper read at the start. False whenever either count is unknown: a kill is never said to be for
+    /// memory without that evidence. The count is the container's, not the command's: when another command in the
+    /// workspace is killed for memory while this one exits 137 by itself, this one is said to be out of memory too.
+    /// </summary>
+    private async Task<bool> KilledForMemoryAsync(string workspace, string id, CapturedOutput output, CancellationToken ct)
+    {
+        if (output.MemoryKillsBefore is not { } before) return false;
+        try
+        {
+            using var grace = new CancellationTokenSource(AbandonGrace, time);
+            using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct, grace.Token);
+            var after = await MemoryKillsAsync(id, bound.Token).WaitAsync(bound.Token);
+            return after > before;
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("Could not read the memory kills in {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
+            return false;
+        }
+    }
+
+    /// <summary>The container's count of memory kills, read by an exec of cat (one process, no forks); null when it isn't there.</summary>
+    private async Task<long?> MemoryKillsAsync(string id, CancellationToken bound)
+    {
+        var read = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+        {
+            AttachStdout = true,
+            AttachStderr = true,
+            User = SealFlags.User,
+            Cmd = ["cat", MemoryEvents],
+        }, bound);
+        using var stream = await docker.Exec.StartContainerExecAsync(read.ID, new ContainerExecStartParameters(), bound);
+        var (stdout, _) = await stream.ReadOutputToEndAsync(bound);
+        return OomKills(stdout);
+    }
+
+    /// <summary>The <c>oom_kill</c> count in the text of a memory.events file, or null when it has none.</summary>
+    internal static long? OomKills(string memoryEvents)
+    {
+        foreach (var line in memoryEvents.Split('\n'))
+        {
+            var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts is ["oom_kill", var count] && long.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out var value))
+                return value;
+        }
+        return null;
     }
 
     /// <summary>
@@ -397,7 +461,8 @@ sealed class PodmanSandboxRunner(
 
     /// <summary>
     /// Both output streams, each kept up to its cap and drained past it (so the command never blocks on a full pipe).
-    /// The first line of stdout is the process group id the wrapper prints; it is read off before any output is kept.
+    /// The first line of stdout is the process group id and the count of memory kills the wrapper prints; it is read off
+    /// before any output is kept.
     /// </summary>
     private sealed class CapturedOutput(int max)
     {
@@ -408,8 +473,11 @@ sealed class PodmanSandboxRunner(
         private bool _groupRead;
         private bool _stdoutCut, _stderrCut;
         private volatile object? _group;
+        private volatile object? _memoryKills;
 
         public int? ProcessGroup => _group as int?;
+        /// <summary>The container's count of memory kills when the command started, or null when the wrapper could not read it.</summary>
+        public long? MemoryKillsBefore => _memoryKills as long?;
 
         public void Add(MultiplexedStream.TargetStream target, ReadOnlySpan<byte> data)
         {
@@ -433,11 +501,20 @@ sealed class PodmanSandboxRunner(
                 _groupLine.AddRange(part);
                 if (newline < 0) return;
                 _groupRead = true;
-                if (int.TryParse(Encoding.ASCII.GetString([.. _groupLine]), NumberStyles.None, CultureInfo.InvariantCulture, out var group) && group > 1)
-                    _group = group;
+                ReadGroupLine(Encoding.ASCII.GetString([.. _groupLine]));
                 data = data[(newline + 1)..];
             }
             Keep(_stdout, ref _stdoutCut, data);
+        }
+
+        /// <summary>The wrapper's line: the group id, a space, and the count of memory kills (empty when unread).</summary>
+        private void ReadGroupLine(string line)
+        {
+            var space = line.IndexOf(' ');
+            var group = space < 0 ? line : line[..space];
+            if (int.TryParse(group, NumberStyles.None, CultureInfo.InvariantCulture, out var pgid) && pgid > 1) _group = pgid;
+            if (space >= 0 && long.TryParse(line[(space + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var kills))
+                _memoryKills = kills;
         }
 
         private void Keep(MemoryStream into, ref bool cut, ReadOnlySpan<byte> data)
@@ -447,11 +524,11 @@ sealed class PodmanSandboxRunner(
             if (room > 0) into.Write(data[..Math.Min(room, data.Length)]);
         }
 
-        public RunResult Result(int exitCode, bool timedOut) => new(
+        public RunResult Result(int exitCode, RunEnd end) => new(
             exitCode,
             OutputText.Decode(_stdout.GetBuffer().AsSpan(0, (int)_stdout.Length), _stdoutCut),
             OutputText.Decode(_stderr.GetBuffer().AsSpan(0, (int)_stderr.Length), _stderrCut),
-            timedOut,
+            end,
             _stdoutCut || _stderrCut);
     }
 }

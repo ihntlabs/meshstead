@@ -651,7 +651,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
                     s.StatusCodeShouldBe(204);
                 }).GetAwaiter().GetResult();
             }
-            return new RunResult(0, "", "", false, false);
+            return new RunResult(0, "", "", RunEnd.Exited, false);
         };
         var events = await AskAsync(fam.Jeff, fam.PJThread, "Reset it twice.",
             new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
@@ -729,7 +729,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
                     s.StatusCodeShouldBe(204);
                 }).GetAwaiter().GetResult();
             }
-            return new RunResult(0, "", "", false, false);
+            return new RunResult(0, "", "", RunEnd.Exited, false);
         };
         // Between the turn being loaded and the card being written, Amanda leaves the room: the first commit of the
         // fallback card fails as a lost race does, and the write runs again under the lock with the room as it is now.

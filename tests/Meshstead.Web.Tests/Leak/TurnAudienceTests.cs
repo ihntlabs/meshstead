@@ -67,7 +67,7 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
         f.Sandbox.OnRun = (_, _) =>
         {
             SetPeopleAsync(fam.Jeff, room, fam.Jeff, fam.Amanda).GetAwaiter().GetResult();
-            return new RunResult(0, "the code is 9090", "", false, false);
+            return new RunResult(0, "the code is 9090", "", RunEnd.Exited, false);
         };
         f.Model.Script(
             new FakeStep(Calls: [new FakeCall("c1", "terminal", Command("cat notes.txt"))]),
@@ -105,7 +105,7 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
         f.Sandbox.OnRun = (_, _) =>
         {
             SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff).GetAwaiter().GetResult();
-            return new RunResult(0, "", "", false, false);
+            return new RunResult(0, "", "", RunEnd.Exited, false);
         };
         f.Model.Script(
             new FakeStep(Calls: [new FakeCall("c1", "terminal", Command("ls"))]),

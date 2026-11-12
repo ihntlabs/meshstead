@@ -65,7 +65,7 @@ public class ToolLeakTests(MeshsteadFixture f) : IAsyncLifetime
         // command, a message or a reply: only in the result.
         var room = await f.CreateGroupRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
-        f.Sandbox.OnRun = (_, _) => new Meshstead.Sandbox.Protocol.RunResult(0, "4242", "", false, false);
+        f.Sandbox.OnRun = (_, _) => new Meshstead.Sandbox.Protocol.RunResult(0, "4242", "", Meshstead.Sandbox.Protocol.RunEnd.Exited, false);
         f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", """{"command":"cat notes.txt"}""")]), new FakeStep("done"));
         await f.PostAndWaitAsync(fam.Jeff, thread, "@jules read my notes");
 

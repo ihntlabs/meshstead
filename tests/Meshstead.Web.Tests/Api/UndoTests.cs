@@ -73,7 +73,7 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.OnRun = (workspace, _) =>
         {
             Sandbox.Files[workspace].Remove("a.txt");
-            return new RunResult(0, "", "", false, false);
+            return new RunResult(0, "", "", RunEnd.Exited, false);
         };
         var turn = Guid.NewGuid();
         (await f.CallAsync(fam.PJThread, fam.Jeff, [fam.Jeff], turn, "terminal", """{"command":"rm a.txt"}""")).Outcome.ShouldBe(ToolOutcome.Succeeded);
@@ -475,7 +475,7 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
             // The sandbox is being called: the turn's record must already be there, waiting for its undo point.
             using var q = f.Query();
             seen = q.LoadAsync<WorkspaceCheckpoint>(request.Checkpoint!).GetAwaiter().GetResult();
-            return new RunResult(0, "", "", false, false);
+            return new RunResult(0, "", "", RunEnd.Exited, false);
         };
 
         (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), turn, "terminal", """{"command":"touch a.txt"}""")).Outcome.ShouldBe(ToolOutcome.Succeeded);

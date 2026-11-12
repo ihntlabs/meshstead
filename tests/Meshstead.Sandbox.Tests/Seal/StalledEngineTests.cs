@@ -33,6 +33,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var clock = Stopwatch.StartNew();
         var result = await PodmanFixture.Bash(runner, _key, "echo never", seconds: 3).WaitAsync(Hung);
         result.TimedOut.ShouldBeTrue();
+        result.End.ShouldBe(RunEnd.NotStarted);
         clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(6));   // nothing started: the budget, not the backstop
     }
 
@@ -43,6 +44,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var clock = Stopwatch.StartNew();
         var result = await PodmanFixture.Bash(runner, _key, "echo never", seconds: 3).WaitAsync(Hung);
         result.TimedOut.ShouldBeTrue();
+        result.End.ShouldBe(RunEnd.Unanswered);
         clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(3 + 10 + 3));
     }
 

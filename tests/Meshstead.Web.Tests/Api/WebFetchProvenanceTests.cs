@@ -185,7 +185,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        f.Sandbox.OnRun = (_, run) => new RunResult(0, run.Command.StartsWith("echo ", StringComparison.Ordinal) ? run.Command[5..] + "\n" : "", "", false, false);
+        f.Sandbox.OnRun = (_, run) => new RunResult(0, run.Command.StartsWith("echo ", StringComparison.Ordinal) ? run.Command[5..] + "\n" : "", "", RunEnd.Exited, false);
         FakeStep[] feeding = through switch
         {
             "echo_tool" => [new FakeStep(Calls: [new FakeCall("e1", "echo_tool", JsonSerializer.Serialize(new { text = Composed }))])],

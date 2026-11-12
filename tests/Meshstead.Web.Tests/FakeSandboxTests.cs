@@ -94,7 +94,7 @@ public class FakeSandboxTests
         sandbox.CheckpointsFail = true;
         sandbox.CheckpointsBusy = true;
         sandbox.OnRead = (workspace, path) => Task.CompletedTask;
-        sandbox.OnRun = (workspace, request) => new RunResult(1, "out", "err", false, false);
+        sandbox.OnRun = (workspace, request) => new RunResult(1, "out", "err", RunEnd.Exited, false);
 
         sandbox.Reset();
 

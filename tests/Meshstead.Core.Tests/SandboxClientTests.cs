@@ -55,7 +55,7 @@ public class SandboxClientTests
     {
         var stub = Answering(r => r.RequestUri!.AbsolutePath switch
         {
-            var p when p.EndsWith("/runs") => Json(HttpStatusCode.OK, new RunResult(0, "", "", false, false)),
+            var p when p.EndsWith("/runs") => Json(HttpStatusCode.OK, new RunResult(0, "", "", RunEnd.Exited, false)),
             var p when p.EndsWith("/entries") => Json(HttpStatusCode.OK, new FileListing([], false)),
             var p when p.EndsWith("/files") && r.Method == HttpMethod.Put => Json(HttpStatusCode.OK, new WriteFileResult(CheckpointState.None)),
             var p when p.EndsWith("/files") => Json(HttpStatusCode.OK, new FileContent("", 0, false, false)),
@@ -81,7 +81,7 @@ public class SandboxClientTests
         var checkpoint = CheckpointId.ForTurn(Guid.NewGuid());
         var stub = Answering(r => r.RequestUri!.AbsolutePath switch
         {
-            var p when p.EndsWith("/runs") => Json(HttpStatusCode.OK, new RunResult(3, "out", "err", true, true, CheckpointState.Created)),
+            var p when p.EndsWith("/runs") => Json(HttpStatusCode.OK, new RunResult(3, "out", "err", RunEnd.TimedOut, true, CheckpointState.Created)),
             var p when p.EndsWith("/entries") => Json(HttpStatusCode.OK, new FileListing([new FileEntry("a b.txt", "file", 4)], true)),
             var p when p.EndsWith("/files") && r.Method == HttpMethod.Put => Json(HttpStatusCode.OK, new WriteFileResult(CheckpointState.Existing)),
             var p when p.EndsWith("/files") => Json(HttpStatusCode.OK, new FileContent("hello", 5, false, false)),
@@ -91,7 +91,7 @@ public class SandboxClientTests
         var client = Client(stub);
 
         var run = await client.RunAsync(Workspace, new RunRequest("ls", "in", 45, checkpoint), default);
-        run.ShouldBe(new RunResult(3, "out", "err", true, true, CheckpointState.Created));
+        run.ShouldBe(new RunResult(3, "out", "err", RunEnd.TimedOut, true, CheckpointState.Created));
         (await client.ReadFileAsync(Workspace, "dir/a b&c.txt", default)).ShouldBe(new FileContent("hello", 5, false, false));
         (await client.WriteFileAsync(Workspace, "n.txt", new WriteFileRequest("body", checkpoint), default)).Checkpoint.ShouldBe(CheckpointState.Existing);
         var listing = (await client.ListAsync(Workspace, "dir", default)).ShouldNotBeNull();
@@ -373,7 +373,7 @@ public class SandboxClientTests
         var stub = new Stub(async (_, _) =>
         {
             await release.Task;
-            return Json(HttpStatusCode.OK, new RunResult(0, "done", "", false, false));
+            return Json(HttpStatusCode.OK, new RunResult(0, "done", "", RunEnd.Exited, false));
         });
         var client = Client(stub, clock);
 

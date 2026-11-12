@@ -26,7 +26,7 @@ public sealed class FakeSandbox : ISandboxClient
     public List<(string Workspace, string Checkpoint)> Restores { get; } = new();
 
     /// <summary>What <see cref="RunAsync"/> answers before its checkpoint state is set.</summary>
-    public Func<string, RunRequest, RunResult> OnRun { get; set; } = (workspace, request) => new RunResult(0, "", "", false, false);
+    public Func<string, RunRequest, RunResult> OnRun { get; set; } = (workspace, request) => new RunResult(0, "", "", RunEnd.Exited, false);
 
     /// <summary>Awaited by <see cref="ReadFileAsync"/> and <see cref="ListAsync"/> before they answer.</summary>
     public Func<string, string, Task>? OnRead { get; set; }
@@ -104,7 +104,7 @@ public sealed class FakeSandbox : ISandboxClient
             _entries.Clear();
         }
         _real = null;
-        OnRun = (workspace, request) => new RunResult(0, "", "", false, false);
+        OnRun = (workspace, request) => new RunResult(0, "", "", RunEnd.Exited, false);
         OnRead = null;
         OnWrite = null;
         Down = false;
