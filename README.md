@@ -280,11 +280,12 @@ public address" below first.) Once, in this order, from the repo root:
 
 **Every upgrade after this one.** From this version on, a turn waiting for an approval, and the
 `ExpireApproval` message that will decline it, can sit in the database for up to a day
-(`Meshstead__Approvals__ExpireHours`). So "make sure no turn is running" is no longer something an
-upgrade can ask of you. Instead, every message that can wait carries a stable name of its own
+(`Meshstead__Approvals__ExpireHours`). Every message that can wait carries a stable name of its own
 (`[MessageIdentity("meshstead.….v1")]`, pinned by the tests `new_messages_have_stable_names` and
 `every_durable_message_type_carries_an_alias`), so a waiting message is found again after an upgrade,
-whatever moves in the code. `RunTurn` keeps its original name for the same reason.
+whatever moves in the code. `RunTurn` keeps its original name for the same reason. Being found again is
+not the same as being safe to carry across, though: an upgrade can still ask for no turn running and none
+waiting on a card, and the upgrade to the sandbox version does (its step 4).
 
 **Upgrading an install from before the public address.** Once, in this order, from the repo root, after
 steps 1 and 2 of "Upgrading an existing install to this version" (its sandbox settings). Where it says
