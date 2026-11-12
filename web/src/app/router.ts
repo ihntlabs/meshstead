@@ -20,6 +20,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/rooms/:roomId', name: 'room', component: ChatPage },
       { path: '/rooms/:roomId/new', name: 'new-thread', component: ChatPage },
       { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: ChatPage },
+      { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue') },
       { path: '/settings/approvals', name: 'settings-approvals', component: () => import('@/features/settings/pages/ApprovalsPage.vue') },
       { path: '/admin/people', name: 'admin-people', component: () => import('@/features/admin/pages/PeoplePage.vue'), meta: { admin: true } },
       { path: '/admin/agents', name: 'admin-agents', component: () => import('@/features/admin/pages/AgentsPage.vue'), meta: { admin: true } },
