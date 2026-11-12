@@ -247,7 +247,7 @@ These are the tests that can fail on the bug they're named for:
 - **Removal:** the bytes are gone from disk, the item is gone from the list and from search, and
   `artifact_open` on its id answers "not found", not "forbidden".
 - **Deleting the source chat** (retention design): the saved artifact still downloads.
-- **Drag a file into a group chat:** if the dragged file's visibility is narrower than the room's
+- **Drag a file into a shared room:** if the dragged file's visibility is narrower than the room's
   audience, the message is refused before the turn starts.
 - **Recipe export:** a symlink in a recipe path is refused, using the sandbox's no-follow test.
 - **E2E:** share a file, put it on the shelf with a recipe, search for it from another room, use "Make
@@ -289,7 +289,7 @@ These are the tests that can fail on the bug they're named for:
 7. **Guests** may see the panel and download what they can see. Attach, "Make another like this" and
    `artifact_open` need the workspace, so guests don't get them, and the buttons are hidden. Guests can't
    save or send.
-8. **Offer cards in a group:** whoever clicks Save becomes the saver, and the saver is checked against the
+8. **Offer cards in a shared room:** whoever clicks Save becomes the saver, and the saver is checked against the
    widening rules. The first save closes the card for everyone, idempotently on the offer id. A second
    click is told "Already saved by …", or "Already saved" if the clicker can't see the saver.
 

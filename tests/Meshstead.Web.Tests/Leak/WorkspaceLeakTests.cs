@@ -66,7 +66,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>A call by Jeff in the family room, Jeff and Amanda listening: the room's workspace.</summary>
-    private Task<ExecuteTool> GroupCallAsync(Family fam, string tool, string args, string[]? tags = null, bool guest = false, Guid? turn = null) =>
+    private Task<ExecuteTool> SharedRoomCallAsync(Family fam, string tool, string args, string[]? tags = null, bool guest = false, Guid? turn = null) =>
         CallAsync(fam.G, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], tool, args, tags, guest, turn);
 
     private async Task<ToolExecuted> ExecutedAsync(ExecuteTool cmd)
@@ -123,7 +123,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>A file in the family room's workspace written by a turn that had read something tagged <c>work</c>.</summary>
     private async Task TaintedRoomFileAsync(Family fam, string path, string content)
     {
-        var written = await ExecutedAsync(await GroupCallAsync(fam, "write_file", WriteArgs(path, content), tags: ["work"]));
+        var written = await ExecutedAsync(await SharedRoomCallAsync(fam, "write_file", WriteArgs(path, content), tags: ["work"]));
         written.Outcome.ShouldBe(ToolOutcome.Succeeded);
     }
 
@@ -192,7 +192,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         await f.WorkTagRuleAsync(fam.Jeff);
-        (await ExecutedAsync(await GroupCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242")))).Tags.ShouldBeEmpty();
+        (await ExecutedAsync(await SharedRoomCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242")))).Tags.ShouldBeEmpty();
 
         var (read, next) = await AskInNewThreadAsync(fam.Jeff, fam.G, "read_file", PathArgs("plan.txt"));
 
@@ -217,7 +217,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
             Sandbox.Files[room.Key]["plan.txt"] = "4242";
             return new RunResult(0, "4242", "", RunEnd.Exited, false);
         };
-        var ran = await ExecutedAsync(await GroupCallAsync(fam, "terminal", CommandArgs("cat plan.txt")));
+        var ran = await ExecutedAsync(await SharedRoomCallAsync(fam, "terminal", CommandArgs("cat plan.txt")));
         ran.Content.ShouldContain("4242");
         ran.Tags.ShouldContain("work");
 
@@ -311,7 +311,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
 
-        var written = await ExecutedAsync(await GroupCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242"), tags: ["work"]));
+        var written = await ExecutedAsync(await SharedRoomCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242"), tags: ["work"]));
 
         written.Outcome.ShouldBe(ToolOutcome.Succeeded);
         written.Scope.ShouldBe($"room:{fam.G}");
@@ -323,16 +323,16 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         var turn = Guid.NewGuid();
-        await ExecutedAsync(await GroupCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242"), tags: ["work"], turn: turn));
+        await ExecutedAsync(await SharedRoomCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242"), tags: ["work"], turn: turn));
 
         // The turn is undone: its files are gone. Then an untagged turn writes there again.
         await using (var scope = f.Host.Services.CreateAsyncScope())
             (await scope.ServiceProvider.GetRequiredService<ISandboxClient>().RestoreAsync(RoomKey(fam.G), CheckpointId.ForTurn(turn), default))
                 .ShouldBeTrue();
         Sandbox.Files[RoomKey(fam.G)].ShouldNotContainKey("plan.txt");
-        await ExecutedAsync(await GroupCallAsync(fam, "write_file", WriteArgs("other.txt", "ok")));
+        await ExecutedAsync(await SharedRoomCallAsync(fam, "write_file", WriteArgs("other.txt", "ok")));
 
-        var read = await ExecutedAsync(await GroupCallAsync(fam, "read_file", PathArgs("other.txt")));
+        var read = await ExecutedAsync(await SharedRoomCallAsync(fam, "read_file", PathArgs("other.txt")));
         read.Content.ShouldBe("ok");
         read.Tags.ShouldContain("work");
     }
@@ -374,7 +374,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_private_steps_arguments_never_reach_a_later_group_prompt()
+    public async Task a_private_steps_arguments_never_reach_a_later_shared_room_prompt()
     {
         var fam = await FamilyAsync();
         // A room that holds only Jeff, so his command runs in his own workspace. The token is only in the command.
@@ -391,9 +391,9 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Script(new FakeStep("ok"));
         await f.PostAndWaitAsync(fam.Amanda, thread, "@jules what did you do?");
 
-        var group = f.Model.Calls[before].Everything().ToList();
-        group.ShouldContain(PromptBuilder.WithheldResult);
-        group.ShouldNotContain(t => t.Contains("token-5150"));
+        var sharedPrompt = f.Model.Calls[before].Everything().ToList();
+        sharedPrompt.ShouldContain(PromptBuilder.WithheldResult);
+        sharedPrompt.ShouldNotContain(t => t.Contains("token-5150"));
 
         // Nor does the reader hand it to anything else that reads the history for this audience (a summary, say).
         await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
@@ -488,7 +488,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         // Written with no guest listening.
-        await ExecutedAsync(await GroupCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242")));
+        await ExecutedAsync(await SharedRoomCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242")));
         Sandbox.Runs.Clear();
 
         foreach (var (tool, args) in new[]
@@ -525,7 +525,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.Files[room.Key] = new() { ["plan.txt"] = "4242" };
 
         // A change is not made.
-        var changed = await ExecutedAsync(await GroupCallAsync(fam, "terminal", CommandArgs("cat plan.txt")));
+        var changed = await ExecutedAsync(await SharedRoomCallAsync(fam, "terminal", CommandArgs("cat plan.txt")));
         changed.Outcome.ShouldBe(ToolOutcome.Failed);
         changed.Content.ShouldBe(Workspaces.TaintFailedText);
         Sandbox.Runs.ShouldBeEmpty();
@@ -537,7 +537,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.Runs.ShouldBeEmpty();
 
         // A read is not shown.
-        var read = await ExecutedAsync(await GroupCallAsync(fam, "read_file", PathArgs("plan.txt")));
+        var read = await ExecutedAsync(await SharedRoomCallAsync(fam, "read_file", PathArgs("plan.txt")));
         read.Outcome.ShouldBe(ToolOutcome.Failed);
         read.Content.ShouldBe(Workspaces.ReadFailedText);
 
@@ -553,7 +553,7 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_dangerous_command_on_a_workspace_kept_from_a_guest_asks_nobody()
     {
         var fam = await FamilyAsync();
-        await ExecutedAsync(await GroupCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242")));
+        await ExecutedAsync(await SharedRoomCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242")));
         await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
 
         f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", CommandArgs("rm -rf ."))]), new FakeStep("done"));

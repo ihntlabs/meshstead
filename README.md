@@ -7,6 +7,9 @@ once: a cleaner, multi-user alternative to Hermes Agent, written in .NET. People
 turn knows who is speaking from authentication, never from the model — and visibility is enforced
 by the system: a conversation can use only what its whole audience may see.
 
+**Terms.** An *org* is the top level: everyone on one install, with its settings and admins. *Groups* (planned)
+will divide an org. *Rooms* are where people and agents talk: private (one person, one agent) or shared.
+
 ## Build and test
 
 Requirements: .NET SDK 10.0.300+, Node 24 with pnpm, and Docker (for Testcontainers) or a
@@ -49,7 +52,7 @@ curl -s http://localhost:8780/health   # → ok
 docker compose logs core | grep "set up Meshstead"   # first run only: the setup link
 ```
 
-Then open the setup link from the log (`https://<your host>/setup#token=...`), name your org, and
+Then open the setup link from the log (`https://<your host>/setup#token=...`), name your organization or household, and
 register your passkey. The token rides in the link's fragment, so it never reaches a proxy or access
 log, and the page removes it from the address bar. To print the link again (from the repo root):
 

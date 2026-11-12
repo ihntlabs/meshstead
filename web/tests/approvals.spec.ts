@@ -5,7 +5,7 @@ import { useChat } from '@/features/chat/store'
 import { flush, stubApi, stubApiDeferred } from './helpers'
 
 vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
-const fakeHub = { join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
+const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
 vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => fakeHub) }))
 
 const a = {

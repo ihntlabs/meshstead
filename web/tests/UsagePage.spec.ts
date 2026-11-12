@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import UsagePage from '@/features/admin/pages/UsagePage.vue'
-import { flush, type Route, stubApi } from './helpers'
+import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 async function mountPage(rows: unknown) {
   const stub = stubApi({
@@ -14,7 +14,7 @@ async function mountPage(rows: unknown) {
   } satisfies Record<string, Route>)
   const pinia = createPinia()
   setActivePinia(pinia)
-  const wrapper = mount(UsagePage, { global: { plugins: [pinia] }, attachTo: document.body })
+  const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, ...stub }
 }
@@ -44,5 +44,21 @@ describe('UsagePage', () => {
 
     expect(wrapper.text()).toContain('No model calls in the last 30 days.')
     expect(wrapper.find('table').exists()).toBe(false)
+  })
+
+  it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
+    stubApi({
+      'GET /api/admin/usage': { status: 500, body: { title: 'The counts could not be read.' } },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    } satisfies Record<string, Route>)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-error]').text()).toBe('The counts could not be read.')
+    expect(wrapper.text()).not.toContain('No model calls in the last 30 days.')
   })
 })

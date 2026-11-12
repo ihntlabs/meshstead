@@ -21,7 +21,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     private Family _fam = null!;
     private Guid _org;
     private Where Private => new(_org, _fam.PJ, _fam.Jeff, [_fam.Jeff]);
-    private Where Group => new(_org, _fam.G, _fam.Jeff, [_fam.Jeff, _fam.Amanda]);
+    private Where SharedRoom => new(_org, _fam.G, _fam.Jeff, [_fam.Jeff, _fam.Amanda]);
     private string JeffScope => $"person:{_fam.Jeff}";
     private string GScope => $"room:{_fam.G}";
 
@@ -61,7 +61,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     {
         await FamilyAsync();
 
-        var reply = await f.ExecutedListAsync(Group.ListCall("list_add", Args(new { name = "Shopping", items = new[] { "milk" } })));
+        var reply = await f.ExecutedListAsync(SharedRoom.ListCall("list_add", Args(new { name = "Shopping", items = new[] { "milk" } })));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
         reply.Scope.ShouldBe(GScope);
@@ -183,7 +183,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
             (await f.ExecuteListAsync(where.ListCall(tool, Args(args)))).ShouldBeOfType<ToolApprovalNeeded>().Target;
 
         (await TargetAsync(Private, "list_clear", new { name = "Shopping" })).ShouldBe(GScope);
-        (await TargetAsync(Group, "list_clear", new { name = "Shopping" })).ShouldBe(GScope);
+        (await TargetAsync(SharedRoom, "list_clear", new { name = "Shopping" })).ShouldBe(GScope);
         (await TargetAsync(Private, "list_clear", new { name = "Todo" })).ShouldBe(JeffScope);
 
         // Arguments that try to name a scope or an owner change nothing.
@@ -336,7 +336,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         // Checked against Jeff's own list: no approval needed.
         (await add.ApprovalNeededAsync(call, ctx, scope.ServiceProvider, CancellationToken.None)).ShouldBeNull();
 
-        // Before it runs, Jeff's list goes, so "Shopping" now means the group's.
+        // Before it runs, Jeff's list goes, so "Shopping" now means the shared room's.
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             session.Delete<SharedList>(mine.Id);
@@ -413,7 +413,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task changing_another_rooms_list_from_a_group_names_that_room_as_the_reason()
+    public async Task changing_another_rooms_list_from_a_shared_room_names_that_room_as_the_reason()
     {
         await FamilyAsync();
         var k = await f.CreateSharedRoomAsync(_fam.Jeff, "Camping", [_fam.Jeff, _fam.Amanda], ["jules"]);
@@ -421,7 +421,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
 
         foreach (var tool in new[] { "list_add", "list_done" })
         {
-            var asked = (await f.ExecuteListAsync(Group.ListCall(tool, Args(new { name = "Plans", items = new[] { "tent" } }))))
+            var asked = (await f.ExecuteListAsync(SharedRoom.ListCall(tool, Args(new { name = "Plans", items = new[] { "tent" } }))))
                 .ShouldBeOfType<ToolApprovalNeeded>(tool);
             asked.Reason.ShouldBe(OtherRoomReason("Plans"), tool);
             asked.Target.ShouldBe($"room:{k}", tool);

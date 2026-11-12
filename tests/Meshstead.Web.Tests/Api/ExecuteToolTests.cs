@@ -470,10 +470,10 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_approved_call_runs_only_against_the_approved_target()
     {
         const string changed = "What this would change is no longer what was approved. Ask again.";
-        var group = $"room:{Guid.NewGuid()}";
+        var sharedRoom = $"room:{Guid.NewGuid()}";
         Tools.Target.Resolves = Scope.Person(new PersonId(_jeff));
 
-        var other = await ExecutedAsync(Call("target_tool", callId: "call_1", approved: true, approvedTarget: group));
+        var other = await ExecutedAsync(Call("target_tool", callId: "call_1", approved: true, approvedTarget: sharedRoom));
         other.Outcome.ShouldBe(ToolOutcome.Refused);
         other.Content.ShouldBe(changed);
         other.Scope.ShouldBe(RoomScope);

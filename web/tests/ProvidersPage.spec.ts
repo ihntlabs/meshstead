@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ProvidersPage from '@/features/admin/pages/ProvidersPage.vue'
-import { flush, stubApi, stubApiDeferred } from './helpers'
+import { flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 const stored = { name: 'deepseek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', source: 'stored', keySet: true, keyLast4: '7890', keyUnreadable: false }
 const configured = { ...stored, name: 'local', source: 'config', keyLast4: null }
@@ -18,7 +18,7 @@ async function mountPage(providers: unknown[]) {
   })
   const pinia = createPinia()
   setActivePinia(pinia)
-  const wrapper = mount(ProvidersPage, { global: { plugins: [pinia] }, attachTo: document.body })
+  const wrapper = mount(ProvidersPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, ...stub }
 }
@@ -85,7 +85,7 @@ describe('ProvidersPage', () => {
     )
     const pinia = createPinia()
     setActivePinia(pinia)
-    const wrapper = mount(ProvidersPage, { global: { plugins: [pinia] }, attachTo: document.body })
+    const wrapper = mount(ProvidersPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
     for (let i = 0; i < 4; i++) await flush()
 
     const remove = wrapper.findAll('button').find((b) => b.text() === 'Remove')!
@@ -96,5 +96,21 @@ describe('ProvidersPage', () => {
     release({ status: 204 })
     for (let i = 0; i < 4; i++) await flush()
     expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(false)
+  })
+
+  it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
+    stubApi({
+      'GET /api/admin/provider-settings': { status: 500, body: { title: 'The list could not be read.' } },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(ProvidersPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-error]').text()).toBe('The list could not be read.')
+    expect(wrapper.text()).not.toContain('deepseek') // no provider chip, not an empty list dressed up as loaded
   })
 })

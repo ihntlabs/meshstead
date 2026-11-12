@@ -18,7 +18,7 @@ public class ListLeakTests(MeshsteadFixture f) : IAsyncLifetime
     private static string Args(object o) => JsonSerializer.Serialize(o);
 
     [Fact]
-    public async Task a_group_turn_never_reads_a_private_list()
+    public async Task a_shared_room_turn_never_reads_a_private_list()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["list_read"]);
         var org = await f.OrgOfAsync(fam.Jeff);

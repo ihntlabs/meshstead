@@ -8,7 +8,7 @@ harness themselves and are comfortable with Docker. It is deliberately small: ev
 
 **People and agents together**
 - Private chats (one person, one agent) and shared rooms (any mix of people and agents).
-- Addressing in groups: `@agent` engages an agent; engaged agents listen and answer when a message is for
+- Addressing in shared rooms: `@agent` engages an agent; engaged agents listen and answer when a message is for
   them, or stay quiet.
 - Identity from authentication only (passkeys); an agent always knows who is speaking.
 - The visibility rule: a conversation uses only what its whole audience may see, enforced by the system.

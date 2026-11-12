@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import type { PersonSummary } from '@/features/chat/types'
+import { ApiError } from '@/shared/api/client'
+import { nouns } from '@/shared/nouns'
+import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
@@ -14,39 +18,39 @@ import { addPerson, inviteLink, listPeople, reissueInvite, type Role } from '../
 import AdminPage from '../components/AdminPage.vue'
 import InviteLink from '../components/InviteLink.vue'
 
-const people = ref<PersonSummary[]>([])
+const queryClient = useQueryClient()
+
+// The server's answer. When a refetch fails, the stale list stays and the error line above it says why.
+const list = useQuery({ queryKey: keys.people.all(), queryFn: listPeople })
+const people = computed(() => list.data.value ?? [])
 const name = ref('')
 const role = ref<Role>('Member')
-const busy = ref(false)
-const loaded = ref(false)
 const invite = ref<{ personId: string; name: string; link: string } | null>(null)
+
+// Adding a person changes the list, so it is refetched; the invite link is the answer that only the form has.
+const addPersonMutation = useMutation({
+  mutationFn: (input: { displayName: string; role: Role }) => addPerson(input.displayName, input.role),
+  onSuccess: (result, input) => {
+    invite.value = { personId: result.personId, name: input.displayName, link: inviteLink(result.inviteCode) }
+    name.value = ''
+    void queryClient.invalidateQueries({ queryKey: keys.people.root() })
+  },
+  onError: (e) => toast.error(`${name.value} wasn't added: ${e instanceof Error ? e.message : 'unknown error'}.`),
+})
+const busy = computed(() => addPersonMutation.isPending.value)
 
 const roleHelp: Record<Role, string> = {
   Admin: 'Can add people, agents and rooms.',
-  Member: 'A full part of the org.',
+  Member: `A full part of the ${nouns.org}.`,
   Guest: "Sees only what's marked for guests.",
 }
 
-onMounted(async () => {
-  try {
-    people.value = await listPeople()
-  } finally {
-    loaded.value = true
-  }
-})
+const error = computed(() =>
+  list.error.value ? (list.error.value instanceof ApiError ? list.error.value.message : 'It could not be loaded.') : null,
+)
 
-async function add() {
-  busy.value = true
-  try {
-    const result = await addPerson(name.value.trim(), role.value)
-    invite.value = { personId: result.personId, name: name.value.trim(), link: inviteLink(result.inviteCode) }
-    name.value = ''
-    people.value = await listPeople()
-  } catch (e) {
-    toast.error(`${name.value} wasn't added: ${e instanceof Error ? e.message : 'unknown error'}.`)
-  } finally {
-    busy.value = false
-  }
+function add() {
+  addPersonMutation.mutate({ displayName: name.value.trim(), role: role.value })
 }
 
 async function newLink(person: PersonSummary) {
@@ -56,7 +60,7 @@ async function newLink(person: PersonSummary) {
 </script>
 
 <template>
-  <AdminPage title="People" description="Everyone in your org, and invite links for newcomers.">
+  <AdminPage title="People" :description="`Everyone in your ${nouns.org}, and invite links for newcomers.`">
     <Card>
       <CardHeader>
         <CardTitle>Add a person</CardTitle>
@@ -93,9 +97,12 @@ async function newLink(person: PersonSummary) {
 
     <InviteLink v-if="invite" :link="invite.link" :name="invite.name" />
 
+    <!-- Outside the chain below, so a message can never hide the list next to it. -->
+    <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
+
     <section class="flex flex-col gap-3">
-      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">In the org</h2>
-      <ul v-if="!loaded" class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft" aria-busy="true" aria-label="Loading people">
+      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">In the {{ nouns.org }}</h2>
+      <ul v-if="list.isPending.value" class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft" aria-busy="true" aria-label="Loading people">
         <li v-for="n in 3" :key="n" class="flex items-center gap-3 px-4 py-3">
           <Skeleton class="size-9 rounded-person" />
           <Skeleton class="h-4" :style="{ width: `${5 + n * 2}rem` }" />

@@ -12,7 +12,7 @@ public class VisibilityPolicyTests
     private static readonly RoomId G = new(Guid.NewGuid());
     private static readonly RoomId PJ = new(Guid.NewGuid());
 
-    private static OrgSnapshot Snapshot(IEnumerable<PersonId>? groupMembers = null) => new(
+    private static OrgSnapshot Snapshot(IEnumerable<PersonId>? roomMembers = null) => new(
         C,
         new Dictionary<PersonId, OrgRole>
         {
@@ -22,7 +22,7 @@ public class VisibilityPolicyTests
         },
         new Dictionary<RoomId, IReadOnlySet<PersonId>>
         {
-            [G] = (groupMembers ?? [Jeff, Amanda]).ToHashSet(),
+            [G] = (roomMembers ?? [Jeff, Amanda]).ToHashSet(),
             [PJ] = new HashSet<PersonId> { Jeff },
         },
         [new TagRule("work", new HashSet<PersonId> { Jeff })]);
@@ -57,7 +57,7 @@ public class VisibilityPolicyTests
         See(Amanda, v).ShouldBeTrue();
         See(Gus, v).ShouldBeFalse();
 
-        var afterRemoval = Snapshot(groupMembers: [Jeff]);
+        var afterRemoval = Snapshot(roomMembers: [Jeff]);
         See(Amanda, v, afterRemoval).ShouldBeFalse();
     }
 

@@ -2,7 +2,8 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AgentsPage from '@/features/admin/pages/AgentsPage.vue'
-import { flush, stubApi } from './helpers'
+import { useChat } from '@/features/chat/store'
+import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 const carlos = { id: 'carlos', displayName: 'Carlos', soul: '', provider: 'deepseek', model: 'deepseek-v4.1-flash', tools: ['web_fetch'], contextWindow: 64000, commandSeconds: 45 }
 
@@ -25,7 +26,7 @@ async function mountPage(models: { models: string[] | null; error?: string | nul
   })
   const pinia = createPinia()
   setActivePinia(pinia)
-  const wrapper = mount(AgentsPage, { global: { plugins: [pinia] }, attachTo: document.body })
+  const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, ...stub }
 }
@@ -49,6 +50,22 @@ describe('AgentsPage', () => {
 
     expect((wrapper.get('input#agent-model').element as HTMLInputElement).value).toBe('deepseek-v4.1-flash')
     expect(wrapper.text()).toContain('HTTP 401: Your api key is invalid')
+  })
+
+  it('a_new_agent_is_created_not_updated', async () => {
+    const { wrapper, fetchMock } = await mountPage({ models: null })
+    fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'POST' && String(url) === '/api/agents' ? new Response(null, { status: 201 }) : new Response(JSON.stringify([carlos]), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    )
+    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await flush()
+    await wrapper.get('input#agent-id').setValue('ada')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+
+    const calls = fetchMock.mock.calls.map(([url, init]) => `${init?.method ?? 'GET'} ${url}`)
+    expect(calls).toContain('POST /api/agents')
+    expect(calls.some((c) => c.startsWith('PUT '))).toBe(false)
   })
 
   it('ticks_the_agents_tools_and_saves_them_sorted', async () => {
@@ -119,5 +136,24 @@ describe('AgentsPage', () => {
     const { wrapper } = await mountPage({ models: null })
 
     expect((wrapper.get('[data-command-seconds]').element as HTMLInputElement).value).toBe('45')
+  })
+
+  it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
+    stubApi({
+      'GET /api/agents': { status: 500, body: { title: 'The list could not be read.' } },
+      'GET /api/admin/providers': { status: 200, body: ['deepseek'] },
+      'GET /api/admin/tools': { status: 200, body: [] },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    // The app shell loads this same directory itself; give it one already so only the page's load can fail.
+    useChat().rooms = [{ id: 'r0', kind: 'Private', name: 'A room', agents: [], people: [] }]
+    const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-error]').text()).toBe('The list could not be read.')
+    expect(wrapper.text()).not.toContain(carlos.displayName) // no agent chip, not an empty list dressed up as loaded
   })
 })

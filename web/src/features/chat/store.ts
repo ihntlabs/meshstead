@@ -3,6 +3,7 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
+import { queryClient } from '@/shared/query/client'
 import { createHub } from '@/shared/realtime/hub'
 import * as chatApi from './api'
 import type {
@@ -334,6 +335,7 @@ export const useChat = defineStore('chat', () => {
         // Anything said while we were away arrives with the reload.
         if (currentThreadId.value) void openThread(currentThreadId.value, true)
       },
+      { queryClient },
     )
   }
 
@@ -470,6 +472,18 @@ export const useChat = defineStore('chat', () => {
     (now, before) => {
       if (now !== before) reset()
     },
+  )
+  // Connected for being signed in, not for opening a thread: events meant for the person (a rule taken back, a
+  // reconnect that makes cached answers stale) must reach a page opened directly, with no thread open. This runs
+  // after the reset above when the person changes, so the new person gets a new connection.
+  watch(
+    () => session.me?.personId ?? null,
+    (person) => {
+      if (!person) return
+      connect()
+      void hub.value?.start()
+    },
+    { immediate: true },
   )
 
   return {

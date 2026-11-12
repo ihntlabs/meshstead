@@ -19,7 +19,7 @@ public static class SetupEndpoint
         if (!token.Matches(cmd.Token))
             return new ProblemDetails { Status = 403, Title = "The setup token is not valid." };
         if (Names.Invalid(cmd.OrgName) || Names.Invalid(cmd.AdminDisplayName))
-            return new ProblemDetails { Status = 400, Title = "Org name and your name are required (up to 100 characters)." };
+            return new ProblemDetails { Status = 400, Title = "Your organization's name and your own are required (up to 100 characters each)." };
         return WolverineContinue.NoProblems;
     }
 
