@@ -7,13 +7,13 @@
 withDefaults(defineProps<{ size?: number; answering?: boolean }>(), { size: 40 })
 
 const nodes = [
-  [24, 6],
-  [6.5, 20.5],
-  [41.5, 20.5],
-  [10, 41],
-  [38, 41],
+  [24, 5],
+  [7, 19.5],
+  [41, 19.5],
+  [7, 42],
+  [41, 42],
 ] as const
-const hearth = [24, 27] as const
+const hearth = [24, 28] as const
 </script>
 
 <template>
@@ -29,7 +29,7 @@ const hearth = [24, 27] as const
         :style="{ '--i': i }"
       />
       <!-- the house: roof, walls, floor -->
-      <path d="M6.5 20.5 L24 6 L41.5 20.5 M6.5 20.5 L10 41 L38 41 L41.5 20.5" class="frame" />
+      <path d="M7 19.5 L24 5 L41 19.5 M7 19.5 L7 42 L41 42 L41 19.5" class="frame" />
       <circle v-for="([x, y], i) in nodes" :key="`n${i}`" :cx="x" :cy="y" r="3.6" class="node" />
       <circle :cx="hearth[0]" :cy="hearth[1]" r="5.2" class="hearth" />
     </svg>
@@ -51,8 +51,8 @@ svg { overflow: visible; }
   stroke-width: 2.6;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-dasharray: 120;
-  stroke-dashoffset: 120;
+  stroke-dasharray: 130;
+  stroke-dashoffset: 130;
   animation: draw 900ms cubic-bezier(0.3, 0.7, 0.2, 1) 80ms forwards;
 }
 .spoke {
@@ -69,7 +69,7 @@ svg { overflow: visible; }
 .halo {
   fill: var(--hearth);
   opacity: 0;
-  transform-origin: 24px 27px;
+  transform-origin: 24px 28px;
 }
 .is-answering .halo { animation: breathe 2.4s ease-in-out infinite; }
 @keyframes draw { to { stroke-dashoffset: 0; } }

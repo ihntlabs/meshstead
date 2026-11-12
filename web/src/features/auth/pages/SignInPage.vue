@@ -36,7 +36,7 @@ async function signIn() {
   <AuthLayout>
     <form class="flex flex-col gap-6" @submit.prevent="signIn">
       <div class="flex flex-col gap-3">
-        <h1 class="font-serif text-[2rem] leading-tight font-semibold">The light's on</h1>
+        <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Welcome home</h1>
         <p class="font-serif text-lg text-muted-foreground">Sign in with the passkey on this device.</p>
       </div>
       <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>

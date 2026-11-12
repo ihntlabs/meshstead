@@ -28,10 +28,28 @@ async function sendAway(agent: string) {
 
 <template>
   <div v-if="chat.listening.length" class="flex flex-wrap items-center gap-2" aria-live="polite">
-    <div v-for="l in chat.listening" :key="l.agent" class="flex items-center gap-1">
-      <Badge variant="secondary">{{ chat.agentName(l.agent) }} is listening</Badge>
-      <Button variant="ghost" size="sm" @click="sendAway(l.agent)">Send away</Button>
+    <div v-for="l in chat.listening" :key="l.agent" class="flex items-center gap-1 rounded-full bg-secondary py-0.5 pr-0.5 pl-3">
+      <Badge variant="secondary" class="h-auto gap-2 px-0 text-[0.8125rem]">
+        <span class="listening-dot" aria-hidden="true" />
+        {{ chat.agentName(l.agent) }} is listening
+      </Badge>
+      <Button variant="ghost" size="sm" class="rounded-full text-muted-foreground hover:bg-card" @click="sendAway(l.agent)">Send away</Button>
     </div>
   </div>
-  <p v-else-if="hint" class="text-xs text-muted-foreground">{{ hint }}</p>
+  <p v-else-if="hint" class="px-1 text-[0.8125rem] text-muted-foreground">{{ hint }}</p>
 </template>
+
+<style scoped>
+.listening-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 0 0 color-mix(in oklab, var(--primary) 50%, transparent);
+  animation: ping 2s ease-out infinite;
+}
+@keyframes ping {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--primary) 45%, transparent); }
+  70%, 100% { box-shadow: 0 0 0 6px transparent; }
+}
+</style>

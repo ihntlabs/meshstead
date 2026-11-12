@@ -11,7 +11,7 @@ const chat = useChat()
 
 <template>
   <div class="flex flex-col gap-3">
-    <Button variant="outline" class="justify-start" @click="emit('newThread')">
+    <Button variant="outline" class="justify-start bg-card" @click="emit('newThread')">
       <Plus data-icon="inline-start" />
       New conversation
     </Button>
@@ -19,8 +19,8 @@ const chat = useChat()
       <li v-for="thread in chat.threads" :key="thread.id">
         <button
           :class="cn(
-            'flex w-full flex-col items-start gap-0.5 rounded-lg px-3 py-2.5 text-left transition-colors',
-            thread.id === chat.currentThreadId ? 'bg-card shadow-[inset_3px_0_0_var(--primary)]' : 'hover:bg-card/70',
+            'flex min-h-12 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-colors',
+            thread.id === chat.currentThreadId ? 'bg-card shadow-[inset_3px_0_0_var(--primary),var(--shadow-soft)]' : 'hover:bg-card/70',
           )"
           :aria-current="thread.id === chat.currentThreadId ? 'page' : undefined"
           @click="emit('openThread', thread.id)"

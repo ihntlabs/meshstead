@@ -38,7 +38,7 @@ async function create() {
   <AuthLayout>
     <form class="flex flex-col gap-6" @submit.prevent="create">
       <div class="flex flex-col gap-3">
-        <h1 class="font-serif text-[2rem] leading-tight font-semibold">You're invited in</h1>
+        <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">You're invited in</h1>
         <p class="font-serif text-lg text-muted-foreground">
           Meshstead signs you in with a passkey instead of a password. Your phone or computer will ask for your fingerprint,
           face or PIN, and that's all you'll need from now on.

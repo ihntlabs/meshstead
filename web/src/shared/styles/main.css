@@ -40,6 +40,8 @@
   --bubble-mine-foreground: #1d3326;
   --bubble-person: #fdfdfa;
   --bubble-person-foreground: #23291f;
+  --bubble-agent: #fdf4df;
+  --bubble-agent-foreground: #3d2c0e;
   --avatar-person: #cfe3d4;
   --avatar-person-foreground: #1f4a35;
   --avatar-agent: #f4cf74;
@@ -107,6 +109,8 @@
     --bubble-mine-foreground: #dcefe2;
     --bubble-person: #20251f;
     --bubble-person-foreground: #e8ebe2;
+    --bubble-agent: #2d2717;
+    --bubble-agent-foreground: #f4e6c4;
     --avatar-person: #2c4a37;
     --avatar-person-foreground: #cdebd7;
     --avatar-agent: #6b5420;
@@ -188,6 +192,8 @@
   --color-bubble-mine-foreground: var(--bubble-mine-foreground);
   --color-bubble-person: var(--bubble-person);
   --color-bubble-person-foreground: var(--bubble-person-foreground);
+  --color-bubble-agent: var(--bubble-agent);
+  --color-bubble-agent-foreground: var(--bubble-agent-foreground);
   --color-avatar-person: var(--avatar-person);
   --color-avatar-person-foreground: var(--avatar-person-foreground);
   --color-avatar-agent: var(--avatar-agent);
