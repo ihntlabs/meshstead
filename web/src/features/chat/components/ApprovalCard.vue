@@ -25,9 +25,9 @@ const waiting = computed(() =>
 
 <template>
   <!-- A decision, not an alarm: lavender, set apart from the conversation, with the details in plain view. -->
-  <Alert class="flex flex-col gap-3 rounded-2xl border-notice-border bg-notice p-4 text-notice-foreground shadow-soft sm:p-5">
+  <Alert class="approval flex flex-col gap-3 rounded-2xl border-notice-border bg-notice p-4 text-notice-foreground shadow-soft sm:p-5">
     <div class="flex items-start gap-3">
-      <span class="grid size-10 shrink-0 place-items-center rounded-xl bg-notice-strong/15 text-notice-strong" aria-hidden="true">
+      <span class="approval-mark grid size-10 shrink-0 place-items-center rounded-xl bg-notice-strong/15 text-notice-strong" aria-hidden="true">
         <ShieldCheck class="size-5" />
       </span>
       <div class="flex min-w-0 flex-col gap-1 pt-0.5">
@@ -48,3 +48,26 @@ const waiting = computed(() =>
     </p>
   </Alert>
 </template>
+
+<style scoped>
+/* It arrives once, calmly: the card settles into place and a soft ring opens around it twice, then rests. */
+.approval {
+  animation:
+    approval-in var(--motion-slow) var(--ease-settle) both,
+    approval-bloom 1.6s ease-out 0.2s 2;
+}
+.approval-mark { animation: approval-nod 0.7s var(--ease-settle) 0.35s both; }
+@keyframes approval-in {
+  from { opacity: 0; scale: 0.97; translate: 0 0.5rem; }
+}
+@keyframes approval-bloom {
+  0% { box-shadow: var(--elevation-1), 0 0 0 0 color-mix(in oklab, var(--notice-strong) 34%, transparent); }
+  100% { box-shadow: var(--elevation-1), 0 0 0 0.875rem transparent; }
+}
+@keyframes approval-nod {
+  0% { rotate: 0deg; scale: 0.8; }
+  40% { rotate: -10deg; scale: 1.08; }
+  70% { rotate: 6deg; }
+  100% { rotate: 0deg; scale: 1; }
+}
+</style>
