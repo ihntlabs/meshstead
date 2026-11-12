@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import SandboxPage from '@/features/admin/pages/SandboxPage.vue'
-import { flush, type Route, stubApi } from './helpers'
+import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null }
 
@@ -16,7 +16,7 @@ async function mountPage(view: View) {
   } satisfies Record<string, Route>)
   const pinia = createPinia()
   setActivePinia(pinia)
-  const wrapper = mount(SandboxPage, { global: { plugins: [pinia] }, attachTo: document.body })
+  const wrapper = mount(SandboxPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, ...stub }
 }
@@ -63,5 +63,21 @@ describe('SandboxPage', () => {
 
     expect(wrapper.get('[data-status]').text()).toBe('Connected.')
     expect(wrapper.findAll('[data-warning]').map((p) => p.text())).toEqual(['the memory limit is not enforced', 'the CPU limit is not enforced'])
+  })
+
+  it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
+    stubApi({
+      'GET /api/admin/sandbox': { status: 500, body: { title: 'The status could not be read.' } },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    } satisfies Record<string, Route>)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(SandboxPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-error]').text()).toBe('The status could not be read.')
+    expect(wrapper.find('[data-status]').exists()).toBe(false)
   })
 })

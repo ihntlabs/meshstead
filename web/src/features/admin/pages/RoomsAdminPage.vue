@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import type { AgentSummary, PersonSummary, Room } from '@/features/chat/types'
+import type { Room } from '@/features/chat/types'
 import { useChat } from '@/features/chat/store'
 import { ApiError } from '@/shared/api/client'
+import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Checkbox } from '@/shared/ui/checkbox'
@@ -12,18 +14,26 @@ import { Input } from '@/shared/ui/input'
 import { createGroupRoom, listAgents, listGroupRooms, listPeople, setRoomPeople } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
-const rooms = ref<Room[]>([])
-const people = ref<PersonSummary[]>([])
-const agents = ref<AgentSummary[]>([])
-const draft = ref({ name: '', people: [] as string[], agents: [] as string[] })
-const members = ref<Record<string, string[]>>({})
-const chat = useChat()
+const queryClient = useQueryClient()
 
-async function reload() {
-  ;[rooms.value, people.value, agents.value] = await Promise.all([listGroupRooms(), listPeople(), listAgents()])
-  members.value = Object.fromEntries(rooms.value.map((r) => [r.id, [...r.people]]))
-}
-onMounted(reload)
+// The server's answer. When a refetch fails, the stale list stays and the error line above it says why.
+const roomsQuery = useQuery({ queryKey: keys.rooms.all(), queryFn: listGroupRooms })
+const peopleQuery = useQuery({ queryKey: keys.people.all(), queryFn: listPeople })
+const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
+const rooms = computed(() => roomsQuery.data.value ?? [])
+const people = computed(() => peopleQuery.data.value ?? [])
+const agents = computed(() => agentsQuery.data.value ?? [])
+const draft = ref({ name: '', people: [] as string[], agents: [] as string[] })
+// What the admin has checked for each room, until it is saved. Rebuilt from the server's answer each time it arrives.
+const members = ref<Record<string, string[]>>({})
+watch(
+  () => roomsQuery.data.value,
+  (list) => {
+    if (list) members.value = Object.fromEntries(list.map((r) => [r.id, [...r.people]]))
+  },
+  { immediate: true },
+)
+const chat = useChat()
 
 function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
   const i = list.indexOf(id)
@@ -31,33 +41,44 @@ function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
   if (on !== true && i >= 0) list.splice(i, 1)
 }
 
-async function create() {
-  try {
-    const d = draft.value
-    await createGroupRoom(d.name.trim(), d.people, d.agents)
-    toast.success(`${d.name.trim()} created.`)
+// Both mutations change what the room list and the chat's directory of rooms show, so both are refetched.
+const createRoom = useMutation({
+  mutationFn: () => createGroupRoom(draft.value.name.trim(), draft.value.people, draft.value.agents),
+  onSuccess: () => {
+    const name = draft.value.name.trim()
+    void queryClient.invalidateQueries({ queryKey: keys.rooms.root() })
+    void chat.loadDirectory()
+    toast.success(`${name} created.`)
     draft.value = { name: '', people: [], agents: [] }
-    await reload()
-    void chat.loadDirectory()
-  } catch (e) {
-    toast.error(e instanceof ApiError ? e.message : 'The room was not created.')
-  }
-}
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The room was not created.'),
+})
 
-async function saveMembers(room: Room) {
-  try {
-    await setRoomPeople(room.id, members.value[room.id] ?? [])
-    toast.success(`${room.name} updated. Anyone removed can no longer see it.`)
-    await reload()
-    void chat.loadDirectory()
-  } catch (e) {
-    toast.error(e instanceof ApiError ? e.message : 'The room was not updated.')
-  }
+function create() {
+  createRoom.mutate()
 }
+const saveMembers = useMutation({
+  mutationFn: (room: Room) => setRoomPeople(room.id, members.value[room.id] ?? []),
+  onSuccess: (_result, room) => {
+    void queryClient.invalidateQueries({ queryKey: keys.rooms.root() })
+    void chat.loadDirectory()
+    toast.success(`${room.name} updated. Anyone removed can no longer see it.`)
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The room was not updated.'),
+})
+
+const error = computed(() => {
+  if (createRoom.error.value) return createRoom.error.value instanceof ApiError ? createRoom.error.value.message : 'The room was not created.'
+  if (saveMembers.error.value) return saveMembers.error.value instanceof ApiError ? saveMembers.error.value.message : 'The room was not updated.'
+  const failed = [roomsQuery, peopleQuery, agentsQuery].find((q) => q.error.value)
+  return failed ? (failed.error.value instanceof ApiError ? failed.error.value.message : 'It could not be loaded.') : null
+})
 </script>
 
 <template>
   <AdminPage title="Shared rooms" description="Rooms where several people talk with an agent together.">
+    <!-- Outside the chain below, so a message can never hide the form or the rooms next to it. -->
+    <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <Card>
       <CardHeader>
         <CardTitle>New shared room</CardTitle>
@@ -111,7 +132,7 @@ async function saveMembers(room: Room) {
               {{ p.displayName }}
             </label>
           </div>
-          <Button variant="outline" size="lg" class="self-start" @click="saveMembers(room)">Save people</Button>
+          <Button variant="outline" size="lg" class="self-start" @click="saveMembers.mutate(room)">Save people</Button>
         </CardContent>
       </Card>
     </section>

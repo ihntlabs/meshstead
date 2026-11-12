@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { Plus } from '@lucide/vue'
-import { computed, onMounted, ref, watch } from 'vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import type { AgentSummary } from '@/features/chat/types'
 import { useChat } from '@/features/chat/store'
 import { ApiError } from '@/shared/api/client'
+import { keys } from '@/shared/query/keys'
 import { cn } from '@/shared/lib/utils'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -15,17 +17,22 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
-import { createAgent, listAgents, listProviderModels, listProviders, listTools, type ProviderModels, type ToolInfo, updateAgent } from '../api'
+import { createAgent, listAgents, listProviderModels, listProviders, listTools, type AgentInput, type ProviderModels, updateAgent } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
-const agents = ref<AgentSummary[]>([])
-const providers = ref<string[]>([])
-const tools = ref<ToolInfo[]>([])
+const queryClient = useQueryClient()
+
+// The server's answer. When a refetch fails, the stale lists stay and the error line above them says why.
+const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
+const providerNamesQuery = useQuery({ queryKey: keys.providers.names(), queryFn: listProviders })
+const toolsQuery = useQuery({ queryKey: keys.tools.all(), queryFn: listTools })
+const agents = computed(() => agentsQuery.data.value ?? [])
+const providers = computed(() => providerNamesQuery.data.value ?? [])
+const tools = computed(() => toolsQuery.data.value ?? [])
+/** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
+const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
 const editing = ref<string | null>(null) // agent id, or null for a new agent
 const form = ref({ id: '', displayName: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '' })
-const busy = ref(false)
-/** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
-const loaded = ref(false)
 const chat = useChat()
 
 const isNew = computed(() => editing.value === null)
@@ -61,24 +68,27 @@ const pristine = () => {
   return tools.length === 0 && Object.values(text).every((v) => v === '')
 }
 
-onMounted(async () => {
-  try {
-    ;[agents.value, providers.value, tools.value] = await Promise.all([listAgents(), listProviders(), listTools()])
-  } finally {
-    loaded.value = true
-  }
-  // Never reset a form someone has started typing in while the lists loaded.
-  if (!pristine()) {
-    form.value.provider ||= providers.value[0] ?? ''
-    return
-  }
-  if (agents.value[0]) edit(agents.value[0])
-  else startNew()
-})
+// When the lists first arrive, pick the first agent to show (or a new form) — but only if the form is still
+// empty, so someone who started typing before they did is never reset.
+const initialized = ref(false)
+watch(
+  [() => agentsQuery.data.value, () => providerNamesQuery.data.value],
+  ([agentList, providerList]) => {
+    if (initialized.value || !agentList || !providerList) return
+    initialized.value = true
+    if (!pristine()) {
+      form.value.provider ||= providerList[0] ?? ''
+      return
+    }
+    if (agentList[0]) edit(agentList[0])
+    else startNew()
+  },
+  { immediate: true },
+)
 
 function startNew() {
   editing.value = null
-  form.value = { id: '', displayName: '', provider: providers.value[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '' }
+  form.value = { id: '', displayName: '', provider: providerNamesQuery.data.value?.[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '' }
 }
 
 function edit(agent: AgentSummary) {
@@ -101,31 +111,40 @@ function toggleTool(name: string) {
   else form.value.tools.splice(i, 1)
 }
 
-async function save() {
-  // The disabled button stops a click; this stops an Enter-key submit too.
-  if (commandSecondsInvalid.value) return
-  busy.value = true
-  const { id, ...rest } = form.value
-  const input = { displayName: rest.displayName, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }
-  try {
-    if (isNew.value) await createAgent(id.trim(), input)
-    else await updateAgent(id, input)
-    agents.value = await listAgents()
+// Saving changes what the list and the chat's directory of agents show, so both are refetched.
+const saveAgent = useMutation({
+  mutationFn: ({ id, input, create }: { id: string; input: AgentInput; create: boolean }) => (create ? createAgent(id.trim(), input) : updateAgent(id, input)),
+  onSuccess: (_result, { id, input }) => {
+    void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
     void chat.loadDirectory()
     toast.success(`${input.displayName} saved.`)
     editing.value = id
-  } catch (e) {
-    toast.error(e instanceof ApiError ? e.message : 'The agent was not saved.')
-  } finally {
-    busy.value = false
-  }
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The agent was not saved.'),
+})
+const busy = computed(() => saveAgent.isPending.value)
+
+const error = computed(() => {
+  if (saveAgent.error.value) return saveAgent.error.value instanceof ApiError ? saveAgent.error.value.message : 'The agent was not saved.'
+  const failed = [agentsQuery, providerNamesQuery, toolsQuery].find((q) => q.error.value)
+  return failed ? (failed.error.value instanceof ApiError ? failed.error.value.message : 'It could not be loaded.') : null
+})
+
+function save() {
+  // The disabled button stops a click; this stops an Enter-key submit too.
+  if (commandSecondsInvalid.value) return
+  const { id, ...rest } = form.value
+  const input = { displayName: rest.displayName, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }
+  saveAgent.mutate({ id, input, create: isNew.value })
 }
 </script>
 
 <template>
   <AdminPage title="Agents" description="Who your circle talks with: their name, their model, and their persona.">
+    <!-- Outside the chain below, so a message can never hide the list or the form next to it. -->
+    <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <div class="flex flex-wrap gap-2">
-      <template v-if="!loaded">
+      <template v-if="loading">
         <Skeleton v-for="n in 2" :key="n" class="h-11 w-28 rounded-xl" />
       </template>
       <Button
@@ -209,7 +228,7 @@ async function save() {
             <FieldSet>
               <FieldLegend variant="label">Tools</FieldLegend>
               <FieldDescription>What this agent may use. A tool marked “asks first” waits for a person to approve each use.</FieldDescription>
-              <div v-if="!loaded" class="flex flex-col gap-2" aria-busy="true" aria-label="Loading tools">
+              <div v-if="loading" class="flex flex-col gap-2" aria-busy="true" aria-label="Loading tools">
                 <Skeleton v-for="n in 3" :key="n" class="h-16 rounded-xl" />
               </div>
               <p v-else-if="!tools.length" class="text-muted-foreground">No tools are installed.</p>
