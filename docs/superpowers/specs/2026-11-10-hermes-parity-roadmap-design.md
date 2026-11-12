@@ -74,7 +74,7 @@ audiences. **Drop** = not coming.
 | Profile multiplexing, contextvars, env-var context | Drop | One cell per circle; context is passed, never ambient | — |
 | Dashboard, TUI, desktop app, CLI, ACP | Drop | The web app is the front door (built) | — |
 | api_server (`user_id='api'`, one shared key) | Rebuild | An OpenAI-compatible endpoint where each device is linked to a person | channel plugin, after M4 |
-| Plugin API (~50 hooks), 10 local core patches | Rebuild | Tier-2 .NET plugins with the hook list in main §6.3 | `Abstractions`, grows each phase; loading and the published SDK before the first public release (below) |
+| Plugin API (~50 hooks), 10 local core patches | Rebuild | Tier-2 .NET plugins with the hook list in main §6.3 | `Abstractions`, grows each phase; loading and the published SDK in 0.3 (below) |
 | Model config (aliases, `auth.json`, per-profile keys) | Rebuild | A provider per agent; keys encrypted per circle, config wins | `Agent` + admin page, M1b |
 | Usage | Rebuild | Tokens per provider call, summed per turn, agent and day | `Agent`, M1b |
 
@@ -214,10 +214,10 @@ than requiring .NET:
 - Turn middleware and memory providers stay tier-2 .NET: they run inside the turn and must be fast and
   trusted.
 - M2 designs the channel contract so the in-process Telegram adapter and the protocol share it; the
-  protocol ships no later than the first public release, with a reference adapter and a conformance test
+  protocol ships in 0.3, with a reference adapter and a conformance test
   suite any adapter can run.
 
-**The .NET plugin SDK before the first public release (Jeff, 2026-11-11).** Speed and type safety are
+**The .NET plugin SDK in 0.3 (Jeff, 2026-11-11; release plan `docs/release-0.1.0.md`).** Speed and type safety are
 an advantage Meshstead has over Python harnesses, and they matter most on the hot path: turn middleware
 and redaction run on every step and message, channels and memory retrieval on every turn, and a hosted
 service pays per tenant in memory and CPU. So tier-2 loading moves ahead of M4's "later" list:

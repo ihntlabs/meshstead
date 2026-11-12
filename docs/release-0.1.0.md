@@ -1,0 +1,72 @@
+# Meshstead 0.1.0 — developer preview
+
+0.1.0 is the first public release. It is a preview for developers who want to run a multi-person agent
+harness themselves and are comfortable with Docker. It is deliberately small: everything listed under
+"In" works and is tested; everything under "Later" is planned and named, not promised for this release.
+
+## In
+
+**People and agents together**
+- Private chats (one person, one agent) and group rooms (any mix of people and agents).
+- Addressing in groups: `@agent` engages an agent; engaged agents listen and answer when a message is for
+  them, or stay quiet.
+- Identity from authentication only (passkeys); an agent always knows who is speaking.
+- The visibility rule: a conversation uses only what its whole audience may see, enforced by the system.
+
+**Agents that do things, safely**
+- Tool calls with approvals: dangerous actions raise a card naming every danger and showing the whole
+  action; the right person approves once, for the turn, or always.
+- A sealed workspace per person per agent (and one per group room): `terminal`, `execute_code`,
+  `read_file`, `write_file`, `list_files`, run in a rootless container with no network, a read-only
+  system, dropped capabilities and resource limits.
+- Undo and redo of a turn's file changes, from checkpoints the workspace itself cannot touch.
+- Private workspace output stays private: it never reaches a group room.
+- Long commands (up to ten minutes) keep their turn alive; a stopped command ends with all its children.
+
+**Running it**
+- Docker Compose: core, Postgres, and the optional sandbox service. Without the sandbox, the app runs and
+  the workspace tools are simply not offered.
+- Any OpenAI-compatible model provider; keys stored encrypted.
+- Nightly backups (database dump and key ring) with an optional off-box copy.
+- A fresh look, in light and dark.
+
+## Exit checklist
+
+Every item is required before tagging `v0.1.0`.
+
+- [ ] M1c-1 complete: all tasks reviewed and merged, the full gate green (core, web, sandbox seal suite on
+      at least two hosts), including workspace visibility (Task 12).
+- [ ] A workspace size limit, so one workspace cannot fill the host's disk.
+- [ ] README rewritten as an open-source README: what it is, a screenshot, a five-minute quick start on a
+      laptop (sandbox optional), configuration, the sandbox setup, upgrading, contributing, licence.
+- [ ] Docs contain no personal details or one deployment's specifics; design history that does is moved
+      out of the public tree.
+- [ ] Git history scanned for personal data and secrets.
+- [ ] CI on every pull request: build, core and web tests, front-end tests; the seal suite where a runner
+      with rootless Podman is available.
+- [ ] Licence and project name confirmed; a `CONTRIBUTING.md` and a security policy (how to report).
+- [ ] Event store: archived-stream partitioning switched on while stores are small (a flag and a migration
+      that is cheap only on a near-empty table).
+- [ ] Clean-VM test: clone to first chat following only the README, timed and written down.
+
+## Later
+
+**0.2 — easier to run, more reach**
+- An installer (`meshstead install`) and `meshstead doctor` for the host steps.
+- Minimal skills (SKILL.md, an index in the prompt).
+- Agents on your own machine over SSH, as their own unprivileged user, with background jobs.
+- Per-turn event streams, and "delete this chat" (the chat's creator owns its lifecycle).
+
+**0.3 — extending it**
+- MCP client and `web_search`.
+- The .NET plugin SDK: a published `Meshstead.Abstractions` package, plugin loading, a template and a
+  sample plugin.
+- The out-of-process channel protocol, with a reference adapter and a conformance suite; a first chat
+  channel (Telegram).
+- Scheduling and delivery to people; themes.
+
+**1.0 and after**
+- Self-update: an agent proposes a change to itself; an admin approves; a separate updater builds, tests
+  and swaps, with rollback.
+- Agent teams and a work board; issue-tracker and coding-agent plugins.
+- Memory, voice, vision, more channels, a hosted option.
