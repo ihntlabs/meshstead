@@ -273,4 +273,31 @@ public class ListTaintTests(MeshsteadFixture f) : IAsyncLifetime
         read.Outcome.ShouldBe(ToolOutcome.Succeeded);
         read.Content.ShouldContain("games");
     }
+
+    [Fact]
+    public async Task a_guest_present_change_from_another_room_asks_nobody_and_is_refused()
+    {
+        // Gus is in the family room and in a second room with Jeff and Amanda. The family room's list was written with no
+        // guest; from the second room it is another scope's list, so a change would otherwise ask for approval.
+        var fam = await FamilyAsync();
+        await BlockedListAsync(fam);
+        var den = await f.CreateGroupRoomAsync(fam.Jeff, "Den", [fam.Jeff, fam.Amanda, fam.Gus], ["jules"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, den);
+
+        f.Model.Script(new FakeStep(Calls:
+        [
+            new FakeCall("a1", "list_add", Args(new { name = "Plans", items = new[] { "more" } })),
+            new FakeCall("d1", "list_done", Args(new { name = "Plans", items = new[] { "launch" } })),
+        ]), new FakeStep("done"));
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules update the plans");
+
+        var events = await f.ThreadEventsAsync(thread);
+        events.OfType<ApprovalRequested>().ShouldBeEmpty();
+        foreach (var id in new[] { "a1", "d1" })
+        {
+            var refused = events.OfType<ToolCallCompleted>().Single(c => c.CallId == id);
+            refused.Outcome.ShouldBe(ToolOutcome.Failed, id);
+            refused.Content.ShouldBe(ListTools.GuestText, id);
+        }
+    }
 }
