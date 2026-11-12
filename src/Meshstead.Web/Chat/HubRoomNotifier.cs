@@ -13,6 +13,13 @@ public sealed class HubRoomNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public const string RoomDeleted = "roomDeleted";
     public const string ThreadDeleted = "threadDeleted";
 
+    /// <summary>
+    /// Who hears that a room changed: everyone in it before (<paramref name="before"/>) and now, and its owner even when
+    /// the owner is not in it (the fallback admin), once each.
+    /// </summary>
+    public static List<Guid> Audience(Rooms.Room room, IEnumerable<Guid> before) =>
+        [.. before.Union(room.People).Union(room.Owner is { } owner ? [owner] : Array.Empty<Guid>())];
+
     public async Task Send(LifecycleNotice notice)
     {
         var connections = notice.People.Distinct().SelectMany(p => registry.ConnectionsOf(new PersonId(p))).ToList();

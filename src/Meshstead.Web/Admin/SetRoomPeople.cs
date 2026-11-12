@@ -62,7 +62,7 @@ public static class SetRoomPeopleEndpoint
 
         var cascade = new OutgoingMessages();
         if (removed.Count > 0) cascade.Add(new RoomPeopleChanged(room.Id, removed));
-        cascade.Add(new LifecycleNotice(HubRoomNotifier.RoomChanged, room.Id, null, [.. before.Union(next)]));
+        cascade.Add(new LifecycleNotice(HubRoomNotifier.RoomChanged, room.Id, null, HubRoomNotifier.Audience(room, before)));
         return (Results.NoContent(), cascade);
     }
 }

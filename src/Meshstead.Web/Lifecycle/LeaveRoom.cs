@@ -16,10 +16,10 @@ public static class LeaveRoomEndpoint
     /// <summary>
     /// A member leaves a shared room, archived or not, and loses its history at once. 404 when they are not in it, or for
     /// a private room (it belongs to the pair). 409 for the last person (they delete it instead) and for the owner (they
-    /// hand it on first). 204.
+    /// hand it on first). Audited as a people change by the one leaving. 204.
     /// </summary>
     [WolverinePost("/api/rooms/{roomId}/leave")]
-    public static async Task<(IResult, OutgoingMessages)> Post(Guid roomId, ClaimsPrincipal user, IDocumentSession session, CancellationToken ct)
+    public static async Task<(IResult, OutgoingMessages)> Post(Guid roomId, ClaimsPrincipal user, IDocumentSession session, TimeProvider clock, CancellationToken ct)
     {
         var none = new OutgoingMessages();
         var caller = await session.LoadCallerAsync(user, ct);
@@ -32,11 +32,12 @@ public static class LeaveRoomEndpoint
         var before = room.People.ToList();
         RoomOwnership.Remove(room, caller.Id);
         session.Store(room);
+        RoomRecords.Note(session, room, RoomEventKind.PeopleChanged, caller.Id, caller.Id, clock.GetUtcNow());
 
         var cascade = new OutgoingMessages
         {
             new RoomPeopleChanged(room.Id, [caller.Id]),
-            new LifecycleNotice(HubRoomNotifier.RoomChanged, room.Id, null, before),
+            new LifecycleNotice(HubRoomNotifier.RoomChanged, room.Id, null, HubRoomNotifier.Audience(room, before)),
         };
         return (Results.NoContent(), cascade);
     }

@@ -189,7 +189,10 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Control: once handed on, they leave and lose the room's threads.
         (await TransferAsync(org.Owner, id, org.Member)).Status.ShouldBe(204);
+        (await AuditAsync(id)).ShouldNotContain(a => a.Kind == RoomEventKind.PeopleChanged); // control: no people change yet
         (await LeaveAsync(org.Owner, id)).Status.ShouldBe(204);
+        (await AuditAsync(id)).Single(a => a.Kind == RoomEventKind.PeopleChanged).ShouldSatisfyAllConditions(
+            a => a.Actor.ShouldBe(org.Owner), a => a.Subject.ShouldBe(org.Owner));
         room = await RoomAsync(id);
         room.People.ShouldBe([org.Member]);
         room.JoinedAt.Keys.ShouldBe([org.Member]);
@@ -210,8 +213,10 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         f.Clock.Advance(TimeSpan.FromHours(1));
         (await PutPeopleAsync(org.Owner, id, org.Owner, earlier, later)).Status.ShouldBe(204);
 
-        (await PutPeopleAsync(org.Admin, id, earlier, later)).Status.ShouldBe(204);
+        // The later joiner is listed first, so neither id order nor list order can pick the earlier one.
+        (await PutPeopleAsync(org.Admin, id, later, earlier)).Status.ShouldBe(204);
         var room = await RoomAsync(id);
+        room.People.ShouldBe([later, earlier]);
         room.Owner.ShouldBe(earlier);
         room.JoinedAt.Keys.ShouldBe([earlier, later], ignoreOrder: true);
         (await NoticesAsync(id)).ShouldContain(n => n.Kind == RoomEventKind.OwnerChanged && n.Subject == earlier && n.Actor == org.Admin);
@@ -222,6 +227,15 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         room.Owner.ShouldBe(org.Admin);
         room.People.ShouldBeEmpty();
         room.JoinedAt.ShouldBeEmpty();
+
+        // That owner, outside the room, fills it again without joining: leaving themselves out is not leaving. They hear of
+        // the change though they are in neither list.
+        await using var owner = await HubClient.ConnectAsync(f, org.Admin);
+        (await PutPeopleAsync(org.Admin, id, org.Member)).Status.ShouldBe(204);
+        room = await RoomAsync(id);
+        room.Owner.ShouldBe(org.Admin);
+        room.People.ShouldBe([org.Member]);
+        (await owner.WaitForAsync((n, p) => n == "roomChanged" && p.GetProperty("roomId").GetGuid() == id)).ShouldNotBe(default);
     }
 
     [Fact]
@@ -307,6 +321,7 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         var notice = (await NoticesAsync(id)).ShouldHaveSingleItem();
         notice.Kind.ShouldBe(RoomEventKind.AdminJoined);
         notice.Actor.ShouldBe(org.Admin);
+        notice.Subject.ShouldBe(org.Admin);
         (await RoomAsync(id)).People.ShouldContain(org.Admin);
         (await GetAsync(org.Admin, $"/api/rooms/{id}/threads")).ShouldBe(200);
     }

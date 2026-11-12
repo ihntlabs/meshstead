@@ -38,6 +38,6 @@ public static class TransferRoomEndpoint
         room.Owner = cmd.PersonId;
         session.Store(room);
         RoomRecords.Note(session, room, RoomEventKind.OwnerChanged, caller.Id, cmd.PersonId, clock.GetUtcNow());
-        return (Results.NoContent(), [new LifecycleNotice(HubRoomNotifier.RoomChanged, room.Id, null, [.. room.People])]);
+        return (Results.NoContent(), [new LifecycleNotice(HubRoomNotifier.RoomChanged, room.Id, null, HubRoomNotifier.Audience(room, room.People))]);
     }
 }
