@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Meshstead.Secrets;
 using Microsoft.Extensions.Options;
 
 namespace Meshstead.Tools;
@@ -60,8 +61,14 @@ public sealed class WebFetchTransport : IWebFetchTransport, IDisposable
 /// 2 MB is read. HTML is reduced to text by <see cref="HtmlText.From"/>; other text is given as it is, and anything
 /// else is refused. What it read may be seen by the room. It never throws: a refusal or a failure is a failed
 /// result that names the host it was asked for, never an address it resolved to.
+/// <para>
+/// An address that carries a key (<see cref="KeyShapes.Carries"/>: anything shaped like one, or any secret one of
+/// <paramref name="secrets"/> holds) is never fetched, so a model can't send a key out in an address. That is checked
+/// when approval is asked, again when the call runs, and for every redirect before it is followed. The refusal is
+/// always <see cref="CarriesAKey"/>: never the address, nor what in it matched.
+/// </para>
 /// </summary>
-public sealed class WebFetchTool(IWebFetchTransport transport) : ITool
+public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnownSecrets> secrets) : ITool
 {
     public const string Name = "web_fetch";
 
@@ -76,6 +83,10 @@ public sealed class WebFetchTool(IWebFetchTransport transport) : ITool
 
     private const string NeedsUrl = "web_fetch needs a full web address, starting with http:// or https://.";
     private const string OnlyHttp = "web_fetch only fetches http and https addresses.";
+    /// <summary>The only answer to an address that carries a key.</summary>
+    public const string CarriesAKey = "web_fetch won't fetch an address that carries something shaped like a key or token.";
+    private const string CantCheck = "web_fetch couldn't check the address, so it didn't fetch it.";
+
     private const string RedirectScheme = "The page redirected to an address that isn't http or https, so web_fetch didn't follow it.";
 
     public ToolDefinition Definition { get; } = new(
@@ -111,14 +122,33 @@ public sealed class WebFetchTool(IWebFetchTransport transport) : ITool
         };
     }
 
-    public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-        Task.FromResult<ApprovalNeed?>(null);
+    /// <summary>
+    /// The key check comes first, and fails the call outright: nobody is asked to approve sending a key out.
+    /// </summary>
+    public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        if (ReadRawUrl(call.ArgumentsJson) is not { } raw) return null;
+        return KeyShapes.Carries(raw, await KnownSecretsAsync(ct)) ? ApprovalNeed.Fails(CarriesAKey) : null;
+    }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var room = Visibility.Of(Scope.Room(ctx.Room));
-        if (ReadUrl(call.ArgumentsJson) is not { } url) return ToolResult.Fail(NeedsUrl, room);
+        var raw = ReadRawUrl(call.ArgumentsJson);
+        if (raw is null || ToUri(raw) is not { } url) return ToolResult.Fail(NeedsUrl, room);
         if (!IsHttp(url)) return ToolResult.Fail(OnlyHttp, room);
+
+        IReadOnlyList<string> known;
+        try
+        {
+            known = await KnownSecretsAsync(ct);
+        }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            // Without the list, nothing can be shown not to carry a key, so nothing is fetched.
+            return ToolResult.Fail(CantCheck, room);
+        }
+        if (KeyShapes.Carries(raw, known)) return ToolResult.Fail(CarriesAKey, room);
 
         var first = url.Host;
         var redirects = 0;
@@ -143,10 +173,13 @@ public sealed class WebFetchTool(IWebFetchTransport transport) : ITool
                 {
                     if (redirects == MaxRedirects)
                         return ToolResult.Fail($"The page at {first} redirected more than {MaxRedirects} times, so web_fetch stopped.", room);
-                    if (NextUrl(url, response) is not { } next)
+                    if (NextUrl(url, response) is not { } hop)
                         return ToolResult.Fail($"{url.Host} answered with a redirect but didn't say where to.", room);
-                    // Checked again at every hop: the scheme here, the address when its connection is opened.
+                    var (location, next) = hop;
+                    // Checked again at every hop: the scheme and any key here, the address when its connection is opened.
                     if (!IsHttp(next)) return ToolResult.Fail(RedirectScheme, room);
+                    if (KeyShapes.Carries(location, known) || KeyShapes.Carries(next.AbsoluteUri, known))
+                        return ToolResult.Fail(CarriesAKey, room);
                     url = next;
                     redirects++;
                     continue;
@@ -249,14 +282,23 @@ public sealed class WebFetchTool(IWebFetchTransport transport) : ITool
             : $"web_fetch couldn't read the page from {url.Host}.");
     }
 
-    private static Uri? ReadUrl(string argumentsJson)
+    /// <summary>Every secret every source holds, asked afresh for each call.</summary>
+    private async Task<IReadOnlyList<string>> KnownSecretsAsync(CancellationToken ct)
+    {
+        var all = new List<string>();
+        foreach (var source in secrets) all.AddRange(await source.ListAsync(ct));
+        return all;
+    }
+
+    /// <summary>The address as the model wrote it, trimmed; null when there is no string <c>url</c>.</summary>
+    private static string? ReadRawUrl(string argumentsJson)
     {
         try
         {
             using var args = JsonDocument.Parse(argumentsJson);
             if (args.RootElement.ValueKind != JsonValueKind.Object
                 || !args.RootElement.TryGetProperty("url", out var u) || u.ValueKind != JsonValueKind.String) return null;
-            return Uri.TryCreate(u.GetString()?.Trim(), UriKind.Absolute, out var url) ? url : null;
+            return u.GetString()?.Trim();
         }
         catch (JsonException)
         {
@@ -264,20 +306,22 @@ public sealed class WebFetchTool(IWebFetchTransport transport) : ITool
         }
     }
 
+    private static Uri? ToUri(string raw) => Uri.TryCreate(raw, UriKind.Absolute, out var url) ? url : null;
+
     private static bool IsHttp(Uri url) => url.IsAbsoluteUri && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
 
     private static bool IsRedirect(HttpStatusCode status) => status is HttpStatusCode.MovedPermanently or HttpStatusCode.Found
         or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
 
     /// <summary>
-    /// Where a redirect points, resolved against the address that answered. Read from the raw header: on Linux a
-    /// parsed "/path" can come back as a file address.
+    /// Where a redirect points, as the header gave it and resolved against the address that answered. Read from the
+    /// raw header: on Linux a parsed "/path" can come back as a file address.
     /// </summary>
-    private static Uri? NextUrl(Uri current, HttpResponseMessage response)
+    private static (string Location, Uri Next)? NextUrl(Uri current, HttpResponseMessage response)
     {
         if (!response.Headers.NonValidated.TryGetValues("Location", out var values)) return null;
         var location = values.FirstOrDefault()?.Trim();
         if (string.IsNullOrEmpty(location)) return null;
-        return Uri.TryCreate(current, location, out var next) ? next : null;
+        return Uri.TryCreate(current, location, out var next) ? (location, next) : null;
     }
 }
