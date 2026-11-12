@@ -1,6 +1,6 @@
 # Chat and room lifecycle: delete a chat, archive or delete a room, room ownership — design
 
-Status: design, approved by Jeff 2026-11-12. Owner decisions are marked **Jeff**; everything else is Claude's call and says so.
+Status: design, 2026-11-12, for Jeff's approval. Owner decisions are marked **Jeff**; everything else is Claude's call and says so.
 Builds on `docs/superpowers/specs/2026-11-12-event-retention-design.md` §6 ("Delete this chat"), which it
 amends in §2 below. No code changed.
 
