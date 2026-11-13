@@ -26,7 +26,7 @@ public static class DownloadThreadEndpoint
         if (await session.MemberThreadAsync(threadId, caller, ct) is not var (thread, room)) return Results.NotFound();
 
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
-        var asked = workspace && room.Kind == RoomKind.Private ? LossCounts.WorkspaceOf(room) : null;
+        var asked = LossCounts.ChatWorkspaceOf(room, workspace);
         var plan = await DownloadZip.PlanAsync([thread], null, asked, new PersonId(caller.Id), org, session, artifacts, logger, ct);
         return new DownloadZip.Result(plan, "chat.zip", sandbox, files, clock, logger);
     }

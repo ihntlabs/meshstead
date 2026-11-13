@@ -37,6 +37,13 @@ internal static class LossCounts
             .OrderBy(t => t.StartedAt).ThenBy(t => t.Id)
             .ToListAsync(ct);
 
+    /// <summary>
+    /// The workspace one chat of <paramref name="room"/> was asked about: the room's own only when it is private and the
+    /// request asked for it (<paramref name="workspace"/>), and null otherwise (a shared room's workspace goes with the room, not with one chat).
+    /// </summary>
+    public static Workspace? ChatWorkspaceOf(Room room, bool workspace) =>
+        workspace && room.Kind == RoomKind.Private ? WorkspaceOf(room) : null;
+
     /// <summary>The workspace a room's chats run in, or null when a private room names none (<see cref="Workspaces.TryOfRoom"/>).</summary>
     public static Workspace? WorkspaceOf(Room room) =>
         Workspaces.TryOfRoom(room.Id, room.Kind == RoomKind.Shared, room.People, room.Agents);

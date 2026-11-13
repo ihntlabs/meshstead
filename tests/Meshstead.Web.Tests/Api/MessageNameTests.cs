@@ -21,6 +21,16 @@ public class MessageNameTests
     [InlineData(typeof(Meshstead.Web.Chat.RoomPeopleChanged), "meshstead.room.people-changed.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.BroadcastMessage), "meshstead.chat.broadcast-message.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.EngagementChanged), "meshstead.thread.engagement-changed.v1")]
+    [InlineData(typeof(Meshstead.Web.Chat.LifecycleNotice), "meshstead.lifecycle.notice.v1")]
+    [InlineData(typeof(Meshstead.Web.Chat.StandingApprovalTakenBackNotice), "meshstead.standing-approval.taken-back.v1")]
+    [InlineData(typeof(SettleCheckpoint), "meshstead.turn.settle-checkpoint.v1")]
+    [InlineData(typeof(Meshstead.Web.Lifecycle.DeleteRoom), "meshstead.room.delete.v1")]
+    [InlineData(typeof(Meshstead.Web.Lifecycle.DeleteThread), "meshstead.thread.delete.v1")]
+    [InlineData(typeof(Meshstead.Web.Lifecycle.RoomArchived), "meshstead.room.archived.v1")]
+    [InlineData(typeof(Meshstead.Web.Lifecycle.SweepDeletedThread), "meshstead.thread.sweep-deleted.v1")]
+    [InlineData(typeof(Meshstead.Web.Lifecycle.RemoveCheckpointFiles), "meshstead.workspace.remove-checkpoints.v1")]
+    [InlineData(typeof(Meshstead.Web.Lifecycle.RemoveWorkspace), "meshstead.workspace.remove.v1")]
+    [InlineData(typeof(Meshstead.Web.Lifecycle.StopWorkspace), "meshstead.workspace.stop.v1")]
     // RunTurn keeps the name messages already queued under it carry.
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>

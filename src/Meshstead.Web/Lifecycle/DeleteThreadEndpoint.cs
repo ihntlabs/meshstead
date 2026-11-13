@@ -20,7 +20,8 @@ public static class DeleteThreadEndpoint
 
     /// <summary>
     /// Deletes a chat for everyone in it (<see cref="ThreadDeleteAuthority"/>). A delete already asked for answers 202 as it
-    /// did, to whoever asked or an admin of its org, and 404 to anyone else. Otherwise: 404 for someone neither in the room
+    /// did, to whoever asked or an admin of its org, and 404 to anyone else; while its erase has not finished it also sends
+    /// <see cref="DeleteThread"/> again. Otherwise: 404 for someone neither in the room
     /// nor an admin of a shared room, and for a chat that is not there or already closed; 403 for someone in the room who
     /// may not; 400 for <paramref name="clearWorkspace"/> in a shared room. Then, in one commit under the thread's lock: the
     /// thread is closed (<see cref="ThreadCloser.Close"/>), its <see cref="ThreadDeletion"/> stored, and
@@ -32,7 +33,7 @@ public static class DeleteThreadEndpoint
     {
         var none = new OutgoingMessages();
         var caller = await session.LoadCallerAsync(user, ct);
-        if (await session.LoadAsync<ThreadDeletion>(threadId, ct) is { } asked) return (Again(asked, caller), none);
+        if (await session.LoadAsync<ThreadDeletion>(threadId, ct) is { } asked) return (Again(asked, caller), AgainMessages(asked, caller));
 
         var thread = await session.LoadAsync<ConversationThread>(threadId, ct);
         if (thread is null or { Closed: true }) return (Results.NotFound(), none);
@@ -57,9 +58,18 @@ public static class DeleteThreadEndpoint
         return (Accepted(deletion), [new DeleteThread(threadId)]);
     }
 
+    /// <summary>
+    /// What a delete asked for again sends: <see cref="DeleteThread"/> again when its erase has not finished (it ran out of its
+    /// retries, with no one else to start it; sending it twice is safe), and nothing once it has.
+    /// </summary>
+    private static OutgoingMessages AgainMessages(ThreadDeletion asked, Person caller) =>
+        asked.CompletedAt is null && MayHear(asked, caller) ? [new DeleteThread(asked.Id)] : new OutgoingMessages();
+
     /// <summary>A delete already asked for: as it answered, to whoever asked or an admin of its org; 404 to anyone else.</summary>
-    private static IResult Again(ThreadDeletion asked, Person caller) =>
-        asked.RequestedBy == caller.Id || (caller.Role == OrgRole.Admin && caller.OrgId == asked.OrgId) ? Accepted(asked) : Results.NotFound();
+    private static IResult Again(ThreadDeletion asked, Person caller) => MayHear(asked, caller) ? Accepted(asked) : Results.NotFound();
+
+    private static bool MayHear(ThreadDeletion asked, Person caller) =>
+        asked.RequestedBy == caller.Id || (caller.Role == OrgRole.Admin && caller.OrgId == asked.OrgId);
 
     private static IResult Accepted(ThreadDeletion d) => Results.Accepted((string?)null, ThreadDeletionView.Of(d));
 }

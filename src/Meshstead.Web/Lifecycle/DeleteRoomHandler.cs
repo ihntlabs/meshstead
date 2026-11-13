@@ -108,6 +108,7 @@ public static class DeleteRoomHandler
             await bus.ScheduleAsync(new RemoveWorkspace(workspace), DeleteThreadHandler.SweepDelay);
             await bus.ScheduleAsync(new DeleteRoom(roomId), DeleteThreadHandler.SweepDelay);
         }
+        // Commit inside the try, so a failure is logged redacted.
         await session.SaveChangesAsync(ct);
     }
 
@@ -133,6 +134,7 @@ public static class DeleteRoomHandler
         await bus.PublishAsync(new DeleteThread(chat.Id));
         // After the room's own erase is done, a chat found here is a late one, and its erase will not come back to the room: look again.
         if (!closedNow || deletion.CompletedAt is not null) await bus.ScheduleAsync(new DeleteRoom(deletion.Id), DeleteThreadHandler.SweepDelay);
+        // Commit inside the try, so a failure is logged redacted.
         await session.SaveChangesAsync(ct);
     }
 }

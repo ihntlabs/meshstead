@@ -102,6 +102,7 @@ public static class DeleteThreadHandler
         await bus.ScheduleAsync(new SweepDeletedThread(threadId, erased.TurnIds, checkpoints), SweepDelay);
         // A room being deleted erases its chats one at a time: this one's erase is what tells it to take the next.
         if (room is { Gone: true }) await bus.PublishAsync(new DeleteRoom(room.Id));
+        // Commit inside the try, so a failure is logged redacted.
         await session.SaveChangesAsync(ct);
     }
 

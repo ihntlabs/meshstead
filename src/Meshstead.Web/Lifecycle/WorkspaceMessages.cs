@@ -7,8 +7,8 @@ using Wolverine.Runtime.Handlers;
 namespace Meshstead.Web.Lifecycle;
 
 /// <summary>
-/// Delete these checkpoints' files in the workspace. Published (with the thing that made them unwanted, in one commit) by
-/// whatever drops checkpoint records: a turn's undo history trimmed, a chat deleted. Safe to run again.
+/// Delete these checkpoints' files in the workspace. Published, one per workspace, by <see cref="DeleteThreadHandler"/> (the
+/// chat's erase, in the commit that drops its checkpoint records, and again by the sweep after it). Safe to run again.
 /// </summary>
 [MessageIdentity("meshstead.workspace.remove-checkpoints.v1")]
 public sealed record RemoveCheckpointFiles(string Workspace, List<string> Ids);
@@ -28,7 +28,7 @@ public sealed record StopWorkspace(string Workspace);
 /// <summary>What the two removals share: retried for a day while the sandbox can't be reached, then given up on loudly.</summary>
 public static class WorkspaceRemoval
 {
-    /// <summary>The waits before each retry: 24 hours in all. Then the message goes to the error queue.</summary>
+    /// <summary>The waits before each retry: 24 hours and 11 minutes in all. Then the message goes to the error queue.</summary>
     public static readonly TimeSpan[] Retries =
         [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(10), TimeSpan.FromHours(1), TimeSpan.FromHours(6), TimeSpan.FromHours(17)];
 

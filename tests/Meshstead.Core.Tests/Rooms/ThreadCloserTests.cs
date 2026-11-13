@@ -7,10 +7,10 @@ namespace Meshstead.Core.Tests.Rooms;
 public class ThreadCloserTests
 {
     private static readonly DateTimeOffset T0 = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-    private static readonly Guid Jeff = Guid.Parse("00000000-0000-0000-0000-00000000000a");
+    private static readonly Guid Person = Guid.Parse("00000000-0000-0000-0000-00000000000a");
 
     private static ApprovalRequested Asked(Guid turn, string callId) =>
-        new(turn, 1, callId, "jules", "write_tool", "{}", Jeff, $"room:{Guid.Empty}", [Jeff], [], "needs a person", T0.AddHours(1), T0);
+        new(turn, 1, callId, "jules", "write_tool", "{}", Person, $"room:{Guid.Empty}", [Person], [], "needs a person", T0.AddHours(1), T0);
 
     /// <summary>A thread built the way the projection builds it: from the events a stream of it would hold.</summary>
     private static ConversationThread Thread(params object[] events)
@@ -32,7 +32,7 @@ public class ThreadCloserTests
         return thread;
     }
 
-    private static TurnStarted Started(Guid turn) => new(turn, Jeff, "jules", Guid.NewGuid(), At: T0);
+    private static TurnStarted Started(Guid turn) => new(turn, Person, "jules", Guid.NewGuid(), At: T0);
 
     private static TurnWaiting Waiting(Guid turn, Guid trigger, string agent, bool resume = false) =>
         new(turn, trigger, agent, TurnMode.Required, false, T0, resume);
@@ -72,9 +72,9 @@ public class ThreadCloserTests
         var thread = Thread(Started(parked), new TurnParked(parked, T0), Waiting(parked, Guid.NewGuid(), "jules", resume: true));
         var stream = new StubEventStream<ConversationThread>(thread) { Id = thread.Id };
 
-        ThreadCloser.Close(stream, Jeff, T0).ShouldBeTrue();
+        ThreadCloser.Close(stream, Person, T0).ShouldBeTrue();
 
-        stream.Events.Select(e => e.Data).ToList().ShouldBe([new TurnFailed(parked, "chat-deleted"), new ThreadClosed(Jeff, T0)]);
+        stream.Events.Select(e => e.Data).ToList().ShouldBe([new TurnFailed(parked, "chat-deleted"), new ThreadClosed(Person, T0)]);
     }
 
     [Fact]
@@ -83,9 +83,9 @@ public class ThreadCloserTests
         var thread = Thread();
         var stream = new StubEventStream<ConversationThread>(thread) { Id = thread.Id };
 
-        ThreadCloser.Close(stream, Jeff, T0).ShouldBeTrue();
+        ThreadCloser.Close(stream, Person, T0).ShouldBeTrue();
 
-        stream.Events.Select(e => e.Data).ToList().ShouldBe([new ThreadClosed(Jeff, T0)]);
+        stream.Events.Select(e => e.Data).ToList().ShouldBe([new ThreadClosed(Person, T0)]);
     }
 
     [Fact]
@@ -95,15 +95,15 @@ public class ThreadCloserTests
         var thread = Thread(Started(active));
         // The thread as the projection leaves it after a first close.
         thread.Apply(new TurnFailed(active, "chat-deleted"));
-        thread.Apply(new ThreadClosed(Jeff, T0));
+        thread.Apply(new ThreadClosed(Person, T0));
         var stream = new StubEventStream<ConversationThread>(thread) { Id = thread.Id };
 
-        ThreadCloser.Close(stream, Jeff, T0.AddDays(1)).ShouldBeFalse();
+        ThreadCloser.Close(stream, Person, T0.AddDays(1)).ShouldBeFalse();
 
         stream.Events.ShouldBeEmpty();
         thread.Closed.ShouldBeTrue();
         thread.ClosedAt.ShouldBe(T0);
-        thread.ClosedBy.ShouldBe(Jeff);
+        thread.ClosedBy.ShouldBe(Person);
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public class ThreadCloserTests
     {
         var stream = new StubEventStream<ConversationThread>((ConversationThread?)null) { Id = Guid.NewGuid() };
 
-        ThreadCloser.Close(stream, Jeff, T0).ShouldBeFalse();
+        ThreadCloser.Close(stream, Person, T0).ShouldBeFalse();
 
         stream.Events.ShouldBeEmpty();
     }

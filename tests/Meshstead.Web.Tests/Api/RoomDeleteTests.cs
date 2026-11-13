@@ -490,6 +490,59 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_room_delete_asked_for_again_while_its_erase_is_unfinished_sends_the_erase_again()
+    {
+        var org = await OrgAsync();
+        f.CommitFailure.ArmDocuments<ThreadDeletion>();
+        var first = await DeleteAsync(org.Owner, org.Room, until: new FirstRetry());
+        first.Status.ShouldBe(202);
+        // The erase failed and its retries are not played: the record is left incomplete, as if they had run out.
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldBeNull();
+        (await RoomAsync(org.Room)).ShouldNotBeNull();
+
+        var again = await DeleteAsync(org.Owner, org.Room);
+
+        again.Status.ShouldBe(202);
+        again.View.CompletedAt.ShouldBeNull("the answer is the record as it stood");
+        again.View.RequestedAt.ShouldBe(first.View.RequestedAt);
+        again.Tracked.Sent.MessagesOf<DeleteRoom>().ShouldNotBeEmpty();
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull("the erase it sent has run");
+        (await RoomAsync(org.Room)).ShouldBeNull();
+        await using var q = f.Query();
+        (await q.Events.FetchStreamStateAsync(org.Thread)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task a_room_delete_asked_for_again_after_its_erase_finished_sends_nothing()
+    {
+        var org = await OrgAsync();
+        (await DeleteAsync(org.Owner, org.Room)).Status.ShouldBe(202);
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+
+        var again = await DeleteAsync(org.Owner, org.Room);
+        var byAdmin = await DeleteAsync(org.OtherAdmin, org.Room);
+
+        again.Status.ShouldBe(202);
+        again.Tracked.Sent.MessagesOf<DeleteRoom>().ShouldBeEmpty();
+        byAdmin.Status.ShouldBe(202);
+        byAdmin.Tracked.Sent.MessagesOf<DeleteRoom>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task someone_who_may_not_hear_the_room_answer_does_not_start_an_unfinished_erase_again()
+    {
+        var org = await OrgAsync();
+        f.CommitFailure.ArmDocuments<ThreadDeletion>();
+        await DeleteAsync(org.Owner, org.Room, until: new FirstRetry());
+
+        var other = await DeleteAsync(org.Member, org.Room);
+
+        other.Status.ShouldBe(404);
+        other.Tracked.Sent.MessagesOf<DeleteRoom>().ShouldBeEmpty();
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task an_archived_room_can_be_deleted_directly()
     {
         var org = await OrgAsync();
@@ -769,6 +822,37 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await q.Query<RoomDeletion>().CountAsync()).ShouldBe(1);
         (await AuditAsync(org.Room)).Count(a => a.Kind == RoomEventKind.Deleted).ShouldBe(1);
         (await RoomAsync(org.Room)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task the_delete_that_loses_the_race_sends_no_message_of_its_own()
+    {
+        var org = await OrgAsync();
+        var held = f.CommitFailure.HoldNextCommit(u => u.AllChangedFor<RoomDeletion>().Any());
+        var first = PlainDeleteAsync(org.Owner, org.Room);
+        await held.Reached;
+
+        // A second delete wins: its commit stores the messages, and its drain runs them.
+        f.Clock.Advance(TimeSpan.FromSeconds(30));
+        var second = await DeleteAsync(org.Owner, org.Room);
+        second.Status.ShouldBe(202);
+        second.Tracked.Sent.MessagesOf<DeleteRoom>().ShouldNotBeEmpty("the winner's commit sent the erase");
+        second.Tracked.Sent.MessagesOf<LifecycleNotice>().ShouldNotBeEmpty("the winner's commit told the room's pages");
+        second.Tracked.Sent.MessagesOf<RoomPeopleChanged>().ShouldNotBeEmpty("the winner's commit told the room's connections");
+
+        // The first goes on and loses: what it published before its commit was never stored, so none of it may go out.
+        (int Status, RoomDeletionView? View) lost = default;
+        var tracked = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<IMessageContext, Task>)(async _ =>
+            {
+                held.Release();
+                lost = await first;
+            }));
+
+        lost.Status.ShouldBe(202, "the delete that lost the race answers as the one that won");
+        tracked.Sent.MessagesOf<DeleteRoom>().ShouldBeEmpty("the loser's erase was never stored");
+        tracked.Sent.MessagesOf<LifecycleNotice>().ShouldBeEmpty("the loser's notice was never stored");
+        tracked.Sent.MessagesOf<RoomPeopleChanged>().ShouldBeEmpty("the loser's people change was never stored");
     }
 
     [Fact]

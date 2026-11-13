@@ -35,6 +35,7 @@ public static class SweepDeletedThreadHandler
             session.DeleteWhere<ChatArtifact>(a => a.ThreadId == m.ThreadId);
             session.DeleteWhere<WorkspaceCheckpoint>(c => c.ThreadId == m.ThreadId);
             foreach (var remove in DeleteThreadHandler.RemoveFiles([.. m.Checkpoints ?? [], .. late])) await bus.PublishAsync(remove);
+            // Commit inside the try, so a failure is logged redacted.
             await session.SaveChangesAsync(ct);
         }
         catch (Exception e)

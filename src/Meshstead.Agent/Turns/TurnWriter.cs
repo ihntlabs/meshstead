@@ -36,8 +36,9 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
 {
     /// <summary>
     /// Writes under the thread lock when <paramref name="guard"/> passes. Returns false, having written
-    /// nothing, when it does not, and always when the thread is missing or closed (the guard is not asked). <paramref name="write"/> may run more than once (once per attempt);
-    /// it must only append and publish through the <see cref="TurnWrite"/> it is given.
+    /// nothing, when it does not, and always when the thread is missing or closed (the guard is not asked).
+    /// <paramref name="write"/> may run more than once (once per attempt); it must only append and publish through the
+    /// <see cref="TurnWrite"/> it is given.
     /// </summary>
     public async Task<bool> WriteAsync(Guid threadId, Guid turnId, Func<TurnRecord?, bool> guard, Func<TurnWrite, ValueTask> write, CancellationToken ct)
     {

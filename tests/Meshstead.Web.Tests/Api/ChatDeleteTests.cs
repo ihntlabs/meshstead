@@ -394,6 +394,61 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_delete_asked_for_again_while_its_erase_is_unfinished_sends_the_erase_again()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var gone = await FillAsync(fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], "gone");
+        f.CommitFailure.ArmDeletions<MessageRecord>();
+        var first = await DeleteAsync(fam.Jeff, gone.Thread, until: new FirstRetry());
+        first.Status.ShouldBe(202);
+        // The erase failed and its retries are not played: the record is left incomplete, as if they had run out.
+        (await DeletionAsync(gone.Thread)).ShouldNotBeNull().CompletedAt.ShouldBeNull();
+
+        var again = await DeleteAsync(fam.Jeff, gone.Thread);
+
+        again.Status.ShouldBe(202);
+        again.View.CompletedAt.ShouldBeNull("the answer is the record as it stood");
+        again.View.RequestedAt.ShouldBe(first.View.RequestedAt);
+        again.Tracked.Sent.MessagesOf<DeleteThread>().ShouldHaveSingleItem().ThreadId.ShouldBe(gone.Thread);
+        (await DeletionAsync(gone.Thread)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull("the erase it sent has run");
+        await using var q = f.Query();
+        (await q.Events.FetchStreamStateAsync(gone.Thread)).ShouldBeNull();
+        (await RowsAsync(gone)).Where(r => r.Value != 0).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_delete_asked_for_again_after_its_erase_finished_sends_nothing()
+    {
+        var org = await OrgAsync();
+        var first = await DeleteAsync(org.Starter, org.Thread);
+        (await DeletionAsync(org.Thread)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+
+        var again = await DeleteAsync(org.Starter, org.Thread);
+        var byAdmin = await DeleteAsync(org.OtherAdmin, org.Thread);
+
+        first.Status.ShouldBe(202);
+        again.Status.ShouldBe(202);
+        again.Tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty();
+        byAdmin.Status.ShouldBe(202);
+        byAdmin.Tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task someone_who_may_not_hear_the_answer_does_not_start_an_unfinished_erase_again()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var gone = await FillAsync(fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], "gone");
+        f.CommitFailure.ArmDeletions<MessageRecord>();
+        await DeleteAsync(fam.Jeff, gone.Thread, until: new FirstRetry());
+
+        var other = await DeleteAsync(fam.Amanda, gone.Thread);
+
+        other.Status.ShouldBe(404);
+        other.Tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty();
+        (await DeletionAsync(gone.Thread)).ShouldNotBeNull().CompletedAt.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task the_audit_record_holds_no_title_text_or_file_name()
     {
         var fam = await f.CheckpointFamilyAsync();

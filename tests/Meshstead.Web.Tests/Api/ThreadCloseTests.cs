@@ -74,6 +74,22 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
             new TurnContextWire(Guid.NewGuid(), room, thread, person, [person], "jules", turn), DateTimeOffset.UtcNow.AddMinutes(1));
 
     [Fact]
+    public async Task the_close_event_is_stored_as_thread_closed()
+    {
+        // The stored name is what every chat deleted so far carries in its stream: it must not follow the type if it is renamed.
+        var fam = await FamilyAsync();
+        await CloseAsync(fam.GThread, fam.Jeff);
+
+        var schema = f.Host.DocumentStore().Options.Events.DatabaseSchemaName;
+        await using var connection = new NpgsqlConnection(f.ConnectionString);
+        await connection.OpenAsync();
+        await using var read = new NpgsqlCommand(
+            $"select type from {schema}.mt_events where stream_id = @s order by version desc limit 1", connection);
+        read.Parameters.AddWithValue("s", fam.GThread);
+        (await read.ExecuteScalarAsync()).ShouldBe("thread_closed");
+    }
+
+    [Fact]
     public async Task a_closed_thread_accepts_no_post()
     {
         var fam = await FamilyAsync();
