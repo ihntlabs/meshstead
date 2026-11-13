@@ -89,7 +89,8 @@ What this needs, and the calls that go with it:
 The retention design §6 holds, with these changes.
 
 - **Who (Jeff, later the same day; replaces §6's "Who"):** a chat can be deleted by the person who started
-  it, by the room's owner, or by an admin. Everyone else gets "Hide for me", as §6 describes.
+  it, by the room's owner, or by an admin. "Hide for me" is for everyone in the room, those three included
+  (Jeff, 2026-11-13: the creator could not hide their own chat).
 - **Private chats are the person's alone (Jeff, 2026-11-12: "No. good call"):** an admin can delete chats only
   in shared rooms. A chat in a private room can be deleted only by that room's person. An admin deleting a
   shared room's chat needs no membership and reads nothing (the ManagedRoom gate, §10.1).
@@ -175,7 +176,8 @@ The dialog's backup sentence is §6's: "It is gone now, and out of backups withi
 
 - Room header menu: Rename, People, Hand this room to…, Archive / Restore, Leave, Delete (each shown only to
   someone allowed to use it).
-- Chat menu: Delete this chat (starter, owner, admin), or Hide for me (everyone else).
+- Chat menu: Hide for me (everyone in the room), and Delete this chat as well for the starter, owner and admin
+  (Jeff, 2026-11-13: the creator could not hide their own chat).
 - Sidebar: an "Archived" filter listing archived rooms; an archived room opens with a banner "Archived by Jeff
   on 12 November. Read-only." and a Restore button for the owner and admins.
 - Room notices are plain lines in the conversation, not messages anyone wrote, and are not sent to agents as

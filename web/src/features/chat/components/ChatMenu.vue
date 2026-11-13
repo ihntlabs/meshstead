@@ -7,13 +7,13 @@ import { ApiError } from '@/shared/api/client'
 import { plainTitle } from '@/shared/lib/plainTitle'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import { deleteThread, hideThread, threadDownloadUrl, threadLoss } from '../api'
 import { useChat } from '../store'
 import type { Thread } from '../types'
 import DeleteDialog from './DeleteDialog.vue'
 
-/** The actions on one chat in the list: the one who may delete it deletes it for everyone; anyone else hides it from their own list. */
+/** The actions on one chat in the list: anyone in the room can hide a chat from their own list; whoever may delete it deletes it for everyone. */
 const props = defineProps<{ thread: Thread }>()
 /** This chat was hidden from the person's own list. */
 const emit = defineEmits<{ hidden: [threadId: string] }>()
@@ -82,8 +82,11 @@ const hide = useMutation({
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" class="w-auto">
-      <DropdownMenuItem v-if="thread.canDelete" variant="destructive" @select="confirming = true">Delete this chat</DropdownMenuItem>
-      <DropdownMenuItem v-else :disabled="hide.isPending.value" @select="hide.mutate()">Hide for me</DropdownMenuItem>
+      <DropdownMenuItem :disabled="hide.isPending.value" @select="hide.mutate()">Hide for me</DropdownMenuItem>
+      <template v-if="thread.canDelete">
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" @select="confirming = true">Delete this chat</DropdownMenuItem>
+      </template>
     </DropdownMenuContent>
   </DropdownMenu>
   <DeleteDialog
