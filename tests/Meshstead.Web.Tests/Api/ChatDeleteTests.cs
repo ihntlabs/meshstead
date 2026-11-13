@@ -546,6 +546,47 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task a_failed_sweep_logs_no_path_and_finishes_when_tried_again()
+    {
+        var org = await OrgAsync();
+        await f.SeedFileAsync(org.Thread, $"room:{org.Room}");
+        var folder = FolderOf(org.Thread);
+        var mode = File.GetUnixFileMode(folder);
+        var sweep = new SweepDeletedThread(org.Thread, []);
+        Exception? thrown = null;
+        try
+        {
+            // A folder whose files can't be removed: Directory.Delete throws, naming the full path.
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            try
+            {
+                await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().InvokeMessageAndWaitAsync(sweep);
+            }
+            catch (Exception e)
+            {
+                thrown = e;
+            }
+            Directory.Exists(folder).ShouldBeTrue("the file store must have failed, or this test proves nothing");
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, mode);
+        }
+
+        // Invoked inline, the failure comes back to the caller: the fixed-text exception, never the path.
+        var failed = thrown.ShouldNotBeNull().ShouldBeOfType<ThreadEraseFailedException>();
+        failed.InnerException.ShouldBeNull();
+        failed.ToString().ShouldNotContain(f.ArtifactsRoot);
+        f.Logs.Entries.ShouldNotContain(e => e.Contains(f.ArtifactsRoot));
+        f.Logs.Entries.ShouldContain(e => e.Contains($"Sweeping deleted thread {org.Thread} failed on attempt"));
+
+        // Control: with the folder removable, the same sweep finishes.
+        await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(sweep);
+        Directory.Exists(folder).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task a_private_room_that_names_no_workspace_still_erases_the_chat()
     {
         var fam = await f.CheckpointFamilyAsync();
@@ -585,7 +626,8 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
             await session.SaveChangesAsync();
         }
 
-        await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(new DeleteThread(fam.PJThread));
+        // Sent, as the endpoint's commit sends it, not invoked inline.
+        await f.Host.TrackActivity().Timeout(Wait).SendMessageAndWaitAsync(new DeleteThread(fam.PJThread));
 
         (await DeletionAsync(fam.PJThread))!.CompletedAt.ShouldNotBeNull();
         f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
