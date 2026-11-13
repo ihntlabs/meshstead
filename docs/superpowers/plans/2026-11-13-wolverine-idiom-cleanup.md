@@ -1,5 +1,7 @@
 # Wolverine Idiom Cleanup Implementation Plan
 
+> **Status: executed 2026-11-13** on `refactor/idiom-cleanup` (worktree `porchlight-wt/idiom`, from `origin/dev` `a7b211b`; `origin/dev` merged before the final review). Tasks 1-13 shipped (`348345a`..`51fe78a`, then the final fix wave); the per-task commits and every ruling are in the ledger `.superpowers/sdd/2026-11-13-wolverine-idiom-cleanup/progress.md`. Optional Tasks 14-17 were not run (14 and 15 are open; 16 and 17 are skipped). Tasks 1-9 were implemented by Sonnet and Tasks 10-13 by Opus (the owner allowed Opus implementers for risky tasks). **Where a task's text disagrees with an "as shipped" note or a Template note, the note wins** (the notes record what the reviews found while it ran); the lines that prescribed rejected designs are corrected in place below.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make the room, chat and lifecycle code read as idiomatic Wolverine. Refusals are decided in `LoadAsync`/`Validate`. Writes are returned as side effects. Cascades are returned instead of published. Nothing calls `SaveChangesAsync` on a Wolverine-managed session by hand, except one documented race. The HTTP wire, the stored names and every tested behaviour stay the same, except in tasks flagged otherwise.
@@ -157,8 +159,8 @@ The existing three stay, because they are used by:
 
 ## Global Constraints
 
-- **Branch.** `refactor/wolverine-idioms`, from a freshly fetched `origin/dev` after `feat/lifecycle` has merged, in a new worktree at `/home/jeff/source/porchlight-wt/wolverine-idioms`. Never push, merge or deploy.
-- **Model policy.** Every task is implemented by **[Sonnet]**. Opus reviews every task before the next starts. Fable has reviewed this plan. Pi is not used.
+- **Branch.** `refactor/wolverine-idioms` (as executed: `refactor/idiom-cleanup`), from a freshly fetched `origin/dev` after `feat/lifecycle` has merged, in a new worktree at `/home/jeff/source/porchlight-wt/wolverine-idioms` (as executed: `porchlight-wt/idiom`). Never push, merge or deploy.
+- **Model policy.** Every task is implemented by **[Sonnet]** (as executed, Tasks 10-13 by Opus implementers, which the owner allowed for risky tasks). Opus reviews every task before the next starts. Fable has reviewed this plan. Pi is not used.
 - **Read the named skills before changing Wolverine or Marten code.** Where a skill and the docs disagree, the docs for the pinned version win, then the assembly XML docs under `~/.nuget/packages/wolverinefx*/6.64.0` and `marten/9.59.0`, then the decompiled source. Record the ruling.
 - **Test-first, with a mutation proof per guarded line.**
   - Behaviour-preserving work starts with a *characterisation* test. It must pass before the change and fail under the named mutation.
@@ -219,7 +221,7 @@ The existing three stay, because they are used by:
 - **No personal names in tests.** No new package.
 - **Commit style:** `refactor(rooms): …`, `refactor(lifecycle): …`, `test(web): …`. A body of a few `-` bullets, ending with the session trailer the controller gives.
 
-## Template notes (from Opus's review of Task 3; binding for Tasks 4-13)
+## Template notes (from Opus's reviews of Tasks 3-12; binding for the later tasks)
 
 1. **Atomicity.** A test named "... in one commit" needs a failing-commit half that can fail in both orders: `f.CommitFailure.ArmInsert` on the audit (expect 500) and `ArmDocuments<Room>()` on the room (expect 409), each asserting nothing was stored and no `LifecycleNotice` was sent. Copy `a_rename_that_fails_to_commit_changes_nothing_and_tells_no_one`. When you mutate to a split commit, the second session must LOAD the room first (a save of a room it never loaded answers 409 for the wrong reason).
 2. **Load/Validate order rests only on declaration order** (generated lines verified). Every migrated endpoint with a `Validate` needs a refusal row in `refusals_keep_their_status_and_empty_body` where a refused caller also sends something `Validate` would refuse: an invalid body, or for bodyless chains whose `Validate` checks the room, a room state it refuses (archived, for StartThread and PostMessage).
@@ -258,7 +260,7 @@ The existing three stay, because they are used by:
 30. **In a race test, seed the winner's state as it really is at the moment of the race:** a just-committed `ThreadDeletion` is unfinished (`CompletedAt = null`). A finished record makes every "sends nothing" assertion unable to fail. The same applies to Tasks 11-12's erase tests: choose the state in which the mutation would act.
 31. **A clause only a loader test sees can often be pinned at the wire** by seeding the store straight in (another org's person in `People`, `DeletingAt` on the room). Choose a caller for whom the clause is the only refusal on the whole path (the owner, not a member), so the mutation shows as a write, not a different refusal code.
 32. **A guard repeated in the endpoint method hides the loader's own copy at the wire** (`Delete` re-checks `MayHear`): the loader test is then the only guard of the loader's copy; keep that row and name it in the report.
-33. **Tasks 11-12:** `DeleteRoomHandler.RetireAsync` is the second `ThreadDeletion` writer and is safe only because it takes the chat lock before its store: keep the `FetchForExclusiveWriting` before the `LoadAsync<ThreadDeletion>`/`Store` when the commit moves to the framework, or the chat delete gains a real lost-race path (a duplicate key at its insert, answered 500).
+33. **Tasks 11-12:** `DeleteRoomHandler.RetireAsync` is the second `ThreadDeletion` writer and is safe only because it takes the chat lock before its store: keep the `FetchForExclusiveWriting` before the `LoadAsync<ThreadDeletion>`/`Store` when the commit moves to the framework, or the erase's upsert silently overwrites the record the chat's own delete inserted (corrected by Task 12's review: not a duplicate key; the chat delete re-reads under the lock).
 34. **Task 10, thread side:** the asked-again branch is now `Delete`'s first statement and its pure test passes a null session; Task 10's `session.Store(asked)` will touch the session, so update `a_delete_asked_again_answers_only_who_may_hear` (stub the session, or split the "inside the window" rows from the store). The raced path must keep sending nothing; Task 8's fixed test pins that.
 
 35. **A policy behind a gate needs its own rows.** Where an `[Authorize(Policy = ...)]` route gains or keeps a room gate, give the policy a refusal row for a caller the gate alone would allow, and one it would answer differently: the non-admin owner (200 without the policy) and the outsider (404 without it). Name the mutation "drop the attribute". Applies to Task 14 and Task 15 if they run.
@@ -340,7 +342,7 @@ src/Meshstead.Web/Lifecycle/*.cs, Chat/{StartThread,PostMessage,SendAway}.cs, Ad
 tests/Meshstead.Web.Tests/Api/WireSurfaceTests.cs                (new) route surface, refusal table, no-op table, query-string gate
 tests/Meshstead.Web.Tests/Rooms/RoomEndpointDecisionTests.cs     (new) pure tests of Validate and endpoint methods, no host
 tests/Meshstead.Web.Tests/Rooms/DeletionAnswerTests.cs           (new, Task 4) MayHear, IsLostRace
-tests/Meshstead.Web.Tests/Api/GateLoaderTests.cs                 (new, Task 1 Step 7 and later tasks) a refused caller is read nothing more
+tests/Meshstead.Web.Tests/Api/GateLoaderTests.cs                 (new in Task 4, extended by Tasks 5-9) a refused caller is read nothing more
 src/Meshstead.Web/Admin/AdminRoomAudit.cs, Lifecycle/AdminThreadDeletions.cs   + RoomAuditRow, ThreadDeletionRow (Task 9)
 src/Meshstead.Core/Rooms/ThreadDeletion.cs, RoomDeletion.cs      + trailing DateTimeOffset? ResentAt (Task 10)
 tests/Meshstead.Web.Tests/QueryCounter.cs                        (moved out of Leak/ReaderPrefilterTests.cs:284)
@@ -1063,7 +1065,7 @@ public sealed record ThreadDeletionRow(Guid Id, Guid OrgId, Guid RoomId, Guid Re
 
 **Rule.** An asked-again delete whose record is incomplete re-sends the erase only when `now − (ResentAt ?? RequestedAt) > WorkspaceRemoval.Retries.Sum()`, that is, 24 h 11 min (`WorkspaceMessages.cs:32-33`). It stores `ResentAt = now` in the **same commit** as the outbox message:
 - **Room:** inside the asked-again branch's staging, so the store goes through Task 4's single commit-or-lose block, which both branches end in. Two re-sends at once race on `RoomDeletion`'s optimistic concurrency (`Program.cs:182`); so do a re-send and `DeleteRoomHandler` completing the record. The loser takes the lost-race path: 202 as the record now reads, nothing sent.
-- **Thread:** in the framework commit, through `session.Store(asked)`. `ThreadDeletion` has no concurrency check, so:
+- **Thread (corrected; see as shipped):** in the framework commit, through `ThreadEraseResent`, an `IMartenOp` that patches ONLY `ResentAt` (NOT `session.Store(asked)`: a whole-record store lets a stale read write back an old `CompletedAt`, so the erase runs again and the room is told twice). The original reasoning, kept for the record: `ThreadDeletion` has no concurrency check, so:
   - two re-sends at once can both send, so at most two go out;
   - a stale store can overwrite a `CompletedAt` the erase has just set (`DeleteThreadHandler.cs:73-74` stores the whole document). The last retry lands at about 24 h 11 min, exactly when the window opens.
 
