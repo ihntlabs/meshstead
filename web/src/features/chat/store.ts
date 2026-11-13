@@ -57,10 +57,11 @@ export const useChat = defineStore('chat', () => {
   const currentThreadId = ref<string | null>(null)
   /**
    * A room or chat we had open was deleted: the page with it open navigates away. `threadId` null means the whole room is gone.
-   * `own` says this person is the one who deleted it, whose delete flow already says so: the page adds no notice of its own.
+   * `own` says this person is the one who deleted it (or left it), whose own flow already says so: the page adds no notice
+   * of its own. `removed` says the room is gone from this person's directory without a delete: someone took them out of it.
    */
-  const departed = ref<{ roomId: string; threadId: string | null; at: number; own?: boolean } | null>(null)
-  /** Deletes this person has sent and not yet seen come back, as `thread:<id>` or `room:<id>`; see `beginSelfDelete`. */
+  const departed = ref<{ roomId: string; threadId: string | null; at: number; own?: boolean; removed?: boolean } | null>(null)
+  /** Deletes and leaves this person has sent and not yet seen come back, as `thread:<id>`, `room:<id>` or `leave:<id>`; see `beginSelfDelete`. */
   const selfDeleting = new Set<string>()
   const messages = ref<ChatMessage[]>([])
   const typing = ref<Typing[]>([])
@@ -364,14 +365,15 @@ export const useChat = defineStore('chat', () => {
   }
 
   /**
-   * Marks a delete this person is about to send, before it is sent: the hub's event can beat the HTTP response, and
-   * whichever of the two arrives first raises `departed`, which must already know the person asked for it.
+   * Marks a delete (or a leave) this person is about to send, before it is sent: the hub's event, or a directory read it
+   * prompts, can beat the HTTP response, and whichever arrives first raises `departed`, which must already know the person
+   * asked for it. Keyed per id: another room's departure is not this person's doing.
    */
-  function beginSelfDelete(kind: 'thread' | 'room', id: string) {
+  function beginSelfDelete(kind: 'thread' | 'room' | 'leave', id: string) {
     selfDeleting.add(`${kind}:${id}`)
   }
-  /** The delete came back (done or refused): the mark has served, whether or not a departure used it. */
-  function endSelfDelete(kind: 'thread' | 'room', id: string) {
+  /** The request came back (done or refused): the mark has served, whether or not a departure used it. */
+  function endSelfDelete(kind: 'thread' | 'room' | 'leave', id: string) {
     selfDeleting.delete(`${kind}:${id}`)
   }
 
@@ -390,14 +392,25 @@ export const useChat = defineStore('chat', () => {
     if (e.roomId === currentRoomId.value) void refreshListening()
   }
 
+  /** The open room is no longer this person's to be in: close its thread and the room, and tell the page to go home. */
+  async function depart(roomId: string, flags: { own: boolean; removed?: boolean }) {
+    departed.value = { roomId, threadId: null, at: Date.now(), own: flags.own, removed: flags.removed }
+    await openThread(null)
+    currentRoomId.value = null
+    threads.value = []
+  }
+
   /** A room is gone to everyone: the directory is re-read, and if it was the open one, close its thread and tell the page to go home. */
   async function onRoomDeleted(e: RoomDeletedEvent) {
     void loadDirectory()
     if (e.roomId !== currentRoomId.value) return
-    departed.value = { roomId: e.roomId, threadId: null, at: Date.now(), own: selfDeleting.has(`room:${e.roomId}`) }
-    await openThread(null)
-    currentRoomId.value = null
-    threads.value = []
+    await depart(e.roomId, { own: selfDeleting.has(`room:${e.roomId}`) })
+  }
+
+  /** This person left the open room (the server said so): the page goes home, and the leave flow's own toast is the only one. */
+  async function onRoomLeft(roomId: string) {
+    if (roomId !== currentRoomId.value) return
+    await depart(roomId, { own: true })
   }
 
   function rememberListening(list: Thread[]) {
@@ -445,7 +458,16 @@ export const useChat = defineStore('chat', () => {
   // --- loading --------------------------------------------------------------------------------
 
   async function loadDirectory() {
-    ;[rooms.value, people.value, agents.value] = await Promise.all([chatApi.listRooms(), chatApi.listPeople(), chatApi.listAgents()])
+    const [r, p, a] = await Promise.all([chatApi.listRooms(), chatApi.listPeople(), chatApi.listAgents()])
+    ;[rooms.value, people.value, agents.value] = [r, p, a]
+    // Only an answer that came back says the open room is gone (a failed read throws above and leaves everything as it was).
+    // An archived room is still listed, so it stays. Whoever left or deleted it themselves has their own toast; anyone else
+    // was taken out of it, or it was deleted, and is told once.
+    const open = currentRoomId.value
+    if (open && !r.some((x) => x.id === open)) {
+      const own = selfDeleting.has(`leave:${open}`) || selfDeleting.has(`room:${open}`)
+      await depart(open, { own, removed: true })
+    }
   }
 
   async function openRoom(roomId: string | null) {
@@ -617,7 +639,7 @@ export const useChat = defineStore('chat', () => {
     rooms, people, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
-    onThreadDeleted, onRoomChanged, onRoomDeleted, removeThread, beginSelfDelete, endSelfDelete,
+    onThreadDeleted, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, beginSelfDelete, endSelfDelete,
     parts, onTurnPart,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,

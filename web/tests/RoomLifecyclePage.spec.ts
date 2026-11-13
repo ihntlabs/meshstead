@@ -34,12 +34,15 @@ function held() {
 
 /** The chats the server still has in the room: what a re-read of the list gets, so a deleted chat stays deleted. */
 let serverThreads: Thread[] = []
+/** The rooms the server lists for this person: what a re-read of the directory gets, so a room they left stays gone. */
+let serverRooms: Room[] = []
 
 const wrappers: VueWrapper[] = []
 async function mountPage(path: string, routes: Record<string, Route>, me = 'p-owner', room: Room = sharedRoom()) {
   const calls: string[] = []
+  serverRooms = [room]
   const table: Record<string, Route> = {
-    'GET /api/rooms': { status: 200, body: [room] },
+    'GET /api/rooms': () => ({ status: 200, body: serverRooms }),
     'GET /api/people': { status: 200, body: people },
     'GET /api/agents': { status: 200, body: [] },
     'GET /api/rooms/r1/threads': () => ({ status: 200, body: serverThreads }),
@@ -234,6 +237,19 @@ describe('whoever deletes a room or a chat sees exactly one toast', () => {
 })
 
 describe('the open room', () => {
+  const notices = [
+    { at: '2026-11-12T12:00:00Z', kind: 'Archived', actorName: 'The owner', subjectName: null },
+    { at: '2026-11-11T12:00:00Z', kind: 'OwnerChanged', actorName: 'The admin', subjectName: 'The member' },
+  ]
+
+  it('the_newest_notice_closes_the_open_conversation', async () => {
+    const { wrapper } = await mountPage('/rooms/r1/threads/t1', { 'GET /api/rooms/r1/notices': { status: 200, body: notices } })
+    const conversation = wrapper.get('[data-conversation]')
+    // Exactly the newest, as a plain line in the conversation: not the older one, and not a message.
+    expect(conversation.findAll('[data-notice]').map((n) => n.text())).toEqual(['The owner archived this room'])
+    expect(conversation.text()).not.toContain('now looks after')
+  })
+
   it('leaving_the_open_room_sends_you_home', async () => {
     const { router, wrapper, calls } = await mountPage('/rooms/r1/threads/t1', { 'POST /api/rooms/r1/leave': { status: 204 } }, 'p-member', sharedRoom({ canManage: false }))
     await openMenu(wrapper, 'Actions for Garden')
@@ -268,5 +284,98 @@ describe('the open room', () => {
 
     expect(page.router.currentRoute.value.path).toBe('/rooms/r1/threads/t1')
     expect(page.wrapper.text()).toContain('Archived by The owner on 12 November. Read-only.')
+  })
+})
+
+describe('a room the directory no longer lists', () => {
+  const FLAGGED = { status: 204 }
+  /** Leaving the open room as a member, with the leave reply held until `release`. */
+  async function startLeaving() {
+    const slow = held()
+    const page = await mountPage('/rooms/r1/threads/t1', { 'POST /api/rooms/r1/leave': slow.route }, 'p-member', sharedRoom({ canManage: false }))
+    await openMenu(page.wrapper, 'Actions for Garden')
+    menuItem('Leave').click()
+    await settle()
+    return { ...page, release: () => slow.release(FLAGGED) }
+  }
+  const read = async (chat: ReturnType<typeof useChat>) => { await chat.loadDirectory().catch(() => {}); await settle() }
+
+  it('leaving_with_the_directory_read_first_sends_you_home_with_only_the_leave_toast', async () => {
+    const { router, chat, release } = await startLeaving()
+    serverRooms = []
+    await read(chat) // the hub's room change makes the page re-read the directory before the reply lands
+    expect(router.currentRoute.value.path).toBe('/')
+    release()
+    await settle()
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(toasts()).toEqual(['You left Garden.'])
+  })
+
+  it('leaving_with_the_reply_first_sends_you_home_with_only_the_leave_toast', async () => {
+    const { router, chat, release } = await startLeaving()
+    serverRooms = []
+    release()
+    await settle()
+    await read(chat)
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(toasts()).toEqual(['You left Garden.'])
+  })
+
+  it('being_taken_out_of_the_open_room_by_someone_else_sends_you_home_with_one_notice', async () => {
+    const { router, chat } = await mountPage('/rooms/r1/threads/t1', {}, 'p-member', sharedRoom({ canManage: false }))
+    serverRooms = []
+    await chat.onRoomChanged({ roomId: 'r1', threadId: null }) // what the hub sends
+    await settle()
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(toasts()).toEqual(["You're no longer in that room."])
+  })
+
+  it('a_failed_directory_read_leaves_the_page_alone', async () => {
+    const { router, chat } = await mountPage('/rooms/r1/threads/t1', { 'GET /api/rooms': { status: 500, body: { title: 'nope' } } }, 'p-member', sharedRoom({ canManage: false }))
+    await read(chat)
+    expect(router.currentRoute.value.path).toBe('/rooms/r1/threads/t1')
+    expect(chat.currentRoomId).toBe('r1')
+    expect(toasts()).toEqual([])
+  })
+
+  it('an_archived_room_is_still_listed_so_you_stay_in_it', async () => {
+    const { router, chat } = await mountPage('/rooms/r1/threads/t1', {}, 'p-member', sharedRoom({ canManage: false }))
+    serverRooms = [sharedRoom({ canManage: false, archivedAt: '2026-11-12T12:00:00Z', archivedBy: 'p-owner' })]
+    await read(chat)
+    expect(router.currentRoute.value.path).toBe('/rooms/r1/threads/t1')
+    expect(chat.currentRoom?.archivedAt).not.toBeNull()
+    expect(toasts()).toEqual([])
+  })
+})
+
+describe('what this person deleted is told apart per room and per chat', () => {
+  // The marker is for one id: another room or chat going at the same time is not this person's doing.
+  it('another_rooms_departure_is_still_told_while_this_persons_delete_is_pending', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useSession().me = { personId: 'p-owner', displayName: 'Me', role: 'Member', orgName: 'Home' }
+    const chat = useChat()
+    chat.beginSelfDelete('room', 'room-a') // the request for A is on its way
+    chat.currentRoomId = 'room-b'
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })))
+
+    await chat.onRoomDeleted({ roomId: 'room-b', threadId: null })
+    expect(chat.departed?.own).toBeFalsy()
+  })
+
+  it('another_chats_departure_is_still_told_while_this_persons_delete_is_pending', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useSession().me = { personId: 'p-owner', displayName: 'Me', role: 'Member', orgName: 'Home' }
+    const chat = useChat()
+    chat.beginSelfDelete('thread', 'chat-a')
+    chat.currentRoomId = 'room-b'
+    chat.currentThreadId = 'chat-b'
+    await chat.onThreadDeleted({ roomId: 'room-b', threadId: 'chat-b' })
+    expect(chat.departed?.own).toBeFalsy()
+    // Control: the marked chat is this person's own.
+    chat.currentThreadId = 'chat-a'
+    await chat.onThreadDeleted({ roomId: 'room-b', threadId: 'chat-a' })
+    expect(chat.departed?.own).toBe(true)
   })
 })

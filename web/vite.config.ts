@@ -25,5 +25,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['tests/**/*.spec.ts'],
+    // Dates read as the viewer's local day (the archived banner says "12 November"); pinned so a spec gives the same answer on any machine.
+    env: { TZ: 'UTC' },
   },
 })

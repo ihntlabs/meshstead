@@ -22,6 +22,8 @@ const people: PersonSummary[] = [
   { id: 'p-member', displayName: 'The member', role: 'Member' },
   { id: 'p-guest', displayName: 'The guest', role: 'Guest' },
   { id: 'p-admin', displayName: 'The admin', role: 'Admin' },
+  // In the org, not in the room (a member by role): never someone to hand the room to.
+  { id: 'p-outsider', displayName: 'The outsider', role: 'Member' },
 ]
 const room = (over: Partial<Room> = {}): Room => ({
   id: 'r1', kind: 'Shared', name: 'Garden', agents: [], people: ['p-owner', 'p-member', 'p-guest'], owner: 'p-owner', canManage: false, archivedAt: null, archivedBy: null, ...over,
@@ -37,7 +39,8 @@ const NOTICES = 'GET /api/rooms/r1/notices'
 function stubFetch(routes: Record<string, Route>) {
   const table: Record<string, Route> = {
     [NOTICES]: { status: 200, body: [] },
-    'GET /api/rooms': { status: 200, body: [] },
+    // What the server lists is what the test set up: a directory read that lost the open room would take the page off it.
+    'GET /api/rooms': () => ({ status: 200, body: directory }),
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [] },
     ...routes,
@@ -57,6 +60,14 @@ function stubFetch(routes: Record<string, Route>) {
   return { calls, bodies, mutations: () => calls.filter((c) => !c.startsWith('GET')) }
 }
 
+/** A reply held back until the test lets it go. */
+function held() {
+  let release!: (r: Reply) => void
+  const wait = new Promise<Reply>((resolve) => { release = resolve })
+  return { route: { wait }, release }
+}
+
+let directory: Room[] = []
 const wrappers: VueWrapper[] = []
 function setup(r: Room, me: string, roomsInDirectory: Room[] = [r]) {
   const pinia = createPinia()
@@ -65,6 +76,7 @@ function setup(r: Room, me: string, roomsInDirectory: Room[] = [r]) {
   useSession().me = { personId: me, displayName: 'Me', role: 'Member', orgName: 'Home' }
   const chat = useChat()
   chat.rooms = roomsInDirectory
+  directory = roomsInDirectory
   chat.people = people
   chat.currentRoomId = r.id
   return { chat, plugins: [pinia, queryPlugin(testQueryClient())] }
@@ -140,7 +152,7 @@ describe('RoomMenu', () => {
 
   it('an_owner_who_leaves_is_asked_to_hand_on_first', async () => {
     const { mutations, bodies } = stubFetch({ 'PUT /api/rooms/r1/owner': { status: 204 }, 'POST /api/rooms/r1/leave': { status: 204 } })
-    const { w } = mountMenu(managed(), 'p-owner')
+    const { w, chat } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
     menuItem('Leave').click()
     await settle()
@@ -149,6 +161,9 @@ describe('RoomMenu', () => {
     expect(dialog()!.textContent).toContain('The member')
     expect(dialog()!.textContent).not.toContain('The guest')
     expect(dialog()!.textContent).not.toContain('The owner')
+    // Someone in the org who is not in this room is not offered, nor is an admin who is not in it.
+    expect(dialog()!.textContent).not.toContain('The outsider')
+    expect(dialog()!.textContent).not.toContain('The admin')
     expect(mutations()).toEqual([])
     // With no one picked, confirming does nothing.
     expect(dialogButton('Hand over and leave').disabled).toBe(true)
@@ -163,14 +178,14 @@ describe('RoomMenu', () => {
 
     expect(mutations()).toEqual(['PUT /api/rooms/r1/owner', 'POST /api/rooms/r1/leave'])
     expect(bodies['PUT /api/rooms/r1/owner']).toEqual({ personId: 'p-member' })
-    expect(w.emitted('left')).toEqual([['r1']])
+    expect(chat.departed).toMatchObject({ roomId: 'r1', threadId: null, own: true })
   })
 
   it('a_refused_hand_over_says_why_and_does_not_leave', async () => {
     const { mutations } = stubFetch({
       'PUT /api/rooms/r1/owner': { status: 400, body: { title: "Only someone in the room, who isn't a guest, can look after it." } },
     })
-    const { w } = mountMenu(managed(), 'p-owner')
+    const { w, chat } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
     menuItem('Leave').click()
     await settle()
@@ -181,32 +196,33 @@ describe('RoomMenu', () => {
 
     expect(toast.error).toHaveBeenCalledWith("Only someone in the room, who isn't a guest, can look after it.")
     expect(mutations()).toEqual(['PUT /api/rooms/r1/owner'])
-    expect(w.emitted('left')).toBeUndefined()
+    expect(chat.departed).toBeNull()
   })
 
   it('a_member_who_leaves_leaves_at_once_and_the_page_is_told', async () => {
     const { mutations } = stubFetch({ 'POST /api/rooms/r1/leave': { status: 204 } })
-    const { w } = mountMenu(room(), 'p-member')
+    const { w, chat } = mountMenu(room(), 'p-member')
     await openMenu(w)
     menuItem('Leave').click()
     await settle()
     expect(mutations()).toEqual(['POST /api/rooms/r1/leave'])
-    expect(w.emitted('left')).toEqual([['r1']])
+    // The store sends the page home (as its own doing: the leave toast is the only one).
+    expect(chat.departed).toMatchObject({ roomId: 'r1', threadId: null, own: true })
   })
 
   it('a_refused_leave_says_why_and_stays', async () => {
     stubFetch({ 'POST /api/rooms/r1/leave': { status: 409, body: { title: "You're the last person here. Delete the room instead." } } })
-    const { w } = mountMenu(room(), 'p-member')
+    const { w, chat } = mountMenu(room(), 'p-member')
     await openMenu(w)
     menuItem('Leave').click()
     await settle()
     expect(toast.error).toHaveBeenCalledWith("You're the last person here. Delete the room instead.")
-    expect(w.emitted('left')).toBeUndefined()
+    expect(chat.departed).toBeNull()
   })
 
   it('handing_a_room_over_without_leaving_only_hands_it_over', async () => {
     const { mutations } = stubFetch({ 'PUT /api/rooms/r1/owner': { status: 204 }, 'POST /api/rooms/r1/leave': { status: 204 } })
-    const { w } = mountMenu(managed(), 'p-owner')
+    const { w, chat } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
     menuItem('Hand this room to…').click()
     await settle()
@@ -215,7 +231,7 @@ describe('RoomMenu', () => {
     dialogButton('Hand over').click()
     await settle()
     expect(mutations()).toEqual(['PUT /api/rooms/r1/owner'])
-    expect(w.emitted('left')).toBeUndefined()
+    expect(chat.departed).toBeNull()
   })
 
   it('renaming_sends_the_new_name_and_a_refusal_is_the_servers_sentence', async () => {
@@ -253,7 +269,7 @@ describe('RoomMenu', () => {
     await settle()
     const boxes = [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]
     // Everyone in the directory is listed; the room's own people are ticked.
-    expect(boxes.map((b) => b.getAttribute('data-state'))).toEqual(['checked', 'checked', 'checked', 'unchecked'])
+    expect(boxes.map((b) => b.getAttribute('data-state'))).toEqual(['checked', 'checked', 'checked', 'unchecked', 'unchecked'])
     boxes[1]!.click() // the member goes
     boxes[3]!.click() // the admin joins
     await settle()
@@ -311,6 +327,27 @@ describe('RoomMenu', () => {
     expect(chat.departed).toBeNull()
   })
 
+  it('archive_instead_is_held_while_the_archive_is_on_its_way', async () => {
+    const slow = held()
+    const { mutations } = stubFetch({ 'GET /api/rooms/r1/loss': { status: 200, body: loss }, 'POST /api/rooms/r1/archive': slow.route })
+    const { w } = mountMenu(managed(), 'p-owner')
+    await openMenu(w)
+    menuItem('Delete').click()
+    await settle()
+    expect(dialogButton('Archive instead').disabled).toBe(false)
+    dialogButton('Archive instead').click()
+    await settle()
+    // Held: a second press does nothing, and neither does Delete's confirm.
+    expect(dialogButton('Archive instead').disabled).toBe(true)
+    dialogButton('Archive instead').click()
+    await settle()
+    expect(mutations()).toEqual(['POST /api/rooms/r1/archive'])
+    slow.release({ status: 204 })
+    await settle()
+    expect(mutations()).toEqual(['POST /api/rooms/r1/archive'])
+    expect(dialog()).toBeNull()
+  })
+
   it('an_archived_room_is_not_offered_archive_instead', async () => {
     stubFetch({ 'GET /api/rooms/r1/loss': { status: 200, body: loss } })
     const { w } = mountMenu(managed({ archivedAt: FIXED_AT, archivedBy: 'p-owner' }), 'p-owner')
@@ -330,6 +367,10 @@ describe('RoomMenu', () => {
     menuItem('Delete').click()
     await settle()
     expect(dialog()!.textContent).toContain("3 files were shared in this room's 2 chats.")
+    // The member's dialog names the server's number of days, not the number-less sentence.
+    expect(dialog()!.textContent).toContain('It is gone now, and out of backups within 30 days.')
+    expect(dialog()!.textContent).not.toContain('after the retention period')
+    expect(document.getElementById(dialog()!.getAttribute('aria-describedby')!)?.textContent?.trim()).toBe('It is gone now, and out of backups within 30 days.')
     expect(dialogButton('Delete').disabled).toBe(true)
     await typeName('Garden')
     expect(dialogButton('Delete').disabled).toBe(false)
@@ -374,6 +415,13 @@ describe('RoomMenu', () => {
     expect(dialog()!.textContent).not.toContain('Reading what this deletes')
     expect(dialog()!.textContent).not.toContain("couldn't be read")
     expect(toast.error).not.toHaveBeenCalled()
+    // The dialog still says it is irreversible, with no number to give, as the dialog's own description.
+    const sentence = 'It is gone now, and out of backups after the retention period.'
+    expect(dialog()!.textContent).toContain(sentence)
+    expect(dialog()!.textContent).not.toContain('backups within')
+    const describedBy = dialog()!.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById(describedBy!)?.textContent?.trim()).toBe(sentence)
     expect(dialogButton('Delete').disabled).toBe(true)
     await typeName('Garden')
     expect(dialogButton('Delete').disabled).toBe(false)
@@ -477,6 +525,29 @@ describe('the composer', () => {
     // Control: the same room, not archived, can be written in.
     const open = mountConversation(room())
     expect((open.get('textarea').element as HTMLTextAreaElement).disabled).toBe(false)
+  })
+
+  it('an_archived_room_says_so_in_the_composer', () => {
+    stubFetch({})
+    const archived = mountConversation(room({ archivedAt: FIXED_AT, archivedBy: 'p-owner' }))
+    expect(archived.get('textarea').attributes('placeholder')).toBe('This room is archived.')
+    archived.unmount()
+    wrappers.pop()
+    expect(mountConversation(room()).get('textarea').attributes('placeholder')).toBe('Message Garden')
+  })
+
+  it('the_end_slot_comes_after_the_messages', () => {
+    stubFetch({})
+    const { plugins, chat } = setup(room(), 'p-member')
+    chat.currentThreadId = 't1'
+    chat.messages = [{ messageId: 'm1', threadId: 't1', authorKind: 'Person', authorId: 'p-owner', authorName: 'The owner', text: 'Plant the beans', at: FIXED_AT, turnId: null }]
+    const w = mount(Conversation, { global: { plugins }, slots: { end: '<p data-end>Latest notice</p>' }, attachTo: document.body })
+    wrappers.push(w)
+    const message = [...document.querySelectorAll('.row')].find((r) => r.textContent?.includes('Plant the beans'))!
+    const end = w.get('[data-end]').element
+    expect(message).toBeDefined()
+    // The notice closes the conversation: it follows the last message row in the page.
+    expect(message.compareDocumentPosition(end) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })
 

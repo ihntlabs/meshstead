@@ -60,7 +60,7 @@ watch(
     if (!d || d.roomId !== roomId.value) return
     // The person who deleted it has their own delete flow's toast; everyone else is told here.
     if (d.threadId === null) {
-      if (!d.own) toast.info('That room was deleted.')
+      if (!d.own) toast.info(d.removed ? "You're no longer in that room." : 'That room was deleted.')
       void router.replace('/')
     } else if (d.threadId === threadId.value) {
       if (!d.own) toast.info('That chat was deleted.')
@@ -113,7 +113,7 @@ const subtitle = computed(() => {
         <header class="flex min-h-16 items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 lg:px-4">
           <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to rooms" @click="router.push('/')"><ArrowLeft /></Button>
           <h1 class="min-w-0 flex-1 truncate font-serif text-xl font-semibold tracking-[-0.01em]">{{ chat.currentRoom?.name }}</h1>
-          <RoomMenu v-if="chat.currentRoom?.kind === 'Shared'" :room="chat.currentRoom" @left="router.replace('/')" />
+          <RoomMenu v-if="chat.currentRoom?.kind === 'Shared'" :room="chat.currentRoom" />
           <NavButton />
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">

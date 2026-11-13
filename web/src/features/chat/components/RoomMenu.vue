@@ -22,10 +22,10 @@ import RoomPeopleDialog from './RoomPeopleDialog.vue'
 /**
  * The actions on one shared room, each only for someone allowed it: whoever looks after the room (`canManage`) may rename it,
  * change its people, hand it on, archive or restore it and delete it; every member may leave. The owner's Leave asks who
- * should look after the room first. `left`: this person is no longer in the room, so the page should take them home.
+ * should look after the room first. Leaving tells the store, which sends the page
+ * home even when the hub has already taken this menu off the page.
  */
 const props = defineProps<{ room: Room }>()
-const emit = defineEmits<{ left: [roomId: string] }>()
 const chat = useChat()
 const session = useSession()
 const queryClient = useQueryClient()
@@ -91,18 +91,24 @@ function afterLeaving() {
   refresh()
   close()
   toast.success(`You left ${props.room.name}.`)
-  emit('left', props.room.id)
+  void chat.onRoomLeft(props.room.id)
 }
 /** A member who is not the owner just leaves. */
 const leave = useMutation({
-  mutationFn: () => leaveRoom(props.room.id),
+  mutationFn: () => {
+    // Before the request: the hub's room change can take the room off this person's list before the reply.
+    chat.beginSelfDelete('leave', props.room.id)
+    return leaveRoom(props.room.id)
+  },
   onSuccess: afterLeaving,
   onError: (e) => toast.error(message(e, 'You did not leave the room.')),
+  onSettled: () => chat.endSelfDelete('leave', props.room.id),
 })
 /** The owner hands the room on first; leaving is only tried once someone has been handed it. */
 const handOnAndLeave = useMutation({
   mutationFn: async (personId: string) => {
     await transferRoom(props.room.id, personId)
+    chat.beginSelfDelete('leave', props.room.id)
     await leaveRoom(props.room.id)
   },
   onSuccess: afterLeaving,
@@ -111,6 +117,7 @@ const handOnAndLeave = useMutation({
     // The hand-over may have happened even though leaving did not.
     refresh()
   },
+  onSettled: () => chat.endSelfDelete('leave', props.room.id),
 })
 function startLeaving() {
   if (isOwner.value) asking.value = 'leave'

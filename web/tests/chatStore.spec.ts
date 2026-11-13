@@ -416,7 +416,7 @@ describe('chat store', () => {
 
   it('a_deleted_room_that_is_not_open_leaves_the_open_room_alone', async () => {
     stubApi({
-      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/rooms': { status: 200, body: [room()] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
     })

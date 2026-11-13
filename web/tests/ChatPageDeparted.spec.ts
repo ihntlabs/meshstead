@@ -34,7 +34,8 @@ async function mountChatPage(path: string) {
   const pinia = createPinia()
   setActivePinia(pinia)
   stubApi({
-    'GET /api/rooms': { status: 200, body: [] },
+    // The rooms the person is in: a directory that lacked the open room would say they had been taken out of it.
+    'GET /api/rooms': { status: 200, body: ['r1', 'r2'].map((id) => ({ id, kind: 'Shared', name: id, agents: [], people: [], owner: null, canManage: false, archivedAt: null, archivedBy: null })) },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [] },
     'GET /api/rooms/r1/threads': { status: 200, body: [] },

@@ -74,8 +74,15 @@ const counts = computed<string | null>(() => {
   return `${shared} in this room's ${plural(l.chats, 'chat', 'chats')}.`
 })
 
-/** The backup sentence names the server's number of days, so it waits for the counts rather than guess. */
-const backup = computed(() => (props.loss ? `It is gone now, and out of backups within ${props.loss.backupDays} days.` : ''))
+/**
+ * The backup sentence names the server's number of days, so a chat waits for the counts rather than guess. A room's dialog
+ * always says it is irreversible: while the counts are unread, or withheld from an admin who is not in the room, there is no
+ * number to give, so it says "after the retention period".
+ */
+const backup = computed(() => {
+  if (props.loss) return `It is gone now, and out of backups within ${props.loss.backupDays} days.`
+  return isRoom.value ? 'It is gone now, and out of backups after the retention period.' : ''
+})
 
 function setClear(value: boolean) {
   clear.value = value
@@ -127,7 +134,7 @@ function submit() {
         </label>
 
         <DialogFooter>
-          <Button v-if="canArchive" type="button" variant="outline" @click="emit('archive')">Archive instead</Button>
+          <Button v-if="canArchive" type="button" variant="outline" :disabled="busy" @click="emit('archive')">Archive instead</Button>
           <Button type="button" variant="outline" @click="emit('cancel')">Cancel</Button>
           <Button type="submit" variant="destructive" :disabled="!canDelete">Delete</Button>
         </DialogFooter>
