@@ -136,6 +136,29 @@ public sealed class ZipTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_name_that_is_not_utf8_is_kept_with_its_bytes_not_dropped()
+    {
+        // A file, a folder holding a file, and two files that read the same once their bad byte is replaced. The usage count
+        // counts all of them, so the download must hold them all: a delete is offered only after a download.
+        var made = await Run("""
+            printf 'file' > $'bad\xffname.txt' && mkdir $'dir\xfe' && printf 'inside' > $'dir\xfe/in.txt'
+            printf 'first' > $'twin\xff' && printf 'second' > $'twin\xfe' && printf 'plain' > plain.txt
+            """);
+        made.ExitCode.ShouldBe(0, made.Stderr);
+
+        using var zip = await ZipOf(_client, _key);
+
+        // Each bad byte reads as U+FFFD, which is text, and no entry name holds a path separator the folder did not have.
+        var names = zip.Entries.Select(e => e.FullName).Order(StringComparer.Ordinal).ToList();
+        names.ShouldBe(["bad\uFFFDname.txt", "dir\uFFFD/in.txt", "plain.txt", "twin\uFFFD", "twin\uFFFD~2"]);
+        Text(zip, "bad\uFFFDname.txt").ShouldBe("file");
+        Text(zip, "dir\uFFFD/in.txt").ShouldBe("inside");
+        Text(zip, "plain.txt").ShouldBe("plain");
+        // Neither twin is lost: both contents are there, under the two names.
+        new[] { Text(zip, "twin\uFFFD"), Text(zip, "twin\uFFFD~2") }.Order().ShouldBe(["first", "second"]);
+    }
+
+    [Fact]
     public async Task a_caller_that_goes_away_ends_the_zip()
     {
         // A host whose runner reaps at once, so a reap shows whether the zip still counts as in flight.

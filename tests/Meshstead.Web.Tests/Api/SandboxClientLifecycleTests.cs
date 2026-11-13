@@ -37,6 +37,27 @@ public class SandboxClientLifecycleTests
     }
 
     [Fact]
+    public async Task a_status_without_a_protocol_field_is_a_sandbox_at_protocol_one()
+    {
+        // A sandbox from before the lifecycle routes sends no protocol at all: it must read as 1, never as the core's own.
+        var client = Client(new Stub((_, _) => Task.FromResult(Json("""{"version":"old","imagePresent":true,"warnings":[]}"""))));
+
+        var status = await client.StatusAsync(default);
+
+        status.Protocol.ShouldBe(1);
+        status.Protocol.ShouldBeLessThan(SandboxProtocol.Current);
+        status.Version.ShouldBe("old");
+    }
+
+    [Fact]
+    public async Task a_status_with_a_protocol_field_is_read_as_sent()
+    {
+        var client = Client(new Stub((_, _) => Task.FromResult(Json("""{"version":"new","imagePresent":true,"warnings":[],"protocol":2}"""))));
+
+        (await client.StatusAsync(default)).Protocol.ShouldBe(2);
+    }
+
+    [Fact]
     public async Task a_usage_that_is_not_a_count_is_refused()
     {
         var client = Client(new Stub((_, _) => Task.FromResult(Json("""{"files":-1,"bytes":5,"cut":false}"""))));

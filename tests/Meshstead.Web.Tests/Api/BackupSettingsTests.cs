@@ -31,6 +31,30 @@ public class BackupSettingsTests
         Should.Throw<InvalidOperationException>(() => Read(("Days", "two weeks")));
         Should.Throw<InvalidOperationException>(() => Read(("Days", "0")));
     }
+
+    [Theory]
+    [InlineData("1", 1)]
+    [InlineData("365", 365)]
+    [InlineData("007", 7)]
+    public void the_days_the_scripts_keep_are_accepted(string value, int days) => Read(("Days", value)).Days.ShouldBe(days);
+
+    [Theory]
+    [InlineData("366")]
+    [InlineData("400")]
+    [InlineData("1000")]
+    [InlineData("+7")]
+    [InlineData(" 7")]
+    [InlineData("7 ")]
+    [InlineData("-7")]
+    [InlineData("7.0")]
+    [InlineData("1,4")]
+    [InlineData("99999999999")]
+    [InlineData("0007")]
+    public void days_the_scripts_refuse_stop_startup_as_other_bad_numbers_do(string value)
+    {
+        // With 400 the app used to start, and both scripts exited 2 every night, so no backup was made at all.
+        Should.Throw<InvalidOperationException>(() => Read(("Days", value)));
+    }
 }
 
 [Collection("meshstead")]

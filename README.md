@@ -166,10 +166,14 @@ docker compose -f deploy/compose.yaml up -d --build
 stored model keys and sign-in cookies; it is readable only by the backup's owner), and
 `meshstead-artifacts-<date>.tar.gz` (the shared files, which live in the data volume at `/data/artifacts`). It
 writes to `MESHSTEAD_BACKUP_DIR` if set, and also copies all three off the box when `MESHSTEAD_BACKUP_OFFBOX`
-is set to an rsync destination. Backups are kept `MESHSTEAD_BACKUP_DAYS` days (14 unless set): deleted chats
+is set to an rsync destination: set it in `deploy/.env`, which both the app and `backup.sh` read (the app uses it
+to say, in the delete dialogs, that copies you keep elsewhere are yours to remove). Backups are kept
+`MESHSTEAD_BACKUP_DAYS` days (14 unless set; a whole number from 1 to 365): deleted chats
 and rooms leave the backups within `MESHSTEAD_BACKUP_DAYS` days, and off-box copies are the operator's to
-remove; dead letters expire on the same number. The app reads it from `deploy/.env`; the two scripts run from
-cron, so set the same value in both crontab lines when it isn't 14. Run it nightly from cron. It asks the postgres container
+remove; dead letters expire on the same number. The app and `backup.sh` read it from `deploy/.env` (the
+environment wins when `backup.sh` finds it set there); `backup-workspaces.sh` runs as another user who cannot read that file, so
+set the same value in its crontab line when it isn't 14. Both scripts keep the last N nightly sets and delete
+older ones. The scripts' retention is tested by `bash tests/deploy/backup_retention_test.sh`. Run it nightly from cron. It asks the postgres container
 for its database and user, so it works under whatever names the install uses. Keep the files of one date together:
 the key ring is a secret, as the database is. Restore them, while the app is stopped: the dump, the
 key ring, and the shared files by unpacking the artifacts archive into `/data`:
@@ -199,6 +203,27 @@ sudo install -o meshstead-sandbox -g meshstead-sandbox -m 700 deploy/backup-work
 
 Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the user has `nologin`) and point the
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up.
+
+**Upgrading to the version with chat and room lifecycle.** This version lets people delete a chat or a room, download
+what is in it first, and leave a room. Once, from the repo root, in this order:
+
+1. **Reinstall the workspace backup script**: `~meshstead-sandbox/backup-workspaces.sh` changed in this release
+   (see "Workspaces are backed up by a second script" above for the `install` command). A stale copy keeps 14 days
+   whatever you set and ignores `MESHSTEAD_BACKUP_DAYS`, so deleted workspaces would stay in your backups longer than
+   the delete dialog says.
+2. **Set `MESHSTEAD_BACKUP_DAYS`** if it is not 14: in `deploy/.env` (the app and `deploy/backup.sh` read it there;
+   `backup.sh` takes it from there when it isn't in cron's environment) and in the sandbox user's crontab line for
+   `backup-workspaces.sh`, which cannot read `deploy/.env`: `30 3 * * *  MESHSTEAD_BACKUP_DAYS=<n> ~/backup-workspaces.sh >> ~/backup.log 2>&1`.
+   It must be a whole number from 1 to 365; the app refuses to start on anything else.
+3. **Deploy the sandbox with the core, or before it** (the sandbox protocol is now 2). Against an older sandbox,
+   deleting a chat or room cannot remove its workspace: the removal is retried for a day and then goes to the error
+   queue, and the delete dialogs' workspace sizes and the zip download show as unavailable.
+4. **If you copy backups off the box, set `MESHSTEAD_BACKUP_OFFBOX` in `deploy/.env`** (an rsync destination), not
+   only in cron's environment: the app reads it there to add "Copies you keep elsewhere are yours to remove." to the
+   delete dialogs. Without it the dialogs claim the data is out of backups within N days while your copies keep it.
+
+No new volume or database step is needed: the new document types and the chat-closing event are created or read at
+startup, and a chat or room deleted now erases itself in the background and then answers as finished.
 
 **Upgrading to the version with shared files.** Deploy the sandbox with the core, or before it: a sandbox older
 than the core answers `share_file` with "The sandbox is older than the core: update it to share files." Give an
@@ -242,8 +267,6 @@ from before the public address"); then steps 3 to 5 here.
 
 5. **Start the sandbox with the core, or before it.** `docker compose -f deploy/compose.yaml up -d --build` starts
    both. If you start services one at a time, start `sandbox` first: the core's sandbox tools fail until it answers.
-   The sandbox service must be updated with the core (protocol 2) for download, archive and delete to reach
-   workspaces.
    Then open Admin → Sandbox, and tick `terminal`, `execute_code`, `read_file`, `write_file`, `list_files` and
    `artifact_read` for the agents that should have them.
 
@@ -523,6 +546,13 @@ Python or Node is not read by it.
 
 **Not enforced yet:** a workspace has no disk quota, and each undo copy is a full copy. Keep the sandbox user's home
 (Podman's storage) on a filesystem whose filling does not stop Postgres, or watch `podman system df -v` as that user.
+
+**Known limits:** the zip a person downloads of a workspace is made inside the workspace's own container, by a script that
+follows no links and takes only regular files. That holds for the script's own output, but not against a hostile agent process
+in the same container (same user): it can open the zip wrapper's `/proc/<pid>/fd/1` or stop and resume the wrapper and so inject
+bytes into the stream. It cannot reach anything outside the workspace it already controls, but a downloaded zip from a workspace an agent
+has used should be treated as the agent's files, not as trusted output. This is a recorded and accepted threat; closing it would
+mean running the zip in a fresh helper container with the workspace mounted read-only.
 
 **Approvals:** a card can be answered Approve once, Allow for this reply, or Always allow. "Always" makes a rule that
 belongs to the person who asked, covers only the one thing the card named, and applies only when that person is

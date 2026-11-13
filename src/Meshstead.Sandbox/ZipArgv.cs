@@ -10,7 +10,7 @@ namespace Meshstead.Sandbox;
 /// <para>
 /// The script walks from <c>/workspace</c>, one directory descriptor per level. Every entry is first opened relative to
 /// its directory (<c>dir_fd</c>) with <c>O_RDONLY | O_DIRECTORY | O_NOFOLLOW</c>: a real directory opens and is walked. An
-/// entry that is not one (<c>ENOTDIR</c>, or <c>ELOOP</c> for a link) is then opened <c>O_RDONLY | O_NOFOLLOW |
+/// entry that is not one (<c>ENOTDIR</c>, or <c>ELOOP</c>, for a link) is then opened <c>O_RDONLY | O_NOFOLLOW |
 /// O_NONBLOCK</c> the same way and checked with <c>fstat</c> on that descriptor: only a regular file is written. So the
 /// open itself refuses a link, at any depth, whatever it points to and whenever it was swapped in; a FIFO opens without
 /// waiting for a writer and is left out by <c>fstat</c>; a socket is refused by the open (<c>ENXIO</c>). Nothing looks at
@@ -20,11 +20,20 @@ namespace Meshstead.Sandbox;
 /// </para>
 /// <para>
 /// Entry names are the directory entries' names joined with <c>/</c>, walked in sorted order (each directory's names
-/// sorted, depth first). A name that is not valid UTF-8 is left out: a zip entry name has to be text. In a name, every
+/// sorted, depth first). A name that is not valid UTF-8 is kept, not dropped (the usage count counts it, and a download
+/// comes before a delete): a zip entry name has to be text, so each byte that is not UTF-8 reads as U+FFFD, and the file is
+/// opened by its real name all the same. In a name, every
 /// <c>\</c> and <c>:</c> becomes <c>_</c>, so no extractor that reads <c>\</c> as a separator or <c>c:</c> as a drive
 /// can put a file outside the folder it unzips into; a name that then matches another in the same folder gets
 /// <c>~2</c>, <c>~3</c>… before its extension (names that needed no change keep theirs). Only regular files become
 /// entries. <c>-I -S</c> as <see cref="ExportArgv"/> has it: nothing the agent planted in the workspace runs.
+/// </para>
+/// <para>
+/// "Only regular files become entries" and "no extractor can put a file outside the folder" are true of the script's own
+/// output, and not against a hostile process in the same container. It runs as the same user, so it can open the script's
+/// <c>/proc/&lt;pid&gt;/fd/1</c>, or stop and continue the script (SIGSTOP, SIGCONT), and so write bytes of its own into the zip
+/// stream: entries the script never made, under any name. The threat is accepted and recorded (README, "Known limits");
+/// closing it would run the zip in a fresh helper container with the workspace mounted read-only.
 /// </para>
 /// </summary>
 static class ZipArgv
@@ -50,20 +59,15 @@ static class ZipArgv
         out = sys.stdout.buffer
         def safe(name):
             return name.replace("\\", "_").replace(":", "_")
+        def text(name):
+            return os.fsencode(name).decode("utf-8", "replace")
         def names(fd):
             with os.scandir(fd) as it:
                 found = sorted(e.name for e in it)
-            kept = []
-            for name in found:
-                try:
-                    name.encode("utf-8")
-                except UnicodeEncodeError:
-                    continue
-                kept.append(name)
-            taken = {name for name in kept if safe(name) == name}
+            taken = {name for name in found if text(name) == name and safe(name) == name}
             pairs = []
-            for name in kept:
-                out = safe(name)
+            for name in found:
+                out = safe(text(name))
                 if out != name:
                     if out in taken:
                         stem, dot, ext = out.rpartition(".")

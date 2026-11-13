@@ -5,6 +5,8 @@
 #   crontab:  15 3 * * *  /srv/meshstead/deploy/backup.sh >> /srv/meshstead/backups/backup.log 2>&1
 # Backups go to <repo>/backups unless MESHSTEAD_BACKUP_DIR says otherwise.
 # Off-box copy: set MESHSTEAD_BACKUP_OFFBOX to an rsync destination (e.g. user@nas:/backups/meshstead/).
+# MESHSTEAD_BACKUP_DAYS and MESHSTEAD_BACKUP_OFFBOX are read from the environment, and when not set there from deploy/.env
+# (the app reads them from there too, so the delete dialogs and the backups agree).
 # An install that was called Porchlight may still set PORCHLIGHT_BACKUP_DIR / PORCHLIGHT_BACKUP_OFFBOX; they are
 # honoured until you rename them.
 # Each of the three is made on its own: one that fails leaves no half-written file, and does not stop the others, the
@@ -15,9 +17,31 @@ set -euo pipefail
 umask 077
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="${MESHSTEAD_BACKUP_DIR:-${PORCHLIGHT_BACKUP_DIR:-$(cd "$here/.." && pwd)/backups}}"
+# One setting from deploy/.env, the file compose reads: the last "KEY=value" line, an unquoted value cut at " #", one pair of
+# surrounding quotes removed. The file is never sourced, and only the keys asked for below are read.
+from_env_file() {
+  local key="$1" line value=""
+  [[ -r "$here/.env" ]] || return 0
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    if [[ "$line" =~ ^[[:space:]]*"$key"=(.*)$ ]]; then value="${BASH_REMATCH[1]}"; fi
+  done < "$here/.env"
+  value="${value%$'\r'}"
+  if [[ "$value" =~ ^\"([^\"]*)\"([[:space:]]+#.*)?[[:space:]]*$ || "$value" =~ ^\'([^\']*)\'([[:space:]]+#.*)?[[:space:]]*$ ]]; then
+    value="${BASH_REMATCH[1]}"
+  else
+    value="${value%%[[:space:]]#*}"
+    value="${value%"${value##*[![:space:]]}"}"
+  fi
+  printf '%s' "$value"
+}
+# The environment wins, then deploy/.env, which is where the app reads the same two settings from.
 offbox="${MESHSTEAD_BACKUP_OFFBOX:-${PORCHLIGHT_BACKUP_OFFBOX:-}}"
-days="${MESHSTEAD_BACKUP_DAYS:-14}"
-if [[ ! "$days" =~ ^[0-9]+$ ]] || (( 10#$days < 1 || 10#$days > 365 )); then
+[[ -n "$offbox" ]] || offbox="$(from_env_file MESHSTEAD_BACKUP_OFFBOX)"
+[[ -n "$offbox" ]] || offbox="$(from_env_file PORCHLIGHT_BACKUP_OFFBOX)"
+days="${MESHSTEAD_BACKUP_DAYS:-}"
+[[ -n "$days" ]] || days="$(from_env_file MESHSTEAD_BACKUP_DAYS)"
+days="${days:-14}"
+if [[ ! "$days" =~ ^[0-9]{1,3}$ ]] || (( 10#$days < 1 || 10#$days > 365 )); then
   echo "$(date -Is) MESHSTEAD_BACKUP_DAYS must be a whole number from 1 to 365; got '$days'" >&2
   exit 2
 fi
@@ -62,8 +86,10 @@ write "$keys" docker compose -f "$here/compose.yaml" run --rm --no-deps -T --ent
 write "$artifacts" docker compose -f "$here/compose.yaml" run --rm --no-deps -T --entrypoint sh core -c \
   'mkdir -m 0700 -p /data/artifacts && { tar --exclude="*.partial" -C /data -czf - artifacts; status=$?; [ "$status" -le 1 ] || exit "$status"; }'
 
-# Whatever failed above, the old ones are still pruned and what was made is still copied off the box.
-find "$dir" \( -name 'meshstead-*.dump' -o -name 'meshstead-keys-*.tar.gz' -o -name 'meshstead-artifacts-*.tar.gz' \) -mtime "+$days" -delete \
+# Whatever failed above, the old ones are still pruned and what was made is still copied off the box. A set is kept while it
+# is less than N days old, less two hours (the nightly run is a few minutes later than the one before): the last N nightly
+# sets stay and tonight's is never touched. (-mtime +N would keep a set up to two days longer than the dialog says.)
+find "$dir" \( -name 'meshstead-*.dump' -o -name 'meshstead-keys-*.tar.gz' -o -name 'meshstead-artifacts-*.tar.gz' \) -mmin "+$(( 10#$days * 1440 - 120 ))" -delete \
   || { failed=1; echo "$(date -Is) FAILED to prune old backups" >&2; }
 
 if [[ -n "$offbox" ]]; then

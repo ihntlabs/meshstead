@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Meshstead.Web;
 
 /// <summary>
@@ -8,6 +10,9 @@ public sealed class BackupSettings
 {
     public const string Section = "Meshstead:Backup";
 
+    /// <summary>The most days the backup scripts keep (they refuse a larger number, and so make no backup at all).</summary>
+    public const int MaxDays = 365;
+
     /// <summary>Days the nightly dumps are kept (<c>MESHSTEAD_BACKUP_DAYS</c>).</summary>
     public int Days { get; set; } = 14;
 
@@ -16,7 +21,7 @@ public sealed class BackupSettings
 
     /// <summary>
     /// Reads the section. <c>OffBox</c> is true only for a value that parses as true: compose passes an empty string when there
-    /// is no off-box copy. <c>Days</c> left out or empty is 14; anything else that is not a whole number of days from 1 stops
+    /// is no off-box copy. <c>Days</c> left out or empty is 14; anything else that is not a whole number of days from 1 to 365 (digits only) stops
     /// startup, since the dialog would otherwise state a number the backups do not keep.
     /// </summary>
     public static BackupSettings Read(IConfiguration config)
@@ -25,8 +30,9 @@ public sealed class BackupSettings
         var settings = new BackupSettings { OffBox = bool.TryParse(section["OffBox"], out var offBox) && offBox };
         if (section["Days"] is { Length: > 0 } days)
         {
-            if (!int.TryParse(days, out var n) || n < 1)
-                throw new InvalidOperationException($"{Section}:Days must be a whole number of days, at least 1.");
+            // Digits only, as the two backup scripts read it ("+7", " 7" and a number of more than three digits are not numbers there), and no more than they keep.
+            if (days.Length > 3 || !int.TryParse(days, NumberStyles.None, CultureInfo.InvariantCulture, out var n) || n < 1 || n > MaxDays)
+                throw new InvalidOperationException($"{Section}:Days must be a whole number of days from 1 to {MaxDays}.");
             settings.Days = n;
         }
         return settings;

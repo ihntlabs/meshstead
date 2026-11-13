@@ -12,7 +12,8 @@ namespace Meshstead.Sandbox;
 /// The script walks from <c>/workspace</c> with <c>os.scandir</c> on directory descriptors, each opened relative to its
 /// parent with <c>O_RDONLY | O_DIRECTORY | O_NOFOLLOW</c>. That open is the only thing that decides whether to descend: an
 /// entry that is not a regular file by <c>lstat</c> (<c>is_file(follow_symlinks=False)</c>, which is what is counted) is
-/// opened that way, and a link (<c>ELOOP</c>), a FIFO, a socket or a device (<c>ENOTDIR</c>) is refused by the open itself,
+/// opened that way, and a link (<c>ENOTDIR</c> or <c>ELOOP</c>: the kernel answers <c>ENOTDIR</c> for <c>O_DIRECTORY | O_NOFOLLOW</c> on a
+/// link), a FIFO, a socket or a device (<c>ENOTDIR</c>) is refused by the open itself,
 /// before anything is read or waited for. So a link is never followed, whether it was a link when scandir listed it or was
 /// swapped in after, and it can neither lead the walk out of the workspace nor be counted twice. A folder it cannot open
 /// or read is skipped. It stops at the entry after the cap and says so. <c>-I -S</c> as <see cref="ExportArgv"/> has it:
