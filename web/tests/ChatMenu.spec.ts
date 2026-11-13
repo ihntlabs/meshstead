@@ -79,11 +79,12 @@ afterEach(() => {
 })
 
 describe('ChatMenu', () => {
-  it('the_starter_sees_delete_and_everyone_else_sees_hide', async () => {
+  it('anyone_who_may_delete_a_chat_is_offered_hide_as_well_and_everyone_else_only_hide', async () => {
     stubFetch({})
     const starter = mountMenu(thread('t1', { canDelete: true }))
     await openMenu(starter.w, 'Chat t1')
-    expect(menuItems()).toEqual(['Delete this chat'])
+    // Hide first, Delete after it as the destructive item.
+    expect(menuItems()).toEqual(['Hide for me', 'Delete this chat'])
     starter.w.unmount()
     wrappers.pop()
     document.body.innerHTML = ''
@@ -91,6 +92,22 @@ describe('ChatMenu', () => {
     const member = mountMenu(thread('t2', { canDelete: false }))
     await openMenu(member.w, 'Chat t2')
     expect(menuItems()).toEqual(['Hide for me'])
+  })
+
+  it('hiding_a_chat_one_may_delete_hides_it_for_this_person_only', async () => {
+    const calls = stubFetch({ 'PUT /api/threads/t1/hidden': { status: 204 } })
+    const success = vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const { w, chat } = mountList([thread('t1', { canDelete: true }), thread('t2')])
+    await openMenu(w, 'Chat t1')
+    menuItem('Hide for me').click()
+    await settle()
+    expect(calls).toEqual(['PUT /api/threads/t1/hidden'])
+    expect(chat.threads.map((t) => t.id)).toEqual(['t2'])
+    expect(w.text()).not.toContain('Chat t1')
+    expect(success).toHaveBeenCalledWith('Chat hidden. It is under Hidden.')
+    // Nothing was deleted, and no delete question was opened.
+    expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual([])
+    expect(dialog()).toBeNull()
   })
 
   it('hiding_takes_the_chat_off_the_list_for_this_person', async () => {
