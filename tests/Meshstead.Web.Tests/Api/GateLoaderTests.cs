@@ -321,11 +321,30 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
     private const string ThreadTable = ChatTable;
 
+    /// <summary>
+    /// A person of another org, listed in the org's room straight in the store. No endpoint can do this (people are only added
+    /// through org-checked lists, and a person's org never changes), so it pins the member gate's org clause on its own: it is
+    /// in the room, the room is not gone, and only <c>room.OrgId == caller.OrgId</c> refuses them. A second org cannot be set up
+    /// through the API (setup answers 409 once any org exists), so the person is stored as <c>a_transfer_target_who_is_...</c> does.
+    /// </summary>
+    private async Task<Guid> StrangerInTheRoomAsync(Org org)
+    {
+        var stranger = Guid.NewGuid();
+        await using var s = f.Host.DocumentStore().LightweightSession();
+        s.Store(new Person { Id = stranger, OrgId = Guid.NewGuid(), Role = OrgRole.Admin, DisplayName = "Stranger" });
+        var room = (await s.LoadAsync<Room>(org.Room)).ShouldNotBeNull();
+        room.People.Add(stranger);
+        s.Store(room);
+        await s.SaveChangesAsync();
+        return stranger;
+    }
+
     [Fact]
     public async Task the_room_member_gate_lets_a_member_in_with_the_room_and_refuses_anyone_else_with_an_empty_404()
     {
         var org = await OrgAsync();
         var gone = await f.CreateSharedRoomAsync(org.Owner, "Room being deleted", [org.Owner, org.Member], ["jules"]);
+        var stranger = await StrangerInTheRoomAsync(org);
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
             var deleting = (await s.LoadAsync<Room>(gone)).ShouldNotBeNull();
@@ -334,16 +353,19 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
 
-        // Refused: someone in the org but not in the room, a member of a room that is being deleted, and a room that does not exist.
+        // Refused: someone in the org but not in the room, a member of a room that is being deleted, a room that does not exist,
+        // and someone of another org listed in the room (the org clause alone refuses them).
         var (outsider, outsiderRoom, outsiderCaller, outsiderReads) = await MemberLoadAsync(org.Room, org.Outsider);
         var (inGone, goneRoom, goneCaller, goneReads) = await MemberLoadAsync(gone, org.Member);
         var (missing, missingRoom, missingCaller, missingReads) = await MemberLoadAsync(Guid.NewGuid(), org.Member);
+        var (elsewhere, elsewhereRoom, elsewhereCaller, elsewhereReads) = await MemberLoadAsync(org.Room, stranger);
 
         foreach (var (result, room, caller, who, reads) in new[]
                  {
                      (outsider, outsiderRoom, outsiderCaller, org.Outsider, outsiderReads),
                      (inGone, goneRoom, goneCaller, org.Member, goneReads),
                      (missing, missingRoom, missingCaller, org.Member, missingReads),
+                     (elsewhere, elsewhereRoom, elsewhereCaller, stranger, elsewhereReads),
                  })
         {
             result.ShouldBeOfType<NotFound>("an empty 404, never a 403: a room the caller is not in is as good as absent");
@@ -381,10 +403,13 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
 
-        // Refused: an outsider asking for the owner's chat; a member asking for a chat of a room they are not in; a closed chat;
-        // a chat that does not exist.
+        var stranger = await StrangerInTheRoomAsync(org);
+
+        // Refused: an outsider asking for the owner's chat; a member asking for a chat of a room they are not in; someone of
+        // another org listed in the chat's room (the org clause alone refuses them); a closed chat; a chat that does not exist.
         var (outsider, outsiderRoom, outsiderCaller, outsiderReads) = await ThreadMemberLoadAsync(org.OwnerThread, org.Outsider);
         var (notInRoom, notInRoomRoom, notInRoomCaller, notInRoomReads) = await ThreadMemberLoadAsync(otherThread, org.Member);
+        var (elsewhere, elsewhereRoom, elsewhereCaller, elsewhereReads) = await ThreadMemberLoadAsync(org.OwnerThread, stranger);
         var (inClosed, closedRoom, closedCaller, closedReads) = await ThreadMemberLoadAsync(closed, org.Member);
         var (missing, missingRoom, missingCaller, missingReads) = await ThreadMemberLoadAsync(Guid.NewGuid(), org.Member);
 
@@ -392,6 +417,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
                  {
                      (outsider, outsiderRoom, outsiderCaller, org.Outsider, outsiderReads, true),
                      (notInRoom, notInRoomRoom, notInRoomCaller, org.Member, notInRoomReads, true),
+                     (elsewhere, elsewhereRoom, elsewhereCaller, stranger, elsewhereReads, true),
                      // A chat that is closed, or absent, answers before its room is looked at.
                      (inClosed, closedRoom, closedCaller, org.Member, closedReads, false),
                      (missing, missingRoom, missingCaller, org.Member, missingReads, false),

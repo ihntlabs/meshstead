@@ -198,6 +198,28 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task an_outsider_is_refused_a_send_away_without_waiting_for_the_chats_lock()
+    {
+        // The gate decides before the lock is asked for: a caller who may not act never waits behind a turn holding the chat, so
+        // the 404 comes back as fast as an absent chat's (no timing tells them the chat is there and busy). Gus is not in G.
+        var fam = await FamilyAsync();
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        _ = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+
+        var refused = f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Gus);
+            s.Post.Url($"/api/threads/{fam.GThread}/agents/jules/send-away");
+            s.StatusCodeShouldBe(404);
+        });
+        await EventuallyAsync(async () => refused.IsCompleted || await WaitingOnALockAsync() > 0, "the refusal, or a wait on the lock");
+
+        refused.IsCompleted.ShouldBeTrue("the gate refuses before the lock is asked for");
+        await holder.DisposeAsync();
+        await refused;
+    }
+
+    [Fact]
     public async Task deleting_a_chat_stops_its_running_turn_and_drops_the_late_result()
     {
         var fam = await FamilyAsync("held_tool");

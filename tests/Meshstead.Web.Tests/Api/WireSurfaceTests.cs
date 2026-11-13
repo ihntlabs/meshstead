@@ -189,6 +189,9 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PostLeave: s.Post.Url($"/api/rooms/{room}/leave"); break;
             case Route.PostThreads: s.Post.Json(new { title = new string('t', 201) }).ToUrl($"/api/rooms/{room}/threads"); break;
             // The archived room also refuses a start (409), as does the title: a caller who is refused at the gate is told neither.
+            // Only this row has an archived room, so it alone catches a loader that checks Archived before membership (a 409 to an
+            // outsider, which tells them the room exists). A Validate declared before LoadAsync is caught by the PostThreads row
+            // as well: a refused caller's Validate always gets a null room, so both rows answer 500 then.
             case Route.PostThreadsToAnArchivedRoom: s.Post.Json(new { title = new string('t', 201) }).ToUrl($"/api/rooms/{room}/threads"); break;
             case Route.PostMessages: s.Post.Json(new { text = "" }).ToUrl($"/api/threads/{thread}/messages"); break;
             case Route.PostSendAway: s.Post.Url($"/api/threads/{thread}/agents/jules/send-away"); break;
