@@ -790,6 +790,61 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s => { s.AsPerson(org.OtherAdmin); s.Get.Url($"/api/admin/rooms/{mine}/threads"); s.StatusCodeShouldBe(404); });
     }
 
+    [Fact]
+    public async Task the_admin_chat_list_holds_only_this_rooms_open_chats_newest_first()
+    {
+        var org = await OrgAsync();
+        var second = await f.StartThreadAsync(org.Owner, org.Room, "Second");
+        var third = await f.StartThreadAsync(org.Starter, org.Room, "Third");
+        // Chats the list must leave out: another shared room's, a private room's (both of this org), and a chat of this room that is closed.
+        var other = await f.CreateSharedRoomAsync(org.Owner, "Other room", [org.Owner, org.Member], ["jules"]);
+        await f.StartThreadAsync(org.Owner, other, "Another room's chat");
+        var mine = await f.PrivateRoomAsync(org.Owner);
+        await f.StartThreadAsync(org.Owner, mine, "Private chat");
+        var closed = await f.StartThreadAsync(org.Owner, org.Room, "Closed chat");
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var stream = await s.Events.FetchForExclusiveWriting<ConversationThread>(closed);
+            ThreadCloser.Close(stream, org.Owner, DateTimeOffset.UtcNow).ShouldBeTrue();
+            await s.SaveChangesAsync();
+        }
+
+        var r = await f.Host.Scenario(s => { s.AsPerson(org.OtherAdmin); s.Get.Url($"/api/admin/rooms/{org.Room}/threads"); s.StatusCodeShouldBe(200); });
+        var rows = JsonSerializer.Deserialize<List<AdminThreadRow>>(await r.ReadAsTextAsync(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+
+        // Exactly this room's three open chats, started in the order first, second, third: newest first, with no ignoreOrder.
+        rows.Select(x => x.Id).ShouldBe([third, second, org.Thread]);
+    }
+
+    public enum NotAnAdmin { OwnerInPeople, OwnerNotInPeople, Member, Outsider }
+
+    [Theory]
+    [InlineData(NotAnAdmin.OwnerInPeople)]
+    [InlineData(NotAnAdmin.OwnerNotInPeople)]
+    [InlineData(NotAnAdmin.Member)]
+    [InlineData(NotAnAdmin.Outsider)]
+    public async Task the_admin_chat_list_is_an_empty_403_for_anyone_who_is_not_an_admin(NotAnAdmin who)
+    {
+        var org = await OrgAsync();
+        if (who is NotAnAdmin.OwnerNotInPeople)
+        {
+            // Straight into the store: the owner of a room who is no longer listed in it.
+            await using var s = f.Host.DocumentStore().LightweightSession();
+            var room = (await s.LoadAsync<Room>(org.Room))!;
+            room.People.Remove(org.Owner);
+            s.Store(room);
+            await s.SaveChangesAsync();
+        }
+        // The owner, with or without a place in People, is allowed by the managed gate and the outsider is not: only the policy refuses
+        // them all alike, so the policy is what these rows pin (the member is refused by the gate too).
+        var caller = who switch { NotAnAdmin.Member => org.Member, NotAnAdmin.Outsider => org.Outsider, _ => org.Owner };
+
+        var r = await f.Host.Scenario(s => { s.AsPerson(caller); s.Get.Url($"/api/admin/rooms/{org.Room}/threads"); s.IgnoreStatusCode(); });
+
+        r.Context.Response.StatusCode.ShouldBe(403);
+        (await r.ReadAsTextAsync()).ShouldBe("");
+    }
+
     public enum Unlistable { NoSuchRoom, PrivateRoom, RoomOfAnotherOrg, RoomBeingDeleted }
 
     [Theory]
