@@ -538,7 +538,8 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
 
         // The second ask stages only the erase it sends again. Its commit is refused as a lost race, which the asked-again branch
         // answers as the first branch does: from the record, with what it published dropped.
-        f.CommitFailure.ArmCommit(_ => true);
+        // A commit that changes no room and no chat's record: the erase's own commits do, so only the endpoint's can match.
+        f.CommitFailure.ArmCommit(u => !u.AllChangedFor<Room>().Any() && !u.AllChangedFor<ThreadDeletion>().Any());
         var again = await DeleteAsync(org.Owner, org.Room);
 
         f.CommitFailure.Fired.ShouldBe(1, "the asked-again commit was the one that lost");

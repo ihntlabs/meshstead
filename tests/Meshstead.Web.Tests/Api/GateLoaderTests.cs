@@ -40,10 +40,17 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         return new Org(admin, owner, member, outsider, room);
     }
 
-    private async Task<(IResult Result, RoomDeleteAsk Ask)> DeleteLoadAsync(Guid room, Guid person)
+    private const string ChatTable = "mt_doc_conversationthread";
+    private const string RoomTable = "mt_doc_room";
+
+    /// <summary>The loader's answer, and (in <paramref name="reads"/>) every command it ran: what it read, not only what it returned.</summary>
+    private async Task<(IResult Result, RoomDeleteAsk Ask, QueryCounter Reads)> DeleteLoadAsync(Guid room, Guid person)
     {
+        var reads = new QueryCounter();
         await using var q = f.Query();
-        return await DeleteRoomEndpoint.LoadAsync(room, Principal(person), q, CancellationToken.None);
+        q.Logger = reads;
+        var (result, ask) = await DeleteRoomEndpoint.LoadAsync(room, Principal(person), q, CancellationToken.None);
+        return (result, ask, reads);
     }
 
     [Fact]
@@ -51,8 +58,8 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var org = await OrgAsync();
 
-        var (member, memberAsk) = await DeleteLoadAsync(org.Room, org.Member);
-        var (outsider, outsiderAsk) = await DeleteLoadAsync(org.Room, org.Outsider);
+        var (member, memberAsk, memberReads) = await DeleteLoadAsync(org.Room, org.Member);
+        var (outsider, outsiderAsk, outsiderReads) = await DeleteLoadAsync(org.Room, org.Outsider);
 
         member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
         outsider.ShouldBeOfType<NotFound>();
@@ -64,9 +71,16 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             ask.Asked.ShouldBeNull();
         }
 
+        // What it read, not only what it holds: no command touched the chats before the gate decided.
+        memberReads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
+        memberReads.Touched(ChatTable).ShouldBeFalse("a refused member is not counted any chats");
+        outsiderReads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
+        outsiderReads.Touched(ChatTable).ShouldBeFalse("a refused outsider is not counted any chats");
+
         // Control: the owner is let through, with the room and its two chats counted.
-        var (owner, ownerAsk) = await DeleteLoadAsync(org.Room, org.Owner);
+        var (owner, ownerAsk, ownerReads) = await DeleteLoadAsync(org.Room, org.Owner);
         (owner is WolverineContinue).ShouldBeTrue();
+        ownerReads.Touched(ChatTable).ShouldBeTrue("once allowed, the chats are counted");
         ownerAsk.Room.ShouldNotBeNull().Id.ShouldBe(org.Room);
         ownerAsk.Chats.ShouldBe(2);
         ownerAsk.Asked.ShouldBeNull();
@@ -83,13 +97,19 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
 
-        var (asker, askerAsk) = await DeleteLoadAsync(org.Room, org.Member);
-        var (admin, adminAsk) = await DeleteLoadAsync(org.Room, org.Admin);
-        var (other, otherAsk) = await DeleteLoadAsync(org.Room, org.Owner);
+        var (asker, askerAsk, askerReads) = await DeleteLoadAsync(org.Room, org.Member);
+        var (admin, adminAsk, adminReads) = await DeleteLoadAsync(org.Room, org.Admin);
+        var (other, otherAsk, otherReads) = await DeleteLoadAsync(org.Room, org.Owner);
 
         (asker is WolverineContinue).ShouldBeTrue("the person who asked");
         (admin is WolverineContinue).ShouldBeTrue("an admin of the org");
         other.ShouldBeOfType<NotFound>("not the asker and not an admin: 404, though they own the room");
+        foreach (var reads in new[] { askerReads, adminReads, otherReads })
+        {
+            reads.Touched("mt_doc_roomdeletion").ShouldBeTrue("the earlier record is the gate's first read");
+            reads.Touched(RoomTable).ShouldBeFalse("the room gate is not consulted, so the room is not read");
+            reads.Touched(ChatTable).ShouldBeFalse();
+        }
         foreach (var ask in new[] { askerAsk, adminAsk, otherAsk })
         {
             ask.Asked.ShouldNotBeNull().RequestedBy.ShouldBe(org.Member);

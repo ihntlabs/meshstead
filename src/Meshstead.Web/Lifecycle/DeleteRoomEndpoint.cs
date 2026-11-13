@@ -57,7 +57,6 @@ public static class DeleteRoomEndpoint
     public static async Task<IResult> Delete([NotBody] RoomDeleteAsk ask, IDocumentSession session, IDocumentStore store, IMessageBus bus,
         TimeProvider clock, CancellationToken ct)
     {
-        // What each branch publishes goes through the bus before the commit, so it is in the commit's outbox.
         IResult answer;
         Guid roomId;
         if (ask.Asked is { } asked)

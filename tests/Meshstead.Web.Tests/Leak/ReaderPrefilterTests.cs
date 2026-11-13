@@ -279,18 +279,4 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         await using var scope = f.Host.Services.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>().GetAsync(new OrgId(thread.OrgId), default);
     }
-
-    /// <summary>Counts the database round trips a session makes.</summary>
-    private sealed class QueryCounter : IMartenSessionLogger
-    {
-        public int Commands { get; private set; }
-        public void LogSuccess(NpgsqlCommand command) => Commands++;
-        public void LogFailure(NpgsqlCommand command, Exception ex) => Commands++;
-        public void LogSuccess(NpgsqlBatch batch) => Commands++;
-        public void LogFailure(NpgsqlBatch batch, Exception ex) => Commands++;
-        public void LogFailure(Exception ex, string message) { }
-        public void RecordSavedChanges(IDocumentSession session, Marten.Services.IChangeSet commit) { }
-        public void OnBeforeExecute(NpgsqlCommand command) { }
-        public void OnBeforeExecute(NpgsqlBatch batch) { }
-    }
 }
