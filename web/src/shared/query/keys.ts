@@ -75,6 +75,8 @@ export const keys = {
     threadLoss: (id: string, workspace: boolean) => ['lifecycle', 'thread-loss', id, workspace] as const,
     /** What deleting a room would lose, for one viewer. */
     roomLoss: (id: string) => ['lifecycle', 'room-loss', id] as const,
+    /** The chats in one room that the viewer has hidden for themselves. */
+    hiddenThreads: (roomId: string) => ['lifecycle', 'hidden-threads', roomId] as const,
     /** A room's notices, newest first. */
     notices: (roomId: string) => ['lifecycle', 'notices', roomId] as const,
   },

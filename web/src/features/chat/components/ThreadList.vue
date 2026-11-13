@@ -1,12 +1,19 @@
 <script setup lang="ts">
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Plus } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
+import { ApiError } from '@/shared/api/client'
 import { plainTitle } from '@/shared/lib/plainTitle'
 import { shortWhen } from '@/shared/lib/time'
 import { cn } from '@/shared/lib/utils'
+import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
+import { listHiddenThreads, listThreads, unhideThread } from '../api'
 import { useChat } from '../store'
 import type { Thread } from '../types'
+import ChatMenu from './ChatMenu.vue'
 
 /** `loading`: this room's conversations are being fetched, so the list shows its skeleton. */
 defineProps<{ loading?: boolean }>()
@@ -19,6 +26,26 @@ function listeners(thread: Thread): string {
   return list.map((l) => chat.agentName(l.agent)).join(', ')
 }
 const answering = (thread: Thread) => chat.answering && thread.id === chat.currentThreadId
+
+const queryClient = useQueryClient()
+/** `Hidden` lists the chats this person has hidden from their own list, each with a way to bring it back. */
+const showHidden = ref(false)
+watch(() => chat.currentRoomId, () => { showHidden.value = false })
+const hiddenQuery = useQuery({
+  queryKey: computed(() => keys.lifecycle.hiddenThreads(chat.currentRoomId ?? '')),
+  queryFn: () => listHiddenThreads(chat.currentRoomId!),
+  enabled: computed(() => showHidden.value && chat.currentRoomId !== null),
+})
+const hidden = computed(() => hiddenQuery.data.value ?? [])
+
+const unhide = useMutation({
+  mutationFn: (thread: Thread) => unhideThread(thread.id),
+  onSuccess: async () => {
+    void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
+    if (chat.currentRoomId) chat.threads = await listThreads(chat.currentRoomId)
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not unhidden.'),
+})
 </script>
 
 <template>
@@ -27,18 +54,31 @@ const answering = (thread: Thread) => chat.answering && thread.id === chat.curre
       <Plus data-icon="inline-start" />
       New conversation
     </Button>
+    <div class="flex gap-1" role="group" aria-label="Which conversations">
+      <Button type="button" size="sm" :variant="showHidden ? 'ghost' : 'secondary'" :aria-pressed="!showHidden" @click="showHidden = false">Conversations</Button>
+      <Button type="button" size="sm" :variant="showHidden ? 'secondary' : 'ghost'" :aria-pressed="showHidden" @click="showHidden = true">Hidden</Button>
+    </div>
     <div v-if="loading && !chat.threads.length" class="flex flex-col gap-1" aria-busy="true" aria-label="Loading conversations">
       <div v-for="n in 4" :key="n" class="flex flex-col gap-2 px-3 py-2.5">
         <Skeleton class="h-4" :style="{ width: `${92 - n * 12}%` }" />
         <Skeleton class="h-3 w-16" />
       </div>
     </div>
+    <template v-else-if="showHidden">
+      <ul class="flex flex-col gap-1" aria-label="Hidden conversations">
+        <li v-for="thread in hidden" :key="thread.id" class="flex min-h-12 items-center gap-2 rounded-xl px-3 py-2.5">
+          <span class="line-clamp-2 min-w-0 flex-1 text-[0.95rem] font-semibold text-foreground">{{ plainTitle(thread.title) }}</span>
+          <Button type="button" size="sm" variant="outline" :disabled="unhide.isPending.value" @click="unhide.mutate(thread)">Unhide</Button>
+        </li>
+      </ul>
+      <p v-if="!hiddenQuery.isPending.value && !hidden.length" class="px-3 text-sm text-muted-foreground">You have not hidden any conversations here.</p>
+    </template>
     <template v-else>
       <ul class="flex flex-col gap-1" aria-label="Conversations">
-        <li v-for="thread in chat.threads" :key="thread.id">
+        <li v-for="thread in chat.threads" :key="thread.id" class="relative">
           <button
             :class="cn(
-              'flex min-h-12 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2.5 text-left transition-[background-color,box-shadow]',
+              'flex min-h-12 w-full flex-col items-start gap-0.5 rounded-xl py-2.5 pr-12 pl-3 text-left transition-[background-color,box-shadow]',
               thread.id === chat.currentThreadId ? 'bg-card shadow-[inset_3px_0_0_var(--primary),var(--shadow-soft)]' : 'hover:bg-card/70',
             )"
             :aria-current="thread.id === chat.currentThreadId ? 'page' : undefined"
@@ -51,6 +91,7 @@ const answering = (thread: Thread) => chat.answering && thread.id === chat.curre
               <span v-else-if="listeners(thread)" class="flex min-w-0 items-center gap-1.5"><i class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /><span class="truncate">{{ listeners(thread) }} listening</span></span>
             </span>
           </button>
+          <div class="absolute top-1.5 right-1.5"><ChatMenu :thread="thread" /></div>
         </li>
       </ul>
       <p v-if="!chat.threads.length" class="px-3 text-sm text-muted-foreground">No conversations here yet. Start one below or with the button above.</p>

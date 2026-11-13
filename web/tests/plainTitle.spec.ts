@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import ThreadList from '@/features/chat/components/ThreadList.vue'
 import { useChat } from '@/features/chat/store'
 import { plainTitle } from '@/shared/lib/plainTitle'
+import { queryPlugin, testQueryClient } from './helpers'
 
 describe('plainTitle', () => {
   it('drops_bold_italics_and_strikethrough_marks', () => {
@@ -45,10 +46,12 @@ describe('plainTitle', () => {
 
 describe('ThreadList', () => {
   it('shows_a_bold_title_without_asterisks', () => {
-    setActivePinia(createPinia())
+    const pinia = createPinia()
+    setActivePinia(pinia)
     const chat = useChat()
     chat.threads = [{ id: 't1', title: 'Here is the **deploy plan**', startedAt: '2026-11-11T19:47:00Z', listening: [], canDelete: false }]
-    const wrapper = mount(ThreadList)
+    // Each row's menu uses Vue Query, so the list needs a client.
+    const wrapper = mount(ThreadList, { global: { plugins: [pinia, queryPlugin(testQueryClient())] } })
     expect(wrapper.text()).toContain('Here is the deploy plan')
     expect(wrapper.text()).not.toContain('*')
   })
