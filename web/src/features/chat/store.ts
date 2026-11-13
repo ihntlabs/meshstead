@@ -4,6 +4,7 @@ import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { queryClient } from '@/shared/query/client'
+import { keys } from '@/shared/query/keys'
 import { createHub } from '@/shared/realtime/hub'
 import * as chatApi from './api'
 import type {
@@ -54,8 +55,13 @@ export const useChat = defineStore('chat', () => {
   const threads = ref<Thread[]>([])
   const currentRoomId = ref<string | null>(null)
   const currentThreadId = ref<string | null>(null)
-  /** A room or chat we had open was deleted: the page with it open navigates away. `threadId` null means the whole room is gone. */
-  const departed = ref<{ roomId: string; threadId: string | null; at: number } | null>(null)
+  /**
+   * A room or chat we had open was deleted: the page with it open navigates away. `threadId` null means the whole room is gone.
+   * `own` says this person is the one who deleted it, whose delete flow already says so: the page adds no notice of its own.
+   */
+  const departed = ref<{ roomId: string; threadId: string | null; at: number; own?: boolean } | null>(null)
+  /** Deletes this person has sent and not yet seen come back, as `thread:<id>` or `room:<id>`; see `beginSelfDelete`. */
+  const selfDeleting = new Set<string>()
   const messages = ref<ChatMessage[]>([])
   const typing = ref<Typing[]>([])
   const approvals = ref<Approval[]>([])
@@ -141,7 +147,7 @@ export const useChat = defineStore('chat', () => {
   /** True while an agent is answering in the open thread. */
   const answering = computed(() => typing.value.length > 0)
   /** The composer stays usable during and after a turn: new messages queue behind the running turn. */
-  const composerDisabled = computed(() => sending.value || (!currentThreadId.value && !currentRoomId.value))
+  const composerDisabled = computed(() => sending.value || (!currentThreadId.value && !currentRoomId.value) || currentRoom.value?.archivedAt != null)
 
   // --- hub events -----------------------------------------------------------------------------
 
@@ -357,17 +363,30 @@ export const useChat = defineStore('chat', () => {
     threads.value = threads.value.filter((t) => t.id !== threadId)
   }
 
+  /**
+   * Marks a delete this person is about to send, before it is sent: the hub's event can beat the HTTP response, and
+   * whichever of the two arrives first raises `departed`, which must already know the person asked for it.
+   */
+  function beginSelfDelete(kind: 'thread' | 'room', id: string) {
+    selfDeleting.add(`${kind}:${id}`)
+  }
+  /** The delete came back (done or refused): the mark has served, whether or not a departure used it. */
+  function endSelfDelete(kind: 'thread' | 'room', id: string) {
+    selfDeleting.delete(`${kind}:${id}`)
+  }
+
   /** A chat is gone to everyone: drop it from the list, and if it was the open one, close it and tell the page to come back to its room. */
   async function onThreadDeleted(e: ThreadDeletedEvent) {
     removeThread(e.threadId)
     if (currentThreadId.value !== e.threadId) return
-    departed.value = { roomId: e.roomId, threadId: e.threadId, at: Date.now() }
+    departed.value = { roomId: e.roomId, threadId: e.threadId, at: Date.now(), own: selfDeleting.has(`thread:${e.threadId}`) }
     await openThread(null)
   }
 
   /** A shared room changed: it is told to every member (before and after the change) and its owner, so the directory is re-read, and the open room's thread list too. */
   async function onRoomChanged(e: RoomChangedEvent) {
     void loadDirectory()
+    void queryClient.invalidateQueries({ queryKey: keys.lifecycle.notices(e.roomId) })
     if (e.roomId === currentRoomId.value) void refreshListening()
   }
 
@@ -375,7 +394,7 @@ export const useChat = defineStore('chat', () => {
   async function onRoomDeleted(e: RoomDeletedEvent) {
     void loadDirectory()
     if (e.roomId !== currentRoomId.value) return
-    departed.value = { roomId: e.roomId, threadId: null, at: Date.now() }
+    departed.value = { roomId: e.roomId, threadId: null, at: Date.now(), own: selfDeleting.has(`room:${e.roomId}`) }
     await openThread(null)
     currentRoomId.value = null
     threads.value = []
@@ -598,7 +617,7 @@ export const useChat = defineStore('chat', () => {
     rooms, people, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
-    onThreadDeleted, onRoomChanged, onRoomDeleted, removeThread,
+    onThreadDeleted, onRoomChanged, onRoomDeleted, removeThread, beginSelfDelete, endSelfDelete,
     parts, onTurnPart,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,

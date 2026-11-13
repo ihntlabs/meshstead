@@ -145,6 +145,7 @@ watch(
             </div>
           </template>
         </template>
+        <slot name="end" />
       </div>
     </div>
     <div class="relative bg-gradient-to-t from-background from-70% to-background/0">
@@ -169,7 +170,7 @@ watch(
           :agents="mentionable"
           :disabled="chat.composerDisabled"
           :busy="chat.sending"
-          :placeholder="chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
+          :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
           @send="(text) => emit('send', text)"
         />
       </div>

@@ -1,0 +1,244 @@
+<script setup lang="ts">
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { Ellipsis } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
+import { useSession } from '@/features/auth/store'
+import { ApiError } from '@/shared/api/client'
+import { keys } from '@/shared/query/keys'
+import { Button } from '@/shared/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
+import { Input } from '@/shared/ui/input'
+import { deleteRoom, leaveRoom, renameRoom, roomDownloadUrl, roomLoss, setRoomPeople, transferRoom } from '../api'
+import { useArchiveRestore } from '../lib/roomActions'
+import { useChat } from '../store'
+import type { Room } from '../types'
+import DeleteDialog from './DeleteDialog.vue'
+import HandOnDialog from './HandOnDialog.vue'
+import RoomNotices from './RoomNotices.vue'
+import RoomPeopleDialog from './RoomPeopleDialog.vue'
+
+/**
+ * The actions on one shared room, each only for someone allowed it: whoever looks after the room (`canManage`) may rename it,
+ * change its people, hand it on, archive or restore it and delete it; every member may leave. The owner's Leave asks who
+ * should look after the room first. `left`: this person is no longer in the room, so the page should take them home.
+ */
+const props = defineProps<{ room: Room }>()
+const emit = defineEmits<{ left: [roomId: string] }>()
+const chat = useChat()
+const session = useSession()
+const queryClient = useQueryClient()
+
+const me = computed(() => session.me?.personId ?? null)
+const isMember = computed(() => me.value !== null && props.room.people.includes(me.value))
+const isOwner = computed(() => me.value !== null && props.room.owner === me.value)
+const archived = computed(() => props.room.archivedAt !== null)
+/** Who the room could be handed to: a member who is not a guest and does not already look after it. */
+const candidates = computed(() => chat.people.filter((p) => props.room.people.includes(p.id) && p.id !== me.value && p.id !== props.room.owner && p.role !== 'Guest'))
+
+const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback)
+/** The room, the directory and what the room menus read are all read again after a change. */
+function refresh() {
+  void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
+  void chat.loadDirectory()
+}
+
+type Asking = 'rename' | 'people' | 'hand' | 'leave' | 'delete' | null
+const asking = ref<Asking>(null)
+const close = () => (asking.value = null)
+
+const { archive, restore } = useArchiveRestore(() => props.room.id)
+
+// --- rename -----------------------------------------------------------------------------------
+const name = ref('')
+watch(asking, (now) => {
+  if (now === 'rename') name.value = props.room.name
+})
+const rename = useMutation({
+  mutationFn: () => renameRoom(props.room.id, name.value.trim()),
+  onSuccess: () => {
+    refresh()
+    close()
+    toast.success('Room renamed.')
+  },
+  onError: (e) => toast.error(message(e, 'The room was not renamed.')),
+})
+
+// --- people -----------------------------------------------------------------------------------
+const changePeople = useMutation({
+  mutationFn: (people: string[]) => setRoomPeople(props.room.id, people),
+  onSuccess: () => {
+    refresh()
+    close()
+    toast.success('People updated. Anyone removed can no longer see this room.')
+  },
+  onError: (e) => toast.error(message(e, 'The people were not updated.')),
+})
+
+// --- hand on, and leave -----------------------------------------------------------------------
+const handOver = useMutation({
+  mutationFn: (personId: string) => transferRoom(props.room.id, personId),
+  onSuccess: () => {
+    refresh()
+    close()
+    toast.success('Handed over.')
+  },
+  onError: (e) => toast.error(message(e, 'The room was not handed over.')),
+})
+
+function afterLeaving() {
+  refresh()
+  close()
+  toast.success(`You left ${props.room.name}.`)
+  emit('left', props.room.id)
+}
+/** A member who is not the owner just leaves. */
+const leave = useMutation({
+  mutationFn: () => leaveRoom(props.room.id),
+  onSuccess: afterLeaving,
+  onError: (e) => toast.error(message(e, 'You did not leave the room.')),
+})
+/** The owner hands the room on first; leaving is only tried once someone has been handed it. */
+const handOnAndLeave = useMutation({
+  mutationFn: async (personId: string) => {
+    await transferRoom(props.room.id, personId)
+    await leaveRoom(props.room.id)
+  },
+  onSuccess: afterLeaving,
+  onError: (e) => {
+    toast.error(message(e, 'You did not leave the room.'))
+    // The hand-over may have happened even though leaving did not.
+    refresh()
+  },
+})
+function startLeaving() {
+  if (isOwner.value) asking.value = 'leave'
+  else leave.mutate()
+}
+
+// --- delete -----------------------------------------------------------------------------------
+// What deleting would lose is asked only once the question is open. A 404 is the server declining to count for someone who
+// looks after the room without being in it: that is no counts (null), not a failed read. Anything else is a failed read.
+const loss = useQuery({
+  queryKey: computed(() => keys.lifecycle.roomLoss(props.room.id)),
+  queryFn: async () => {
+    try {
+      return await roomLoss(props.room.id)
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null
+      throw e
+    }
+  },
+  enabled: computed(() => asking.value === 'delete'),
+})
+watch(
+  () => loss.isError.value,
+  (failed) => {
+    if (failed) toast.error("What deleting this room removes couldn't be read.")
+  },
+)
+const countsWithheld = computed(() => loss.isSuccess.value && loss.data.value === null)
+
+const remove = useMutation({
+  mutationFn: () => {
+    // Before the request: the hub may announce the delete before the reply, and the page must know it was asked for.
+    chat.beginSelfDelete('room', props.room.id)
+    return deleteRoom(props.room.id)
+  },
+  onSuccess: () => {
+    // Gone to everyone at once: leave it now rather than when the erase finishes (the hub's later event finds nothing to do).
+    void chat.onRoomDeleted({ roomId: props.room.id, threadId: null })
+    void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
+    close()
+    toast.success('Room deleted.')
+  },
+  onError: (e) => toast.error(message(e, 'The room was not deleted.')),
+  onSettled: () => chat.endSelfDelete('room', props.room.id),
+})
+
+function archiveInstead() {
+  archive.mutate(undefined, { onSuccess: close })
+}
+</script>
+
+<template>
+  <!-- A private room belongs to the pair and has nothing to look after. -->
+  <template v-if="room.kind === 'Shared'">
+    <DropdownMenu :modal="false">
+      <DropdownMenuTrigger as-child>
+        <Button type="button" variant="ghost" size="icon-sm" :aria-label="`Actions for ${room.name}`">
+          <Ellipsis />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" class="w-auto min-w-48 max-w-72">
+        <template v-if="room.canManage">
+          <DropdownMenuItem @select="asking = 'rename'">Rename</DropdownMenuItem>
+          <DropdownMenuItem @select="asking = 'people'">People</DropdownMenuItem>
+          <DropdownMenuItem @select="asking = 'hand'">Hand this room to…</DropdownMenuItem>
+          <DropdownMenuItem v-if="archived" :disabled="restore.isPending.value" @select="restore.mutate()">Restore</DropdownMenuItem>
+          <DropdownMenuItem v-else :disabled="archive.isPending.value" @select="archive.mutate()">Archive</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" @select="asking = 'delete'">Delete</DropdownMenuItem>
+        </template>
+        <DropdownMenuItem v-if="isMember" :disabled="leave.isPending.value" @select="startLeaving">Leave</DropdownMenuItem>
+        <template v-if="isMember">
+          <DropdownMenuSeparator />
+          <RoomNotices :room-id="room.id" mode="all" />
+        </template>
+      </DropdownMenuContent>
+    </DropdownMenu>
+
+    <Dialog v-if="asking === 'rename'" :open="true" @update:open="(open) => { if (!open) close() }">
+      <DialogContent class="sm:max-w-md" :show-close-button="false">
+        <form class="grid gap-4" @submit.prevent="name.trim() && rename.mutate()">
+          <DialogHeader>
+            <DialogTitle>Rename this room</DialogTitle>
+            <DialogDescription class="sr-only">The new name is shown to everyone in the room.</DialogDescription>
+          </DialogHeader>
+          <label class="flex flex-col gap-1.5 text-sm font-semibold">
+            Name
+            <Input v-model="name" type="text" maxlength="100" autocomplete="off" />
+          </label>
+          <DialogFooter>
+            <Button type="button" variant="outline" @click="close">Cancel</Button>
+            <Button type="submit" :disabled="!name.trim() || rename.isPending.value">Save</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+
+    <RoomPeopleDialog
+      v-if="asking === 'people'"
+      :room="room"
+      :people="chat.people"
+      :busy="changePeople.isPending.value"
+      @save="(people) => changePeople.mutate(people)"
+      @cancel="close"
+    />
+
+    <HandOnDialog
+      v-if="asking === 'hand' || asking === 'leave'"
+      :room-name="room.name"
+      :candidates="candidates"
+      :leaving="asking === 'leave'"
+      :busy="handOver.isPending.value || handOnAndLeave.isPending.value"
+      @confirm="(personId) => (asking === 'leave' ? handOnAndLeave.mutate(personId) : handOver.mutate(personId))"
+      @cancel="close"
+    />
+
+    <DeleteDialog
+      v-if="asking === 'delete'"
+      kind="room"
+      :name="room.name"
+      :loss="loss.data.value ?? null"
+      :loss-error="loss.isError.value"
+      :counts-withheld="countsWithheld"
+      :download-url="(workspace) => roomDownloadUrl(room.id, workspace)"
+      :can-archive="!archived"
+      :busy="remove.isPending.value || archive.isPending.value"
+      @confirm="remove.mutate()"
+      @archive="archiveInstead"
+      @cancel="close"
+    />
+  </template>
+</template>

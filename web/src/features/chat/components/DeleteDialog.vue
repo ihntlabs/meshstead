@@ -24,6 +24,8 @@ const props = defineProps<{
   busy?: boolean
   /** The counts could not be read: the dialog says so, and a chat stays held. */
   lossError?: boolean
+  /** The server refused to count for this person (an admin who looks after a room without being in it): there are no counts to wait for. */
+  countsWithheld?: boolean
 }>()
 const emit = defineEmits<{
   confirm: [clearWorkspace: boolean]
@@ -99,8 +101,9 @@ function submit() {
         </DialogHeader>
 
         <div class="flex flex-col gap-2 text-sm">
-          <p v-if="!loss && !lossError" data-reading class="text-muted-foreground">Reading what this deletes…</p>
+          <p v-if="!loss && !lossError && !countsWithheld" data-reading class="text-muted-foreground">Reading what this deletes…</p>
           <p v-if="lossError" data-loss-error role="alert" class="text-destructive">What this deletes couldn't be read. Close this and try again.</p>
+          <p v-if="countsWithheld" data-withheld>You aren't in this room, so what it holds isn't shown to you.</p>
           <p v-if="loss?.offBoxCopy" data-off-box>Copies you keep elsewhere are yours to remove.</p>
           <p v-if="counts" data-counts class="break-words">{{ counts }}</p>
           <p v-if="loss && !isRoom && clear && known" data-workspace>The workspace has {{ workspaceSentence }}.</p>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Users } from '@lucide/vue'
-import { computed } from 'vue'
+import { ChevronDown, Users } from '@lucide/vue'
+import { computed, ref } from 'vue'
 import { cn } from '@/shared/lib/utils'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
@@ -12,8 +12,11 @@ defineProps<{ loading?: boolean }>()
 const emit = defineEmits<{ openRoom: [roomId: string]; openAgent: [agentId: string] }>()
 const chat = useChat()
 
-const privateRooms = computed(() => chat.rooms.filter((r) => r.kind === 'Private'))
-const sharedRooms = computed(() => chat.rooms.filter((r) => r.kind === 'Shared'))
+const privateRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Private'))
+const sharedRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Shared'))
+/** Archived rooms are quiet: they sit behind a toggle at the bottom instead of among the rooms in use. */
+const archivedRooms = computed(() => chat.archivedRooms.filter((r) => r.kind === 'Shared'))
+const showArchived = ref(false)
 /** Agents you haven't talked with privately yet: one tap opens that room. */
 const newAgents = computed(() => chat.agents.filter((a) => !privateRooms.value.some((r) => r.agents.includes(a.id))))
 
@@ -61,7 +64,7 @@ const itemClass = (active: boolean) =>
       <p v-if="!privateRooms.length && !newAgents.length" class="px-3 text-sm text-muted-foreground">No agents yet.</p>
     </section>
 
-    <section v-if="sharedRooms.length" class="flex flex-col gap-1">
+    <section v-if="sharedRooms.length" class="flex flex-col gap-1" aria-label="Together">
       <h2 class="px-3 pb-1 text-[0.8125rem] font-semibold text-muted-foreground">Together</h2>
       <div v-for="room in sharedRooms" :key="room.id" class="relative">
         <button
@@ -81,6 +84,24 @@ const itemClass = (active: boolean) =>
         </button>
         <span :id="`room-status-${room.id}`" class="sr-only">{{ working(room) ? 'An agent is answering now. ' : '' }}With {{ members(room) }}</span>
       </div>
+    </section>
+
+    <section v-if="archivedRooms.length" class="flex flex-col gap-1" :aria-label="showArchived ? 'Archived' : undefined">
+      <button
+        type="button"
+        class="flex min-h-11 items-center gap-2 rounded-xl px-3 text-left text-[0.8125rem] font-semibold text-muted-foreground hover:bg-sidebar-accent/70"
+        :aria-expanded="showArchived"
+        @click="showArchived = !showArchived"
+      >
+        <ChevronDown class="size-4 transition-transform" :class="showArchived ? '' : '-rotate-90'" aria-hidden="true" />
+        Archived
+      </button>
+      <template v-if="showArchived">
+        <button v-for="room in archivedRooms" :key="room.id" :class="itemClass(room.id === chat.currentRoomId)" :aria-current="room.id === chat.currentRoomId ? 'page' : undefined" @click="emit('openRoom', room.id)">
+          <span class="grid size-9 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground opacity-70" aria-hidden="true"><Users class="size-[1.125rem]" /></span>
+          <span class="min-w-0 flex-1 truncate text-muted-foreground">{{ room.name }}</span>
+        </button>
+      </template>
     </section>
   </nav>
 </template>

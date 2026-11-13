@@ -46,7 +46,11 @@ function close() {
 }
 
 const remove = useMutation({
-  mutationFn: (withWorkspace: boolean) => deleteThread(props.thread.id, withWorkspace),
+  mutationFn: (withWorkspace: boolean) => {
+    // Before the request: the hub may announce the delete before the reply, and the page must know it was asked for.
+    chat.beginSelfDelete('thread', props.thread.id)
+    return deleteThread(props.thread.id, withWorkspace)
+  },
   onSuccess: () => {
     // Gone to everyone at once: leave it now rather than when the erase finishes (the hub's later event finds nothing to do).
     void chat.onThreadDeleted({ roomId: chat.currentRoomId ?? '', threadId: props.thread.id })
@@ -55,6 +59,7 @@ const remove = useMutation({
     toast.success('Chat deleted.')
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not deleted.'),
+  onSettled: () => chat.endSelfDelete('thread', props.thread.id),
 })
 
 const hide = useMutation({
