@@ -14,6 +14,7 @@ internal static class ArchitectureModel
     private static readonly Lazy<ArchModel> Loaded = new(() => new ArchLoader()
         .LoadAssemblies(
             typeof(Meshstead.PersonId).Assembly,
+            typeof(Meshstead.Identity.IdentityDb).Assembly,
             typeof(Meshstead.Messages.ExecuteTool).Assembly,
             typeof(Meshstead.Sandbox.Protocol.WorkspaceKey).Assembly,
             typeof(Meshstead.Rooms.MartenConversationReader).Assembly,
