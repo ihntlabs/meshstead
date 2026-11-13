@@ -4,13 +4,11 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Meshstead.Agent\Meshstead.Agent.csproj" />
+    <ProjectReference Include="..\Meshstead.Identity\Meshstead.Identity.csproj" />
     <ProjectReference Include="..\Meshstead.Tools\Meshstead.Tools.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="WolverineFx.Http.Marten" />
-    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
-    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup Condition="'$(Configuration)' == 'Debug'">
     <PackageReference Include="WolverineFx.RuntimeCompilation" />

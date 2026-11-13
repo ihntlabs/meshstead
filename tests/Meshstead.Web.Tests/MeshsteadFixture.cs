@@ -3,6 +3,7 @@ using JasperFx.CommandLine;
 using Marten;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
+using Meshstead.Identity;
 using Meshstead.Providers;
 using Meshstead.Tools;
 using Meshstead.Turns;

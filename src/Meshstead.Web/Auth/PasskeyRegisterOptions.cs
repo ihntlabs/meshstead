@@ -1,6 +1,7 @@
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Meshstead.Identity;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;

@@ -12,6 +12,7 @@ using Marten;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Meshstead.Artifacts;
+using Meshstead.Identity;
 using Meshstead.Orgs;
 using Meshstead.Messages;
 using JasperFx.Events;

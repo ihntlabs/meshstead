@@ -1,26 +1,22 @@
 using Microsoft.AspNetCore.Identity;
+using Meshstead.Identity;
 
 namespace Meshstead.Web.Auth;
 
 public static class IdentitySetup
 {
-    /// <summary>Version 3 includes the .NET 10 passkey store.</summary>
-    public static readonly Version SchemaVersion = IdentitySchemaVersions.Version3;
-
     public static IServiceCollection AddMeshsteadIdentity(this IServiceCollection services, IConfiguration config)
     {
-        services.AddDbContext<IdentityDb>((sp, options) =>
-            IdentityDb.Configure(options, sp.GetRequiredService<IConfiguration>().GetConnectionString("Meshstead")
-                ?? throw new InvalidOperationException("ConnectionStrings:Meshstead is not configured.")));
+        services.AddMeshsteadIdentityDb();
 
         services.AddAuthentication(IdentityConstants.ApplicationScheme).AddIdentityCookies();
 
         services.AddIdentityCore<MeshsteadUser>(o =>
             {
-                o.Stores.SchemaVersion = SchemaVersion;
+                o.Stores.SchemaVersion = IdentitySchema.Version;
                 o.User.RequireUniqueEmail = false;
             })
-            .AddEntityFrameworkStores<IdentityDb>()
+            .AddMeshsteadIdentityStores()
             .AddSignInManager()
             .AddClaimsPrincipalFactory<MeshsteadClaimsFactory>();
 
@@ -41,7 +37,7 @@ public static class IdentitySetup
         services.AddOptions<IdentityPasskeyOptions>().Configure<PublicUrl>((o, publicUrl) =>
             o.ServerDomain = config["Meshstead:Passkeys:ServerDomain"] is { Length: > 0 } d ? d : publicUrl.Value.Host);
 
-        services.AddHostedService<IdentityMigrator>();
+        services.AddMeshsteadIdentityMigrator();
         return services;
     }
 }

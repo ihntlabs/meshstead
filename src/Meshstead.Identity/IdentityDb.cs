@@ -2,8 +2,10 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
-namespace Meshstead.Web.Auth;
+namespace Meshstead.Identity;
 
 /// <summary>ASP.NET Core Identity (with the .NET 10 passkey store) in the <c>identity</c> schema.</summary>
 public sealed class IdentityDb(DbContextOptions<IdentityDb> options)
@@ -21,7 +23,7 @@ public sealed class IdentityDb(DbContextOptions<IdentityDb> options)
         options.UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", Schema));
 }
 
-/// <summary>Lets <c>dotnet ef</c> build the context without starting the host.</summary>
+/// <summary>Lets <c>dotnet ef</c> build the context without starting the host: <c>dotnet ef migrations add &lt;Name&gt; --project src/Meshstead.Identity</c>.</summary>
 public sealed class IdentityDbDesignTimeFactory : IDesignTimeDbContextFactory<IdentityDb>
 {
     public IdentityDb CreateDbContext(string[] args)
@@ -30,7 +32,7 @@ public sealed class IdentityDbDesignTimeFactory : IDesignTimeDbContextFactory<Id
         // service provider, so design time must supply the same options the host does.
 #pragma warning disable ASP0000 // design-time only; there is no host here
         var services = new ServiceCollection()
-            .Configure<IdentityOptions>(o => o.Stores.SchemaVersion = IdentitySetup.SchemaVersion)
+            .Configure<IdentityOptions>(o => o.Stores.SchemaVersion = IdentitySchema.Version)
             .BuildServiceProvider();
 #pragma warning restore ASP0000
         var options = new DbContextOptionsBuilder<IdentityDb>().UseApplicationServiceProvider(services);

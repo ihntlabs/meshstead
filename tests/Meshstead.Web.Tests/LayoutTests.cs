@@ -38,7 +38,8 @@ public partial class LayoutTests
     [InlineData("Meshstead.Messages", "Meshstead.Abstractions")]
     [InlineData("Meshstead.Agent", "Meshstead.Core,Meshstead.Messages")]
     [InlineData("Meshstead.Tools", "Meshstead.Core,Meshstead.Messages,Meshstead.SandboxProtocol")]
-    [InlineData("Meshstead.Web", "Meshstead.Agent,Meshstead.Tools")]
+    [InlineData("Meshstead.Identity", "")]
+    [InlineData("Meshstead.Web", "Meshstead.Agent,Meshstead.Identity,Meshstead.Tools")]
     [InlineData("Meshstead.SandboxProtocol", "")]
     [InlineData("Meshstead.Sandbox", "Meshstead.SandboxProtocol")]
     public void modules_reference_only_what_they_may(string project, string allowed)
@@ -57,6 +58,13 @@ public partial class LayoutTests
         var csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", project, project + ".csproj"));
         foreach (var forbidden in new[] { "Marten", "Npgsql", "Wolverine", "EntityFrameworkCore" })
             csproj.ShouldNotContain(forbidden, Case.Insensitive);
+    }
+
+    [Fact]
+    public void web_reaches_entity_framework_only_through_the_identity_project()
+    {
+        var csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", "Meshstead.Web", "Meshstead.Web.csproj"));
+        csproj.ShouldNotContain("EntityFrameworkCore", Case.Insensitive, "Meshstead.Identity owns the EF packages; Web registers Identity through its extension methods");
     }
 
     [Fact]
