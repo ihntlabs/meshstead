@@ -54,6 +54,18 @@ public static class Workspaces
         : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value), Scope.Room(ctx.Room));
 
     /// <summary>
+    /// The workspace a room's chats run in when it is cleared with the room or a chat of it: a shared room's own; for a private
+    /// room, its one person's with its one agent. It takes the room's fields, not the room: this module never sees
+    /// <c>Meshstead.Rooms</c>. A private room without exactly one person and one agent throws.
+    /// </summary>
+    public static Workspace OfRoom(Guid roomId, bool shared, IReadOnlyList<Guid> people, IReadOnlyList<string> agents)
+    {
+        if (shared) return new Workspace(WorkspaceKey.ForRoom(roomId), Scope.Room(new RoomId(roomId)));
+        var person = people.Single();
+        return new Workspace(WorkspaceKey.ForPerson(person, agents.Single()), Scope.Person(new PersonId(person)));
+    }
+
+    /// <summary>
     /// Declines a changing call when the speaker is a guest in the org as it is now, or is not in it at all; and when
     /// a guest is listening and the workspace's files were written without one (<see cref="GuestText"/>), so no card asks
     /// anyone to approve what can't run. A record that can't be read declines it with <see cref="NothingRunText"/>.

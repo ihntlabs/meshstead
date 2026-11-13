@@ -3,6 +3,7 @@ using Marten;
 using Meshstead.Addressing;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
+using Meshstead.Web.Lifecycle;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
@@ -16,10 +17,15 @@ public static class ListThreadsEndpoint
         var caller = await session.LoadCallerAsync(user, ct);
         if (await session.MemberRoomAsync(roomId, caller, ct) is not { } room) return null;
         var now = clock.GetUtcNow();
+        // A closed chat is being deleted: it is gone to everyone.
         var threads = await session.Query<ConversationThread>()
-            .Where(t => t.RoomId == roomId)
+            .Where(t => t.RoomId == roomId && t.ClosedAt == null)
             .OrderByDescending(t => t.StartedAt)
             .ToListAsync(ct);
-        return threads.Select(t => new ThreadView(t.Id, t.Title, t.StartedAt, ListeningView.For(t, room, engagement, now))).ToList();
+        var views = new List<ThreadView>(threads.Count);
+        foreach (var t in threads)
+            views.Add(new ThreadView(t.Id, t.Title, t.StartedAt, ListeningView.For(t, room, engagement, now),
+                ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct))));
+        return views;
     }
 }

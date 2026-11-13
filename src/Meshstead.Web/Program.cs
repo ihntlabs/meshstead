@@ -89,6 +89,11 @@ artifactSettings.MaxThreadBytes = artifactSection.GetValue("MaxThreadBytes", art
 artifactSettings.Validate();
 builder.Services.AddSingleton(artifactSettings);
 builder.Services.AddSingleton<IArtifactFileStore, FileSystemArtifactFileStore>();
+// How long backups keep a deleted chat: the delete dialog says it, and dead letters expire after it too.
+var backupSettings = BackupSettings.Read(builder.Configuration);
+builder.Services.AddSingleton(backupSettings);
+// Erases a deleted chat from the database (DeleteThreadHandler); Task 11 erases a room's chats with it.
+builder.Services.AddScoped<Meshstead.Web.Lifecycle.ThreadEraser>();
 // The files shared into chats, read only through here (visibility and the thread checked on every read).
 builder.Services.AddScoped<ChatArtifactStore>();
 // When a long thread is summarised; provider and model default to the agent's own.
@@ -165,6 +170,12 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
+        // Counted and erased by thread when a chat is deleted.
+        opts.Schema.For<TurnRecord>().Index(t => t.ThreadId);
+        // A person's "Hide for me": deleted with the chat.
+        opts.Schema.For<HiddenThread>().Index(h => h.ThreadId).Index(h => h.PersonId);
+        // A deleted chat's record: ids, times and counts only, never a title or text. Kept, and listed for the org's admins.
+        opts.Schema.For<ThreadDeletion>().Index(d => d.OrgId);
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ToolRun>();
@@ -220,6 +231,10 @@ builder.Host.UseWolverine(opts =>
     // One node. Turns are safe on any number of nodes (each claims its thread under the stream lock),
     // but ordering and live updates are not: see the README, "Running more than one instance".
     opts.Durability.Mode = DurabilityMode.Solo;
+
+    // A dead letter may hold a tool result from a deleted chat: it goes when the backups that might hold that chat do.
+    opts.Durability.DeadLetterQueueExpirationEnabled = true;
+    opts.Durability.DeadLetterQueueExpiration = TimeSpan.FromDays(backupSettings.Days);
 
     // Turns survive a restart, and so do their scheduled steps, retries and watchdogs. Every message about a
     // thread goes to that thread's partition, so one thread's turns and steps run in order and off each

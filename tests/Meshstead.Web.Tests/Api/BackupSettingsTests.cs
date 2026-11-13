@@ -1,0 +1,47 @@
+using Microsoft.Extensions.Configuration;
+using Wolverine;
+
+namespace Meshstead.Web.Tests.Api;
+
+/// <summary>The one retention number: read without throwing on what compose passes, and driving dead-letter expiry.</summary>
+public class BackupSettingsTests
+{
+    private static BackupSettings Read(params (string Key, string? Value)[] values) =>
+        BackupSettings.Read(new ConfigurationBuilder()
+            .AddInMemoryCollection(values.Select(v => new KeyValuePair<string, string?>($"{BackupSettings.Section}:{v.Key}", v.Value)))
+            .Build());
+
+    [Fact]
+    public void an_empty_off_box_value_is_no_off_box_copy()
+    {
+        // Compose passes an empty string when MESHSTEAD_BACKUP_OFFBOX is unset; reading it must not stop startup.
+        Read(("OffBox", "")).OffBox.ShouldBeFalse();
+        Read(("OffBox", "yes please")).OffBox.ShouldBeFalse();
+        Read().OffBox.ShouldBeFalse();
+        // Control: the value compose passes when it is set.
+        Read(("OffBox", "true")).OffBox.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void days_default_to_fourteen_and_a_bad_number_stops_startup()
+    {
+        Read().Days.ShouldBe(14);
+        Read(("Days", "")).Days.ShouldBe(14);
+        Read(("Days", "30")).Days.ShouldBe(30);
+        Should.Throw<InvalidOperationException>(() => Read(("Days", "two weeks")));
+        Should.Throw<InvalidOperationException>(() => Read(("Days", "0")));
+    }
+}
+
+[Collection("meshstead")]
+public class DeadLetterExpiryTests(MeshsteadFixture f)
+{
+    [Fact]
+    public void dead_letters_expire_with_the_backups()
+    {
+        var durability = f.Host.Services.GetRequiredService<WolverineOptions>().Durability;
+        durability.DeadLetterQueueExpirationEnabled.ShouldBeTrue();
+        durability.DeadLetterQueueExpiration.ShouldBe(TimeSpan.FromDays(f.Host.Services.GetRequiredService<BackupSettings>().Days));
+        f.Host.Services.GetRequiredService<BackupSettings>().Days.ShouldBe(14);
+    }
+}

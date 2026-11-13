@@ -15,6 +15,9 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     private const int PageSize = 200;
     private static readonly IReadOnlySet<PersonId> NoShares = new HashSet<PersonId>();
 
+    public Task<int> CountMessagesAsync(Guid threadId, CancellationToken ct) =>
+        session.Query<MessageRecord>().CountAsync(m => m.ThreadId == threadId, ct);
+
     public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct) =>
         ReadAfterAsync(thread, audience, org, last, after: null, ct);
 

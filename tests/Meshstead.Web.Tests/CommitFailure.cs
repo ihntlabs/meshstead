@@ -31,6 +31,9 @@ public sealed class CommitFailure : IDocumentSessionListener
     /// <summary>Fails the next commit that stores a <typeparamref name="T"/> document.</summary>
     public void ArmDocuments<T>() { lock (_lock) { _document = u => u.AllChangedFor<T>().Any() || u.UpdatesFor<T>().Any(); _fired = 0; } }
 
+    /// <summary>Fails the next commit that deletes a <typeparamref name="T"/> document (by id or by a where clause).</summary>
+    public void ArmDeletions<T>() { lock (_lock) { _document = u => u.DeletionsFor<T>().Any(); _fired = 0; } }
+
     public void Disarm() { lock (_lock) { _match = null; _document = null; _fired = 0; _insert = null; _update = null; } }
 
     private Func<object, bool>? _insert;
