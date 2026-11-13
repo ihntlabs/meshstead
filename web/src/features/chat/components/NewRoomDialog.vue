@@ -37,7 +37,8 @@ const create = useMutation({
   onSuccess: async ({ roomId }) => {
     toast.success(`${name.value.trim()} created.`)
     void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
-    // The directory first: the new room opens from it.
+    // The directory is asked for first, since the new room opens from it. That is a request, not a guarantee: a read that a
+    // newer one has superseded returns without applying, and a failed one is dropped; the room is then found by the next read.
     await chat.loadDirectory().catch(() => {})
     emit('created', roomId)
   },

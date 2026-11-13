@@ -196,6 +196,68 @@ describe('ChatMenu', () => {
     expect(w.text()).toContain('Quiet one')
   })
 
+  /** Opens Hidden and presses Unhide on the one hidden chat. */
+  async function unhideTheHiddenChat(w: VueWrapper) {
+    await w.findAll('button').find((b) => b.text() === 'Hidden')!.trigger('click')
+    await settle()
+    await w.findAll('button').find((b) => b.text() === 'Unhide')!.trigger('click')
+    await settle()
+  }
+  const hiddenOne = { 'GET /api/rooms/r1/threads?hidden=true': { status: 200, body: [thread('h1', { title: 'Quiet one' })] } }
+
+  it('an_unhidden_chat_whose_list_cannot_be_re_read_says_that_and_not_that_it_was_not_unhidden', async () => {
+    const calls = stubFetch({
+      ...hiddenOne,
+      'DELETE /api/threads/h1/hidden': { status: 204 },
+      'GET /api/rooms/r1/threads': { status: 500, body: { title: 'down' } },
+    })
+    const { w, chat } = mountList([thread('t1')])
+
+    await unhideTheHiddenChat(w)
+
+    expect(calls).toContain('DELETE /api/threads/h1/hidden')
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith("The chat was unhidden, but your list of conversations couldn't be refreshed.")
+    // Nothing was written over the list that is shown.
+    expect(chat.threads.map((t) => t.id)).toEqual(['t1'])
+  })
+
+  it('a_chat_that_cannot_be_unhidden_says_so_and_does_not_re_read_the_list', async () => {
+    const calls = stubFetch({
+      ...hiddenOne,
+      'DELETE /api/threads/h1/hidden': { status: 409, body: { title: 'That chat is gone.' } },
+    })
+    const { w } = mountList([thread('t1')])
+
+    await unhideTheHiddenChat(w)
+
+    expect(toast.error).toHaveBeenCalledTimes(1)
+    expect(toast.error).toHaveBeenCalledWith('That chat is gone.')
+    expect(calls).not.toContain('GET /api/rooms/r1/threads')
+  })
+
+  it('a_list_read_after_unhiding_does_not_land_in_a_room_that_is_no_longer_open', async () => {
+    const slow = held()
+    stubFetch({
+      ...hiddenOne,
+      'DELETE /api/threads/h1/hidden': { status: 204 },
+      'GET /api/rooms/r1/threads': slow.route,
+    })
+    const { w, chat } = mountList([thread('t1')])
+    await w.findAll('button').find((b) => b.text() === 'Hidden')!.trigger('click')
+    await settle()
+    await w.findAll('button').find((b) => b.text() === 'Unhide')!.trigger('click')
+    await settle()
+
+    // The person moves to another room while the list is on its way; the old room's answer must not replace theirs.
+    chat.currentRoomId = 'r2'
+    chat.threads = [thread('other')]
+    slow.release({ status: 200, body: [thread('t1'), thread('h1')] })
+    await settle()
+
+    expect(chat.threads.map((t) => t.id)).toEqual(['other'])
+  })
+
   it('deleting_the_open_chat_leaves_it_at_once', async () => {
     stubFetch({
       'GET /api/threads/t1/loss': { status: 200, body: loss },

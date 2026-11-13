@@ -10,7 +10,7 @@ import { cn } from '@/shared/lib/utils'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { listHiddenThreads, listThreads, unhideThread } from '../api'
+import { listHiddenThreads, unhideThread } from '../api'
 import { useChat } from '../store'
 import type { Thread } from '../types'
 import ChatMenu from './ChatMenu.vue'
@@ -43,7 +43,9 @@ const unhide = useMutation({
   mutationFn: (thread: Thread) => unhideThread(thread.id),
   onSuccess: async () => {
     void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
-    if (chat.currentRoomId) chat.threads = await listThreads(chat.currentRoomId)
+    // Through the store, which keeps the list to the room still open and remembers who is listening. The chat is back
+    // by now: a list that can't be re-read is its own, separate notice, not "not unhidden".
+    if (!(await chat.refreshListening())) toast.error("The chat was unhidden, but your list of conversations couldn't be refreshed.")
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not unhidden.'),
 })

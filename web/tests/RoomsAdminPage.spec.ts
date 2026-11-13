@@ -255,6 +255,16 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
       'Started 12 November 2026 by Someone, 1 message',
     ]))
     expect(disclosure.attributes('aria-expanded')).toBe('true')
+    // The toggle names the list it shows, and each Delete button is described by the line of its own chat.
+    const controls = disclosure.attributes('aria-controls')
+    expect(controls).toBeTruthy()
+    expect(document.getElementById(controls!)?.querySelectorAll('[data-chat-line]')).toHaveLength(2)
+    for (const id of ['c1', 'c2']) {
+      const row = wrapper.get(`[data-room="r1"] [data-chat="${id}"]`)
+      const describedBy = row.get('button').attributes('aria-describedby')
+      expect(describedBy).toBeTruthy()
+      expect(document.getElementById(describedBy!)).toBe(row.get('[data-chat-line]').element)
+    }
     expect(wrapper.get('[data-room="r1"]').text()).not.toContain('Secret plans')
     expect(wrapper.get('[data-room="r1"]').text()).not.toContain('Another secret')
 

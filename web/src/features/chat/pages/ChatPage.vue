@@ -58,9 +58,10 @@ watch(
   () => chat.departed,
   (d) => {
     if (!d || d.roomId !== roomId.value) return
-    // The person who deleted it has their own delete flow's toast; everyone else is told here.
+    // The person who deleted it has their own delete flow's toast; everyone else is told here. A room still being opened
+    // says so itself when its chats can't be read (a link to a room they are no longer in): one notice, not two.
     if (d.threadId === null) {
-      if (!d.own) toast.info(d.removed ? "You're no longer in that room." : 'That room was deleted.')
+      if (!d.own && !loadingRoom.value) toast.info(d.removed ? "You're no longer in that room." : 'That room was deleted.')
       void router.replace('/')
     } else if (d.threadId === threadId.value) {
       if (!d.own) toast.info('That chat was deleted.')

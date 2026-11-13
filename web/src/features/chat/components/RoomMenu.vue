@@ -42,7 +42,7 @@ const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.mes
 function refresh() {
   void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
   void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
-  void chat.loadDirectory()
+  void chat.loadDirectory().catch(() => {}) // a failed read is corrected by the next event; it is not an error to show
 }
 
 type Asking = 'rename' | 'people' | 'hand' | 'leave' | 'delete' | null
@@ -67,8 +67,12 @@ const rename = useMutation({
 })
 
 // --- people -----------------------------------------------------------------------------------
+// The person looking is left out of the list (as the creator is in the new-room dialog): taking oneself out is Leave, which
+// hands the room on first when it is theirs, and would otherwise read as someone else removing them. A member stays in.
+const peopleToPick = computed(() => (isMember.value ? chat.people.filter((p) => p.id !== me.value) : chat.people))
+const withMe = (picked: string[]) => (isMember.value && me.value && !picked.includes(me.value) ? [...picked, me.value] : picked)
 const changePeople = useMutation({
-  mutationFn: (people: string[]) => setRoomPeople(props.room.id, people),
+  mutationFn: (people: string[]) => setRoomPeople(props.room.id, withMe(people)),
   onSuccess: () => {
     refresh()
     close()
@@ -105,16 +109,26 @@ const leave = useMutation({
   onError: (e) => toast.error(message(e, 'You did not leave the room.')),
   onSettled: () => chat.endSelfDelete('leave', props.room.id),
 })
-/** The owner hands the room on first; leaving is only tried once someone has been handed it. */
+/**
+ * The owner hands the room on first; leaving is only tried once someone has been handed it. When the hand-over went
+ * through and the leave did not, the person is a plain member now: the dialog closes (it would hand on a second time and
+ * be refused) and Leave is the plain leave.
+ */
+let handedOn = false
 const handOnAndLeave = useMutation({
   mutationFn: async (personId: string) => {
+    handedOn = false
     await transferRoom(props.room.id, personId)
+    handedOn = true
     chat.beginSelfDelete('leave', props.room.id)
     await leaveRoom(props.room.id)
   },
   onSuccess: afterLeaving,
   onError: (e) => {
-    toast.error(message(e, 'You did not leave the room.'))
+    if (handedOn) {
+      close()
+      toast.error('You handed the room on, but leaving failed. Try Leave again.')
+    } else toast.error(message(e, 'You did not leave the room.'))
     // The hand-over may have happened even though leaving did not.
     refresh()
   },
@@ -187,9 +201,9 @@ function archiveInstead() {
           <DropdownMenuItem @select="asking = 'hand'">Hand this room to…</DropdownMenuItem>
           <DropdownMenuItem v-if="archived" :disabled="restore.isPending.value" @select="restore.mutate()">Restore</DropdownMenuItem>
           <DropdownMenuItem v-else :disabled="archive.isPending.value" @select="archive.mutate()">Archive</DropdownMenuItem>
-          <DropdownMenuItem variant="destructive" @select="asking = 'delete'">Delete</DropdownMenuItem>
         </template>
         <DropdownMenuItem v-if="isMember" :disabled="leave.isPending.value" @select="startLeaving">Leave</DropdownMenuItem>
+        <DropdownMenuItem v-if="room.canManage" variant="destructive" @select="asking = 'delete'">Delete</DropdownMenuItem>
         <template v-if="isMember">
           <DropdownMenuSeparator />
           <RoomNotices :room-id="room.id" mode="all" />
@@ -219,7 +233,7 @@ function archiveInstead() {
     <RoomPeopleDialog
       v-if="asking === 'people'"
       :room="room"
-      :people="chat.people"
+      :people="peopleToPick"
       :busy="changePeople.isPending.value"
       @save="(people) => changePeople.mutate(people)"
       @cancel="close"

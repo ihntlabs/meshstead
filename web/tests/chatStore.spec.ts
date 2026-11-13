@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChat } from '@/features/chat/store'
 import type { Listening, Room, Thread } from '@/features/chat/types'
 import { queryClient } from '@/shared/query/client'
+import { keys } from '@/shared/query/keys'
 import { createHub } from '@/shared/realtime/hub'
 import { flush, stubApi, stubApiDeferred } from './helpers'
 
@@ -534,5 +535,171 @@ describe('the directory read and the open room', () => {
     chat.beginSelfDelete('room', 'r1')
     await chat.loadDirectory()
     expect(chat.departed).toMatchObject({ roomId: 'r1', own: true, removed: true })
+  })
+})
+
+/** Rejections nothing handled, collected while a test runs: a fire-and-forget read that fails must not leave one. */
+function collectUnhandled() {
+  const seen: unknown[] = []
+  const on = (reason: unknown) => seen.push(reason)
+  process.on('unhandledRejection', on)
+  return { seen, stop: () => process.off('unhandledRejection', on) }
+}
+
+/** fetch where the directory's reads fail, as a dropped connection does. */
+function stubDirectoryDown(other: Record<string, unknown> = {}) {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+    const key = `${(init?.method ?? 'GET').toUpperCase()} ${url.pathname}`
+    if (key === 'GET /api/rooms' || key === 'GET /api/people' || key === 'GET /api/agents') throw new TypeError('network down')
+    if (key in other) return new Response(JSON.stringify(other[key]), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    throw new Error(`unexpected fetch: ${key}`)
+  }))
+}
+
+describe('a person change and the directory', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('a_read_still_on_its_way_from_the_previous_person_does_not_land_in_the_next_ones_sidebar', async () => {
+    const slow = later()
+    stubDirectoryReads([slow])
+    const chat = useChat()
+    const read = chat.loadDirectory() // the previous person's, still on its way
+
+    chat.reset() // the person changes
+    slow.release([room({ id: 'previous-persons-room' })])
+    await read
+
+    expect(chat.rooms).toEqual([])
+  })
+
+  it('a_delete_the_previous_person_was_sending_is_not_the_next_persons_own', async () => {
+    stubDirectoryReads([[]], { 'GET /api/rooms/r1/threads': [] })
+    const chat = useChat()
+    chat.beginSelfDelete('room', 'r1')
+    chat.reset()
+
+    chat.rooms = [room()]
+    await chat.openRoom('r1')
+    await chat.loadDirectory() // the room is gone from this person's directory: someone else's doing, not theirs
+
+    expect(chat.departed).toMatchObject({ roomId: 'r1', own: false, removed: true })
+  })
+
+  it('a_departure_of_the_previous_person_is_not_left_for_the_next_page', async () => {
+    const chat = useChat()
+    chat.departed = { roomId: 'r1', threadId: null, at: Date.now(), removed: true }
+
+    chat.reset()
+
+    expect(chat.departed).toBeNull()
+  })
+})
+
+describe('reads nobody waits for', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('a_changed_room_whose_directory_read_fails_leaves_no_unhandled_rejection', async () => {
+    stubDirectoryDown()
+    const watching = collectUnhandled()
+    try {
+      const chat = useChat()
+      chat.onRoomChanged({ roomId: 'r9', threadId: null })
+      await flush()
+      await flush()
+      expect(watching.seen).toEqual([])
+    } finally {
+      watching.stop()
+    }
+  })
+
+  it('a_deleted_room_whose_directory_read_fails_leaves_no_unhandled_rejection', async () => {
+    stubDirectoryDown()
+    const watching = collectUnhandled()
+    try {
+      const chat = useChat()
+      chat.rooms = [room()]
+      chat.currentRoomId = 'r1'
+      await chat.onRoomDeleted({ roomId: 'r1', threadId: null })
+      await flush()
+      await flush()
+      expect(watching.seen).toEqual([])
+      // The delete itself was heard: the room is closed whether or not the directory could be read.
+      expect(chat.departed).toMatchObject({ roomId: 'r1', threadId: null })
+    } finally {
+      watching.stop()
+    }
+  })
+})
+
+describe('what a live event makes stale elsewhere', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  const invalidated = () => vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined)
+  const keysOf = (spy: ReturnType<typeof invalidated>) => spy.mock.calls.map(([filters]) => JSON.stringify((filters as { queryKey: unknown }).queryKey))
+
+  it('a_changed_room_also_makes_the_admin_list_of_rooms_stale', async () => {
+    stubDirectoryReads([[room()]])
+    const spy = invalidated()
+    const chat = useChat()
+    chat.onRoomChanged({ roomId: 'r1', threadId: null })
+    await flush()
+    expect(keysOf(spy)).toContain(JSON.stringify(keys.rooms.all()))
+    expect(keysOf(spy)).toContain(JSON.stringify(keys.lifecycle.notices('r1')))
+  })
+
+  it('a_deleted_room_also_makes_the_admin_list_of_rooms_stale', async () => {
+    stubDirectoryReads([[]])
+    const spy = invalidated()
+    const chat = useChat()
+    await chat.onRoomDeleted({ roomId: 'r9', threadId: null })
+    await flush()
+    expect(keysOf(spy)).toContain(JSON.stringify(keys.rooms.all()))
+  })
+
+  it('a_deleted_chat_leaves_neither_the_hidden_list_nor_an_admins_list_of_the_rooms_chats', async () => {
+    const spy = invalidated()
+    const chat = useChat()
+    chat.threads = [thread()]
+    await chat.onThreadDeleted({ roomId: 'r1', threadId: 't1' })
+    expect(keysOf(spy)).toContain(JSON.stringify(keys.lifecycle.hiddenThreads('r1')))
+    expect(keysOf(spy)).toContain(JSON.stringify(keys.lifecycle.adminThreads('r1')))
+    // Only this room's: another room's hidden chats are not stale.
+    expect(keysOf(spy)).not.toContain(JSON.stringify(keys.lifecycle.hiddenThreads('r2')))
+  })
+})
+
+describe('opening a private room and the directory reads on their way', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('a_newer_full_read_still_on_its_way_is_not_thrown_away_when_the_rooms_come_back', async () => {
+    // Opening the room reads the directory (first read, held). Meanwhile something else reads it too (second read, held): that
+    // one started later, so it is the one to use, with its people. The first coming back must not discard it.
+    const first = later()
+    const second = later()
+    let reads = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      const key = `${(init?.method ?? 'GET').toUpperCase()} ${url.pathname}`
+      let body: unknown
+      if (key === 'POST /api/agents/a1/private-room') body = { roomId: 'priv' }
+      else if (key === 'GET /api/rooms') body = await (++reads === 1 ? first : second).wait
+      else if (key === 'GET /api/people') body = reads <= 1 ? [] : [{ id: 'p1', displayName: 'The member', role: 'Member' }]
+      else if (key === 'GET /api/agents') body = []
+      else throw new Error(`unexpected fetch: ${key}`)
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const chat = useChat()
+    const opening = chat.openPrivateRoom('a1')
+    await flush() // the room is created and its directory read is on its way
+    const newer = chat.loadDirectory() // another read, started later
+
+    first.release([room({ id: 'priv' })])
+    await opening
+    second.release([room({ id: 'priv' })])
+    await newer
+
+    expect(chat.rooms.map((r) => r.id)).toEqual(['priv'])
+    expect(chat.people.map((p) => p.id)).toEqual(['p1'])
   })
 })

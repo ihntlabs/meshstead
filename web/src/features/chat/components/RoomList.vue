@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronDown, Plus, Users } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, ref, useId } from 'vue'
 import { useSession } from '@/features/auth/store'
 import { cn } from '@/shared/lib/utils'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -20,6 +20,8 @@ const sharedRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Sh
 /** Archived rooms are quiet: they sit behind a toggle at the bottom instead of among the rooms in use. */
 const archivedRooms = computed(() => chat.archivedRooms.filter((r) => r.kind === 'Shared'))
 const showArchived = ref(false)
+/** The archived list the toggle shows and hides. */
+const archivedId = useId()
 /** Anyone but a guest may start a shared room. */
 const canStartRoom = computed(() => session.me !== null && session.me.role !== 'Guest')
 const starting = ref(false)
@@ -106,17 +108,20 @@ const itemClass = (active: boolean) =>
         type="button"
         class="flex min-h-11 items-center gap-2 rounded-xl px-3 text-left text-[0.8125rem] font-semibold text-muted-foreground hover:bg-sidebar-accent/70"
         :aria-expanded="showArchived"
+        :aria-controls="archivedId"
         @click="showArchived = !showArchived"
       >
         <ChevronDown class="size-4 transition-transform" :class="showArchived ? '' : '-rotate-90'" aria-hidden="true" />
         Archived
       </button>
-      <template v-if="showArchived">
-        <button v-for="room in archivedRooms" :key="room.id" :class="itemClass(room.id === chat.currentRoomId)" :aria-current="room.id === chat.currentRoomId ? 'page' : undefined" @click="emit('openRoom', room.id)">
-          <span class="grid size-9 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground opacity-70" aria-hidden="true"><Users class="size-[1.125rem]" /></span>
-          <span class="min-w-0 flex-1 truncate text-muted-foreground">{{ room.name }}</span>
-        </button>
-      </template>
+      <div :id="archivedId" class="flex flex-col gap-1">
+        <template v-if="showArchived">
+          <button v-for="room in archivedRooms" :key="room.id" :class="itemClass(room.id === chat.currentRoomId)" :aria-current="room.id === chat.currentRoomId ? 'page' : undefined" @click="emit('openRoom', room.id)">
+            <span class="grid size-9 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground opacity-70" aria-hidden="true"><Users class="size-[1.125rem]" /></span>
+            <span class="min-w-0 flex-1 truncate text-muted-foreground">{{ room.name }}</span>
+          </button>
+        </template>
+      </div>
     </section>
   </nav>
 </template>

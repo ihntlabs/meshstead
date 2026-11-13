@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { ChevronDown } from '@lucide/vue'
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { deleteThread, threadDownloadUrl, threadLoss } from '@/features/chat/api'
 import DeleteDialog from '@/features/chat/components/DeleteDialog.vue'
@@ -22,6 +22,9 @@ const chat = useChat()
 const queryClient = useQueryClient()
 
 const open = ref(false)
+/** The list this room's toggle shows and hides, and each row's own line, which its Delete button reads out. */
+const listId = useId()
+const lineId = (chatId: string) => `${listId}-line-${chatId}`
 const threads = useQuery({
   queryKey: computed(() => keys.lifecycle.adminThreads(props.room.id)),
   queryFn: () => listAdminRoomThreads(props.room.id),
@@ -80,24 +83,27 @@ const remove = useMutation({
       type="button"
       class="flex min-h-11 items-center gap-2 self-start rounded-xl px-3 text-left text-sm font-semibold text-muted-foreground hover:bg-muted/60"
       :aria-expanded="open"
+      :aria-controls="listId"
       @click="open = !open"
     >
       <ChevronDown class="size-4 transition-transform" :class="open ? '' : '-rotate-90'" aria-hidden="true" />
       Chats
     </button>
-    <template v-if="open">
-      <p v-if="threads.isError.value" data-chats-error role="alert" class="text-sm text-destructive">
-        {{ threads.error.value instanceof ApiError ? threads.error.value.message : 'The chats could not be read.' }}
-      </p>
-      <p v-else-if="threads.isPending.value" class="text-sm text-muted-foreground">Reading the chats…</p>
-      <p v-else-if="!threads.data.value?.length" data-no-chats class="text-sm text-muted-foreground">No chats yet.</p>
-      <ul v-else class="flex flex-col gap-2">
-        <li v-for="t in threads.data.value" :key="t.id" :data-chat="t.id" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3.5 py-2">
-          <span data-chat-line class="min-w-0 break-words text-sm font-semibold">{{ line(t) }}</span>
-          <Button type="button" variant="outline" size="sm" @click="deleting = t.id">Delete this chat</Button>
-        </li>
-      </ul>
-    </template>
+    <div :id="listId">
+      <template v-if="open">
+        <p v-if="threads.isError.value" data-chats-error role="alert" class="text-sm text-destructive">
+          {{ threads.error.value instanceof ApiError ? threads.error.value.message : 'The chats could not be read.' }}
+        </p>
+        <p v-else-if="threads.isPending.value" class="text-sm text-muted-foreground">Reading the chats…</p>
+        <p v-else-if="!threads.data.value?.length" data-no-chats class="text-sm text-muted-foreground">No chats yet.</p>
+        <ul v-else class="flex flex-col gap-2">
+          <li v-for="t in threads.data.value" :key="t.id" :data-chat="t.id" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3.5 py-2">
+            <span :id="lineId(t.id)" data-chat-line class="min-w-0 break-words text-sm font-semibold">{{ line(t) }}</span>
+            <Button type="button" variant="outline" size="sm" :aria-describedby="lineId(t.id)" @click="deleting = t.id">Delete this chat</Button>
+          </li>
+        </ul>
+      </template>
+    </div>
     <DeleteDialog
       v-if="deleting"
       kind="chat"

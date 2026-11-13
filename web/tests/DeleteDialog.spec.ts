@@ -186,6 +186,14 @@ describe('DeleteDialog', () => {
     expect(button('Delete')!.disabled).toBe(false)
   })
 
+  it('a_room_says_after_the_retention_period_while_its_counts_are_still_being_read', async () => {
+    // A room's dialog always says it is gone and irreversible, before there is a number of days to give.
+    await show({ kind: 'room', name: 'Garden', loss: null })
+    expect(text()).toContain('Reading what this deletes')
+    expect(text()).toContain('It is gone now, and out of backups after the retention period.')
+    expect(text()).not.toContain('backups within')
+  })
+
   it('a_chat_whose_counts_are_withheld_is_not_held_and_gives_no_number', async () => {
     // An admin who is not in the room is refused the counts: there is nothing to wait for, and no number to give.
     await show({ kind: 'chat', name: 'This chat', loss: null, countsWithheld: true })
