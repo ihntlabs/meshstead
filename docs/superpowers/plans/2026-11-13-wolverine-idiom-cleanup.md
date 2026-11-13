@@ -231,7 +231,7 @@ The existing three stay, because they are used by:
 8. **Alba query strings** go through `s.ConfigureHttpContext(...)`.
 
 9. **GateLoaderTests assert reads, not just values** (Task 4's review). Each refusal row sets the shared `QueryCounter` (`tests/Meshstead.Web.Tests/QueryCounter.cs`) as the loader session's `Logger` and asserts that no command touches the tables that may be read only after a continue (Task 5: the transfer target, `OrgPeople`; Task 6: the org's people; Task 7: the thread's starter; Task 8: whatever follows the gate); the allowed control asserts the same read happens. `Touched(table)` matches the whole identifier (a substring match made `mt_doc_room` match `mt_doc_roomdeletion`). The named mutation: perform the read before the gate and discard the result on a refusal.
-10. **A narrowed catch is guarded by an integration test**, not by the pure predicate test (`a_lost_race_is_only_a_conflict` stays green when the catch is widened); that holds for Task 4's room delete. **`DeleteThreadEndpoint` has no catch and needs none** (Task 8's review, verified against the origin code): every `ThreadDeletion` writer (this endpoint and `DeleteRoomHandler.RetireAsync`) writes under the chat's stream lock, and the endpoint re-reads the record under it, so a loser answers at the raced check and never reaches a commit. A commit failure is answered as the failure. Do not add a catch, and do not port Task 4's non-race test to the chat delete.
+10. **A narrowed catch is guarded by an integration test**, not by the pure predicate test (`a_lost_race_is_only_a_conflict` stays green when the catch is widened); that holds for Task 4's room delete. **`DeleteThreadEndpoint` has no catch and needs none** (Task 8's review, verified against the origin code): every writer that CREATES a `ThreadDeletion` (this endpoint and `DeleteRoomHandler.RetireAsync`) writes under the chat's stream lock (two writers UPDATE an existing record outside it: the erase's completion store, whole record, and Task 10's `ThreadEraseResent` patch, `ResentAt` only; neither can create a record, so the chat delete still has no lost-race path at its insert and needs no catch), and the endpoint re-reads the record under it, so a loser answers at the raced check and never reaches a commit. A commit failure is answered as the failure. Do not add a catch, and do not port Task 4's non-race test to the chat delete.
 11. **`[NotBody]` in a bodyless chain is proved by the refusal rows** (they answer 400 when it is removed, in milliseconds). Race and retry tests also go red but only after their 30 s / 60 s waits, so a full-class run under that mutation looks hung: run `WireSurfaceTests` for it.
 12. **Task 10 keeps Task 4's asked-again pin green** (`a_room_delete_asked_for_again_whose_commit_loses_...`) and adds the real race: a second re-send, and `DeleteRoomHandler` completing the record.
 
@@ -267,6 +267,19 @@ The existing three stay, because they are used by:
 38. **Task 10:** `ResentAt` must not reach `GET /api/admin/thread-deletions`. The guard is `the_deletion_list_keeps_its_json`'s exact-names assertion: do not add the field to `ThreadDeletionRow`; seed one of that test's rows with `ResentAt` set; name the mutation "`ThreadDeletionRow` gains `ResentAt`".
 39. **N+1 rules are pinned at the caller.** A reader- or service-level one-query test cannot see a loop in the endpoint that calls it: call the endpoint method directly on a `QueryCounter` session and name that test for the mutation.
 40. **Harness:** a fresh scratch worktree per mutation gets its own remote folder and therefore a full build, which sidesteps the stale-mtime problem (rsync keeps old mtimes, so a reused scratch folder can keep the previous mutation's binary). Remove `~/remote-tests/<prefix>-*` afterwards.
+
+41. **Task 11 (the chat erase returns its messages; the framework commits).**
+   - The erase's completion write may stay a whole-record store, through `MartenOps.Store` or the session. It must stay in the handler's own session, after its `LoadAsync<ThreadDeletion>`.
+   - `a_repeated_delete_held_while_the_erase_completes_leaves_the_completion_as_the_erase_wrote_it` must stay green. It is the only test that sees a re-send overwriting the erase, and the only test that sees the erase running twice.
+   - Do **not** "simplify" `ThreadEraseResent` into a `Store` of the read record: R5 shows that the erase then really runs twice.
+   - If the erase changes to a patch of `CompletedAt`, say so. The comment beside the asked-again branch ("an erase that read the record before this write stores it with the old ResentAt") would then be out of date.
+42. **Task 12 (`DeleteRoomHandler` returns its messages; the framework commits).**
+   - The closing step's `RoomDeletion` store must stay version-checked: stored in the session that loaded it at the top of `EraseAsync`, not stored fresh from another session. A re-send can now commit `ResentAt` between that load and the step's commit.
+   - The closing step losing that race is what keeps a re-send from overwriting `Lists`, `StandingApprovals` and `CompletedAt` (or being overwritten by them).
+   - If the commit moves outside the handler's `try`, a `ConcurrencyException` from it is no longer logged redacted by `RoomEraseFailedException`. Keep the redaction; Task 12 already owns this.
+   - Add, or name, a test where a re-send commits while a closing step is held at its commit. Expected: the step's commit loses, nothing of it is sent, and the record is completed once.
+43. **A bound that silences a path hides the other guards on that path.** Wherever a later task adds a gate before an existing "sends nothing" or "writes nothing" assertion, every existing test of a *different* guard on the same path must be moved outside the new gate's reach, as I1 shows. Name a mutation of the other guard and run it.
+44. **Integration tests cannot stand on a time edge.** `TestClock` is the system clock plus an offset, so real time passes between two asks. Pin `>` versus `>=` with a pure test, and keep integration offsets at least a second away from the edge (`PastTheBudget = ResendAfter + 1 s`).
 
 ## Review Focus
 
@@ -670,7 +683,7 @@ public static class DeletionAnswer
 - a lost race is answered as the winner's record says (202 to someone who may hear it), with nothing sent;
 - any other failure is not ours.
 
-Today's asked-again branch publishes and returns (`DeleteRoomEndpoint.cs:87-92`), and the generated commit stores the envelope. Routing it through the block changes nothing yet. It is what lets Task 10 store `ResentAt` on that branch and still answer a loser 202, both against a second re-send and against `DeleteRoomHandler` completing the record. `RoomDeletion` is optimistic (`Program.cs:181`).
+Today's asked-again branch publishes and returns (`DeleteRoomEndpoint.cs:87-92`), and the generated commit stores the envelope. Routing it through the block changes nothing yet. It is what lets Task 10 store `ResentAt` on that branch and still answer a loser 202, both against a second re-send and against `DeleteRoomHandler` completing the record. `RoomDeletion` is optimistic (`Program.cs:182`).
 
 ```csharp
 public sealed record RoomDeleteAsk(Person Caller, RoomDeletion? Asked, Room? Room, int Chats);
@@ -1021,7 +1034,7 @@ public sealed record ThreadDeletionRow(Guid Id, Guid OrgId, Guid RoomId, Guid Re
 **A rate limit, not a fix for the stuck chat.** `ResentAt` limits re-sends to one per 24 h 11 min. It does **not** end the 720 s room loop for a chat that is stuck for good. That loop is a separate deferred item.
 
 **Rule.** An asked-again delete whose record is incomplete re-sends the erase only when `now − (ResentAt ?? RequestedAt) > WorkspaceRemoval.Retries.Sum()`, that is, 24 h 11 min (`WorkspaceMessages.cs:32-33`). It stores `ResentAt = now` in the **same commit** as the outbox message:
-- **Room:** inside the asked-again branch's staging, so the store goes through Task 4's single commit-or-lose block, which both branches end in. Two re-sends at once race on `RoomDeletion`'s optimistic concurrency (`Program.cs:181`); so do a re-send and `DeleteRoomHandler` completing the record. The loser takes the lost-race path: 202 as the record now reads, nothing sent.
+- **Room:** inside the asked-again branch's staging, so the store goes through Task 4's single commit-or-lose block, which both branches end in. Two re-sends at once race on `RoomDeletion`'s optimistic concurrency (`Program.cs:182`); so do a re-send and `DeleteRoomHandler` completing the record. The loser takes the lost-race path: 202 as the record now reads, nothing sent.
 - **Thread:** in the framework commit, through `session.Store(asked)`. `ThreadDeletion` has no concurrency check, so:
   - two re-sends at once can both send, so at most two go out;
   - a stale store can overwrite a `CompletedAt` the erase has just set (`DeleteThreadHandler.cs:73-74` stores the whole document). The last retry lands at about 24 h 11 min, exactly when the window opens.
@@ -1042,6 +1055,8 @@ public sealed record ThreadDeletionRow(Guid Id, Guid OrgId, Guid RoomId, Guid Re
   - Remove the time bound. The inside-window test goes red.
   - Move the room's `ResentAt` store out of the commit-or-lose block, so it rides the framework commit. The two-at-once test goes red (409).
 - [ ] **Step 4: commit:** `fix(lifecycle): a repeated delete re-sends a stuck erase at most once per retry budget`.
+
+   (Task 10 as shipped, from its review: the thread side uses `ThreadEraseResent`, an `IMartenOp` that patches only `ResentAt`, returned as the endpoint's third value and executed before the framework's one `SaveChangesAsync`, NOT `session.Store(asked)`: a stale whole-record store heals itself, but repeats the room notice, the sweep and the completion time. The 'at most two are sent' case stands and generalises to N concurrent asks. Any existing test whose 'sends nothing' assertion relied on a guard other than the time bound must ask past the budget, or it cannot fail: the two 'finished' asked-again tests were fixed that way.)
 
 ### Task 11 [Sonnet]: The chat erase handlers return their messages, and the framework commits
 
@@ -1248,7 +1263,7 @@ Each task here is separate. Task 15 is low value: do it last of the non-wire wor
 I checked the claims this revision relies on against the code at `7328fc0` (server files unchanged since `f6f80a6`) and the decompiles in `scratchpad/recheck/`.
 - A `null` `IResult` continues: `MaybeEndWithResultFrame.cs:45` emits `if (result != null && !(result is WolverineContinue))`.
 - The request type is set to `void` before middleware is matched: `decomp/HttpChain.cs:1625-1640`.
-- `RoomDeletion` is optimistic (`Program.cs:181`).
+- `RoomDeletion` is optimistic (`Program.cs:182`).
 - `DeleteThreadHandler.cs:73-74` stores the whole `ThreadDeletion`.
 - `SetRoomPeople.cs:42` comes before `:50`.
 - `ChatDeleteTests.cs:397` is the chat twin of the re-send test.
