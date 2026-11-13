@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'vue-sonner'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import ChatPage from '@/features/chat/pages/ChatPage.vue'
 import { useChat } from '@/features/chat/store'
@@ -70,9 +71,13 @@ async function mountChatPage(path: string) {
 }
 
 describe('ChatPage leaves a deleted room or chat', () => {
-  beforeEach(() => stubMatchMedia())
+  beforeEach(() => {
+    stubMatchMedia()
+    vi.spyOn(toast, 'info').mockImplementation(() => '')
+  })
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
     document.body.innerHTML = ''
   })
 
@@ -94,6 +99,8 @@ describe('ChatPage leaves a deleted room or chat', () => {
     await flush()
 
     expect(router.currentRoute.value.path).toBe('/rooms/r1')
+    // The notice is how the page tells you why the chat went; the hide test below relies on this spy seeing it.
+    expect(toast.info).toHaveBeenCalledWith('That chat was deleted.')
   })
 
   it('hiding_the_open_chat_brings_you_back_to_its_room_without_a_deleted_notice', async () => {
@@ -106,6 +113,8 @@ describe('ChatPage leaves a deleted room or chat', () => {
     await flush()
 
     expect(router.currentRoute.value.path).toBe('/rooms/r1')
+    // Hiding is the person's own choice, not a deletion: no notice says the chat was deleted.
+    expect(toast.info).not.toHaveBeenCalledWith('That chat was deleted.')
   })
 
   it('a_deleted_room_that_is_not_the_open_room_leaves_the_route_alone', async () => {
