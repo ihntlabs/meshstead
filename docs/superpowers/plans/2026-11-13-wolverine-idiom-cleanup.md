@@ -1,5 +1,7 @@
 # Wolverine Idiom Cleanup Implementation Plan
 
+> **Status: executed 2026-11-13** on `refactor/idiom-cleanup` (worktree `porchlight-wt/idiom`, from `origin/dev` `a7b211b`; `origin/dev` merged before the final review). Tasks 1-13 shipped (`348345a`..`51fe78a`, then the final fix wave); the per-task commits and every ruling are in the ledger `.superpowers/sdd/2026-11-13-wolverine-idiom-cleanup/progress.md`. Optional Tasks 14-17 were not run (14 and 15 are open; 16 and 17 are skipped). Tasks 1-9 were implemented by Sonnet and Tasks 10-13 by Opus (the owner allowed Opus implementers for risky tasks). **Where a task's text disagrees with an "as shipped" note or a Template note, the note wins** (the notes record what the reviews found while it ran); the lines that prescribed rejected designs are corrected in place below.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Make the room, chat and lifecycle code read as idiomatic Wolverine. Refusals are decided in `LoadAsync`/`Validate`. Writes are returned as side effects. Cascades are returned instead of published. Nothing calls `SaveChangesAsync` on a Wolverine-managed session by hand, except one documented race. The HTTP wire, the stored names and every tested behaviour stay the same, except in tasks flagged otherwise.
@@ -157,8 +159,8 @@ The existing three stay, because they are used by:
 
 ## Global Constraints
 
-- **Branch.** `refactor/wolverine-idioms`, from a freshly fetched `origin/dev` after `feat/lifecycle` has merged, in a new worktree at `/home/jeff/source/porchlight-wt/wolverine-idioms`. Never push, merge or deploy.
-- **Model policy.** Every task is implemented by **[Sonnet]**. Opus reviews every task before the next starts. Fable has reviewed this plan. Pi is not used.
+- **Branch.** `refactor/wolverine-idioms` (as executed: `refactor/idiom-cleanup`), from a freshly fetched `origin/dev` after `feat/lifecycle` has merged, in a new worktree at `/home/jeff/source/porchlight-wt/wolverine-idioms` (as executed: `porchlight-wt/idiom`). Never push, merge or deploy.
+- **Model policy.** Every task is implemented by **[Sonnet]** (as executed, Tasks 10-13 by Opus implementers, which the owner allowed for risky tasks). Opus reviews every task before the next starts. Fable has reviewed this plan. Pi is not used.
 - **Read the named skills before changing Wolverine or Marten code.** Where a skill and the docs disagree, the docs for the pinned version win, then the assembly XML docs under `~/.nuget/packages/wolverinefx*/6.64.0` and `marten/9.59.0`, then the decompiled source. Record the ruling.
 - **Test-first, with a mutation proof per guarded line.**
   - Behaviour-preserving work starts with a *characterisation* test. It must pass before the change and fail under the named mutation.
@@ -219,9 +221,99 @@ The existing three stay, because they are used by:
 - **No personal names in tests.** No new package.
 - **Commit style:** `refactor(rooms): …`, `refactor(lifecycle): …`, `test(web): …`. A body of a few `-` bullets, ending with the session trailer the controller gives.
 
+## Template notes (from Opus's reviews of Tasks 3-12; binding for the later tasks)
+
+1. **Atomicity.** A test named "... in one commit" needs a failing-commit half that can fail in both orders: `f.CommitFailure.ArmInsert` on the audit (expect 500) and `ArmDocuments<Room>()` on the room (expect 409), each asserting nothing was stored and no `LifecycleNotice` was sent. Copy `a_rename_that_fails_to_commit_changes_nothing_and_tells_no_one`. When you mutate to a split commit, the second session must LOAD the room first (a save of a room it never loaded answers 409 for the wrong reason).
+2. **Load/Validate order rests only on declaration order** (generated lines verified). Every migrated endpoint with a `Validate` needs a refusal row in `refusals_keep_their_status_and_empty_body` where a refused caller also sends something `Validate` would refuse: an invalid body, or for bodyless chains whose `Validate` checks the room, a room state it refuses (archived, for StartThread and PostMessage).
+3. **Stale-write mutation.** The named mutation for every "stale ... refused, not merged" test is `Program.cs:167` `UseOptimisticConcurrency(false)` on `Room`, not a separate query session (which also fails an un-raced write with a 409). Race tests wait on `f.RoomGate.FirstHeld.WaitAsync(...)`, never a `Task.Delay` loop.
+4. **First callers pin what Task 3 left unpinned:** Task 4: `LifecycleNotice.RoomDeleted`'s audience, including an owner who is not in `People`. Task 6: `RoomChange.Created` (assert `IsNew`; a second create fails rather than overwrites) and the `before` argument of `RoomChanged` where `before != room.People` (snapshot `[.. room.People]` before mutating the list). Tasks 7 and 8: `MemberAsync` and `MemberOfThreadAsync`, both shapes (non-member: empty 404 with a null room and the caller set; member: continues, and for the thread gate the room is the chat's own). Task 11: `ThreadDeleted` has no owner in its audience (today's rule): state it, do not change it.
+5. **`GateLoaderTests` was never created** (the File Structure line 252 is wrong). Task 4 creates it first.
+6. **Each decision test asserts the audit list** (`Audits.ShouldHaveSingleItem()` or the exact list), so a forgotten `.Noted` is caught there and not only by an integration test.
+7. **Decision tests:** reuse the one `FixedClock` in `RoomEndpointDecisionTests`; keep the concrete audience assertion (`[member, owner.Id]`) beside the `Audience(...)` comparison (the comparison alone is tautological); test name boundaries at `MaxLength` and padded.
+8. **Alba query strings** go through `s.ConfigureHttpContext(...)`.
+
+9. **GateLoaderTests assert reads, not just values** (Task 4's review). Each refusal row sets the shared `QueryCounter` (`tests/Meshstead.Web.Tests/QueryCounter.cs`) as the loader session's `Logger` and asserts that no command touches the tables that may be read only after a continue (Task 5: the transfer target, `OrgPeople`; Task 6: the org's people; Task 7: the thread's starter; Task 8: whatever follows the gate); the allowed control asserts the same read happens. `Touched(table)` matches the whole identifier (a substring match made `mt_doc_room` match `mt_doc_roomdeletion`). The named mutation: perform the read before the gate and discard the result on a refusal.
+10. **A narrowed catch is guarded by an integration test**, not by the pure predicate test (`a_lost_race_is_only_a_conflict` stays green when the catch is widened); that holds for Task 4's room delete. **`DeleteThreadEndpoint` has no catch and needs none** (Task 8's review, verified against the origin code): every writer that CREATES a `ThreadDeletion` (this endpoint and `DeleteRoomHandler.RetireAsync`) writes under the chat's stream lock (two writers UPDATE an existing record outside it: the erase's completion store, whole record, and Task 10's `ThreadEraseResent` patch, `ResentAt` only; neither can create a record, so the chat delete still has no lost-race path at its insert and needs no catch), and the endpoint re-reads the record under it, so a loser answers at the raced check and never reaches a commit. A commit failure is answered as the failure. Do not add a catch, and do not port Task 4's non-race test to the chat delete.
+11. **`[NotBody]` in a bodyless chain is proved by the refusal rows** (they answer 400 when it is removed, in milliseconds). Race and retry tests also go red but only after their 30 s / 60 s waits, so a full-class run under that mutation looks hung: run `WireSurfaceTests` for it.
+12. **Task 10 keeps Task 4's asked-again pin green** (`a_room_delete_asked_for_again_whose_commit_loses_...`) and adds the real race: a second re-send, and `DeleteRoomHandler` completing the record.
+
+13. **Decision tests call the endpoint as someone who is not the owner** (an org admin) wherever the endpoint records an actor, and assert that admin is the actor (Task 5's review: recording `room.Owner ?? caller.Id` left all 61 tests green). Keep `Owner()` for the room and use the `Admin(owner)` helper.
+14. **Read pins use `Bound` (which flattens array parameters) plus a command count.** A refused loader's commands are pinned to the gate's own reads (the caller and the room); name two mutations: the read as `LoadAsync`/`Query`, and the same read as a batch or `Contains` load.
+15. **No control assertion that the gate itself satisfies.** A control must fail if the post-gate read is removed.
+16. **`[NotBody]` in a chain that has a body cannot be proved by a request** (the generated code is byte-identical without it). Do not spend a mutation on it per task. One structural reflection test lands at the end of the migration (Task 13's last step): for each `*Endpoint` class with a `LoadAsync`, every parameter of `Validate*` and of the `[Wolverine*]` method whose type is one of the values `LoadAsync` supplies (its tuple elements, or its one value for `CreateSharedRoom`; other than `IResult`) carries `NotBodyAttribute`; the rule discovers every type with a `[Wolverine*]` method and fails on one whose loader shape (`Load`, `Before`, `BeforeAsync`, or a `LoadAsync` on a class not named `*Endpoint`) it does not read.
+17. **Stale-write and atomicity theories per endpoint** are needed only where the endpoint itself takes a session or a store, or its commit is not the generated `RoomChange` path (`PostMessage` and `DeleteThreadEndpoint` in Task 8, and anything that commits explicitly). For value-returning endpoints the shared path is pinned by rename's theories; say so in the report instead of copying them. The cheapest split-commit mutation is a second session inside `RoomChange.Execute` that loads the room first.
+
+18. **Declaration order matters even when `Validate` consumes the loader's values** (Task 6's review). Wolverine calls the loader first to produce the values, but checks the `IResult`s in declaration order, so a `Validate` declared first runs on a refused caller's null room and its answer (or a `NullReferenceException` 500) wins. Keep `LoadAsync` first; the refusal rows catch a swap (keep note 2's rows for StartThread and PostMessage: an archived room for a non-member).
+19. **One allowed row per clause of a conditional post-gate read.** Where a loader reads X only when A, B and C hold, give each clause a row where it alone stops the read; name the per-clause mutation. A clause that is unreachable by construction is said so in the report and not counted as coverage.
+20. **A conditional read that a later `Validate` refusal makes useless is acceptable** when avoiding it would repeat `Validate`'s rules; name every such refused case in the loader's doc comment.
+21. **Refusal rows also assert `Bound(x)` false** for an id that only a post-gate read would bind (neither the caller nor the room), beside the counts; choose the request so such an id exists (a thread's starter in Task 7).
+22. **G (audit actor as owner) is equivalent where the caller is the owner by construction** (create): say so and do not count it as coverage.
+23. **Task 7 owns the `GateLoaderTests` rows for `MemberAsync` and `MemberOfThreadAsync`, both shapes** (LeaveRoom already uses `MemberAsync`, and its outsider refusal row pins an empty 404).
+
+24. **Pin lock-after-gate for PostMessage and DeleteThreadEndpoint** like Task 7's `an_outsider_is_refused_a_send_away_without_waiting_for_the_chats_lock`: a refused caller answers while another session holds the chat's stream lock (wait with `EventuallyAsync(() => refused.IsCompleted || WaitingOnALockAsync() > 0)` and assert `IsCompleted`). For DeleteThread use both the outsider (404) and the member who may not delete (403: `ThreadDeleteAsk` refuses before `ThreadStarter.OfAsync` and before the lock). The named mutation: the exclusive fetch placed before the gate.
+25. **A refused caller's `Validate` always gets a null room**, so the archived-room row for PostMessage catches a declaration swap only as the plain row does; its unique value is against a loader that checks `room.Archived` before membership (an outsider would be answered 409). Say so in the row's comment.
+26. **Verify every brief-named mutation before citing it** (Task 7's Step 5 named a test that cannot see the bug). Add the test that can, and say so in the report.
+27. **Read-under-the-lock tests** follow `a_send_away_that_was_waiting_for_the_lock_when_another_dismissed_the_agent_...`: pass the gate on state A, wait on the held lock, the holder commits state B, assert the request acted on B. For PostMessage the existing closed-while-waiting test is the B = closed case; add a B the gate does not check if Post reads one under the lock.
+28. **`EventuallyAsync` reuse is acceptable for Postgres lock waits only.** Message completion uses tracked sessions, and room saves use `RoomGate.FirstHeld`.
+
+29. **Check a plan premise against the origin code before writing its test** (`git log -S catch -- <file>`, `git show <base>:<file>`). Note 10 assumed a catch that never existed in the chat delete; a test written for a premise that does not hold is a finding.
+30. **In a race test, seed the winner's state as it really is at the moment of the race:** a just-committed `ThreadDeletion` is unfinished (`CompletedAt = null`). A finished record makes every "sends nothing" assertion unable to fail. The same applies to Tasks 11-12's erase tests: choose the state in which the mutation would act.
+31. **A clause only a loader test sees can often be pinned at the wire** by seeding the store straight in (another org's person in `People`, `DeletingAt` on the room). Choose a caller for whom the clause is the only refusal on the whole path (the owner, not a member), so the mutation shows as a write, not a different refusal code.
+32. **A guard repeated in the endpoint method hides the loader's own copy at the wire** (`Delete` re-checks `MayHear`): the loader test is then the only guard of the loader's copy; keep that row and name it in the report.
+33. **Tasks 11-12:** `DeleteRoomHandler.RetireAsync` is the second `ThreadDeletion` writer and is safe only because it takes the chat lock before its store: keep the `FetchForExclusiveWriting` before the `LoadAsync<ThreadDeletion>`/`Store` when the commit moves to the framework, or the erase's upsert silently overwrites the record the chat's own delete inserted (corrected by Task 12's review: not a duplicate key; the chat delete re-reads under the lock).
+34. **Task 10, thread side:** the asked-again branch is now `Delete`'s first statement and its pure test passes a null session; Task 10's `session.Store(asked)` will touch the session, so update `a_delete_asked_again_answers_only_who_may_hear` (stub the session, or split the "inside the window" rows from the store). The raced path must keep sending nothing; Task 8's fixed test pins that.
+
+35. **A policy behind a gate needs its own rows.** Where an `[Authorize(Policy = ...)]` route gains or keeps a room gate, give the policy a refusal row for a caller the gate alone would allow, and one it would answer differently: the non-admin owner (200 without the policy) and the outsider (404 without it). Name the mutation "drop the attribute". Applies to Task 14 and Task 15 if they run.
+36. **A filter line you touch needs a sibling it must exclude.** For every rewritten `Where` that scopes a list (to a room, an org or a thread), seed one row the filter must drop (another room's chat, a private room's chat) before asserting the exact set. Name the widening mutation.
+37. **Pin the order of a list the client renders as sent.** No `ignoreOrder` where the endpoint sorts.
+38. **Task 10:** `ResentAt` must not reach `GET /api/admin/thread-deletions`. The guard is `the_deletion_list_keeps_its_json`'s exact-names assertion: do not add the field to `ThreadDeletionRow`; seed one of that test's rows with `ResentAt` set; name the mutation "`ThreadDeletionRow` gains `ResentAt`".
+39. **N+1 rules are pinned at the caller.** A reader- or service-level one-query test cannot see a loop in the endpoint that calls it: call the endpoint method directly on a `QueryCounter` session and name that test for the mutation.
+40. **Harness:** a fresh scratch worktree per mutation gets its own remote folder and therefore a full build, which sidesteps the stale-mtime problem (rsync keeps old mtimes, so a reused scratch folder can keep the previous mutation's binary). Remove `~/remote-tests/<prefix>-*` afterwards.
+
+41. **Task 11 (the chat erase returns its messages; the framework commits).**
+   - The erase's completion write may stay a whole-record store, through `MartenOps.Store` or the session. It must stay in the handler's own session, after its `LoadAsync<ThreadDeletion>`.
+   - `a_repeated_delete_held_while_the_erase_completes_leaves_the_completion_as_the_erase_wrote_it` must stay green. It is the only test that sees a re-send overwriting the erase, and the only test that sees the erase running twice.
+   - Do **not** "simplify" `ThreadEraseResent` into a `Store` of the read record: R5 shows that the erase then really runs twice.
+   - If the erase changes to a patch of `CompletedAt`, say so. The comment beside the asked-again branch ("an erase that read the record before this write stores it with the old ResentAt") would then be out of date.
+42. **Task 12 (`DeleteRoomHandler` returns its messages; the framework commits).**
+   - The closing step's `RoomDeletion` store must stay version-checked: stored in the session that loaded it at the top of `EraseAsync`, not stored fresh from another session. A re-send can now commit `ResentAt` between that load and the step's commit.
+   - The closing step losing that race is what keeps a re-send from overwriting `Lists`, `StandingApprovals` and `CompletedAt` (or being overwritten by them).
+   - If the commit moves outside the handler's `try`, a `ConcurrencyException` from it is no longer logged redacted by `RoomEraseFailedException`. Keep the redaction; Task 12 already owns this.
+   - Add, or name, a test where a re-send commits while a closing step is held at its commit. Expected: the step's commit loses, nothing of it is sent, and the record is completed once.
+43. **A bound that silences a path hides the other guards on that path.** Wherever a later task adds a gate before an existing "sends nothing" or "writes nothing" assertion, every existing test of a *different* guard on the same path must be moved outside the new gate's reach, as I1 shows. Name a mutation of the other guard and run it.
+44. **Integration tests cannot stand on a time edge.** `TestClock` is the system clock plus an offset, so real time passes between two asks. Pin `>` versus `>=` with a pure test, and keep integration offsets at least a second away from the edge (`PastTheBudget = ResendAfter + 1 s`).
+
+45. **A returned-messages handler pins "a failed commit sends nothing" for every kind of message it returns,** not just one. For each message type the handler returns on the failing path, assert `Tracked.Sent.MessagesOf<T>()` empty, and `Tracked.Scheduled.MessagesOf<T>()` empty for delayed ones, after `until: new FirstRetry()`. The named mutation sends one of them on `new Wolverine.Runtime.MessageBus(runtime)` (non-transactional; add an `IWolverineRuntime` parameter). For Task 12 that is the room notices, `DeleteThread`, the delayed `DeleteRoom` and both `RemoveWorkspace`s.
+46. **Count delayed self-sends.** Task 12's `DeleteRoom.DelayedFor(SweepDelay)` (under `:136`'s condition and under `firstTime`) needs a test that sees it scheduled exactly once per step. A doubled one should fail by a count, not by a side effect that a second run happens to repeat. Name the mutation "scheduled twice".
+47. **R4 holds for Task 12 as written.** The generated `catch (System.Exception)` wraps `OperationCanceledException` exactly as an unfiltered hand-written catch does. `Executor` has no OCE rule, and `ClearAllAsync` runs before the retry is scheduled, so a failed commit's cascades are dropped. Task 12 does not need to re-prove this. It does need to read its own generated file and keep `=> throw …`.
+48. **Mutations that change a handler's signature** need no codegen in a fresh scratch worktree. It has no `Internal/Generated` folder, and the test host runs `Dynamic`. Never copy a Generated folder into a worktree whose handler signature you changed.
+
+49. **A returning `OnException` hook does two things wrong.** It swallows the failure, and it also flushes the failed commit's cascades.
+    - The reason: `Executor` calls `ClearAllAsync` only in its `catch`, and `MessageSucceededContinuation` flushes `_outstanding`.
+    - Any handler that gains a hook keeps `=> throw …`, and its doc comment says both effects.
+    - Task 13's planned handlers have no hook. This applies only if one is added.
+50. **Task 13 Commit A makes two cascading handlers transactional** (R5). Their cascades (`ExpireApproval`, and whatever
+    `RoomPeopleChangedHandler` returns) now go through the Marten outbox. So a commit failure in that chain sends none of them. Nothing there
+    stages writes, though, so the generated commit is a no-op. Do not add "sends nothing on a failed commit" tests for a commit
+    that has nothing to fail. Do say in the report that the cascade's delivery now rides the outbox.
+51. **A stale-write mutation is `UseOptimisticConcurrency(false)`** (note 3), never `session.Eject(doc); session.Store(doc)`.
+    - My M5b (eject, then store) left every version-dependent test green, 42/42. That fits the session's version tracking
+      surviving `Eject`, so it is not a version-off mutation. Do not cite it as one.
+    - `Patch` is no substitute either. Test predicates on `AllChangedFor<T>()` do not see it, so holds and arms stop matching for
+      the wrong reason.
+52. **Lock-order pins** (Task 13 Commit B, the shared closed-thread check under `TurnWriter`'s lock). Use I1's shape:
+    1. a holder session takes `FetchForExclusiveWriting`;
+    2. the request waits (`WaitUntilWaitingOnAsync("mt_streams")` or `ThreadCloseTests.WaitingOnALockAsync`);
+    3. the holder commits the competing writer's state;
+    4. assert that the waiter acted on that state.
+
+    The named mutation moves the guarded read before the lock.
+53. **`PlayScheduledMessagesAsync` ignores delays, and `ScheduledCount` counts envelopes.** Where a delay matters, assert the
+    envelope's `ScheduledTime` (M2).
+
 ## Review Focus
 
-1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it.
+1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it. On a policy-guarded route behind the managed gate, the gate's 403 for a member hides the policy's 403: the policy needs refusal rows for callers the gate would allow (the non-admin owner) or answer 404 (an outsider).
 2. **The gate cannot be talked past.** A request that adds `?gate=Allowed`, or a JSON body for a bodyless route, changes nothing. This is the class Fable found. Covered by:
    - Task 3: `a_query_string_cannot_open_the_gate`, proven able to fail by spike S1 (vi);
    - Task 1: the refusal row that sends a `Room` body to `POST archive`;
@@ -233,6 +325,7 @@ The existing three stay, because they are used by:
    - Any other failure is not answered as a win.
 
    Covered by Task 1, Step 4, and Task 4.
+   The chat delete's loser is answered from the winner's record under the stream lock (Task 8, `ThreadCloseTests.a_delete_that_waited_for_the_lock_while_another_deleted_the_chat_...`, with an UNFINISHED winner record so that "sends nothing" can fail); it has no catch to narrow.
 5. **An erase whose commit fails.** The log holds ids and types only. The erase is retried and finishes. Covered by Task 1, Step 5, and Tasks 11–12.
 
 ## File Structure
@@ -249,7 +342,7 @@ src/Meshstead.Web/Lifecycle/*.cs, Chat/{StartThread,PostMessage,SendAway}.cs, Ad
 tests/Meshstead.Web.Tests/Api/WireSurfaceTests.cs                (new) route surface, refusal table, no-op table, query-string gate
 tests/Meshstead.Web.Tests/Rooms/RoomEndpointDecisionTests.cs     (new) pure tests of Validate and endpoint methods, no host
 tests/Meshstead.Web.Tests/Rooms/DeletionAnswerTests.cs           (new, Task 4) MayHear, IsLostRace
-tests/Meshstead.Web.Tests/Api/GateLoaderTests.cs                 (new, Task 1 Step 7 and later tasks) a refused caller is read nothing more
+tests/Meshstead.Web.Tests/Api/GateLoaderTests.cs                 (new in Task 4, extended by Tasks 5-9) a refused caller is read nothing more
 src/Meshstead.Web/Admin/AdminRoomAudit.cs, Lifecycle/AdminThreadDeletions.cs   + RoomAuditRow, ThreadDeletionRow (Task 9)
 src/Meshstead.Core/Rooms/ThreadDeletion.cs, RoomDeletion.cs      + trailing DateTimeOffset? ResentAt (Task 10)
 tests/Meshstead.Web.Tests/QueryCounter.cs                        (moved out of Leak/ReaderPrefilterTests.cs:284)
@@ -257,12 +350,59 @@ tests/Meshstead.Web.Tests/QueryCounter.cs                        (moved out of L
 
 ## Spike rulings
 
-*Filled in by Task 2. Write one line per item: GO, or FALLBACK with the reason, followed by the quoted generated lines. Tasks 3–8 read R1 and R2 first; Tasks 11–12 read R4; Task 13 reads R5.*
+*Filled in by Task 2 (2026-11-13). Tasks 3–8 read R1 and R2 first; Tasks 11–12 read R4; Task 13 reads R5. All four are GO; no fallback applies.*
 
-- R1 (S1, compound endpoint: the `Load` gate, `Validate`'s arguments, `[NotBody]`, a body type in `LoadAsync`, the query-string control):
-- R2 (S2, side-effect return: `RoomChange` and `RoomChange?`, a null `LifecycleNotice?`, `OutgoingMessages` under `[EmptyResponse]`):
-- R4 (S4, handler `OnException` around the commit):
-- R5 (S5, message handler with `IQuerySession`):
+Generated by Task 2 on throwaway branch `spike/wolverine-idioms` (cut from `2b43463`; deleted afterwards). Wolverine 6.64, Marten 9.59. Generated files are quoted as written, whitespace trimmed; the `Meshstead.Web.Lifecycle.` prefix is dropped from the endpoint class names for width only.
+
+- R1 (S1, compound endpoint: the `Load` gate, `Validate`'s arguments, `[NotBody]`, a body type in `LoadAsync`, the query-string control): **GO** (i)-(vi) all confirmed on `PUT_api_rooms_roomId_name.cs`, `POST_api_rooms_roomId_archive.cs` and `PUT_api_rooms_roomId_owner.cs`. `RoomManageTests` + `RoomArchiveTests` + `WireSurfaceTests`: 70/70 green on the templates. `LoadAsync` takes `roomId`, `httpContext.User` and `((Marten.IQuerySession)documentSession)`, the same `documentSession` that later runs the op and `SaveChangesAsync` (R2). The `WolverineContinue` check follows every loader (and `Validate`) before anything else runs. Every `[NotBody]` argument of `Validate` and of the endpoint method is the loader's tuple variable; no `Query[...]`, route read or `ReadJsonAsync<Room|Person>` appears in any of the three files. In `TransferRoom` the one `cmd` (the single `ReadJsonAsync`) goes to both `LoadAsync` and `Validate`. Rename/Archive `LoadAsync` lines have the same shape as Transfer's, minus `cmd`.
+  - (v) negative control: removing `[NotBody]` from `ArchiveRoom.Post`'s `Room` gives a **silent** `ReadJsonAsync<Room>`, not an error; the loaded room is then deconstructed over that variable. A request with no body answers 400 (14 tests red: every `PostArchive` refusal row, `no_op_changes_write_and_send_nothing`, 10 `RoomArchiveTests`). A request that does carry a `Room` body is still handled correctly, because the loader's value overwrites it (see report). Restored.
+  - (vi) mutation proof of `a_query_string_cannot_open_the_gate`: with `Validate(RoomGate gate, RenameRoom cmd)` and a loader that also returns the `RoomGate`, `gate` is bound from the query (`Validate(gate, cmd)` is passed that variable, not the loader's `roomGate`, and an absent `?gate` defaults to `Allowed`, so it fails open). The test's member row went red answering **204** (expected 403); the outsider row also red (204, expected 404). Collateral: the 3 `PutName` rows of `refusals_keep_their_status_and_empty_body` went red (400 instead of 403/404) and `the_owner_renames_a_room_and_a_member_cannot` too. Discarded.
+
+```csharp
+var (cmd, jsonContinue) = await ReadJsonAsync<Meshstead.Web.Lifecycle.TransferRoom>(httpContext);     // Transfer: the one body read
+(var result1, var room, var person, var transferTarget) = await TransferRoomEndpoint.LoadAsync(roomId, cmd, httpContext.User, ((Marten.IQuerySession)documentSession), httpContext.RequestAborted).ConfigureAwait(false);
+if (result1 != null && !(result1 is Wolverine.Http.WolverineContinue))
+var result2 = TransferRoomEndpoint.Validate(cmd, room, transferTarget);
+(var roomChange, var lifecycleNotice) = TransferRoomEndpoint.Put(cmd, room, person, _timeProvider);
+var result2 = RenameRoomEndpoint.Validate(cmd);                                                          // Rename
+(var roomChange, var outgoingMessages) = ArchiveRoomEndpoint.Post(room, person, _timeProvider);         // Archive
+var (room, jsonContinue) = await ReadJsonAsync<Meshstead.Rooms.Room>(httpContext);                      // (v) control, Archive without [NotBody]
+string gate_rawValue = httpContext.Request.Query["gate"];                                                // (vi) mutation, Rename
+```
+
+- R2 (S2, side-effect return: `RoomChange` and `RoomChange?`, a null `LifecycleNotice?`, `OutgoingMessages` under `[EmptyResponse]`): **GO** In all three files `roomChange.Execute(documentSession)` comes before the cascade and before `SaveChangesAsync`; the custom `IMartenOp` is executed under a `roomChange != null` guard, so `ArchiveRoom`'s `RoomChange?` and `TransferRoom`'s are null-guarded by Wolverine, not by us. A null `LifecycleNotice?` (`TransferRoom` to the current owner) is skipped: decompiled `MessageContext.EnqueueCascadingAsync(object? message)` returns on `message == null` (the HTTP context has no `Envelope`, so the response-type branch is not taken), and the no-op test `no_op_changes_write_and_send_nothing` (owner to current owner) is green. `OutgoingMessages` is enqueued (iterated, one message each) before the commit, under `[EmptyResponse]`, and flushed after it; status 204 is set after `SaveChangesAsync`.
+
+```csharp
+if (roomChange != null)
+    roomChange.Execute(documentSession);                  // "Placed by Wolverine's ISideEffect policy"
+await messageContext.EnqueueCascadingAsync(lifecycleNotice).ConfigureAwait(false);      // Archive: (outgoingMessages)
+await documentSession.SaveChangesAsync(httpContext.RequestAborted).ConfigureAwait(false);
+if (httpContext.Response is { HasStarted: false, StatusCode: 200 }) httpContext.Response.StatusCode = 204;
+await messageContext.FlushOutgoingMessagesAsync().ConfigureAwait(false);
+// decompiled Wolverine.Runtime.MessageContext.EnqueueCascadingAsync: if (message == null) { return; }
+```
+
+- R4 (S4, handler `OnException` around the commit): **GO** `DeleteThreadHandler` with `public static void OnException(Exception e, DeleteThread m, Envelope envelope, ILogger<DeleteThread> log) => throw Failed("Erasing", m.ThreadId, envelope, log, e)`, `Handle` returning `Task<OutgoingMessages>` and no explicit commit. (i) the `catch` encloses `documentSession.SaveChangesAsync` and the outbox flush (they sit inside the same `try`). (ii) the hook is the whole `catch` body and throws, so the replacement `ThreadEraseFailedException` leaves `HandleAsync` (a non-throwing hook would swallow the exception: keep the `throw`). (iii) `Envelope` binds to `context.Envelope`, the logger to the message's `ILogger<DeleteThread>`. (iv) `catch (System.Exception exception)`, so an `OperationCanceledException` goes through the hook exactly as today's `catch (Exception)` does. `ChatDeleteTests` 27/27 green, including `a_failed_erase_commit_logs_no_store_text_and_finishes_when_tried_again` and `a_failed_erase_logs_no_path_and_finishes_when_tried_again` (`:570`, the file-store failure). The class-level `chain.OnException<Exception>().ScheduleRetry(...)` in `Configure` is untouched and still applies after the replacement exception leaves.
+
+```csharp
+await documentSession.SaveChangesAsync(cancellation).ConfigureAwait(false);
+await context.FlushOutgoingMessagesAsync().ConfigureAwait(false);
+catch (System.Exception exception)
+Meshstead.Web.Lifecycle.DeleteThreadHandler.OnException(exception, deleteThread, context.Envelope, _loggerForMessage);
+var outgoing1 = await DeleteThreadHandler.Handle(deleteThread, documentSession, _artifactFileStore, threadEraser, _timeProvider, _loggerForMessage, cancellation).ConfigureAwait(false);
+```
+
+- R5 (S5, message handler with `IQuerySession`): **GO** `RoomArchivedHandler.Handle(RoomArchived m, IQuerySession q, ...)` makes the generated handler transactional: `documentSession` is the outboxed Marten session (a writable session passed as the `IQuerySession`), followed by an extra `SaveChangesAsync` that is a no-op (nothing is staged: the work goes through `TurnWriter`'s own commits) and an outbox flush. Today's (`IDocumentStore`) generated handler is not transactional: the cascade is enqueued bare, with no session, no commit and no flush. The cascades (`ExpireApproval`) are flushed. `RoomArchiveTests` 16/16 green, including `archiving_cancels_waiting_cards_and_lets_a_running_step_finish` (`:215`, which needs the cascaded `ExpireApproval`).
+
+```csharp
+// before: var outgoing1 = await RoomArchivedHandler.Handle(roomArchived, _documentStore, _turnWriter, _loggerForMessage, cancellation)
+// after:  var outgoing1 = await RoomArchivedHandler.Handle(roomArchived, ((Marten.IQuerySession)documentSession), _turnWriter, _loggerForMessage, cancellation)
+await context.EnqueueCascadingAsync(outgoing1).ConfigureAwait(false);
+await documentSession.SaveChangesAsync(cancellation).ConfigureAwait(false);       // after only; the extra no-op commit
+await context.FlushOutgoingMessagesAsync().ConfigureAwait(false);                 // after only
+```
+
+Notes carried into later tasks (from the spike report): (1) without `[NotBody]` the loaded room overwrites the body-read variable, so a missing `[NotBody]` shows as a pointless body read (a 400 on a bodyless request), caught by the no-body refusal rows, not by `a_body_cannot_stand_in_for_the_loaded_room`; (2) in a chain with a body the body is read before the gate, as today; (3) in Alba put a query string with `s.ConfigureHttpContext(...)`: `.ToUrl("…?gate=…")` answered 405; (4) an `OnException` hook that does not throw swallows the failure, so Tasks 11–12 keep `=> throw …`; (5) R5 is a mild behaviour change: the cascade now goes through the Marten outbox.
 
 S3 (endpoint `OnException` for the delete race) was dropped. The review settled it against: see verdict #1 and Review response, item 3.
 
@@ -514,7 +654,7 @@ public static class RenameRoomEndpoint
       - one `Renamed` audit by the owner, and no notice;
       - a `LifecycleNotice` with `Event == "roomChanged"` and `People == HubRoomNotifier.Audience(room, room.People)`.
   - **`RoomManageTests`** (integration):
-    - `a_rename_stores_the_room_its_audit_and_no_notice_in_one_commit`: replaces any unit check of `Execute`. There is no mocking package and no practical fake `IDocumentSession`.
+    - `a_rename_stores_the_room_and_its_audit_stores_no_notice_and_tells_the_room`: replaces any unit check of `Execute`. There is no mocking package and no practical fake `IDocumentSession`.
     - `a_stale_rename_is_refused_not_merged`, modelled on `:462`, with `f.RoomGate` armed. Expected: 204, then 409. The first name is stored, with one `Renamed` audit.
   - **`WireSurfaceTests.a_query_string_cannot_open_the_gate`:**
     - `PUT /api/rooms/{id}/name?gate=Allowed&Gate=0` as a member: 403, empty;
@@ -573,7 +713,7 @@ public static class DeletionAnswer
 - a lost race is answered as the winner's record says (202 to someone who may hear it), with nothing sent;
 - any other failure is not ours.
 
-Today's asked-again branch publishes and returns (`DeleteRoomEndpoint.cs:87-92`), and the generated commit stores the envelope. Routing it through the block changes nothing yet. It is what lets Task 10 store `ResentAt` on that branch and still answer a loser 202, both against a second re-send and against `DeleteRoomHandler` completing the record. `RoomDeletion` is optimistic (`Program.cs:181`).
+Today's asked-again branch publishes and returns (`DeleteRoomEndpoint.cs:87-92`), and the generated commit stores the envelope. Routing it through the block changes nothing yet. It is what lets Task 10 store `ResentAt` on that branch and still answer a loser 202, both against a second re-send and against `DeleteRoomHandler` completing the record. `RoomDeletion` is optimistic (`Program.cs:182`).
 
 ```csharp
 public sealed record RoomDeleteAsk(Person Caller, RoomDeletion? Asked, Room? Room, int Chats);
@@ -810,7 +950,7 @@ public static async Task<(IResult, EngagementChanged?)> Post(Guid threadId, stri
   - `hiding_stores_the_persons_record_for_that_thread`.
 - [ ] **Step 3: implement.**
 - [ ] **Step 4: codegen and read.** Quote the `StartStream` op before `SaveChangesAsync`, and confirm the 201 still carries `Location`. Confirm the bodyless chains read no JSON.
-- [ ] **Step 5: run** the suites and the full Web suite: all PASS, including `ThreadCloseTests.cs:139` and `HideThreadTests.cs:41-91`. Mutation: key `HiddenThread` by thread only. `hiding_a_chat_hides_it_for_one_person_and_deletes_nothing` goes red.
+- [ ] **Step 5: run** the suites and the full Web suite: all PASS, including `ThreadCloseTests.cs:139` and `HideThreadTests.cs:41-91`. Mutation: key `HiddenThread` by thread only. (Correction from Task 7's review: `hiding_a_chat_hides_it_for_one_person_and_deletes_nothing` stays green because only one person hides in it; the pins that go red are `two_people_hide_a_chat_separately_and_unhiding_is_one_persons_own`, `hiding_stores_the_persons_record_for_that_thread` and `unhiding_deletes_the_persons_record_for_that_thread`.)
 - [ ] **Step 6: commit:** `refactor(threads): start, hide, unhide and send-away gate in Load and return their writes`.
 
 ### Task 8 [Sonnet]: Lock-after-gate endpoints: `PostMessage` and `DeleteThreadEndpoint`
@@ -875,7 +1015,7 @@ The `clearWorkspace` 400 stays in the endpoint method: after the gate, before th
 
 **Files:**
 - Modify those files.
-- Move `QueryCounter` (`tests/…/Leak/ReaderPrefilterTests.cs:284`) to `tests/Meshstead.Web.Tests/QueryCounter.cs`.
+- Move `QueryCounter` (`tests/…/Leak/ReaderPrefilterTests.cs:284`) to `tests/Meshstead.Web.Tests/QueryCounter.cs`. (DONE in Task 4; the brief's test line numbers are stale: `ChatDeleteTests:707-719` is now about `:764-791`, `RoomManageTests:440` about `:495`.)
 - Tests: `ChatDeleteTests:472,707-719`, `RoomManageTests.cs:440`, `Leak/ReaderPrefilterTests.cs`.
 
 **Interfaces:**
@@ -905,7 +1045,7 @@ public sealed record ThreadDeletionRow(Guid Id, Guid OrgId, Guid RoomId, Guid Re
 - [ ] **Step 2: failing test.** `counting_many_threads_messages_is_one_query`: three threads with 2, 0 and 5 messages, read through a `QueryCounter` session. Expected: `{2, 0, 5}` in one query. It fails to compile.
 - [ ] **Step 3: implement.** If Marten rejects that `GroupBy` shape at run time, select the thread ids and count in memory. That is still one query. Record the ruling.
 - [ ] **Step 4: codegen and read** `GET_api_admin_rooms_roomId_threads.cs`.
-- [ ] **Step 5: run** the named tests, `ReadPathTests`, the pins and the full Web suite: all PASS. Mutation: count per thread again. The one-query test goes red. Map `kind` through `.ToString().ToLowerInvariant()`: the JSON pin goes red.
+- [ ] **Step 5: run** the named tests, `ReadPathTests`, the pins and the full Web suite: all PASS. Mutation: count per thread again. The endpoint-level `GateLoaderTests` `Get` test goes red; the reader-level one-query test cannot see a caller (Task 9's review, note 26/39). Map `kind` through `.ToString().ToLowerInvariant()`: the JSON pin goes red.
 - [ ] **Step 6: commit:** `refactor(admin): the admin chat list uses the managed gate and one count; audit lists answer views`.
 
 ### Task 10 [Sonnet] (BEHAVIOUR CHANGE; needs the owner's yes; independent of later tasks): Bound the re-sent erase
@@ -924,8 +1064,8 @@ public sealed record ThreadDeletionRow(Guid Id, Guid OrgId, Guid RoomId, Guid Re
 **A rate limit, not a fix for the stuck chat.** `ResentAt` limits re-sends to one per 24 h 11 min. It does **not** end the 720 s room loop for a chat that is stuck for good. That loop is a separate deferred item.
 
 **Rule.** An asked-again delete whose record is incomplete re-sends the erase only when `now − (ResentAt ?? RequestedAt) > WorkspaceRemoval.Retries.Sum()`, that is, 24 h 11 min (`WorkspaceMessages.cs:32-33`). It stores `ResentAt = now` in the **same commit** as the outbox message:
-- **Room:** inside the asked-again branch's staging, so the store goes through Task 4's single commit-or-lose block, which both branches end in. Two re-sends at once race on `RoomDeletion`'s optimistic concurrency (`Program.cs:181`); so do a re-send and `DeleteRoomHandler` completing the record. The loser takes the lost-race path: 202 as the record now reads, nothing sent.
-- **Thread:** in the framework commit, through `session.Store(asked)`. `ThreadDeletion` has no concurrency check, so:
+- **Room:** inside the asked-again branch's staging, so the store goes through Task 4's single commit-or-lose block, which both branches end in. Two re-sends at once race on `RoomDeletion`'s optimistic concurrency (`Program.cs:182`); so do a re-send and `DeleteRoomHandler` completing the record. The loser takes the lost-race path: 202 as the record now reads, nothing sent.
+- **Thread (corrected; see as shipped):** in the framework commit, through `ThreadEraseResent`, an `IMartenOp` that patches ONLY `ResentAt` (NOT `session.Store(asked)`: a whole-record store lets a stale read write back an old `CompletedAt`, so the erase runs again and the room is told twice). The original reasoning, kept for the record: `ThreadDeletion` has no concurrency check, so:
   - two re-sends at once can both send, so at most two go out;
   - a stale store can overwrite a `CompletedAt` the erase has just set (`DeleteThreadHandler.cs:73-74` stores the whole document). The last retry lands at about 24 h 11 min, exactly when the window opens.
 
@@ -945,6 +1085,8 @@ public sealed record ThreadDeletionRow(Guid Id, Guid OrgId, Guid RoomId, Guid Re
   - Remove the time bound. The inside-window test goes red.
   - Move the room's `ResentAt` store out of the commit-or-lose block, so it rides the framework commit. The two-at-once test goes red (409).
 - [ ] **Step 4: commit:** `fix(lifecycle): a repeated delete re-sends a stuck erase at most once per retry budget`.
+
+   (Task 10 as shipped, from its review: the thread side uses `ThreadEraseResent`, an `IMartenOp` that patches only `ResentAt`, returned as the endpoint's third value and executed before the framework's one `SaveChangesAsync`, NOT `session.Store(asked)`: a stale whole-record store heals itself, but repeats the room notice, the sweep and the completion time. The 'at most two are sent' case stands and generalises to N concurrent asks. Any existing test whose 'sends nothing' assertion relied on a guard other than the time bound must ask past the budget, or it cannot fail: the two 'finished' asked-again tests were fixed that way.)
 
 ### Task 11 [Sonnet]: The chat erase handlers return their messages, and the framework commits
 
@@ -999,6 +1141,8 @@ public static class DeleteThreadHandler
   Restore both.
 - [ ] **Step 6: commit:** `refactor(lifecycle): the chat erase returns its messages and lets Wolverine commit; failures are redacted in OnException`.
 
+   (Task 11 as shipped, from its review: Step 5's first mutation: deleting `OnException` makes the stored exception the raw one, so `" exception: " && ThreadEraseFailedException` fails first ("lost a race" would be next); the second: an `OnException` that returns leaves no retry scheduled, so the tracked session times out waiting for `FirstRetry` (the delivery ends `MessageSucceeded`) and about ten tests go red after 60 s each: filter by method when running it. The outbox flush and a cancellation after `Handle` are now inside the redacting `try`: strictly more redaction, the same retry. Test line references are stale: use names. Step 2b: the commit-failure test also asserts nothing was sent or scheduled on the failed attempt.)
+
 ### Task 12 [Sonnet]: `DeleteRoomHandler` returns its messages, and the framework commits
 
 **Skills and docs:** as Task 11.
@@ -1030,6 +1174,8 @@ public static class DeleteThreadHandler
   - Drop the delayed `DeleteRoom` in `RetireAsync`. A late-chat sweep test goes red.
   - Make `OnException` return. The room commit-failure test goes red.
 - [ ] **Step 6: commit:** `refactor(lifecycle): the room erase returns its messages and lets Wolverine commit`.
+
+   (Task 12 as shipped, from its review: note 45's list for this handler is `DeleteThread`, both delayed `DeleteRoom`s (closing step and `RetireAsync`) and both `RemoveWorkspace`s: it returns no `LifecycleNotice`. Step 5's second mutation (a returning `OnException`) goes red as a `TrackedSession` timeout after 60 s (no first retry), and `two_closing_steps_at_once_...` goes red in milliseconds (`DeletedWorkspaces` `[key, key]`) because a returning hook also flushes the failed commit's cascades: filter by method. Test line references are stale: use names. Add the Step 5 mutation: move the exclusive fetch after the `ThreadDeletion` read; the lock-order test `a_chat_deleted_on_its_own_while_the_erase_waits_for_its_lock_keeps_its_own_record` goes red at `RequestedBy`. Note 33's consequence is corrected: reading the record before the lock does not give a duplicate key at the chat delete's insert (it re-reads under the lock, and the erase still commits under it); it lets the erase's upsert silently overwrite the chat's own record. A duplicate key would need the lock dropped altogether.)
 
 ### Task 13 [Sonnet]: Small handlers, in two commits
 
@@ -1067,6 +1213,10 @@ public static class DeleteThreadHandler
 - [ ] **Step 4 (B):** implement. Run the turn suites above, `RoomArchiveTests` (`:215`, `:254`, `:672`), `ThreadCloseTests` and the full Web suite: all PASS. Mutation: in the shared body, skip the closed-thread check. `ThreadCloseTests.cs:196` goes red. Commit: `refactor(turns): a thread write needs no made-up turn id`.
 
 ---
+
+- [ ] **Final step (from Task 5's review): the structural `[NotBody]` reflection test** described in Template note 16, in `tests/Meshstead.Web.Tests/Architecture/`, with the mutation "remove `[NotBody]` from one `Validate` parameter" turning it red.
+
+   (Task 13 as shipped, from its review: add `ApprovalTests` to the file list: it holds the test that goes red when `RoomPeopleChangedHandler` returns nothing (the brief's "`RoomManageTests`' approval-declined-on-leave case" does not exist, and the conditional fallback test is not needed). Test line references have moved: cite `ThreadCloseTests.a_write_to_a_closed_thread_writes_nothing_whatever_its_guard_says`. R5's behaviour change: the two cascading handlers' `ExpireApproval` cascades ride the Marten outbox after an empty commit; `BroadcastMessageHandler` gains a session per message.)
 
 ## Optional tail
 
@@ -1149,7 +1299,7 @@ Each task here is separate. Task 15 is low value: do it last of the non-wire wor
 I checked the claims this revision relies on against the code at `7328fc0` (server files unchanged since `f6f80a6`) and the decompiles in `scratchpad/recheck/`.
 - A `null` `IResult` continues: `MaybeEndWithResultFrame.cs:45` emits `if (result != null && !(result is WolverineContinue))`.
 - The request type is set to `void` before middleware is matched: `decomp/HttpChain.cs:1625-1640`.
-- `RoomDeletion` is optimistic (`Program.cs:181`).
+- `RoomDeletion` is optimistic (`Program.cs:182`).
 - `DeleteThreadHandler.cs:73-74` stores the whole `ThreadDeletion`.
 - `SetRoomPeople.cs:42` comes before `:50`.
 - `ChatDeleteTests.cs:397` is the chat twin of the re-send test.

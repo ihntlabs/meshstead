@@ -454,6 +454,42 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task writing_a_thread_without_a_turn_takes_the_lock_and_hands_on()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var now = DateTimeOffset.UtcNow;
+        var b = await f.SeedMessageAsync(fam.GThread, fam.Amanda, "second");
+        var c = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "third");
+        // The thread is free; B was handed it, C waits behind it. A write for the thread as a whole (no turn of its own, as an
+        // archive's skips are) skips B: the thread is handed to C in the same commit, as any turn write would hand it.
+        await AppendAsync(fam.GThread,
+            new TurnWaiting(TurnFor(b), b, "jules", TurnMode.Required, false, now),
+            new TurnWaiting(TurnFor(c), c, "jules", TurnMode.Required, false, now));
+        var writer = f.Host.Services.GetRequiredService<TurnWriter>();
+        var ran = false;
+        TurnRecord? seen = null;
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        _ = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+
+        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _context =>
+        {
+            var write = writer.WriteThreadAsync(fam.GThread,
+                w => { ran = true; seen = w.Record; w.Stream.AppendOne(new TurnSkipped(TurnFor(b), "jules", b, "room-archived")); return ValueTask.CompletedTask; },
+                CancellationToken.None);
+            // It waits for the thread's lock before it looks at the thread: nothing of the write has run while another holds it.
+            await f.UntilWaitingOnLockAsync("the thread write to wait for the thread's lock", orDone: write);
+            write.IsCompleted.ShouldBeFalse("the write waits for the thread's lock");
+            ran.ShouldBeFalse("the write runs only once it has the lock");
+            await holder.DisposeAsync(); // rolls back: the lock goes to the write
+            (await write).ShouldBeTrue();
+        }));
+
+        tracked.Sent.MessagesOf<RunTurn>().ShouldHaveSingleItem().TriggerMessageId.ShouldBe(c);
+        seen.ShouldBeNull("a thread write reads no turn's record");
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnSkipped>().ShouldHaveSingleItem().TurnId.ShouldBe(TurnFor(b));
+    }
+
+    [Fact]
     public async Task the_busy_backstop_waits_for_the_lease()
     {
         var fam = await f.FamilyAsync(provider: "fake");

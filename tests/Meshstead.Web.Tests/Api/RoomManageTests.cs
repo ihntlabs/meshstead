@@ -3,8 +3,11 @@ using System.Text.Json;
 using Marten;
 using Microsoft.AspNetCore.SignalR;
 using Meshstead.Web.Chat;
+using Meshstead.Web.Lifecycle;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Wolverine;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -128,6 +131,48 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         (await CreateAsync(org.Guest, "Guest room", org.Guest)).ShouldBe(HttpStatusCode.Forbidden);
         await using var q = f.Query();
         (await q.Query<Room>().CountAsync(r => r.Name == "Guest room")).ShouldBe(0);
+    }
+
+    /// <summary>
+    /// <c>RoomChange.Created</c> inserts: a room that already exists is not written over, and nothing of the change (not its
+    /// audit either) is stored. The wire cannot make two creates of one id (the id is new each time), so this runs the
+    /// change itself, in a session that never saw the room and in one that loaded it (where a store would be accepted and
+    /// would overwrite).
+    /// </summary>
+    [Fact]
+    public async Task a_second_create_of_a_room_fails_rather_than_overwrites()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+        var audits = (await AuditAsync(id)).Count;
+        var existing = await RoomAsync(id);
+        Room Again() => new() { Id = id, OrgId = existing.OrgId, Kind = RoomKind.Shared, Name = "Written over", Owner = org.Admin };
+        RoomChange Created() => RoomChange.Created(Again()).Noted(RoomEventKind.Created, org.Admin, null, f.Clock.GetUtcNow());
+
+        Created().IsNew.ShouldBeTrue();
+        await using (var blind = f.Host.DocumentStore().LightweightSession())
+        {
+            Created().Execute(blind);
+            await Should.ThrowAsync<Exception>(() => blind.SaveChangesAsync());
+        }
+        await using (var loaded = f.Host.DocumentStore().LightweightSession())
+        {
+            await loaded.LoadAsync<Room>(id);
+            Created().Execute(loaded);
+            await Should.ThrowAsync<Exception>(() => loaded.SaveChangesAsync());
+        }
+
+        (await RoomAsync(id)).Name.ShouldBe(RoomName);
+        (await AuditAsync(id)).Count.ShouldBe(audits);
+
+        // Control: in the session that loaded it, the same room as an update is stored over it, so only the insert refused it.
+        await using (var loaded = f.Host.DocumentStore().LightweightSession())
+        {
+            await loaded.LoadAsync<Room>(id);
+            RoomChange.Of(Again()).Execute(loaded);
+            await loaded.SaveChangesAsync();
+        }
+        (await RoomAsync(id)).Name.ShouldBe("Written over");
     }
 
     [Fact]
@@ -322,15 +367,16 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         var id = await OwnedRoomAsync(org);
         var before = f.Clock.GetUtcNow();
 
-        (await TransferAsync(org.Owner, id, org.Member)).Status.ShouldBe(204);
+        // An admin who is not the owner hands it on: the actor is the one who did it, not the owner it had.
+        (await TransferAsync(org.Admin, id, org.Member)).Status.ShouldBe(204);
 
         var notice = (await NoticesAsync(id)).ShouldHaveSingleItem();
         notice.Kind.ShouldBe(RoomEventKind.OwnerChanged);
-        notice.Actor.ShouldBe(org.Owner);
+        notice.Actor.ShouldBe(org.Admin);
         notice.Subject.ShouldBe(org.Member);
         notice.At.ShouldBeGreaterThanOrEqualTo(before);
         var audit = (await AuditAsync(id)).Single(a => a.Kind == RoomEventKind.OwnerChanged);
-        audit.Actor.ShouldBe(org.Owner);
+        audit.Actor.ShouldBe(org.Admin);
         audit.Subject.ShouldBe(org.Member);
         audit.OrgId.ShouldBe((await RoomAsync(id)).OrgId);
 
@@ -383,6 +429,19 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         var r = await f.Host.Scenario(s => { s.AsPerson(org.Owner); s.Get.Url("/api/rooms"); s.StatusCodeShouldBe(200); });
         using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
         json.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == id).GetProperty("name").GetString().ShouldBe("The renamed room");
+    }
+
+    [Fact]
+    public async Task an_admin_changing_a_rooms_agents_is_the_audited_actor()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+
+        (await PutAgentsAsync(org.Admin, id)).Status.ShouldBe(204);
+
+        var audit = (await AuditAsync(id)).Single(a => a.Kind == RoomEventKind.AgentsChanged);
+        (audit.Actor, audit.Subject).ShouldBe((org.Admin, null));
+        (await NoticesAsync(id)).ShouldBeEmpty("a change of agents is audited but not shown to the room");
     }
 
     [Fact]
@@ -467,8 +526,7 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         // The gate holds the first save until the second has read the room and come to save too.
         f.RoomGate.Arm();
         var removing = PutPeopleAsync(org.Owner, id, org.Owner, org.Member);
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (f.RoomGate.Held < 1 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await f.RoomGate.FirstHeld.WaitAsync(TimeSpan.FromSeconds(10));
         f.RoomGate.Held.ShouldBe(1);
         var stale = PutPeopleAsync(org.Admin, id, org.Owner, org.Member, org.Guest, org.Outsider);
 
@@ -479,6 +537,104 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         var room = await RoomAsync(id);
         room.People.ShouldBe([org.Owner, org.Member], ignoreOrder: true); // the guest stays removed; the outsider was never added
         (await AuditAsync(id)).Count(a => a.Kind == RoomEventKind.PeopleChanged).ShouldBe(1);
+    }
+
+    /// <summary>What a rename leaves. That it is one commit is <c>a_rename_that_fails_to_commit_changes_nothing_and_tells_no_one</c>'s to show.</summary>
+    [Fact]
+    public async Task a_rename_stores_the_room_and_its_audit_stores_no_notice_and_tells_the_room()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+
+        (int Status, string? Title) result = default;
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            result = await PutNameAsync(org.Owner, id, "  A new name  ")));
+
+        result.Status.ShouldBe(204);
+        (await RoomAsync(id)).Name.ShouldBe("A new name");
+        var audits = await AuditAsync(id);
+        var renamed = audits.Where(a => a.Kind == RoomEventKind.Renamed).ShouldHaveSingleItem();
+        renamed.Actor.ShouldBe(org.Owner);
+        renamed.Subject.ShouldBeNull();
+        (await NoticesAsync(id)).ShouldBeEmpty("a rename is audited but not shown to the room");
+        // And the open pages are told, once, after that commit.
+        var told = tracked.Sent.MessagesOf<LifecycleNotice>().ShouldHaveSingleItem();
+        (told.Event, told.RoomId, told.ThreadId).ShouldBe(("roomChanged", id, null));
+    }
+
+    /// <summary>
+    /// Either write of the change fails: the audit's insert (the store is unusable: 500) or the room's save (a lost race: 409).
+    /// Both ways nothing of the change is stored and no one is told, so the room and its records are one commit, and the
+    /// notice goes out after it. One row cannot see a change split in a given order; the pair sees it in either.
+    /// </summary>
+    [Theory]
+    [InlineData("the audit", 500)]
+    [InlineData("the room", 409)]
+    public async Task a_rename_that_fails_to_commit_changes_nothing_and_tells_no_one(string failing, int expected)
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+        var audits = (await AuditAsync(id)).Count;
+
+        if (failing == "the audit") f.CommitFailure.ArmInsert(d => d is RoomAudit { Kind: RoomEventKind.Renamed });
+        else f.CommitFailure.ArmDocuments<Room>();
+        (int Status, string? Title) result = default;
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<IMessageContext, Task>)(async _ => result = await PutNameAsync(org.Owner, id, "A new name")));
+
+        result.Status.ShouldBe(expected);
+        (await RoomAsync(id)).Name.ShouldBe(RoomName);
+        (await AuditAsync(id)).Count.ShouldBe(audits);
+        (await AuditAsync(id)).ShouldNotContain(a => a.Kind == RoomEventKind.Renamed);
+        tracked.Sent.MessagesOf<LifecycleNotice>().ShouldBeEmpty("the open pages are told only after a commit that happened");
+    }
+
+    /// <summary>
+    /// A hand-over whose audit insert (the store is unusable: 500) or room save (a lost race: 409) fails stores nothing (not the
+    /// owner, not the audit, not the notice) and tells no one: the room and its records are one commit, in either order.
+    /// </summary>
+    [Theory]
+    [InlineData("the audit", 500)]
+    [InlineData("the room", 409)]
+    public async Task a_hand_over_that_fails_to_commit_changes_nothing_and_tells_no_one(string failing, int expected)
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+        var audits = (await AuditAsync(id)).Count;
+        var notices = (await NoticesAsync(id)).Count;
+
+        if (failing == "the audit") f.CommitFailure.ArmInsert(d => d is RoomAudit { Kind: RoomEventKind.OwnerChanged });
+        else f.CommitFailure.ArmDocuments<Room>();
+        (int Status, string? Title) result = default;
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<IMessageContext, Task>)(async _ => result = await TransferAsync(org.Owner, id, org.Member)));
+
+        result.Status.ShouldBe(expected);
+        (await RoomAsync(id)).Owner.ShouldBe(org.Owner);
+        (await AuditAsync(id)).Count.ShouldBe(audits);
+        (await NoticesAsync(id)).Count.ShouldBe(notices);
+        tracked.Sent.MessagesOf<LifecycleNotice>().ShouldBeEmpty("the open pages are told only after a commit that happened");
+    }
+
+    [Fact]
+    public async Task a_stale_rename_is_refused_not_merged()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+
+        // The gate holds the first save until the second has read the room and come to save too.
+        f.RoomGate.Arm();
+        var first = PutNameAsync(org.Owner, id, "First name");
+        await f.RoomGate.FirstHeld.WaitAsync(TimeSpan.FromSeconds(10));
+        f.RoomGate.Held.ShouldBe(1);
+        var stale = PutNameAsync(org.Admin, id, "Second name");
+
+        (await first).Status.ShouldBe(204);
+        (await stale).Status.ShouldBe(409);
+        f.RoomGate.Held.ShouldBe(2);
+
+        (await RoomAsync(id)).Name.ShouldBe("First name");
+        (await AuditAsync(id)).Count(a => a.Kind == RoomEventKind.Renamed).ShouldBe(1);
     }
 
     [Fact]

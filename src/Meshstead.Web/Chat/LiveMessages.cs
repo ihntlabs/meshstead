@@ -4,6 +4,7 @@ using Meshstead.Rooms;
 using Meshstead.Turns;
 using Wolverine;
 using Wolverine.Attributes;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Chat;
 
@@ -22,27 +23,27 @@ public sealed record EngagementChanged(Guid ThreadId);
 [MessageIdentity("meshstead.room.people-changed.v1")]
 public sealed record RoomPeopleChanged(Guid RoomId, List<Guid> Removed);
 
+/// <summary>
+/// Tells the thread's connections about a person's message. The message is loaded by id (<c>MessageId</c>); one that is gone
+/// by the time this runs (its chat deleted) is told to no one.
+/// </summary>
 public static class BroadcastMessageHandler
 {
-    public static async Task Handle(BroadcastMessage m, IDocumentStore store, ITurnNotifier notifier, CancellationToken ct)
-    {
-        await using var q = store.QuerySession();
-        if (await q.LoadAsync<MessageRecord>(m.MessageId, ct) is { } record)
-            await notifier.MessagePosted(record);
-    }
+    public static Task Handle(BroadcastMessage m, [Entity("MessageId", Required = false)] MessageRecord? record, ITurnNotifier notifier) =>
+        record is null ? Task.CompletedTask : notifier.MessagePosted(record);
 }
 
 /// <summary>
 /// People left a room: their connections leave its threads, and every approval they were waiting on there is
-/// declined at once ("owner-left") rather than left to lapse a day later.
+/// declined at once ("owner-left") rather than left to lapse a day later. It reads through the handler's own session, so
+/// the declines go out through the Marten outbox, after a commit that has nothing staged.
 /// </summary>
 public static class RoomPeopleChangedHandler
 {
-    public static async Task<OutgoingMessages> Handle(RoomPeopleChanged m, IDocumentStore store, ConnectionRegistry registry, IHubContext<ChatHub> hub, RoomMembershipCache membership, CancellationToken ct)
+    public static async Task<OutgoingMessages> Handle(RoomPeopleChanged m, IQuerySession q, ConnectionRegistry registry, IHubContext<ChatHub> hub, RoomMembershipCache membership, CancellationToken ct)
     {
         // First, so deltas stop at once; the connections below are dropped from the groups right after.
         membership.Evict(m.RoomId);
-        await using var q = store.QuerySession();
         var threads = await q.Query<ConversationThread>().Where(t => t.RoomId == m.RoomId).ToListAsync(ct);
 
         foreach (var person in m.Removed)
@@ -67,7 +68,20 @@ public static class RoomPeopleChangedHandler
 /// sent after the commit to every connection of each listed person. Ids only; each page re-reads through its own gate.
 /// </summary>
 [MessageIdentity("meshstead.lifecycle.notice.v1")]
-public sealed record LifecycleNotice(string Event, Guid RoomId, Guid? ThreadId, List<Guid> People);
+public sealed record LifecycleNotice(string Event, Guid RoomId, Guid? ThreadId, List<Guid> People)
+{
+    /// <summary>The room changed: told to everyone in it before (<paramref name="before"/>) and now, and its owner.</summary>
+    public static LifecycleNotice RoomChanged(Room room, IEnumerable<Guid> before) =>
+        new(HubRoomNotifier.RoomChanged, room.Id, null, HubRoomNotifier.Audience(room, before));
+
+    /// <summary>The room is being deleted: told to everyone in it and its owner.</summary>
+    public static LifecycleNotice RoomDeleted(Room room) =>
+        new(HubRoomNotifier.RoomDeleted, room.Id, null, HubRoomNotifier.Audience(room, room.People));
+
+    /// <summary>A chat of the room was deleted: told to the room's people.</summary>
+    public static LifecycleNotice ThreadDeleted(Room room, Guid threadId) =>
+        new(HubRoomNotifier.ThreadDeleted, room.Id, threadId, [.. room.People]);
+}
 
 public static class LifecycleNoticeHandler
 {

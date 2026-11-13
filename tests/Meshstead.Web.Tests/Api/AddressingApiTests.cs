@@ -1,3 +1,4 @@
+using Alba;
 using Marten;
 using Meshstead.Rooms;
 using Wolverine.Tracking;
@@ -34,6 +35,44 @@ public class AddressingApiTests(MeshsteadFixture f) : IAsyncLifetime
         events.OfType<AgentEngaged>().ShouldHaveSingleItem().Agent.ShouldBe("jules");
         events.OfType<TurnStarted>().ShouldHaveSingleItem().Mode.ShouldBe(TurnMode.Required);
         (await f.AgentMessagesAsync(fam.GThread)).ShouldHaveSingleItem();
+    }
+
+    /// <summary>
+    /// A post whose commit is refused (as a lost race on the chat's stream: 409) stores none of what it appended (the message, the
+    /// listening agent, the queued turn) and sends none of what it cascaded (the live broadcast, the turn). The events of one post are
+    /// one commit, whichever of them is the one refused; the rows fail at the first, a middle and the last of them.
+    /// </summary>
+    [Theory]
+    [InlineData("the message")]
+    [InlineData("the agent's engagement")]
+    [InlineData("the queued turn")]
+    public async Task a_post_that_fails_to_commit_stores_nothing_and_sends_nothing(string failing)
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var before = (await f.ThreadEventsAsync(fam.GThread)).Count;
+        f.CommitFailure.Arm(e => failing switch
+        {
+            "the message" => e is MessagePosted,
+            "the agent's engagement" => e is AgentEngaged,
+            _ => e is TurnQueued,
+        });
+
+        IScenarioResult? result = null;
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ =>
+                result = await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(fam.Jeff);
+                    s.Post.Json(new { text = "@jules hi" }).ToUrl($"/api/threads/{fam.GThread}/messages");
+                    s.IgnoreStatusCode();
+                })));
+
+        f.CommitFailure.Fired.ShouldBe(1);
+        result!.Context.Response.StatusCode.ShouldBe(409);
+        (await f.ThreadEventsAsync(fam.GThread)).Count.ShouldBe(before, "nothing of the post was stored");
+        tracked.Sent.AllMessages().ShouldBeEmpty("the broadcast and the turn are sent only for a commit that happened");
+        await using var q = f.Query();
+        (await q.Query<MessageRecord>().CountAsync(m => m.ThreadId == fam.GThread)).ShouldBe(0);
     }
 
     [Fact]

@@ -1,7 +1,9 @@
 using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Web.Chat;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 
@@ -13,25 +15,33 @@ public sealed record AdminThreadRow(Guid Id, DateTimeOffset StartedAt, Guid? Sta
 public static class AdminRoomThreadsEndpoint
 {
     /// <summary>
-    /// A shared room's open chats, newest first, for an admin of its org whether or not they are in it (404 for a private
-    /// room, one in another org or one being deleted). No title: an admin picks a chat to delete without reading it.
+    /// The managed-room gate (<see cref="RoomAccess.ManagedAsync"/>): a shared room of the caller's org that is not being
+    /// deleted. The caller is an admin (the policy on <see cref="Get"/>), and an admin is allowed in whether or not they are in
+    /// the room, so the only answer that is ever given here is an empty 404, for a private room, one in another org, one being
+    /// deleted or one that does not exist (the gate's 403 is for a member who is no admin, and the policy refuses them first).
+    /// </summary>
+    public static Task<(IResult, Room?, Person)> LoadAsync(Guid roomId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct) =>
+        session.ManagedAsync(roomId, user, ct);
+
+    /// <summary>
+    /// A shared room's open chats, newest first, for an admin of its org whether or not they are in it. No title: an admin
+    /// picks a chat to delete without reading it. The messages of all of them are counted in one query.
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/rooms/{roomId}/threads")]
-    public static async Task<IReadOnlyList<AdminThreadRow>?> Get(Guid roomId, ClaimsPrincipal user, IQuerySession session, IConversationReader reader,
+    public static async Task<IReadOnlyList<AdminThreadRow>> Get([NotBody] Room room, IQuerySession session, IConversationReader reader,
         CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
-        var room = await session.LoadAsync<Room>(roomId, ct);
-        if (room is null || room.Gone || room.OrgId != caller.OrgId || room.Kind != RoomKind.Shared) return null;
-
         var threads = await session.Query<ConversationThread>()
-            .Where(t => t.RoomId == roomId && t.ClosedAt == null)
+            .Where(t => t.RoomId == room.Id && t.ClosedAt == null)
             .OrderByDescending(t => t.StartedAt)
             .ToListAsync(ct);
+        var counts = await reader.CountMessagesAsync([.. threads.Select(t => t.Id)], ct);
         var rows = new List<AdminThreadRow>(threads.Count);
+        // The starter stays a read per chat, but only for a chat stored before the snapshot held it: ThreadStarter.OfAsync
+        // reads the stream's first event only then, and a snapshot that has StartedBy costs nothing.
         foreach (var t in threads)
-            rows.Add(new AdminThreadRow(t.Id, t.StartedAt, await ThreadStarter.OfAsync(session, t, ct), await reader.CountMessagesAsync(t.Id, ct)));
+            rows.Add(new AdminThreadRow(t.Id, t.StartedAt, await ThreadStarter.OfAsync(session, t, ct), counts[t.Id]));
         return rows;
     }
 }

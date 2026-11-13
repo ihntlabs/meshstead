@@ -18,6 +18,18 @@ public static class DeleteRoomHandler
     public static void Configure(HandlerChain chain) => DeleteThreadHandler.Configure(chain);
 
     /// <summary>
+    /// In the catch around <see cref="Handle"/> and the commit and outbox flush that follow it: whatever fails (a read, the
+    /// chat's lock, the commit, the record's version check, a cancellation) is logged as the room's id, the attempt and the
+    /// exception's type, and rethrown as <see cref="RoomEraseFailedException"/>, because the underlying message can hold a
+    /// statement's text. It must throw: an <c>OnException</c> that returns normally swallows the failure, the message is
+    /// acknowledged with the room half-erased and nothing left to retry it, and the messages of the commit that failed are
+    /// sent all the same (Wolverine clears them only for a failure it sees). What it throws (the id only) is what the retry
+    /// policy in <see cref="Configure"/> sees and stores.
+    /// </summary>
+    public static void OnException(Exception e, DeleteRoom m, Envelope envelope, ILogger<DeleteRoom> log) =>
+        throw Failed(m.RoomId, envelope, log, e);
+
+    /// <summary>
     /// One step of the erase per delivery, each safe to repeat; a record that is not there means this room was never asked to go.
     /// <list type="number">
     /// <item>A chat of the room, if any is left: close it and store its <see cref="ThreadDeletion"/> (<see cref="RoomDeletion.RequestedBy"/>
@@ -35,38 +47,18 @@ public static class DeleteRoomHandler
     /// </list>
     /// What the second step is about to delete is read first, and the room's chats are looked for again after that, in the
     /// same session as the commit: a chat that appeared since the first look is closed and erased instead, and the step is
-    /// done from the start when its erase is. The messages are published through <paramref name="bus"/> before each commit, so
-    /// they go in its outbox: a commit that fails sends none of them.
-    /// <para>
-    /// Whatever fails is logged as the room's id, the attempt and the exception's type, and rethrown as
-    /// <see cref="RoomEraseFailedException"/>: the underlying message can hold a file path or a statement's text.
-    /// </para>
+    /// done from the start when its erase is. Each step's changes are staged for the one commit Wolverine makes after this
+    /// returns, and its messages are returned, so Wolverine puts them in that commit's outbox: a commit that fails sends none
+    /// of them. Failures are redacted by <see cref="OnException"/>.
     /// </summary>
-    public static async Task Handle(DeleteRoom m, IDocumentSession session, IConversationReader reader, IMessageBus bus, TimeProvider clock,
-        Envelope envelope, ILogger<DeleteRoom> log, CancellationToken ct)
-    {
-        try
-        {
-            await EraseAsync(m.RoomId, session, reader, bus, clock, ct);
-        }
-        catch (Exception e)
-        {
-            log.LogWarning("Erasing deleted room {RoomId} failed on attempt {Attempt}: {ExceptionType}", m.RoomId, envelope.Attempts, e.GetType().FullName);
-            throw new RoomEraseFailedException(m.RoomId);
-        }
-    }
-
-    private static async Task EraseAsync(Guid roomId, IDocumentSession session, IConversationReader reader, IMessageBus bus, TimeProvider clock,
+    public static async Task<OutgoingMessages> Handle(DeleteRoom m, IDocumentSession session, IConversationReader reader, TimeProvider clock,
         CancellationToken ct)
     {
+        var roomId = m.RoomId;
         var deletion = await session.LoadAsync<RoomDeletion>(roomId, ct);
-        if (deletion is null) return;
+        if (deletion is null) return [];
 
-        if (await NextChatAsync(session, roomId, ct) is { } chat)
-        {
-            await RetireAsync(chat, deletion, session, reader, bus, clock, ct);
-            return;
-        }
+        if (await NextChatAsync(session, roomId, ct) is { } chat) return await RetireAsync(chat, deletion, session, reader, clock, ct);
 
         var room = await session.LoadAsync<Room>(roomId, ct);
         var scope = Scope.Room(new RoomId(roomId)).ToString();
@@ -74,15 +66,11 @@ public static class DeleteRoomHandler
         var rules = await session.Query<StandingApprovalRule>().Where(r => r.OrgId == deletion.OrgId && r.Target == scope).ToListAsync(ct);
         var lists = await ListStore.CountInScopeAsync(session, scope, ct);
 
-        if (await NextChatAsync(session, roomId, ct) is { } late)
-        {
-            await RetireAsync(late, deletion, session, reader, bus, clock, ct);
-            return;
-        }
+        if (await NextChatAsync(session, roomId, ct) is { } late) return await RetireAsync(late, deletion, session, reader, clock, ct);
 
         // A sweep that finds the room, its record and its chats all gone has nothing left to do.
         var firstTime = deletion.CompletedAt is null;
-        if (!firstTime && room is null) return;
+        if (!firstTime && room is null) return [];
 
         session.DeleteWhere<SharedList>(l => l.Scope == scope);
         session.Delete<WorkspaceTaint>(workspace);
@@ -93,23 +81,20 @@ public static class DeleteRoomHandler
             session.Events.TombstoneStream(rule.Id);
             session.Delete<StandingApprovalRule>(rule.Id);
         }
+        var messages = new OutgoingMessages { new RemoveWorkspace(workspace) };
         if (firstTime)
         {
             deletion.Lists = lists;
             deletion.StandingApprovals = rules.Count;
             deletion.CompletedAt = clock.GetUtcNow();
+            // In the session that loaded it above, so the store is version-checked: a step that read the record before another
+            // closing step, or a re-send (DeleteRoomEndpoint, ResentAt), committed loses its whole commit and is tried again.
             session.Store(deletion);
+            messages.Add(new RemoveWorkspace(workspace).DelayedFor(DeleteThreadHandler.SweepDelay));
+            messages.Add(new DeleteRoom(roomId).DelayedFor(DeleteThreadHandler.SweepDelay));
         }
         session.Delete<Room>(roomId);
-
-        await bus.PublishAsync(new RemoveWorkspace(workspace));
-        if (firstTime)
-        {
-            await bus.ScheduleAsync(new RemoveWorkspace(workspace), DeleteThreadHandler.SweepDelay);
-            await bus.ScheduleAsync(new DeleteRoom(roomId), DeleteThreadHandler.SweepDelay);
-        }
-        // Commit inside the try, so a failure is logged redacted.
-        await session.SaveChangesAsync(ct);
+        return messages;
     }
 
     /// <summary>A chat of the room, closed or not, or null when none is left (a chat is gone from here when its erase has committed).</summary>
@@ -118,23 +103,33 @@ public static class DeleteRoomHandler
 
     /// <summary>
     /// Closes <paramref name="chat"/> under its lock, if it is not closed already, and stores its <see cref="ThreadDeletion"/>
-    /// when no delete of its own made one; then sends <see cref="DeleteThread"/>, which is safe to send again. A chat closed
+    /// when no delete of its own made one; then returns <see cref="DeleteThread"/>, which is safe to send again. A chat closed
     /// already may have its erase still to finish with the room marked after that erase began, so <see cref="DeleteRoom"/> is
-    /// also sent again later.
+    /// also returned, for later.
     /// </summary>
-    private static async Task RetireAsync(ConversationThread chat, RoomDeletion deletion, IDocumentSession session, IConversationReader reader,
-        IMessageBus bus, TimeProvider clock, CancellationToken ct)
+    private static async Task<OutgoingMessages> RetireAsync(ConversationThread chat, RoomDeletion deletion, IDocumentSession session,
+        IConversationReader reader, TimeProvider clock, CancellationToken ct)
     {
+        // The chat's lock before its record is read, held until the commit Wolverine makes after this returns. The chat's own
+        // delete (DeleteThreadEndpoint) is the other writer that creates a ThreadDeletion, under the same lock, and re-reads
+        // under it; reading the record only under the lock is what keeps this store from writing over the record that delete
+        // inserted.
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(chat.Id, ct);
         var now = clock.GetUtcNow();
         var closedNow = ThreadCloser.Close(stream, deletion.RequestedBy, now);
         if (closedNow || await session.LoadAsync<ThreadDeletion>(chat.Id, ct) is null)
             session.Store(await ThreadDeletions.NewAsync(session, reader, chat.Id, deletion.OrgId, deletion.Id, deletion.RequestedBy, now,
                 clearWorkspace: false, ct));
-        await bus.PublishAsync(new DeleteThread(chat.Id));
+        var messages = new OutgoingMessages { new DeleteThread(chat.Id) };
         // After the room's own erase is done, a chat found here is a late one, and its erase will not come back to the room: look again.
-        if (!closedNow || deletion.CompletedAt is not null) await bus.ScheduleAsync(new DeleteRoom(deletion.Id), DeleteThreadHandler.SweepDelay);
-        // Commit inside the try, so a failure is logged redacted.
-        await session.SaveChangesAsync(ct);
+        if (!closedNow || deletion.CompletedAt is not null) messages.Add(new DeleteRoom(deletion.Id).DelayedFor(DeleteThreadHandler.SweepDelay));
+        return messages;
+    }
+
+    /// <summary>Logs a failed step as the room's id, the attempt and the exception's type only, and gives the exception to throw.</summary>
+    private static RoomEraseFailedException Failed(Guid roomId, Envelope envelope, ILogger log, Exception e)
+    {
+        log.LogWarning("Erasing deleted room {RoomId} failed on attempt {Attempt}: {ExceptionType}", roomId, envelope.Attempts, e.GetType().FullName);
+        return new RoomEraseFailedException(roomId);
     }
 }

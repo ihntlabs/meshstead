@@ -20,4 +20,9 @@ public sealed class RoomDeletion
     public int Lists { get; set; }
     /// <summary>How many standing approvals, whose target was the room, went with it.</summary>
     public int StandingApprovals { get; set; }
+    /// <summary>
+    /// When a delete asked for again last sent the erase again; null until one has. It bounds the re-sends to one per
+    /// retry budget; a record stored before it existed reads null, and the bound then runs from <see cref="RequestedAt"/>.
+    /// </summary>
+    public DateTimeOffset? ResentAt { get; set; }
 }

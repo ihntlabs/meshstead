@@ -96,9 +96,13 @@ public sealed class SaveGate<T> : IDocumentSessionListener where T : notnull
     private IDocumentSession? _first;
     private TaskCompletionSource _secondArrived = New();
     private TaskCompletionSource _firstCommitted = New();
+    private TaskCompletionSource _firstArrived = New();
 
     /// <summary>How many saves the gate held (2 once it has done its work).</summary>
     public int Held { get { lock (_lock) return _arrivals; } }
+
+    /// <summary>Completes when the first save is being held (so a test can start the second without polling); replaced by <see cref="Arm"/>.</summary>
+    public Task FirstHeld { get { lock (_lock) return _firstArrived.Task; } }
 
     public void Arm()
     {
@@ -109,6 +113,7 @@ public sealed class SaveGate<T> : IDocumentSessionListener where T : notnull
             _first = null;
             _secondArrived = New();
             _firstCommitted = New();
+            _firstArrived = New();
         }
     }
 
@@ -134,6 +139,7 @@ public sealed class SaveGate<T> : IDocumentSessionListener where T : notnull
             if (_arrivals == 1)
             {
                 _first = session;
+                _firstArrived.TrySetResult();
                 wait = _secondArrived.Task;
             }
             else

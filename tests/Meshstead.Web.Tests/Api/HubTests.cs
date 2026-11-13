@@ -147,6 +147,13 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_broadcast_of_a_message_that_is_gone_does_not_fail()
+    {
+        // The chat was erased between the post's commit and its broadcast: the message's record is gone, and there is nothing to tell.
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(new BroadcastMessage(Guid.NewGuid()));
+    }
+
+    [Fact]
     public async Task turn_failure_is_broadcast_with_a_clear_message()
     {
         var fam = await f.FamilyAsync(provider: "fake");
@@ -299,9 +306,10 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         // Her connection is still in the thread (nothing has dropped it), so only the evicted cache can stop her.
         await SetPeopleDirectlyAsync(fam.G, fam.Jeff);
         var services = f.Host.Services;
-        await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(fam.G, []), services.GetRequiredService<IDocumentStore>(),
-            services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
-            services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
+        await using (var q = services.GetRequiredService<IDocumentStore>().QuerySession())
+            await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(fam.G, []), q,
+                services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
+                services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
         release.SetResult();
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
@@ -328,9 +336,10 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         // Amanda is added while the step streams (the cached membership evicted, as the change's handler does), and opens the thread.
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
         var services = f.Host.Services;
-        await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(room, []), services.GetRequiredService<IDocumentStore>(),
-            services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
-            services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
+        await using (var q = services.GetRequiredService<IDocumentStore>().QuerySession())
+            await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(room, []), q,
+                services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
+                services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
         await amanda.JoinAsync(thread);
         release.SetResult();

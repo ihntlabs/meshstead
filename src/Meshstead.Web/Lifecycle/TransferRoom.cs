@@ -1,43 +1,64 @@
+using System.Collections.Frozen;
 using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
-using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Lifecycle;
 
 public sealed record TransferRoom(Guid PersonId);
 
+/// <summary>
+/// The org role of the person a room is being handed to, keyed as <see cref="RoomOwnership.CanOwn"/> reads it.
+/// <see cref="None"/> for no such person and for one in another org, and for a caller the gate refused (nothing was read for them).
+/// </summary>
+public sealed record TransferTarget(IReadOnlyDictionary<PersonId, OrgRole> Roles)
+{
+    /// <summary>No role: what a refused caller is handed, and what a missing person or one of another org holds.</summary>
+    public static TransferTarget None { get; } = new(FrozenDictionary<PersonId, OrgRole>.Empty);
+}
+
 public static class TransferRoomEndpoint
 {
     public const string CannotOwnTitle = "Only someone in the room, who isn't a guest, can look after it.";
 
     /// <summary>
-    /// Hands a shared room to someone in it who isn't a guest (400 otherwise), behind <see cref="RoomAccess.ManagedRoomAsync"/>
-    /// (the owner or any admin; 403 for another member, 404 for anyone else and for a private room). 204.
+    /// The managed-room gate (<see cref="RoomAccess.ManagedAsync"/>): the owner, or any admin of the room's org. Anything but
+    /// a continue stops here, as an empty 403 (another member) or 404 (anyone else, a private room), with an empty
+    /// <see cref="TransferTarget"/>: the target is read only once the gate has allowed the caller.
     /// </summary>
-    [WolverinePut("/api/rooms/{roomId}/owner")]
-    public static async Task<(IResult, OutgoingMessages)> Put(Guid roomId, TransferRoom cmd, ClaimsPrincipal user, IDocumentSession session,
-        TimeProvider clock, CancellationToken ct)
+    public static async Task<(IResult, Room?, Person, TransferTarget)> LoadAsync(Guid roomId, TransferRoom cmd, ClaimsPrincipal user,
+        IQuerySession session, CancellationToken ct)
     {
-        var none = new OutgoingMessages();
-        var caller = await session.LoadCallerAsync(user, ct);
-        var (gate, room) = await session.ManagedRoomAsync(roomId, caller, ct);
-        if (room is null) return (gate.Refusal(), none);
+        var (result, room, caller) = await session.ManagedAsync(roomId, user, ct);
+        if (room is null) return (result, null, caller, TransferTarget.None);
 
         var target = await session.LoadAsync<Person>(cmd.PersonId, ct);
-        var roles = target is null || target.OrgId != room.OrgId
-            ? new Dictionary<PersonId, OrgRole>()
-            : new Dictionary<PersonId, OrgRole> { [new PersonId(target.Id)] = target.Role };
-        if (!RoomOwnership.CanOwn(room, cmd.PersonId, roles)) return (Results.Problem(statusCode: 400, title: CannotOwnTitle), none);
-        if (room.Owner == cmd.PersonId) return (Results.NoContent(), none);
+        return (result, room, caller, target is null || target.OrgId != room.OrgId
+            ? TransferTarget.None
+            : new TransferTarget(new Dictionary<PersonId, OrgRole> { [new PersonId(target.Id)] = target.Role }));
+    }
+
+    /// <summary>After the gate: 400 unless the person is in the room and is not a guest.</summary>
+    public static IResult Validate(TransferRoom cmd, [NotBody] Room room, [NotBody] TransferTarget target) =>
+        RoomOwnership.CanOwn(room, cmd.PersonId, target.Roles)
+            ? WolverineContinue.Result()
+            : Results.Problem(statusCode: 400, title: CannotOwnTitle);
+
+    /// <summary>
+    /// Hands a shared room to someone in it who isn't a guest. Audited and noted as <see cref="RoomEventKind.OwnerChanged"/>,
+    /// and open pages told, in the endpoint's one commit. The current owner is left exactly as is: no change and nothing
+    /// sent. 204.
+    /// </summary>
+    [WolverinePut("/api/rooms/{roomId}/owner"), EmptyResponse]
+    public static (RoomChange?, LifecycleNotice?) Put(TransferRoom cmd, [NotBody] Room room, [NotBody] Person caller, TimeProvider clock)
+    {
+        if (room.Owner == cmd.PersonId) return (null, null);
 
         room.Owner = cmd.PersonId;
-        session.Store(room);
-        RoomRecords.Note(session, room, RoomEventKind.OwnerChanged, caller.Id, cmd.PersonId, clock.GetUtcNow());
-        return (Results.NoContent(), [new LifecycleNotice(HubRoomNotifier.RoomChanged, room.Id, null, HubRoomNotifier.Audience(room, room.People))]);
+        return (RoomChange.Of(room).Noted(RoomEventKind.OwnerChanged, caller.Id, cmd.PersonId, clock.GetUtcNow()),
+            LifecycleNotice.RoomChanged(room, room.People));
     }
 }

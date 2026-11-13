@@ -75,6 +75,23 @@ public class HideThreadTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task two_people_hide_a_chat_separately_and_unhiding_is_one_persons_own()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await HideAsync(fam.Amanda, fam.GThread, 204);
+        await HideAsync(fam.Jeff, fam.GThread, 204);
+        await using (var q = f.Query())
+            (await q.Query<HiddenThread>().Where(h => h.ThreadId == fam.GThread).CountAsync()).ShouldBe(2, "one record for each person");
+
+        await UnhideAsync(fam.Amanda, fam.GThread, 204);
+
+        (await ThreadIdsAsync(fam.Amanda, fam.G)).ShouldContain(fam.GThread);
+        (await ThreadIdsAsync(fam.Jeff, fam.G)).ShouldNotContain(fam.GThread, "the other person still has it hidden");
+        await using var after = f.Query();
+        (await after.Query<HiddenThread>().Where(h => h.ThreadId == fam.GThread).ToListAsync()).ShouldHaveSingleItem().PersonId.ShouldBe(fam.Jeff);
+    }
+
+    [Fact]
     public async Task hiding_twice_is_fine()
     {
         var fam = await f.FamilyAsync(provider: "fake");

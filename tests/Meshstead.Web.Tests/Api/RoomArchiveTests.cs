@@ -417,11 +417,40 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         }
         outsider.Received.Select(r => r.Name).ShouldNotContain("roomChanged");
 
-        await TrackedAsync(org.Owner, room, "restore");
+        // An admin restores it, not its owner: the record names the one who did it.
+        await TrackedAsync(org.Admin, room, "restore");
         var restored = (await NoticesAsync(room)).Single(n => n.Kind == RoomEventKind.Restored);
-        restored.Actor.ShouldBe(org.Owner);
-        (await AuditAsync(room)).ShouldContain(a => a.Kind == RoomEventKind.Restored && a.Actor == org.Owner);
+        restored.Actor.ShouldBe(org.Admin);
+        (await AuditAsync(room)).ShouldContain(a => a.Kind == RoomEventKind.Restored && a.Actor == org.Admin);
         await owner.WaitForAsync((n, _) => n == "roomChanged");
+    }
+
+    /// <summary>
+    /// Either write of the archive fails: the audit's insert (the store is unusable: 500) or the room's save (a lost race: 409).
+    /// Both ways nothing of it is stored (the flag, the audit, the notice) and nothing is sent (not the cleanup, not the
+    /// container's stop, not the page notice), so the archive is one commit and what it cascades goes out after it. One row
+    /// cannot see a change split in a given order; the pair sees it in either.
+    /// </summary>
+    [Theory]
+    [InlineData("the audit", 500)]
+    [InlineData("the room", 409)]
+    public async Task an_archive_that_fails_to_commit_changes_nothing_and_tells_no_one(string failing, int expected)
+    {
+        var org = await OrgAsync();
+        var (room, _) = await RoomAsync(org);
+        var audits = (await AuditAsync(room)).Count;
+
+        if (failing == "the audit") f.CommitFailure.ArmInsert(d => d is RoomAudit { Kind: RoomEventKind.Archived });
+        else f.CommitFailure.ArmDocuments<Room>();
+        var status = 0;
+        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<IMessageContext, Task>)(async _ => status = await ArchiveAsync(org.Owner, room)));
+
+        status.ShouldBe(expected);
+        (await LoadRoomAsync(room)).Archived.ShouldBeFalse();
+        (await AuditAsync(room)).Count.ShouldBe(audits);
+        (await NoticesAsync(room)).ShouldBeEmpty();
+        tracked.Sent.AllMessages().ShouldBeEmpty("the cleanup, the container's stop and the page notice go out only after a commit that happened");
     }
 
     // ---- Fix round 1: what an archive that has not been cleaned up yet, or a cover that needs no card, must not let through.

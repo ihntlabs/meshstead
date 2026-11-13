@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Marten;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Tools;
+using Meshstead.Web.Chat;
+using Meshstead.Web.Lifecycle;
 using Meshstead.Turns;
 using Npgsql;
 using Wolverine.Tracking;
@@ -56,19 +59,6 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         }
     }
 
-    /// <summary>
-    /// The number of statements in this database that are waiting on a lock while touching the event streams table: the request
-    /// held at the thread's stream row (<c>FetchForExclusiveWriting</c> locks that row), not any waiter there happens to be.
-    /// </summary>
-    private async Task<long> WaitingOnALockAsync()
-    {
-        await using var connection = new NpgsqlConnection(f.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(
-            "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid() and query ilike '%mt_streams%'", connection);
-        return (long)(await command.ExecuteScalarAsync())!;
-    }
-
     private ExecuteTool CallFor(Guid thread, Guid room, Guid person, Guid turn, string tool, string callId) =>
         new(thread, turn, 1, new ToolCall(callId, tool, "{}"),
             new TurnContextWire(Guid.NewGuid(), room, thread, person, [person], "jules", turn), DateTimeOffset.UtcNow.AddMinutes(1));
@@ -113,7 +103,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
 
         // The post passes its gate (the thread is still open) and then waits on the lock.
         var post = PostAsync(fam.Jeff, fam.GThread, "too late", expect: 404);
-        await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the post to wait for the thread's lock");
+        await f.UntilWaitingOnLockAsync("the post to wait for the thread's lock");
 
         ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
         await holder.SaveChangesAsync();
@@ -153,13 +143,207 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
             s.Post.Url($"/api/threads/{fam.GThread}/agents/jules/send-away");
             s.StatusCodeShouldBe(404);
         });
-        await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the send-away to wait for the thread's lock");
+        await f.UntilWaitingOnLockAsync("the send-away to wait for the thread's lock");
 
         ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
         await holder.SaveChangesAsync();
         await sendAway;
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<AgentDisengaged>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_send_away_that_was_waiting_for_the_lock_when_another_dismissed_the_agent_appends_nothing_and_tells_no_one()
+    {
+        var fam = await FamilyAsync();
+        await using (var seed = f.Host.DocumentStore().LightweightSession())
+        {
+            seed.Events.Append(fam.GThread, new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), Now));
+            await seed.SaveChangesAsync();
+        }
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+
+        // Whether the agent is still listening is read under the lock: the send-away passes its gate (it is listening now), waits on
+        // the lock, and by the time it has it the agent has gone.
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+        {
+            var sendAway = f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Amanda);
+                s.Post.Url($"/api/threads/{fam.GThread}/agents/jules/send-away");
+                s.StatusCodeShouldBe(204);
+            });
+            await f.UntilWaitingOnLockAsync("the send-away to wait for the thread's lock");
+
+            stream.AppendOne(new AgentDisengaged("jules", DisengageReason.Dismissed, fam.Jeff, Now));
+            await holder.SaveChangesAsync();
+            await sendAway;
+        }));
+
+        var ended = (await f.ThreadEventsAsync(fam.GThread)).OfType<AgentDisengaged>().ShouldHaveSingleItem();
+        ended.By.ShouldBe(fam.Jeff, "the dismissal that won the lock is the only one");
+        tracked.Sent.MessagesOf<EngagementChanged>().ShouldBeEmpty("the send-away that changed nothing says nothing");
+    }
+
+    [Fact]
+    public async Task an_outsider_is_refused_a_send_away_without_waiting_for_the_chats_lock()
+    {
+        // The gate decides before the lock is asked for: a caller who may not act never waits behind a turn holding the chat, so
+        // the 404 comes back as fast as an absent chat's (no timing tells them the chat is there and busy). The guest is not in the shared room.
+        var fam = await FamilyAsync();
+
+        await f.AssertRefusedWithoutTheLockAsync(fam.GThread, s =>
+        {
+            s.AsPerson(fam.Gus);
+            s.Post.Url($"/api/threads/{fam.GThread}/agents/jules/send-away");
+            s.StatusCodeShouldBe(404);
+        });
+    }
+
+    [Fact]
+    public async Task an_outsider_is_refused_a_post_without_waiting_for_the_chats_lock()
+    {
+        // The caller is a guest of the org and not in the shared room: the 404 comes back as fast as an absent chat's.
+        var fam = await FamilyAsync();
+
+        await f.AssertRefusedWithoutTheLockAsync(fam.GThread, s =>
+        {
+            s.AsPerson(fam.Gus);
+            s.Post.Json(new { text = "hello" }).ToUrl($"/api/threads/{fam.GThread}/messages");
+            s.StatusCodeShouldBe(404);
+        });
+
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<MessagePosted>().ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("an outsider", 404)]
+    [InlineData("a member who may not delete it", 403)]
+    public async Task a_caller_who_may_not_delete_a_chat_is_refused_without_waiting_for_the_chats_lock(string who, int expected)
+    {
+        // The guest is not in the shared room. The member is: but did not start this chat, does not own the room and is not an admin. The member's refusal comes
+        // after the starter is read and before the lock: a caller who may not delete never queues behind a turn holding the chat.
+        var fam = await FamilyAsync();
+        var person = who == "an outsider" ? fam.Gus : fam.Amanda;
+
+        await f.AssertRefusedWithoutTheLockAsync(fam.GThread, s =>
+        {
+            s.AsPerson(person);
+            s.Delete.Url($"/api/threads/{fam.GThread}");
+            s.StatusCodeShouldBe(expected);
+        });
+
+        await using var q = f.Query();
+        (await q.LoadAsync<ThreadDeletion>(fam.GThread)).ShouldBeNull();
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadClosed>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_post_that_was_waiting_for_the_lock_when_an_agent_started_listening_is_planned_with_that_agent_listening()
+    {
+        var fam = await FamilyAsync();
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+
+        // Who answers is decided from the thread as it is under the lock (the gate checks only that the chat is open and the caller in it).
+        // The post passes its gate while nobody is listening, waits on the lock, and by the time it has it jules is: a plain message
+        // that names nobody then gets jules's optional turn. A plan from the thread as the gate saw it would queue none.
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+        {
+            var post = f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Amanda);
+                s.Post.Json(new { text = "that makes sense, thanks" }).ToUrl($"/api/threads/{fam.GThread}/messages");
+                s.StatusCodeShouldBe(202);
+            });
+            await f.UntilWaitingOnLockAsync("the post to wait for the thread's lock");
+
+            stream.AppendOne(new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), f.Clock.GetUtcNow()));
+            await holder.SaveChangesAsync();
+            await post;
+        }));
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        var posted = events.OfType<MessagePosted>().ShouldHaveSingleItem();
+        var queued = events.OfType<TurnQueued>().ShouldHaveSingleItem();
+        (queued.Agent, queued.Mode, queued.TriggerMessageId).ShouldBe(("jules", TurnMode.Optional, posted.MessageId));
+        tracked.Sent.MessagesOf<BroadcastMessage>().ShouldHaveSingleItem().MessageId.ShouldBe(posted.MessageId);
+    }
+
+    [Theory]
+    [InlineData("the one who asked", 202)]
+    [InlineData("another admin of the org", 202)]
+    [InlineData("the chat's starter, who did not ask", 404)]
+    public async Task a_delete_that_waited_for_the_lock_while_another_deleted_the_chat_answers_as_that_delete_did(string who, int expected)
+    {
+        var fam = await FamilyAsync();
+        var otherAdmin = (await f.AddPersonAsync(fam.Jeff, "Other admin", Meshstead.Orgs.OrgRole.Admin)).PersonId;
+        // The member started this chat, so passes the gate; the admin is the one whose delete wins.
+        var thread = await f.StartThreadAsync(fam.Amanda, fam.G, "The member's chat");
+        var caller = who switch { "the one who asked" => fam.Jeff, "another admin of the org" => otherAdmin, _ => fam.Amanda };
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(thread);
+
+        // The delete passes its gate (the chat is open and has no record) and waits on the lock. By the time it has the lock the
+        // other delete's close and record are committed, and the record is as the race leaves it: unfinished, its erase not yet run. The
+        // loser answers from that record, as it did, and sends nothing (the winner's erase is the one that runs).
+        (int Status, string Body) answer = (0, "");
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+        {
+            var deleting = f.Host.Scenario(s => { s.AsPerson(caller); s.Delete.Url($"/api/threads/{thread}"); s.IgnoreStatusCode(); });
+            await f.UntilWaitingOnLockAsync("the delete to wait for the thread's lock");
+
+            ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
+            var org = (await holder.LoadAsync<ConversationThread>(thread))!;
+            holder.Insert(new ThreadDeletion
+            {
+                Id = thread, OrgId = org.OrgId, RoomId = org.RoomId, RequestedBy = fam.Jeff, RequestedAt = Now.AddMinutes(-1), CompletedAt = null,
+            });
+            await holder.SaveChangesAsync();
+            var result = await deleting;
+            answer = (result.Context.Response.StatusCode, await result.ReadAsTextAsync());
+        }));
+
+        answer.Status.ShouldBe(expected);
+        if (expected == 202)
+        {
+            var view = JsonSerializer.Deserialize<ThreadDeletionView>(answer.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web)).ShouldNotBeNull();
+            view.ShouldBe(new ThreadDeletionView(thread, Now.AddMinutes(-1), null), "the answer is the winner's record, as it stood: unfinished");
+        }
+        else answer.Body.ShouldBe("");
+        tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty("the record is unfinished, and still the delete that waited stored and sent nothing: the winner's erase is the one that runs");
+        await using var q = f.Query();
+        (await q.Query<ThreadDeletion>().CountAsync()).ShouldBe(1);
+        (await q.LoadAsync<ThreadDeletion>(thread))!.RequestedBy.ShouldBe(fam.Jeff);
+    }
+
+    [Fact]
+    public async Task a_delete_that_waited_for_the_lock_when_the_chat_was_closed_another_way_is_refused_and_stores_nothing()
+    {
+        var fam = await FamilyAsync();
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+
+        // Closed with no deletion record (the gate checks only that it is open): there is nothing for the waiting delete to close or to record.
+        (int Status, string Body) answer = (0, "");
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+        {
+            var deleting = f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Delete.Url($"/api/threads/{fam.GThread}"); s.IgnoreStatusCode(); });
+            await f.UntilWaitingOnLockAsync("the delete to wait for the thread's lock");
+
+            ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
+            await holder.SaveChangesAsync();
+            var result = await deleting;
+            answer = (result.Context.Response.StatusCode, await result.ReadAsTextAsync());
+        }));
+
+        answer.Status.ShouldBe(404);
+        answer.Body.ShouldBe("");
+        tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty();
+        await using var q = f.Query();
+        (await q.Query<ThreadDeletion>().CountAsync()).ShouldBe(0);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadClosed>().ShouldHaveSingleItem("only the one that closed it");
     }
 
     [Fact]
@@ -214,6 +398,33 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         guardAsked.ShouldBeFalse();
         (await f.ThreadEventsAsync(fam.GThread)).Count.ShouldBe(closed);
         closed.ShouldBe(before + 1, "only the close itself was added");
+    }
+
+    [Fact]
+    public async Task a_thread_write_that_waited_for_the_lock_when_the_thread_closed_writes_nothing()
+    {
+        // Whether the thread is closed is read under its lock: the write asks for the lock while the thread is open, waits, and
+        // by the time it has it the thread is closed.
+        var fam = await FamilyAsync();
+        var writer = f.Host.Services.GetRequiredService<TurnWriter>();
+        var turn = Guid.NewGuid();
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+
+        var written = false;
+        var write = writer.WriteThreadAsync(fam.GThread,
+            w => { written = true; w.Stream.AppendOne(new TurnPassed(turn)); return ValueTask.CompletedTask; }, CancellationToken.None);
+        await f.UntilWaitingOnLockAsync("the thread write to wait for the thread's lock", orDone: write);
+        write.IsCompleted.ShouldBeFalse("the write waits for the thread's lock");
+
+        ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
+        await holder.SaveChangesAsync();
+
+        (await write).ShouldBeFalse();
+        written.ShouldBeFalse();
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnPassed>().ShouldBeEmpty();
+        events.OfType<ThreadClosed>().ShouldHaveSingleItem();
     }
 
     [Fact]

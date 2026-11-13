@@ -21,4 +21,9 @@ public sealed class ThreadDeletion
     public bool ForgotLearned { get; set; }
     public int Messages { get; set; }
     public int Turns { get; set; }
+    /// <summary>
+    /// When a delete asked for again last sent the erase again; null until one has. It bounds the re-sends to one per
+    /// retry budget; a record stored before it existed reads null, and the bound then runs from <see cref="RequestedAt"/>.
+    /// </summary>
+    public DateTimeOffset? ResentAt { get; set; }
 }
