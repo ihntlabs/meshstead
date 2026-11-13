@@ -143,7 +143,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         PutName, PutAgents, PutOwner, PutPeople, PostArchive, PostRestore, DeleteRoom,
         PostLeave, PostThreads, PostMessages, PostSendAway, PutHidden, DeleteHidden, DeleteThread,
-        PostRooms, PostArchiveWithARoomBody,
+        PostRooms, PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom,
     }
 
     public enum Caller { Member, Outsider, OwnerOnPrivateRoom, Guest }
@@ -152,7 +152,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         [Route.PutName, Route.PutAgents, Route.PutOwner, Route.PutPeople, Route.PostArchive, Route.PostRestore, Route.DeleteRoom];
 
     private static readonly Route[] MemberWrites =
-        [Route.PostLeave, Route.PostThreads, Route.PostMessages, Route.PostSendAway, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
+        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostSendAway, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
 
     public static TheoryData<Route, Caller, int> Refusals()
     {
@@ -188,6 +188,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.DeleteRoom: s.Delete.Url($"/api/rooms/{room}"); break;
             case Route.PostLeave: s.Post.Url($"/api/rooms/{room}/leave"); break;
             case Route.PostThreads: s.Post.Json(new { title = new string('t', 201) }).ToUrl($"/api/rooms/{room}/threads"); break;
+            // The archived room also refuses a start (409), as does the title: a caller who is refused at the gate is told neither.
+            case Route.PostThreadsToAnArchivedRoom: s.Post.Json(new { title = new string('t', 201) }).ToUrl($"/api/rooms/{room}/threads"); break;
             case Route.PostMessages: s.Post.Json(new { text = "" }).ToUrl($"/api/threads/{thread}/messages"); break;
             case Route.PostSendAway: s.Post.Url($"/api/threads/{thread}/agents/jules/send-away"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
@@ -231,6 +233,15 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             _ => org.Guest,
         };
         var room = caller == Caller.OwnerOnPrivateRoom ? org.Private : org.Shared;
+        if (route == Route.PostThreadsToAnArchivedRoom)
+        {
+            // Straight into the store: archiving through the endpoint would cascade messages into the tracked window.
+            await using var s = f.Host.DocumentStore().LightweightSession();
+            var archiving = (await s.LoadAsync<Room>(room))!;
+            archiving.ArchivedAt = DateTimeOffset.UtcNow;
+            s.Store(archiving);
+            await s.SaveChangesAsync();
+        }
         await using var q = f.Query();
         var document = (await q.LoadAsync<Room>(room))!;
         var before = await WorldAsync(room);
@@ -249,6 +260,24 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         (await WorldAsync(room)).ShouldBe(before);
         // A refusal cascades nothing: no notice, no people change, nothing published before a commit that never came.
         tracked.Sent.AllMessages().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_chat_started_answers_201_with_its_location_and_id_and_its_stream_is_there()
+    {
+        var org = await OrgAsync();
+
+        var result = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Member);
+            s.Post.Json(new { title = "  Plan  " }).ToUrl($"/api/rooms/{org.Shared}/threads");
+            s.StatusCodeShouldBe(201);
+        });
+
+        var id = (await result.ReadAsJsonAsync<ThreadCreated>())!.ThreadId;
+        result.Context.Response.Headers.Location.ToString().ShouldBe($"/api/threads/{id}");
+        var started = (await f.ThreadEventsAsync(id)).ShouldHaveSingleItem().ShouldBeOfType<ThreadStarted>();
+        (started.Title, started.StartedBy, started.RoomId).ShouldBe(("Plan", org.Member, org.Shared));
     }
 
     [Fact]

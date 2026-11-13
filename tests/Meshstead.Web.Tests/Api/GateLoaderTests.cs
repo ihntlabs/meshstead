@@ -4,6 +4,7 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
+using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -25,8 +26,8 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     private static ClaimsPrincipal Principal(Guid person) =>
         new(new ClaimsIdentity([new Claim(ClaimsPrincipalExtensions.PersonClaim, person.ToString())], "test"));
 
-    /// <summary>An admin, the room's owner, a member of the room, and an outsider; the room holds two chats.</summary>
-    private sealed record Org(Guid Admin, Guid Owner, Guid Member, Guid Outsider, Guid Room);
+    /// <summary>An admin, the room's owner, a member of the room, and an outsider; the room holds two chats, the first started by the owner.</summary>
+    private sealed record Org(Guid Admin, Guid Owner, Guid Member, Guid Outsider, Guid Room, Guid OwnerThread);
 
     private async Task<Org> OrgAsync()
     {
@@ -36,9 +37,9 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         var outsider = (await f.AddPersonAsync(admin, "Outsider")).PersonId;
         await f.CreateAgentAsync(admin);
         var room = await f.CreateSharedRoomAsync(owner, "Room display name", [owner, member], ["jules"]);
-        await f.StartThreadAsync(owner, room, "First chat");
+        var ownerThread = await f.StartThreadAsync(owner, room, "First chat");
         await f.StartThreadAsync(member, room, "Second chat");
-        return new Org(admin, owner, member, outsider, room);
+        return new Org(admin, owner, member, outsider, room, ownerThread);
     }
 
     private const string ChatTable = "mt_doc_conversationthread";
@@ -293,5 +294,133 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         removingOrg.People.ShouldAllBe(p => p.OrgId == removingCaller.OrgId);
         removingReads.Commands.ShouldBe(GateCommands + 2, "the gate's reads, the ids, and the people");
         removingReads.CommandsTouching(PersonTable).ShouldBe(3, "the caller, the ids, the people");
+    }
+
+    /// <summary>The member gate's answer for <paramref name="person"/> asking for <paramref name="room"/>, and every command it ran.</summary>
+    private async Task<(IResult Result, Room? Room, Person Caller, QueryCounter Reads)> MemberLoadAsync(Guid room, Guid person)
+    {
+        var reads = new QueryCounter();
+        await using var q = f.Query();
+        q.Logger = reads;
+        var (result, loaded, caller) = await q.MemberAsync(room, Principal(person), CancellationToken.None);
+        return (result, loaded, caller, reads);
+    }
+
+    /// <summary>The chat member gate's answer for <paramref name="person"/> asking for <paramref name="thread"/>, and every command it ran.</summary>
+    private async Task<(IResult Result, Room? Room, Person Caller, QueryCounter Reads)> ThreadMemberLoadAsync(Guid thread, Guid person)
+    {
+        var reads = new QueryCounter();
+        await using var q = f.Query();
+        q.Logger = reads;
+        var (result, loaded, caller) = await q.MemberOfThreadAsync(thread, Principal(person), CancellationToken.None);
+        return (result, loaded, caller, reads);
+    }
+
+    /// <summary>The commands the chat member gate runs for any caller who reaches the room: the caller, the chat, then the room.</summary>
+    private const int ThreadGateCommands = 3;
+
+    private const string ThreadTable = ChatTable;
+
+    [Fact]
+    public async Task the_room_member_gate_lets_a_member_in_with_the_room_and_refuses_anyone_else_with_an_empty_404()
+    {
+        var org = await OrgAsync();
+        var gone = await f.CreateSharedRoomAsync(org.Owner, "Room being deleted", [org.Owner, org.Member], ["jules"]);
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var deleting = (await s.LoadAsync<Room>(gone)).ShouldNotBeNull();
+            deleting.DeletingAt = DateTimeOffset.UtcNow;
+            s.Store(deleting);
+            await s.SaveChangesAsync();
+        }
+
+        // Refused: someone in the org but not in the room, a member of a room that is being deleted, and a room that does not exist.
+        var (outsider, outsiderRoom, outsiderCaller, outsiderReads) = await MemberLoadAsync(org.Room, org.Outsider);
+        var (inGone, goneRoom, goneCaller, goneReads) = await MemberLoadAsync(gone, org.Member);
+        var (missing, missingRoom, missingCaller, missingReads) = await MemberLoadAsync(Guid.NewGuid(), org.Member);
+
+        foreach (var (result, room, caller, who, reads) in new[]
+                 {
+                     (outsider, outsiderRoom, outsiderCaller, org.Outsider, outsiderReads),
+                     (inGone, goneRoom, goneCaller, org.Member, goneReads),
+                     (missing, missingRoom, missingCaller, org.Member, missingReads),
+                 })
+        {
+            result.ShouldBeOfType<NotFound>("an empty 404, never a 403: a room the caller is not in is as good as absent");
+            room.ShouldBeNull("a refusal is not handed the room");
+            caller.Id.ShouldBe(who, "the caller is always the one loaded");
+            reads.Bound(who).ShouldBeTrue("the gate reads the caller");
+            reads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
+            reads.Commands.ShouldBe(GateCommands, "the caller, then the room: nothing else is read for them");
+            reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            reads.Touched(ChatTable).ShouldBeFalse();
+            // The room's owner and its other member are not the caller: only a read of them would bind them.
+            foreach (var other in new[] { org.Owner, org.Admin }.Where(p => p != who)) reads.Bound(other).ShouldBeFalse("nobody but the caller is read");
+        }
+
+        // A member: let through with the room asked for, and no read beyond the gate's own.
+        var (member, loaded, memberCaller, memberReads) = await MemberLoadAsync(org.Room, org.Member);
+        (member is WolverineContinue).ShouldBeTrue();
+        loaded.ShouldNotBeNull().Id.ShouldBe(org.Room);
+        memberCaller.Id.ShouldBe(org.Member);
+        memberReads.Commands.ShouldBe(GateCommands);
+    }
+
+    [Fact]
+    public async Task the_chat_member_gate_hands_a_member_the_chats_own_room_and_refuses_anyone_else_with_an_empty_404()
+    {
+        var org = await OrgAsync();
+        // A second room that has only the owner in it, with a chat the owner started there.
+        var other = await f.CreateSharedRoomAsync(org.Owner, "Other room display name", [org.Owner], ["jules"]);
+        var otherThread = await f.StartThreadAsync(org.Owner, other, "Other chat");
+        var closed = await f.StartThreadAsync(org.Owner, org.Room, "Closed chat");
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var stream = await s.Events.FetchForExclusiveWriting<ConversationThread>(closed);
+            ThreadCloser.Close(stream, org.Owner, DateTimeOffset.UtcNow).ShouldBeTrue();
+            await s.SaveChangesAsync();
+        }
+
+        // Refused: an outsider asking for the owner's chat; a member asking for a chat of a room they are not in; a closed chat;
+        // a chat that does not exist.
+        var (outsider, outsiderRoom, outsiderCaller, outsiderReads) = await ThreadMemberLoadAsync(org.OwnerThread, org.Outsider);
+        var (notInRoom, notInRoomRoom, notInRoomCaller, notInRoomReads) = await ThreadMemberLoadAsync(otherThread, org.Member);
+        var (inClosed, closedRoom, closedCaller, closedReads) = await ThreadMemberLoadAsync(closed, org.Member);
+        var (missing, missingRoom, missingCaller, missingReads) = await ThreadMemberLoadAsync(Guid.NewGuid(), org.Member);
+
+        foreach (var (result, room, caller, who, reads, roomRead) in new[]
+                 {
+                     (outsider, outsiderRoom, outsiderCaller, org.Outsider, outsiderReads, true),
+                     (notInRoom, notInRoomRoom, notInRoomCaller, org.Member, notInRoomReads, true),
+                     // A chat that is closed, or absent, answers before its room is looked at.
+                     (inClosed, closedRoom, closedCaller, org.Member, closedReads, false),
+                     (missing, missingRoom, missingCaller, org.Member, missingReads, false),
+                 })
+        {
+            result.ShouldBeOfType<NotFound>("an empty 404, never a 403");
+            room.ShouldBeNull("a refusal is not handed the room");
+            caller.Id.ShouldBe(who, "the caller is always the one loaded");
+            reads.Bound(who).ShouldBeTrue("the gate reads the caller");
+            reads.Touched(ThreadTable).ShouldBeTrue("the gate reads the chat");
+            reads.Touched(RoomTable).ShouldBe(roomRead);
+            reads.Commands.ShouldBe(roomRead ? ThreadGateCommands : GateCommands, "the caller, the chat and (once it is open) its room: nothing else");
+            reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            // The chat's starter (the owner) is read by nothing here: only a read of the chat's people could bind them.
+            if (who != org.Owner) reads.Bound(org.Owner).ShouldBeFalse("the chat's starter is not read for a refused caller");
+        }
+
+        // A member of the chat's room: let through with that chat's own room, whichever chat it is.
+        var (member, loaded, memberCaller, memberReads) = await ThreadMemberLoadAsync(org.OwnerThread, org.Member);
+        (member is WolverineContinue).ShouldBeTrue();
+        loaded.ShouldNotBeNull().Id.ShouldBe(org.Room);
+        memberCaller.Id.ShouldBe(org.Member);
+        memberReads.Commands.ShouldBe(ThreadGateCommands);
+        // The owner is in both rooms: each chat answers with its own room.
+        var (ownerHere, hereRoom, _, _) = await ThreadMemberLoadAsync(org.OwnerThread, org.Owner);
+        var (ownerThere, thereRoom, _, _) = await ThreadMemberLoadAsync(otherThread, org.Owner);
+        (ownerHere is WolverineContinue).ShouldBeTrue();
+        (ownerThere is WolverineContinue).ShouldBeTrue();
+        hereRoom.ShouldNotBeNull().Id.ShouldBe(org.Room);
+        thereRoom.ShouldNotBeNull().Id.ShouldBe(other);
     }
 }

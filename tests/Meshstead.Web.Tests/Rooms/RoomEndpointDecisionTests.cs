@@ -587,4 +587,111 @@ public class RoomEndpointDecisionTests
         created.Location.ShouldBe($"/api/rooms/{room.Id}");
         created.Value.ShouldBe(new RoomCreated(room.Id));
     }
+
+    /// <summary>A member of the room who is not its owner: the caller who starts, hides or dismisses (every actor is recorded as them).</summary>
+    private static Person MemberOf(Person owner) => new() { Id = Guid.NewGuid(), OrgId = owner.OrgId, Role = OrgRole.Member };
+
+    [Theory]
+    [InlineData(null, StartThreadEndpoint.DefaultTitle)]
+    [InlineData("", StartThreadEndpoint.DefaultTitle)]
+    [InlineData("   ", StartThreadEndpoint.DefaultTitle)]
+    [InlineData("  Plan the trip  ", "Plan the trip")]
+    [InlineData("Plan the trip", "Plan the trip")]
+    public void starting_a_thread_defaults_and_trims_the_title(string? asked, string expected)
+    {
+        var owner = Owner();
+        var caller = MemberOf(owner);
+        var room = SharedRoom(owner, owner.Id, caller.Id);
+
+        var (response, start) = StartThreadEndpoint.Post(new StartThread(asked), room, caller);
+
+        var created = response.ShouldBeOfType<Created<ThreadCreated>>();
+        created.Location.ShouldBe($"/api/threads/{created.Value!.ThreadId}");
+        created.Value.ThreadId.ShouldNotBe(Guid.Empty);
+        start.StreamId.ShouldBe(created.Value.ThreadId, "the response names the chat that is started");
+        var started = start.Events.ShouldHaveSingleItem().ShouldBeOfType<ThreadStarted>();
+        // Started by the caller, who is not the room's owner.
+        (started.ThreadId, started.RoomId, started.OrgId, started.Title, started.StartedBy)
+            .ShouldBe((created.Value.ThreadId, room.Id, room.OrgId, expected, caller.Id));
+        started.StartedBy.ShouldNotBe(owner.Id);
+    }
+
+    [Fact]
+    public void every_chat_started_has_its_own_id()
+    {
+        var owner = Owner();
+        var room = SharedRoom(owner, owner.Id);
+
+        var first = StartThreadEndpoint.Post(new StartThread("a"), room, owner).Item2;
+        var second = StartThreadEndpoint.Post(new StartThread("a"), room, owner).Item2;
+
+        first.StreamId.ShouldNotBe(second.StreamId);
+    }
+
+    [Fact]
+    public void a_long_title_is_a_400_after_the_archive_check()
+    {
+        var owner = Owner();
+        var live = SharedRoom(owner, owner.Id);
+        var archived = SharedRoom(owner, owner.Id);
+        archived.ArchivedAt = Now;
+        var tooLong = new StartThread(new string('t', Meshstead.Web.Chat.Messages.MaxTitleLength + 1));
+
+        var refusedLong = StartThreadEndpoint.Validate(tooLong, live);
+        refusedLong.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
+        Title(refusedLong).ShouldBe(StartThreadEndpoint.TitleTooLong);
+
+        // Both faults: the archived 409 comes first.
+        var both = StartThreadEndpoint.Validate(tooLong, archived);
+        both.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
+        Title(both).ShouldBe(RoomAccess.ArchivedTitle);
+
+        // The archived room alone is refused too, and a good title in a live room is not.
+        StartThreadEndpoint.Validate(new StartThread("Fine"), archived).ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
+        (StartThreadEndpoint.Validate(new StartThread("Fine"), live) is WolverineContinue).ShouldBeTrue();
+    }
+
+    public static TheoryData<string> GoodTitles() =>
+    [
+        "", "   ",
+        new string('t', Meshstead.Web.Chat.Messages.MaxTitleLength),
+        "  " + new string('t', Meshstead.Web.Chat.Messages.MaxTitleLength) + "  ", // only that long once trimmed
+    ];
+
+    /// <summary>Includes a title of exactly the longest length, and one that is only that long once trimmed.</summary>
+    [Theory]
+    [MemberData(nameof(GoodTitles))]
+    public void a_title_within_the_limit_continues(string title) =>
+        (StartThreadEndpoint.Validate(new StartThread(title), SharedRoom(Owner())) is WolverineContinue).ShouldBeTrue();
+
+    [Fact]
+    public void hiding_stores_the_persons_record_for_that_thread()
+    {
+        var owner = Owner();
+        var caller = MemberOf(owner);
+        var other = MemberOf(owner);
+        var thread = Guid.NewGuid();
+
+        var stored = HideThreadEndpoint.Put(thread, caller, new FixedClock()).Entity;
+
+        (stored.Id, stored.PersonId, stored.ThreadId, stored.At).ShouldBe((HiddenThread.IdFor(caller.Id, thread), caller.Id, thread, Now));
+        // One record per person and chat: another person's, or another chat's, is a different record.
+        stored.Id.ShouldNotBe(HideThreadEndpoint.Put(thread, other, new FixedClock()).Entity.Id);
+        stored.Id.ShouldNotBe(HideThreadEndpoint.Put(Guid.NewGuid(), caller, new FixedClock()).Entity.Id);
+    }
+
+    [Fact]
+    public void unhiding_deletes_the_persons_record_for_that_thread()
+    {
+        var owner = Owner();
+        var caller = MemberOf(owner);
+        var other = MemberOf(owner);
+        var thread = Guid.NewGuid();
+
+        var deleted = UnhideThreadEndpoint.Delete(thread, caller).Entity;
+
+        deleted.Id.ShouldBe(HiddenThread.IdFor(caller.Id, thread));
+        deleted.Id.ShouldNotBe(UnhideThreadEndpoint.Delete(thread, other).Entity.Id, "another person's record stays");
+        deleted.Id.ShouldNotBe(UnhideThreadEndpoint.Delete(Guid.NewGuid(), caller).Entity.Id, "another chat's record stays");
+    }
 }

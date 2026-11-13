@@ -2,6 +2,7 @@ using Marten;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Tools;
+using Meshstead.Web.Chat;
 using Meshstead.Turns;
 using Npgsql;
 using Wolverine.Tracking;
@@ -160,6 +161,40 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         await sendAway;
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<AgentDisengaged>().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_send_away_that_was_waiting_for_the_lock_when_another_dismissed_the_agent_appends_nothing_and_tells_no_one()
+    {
+        var fam = await FamilyAsync();
+        await using (var seed = f.Host.DocumentStore().LightweightSession())
+        {
+            seed.Events.Append(fam.GThread, new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), Now));
+            await seed.SaveChangesAsync();
+        }
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+
+        // Whether the agent is still listening is read under the lock: the send-away passes its gate (it is listening now), waits on
+        // the lock, and by the time it has it the agent has gone.
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+        {
+            var sendAway = f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Amanda);
+                s.Post.Url($"/api/threads/{fam.GThread}/agents/jules/send-away");
+                s.StatusCodeShouldBe(204);
+            });
+            await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the send-away to wait for the thread's lock");
+
+            stream.AppendOne(new AgentDisengaged("jules", DisengageReason.Dismissed, fam.Jeff, Now));
+            await holder.SaveChangesAsync();
+            await sendAway;
+        }));
+
+        var ended = (await f.ThreadEventsAsync(fam.GThread)).OfType<AgentDisengaged>().ShouldHaveSingleItem();
+        ended.By.ShouldBe(fam.Jeff, "the dismissal that won the lock is the only one");
+        tracked.Sent.MessagesOf<EngagementChanged>().ShouldBeEmpty("the send-away that changed nothing says nothing");
     }
 
     [Fact]
