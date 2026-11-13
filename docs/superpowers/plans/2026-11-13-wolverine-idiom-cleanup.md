@@ -230,6 +230,11 @@ The existing three stay, because they are used by:
 7. **Decision tests:** reuse the one `FixedClock` in `RoomEndpointDecisionTests`; keep the concrete audience assertion (`[member, owner.Id]`) beside the `Audience(...)` comparison (the comparison alone is tautological); test name boundaries at `MaxLength` and padded.
 8. **Alba query strings** go through `s.ConfigureHttpContext(...)`.
 
+9. **GateLoaderTests assert reads, not just values** (Task 4's review). Each refusal row sets the shared `QueryCounter` (`tests/Meshstead.Web.Tests/QueryCounter.cs`) as the loader session's `Logger` and asserts that no command touches the tables that may be read only after a continue (Task 5: the transfer target, `OrgPeople`; Task 6: the org's people; Task 7: the thread's starter; Task 8: whatever follows the gate); the allowed control asserts the same read happens. `Touched(table)` matches the whole identifier (a substring match made `mt_doc_room` match `mt_doc_roomdeletion`). The named mutation: perform the read before the gate and discard the result on a refusal.
+10. **A narrowed catch is guarded by an integration test**, not by the pure predicate test (`a_lost_race_is_only_a_conflict` stays green when the catch is widened). Task 8's `DeleteThreadEndpoint` adopting `DeletionAnswer` needs its own "non-race failure while another record exists" test built like Task 4's (`ArmInsert` with a predicate on the asker, plus `HoldNextCommit`), and its private `MayHear` goes.
+11. **`[NotBody]` in a bodyless chain is proved by the refusal rows** (they answer 400 when it is removed, in milliseconds). Race and retry tests also go red but only after their 30 s / 60 s waits, so a full-class run under that mutation looks hung: run `WireSurfaceTests` for it.
+12. **Task 10 keeps Task 4's asked-again pin green** (`a_room_delete_asked_for_again_whose_commit_loses_...`) and adds the real race: a second re-send, and `DeleteRoomHandler` completing the record.
+
 ## Review Focus
 
 1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it.
