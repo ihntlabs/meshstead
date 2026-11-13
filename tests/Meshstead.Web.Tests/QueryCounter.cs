@@ -31,9 +31,17 @@ public sealed class QueryCounter : IMartenSessionLogger
 
     /// <summary>
     /// Whether some command run was handed <paramref name="value"/> as a parameter: a row looked up by that id (a table
-    /// name cannot say which of the rows of one table was read).
+    /// name cannot say which of the rows of one table was read). A value inside an array or list parameter (a batch load by
+    /// ids) counts too.
     /// </summary>
     public bool Bound(object value) => _values.Any(v => Equals(v, value));
+
+    /// <summary>How many commands run name <paramref name="table"/> (as <see cref="Touched"/> does).</summary>
+    public int CommandsTouching(string table)
+    {
+        var name = new Regex($"(?<![A-Za-z0-9_]){Regex.Escape(table)}(?![A-Za-z0-9_])", RegexOptions.IgnoreCase);
+        return _texts.Count(name.IsMatch);
+    }
 
     public void LogSuccess(NpgsqlCommand command) => Record(command);
     public void LogFailure(NpgsqlCommand command, Exception ex) => Record(command);
@@ -48,7 +56,7 @@ public sealed class QueryCounter : IMartenSessionLogger
     {
         Commands++;
         _texts.Add(command.CommandText);
-        foreach (NpgsqlParameter p in command.Parameters) _values.Add(p.Value);
+        AddValues(command.Parameters);
     }
 
     private void Record(NpgsqlBatch batch)
@@ -57,7 +65,17 @@ public sealed class QueryCounter : IMartenSessionLogger
         foreach (var command in batch.BatchCommands)
         {
             _texts.Add(command.CommandText);
-            foreach (NpgsqlParameter p in command.Parameters) _values.Add(p.Value);
+            AddValues(command.Parameters);
+        }
+    }
+
+    private void AddValues(System.Data.Common.DbParameterCollection parameters)
+    {
+        foreach (System.Data.Common.DbParameter p in parameters)
+        {
+            _values.Add(p.Value);
+            if (p.Value is System.Collections.IEnumerable items and not string)
+                foreach (var item in items) _values.Add(item);
         }
     }
 }

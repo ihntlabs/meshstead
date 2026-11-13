@@ -106,6 +106,9 @@ public class RoomEndpointDecisionTests
 
     private static Person Owner() => new() { Id = Guid.NewGuid(), OrgId = Guid.NewGuid() };
 
+    /// <summary>An admin of the owner's org who is not the owner (nor in the room): the caller who changes a room they do not own.</summary>
+    private static Person Admin(Person owner) => new() { Id = Guid.NewGuid(), OrgId = owner.OrgId, Role = OrgRole.Admin };
+
     [Fact]
     public void archiving_an_archived_room_changes_and_sends_nothing()
     {
@@ -128,17 +131,18 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var member = Guid.NewGuid();
+        var admin = Admin(owner);
         var room = SharedRoom(owner, member);
 
-        var (change, messages) = ArchiveRoomEndpoint.Post(room, owner, new FixedClock());
+        var (change, messages) = ArchiveRoomEndpoint.Post(room, admin, new FixedClock());
 
         change.ShouldNotBeNull().Room.ShouldBeSameAs(room);
         change.IsNew.ShouldBeFalse();
-        (room.ArchivedAt, room.ArchivedBy).ShouldBe((Now, owner.Id));
+        (room.ArchivedAt, room.ArchivedBy).ShouldBe((Now, admin.Id));
         var audit = change.Audits.ShouldHaveSingleItem();
-        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.Archived, owner.Id, null, Now));
+        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.Archived, admin.Id, null, Now));
         var notice = change.Notices.ShouldHaveSingleItem();
-        (notice.Kind, notice.Actor, notice.Subject, notice.At).ShouldBe((RoomEventKind.Archived, owner.Id, null, Now));
+        (notice.Kind, notice.Actor, notice.Subject, notice.At).ShouldBe((RoomEventKind.Archived, admin.Id, null, Now));
 
         messages.Count.ShouldBe(3);
         messages[0].ShouldBe(new RoomArchived(room.Id));
@@ -167,17 +171,19 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var member = Guid.NewGuid();
+        var admin = Admin(owner);
         var room = SharedRoom(owner, member);
         room.ArchivedAt = Now.AddDays(-1);
-        room.ArchivedBy = owner.Id;
+        room.ArchivedBy = admin.Id;
 
-        var (change, messages) = RestoreRoomEndpoint.Post(room, owner, new FixedClock());
+        var (change, messages) = RestoreRoomEndpoint.Post(room, admin, new FixedClock());
 
         change.ShouldNotBeNull().Room.ShouldBeSameAs(room);
         (room.ArchivedAt, room.ArchivedBy).ShouldBe((null, null));
         var audit = change.Audits.ShouldHaveSingleItem();
-        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.Restored, owner.Id, null, Now));
-        change.Notices.ShouldHaveSingleItem().Kind.ShouldBe(RoomEventKind.Restored);
+        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.Restored, admin.Id, null, Now));
+        var shown = change.Notices.ShouldHaveSingleItem();
+        (shown.Kind, shown.Actor).ShouldBe((RoomEventKind.Restored, admin.Id));
         var told = messages.ShouldHaveSingleItem().ShouldBeOfType<LifecycleNotice>();
         (told.Event, told.RoomId).ShouldBe(("roomChanged", room.Id));
         told.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
@@ -202,16 +208,19 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var member = Guid.NewGuid();
+        var admin = Admin(owner);
         var room = SharedRoom(owner, owner.Id, member);
 
-        var (change, notice) = TransferRoomEndpoint.Put(new TransferRoom(member), room, owner, new FixedClock());
+        var (change, notice) = TransferRoomEndpoint.Put(new TransferRoom(member), room, admin, new FixedClock());
 
         room.Owner.ShouldBe(member);
         change.ShouldNotBeNull().Room.ShouldBeSameAs(room);
         var audit = change.Audits.ShouldHaveSingleItem();
-        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.OwnerChanged, owner.Id, member, Now));
+        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.OwnerChanged, admin.Id, member, Now));
         var shown = change.Notices.ShouldHaveSingleItem();
-        (shown.Kind, shown.Actor, shown.Subject).ShouldBe((RoomEventKind.OwnerChanged, owner.Id, member));
+        (shown.Kind, shown.Actor, shown.Subject).ShouldBe((RoomEventKind.OwnerChanged, admin.Id, member));
+        audit.Actor.ShouldNotBe(owner.Id, "not the owner it had");
+        audit.Actor.ShouldNotBe(member, "not the owner it has");
         notice.ShouldNotBeNull().Event.ShouldBe("roomChanged");
         notice.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
         notice.People.ShouldBe([owner.Id, member], ignoreOrder: true);
@@ -247,15 +256,16 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var member = Guid.NewGuid();
+        var admin = Admin(owner);
         var room = SharedRoom(owner, member);
         room.Agents = ["old"];
 
-        var (change, notice) = SetRoomAgentsEndpoint.Put(new RoomAgents { "b", "a", "b", "a" }, room, owner, new FixedClock());
+        var (change, notice) = SetRoomAgentsEndpoint.Put(new RoomAgents { "b", "a", "b", "a" }, room, admin, new FixedClock());
 
         room.Agents.ShouldBe(["b", "a"]);
         change.Room.ShouldBeSameAs(room);
         var audit = change.Audits.ShouldHaveSingleItem();
-        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.AgentsChanged, owner.Id, null, Now));
+        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.AgentsChanged, admin.Id, null, Now));
         change.Notices.ShouldBeEmpty();
         notice.Event.ShouldBe("roomChanged");
         notice.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));

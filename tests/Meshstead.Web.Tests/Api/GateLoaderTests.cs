@@ -120,6 +120,9 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
     private const string PersonTable = "mt_doc_person";
 
+    /// <summary>The commands the managed gate runs for any caller: the caller's person, then the room.</summary>
+    private const int GateCommands = 2;
+
     /// <summary>The loader's answer for a hand-over to <paramref name="target"/>, and every command it ran.</summary>
     private async Task<(IResult Result, Room? Room, Person Caller, TransferTarget Target, QueryCounter Reads)> TransferLoadAsync(Guid room, Guid person, Guid target)
     {
@@ -149,11 +152,14 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         {
             room.ShouldBeNull("a refusal is not handed the room");
             caller.Id.ShouldBe(who);
-            target.Roles.ShouldBeEmpty("a refusal is handed no target");
+            target.ShouldBeSameAs(TransferTarget.None, "a refusal is handed no target");
             // What it read, not only what it holds: the gate read the caller and the room, and nothing looked up the target.
             reads.Bound(who).ShouldBeTrue("the gate reads the caller");
             reads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
             reads.Bound(org.Owner).ShouldBeFalse("the target is read only once the gate has allowed the caller");
+            // Whatever its shape (by id, by a batch of ids, a query), an extra read is an extra command: the gate's own are two.
+            reads.Commands.ShouldBe(GateCommands, "the caller, then the room: nothing read for the target");
+            reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
         }
 
         // Control: the owner is let through, and the target is read (as a person) and holds its role.
@@ -161,8 +167,9 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         (allowed is WolverineContinue).ShouldBeTrue();
         room2.ShouldNotBeNull().Id.ShouldBe(org.Room);
         caller2.Id.ShouldBe(org.Owner);
-        ownerReads.Touched(PersonTable).ShouldBeTrue();
         ownerReads.Bound(org.Member).ShouldBeTrue("once allowed, the target is read");
+        ownerReads.Commands.ShouldBe(GateCommands + 1, "the gate's reads, and the target's");
+        ownerReads.CommandsTouching(PersonTable).ShouldBe(2, "the caller, then the target");
         target2.Roles.ShouldBe(new Dictionary<PersonId, OrgRole> { [new PersonId(org.Member)] = OrgRole.Member });
     }
 
@@ -182,8 +189,8 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
         (missingResult is WolverineContinue).ShouldBeTrue("the gate allowed the owner: only the target is empty");
         (elsewhereResult is WolverineContinue).ShouldBeTrue();
-        missing.Roles.ShouldBeEmpty("no such person");
+        missing.ShouldBeSameAs(TransferTarget.None, "no such person");
         otherReads.Bound(elsewhere).ShouldBeTrue("control: the person was read");
-        other.Roles.ShouldBeEmpty("a person of another org has no role here");
+        other.ShouldBeSameAs(TransferTarget.None, "a person of another org has no role here");
     }
 }

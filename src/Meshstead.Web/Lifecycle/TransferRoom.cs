@@ -11,10 +11,14 @@ namespace Meshstead.Web.Lifecycle;
 public sealed record TransferRoom(Guid PersonId);
 
 /// <summary>
-/// The org role of the person a room is being handed to, keyed as <see cref="RoomOwnership.CanOwn"/> reads it. Empty for no
-/// such person and for one in another org, and empty for a caller the gate refused (nothing was read for them).
+/// The org role of the person a room is being handed to, keyed as <see cref="RoomOwnership.CanOwn"/> reads it.
+/// <see cref="None"/> for no such person and for one in another org, and for a caller the gate refused (nothing was read for them).
 /// </summary>
-public sealed record TransferTarget(IReadOnlyDictionary<PersonId, OrgRole> Roles);
+public sealed record TransferTarget(IReadOnlyDictionary<PersonId, OrgRole> Roles)
+{
+    /// <summary>No role: what a refused caller is handed, and what a missing person or one of another org holds.</summary>
+    public static TransferTarget None { get; } = new(new Dictionary<PersonId, OrgRole>());
+}
 
 public static class TransferRoomEndpoint
 {
@@ -29,13 +33,12 @@ public static class TransferRoomEndpoint
         IQuerySession session, CancellationToken ct)
     {
         var (result, room, caller) = await session.ManagedAsync(roomId, user, ct);
-        if (room is null) return (result, null, caller, new TransferTarget(new Dictionary<PersonId, OrgRole>()));
+        if (room is null) return (result, null, caller, TransferTarget.None);
 
         var target = await session.LoadAsync<Person>(cmd.PersonId, ct);
-        var roles = target is null || target.OrgId != room.OrgId
-            ? new Dictionary<PersonId, OrgRole>()
-            : new Dictionary<PersonId, OrgRole> { [new PersonId(target.Id)] = target.Role };
-        return (result, room, caller, new TransferTarget(roles));
+        return (result, room, caller, target is null || target.OrgId != room.OrgId
+            ? TransferTarget.None
+            : new TransferTarget(new Dictionary<PersonId, OrgRole> { [new PersonId(target.Id)] = target.Role }));
     }
 
     /// <summary>After the gate: 400 unless the person is in the room and is not a guest.</summary>

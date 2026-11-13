@@ -324,15 +324,16 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         var id = await OwnedRoomAsync(org);
         var before = f.Clock.GetUtcNow();
 
-        (await TransferAsync(org.Owner, id, org.Member)).Status.ShouldBe(204);
+        // An admin who is not the owner hands it on: the actor is the one who did it, not the owner it had.
+        (await TransferAsync(org.Admin, id, org.Member)).Status.ShouldBe(204);
 
         var notice = (await NoticesAsync(id)).ShouldHaveSingleItem();
         notice.Kind.ShouldBe(RoomEventKind.OwnerChanged);
-        notice.Actor.ShouldBe(org.Owner);
+        notice.Actor.ShouldBe(org.Admin);
         notice.Subject.ShouldBe(org.Member);
         notice.At.ShouldBeGreaterThanOrEqualTo(before);
         var audit = (await AuditAsync(id)).Single(a => a.Kind == RoomEventKind.OwnerChanged);
-        audit.Actor.ShouldBe(org.Owner);
+        audit.Actor.ShouldBe(org.Admin);
         audit.Subject.ShouldBe(org.Member);
         audit.OrgId.ShouldBe((await RoomAsync(id)).OrgId);
 
@@ -385,6 +386,19 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         var r = await f.Host.Scenario(s => { s.AsPerson(org.Owner); s.Get.Url("/api/rooms"); s.StatusCodeShouldBe(200); });
         using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
         json.RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == id).GetProperty("name").GetString().ShouldBe("The renamed room");
+    }
+
+    [Fact]
+    public async Task an_admin_changing_a_rooms_agents_is_the_audited_actor()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+
+        (await PutAgentsAsync(org.Admin, id)).Status.ShouldBe(204);
+
+        var audit = (await AuditAsync(id)).Single(a => a.Kind == RoomEventKind.AgentsChanged);
+        (audit.Actor, audit.Subject).ShouldBe((org.Admin, null));
+        (await NoticesAsync(id)).ShouldBeEmpty("a change of agents is audited but not shown to the room");
     }
 
     [Fact]

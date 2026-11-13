@@ -417,10 +417,11 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         }
         outsider.Received.Select(r => r.Name).ShouldNotContain("roomChanged");
 
-        await TrackedAsync(org.Owner, room, "restore");
+        // An admin restores it, not its owner: the record names the one who did it.
+        await TrackedAsync(org.Admin, room, "restore");
         var restored = (await NoticesAsync(room)).Single(n => n.Kind == RoomEventKind.Restored);
-        restored.Actor.ShouldBe(org.Owner);
-        (await AuditAsync(room)).ShouldContain(a => a.Kind == RoomEventKind.Restored && a.Actor == org.Owner);
+        restored.Actor.ShouldBe(org.Admin);
+        (await AuditAsync(room)).ShouldContain(a => a.Kind == RoomEventKind.Restored && a.Actor == org.Admin);
         await owner.WaitForAsync((n, _) => n == "roomChanged");
     }
 
