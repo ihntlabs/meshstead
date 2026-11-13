@@ -906,19 +906,25 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_failed_sweep_commit_logs_no_store_text()
     {
         var org = await OrgAsync();
-        var sweep = new SweepDeletedThread(org.Thread, []);
+        // One checkpoint the erase asked about, so the sweep returns a RemoveCheckpointFiles for its commit's outbox.
+        var checkpoint = new CheckpointFile(CheckpointTestData.RoomKey(org.Room), CheckpointId.ForTurn(Guid.NewGuid()));
+        var sweep = new SweepDeletedThread(org.Thread, [], [checkpoint]);
         // The sweep's commit: it deletes the chat's checkpoint records by a where clause, and nothing else here does.
         f.CommitFailure.ArmDeletions<WorkspaceCheckpoint>();
 
         Exception? thrown = null;
-        try
-        {
-            await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().InvokeMessageAndWaitAsync(sweep);
-        }
-        catch (Exception e)
-        {
-            thrown = e;
-        }
+        var failedTry = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<IMessageContext, Task>)(async c =>
+            {
+                try
+                {
+                    await c.InvokeAsync(sweep);
+                }
+                catch (Exception e)
+                {
+                    thrown = e;
+                }
+            }));
 
         f.CommitFailure.Fired.ShouldBe(1, "the sweep's commit was the one that failed");
         // Invoked inline, the failure comes back to the caller: the fixed-text exception, never the store's.
@@ -927,10 +933,16 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         failed.ToString().ShouldNotContain("lost a race");
         f.Logs.Entries.ShouldContain(e => e.Contains($"Sweeping deleted thread {org.Thread} failed on attempt"));
         f.Logs.Entries.ShouldNotContain(e => e.Contains("lost a race"));
+        // Its message was in that commit's outbox: the sandbox was not asked.
+        failedTry.Sent.MessagesOf<RemoveCheckpointFiles>().ShouldBeEmpty("the failed attempt sent nothing");
+        f.Sandbox.DeletedCheckpoints.ShouldBeEmpty();
 
-        // Control: tried again, the same sweep commits (an exception here would fail the test).
-        await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(sweep);
+        // Control: tried again, the same sweep commits (an exception here would fail the test) and asks the sandbox.
+        var retried = await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(sweep);
         f.CommitFailure.Fired.ShouldBe(1, "only the first commit failed");
+        retried.Sent.MessagesOf<RemoveCheckpointFiles>().ShouldHaveSingleItem();
+        f.Sandbox.DeletedCheckpoints.ShouldBe(
+            [(checkpoint.Workspace, checkpoint.CheckpointId), (checkpoint.Workspace, CheckpointId.BeforeUndoOf(checkpoint.CheckpointId))], ignoreOrder: true);
     }
 
     [Fact]
@@ -1169,6 +1181,10 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         f.Logs.Entries.ShouldContain(e => e.Contains($"Erasing deleted thread {org.Thread} failed on attempt 1"));
         f.Logs.Entries.ShouldNotContain(e => e.Contains("lost a race"));
         (await DeletionAsync(org.Thread))!.CompletedAt.ShouldBeNull();
+        // Its messages were in that commit's outbox: the room was not told, and no sweep was scheduled. (In this room, which
+        // is shared, not being deleted and has no checkpoints, those two are all the erase returns; the retry below sends them.)
+        answer.Tracked.Sent.MessagesOf<LifecycleNotice>().ShouldBeEmpty("the failed attempt told no one");
+        answer.Tracked.Scheduled.MessagesOf<SweepDeletedThread>().ShouldBeEmpty("the failed attempt scheduled no sweep");
 
         // Control: tried again, it finishes.
         await answer.Tracked.PlayScheduledMessagesAsync(Wait);

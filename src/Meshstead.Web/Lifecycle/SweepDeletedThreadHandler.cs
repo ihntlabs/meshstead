@@ -21,7 +21,7 @@ public static class SweepDeletedThreadHandler
     public static void Configure(HandlerChain chain) => DeleteThreadHandler.Configure(chain);
 
     /// <summary>
-    /// In the catch around <see cref="Handle"/> and the commit that follows it: a failure is reported as the erase's are
+    /// In the catch around <see cref="Handle"/> and the commit and outbox flush that follow it: a failure is reported as the erase's are
     /// (<see cref="DeleteThreadHandler.OnException"/>). It must throw, for the same reason: returning would swallow it.
     /// </summary>
     public static void OnException(Exception e, SweepDeletedThread m, Envelope envelope, ILogger<SweepDeletedThread> log) =>
