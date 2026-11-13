@@ -16,62 +16,99 @@ public sealed record RoomDeletionView(Guid RoomId, DateTimeOffset RequestedAt, D
     public static RoomDeletionView Of(RoomDeletion d) => new(d.Id, d.RequestedAt, d.CompletedAt);
 }
 
+/// <summary>
+/// What <see cref="DeleteRoomEndpoint.LoadAsync"/> decided, for the endpoint method to act on: the caller; an earlier
+/// <see cref="RoomDeletion"/> when there is one (the room is then not read); otherwise the room, and the chats counted.
+/// </summary>
+public sealed record RoomDeleteAsk(Person Caller, RoomDeletion? Asked, Room? Room, int Chats);
+
 public static class DeleteRoomEndpoint
 {
     /// <summary>
-    /// Deletes a shared room for everyone in it, behind <see cref="RoomAccess.ManagedRoomAsync"/> (the owner or any admin;
-    /// 403 for another member, 404 for anyone else and for a private room), archived or not. A delete already asked for
-    /// answers 202 as it did, to whoever asked or an admin of its org, and 404 to anyone else; while its erase has not finished
-    /// it also sends <see cref="DeleteRoom"/> again. Otherwise, in one commit: the
-    /// room is marked gone (<see cref="Room.DeletingAt"/>: both gates answer 404 from here, so nothing can be posted, read or
-    /// changed), its <see cref="RoomDeletion"/> is stored with the chats counted, the deletion is noted for the audit, and
-    /// cascaded are <see cref="RoomPeopleChanged"/> (connections leave its chats and the membership cache is evicted),
-    /// <c>roomDeleted</c> for open pages, and <see cref="DeleteRoom"/>, which does the erase. 202.
+    /// The gate, in today's order: the caller; then an earlier <see cref="RoomDeletion"/>. If there is one, whoever may hear it
+    /// (<see cref="DeletionAnswer.MayHear"/>) continues and anyone else is answered 404, with the room gate not consulted.
+    /// Otherwise <see cref="RoomAccess.ManagedRoomAsync"/> decides (the owner or any admin; an empty 403 for another member, 404
+    /// for anyone else and for a private room), and only an allowed caller has the room's chats counted. A refusal reads nothing
+    /// more: its <see cref="RoomDeleteAsk"/> has no room and no chats.
     /// </summary>
-    [WolverineDelete("/api/rooms/{roomId}")]
-    public static async Task<IResult> Delete(Guid roomId, ClaimsPrincipal user, IDocumentSession session, IDocumentStore store, IMessageBus bus,
-        TimeProvider clock, CancellationToken ct)
+    public static async Task<(IResult, RoomDeleteAsk)> LoadAsync(Guid roomId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
     {
         var caller = await session.LoadCallerAsync(user, ct);
-        if (await session.LoadAsync<RoomDeletion>(roomId, ct) is { } asked) return await AgainAsync(asked, caller, bus);
+        if (await session.LoadAsync<RoomDeletion>(roomId, ct) is { } asked)
+            return (DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? WolverineContinue.Result() : Results.NotFound(),
+                new RoomDeleteAsk(caller, asked, null, 0));
 
         var (gate, room) = await session.ManagedRoomAsync(roomId, caller, ct);
-        if (room is null) return gate.Refusal();
+        if (room is null) return (gate.Answer(), new RoomDeleteAsk(caller, null, null, 0));
+        var chats = await session.Query<ConversationThread>().CountAsync(t => t.RoomId == room.Id, ct);
+        return (WolverineContinue.Result(), new RoomDeleteAsk(caller, null, room, chats));
+    }
 
-        var now = clock.GetUtcNow();
-        room.DeletingAt = now;
-        session.Store(room);
-        var deletion = new RoomDeletion
+    /// <summary>
+    /// Deletes a shared room for everyone in it, behind <see cref="LoadAsync"/>, archived or not. A delete already asked for
+    /// answers 202 as it did, to whoever asked or an admin of its org; while its erase has not finished it also sends
+    /// <see cref="DeleteRoom"/> again. Otherwise, in one commit: the room is marked gone (<see cref="Room.DeletingAt"/>: both
+    /// gates answer 404 from here, so nothing can be posted, read or changed), its <see cref="RoomDeletion"/> is stored with the
+    /// chats counted, the deletion is noted for the audit, and cascaded are <see cref="RoomPeopleChanged"/> (connections leave
+    /// its chats and the membership cache is evicted), <c>roomDeleted</c> for open pages, and <see cref="DeleteRoom"/>, which
+    /// does the erase. 202.
+    /// </summary>
+    [WolverineDelete("/api/rooms/{roomId}")]
+    public static async Task<IResult> Delete([NotBody] RoomDeleteAsk ask, IDocumentSession session, IDocumentStore store, IMessageBus bus,
+        TimeProvider clock, CancellationToken ct)
+    {
+        // What each branch publishes goes through the bus before the commit, so it is in the commit's outbox.
+        IResult answer;
+        Guid roomId;
+        if (ask.Asked is { } asked)
         {
-            Id = room.Id,
-            OrgId = room.OrgId,
-            RequestedBy = caller.Id,
-            RequestedAt = now,
-            Chats = await session.Query<ConversationThread>().CountAsync(t => t.RoomId == room.Id, ct),
-        };
-        session.Insert(deletion);
-        RoomRecords.Note(session, room, RoomEventKind.Deleted, caller.Id, null, now);
-        // Published through the bus before the commit, so they go in its outbox: a commit that fails sends none of them.
-        await bus.PublishAsync(new RoomPeopleChanged(room.Id, [.. room.People]));
-        await bus.PublishAsync(new LifecycleNotice(HubRoomNotifier.RoomDeleted, room.Id, null, HubRoomNotifier.Audience(room, room.People)));
-        await bus.PublishAsync(new DeleteRoom(room.Id));
+            // Asked for again: the answer is the record as it stands, and an erase that has not finished is sent again (it may have
+            // run out of its retries, with no one else to start it; sending it twice is safe).
+            roomId = asked.Id;
+            if (asked.CompletedAt is null) await bus.PublishAsync(new DeleteRoom(asked.Id));
+            answer = Accepted(asked);
+        }
+        else
+        {
+            // The loader continues only with the room.
+            var room = ask.Room!;
+            roomId = room.Id;
+            var now = clock.GetUtcNow();
+            room.DeletingAt = now;
+            RoomChange.Of(room).Noted(RoomEventKind.Deleted, ask.Caller.Id, null, now).Execute(session);
+            var deletion = new RoomDeletion
+            {
+                Id = room.Id,
+                OrgId = room.OrgId,
+                RequestedBy = ask.Caller.Id,
+                RequestedAt = now,
+                Chats = ask.Chats,
+            };
+            session.Insert(deletion);
+            await bus.PublishAsync(new RoomPeopleChanged(room.Id, [.. room.People]));
+            await bus.PublishAsync(LifecycleNotice.RoomDeleted(room));
+            await bus.PublishAsync(new DeleteRoom(room.Id));
+            answer = Accepted(deletion);
+        }
+
+        // The one commit this endpoint makes itself, for both branches. A delete that loses a race with another delete must answer 202 as
+        // the winner did (RoomDeleteTests: two_deletes_at_the_same_moment_answer_the_same), and that is decided only after a failed commit.
+        // Wolverine's catch blocks are ordered by inheritance (the 409 mapping's ConcurrencyException catch runs first) and cannot hand on,
+        // so the docs' advice applies: "Write an explicit try/catch in your handler or endpoint method instead" (wolverinefx.net/guide/
+        // http/exception-handling). The messages above were published before this commit, so they are in its outbox; a lost commit stored
+        // none of them, and ClearAllAsync drops them from the context the generated flush would send. Any other failure is not ours.
         try
         {
             await session.SaveChangesAsync(ct);
+            return answer;
         }
-        catch (Exception)
+        catch (Exception e) when (DeletionAnswer.IsLostRace(e))
         {
-            // Another delete may have got in between the read and the commit (the room's version, or the record, was taken): it won,
-            // and this one is the same ask again. Its commit stored and sends the messages; the ones published above were never
-            // stored. Anything else is not ours to answer.
             if (await AskedAsync(store, roomId, ct) is not { } won) throw;
-            // Nothing of the lost commit is left for the commit that follows the endpoint to try again, and the messages it
-            // published are dropped from the bus's context, which the generated code would otherwise send after the endpoint.
             session.EjectAllPendingChanges();
             if (bus is MessageContext context) await context.ClearAllAsync();
-            return Again(won, caller);
+            return Again(won, ask.Caller);
         }
-        return Accepted(deletion);
     }
 
     private static async Task<RoomDeletion?> AskedAsync(IDocumentStore store, Guid roomId, CancellationToken ct)
@@ -80,22 +117,9 @@ public static class DeleteRoomEndpoint
         return await q.LoadAsync<RoomDeletion>(roomId, ct);
     }
 
-    /// <summary>
-    /// A delete already asked for, asked for again: as it answered (<see cref="Again"/>), and, when its erase has not finished,
-    /// the erase is sent again. An erase that ran out of its retries has no one else to start it, and sending it twice is safe.
-    /// </summary>
-    private static async Task<IResult> AgainAsync(RoomDeletion asked, Person caller, IMessageBus bus)
-    {
-        var answer = Again(asked, caller);
-        if (asked.CompletedAt is null && MayHear(asked, caller)) await bus.PublishAsync(new DeleteRoom(asked.Id));
-        return answer;
-    }
-
     /// <summary>A delete already asked for: as it answered, to whoever asked or an admin of its org; 404 to anyone else.</summary>
-    private static IResult Again(RoomDeletion asked, Person caller) => MayHear(asked, caller) ? Accepted(asked) : Results.NotFound();
-
-    private static bool MayHear(RoomDeletion asked, Person caller) =>
-        asked.RequestedBy == caller.Id || (caller.Role == OrgRole.Admin && caller.OrgId == asked.OrgId);
+    private static IResult Again(RoomDeletion asked, Person caller) =>
+        DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? Accepted(asked) : Results.NotFound();
 
     private static IResult Accepted(RoomDeletion d) => Results.Accepted((string?)null, RoomDeletionView.Of(d));
 }

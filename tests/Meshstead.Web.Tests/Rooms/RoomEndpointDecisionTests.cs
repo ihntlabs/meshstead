@@ -78,4 +78,23 @@ public class RoomEndpointDecisionTests
         notice.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
         notice.People.ShouldBe([member, owner.Id], ignoreOrder: true);
     }
+
+    [Fact]
+    public void deleting_a_room_tells_its_people_and_its_owner_who_is_not_one_of_them()
+    {
+        var owner = Guid.NewGuid();
+        var member = Guid.NewGuid();
+        var room = new Room
+        {
+            Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Kind = RoomKind.Shared, Name = "Old", Owner = owner, People = [member],
+        };
+
+        var notice = LifecycleNotice.RoomDeleted(room);
+
+        notice.Event.ShouldBe("roomDeleted");
+        notice.RoomId.ShouldBe(room.Id);
+        notice.ThreadId.ShouldBeNull();
+        notice.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
+        notice.People.ShouldBe([member, owner], ignoreOrder: true);
+    }
 }

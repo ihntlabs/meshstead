@@ -529,6 +529,27 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_room_delete_asked_for_again_whose_commit_loses_answers_as_the_record_and_sends_nothing()
+    {
+        var org = await OrgAsync();
+        f.CommitFailure.ArmDocuments<ThreadDeletion>();
+        var first = await DeleteAsync(org.Owner, org.Room, until: new FirstRetry());
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldBeNull();
+
+        // The second ask stages only the erase it sends again. Its commit is refused as a lost race, which the asked-again branch
+        // answers as the first branch does: from the record, with what it published dropped.
+        f.CommitFailure.ArmCommit(_ => true);
+        var again = await DeleteAsync(org.Owner, org.Room);
+
+        f.CommitFailure.Fired.ShouldBe(1, "the asked-again commit was the one that lost");
+        again.Status.ShouldBe(202);
+        again.View.RequestedAt.ShouldBe(first.View.RequestedAt);
+        again.View.CompletedAt.ShouldBeNull("the answer is the record as it stood");
+        again.Tracked.Sent.MessagesOf<DeleteRoom>().ShouldBeEmpty("the lost commit stored no erase, so none goes out");
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task someone_who_may_not_hear_the_room_answer_does_not_start_an_unfinished_erase_again()
     {
         var org = await OrgAsync();
@@ -1012,6 +1033,82 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await RoomAsync(org.Room)).ShouldNotBeNull().DeletingAt.ShouldBeNull();
         answer.Tracked.Sent.MessagesOf<DeleteRoom>().ShouldBeEmpty();
         (await AuditAsync(org.Room)).ShouldNotContain(a => a.Kind == RoomEventKind.Deleted);
+    }
+
+    [Fact]
+    public async Task a_failure_that_is_not_a_lost_race_is_not_answered_as_the_winner()
+    {
+        var org = await OrgAsync();
+        // The admin's delete is held between its read and its commit, and when it goes on its commit is refused for a reason that
+        // is not a lost race (the predicate is copied when the commit starts, before the hold, so the owner's commit is not touched).
+        f.CommitFailure.ArmInsert(o => o is RoomDeletion d && d.RequestedBy == org.Admin);
+        var held = f.CommitFailure.HoldNextCommit(u => u.AllChangedFor<RoomDeletion>().Any());
+        var first = PlainDeleteAsync(org.Admin, org.Room);
+        await held.Reached;
+
+        // The owner's delete gets in and wins.
+        f.Clock.Advance(TimeSpan.FromSeconds(30));
+        var winner = await DeleteAsync(org.Owner, org.Room);
+        winner.Status.ShouldBe(202);
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().RequestedBy.ShouldBe(org.Owner);
+
+        (int Status, RoomDeletionView? View) failed = default;
+        var tracked = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<IMessageContext, Task>)(async _ =>
+            {
+                held.Release();
+                failed = await first;
+            }));
+
+        // Another delete's record exists, but the admin's commit did not lose to it: it failed, and answers as the failure.
+        failed.Status.ShouldBe(500, "a refused store write is not a lost race, so it is not answered as the winner's 202");
+        failed.View.ShouldBeNull();
+        tracked.Sent.MessagesOf<DeleteRoom>().ShouldBeEmpty("the failed delete's erase was never stored");
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().RequestedBy.ShouldBe(org.Owner, "the record is still the winner's");
+        await using var q = f.Query();
+        (await q.Query<RoomDeletion>().CountAsync()).ShouldBe(1);
+    }
+
+    [Theory]
+    [InlineData("the audit", 500)]
+    [InlineData("the room", 409)]
+    public async Task a_delete_that_fails_to_commit_changes_nothing_and_tells_no_one(string failing, int expected)
+    {
+        var org = await OrgAsync();
+        var audits = (await AuditAsync(org.Room)).Count;
+        if (failing == "the audit") f.CommitFailure.ArmInsert(o => o is RoomAudit { Kind: RoomEventKind.Deleted });
+        else f.CommitFailure.ArmDocuments<Room>();
+
+        var answer = await DeleteAsync(org.Owner, org.Room);
+
+        answer.Status.ShouldBe(expected);
+        (await DeletionAsync(org.Room)).ShouldBeNull();
+        (await RoomAsync(org.Room)).ShouldNotBeNull().DeletingAt.ShouldBeNull();
+        (await AuditAsync(org.Room)).Count.ShouldBe(audits);
+        (await AuditAsync(org.Room)).ShouldNotContain(a => a.Kind == RoomEventKind.Deleted);
+        answer.Tracked.Sent.AllMessages().ShouldBeEmpty("the erase, the people change and the notice are sent only for a commit that happened");
+    }
+
+    [Fact]
+    public async Task the_room_and_its_owner_are_told_the_room_is_gone_even_when_the_owner_is_not_in_it()
+    {
+        var org = await OrgAsync();
+        // The owner left the room's people (a fallback admin who owns a room they are not in).
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var room = (await session.LoadAsync<Room>(org.Room))!;
+            room.People.Remove(org.Owner);
+            session.Store(room);
+            await session.SaveChangesAsync();
+        }
+
+        var answer = await DeleteAsync(org.Admin, org.Room);
+
+        answer.Status.ShouldBe(202);
+        // (The erase sends its own threadDeleted notices; this is the one the endpoint sent.)
+        var notice = answer.Tracked.Sent.MessagesOf<LifecycleNotice>().Where(n => n.Event == HubRoomNotifier.RoomDeleted).ShouldHaveSingleItem();
+        notice.People.ShouldBe([org.Member, org.Admin, org.Owner], ignoreOrder: true);
+        answer.Tracked.Sent.MessagesOf<RoomPeopleChanged>().ShouldHaveSingleItem().Removed.ShouldBe([org.Member, org.Admin], ignoreOrder: true);
     }
 
     [Fact]
