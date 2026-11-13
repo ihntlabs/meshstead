@@ -54,6 +54,8 @@ export const useChat = defineStore('chat', () => {
   const threads = ref<Thread[]>([])
   const currentRoomId = ref<string | null>(null)
   const currentThreadId = ref<string | null>(null)
+  /** A room or chat we had open was deleted: the page with it open navigates away. `threadId` null means the whole room is gone. */
+  const departed = ref<{ roomId: string; threadId: string | null; at: number } | null>(null)
   const messages = ref<ChatMessage[]>([])
   const typing = ref<Typing[]>([])
   const approvals = ref<Approval[]>([])
@@ -355,26 +357,27 @@ export const useChat = defineStore('chat', () => {
     threads.value = threads.value.filter((t) => t.id !== threadId)
   }
 
-  /** A chat is gone to everyone: drop it from the list, and if it was the open one, come back to its room with none open. */
+  /** A chat is gone to everyone: drop it from the list, and if it was the open one, close it and tell the page to come back to its room. */
   async function onThreadDeleted(e: ThreadDeletedEvent) {
     removeThread(e.threadId)
     if (currentThreadId.value !== e.threadId) return
-    currentThreadId.value = null
-    await openRoom(e.roomId)
+    departed.value = { roomId: e.roomId, threadId: e.threadId, at: Date.now() }
+    await openThread(null)
   }
 
-  /** A room the person can manage changed: the directory is re-read, and the open room's thread list too. */
+  /** A shared room changed: it is told to every member (before and after the change) and its owner, so the directory is re-read, and the open room's thread list too. */
   async function onRoomChanged(e: RoomChangedEvent) {
     void loadDirectory()
     if (e.roomId === currentRoomId.value) void refreshListening()
   }
 
-  /** A room is gone to everyone: the directory is re-read, and if it was the open one, the page goes home. */
+  /** A room is gone to everyone: the directory is re-read, and if it was the open one, close its thread and tell the page to go home. */
   async function onRoomDeleted(e: RoomDeletedEvent) {
     void loadDirectory()
     if (e.roomId !== currentRoomId.value) return
+    departed.value = { roomId: e.roomId, threadId: null, at: Date.now() }
+    await openThread(null)
     currentRoomId.value = null
-    currentThreadId.value = null
     threads.value = []
   }
 
@@ -592,7 +595,7 @@ export const useChat = defineStore('chat', () => {
 
   return {
     reset,
-    rooms, people, agents, threads, currentRoomId, currentThreadId, messages, sending, loadingThread,
+    rooms, people, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
     onThreadDeleted, onRoomChanged, onRoomDeleted, removeThread,

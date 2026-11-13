@@ -44,7 +44,7 @@ const room = (over: Partial<Room> = {}) => ({
   agents: [] as string[],
   people: [] as string[],
   owner: null,
-  canManage: true,
+  canManage: false,
   archivedAt: null,
   archivedBy: null,
   ...over,
@@ -55,7 +55,7 @@ const thread = (over: Partial<Thread> = {}) => ({
   title: 'A chat',
   startedAt: '2026-11-09T20:15:00Z',
   listening: [] as Listening[],
-  canDelete: true,
+  canDelete: false,
   ...over,
 })
 
@@ -330,12 +330,12 @@ describe('chat store', () => {
   })
 
   it('a_deleted_thread_leaves_the_list_and_closes_if_open', async () => {
-    stubApi({ 'GET /api/rooms/r1/threads': { status: 200, body: [] } })
     const chat = useChat()
     chat.rooms = [room()]
     chat.currentRoomId = 'r1'
     chat.currentThreadId = 't1'
     chat.threads = [thread()]
+    chat.messages = [{ messageId: 'm1', threadId: 't1', authorKind: 'Person', authorId: 'p1', authorName: 'member', text: 'hi', at: '2026-11-09T20:15:00Z', turnId: null }]
 
     chat.onThreadDeleted({ roomId: 'r1', threadId: 't1' })
     await flush()
@@ -343,6 +343,8 @@ describe('chat store', () => {
     expect(chat.threads.map((t) => t.id)).toEqual([])
     expect(chat.currentThreadId).toBeNull()
     expect(chat.currentRoomId).toBe('r1')
+    expect(chat.messages).toEqual([])
+    expect(chat.departed).toMatchObject({ roomId: 'r1', threadId: 't1' })
   })
 
   it('a_deleted_thread_that_is_not_open_leaves_the_open_one_alone', async () => {
@@ -358,6 +360,7 @@ describe('chat store', () => {
     expect(chat.threads.map((t) => t.id)).toEqual(['t1'])
     expect(chat.currentThreadId).toBe('t1')
     expect(chat.currentRoomId).toBe('r1')
+    expect(chat.departed).toBeNull()
   })
 
   it('a_changed_room_reloads_the_directory', async () => {
@@ -398,6 +401,30 @@ describe('chat store', () => {
     expect(chat.currentRoomId).toBeNull()
     expect(chat.currentThreadId).toBeNull()
     expect(chat.threads).toEqual([])
+    expect(chat.departed).toMatchObject({ roomId: 'r1', threadId: null })
+  })
+
+  it('a_deleted_room_that_is_not_open_leaves_the_open_room_alone', async () => {
+    stubApi({
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    })
+    const chat = useChat()
+    chat.rooms = [room()]
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.threads = [thread()]
+    chat.messages = [{ messageId: 'm1', threadId: 't1', authorKind: 'Person', authorId: 'p1', authorName: 'member', text: 'hi', at: '2026-11-09T20:15:00Z', turnId: null }]
+
+    chat.onRoomDeleted({ roomId: 'r2', threadId: null })
+    await flush()
+
+    expect(chat.departed).toBeNull()
+    expect(chat.currentRoomId).toBe('r1')
+    expect(chat.currentThreadId).toBe('t1')
+    expect(chat.threads.map((t) => t.id)).toEqual(['t1'])
+    expect(chat.messages).toHaveLength(1)
   })
 
   it('archived_rooms_are_listed_apart', () => {

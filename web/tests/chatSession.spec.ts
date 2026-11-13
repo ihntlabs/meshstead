@@ -17,7 +17,7 @@ async function jeffMidConversation() {
   session.me = jeff
   await nextTick()
   const chat = useChat()
-  chat.rooms = [{ id: 'r1', kind: 'Private', name: 'Jules', agents: ['jules'], people: ['p1'] }]
+  chat.rooms = [{ id: 'r1', kind: 'Private', name: 'Jules', agents: ['jules'], people: ['p1'], owner: null, canManage: false, archivedAt: null, archivedBy: null }]
   chat.currentRoomId = 'r1'
   await chat.openThread('t1')
   chat.onMessagePosted({ messageId: 'm1', threadId: 't1', authorKind: 'Person', authorId: 'p1', authorName: 'Jeff', text: 'my secret', at: '2026-11-10T01:00:00Z', turnId: null })

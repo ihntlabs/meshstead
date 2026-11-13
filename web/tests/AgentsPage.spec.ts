@@ -149,7 +149,7 @@ describe('AgentsPage', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     // The app shell loads this same directory itself; give it one already so only the page's load can fail.
-    useChat().rooms = [{ id: 'r0', kind: 'Private', name: 'A room', agents: [], people: [] }]
+    useChat().rooms = [{ id: 'r0', kind: 'Private', name: 'A room', agents: [], people: [], owner: null, canManage: false, archivedAt: null, archivedBy: null }]
     const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
     for (let i = 0; i < 4; i++) await flush()
 

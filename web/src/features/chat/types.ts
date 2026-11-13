@@ -12,10 +12,10 @@ export type ChatMessage = {
   turnId: string | null
 }
 
-export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner?: string | null; canManage?: boolean; archivedAt?: string | null; archivedBy?: string | null }
+export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner: string | null; canManage: boolean; archivedAt: string | null; archivedBy: string | null }
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
 export type Listening = { agent: string; expiresAt: string }
-export type Thread = { id: string; title: string; startedAt: string; listening: Listening[]; canDelete?: boolean }
+export type Thread = { id: string; title: string; startedAt: string; listening: Listening[]; canDelete: boolean }
 /** What deleting a chat or a room would lose, as the delete dialog says it; the workspace's counts are null unless it is `known` or `tooLarge`. */
 export type Loss = { chats: number; sharedFiles: number; sharedBytes: number; workspace: 'known' | 'tooLarge' | 'unknown' | 'hidden'; workspaceFiles: number | null; workspaceBytes: number | null; backupDays: number; offBoxCopy: boolean }
 /** One line of a room's notices, ids read as names: a person no longer in the org reads "Someone". */

@@ -47,7 +47,7 @@ describe('ThreadList', () => {
   it('shows_a_bold_title_without_asterisks', () => {
     setActivePinia(createPinia())
     const chat = useChat()
-    chat.threads = [{ id: 't1', title: 'Here is the **deploy plan**', startedAt: '2026-11-11T19:47:00Z', listening: [] }]
+    chat.threads = [{ id: 't1', title: 'Here is the **deploy plan**', startedAt: '2026-11-11T19:47:00Z', listening: [], canDelete: false }]
     const wrapper = mount(ThreadList)
     expect(wrapper.text()).toContain('Here is the deploy plan')
     expect(wrapper.text()).not.toContain('*')

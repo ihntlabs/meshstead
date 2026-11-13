@@ -49,6 +49,22 @@ watch(
   { immediate: true },
 )
 
+// The route owns where we are; the store only knows what it had open. When something we had open is deleted,
+// the store raises `departed` and the page moves the URL off the room or chat that is gone.
+watch(
+  () => chat.departed,
+  (d) => {
+    if (!d || d.roomId !== roomId.value) return
+    if (d.threadId === null) {
+      toast.info('That room was deleted.')
+      void router.replace('/')
+    } else if (d.threadId === threadId.value) {
+      toast.info('That chat was deleted.')
+      void router.replace(`/rooms/${d.roomId}`)
+    }
+  },
+)
+
 async function send(text: string) {
   try {
     const id = await chat.send(text)
