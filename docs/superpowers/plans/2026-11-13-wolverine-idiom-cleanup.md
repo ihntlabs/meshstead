@@ -248,6 +248,12 @@ The existing three stay, because they are used by:
 22. **G (audit actor as owner) is equivalent where the caller is the owner by construction** (create): say so and do not count it as coverage.
 23. **Task 7 owns the `GateLoaderTests` rows for `MemberAsync` and `MemberOfThreadAsync`, both shapes** (LeaveRoom already uses `MemberAsync`, and its outsider refusal row pins an empty 404).
 
+24. **Pin lock-after-gate for PostMessage and DeleteThreadEndpoint** like Task 7's `an_outsider_is_refused_a_send_away_without_waiting_for_the_chats_lock`: a refused caller answers while another session holds the chat's stream lock (wait with `EventuallyAsync(() => refused.IsCompleted || WaitingOnALockAsync() > 0)` and assert `IsCompleted`). For DeleteThread use both the outsider (404) and the member who may not delete (403: `ThreadDeleteAsk` refuses before `ThreadStarter.OfAsync` and before the lock). The named mutation: the exclusive fetch placed before the gate.
+25. **A refused caller's `Validate` always gets a null room**, so the archived-room row for PostMessage catches a declaration swap only as the plain row does; its unique value is against a loader that checks `room.Archived` before membership (an outsider would be answered 409). Say so in the row's comment.
+26. **Verify every brief-named mutation before citing it** (Task 7's Step 5 named a test that cannot see the bug). Add the test that can, and say so in the report.
+27. **Read-under-the-lock tests** follow `a_send_away_that_was_waiting_for_the_lock_when_another_dismissed_the_agent_...`: pass the gate on state A, wait on the held lock, the holder commits state B, assert the request acted on B. For PostMessage the existing closed-while-waiting test is the B = closed case; add a B the gate does not check if Post reads one under the lock.
+28. **`EventuallyAsync` reuse is acceptable for Postgres lock waits only.** Message completion uses tracked sessions, and room saves use `RoomGate.FirstHeld`.
+
 ## Review Focus
 
 1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it.
@@ -886,7 +892,7 @@ public static async Task<(IResult, EngagementChanged?)> Post(Guid threadId, stri
   - `hiding_stores_the_persons_record_for_that_thread`.
 - [ ] **Step 3: implement.**
 - [ ] **Step 4: codegen and read.** Quote the `StartStream` op before `SaveChangesAsync`, and confirm the 201 still carries `Location`. Confirm the bodyless chains read no JSON.
-- [ ] **Step 5: run** the suites and the full Web suite: all PASS, including `ThreadCloseTests.cs:139` and `HideThreadTests.cs:41-91`. Mutation: key `HiddenThread` by thread only. `hiding_a_chat_hides_it_for_one_person_and_deletes_nothing` goes red.
+- [ ] **Step 5: run** the suites and the full Web suite: all PASS, including `ThreadCloseTests.cs:139` and `HideThreadTests.cs:41-91`. Mutation: key `HiddenThread` by thread only. (Correction from Task 7's review: `hiding_a_chat_hides_it_for_one_person_and_deletes_nothing` stays green because only one person hides in it; the pins that go red are `two_people_hide_a_chat_separately_and_unhiding_is_one_persons_own`, `hiding_stores_the_persons_record_for_that_thread` and `unhiding_deletes_the_persons_record_for_that_thread`.)
 - [ ] **Step 6: commit:** `refactor(threads): start, hide, unhide and send-away gate in Load and return their writes`.
 
 ### Task 8 [Sonnet]: Lock-after-gate endpoints: `PostMessage` and `DeleteThreadEndpoint`
