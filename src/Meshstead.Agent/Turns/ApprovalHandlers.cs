@@ -74,6 +74,11 @@ public static class Approvals
     public const string NobodyInTime = "Nobody approved this in time.";
     public const string Expired = "expired";
     public const string OwnerLeftReason = "owner-left";
+    /// <summary>
+    /// A room was archived: its waiting cards are declined with this reason, and a turn that meets the archived room ends with it
+    /// (<see cref="TurnLoader.LoadAsync"/>). Declined only while the room is still archived (a restore in between cancels nothing).
+    /// </summary>
+    public const string RoomArchivedReason = "room-archived";
     /// <summary>A grant of a call stored without its keys checked (<see cref="SecretForms.Unchecked"/>): refused, never run.</summary>
     public const string UncheckedReason = "unchecked";
     /// <summary>A grant for the turn (or always) of a card that does not offer it.</summary>
@@ -86,6 +91,8 @@ public static class Approvals
 
     public static string Declined(string name) => $"{name} declined this.";
     public static string OwnerLeft(string name) => $"{name} is no longer in this room.";
+    /// <summary>The words the model is given for a call declined because its room was archived.</summary>
+    public const string RoomArchived = "This room is archived, so this was not run.";
 
     private static readonly ApprovalOutcome Nothing = new(ApprovalAnswer.NotFound, null, null, null);
 
@@ -521,8 +528,8 @@ public static class ResumeTurnHandler
 
 /// <summary>
 /// Declines an approval nobody answered. Scheduled for its expiry ("expired"), or sent at once when its owner leaves
-/// the room ("owner-left"). It acts only on an approval that is still pending and still due for that reason (lapsed,
-/// or the owner really gone); otherwise it does nothing.
+/// the room ("owner-left") or its room is archived ("room-archived"). It acts only on an approval that is still pending and
+/// still due for that reason (lapsed, the owner really gone, the room still archived); otherwise it does nothing.
 /// </summary>
 public static class ExpireApprovalHandler
 {
@@ -535,6 +542,8 @@ public static class ExpireApprovalHandler
             if (cmd.Reason == Approvals.OwnerLeftReason && !scene.OwnerInRoom)
                 return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Decline(null, Approvals.OwnerLeftReason,
                     Approvals.OwnerLeft(await scene.NameOfAsync(approval.Owner))));
+            if (cmd.Reason == Approvals.RoomArchivedReason && scene.Room is { Archived: true })
+                return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Decline(null, Approvals.RoomArchivedReason, Approvals.RoomArchived));
             if (approval.ExpiresAt <= scene.Now)
                 return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Decline(null, Approvals.Expired, Approvals.NobodyInTime));
             return new ApprovalVerdict(ApprovalAnswer.NotFound);
