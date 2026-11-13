@@ -6,7 +6,7 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import ChatPage from '@/features/chat/pages/ChatPage.vue'
 import { useChat } from '@/features/chat/store'
 import { createHub } from '@/shared/realtime/hub'
-import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 // The page opens a hub connection; the specs drive its reconnect callback by hand, as the real hub would after a dropped link.
 const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
@@ -20,7 +20,7 @@ function stubMatchMedia() {
 const room = (id: string) => ({ id, kind: 'Shared', name: id, agents: [], people: [], owner: null, canManage: false, archivedAt: null, archivedBy: null })
 
 /** The page open on a chat in a room the person is in; `routes` is what the server will say from here on (change it to change the world). */
-async function openChat() {
+async function openChat(holdDirectory = false) {
   const pinia = createPinia()
   setActivePinia(pinia)
   const routes: Record<string, Route> = {
@@ -33,7 +33,8 @@ async function openChat() {
     'GET /api/threads/t1/files': { status: 200, body: [] },
     'GET /api/threads/t1/checkpoints': { status: 200, body: [] },
   }
-  stubApi(routes)
+  // With the directory held, its one read (the reconnect's: the shell that would read it first is stubbed) waits for `releaseDirectory`.
+  const held = holdDirectory ? stubApiDeferred(routes, 'GET /api/rooms') : (stubApi(routes), null)
   vi.mocked(createHub).mockClear()
   const router = createRouter({
     history: createMemoryHistory(),
@@ -51,12 +52,10 @@ async function openChat() {
     },
     attachTo: document.body,
   })
-  await flush()
-  await flush()
   const chat = useChat()
-  expect(chat.currentThreadId).toBe('t1') // control: the chat is open
+  await vi.waitFor(() => expect(chat.currentThreadId).toBe('t1')) // control: the chat is open
   const reconnected = vi.mocked(createHub).mock.calls[0]![1] as () => void
-  return { router, chat, routes, reconnected }
+  return { router, chat, routes, reconnected, releaseDirectory: () => held?.release({ status: 200, body: routes['GET /api/rooms']!.body }) }
 }
 
 /** Rejections nothing handled while a test runs. */
@@ -89,11 +88,9 @@ describe('a connection that comes back after the room or chat went while it was 
       routes['GET /api/rooms/r1/threads'] = { status: 404 }
 
       reconnected()
+      // The end state first (the person is home), then what they were told on the way.
+      await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'))
       await flush()
-      await flush()
-      await flush()
-
-      expect(router.currentRoute.value.path).toBe('/')
       expect(toast.info).toHaveBeenCalledTimes(1)
       expect(toast.info).toHaveBeenCalledWith("You're no longer in that room.")
       expect(toast.error).not.toHaveBeenCalled()
@@ -111,11 +108,8 @@ describe('a connection that comes back after the room or chat went while it was 
       routes['GET /api/threads/t1/messages'] = { status: 404 }
 
       reconnected()
+      await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/rooms/r1'))
       await flush()
-      await flush()
-      await flush()
-
-      expect(router.currentRoute.value.path).toBe('/rooms/r1')
       expect(chat.currentThreadId).toBeNull()
       expect(toast.info).toHaveBeenCalledTimes(1)
       expect(toast.info).toHaveBeenCalledWith('That chat was deleted.')
@@ -131,10 +125,10 @@ describe('a connection that comes back after the room or chat went while it was 
     const watching = collectUnhandled()
     try {
       reconnected()
+      // Nothing to wait for but the reads themselves: the chat is re-read, which is the positive end state.
+      await vi.waitFor(() => expect(chat.loadingThread).toBe(false))
       await flush()
       await flush()
-      await flush()
-
       expect(router.currentRoute.value.path).toBe('/rooms/r1/threads/t1')
       expect(chat.currentThreadId).toBe('t1')
       expect(toast.info).not.toHaveBeenCalled()
@@ -152,11 +146,34 @@ describe('a connection that comes back after the room or chat went while it was 
       routes['GET /api/threads/t1/messages'] = { status: 200, body: [{ messageId: 'm9', threadId: 't1', authorKind: 'Person', authorId: 'p1', authorName: 'The member', text: 'said while away', at: '2026-11-12T10:00:00Z', turnId: null }] }
 
       reconnected()
+      await vi.waitFor(() => expect(chat.messages.map((m) => m.messageId)).toEqual(['m9']))
       await flush()
+      expect(watching.seen).toEqual([])
+    } finally {
+      watching.stop()
+    }
+  })
+
+  it('a_room_that_went_while_away_is_judged_by_the_directory_before_the_chat_is_re_read', async () => {
+    // The directory's answer is slow and the chat's 404 is quick. Were the chat re-read at once, its 404 would be heard as
+    // "that chat was deleted" and the directory's later "room gone" as a second departure: two notices for one loss.
+    const { router, routes, reconnected, releaseDirectory } = await openChat(true)
+    const watching = collectUnhandled()
+    try {
+      routes['GET /api/rooms'] = { status: 200, body: [room('r2')] }
+      routes['GET /api/threads/t1/messages'] = { status: 404 }
+      routes['GET /api/rooms/r1/threads'] = { status: 404 }
+
+      reconnected()
+      await flush() // time for the chat's 404 to answer, if it had been asked
       await flush()
+      releaseDirectory()
+      await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'))
       await flush()
 
-      expect(chat.messages.map((m) => m.messageId)).toEqual(['m9'])
+      expect(toast.info).toHaveBeenCalledTimes(1)
+      expect(toast.info).toHaveBeenCalledWith("You're no longer in that room.")
+      expect(toast.error).not.toHaveBeenCalled()
       expect(watching.seen).toEqual([])
     } finally {
       watching.stop()

@@ -548,13 +548,15 @@ function collectUnhandled() {
 
 /** fetch where the directory's reads fail, as a dropped connection does. */
 function stubDirectoryDown(other: Record<string, unknown> = {}) {
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
     const key = `${(init?.method ?? 'GET').toUpperCase()} ${url.pathname}`
     if (key === 'GET /api/rooms' || key === 'GET /api/people' || key === 'GET /api/agents') throw new TypeError('network down')
     if (key in other) return new Response(JSON.stringify(other[key]), { status: 200, headers: { 'Content-Type': 'application/json' } })
     throw new Error(`unexpected fetch: ${key}`)
-  }))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
 }
 
 describe('a person change and the directory', () => {
@@ -600,12 +602,13 @@ describe('reads nobody waits for', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
   it('a_changed_room_whose_directory_read_fails_leaves_no_unhandled_rejection', async () => {
-    stubDirectoryDown()
+    const fetchMock = stubDirectoryDown()
     const watching = collectUnhandled()
     try {
       const chat = useChat()
       chat.onRoomChanged({ roomId: 'r9', threadId: null })
-      await flush()
+      // The read was made (and failed); only then is there a rejection to look for.
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled())
       await flush()
       expect(watching.seen).toEqual([])
     } finally {
@@ -614,14 +617,14 @@ describe('reads nobody waits for', () => {
   })
 
   it('a_deleted_room_whose_directory_read_fails_leaves_no_unhandled_rejection', async () => {
-    stubDirectoryDown()
+    const fetchMock = stubDirectoryDown()
     const watching = collectUnhandled()
     try {
       const chat = useChat()
       chat.rooms = [room()]
       chat.currentRoomId = 'r1'
       await chat.onRoomDeleted({ roomId: 'r1', threadId: null })
-      await flush()
+      await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled())
       await flush()
       expect(watching.seen).toEqual([])
       // The delete itself was heard: the room is closed whether or not the directory could be read.
@@ -643,8 +646,7 @@ describe('what a live event makes stale elsewhere', () => {
     const spy = invalidated()
     const chat = useChat()
     chat.onRoomChanged({ roomId: 'r1', threadId: null })
-    await flush()
-    expect(keysOf(spy)).toContain(JSON.stringify(keys.rooms.all()))
+    await vi.waitFor(() => expect(keysOf(spy)).toContain(JSON.stringify(keys.rooms.all())))
     expect(keysOf(spy)).toContain(JSON.stringify(keys.lifecycle.notices('r1')))
   })
 
@@ -653,8 +655,7 @@ describe('what a live event makes stale elsewhere', () => {
     const spy = invalidated()
     const chat = useChat()
     await chat.onRoomDeleted({ roomId: 'r9', threadId: null })
-    await flush()
-    expect(keysOf(spy)).toContain(JSON.stringify(keys.rooms.all()))
+    await vi.waitFor(() => expect(keysOf(spy)).toContain(JSON.stringify(keys.rooms.all())))
   })
 
   it('a_deleted_chat_leaves_neither_the_hidden_list_nor_an_admins_list_of_the_rooms_chats', async () => {

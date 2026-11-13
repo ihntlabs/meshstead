@@ -410,6 +410,21 @@ describe('RoomMenu', () => {
     expect(bodies['PUT /api/rooms/r1/people']).toEqual(['p-owner', 'p-member', 'p-guest', 'p-admin'])
   })
 
+  it('an_admin_who_is_not_in_the_room_is_not_added_by_editing_its_people', async () => {
+    // Editing another room's people must not quietly make the editor a member (which would show them the room's history).
+    const { bodies } = stubFetch({ 'PUT /api/rooms/r1/people': { status: 204 } })
+    const { w } = mountMenu(managed(), 'p-admin')
+    await openMenu(w)
+    menuItem('People').click()
+    await settle()
+    const boxes = [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]
+    boxes[1]!.click() // the member goes; the admin is left unticked
+    await settle()
+    dialogButton('Save').click()
+    await settle()
+    expect(bodies['PUT /api/rooms/r1/people']).toEqual(['p-owner', 'p-guest'])
+  })
+
   it('someone_who_became_a_member_while_the_people_dialog_was_open_stays_in_what_they_save', async () => {
     const { bodies } = stubFetch({ 'PUT /api/rooms/r1/people': { status: 204 } })
     const r = managed()
@@ -456,8 +471,8 @@ describe('RoomMenu', () => {
       menuItem('People').click()
       await settle()
       dialogButton('Save').click()
+      await until(() => expect(toast.success).toHaveBeenCalledWith('People updated. Anyone removed can no longer see this room.'))
       await settle()
-      expect(toast.success).toHaveBeenCalledWith('People updated. Anyone removed can no longer see this room.')
       expect(watching.seen).toEqual([])
     } finally {
       watching.stop()
@@ -471,8 +486,8 @@ describe('RoomMenu', () => {
     try {
       await openMenu(w)
       menuItem('Archive').click()
+      await until(() => expect(toast.success).toHaveBeenCalledWith('Room archived. It is under Archived.'))
       await settle()
-      expect(toast.success).toHaveBeenCalledWith('Room archived. It is under Archived.')
       expect(watching.seen).toEqual([])
     } finally {
       watching.stop()
@@ -521,15 +536,18 @@ describe('RoomMenu', () => {
     await openMenu(w)
     menuItem('Delete').click()
     await settle()
+    // The workspace is not known to be empty, so Delete waits for the room's name; typed, it is ready (the control).
+    expect(dialogButton('Delete').disabled).toBe(true)
+    await typeName('Garden')
+    expect(dialogButton('Delete').disabled).toBe(false)
     expect(dialogButton('Archive instead').disabled).toBe(false)
     dialogButton('Archive instead').click()
     await settle()
-    // Held: a second press does nothing, and neither does Delete's confirm.
+    // Held: a second press does nothing, and neither does Delete's confirm, though its name is typed.
     expect(dialogButton('Archive instead').disabled).toBe(true)
     dialogButton('Archive instead').click()
     await settle()
     expect(mutations()).toEqual(['POST /api/rooms/r1/archive'])
-    // Delete's confirm is held too: typing is not needed here (no counts needing a name), and the button is off.
     expect(dialogButton('Delete').disabled).toBe(true)
     dialogButton('Delete').click()
     await settle()

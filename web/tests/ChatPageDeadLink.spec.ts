@@ -58,10 +58,10 @@ async function openDeadLink() {
     },
     attachTo: document.body,
   })
-  // The directory has come back (without the room) and the page has seen it; the chat list has not answered yet.
-  await flush()
-  await flush()
-  return { router, chat: useChat(), wrapper, answerThreads: () => stub.release({ status: 404, body: { title: 'Not found' } }) }
+  // The directory has come back (without the room) and the store has judged it; the chat list has not answered yet.
+  const chat = useChat()
+  await vi.waitFor(() => expect(chat.departed).not.toBeNull())
+  return { router, chat, wrapper, answerThreads: () => stub.release({ status: 404, body: { title: 'Not found' } }) }
 }
 
 describe('ChatPage opened on a link to a room the person is no longer in', () => {
@@ -82,10 +82,10 @@ describe('ChatPage opened on a link to a room the person is no longer in', () =>
     expect(chat.rooms.map((r) => r.id)).toEqual(['r2'])
 
     answerThreads()
+    // The end state first (sent home, told once why), then that nothing else was said.
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'))
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
     await flush()
-    await flush()
-
-    expect(router.currentRoute.value.path).toBe('/')
     expect(toast.error).toHaveBeenCalledTimes(1)
     expect(toast.error).toHaveBeenCalledWith("That room isn't available. It may have been removed, or you're no longer in it.")
     expect(toast.info).not.toHaveBeenCalled()
