@@ -718,4 +718,25 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         var mine = await f.PrivateRoomAsync(org.Owner);
         await f.Host.Scenario(s => { s.AsPerson(org.OtherAdmin); s.Get.Url($"/api/admin/rooms/{mine}/threads"); s.StatusCodeShouldBe(404); });
     }
+
+    [Fact]
+    public async Task a_failed_erase_commit_logs_no_store_text_and_finishes_when_tried_again()
+    {
+        var org = await OrgAsync();
+        // The commit that completes the erase: it throws a ConcurrencyException whose text must not reach a log.
+        f.CommitFailure.ArmCommit(u => u.AllChangedFor<ThreadDeletion>().Any(d => d.CompletedAt != null));
+
+        var answer = await DeleteAsync(org.Starter, org.Thread, until: new FirstRetry());
+
+        answer.Status.ShouldBe(202);
+        f.CommitFailure.Fired.ShouldBe(1, "the commit that completes the erase was the one that failed");
+        f.Logs.Entries.ShouldContain(e => e.Contains(" exception: ") && e.Contains(nameof(ThreadEraseFailedException)));
+        f.Logs.Entries.ShouldContain(e => e.Contains($"Erasing deleted thread {org.Thread} failed on attempt 1"));
+        f.Logs.Entries.ShouldNotContain(e => e.Contains("lost a race"));
+        (await DeletionAsync(org.Thread))!.CompletedAt.ShouldBeNull();
+
+        // Control: tried again, it finishes.
+        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        (await DeletionAsync(org.Thread))!.CompletedAt.ShouldNotBeNull();
+    }
 }

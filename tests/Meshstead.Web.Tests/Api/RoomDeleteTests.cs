@@ -968,4 +968,71 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         await outsider.WaitForAsync((n, _) => n == "sentinel");
         outsider.Received.Select(r => r.Name).ShouldNotContain(HubRoomNotifier.RoomDeleted);
     }
+
+    [Fact]
+    public async Task a_room_delete_that_loses_to_a_rename_answers_409()
+    {
+        var org = await OrgAsync();
+        // The rename is held as the first save of the room, after it has read the room; the delete reads the same version and saves second.
+        f.RoomGate.Arm();
+        int renamed = 0, deleted = 0;
+        var tracked = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<IMessageContext, Task>)(async _ =>
+            {
+                var renaming = StatusAsync(org.Owner, s => s.Put.Json(new { name = "Renamed room" }).ToUrl($"/api/rooms/{org.Room}/name"));
+                await f.RoomGate.FirstHeld.WaitAsync(Wait);
+                var deleting = StatusAsync(org.Owner, s => s.Delete.Url($"/api/rooms/{org.Room}"));
+                renamed = await renaming;
+                deleted = await deleting;
+            }));
+
+        renamed.ShouldBe(204);
+        deleted.ShouldBe(409, "the delete saved a room that the rename had changed since it was read");
+        f.RoomGate.Held.ShouldBe(2);
+        (await DeletionAsync(org.Room)).ShouldBeNull();
+        var room = (await RoomAsync(org.Room)).ShouldNotBeNull();
+        room.Name.ShouldBe("Renamed room");
+        room.DeletingAt.ShouldBeNull();
+        tracked.Sent.MessagesOf<DeleteRoom>().ShouldBeEmpty("the delete's messages were published before its commit, which failed");
+        (await AuditAsync(org.Room)).ShouldNotContain(a => a.Kind == RoomEventKind.Deleted);
+    }
+
+    [Fact]
+    public async Task a_room_delete_that_fails_for_another_reason_is_not_answered_as_a_win()
+    {
+        var org = await OrgAsync();
+        f.CommitFailure.ArmInsert(o => o is RoomDeletion);
+
+        var answer = await DeleteAsync(org.Owner, org.Room);
+
+        answer.Status.ShouldBe(500, "a refused store write is an unhandled failure, not an answer");
+        // The test host answers an unhandled failure with the developer exception page, so the body is not pinned: only that it is no deletion view.
+        answer.Body.ShouldNotContain("requestedAt", Case.Insensitive);
+        (await DeletionAsync(org.Room)).ShouldBeNull();
+        (await RoomAsync(org.Room)).ShouldNotBeNull().DeletingAt.ShouldBeNull();
+        answer.Tracked.Sent.MessagesOf<DeleteRoom>().ShouldBeEmpty();
+        (await AuditAsync(org.Room)).ShouldNotContain(a => a.Kind == RoomEventKind.Deleted);
+    }
+
+    [Fact]
+    public async Task a_failed_room_erase_commit_logs_no_store_text_and_finishes_when_tried_again()
+    {
+        var org = await OrgAsync();
+        // The commit that completes the room's erase: it throws a ConcurrencyException whose text must not reach a log.
+        f.CommitFailure.ArmCommit(u => u.AllChangedFor<RoomDeletion>().Any(d => d.CompletedAt != null));
+
+        var answer = await DeleteAsync(org.Owner, org.Room, until: new FirstRetry());
+
+        answer.Status.ShouldBe(202);
+        f.CommitFailure.Fired.ShouldBe(1, "the commit that completes the erase was the one that failed");
+        f.Logs.Entries.ShouldContain(e => e.Contains(" exception: ") && e.Contains(nameof(RoomEraseFailedException)));
+        f.Logs.Entries.ShouldContain(e => e.Contains($"Erasing deleted room {org.Room} failed on attempt 1"));
+        f.Logs.Entries.ShouldNotContain(e => e.Contains("lost a race"));
+        (await DeletionAsync(org.Room))!.CompletedAt.ShouldBeNull();
+
+        // Control: tried again, it finishes.
+        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        (await DeletionAsync(org.Room))!.CompletedAt.ShouldNotBeNull();
+        (await RoomAsync(org.Room)).ShouldBeNull();
+    }
 }
