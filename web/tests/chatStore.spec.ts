@@ -384,7 +384,8 @@ describe('chat store', () => {
 
   it('a_deleted_room_that_is_open_sends_you_home', async () => {
     const { calls } = stubApi({
-      'GET /api/rooms': { status: 200, body: [] },
+      // The directory still lists it, so the only thing that can take the page off it is the delete event itself.
+      'GET /api/rooms': { status: 200, body: [room()] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
     })
@@ -412,6 +413,8 @@ describe('chat store', () => {
     expect(chat.parts).toEqual({})
     expect(chat.approvals).toEqual([])
     expect(chat.departed).toMatchObject({ roomId: 'r1', threadId: null })
+    // It went because it was deleted, not because a directory read stopped listing it.
+    expect(chat.departed?.removed).toBeFalsy()
   })
 
   it('a_deleted_room_that_is_not_open_leaves_the_open_room_alone', async () => {
@@ -443,5 +446,93 @@ describe('chat store', () => {
 
     expect(chat.activeRooms.map((r) => r.id)).toEqual(['r1', 'r3'])
     expect(chat.archivedRooms.map((r) => r.id)).toEqual(['r2'])
+  })
+})
+
+/** Directory reads that overlap, each answered when the test says: call n of GET /api/rooms gets `reads[n]`. */
+function stubDirectoryReads(reads: Array<Room[] | { wait: Promise<Room[]> }>, other: Record<string, unknown> = {}) {
+  let n = 0
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+    const key = `${(init?.method ?? 'GET').toUpperCase()} ${url.pathname}`
+    let body: unknown
+    if (key === 'GET /api/rooms') {
+      const next = reads[n++]
+      if (!next) throw new Error('unexpected extra directory read')
+      body = Array.isArray(next) ? next : await next.wait
+    } else if (key === 'GET /api/people' || key === 'GET /api/agents') body = []
+    else if (key in other) body = other[key]
+    else throw new Error(`unexpected fetch: ${key}`)
+    return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+}
+const later = () => {
+  let release!: (rooms: Room[]) => void
+  const wait = new Promise<Room[]>((resolve) => { release = resolve })
+  return { wait, release }
+}
+
+describe('the directory read and the open room', () => {
+  beforeEach(() => setActivePinia(createPinia()))
+
+  it('an_older_reply_that_lacks_a_room_just_opened_does_not_send_you_home', async () => {
+    const slow = later()
+    stubDirectoryReads([slow, [room({ id: 'priv' })]], { 'POST /api/agents/a1/private-room': { roomId: 'priv' }, 'GET /api/rooms/priv/threads': [] })
+    const chat = useChat()
+    const first = chat.loadDirectory() // started with nothing open, still on its way
+    const id = await chat.openPrivateRoom('a1')
+    await chat.openRoom(id)
+    expect(chat.currentRoomId).toBe('priv')
+
+    slow.release([]) // the old answer lands last, without the room
+    await first
+
+    expect(chat.departed).toBeNull()
+    expect(chat.currentRoomId).toBe('priv')
+    expect(chat.rooms.map((r) => r.id)).toEqual(['priv'])
+  })
+
+  it('a_room_opened_after_a_read_began_is_never_judged_by_it', async () => {
+    const slow = later()
+    stubDirectoryReads([slow], { 'GET /api/rooms/z/threads': [] })
+    const chat = useChat()
+    const read = chat.loadDirectory() // nothing open when it starts
+    await chat.openRoom('z') // a room the person was just added to: not in what was asked
+    slow.release([room({ id: 'other' })])
+    await read
+    expect(chat.departed).toBeNull()
+    expect(chat.currentRoomId).toBe('z')
+  })
+
+  it('of_two_overlapping_reads_only_the_latest_started_is_used', async () => {
+    const older = later()
+    stubDirectoryReads([older, [room({ id: 'newer' })]])
+    const chat = useChat()
+    const first = chat.loadDirectory()
+    await chat.loadDirectory() // started second, answers first
+    expect(chat.rooms.map((r) => r.id)).toEqual(['newer'])
+    older.release([room({ id: 'older' })])
+    await first
+    expect(chat.rooms.map((r) => r.id)).toEqual(['newer'])
+  })
+
+  it('the_room_open_when_the_latest_read_began_and_missing_from_it_still_sends_you_home', async () => {
+    stubDirectoryReads([[room({ id: 'other' })]], { 'GET /api/rooms/r1/threads': [] })
+    const chat = useChat()
+    chat.rooms = [room()]
+    await chat.openRoom('r1')
+    await chat.loadDirectory()
+    expect(chat.departed).toMatchObject({ roomId: 'r1', threadId: null, own: false, removed: true })
+    expect(chat.currentRoomId).toBeNull()
+  })
+
+  it('a_delete_this_person_has_pending_is_theirs_when_a_read_stops_listing_the_room', async () => {
+    stubDirectoryReads([[]], { 'GET /api/rooms/r1/threads': [] })
+    const chat = useChat()
+    chat.rooms = [room()]
+    await chat.openRoom('r1')
+    chat.beginSelfDelete('room', 'r1')
+    await chat.loadDirectory()
+    expect(chat.departed).toMatchObject({ roomId: 'r1', own: true, removed: true })
   })
 })

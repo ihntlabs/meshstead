@@ -457,16 +457,23 @@ export const useChat = defineStore('chat', () => {
 
   // --- loading --------------------------------------------------------------------------------
 
+  /** Counts directory reads (and a read that sets the rooms some other way), so a reply that is no longer the latest is thrown away. */
+  let directorySeq = 0
+
   async function loadDirectory() {
+    const seq = ++directorySeq
+    // The room open when the read STARTS is the one it can speak for: a room opened after that was never in what was asked.
+    const openAtStart = currentRoomId.value
     const [r, p, a] = await Promise.all([chatApi.listRooms(), chatApi.listPeople(), chatApi.listAgents()])
+    // A newer read has started (or the rooms were set by a newer answer): this one is stale, and not even its lists are used.
+    if (seq !== directorySeq) return
     ;[rooms.value, people.value, agents.value] = [r, p, a]
     // Only an answer that came back says the open room is gone (a failed read throws above and leaves everything as it was).
     // An archived room is still listed, so it stays. Whoever left or deleted it themselves has their own toast; anyone else
     // was taken out of it, or it was deleted, and is told once.
-    const open = currentRoomId.value
-    if (open && !r.some((x) => x.id === open)) {
-      const own = selfDeleting.has(`leave:${open}`) || selfDeleting.has(`room:${open}`)
-      await depart(open, { own, removed: true })
+    if (openAtStart && currentRoomId.value === openAtStart && !r.some((x) => x.id === openAtStart)) {
+      const own = selfDeleting.has(`leave:${openAtStart}`) || selfDeleting.has(`room:${openAtStart}`)
+      await depart(openAtStart, { own, removed: true })
     }
   }
 
@@ -553,7 +560,11 @@ export const useChat = defineStore('chat', () => {
 
   async function openPrivateRoom(agentId: string) {
     const { roomId } = await chatApi.openPrivateRoom(agentId)
-    if (!rooms.value.some((r) => r.id === roomId)) rooms.value = await chatApi.listRooms()
+    if (!rooms.value.some((r) => r.id === roomId)) {
+      const list = await chatApi.listRooms()
+      directorySeq++ // reads still on their way began before this answer and must not undo it
+      rooms.value = list
+    }
     return roomId
   }
 

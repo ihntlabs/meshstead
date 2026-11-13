@@ -210,6 +210,53 @@ describe('RoomMenu', () => {
     expect(chat.departed).toMatchObject({ roomId: 'r1', threadId: null, own: true })
   })
 
+  /** The person comes back to the room later and is taken out of it by someone else: that is not their own leave. */
+  async function removedLater(chat: ReturnType<typeof useChat>) {
+    chat.departed = null
+    chat.currentRoomId = 'r1'
+    directory = []
+    await chat.loadDirectory()
+    return chat.departed
+  }
+
+  it('a_finished_leave_is_not_remembered_as_the_persons_own_when_they_are_removed_later', async () => {
+    stubFetch({ 'POST /api/rooms/r1/leave': { status: 204 } })
+    const { w, chat } = mountMenu(room(), 'p-member')
+    await openMenu(w)
+    menuItem('Leave').click()
+    await settle()
+    expect(chat.departed).toMatchObject({ own: true })
+    expect(await removedLater(chat)).toMatchObject({ roomId: 'r1', own: false, removed: true })
+  })
+
+  it('a_finished_hand_on_and_leave_is_not_remembered_as_the_persons_own_when_they_are_removed_later', async () => {
+    stubFetch({ 'PUT /api/rooms/r1/owner': { status: 204 }, 'POST /api/rooms/r1/leave': { status: 204 } })
+    const { w, chat } = mountMenu(managed(), 'p-owner')
+    await openMenu(w)
+    menuItem('Leave').click()
+    await settle()
+    dialogButton('The member').click()
+    await settle()
+    dialogButton('Hand over and leave').click()
+    await settle()
+    expect(chat.departed).toMatchObject({ own: true })
+    expect(await removedLater(chat)).toMatchObject({ roomId: 'r1', own: false, removed: true })
+  })
+
+  it('a_refused_hand_on_and_leave_is_not_remembered_as_the_persons_own_either', async () => {
+    stubFetch({ 'PUT /api/rooms/r1/owner': { status: 204 }, 'POST /api/rooms/r1/leave': { status: 409, body: { title: 'Nope.' } } })
+    const { w, chat } = mountMenu(managed(), 'p-owner')
+    await openMenu(w)
+    menuItem('Leave').click()
+    await settle()
+    dialogButton('The member').click()
+    await settle()
+    dialogButton('Hand over and leave').click()
+    await settle()
+    expect(chat.departed).toBeNull()
+    expect(await removedLater(chat)).toMatchObject({ roomId: 'r1', own: false, removed: true })
+  })
+
   it('a_refused_leave_says_why_and_stays', async () => {
     stubFetch({ 'POST /api/rooms/r1/leave': { status: 409, body: { title: "You're the last person here. Delete the room instead." } } })
     const { w, chat } = mountMenu(room(), 'p-member')

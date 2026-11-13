@@ -321,6 +321,33 @@ describe('a room the directory no longer lists', () => {
     expect(toasts()).toEqual(['You left Garden.'])
   })
 
+  it('a_refused_leave_does_not_make_a_later_removal_by_someone_else_look_like_the_persons_own', async () => {
+    const page = await mountPage('/rooms/r1/threads/t1', { 'POST /api/rooms/r1/leave': { status: 409, body: { title: "You're the last person here. Delete the room instead." } } }, 'p-member', sharedRoom({ canManage: false }))
+    await openMenu(page.wrapper, 'Actions for Garden')
+    menuItem('Leave').click()
+    await settle()
+    expect(page.router.currentRoute.value.path).toBe('/rooms/r1/threads/t1')
+
+    // The leave was refused; now someone else takes this person out of the room.
+    serverRooms = []
+    await page.chat.onRoomChanged({ roomId: 'r1', threadId: null })
+    await settle()
+    expect(page.router.currentRoute.value.path).toBe('/')
+    expect(toasts()).toEqual(["You're the last person here. Delete the room instead.", "You're no longer in that room."])
+  })
+
+  it('a_directory_read_that_stops_listing_a_room_this_person_is_deleting_adds_no_notice', async () => {
+    const { router, chat, release } = await startRoomDelete()
+    serverRooms = []
+    await chat.loadDirectory()
+    await settle()
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(toasts()).toEqual([])
+    release()
+    await settle()
+    expect(toasts()).toEqual(['Room deleted.'])
+  })
+
   it('being_taken_out_of_the_open_room_by_someone_else_sends_you_home_with_one_notice', async () => {
     const { router, chat } = await mountPage('/rooms/r1/threads/t1', {}, 'p-member', sharedRoom({ canManage: false }))
     serverRooms = []
