@@ -219,6 +219,17 @@ The existing three stay, because they are used by:
 - **No personal names in tests.** No new package.
 - **Commit style:** `refactor(rooms): …`, `refactor(lifecycle): …`, `test(web): …`. A body of a few `-` bullets, ending with the session trailer the controller gives.
 
+## Template notes (from Opus's review of Task 3; binding for Tasks 4-13)
+
+1. **Atomicity.** A test named "... in one commit" needs a failing-commit half that can fail in both orders: `f.CommitFailure.ArmInsert` on the audit (expect 500) and `ArmDocuments<Room>()` on the room (expect 409), each asserting nothing was stored and no `LifecycleNotice` was sent. Copy `a_rename_that_fails_to_commit_changes_nothing_and_tells_no_one`. When you mutate to a split commit, the second session must LOAD the room first (a save of a room it never loaded answers 409 for the wrong reason).
+2. **Load/Validate order rests only on declaration order** (generated lines verified). Every migrated endpoint with a `Validate` needs a refusal row in `refusals_keep_their_status_and_empty_body` where a refused caller also sends something `Validate` would refuse: an invalid body, or for bodyless chains whose `Validate` checks the room, a room state it refuses (archived, for StartThread and PostMessage).
+3. **Stale-write mutation.** The named mutation for every "stale ... refused, not merged" test is `Program.cs:167` `UseOptimisticConcurrency(false)` on `Room`, not a separate query session (which also fails an un-raced write with a 409). Race tests wait on `f.RoomGate.FirstHeld.WaitAsync(...)`, never a `Task.Delay` loop.
+4. **First callers pin what Task 3 left unpinned:** Task 4: `LifecycleNotice.RoomDeleted`'s audience, including an owner who is not in `People`. Task 6: `RoomChange.Created` (assert `IsNew`; a second create fails rather than overwrites) and the `before` argument of `RoomChanged` where `before != room.People` (snapshot `[.. room.People]` before mutating the list). Tasks 7 and 8: `MemberAsync` and `MemberOfThreadAsync`, both shapes (non-member: empty 404 with a null room and the caller set; member: continues, and for the thread gate the room is the chat's own). Task 11: `ThreadDeleted` has no owner in its audience (today's rule): state it, do not change it.
+5. **`GateLoaderTests` was never created** (the File Structure line 252 is wrong). Task 4 creates it first.
+6. **Each decision test asserts the audit list** (`Audits.ShouldHaveSingleItem()` or the exact list), so a forgotten `.Noted` is caught there and not only by an integration test.
+7. **Decision tests:** reuse the one `FixedClock` in `RoomEndpointDecisionTests`; keep the concrete audience assertion (`[member, owner.Id]`) beside the `Audience(...)` comparison (the comparison alone is tautological); test name boundaries at `MaxLength` and padded.
+8. **Alba query strings** go through `s.ConfigureHttpContext(...)`.
+
 ## Review Focus
 
 1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it.
