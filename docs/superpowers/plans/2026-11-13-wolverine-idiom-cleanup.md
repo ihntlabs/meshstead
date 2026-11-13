@@ -231,7 +231,7 @@ The existing three stay, because they are used by:
 8. **Alba query strings** go through `s.ConfigureHttpContext(...)`.
 
 9. **GateLoaderTests assert reads, not just values** (Task 4's review). Each refusal row sets the shared `QueryCounter` (`tests/Meshstead.Web.Tests/QueryCounter.cs`) as the loader session's `Logger` and asserts that no command touches the tables that may be read only after a continue (Task 5: the transfer target, `OrgPeople`; Task 6: the org's people; Task 7: the thread's starter; Task 8: whatever follows the gate); the allowed control asserts the same read happens. `Touched(table)` matches the whole identifier (a substring match made `mt_doc_room` match `mt_doc_roomdeletion`). The named mutation: perform the read before the gate and discard the result on a refusal.
-10. **A narrowed catch is guarded by an integration test**, not by the pure predicate test (`a_lost_race_is_only_a_conflict` stays green when the catch is widened). Task 8's `DeleteThreadEndpoint` adopting `DeletionAnswer` needs its own "non-race failure while another record exists" test built like Task 4's (`ArmInsert` with a predicate on the asker, plus `HoldNextCommit`), and its private `MayHear` goes.
+10. **A narrowed catch is guarded by an integration test**, not by the pure predicate test (`a_lost_race_is_only_a_conflict` stays green when the catch is widened); that holds for Task 4's room delete. **`DeleteThreadEndpoint` has no catch and needs none** (Task 8's review, verified against the origin code): every `ThreadDeletion` writer (this endpoint and `DeleteRoomHandler.RetireAsync`) writes under the chat's stream lock, and the endpoint re-reads the record under it, so a loser answers at the raced check and never reaches a commit. A commit failure is answered as the failure. Do not add a catch, and do not port Task 4's non-race test to the chat delete.
 11. **`[NotBody]` in a bodyless chain is proved by the refusal rows** (they answer 400 when it is removed, in milliseconds). Race and retry tests also go red but only after their 30 s / 60 s waits, so a full-class run under that mutation looks hung: run `WireSurfaceTests` for it.
 12. **Task 10 keeps Task 4's asked-again pin green** (`a_room_delete_asked_for_again_whose_commit_loses_...`) and adds the real race: a second re-send, and `DeleteRoomHandler` completing the record.
 
@@ -254,6 +254,13 @@ The existing three stay, because they are used by:
 27. **Read-under-the-lock tests** follow `a_send_away_that_was_waiting_for_the_lock_when_another_dismissed_the_agent_...`: pass the gate on state A, wait on the held lock, the holder commits state B, assert the request acted on B. For PostMessage the existing closed-while-waiting test is the B = closed case; add a B the gate does not check if Post reads one under the lock.
 28. **`EventuallyAsync` reuse is acceptable for Postgres lock waits only.** Message completion uses tracked sessions, and room saves use `RoomGate.FirstHeld`.
 
+29. **Check a plan premise against the origin code before writing its test** (`git log -S catch -- <file>`, `git show <base>:<file>`). Note 10 assumed a catch that never existed in the chat delete; a test written for a premise that does not hold is a finding.
+30. **In a race test, seed the winner's state as it really is at the moment of the race:** a just-committed `ThreadDeletion` is unfinished (`CompletedAt = null`). A finished record makes every "sends nothing" assertion unable to fail. The same applies to Tasks 11-12's erase tests: choose the state in which the mutation would act.
+31. **A clause only a loader test sees can often be pinned at the wire** by seeding the store straight in (another org's person in `People`, `DeletingAt` on the room). Choose a caller for whom the clause is the only refusal on the whole path (the owner, not a member), so the mutation shows as a write, not a different refusal code.
+32. **A guard repeated in the endpoint method hides the loader's own copy at the wire** (`Delete` re-checks `MayHear`): the loader test is then the only guard of the loader's copy; keep that row and name it in the report.
+33. **Tasks 11-12:** `DeleteRoomHandler.RetireAsync` is the second `ThreadDeletion` writer and is safe only because it takes the chat lock before its store: keep the `FetchForExclusiveWriting` before the `LoadAsync<ThreadDeletion>`/`Store` when the commit moves to the framework, or the chat delete gains a real lost-race path (a duplicate key at its insert, answered 500).
+34. **Task 10, thread side:** the asked-again branch is now `Delete`'s first statement and its pure test passes a null session; Task 10's `session.Store(asked)` will touch the session, so update `a_delete_asked_again_answers_only_who_may_hear` (stub the session, or split the "inside the window" rows from the store). The raced path must keep sending nothing; Task 8's fixed test pins that.
+
 ## Review Focus
 
 1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it.
@@ -268,6 +275,7 @@ The existing three stay, because they are used by:
    - Any other failure is not answered as a win.
 
    Covered by Task 1, Step 4, and Task 4.
+   The chat delete's loser is answered from the winner's record under the stream lock (Task 8, `ThreadCloseTests.a_delete_that_waited_for_the_lock_while_another_deleted_the_chat_...`, with an UNFINISHED winner record so that "sends nothing" can fail); it has no catch to narrow.
 5. **An erase whose commit fails.** The log holds ids and types only. The erase is retried and finishes. Covered by Task 1, Step 5, and Tasks 11–12.
 
 ## File Structure
