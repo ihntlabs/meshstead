@@ -47,7 +47,8 @@ public static class DeleteRoomEndpoint
     /// <summary>
     /// Deletes a shared room for everyone in it, behind <see cref="LoadAsync"/>, archived or not. A delete already asked for
     /// answers 202 as it did, to whoever asked or an admin of its org; while its erase has not finished it also sends
-    /// <see cref="DeleteRoom"/> again. Otherwise, in one commit: the room is marked gone (<see cref="Room.DeletingAt"/>: both
+    /// <see cref="DeleteRoom"/> again, at most once per retry budget (<see cref="DeletionAnswer.MayResend"/>), and stores when
+    /// (<see cref="RoomDeletion.ResentAt"/>) in the same commit. Otherwise, in one commit: the room is marked gone (<see cref="Room.DeletingAt"/>: both
     /// gates answer 404 from here, so nothing can be posted, read or changed), its <see cref="RoomDeletion"/> is stored with the
     /// chats counted, the deletion is noted for the audit, and cascaded are <see cref="RoomPeopleChanged"/> (connections leave
     /// its chats and the membership cache is evicted), <c>roomDeleted</c> for open pages, and <see cref="DeleteRoom"/>, which
@@ -59,12 +60,21 @@ public static class DeleteRoomEndpoint
     {
         IResult answer;
         Guid roomId;
+        var now = clock.GetUtcNow();
         if (ask.Asked is { } asked)
         {
-            // Asked for again: the answer is the record as it stands, and an erase that has not finished is sent again (it may have
-            // run out of its retries, with no one else to start it; sending it twice is safe).
+            // Asked for again: the answer is the record as it stands. An erase that has not finished is sent again (it may have run
+            // out of its retries, with no one else to start it; sending it twice is safe), but only once its retries have had their
+            // time since it was last sent, and when is stored with it. A rate limit: it does not end the room erase's own 720 s
+            // loop for a chat that is stuck for good. The record is stored by the session that loaded it, so the store is
+            // version-checked: a re-send that loses to another, or to the erase completing the record, loses the commit below.
             roomId = asked.Id;
-            if (asked.CompletedAt is null) await bus.PublishAsync(new DeleteRoom(asked.Id));
+            if (asked.CompletedAt is null && DeletionAnswer.MayResend(asked.RequestedAt, asked.ResentAt, now))
+            {
+                asked.ResentAt = now;
+                session.Store(asked);
+                await bus.PublishAsync(new DeleteRoom(asked.Id));
+            }
             answer = Accepted(asked);
         }
         else
@@ -72,7 +82,6 @@ public static class DeleteRoomEndpoint
             // The loader continues only with the room.
             var room = ask.Room!;
             roomId = room.Id;
-            var now = clock.GetUtcNow();
             room.DeletingAt = now;
             RoomChange.Of(room).Noted(RoomEventKind.Deleted, ask.Caller.Id, null, now).Execute(session);
             var deletion = new RoomDeletion

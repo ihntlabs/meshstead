@@ -738,15 +738,20 @@ public class RoomEndpointDecisionTests
             .ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
     }
 
-    private static ThreadDeletion Deletion(Person asker, DateTimeOffset? completedAt) => new()
+    /// <summary>A minute past the erase's retry budget, as the clock reads now.</summary>
+    private static readonly DateTimeOffset PastTheBudget = Now - DeletionAnswer.ResendAfter - TimeSpan.FromMinutes(1);
+
+    private static ThreadDeletion Deletion(Person asker, DateTimeOffset? completedAt, DateTimeOffset? requestedAt = null, DateTimeOffset? resentAt = null) => new()
     {
-        Id = Guid.NewGuid(), OrgId = asker.OrgId, RoomId = Guid.NewGuid(), RequestedBy = asker.Id, RequestedAt = Now.AddMinutes(-5), CompletedAt = completedAt,
+        Id = Guid.NewGuid(), OrgId = asker.OrgId, RoomId = Guid.NewGuid(), RequestedBy = asker.Id, RequestedAt = requestedAt ?? PastTheBudget,
+        CompletedAt = completedAt, ResentAt = resentAt,
     };
 
     /// <summary>
     /// The chat delete's asked-again branch decides before it touches the session, the reader or the lock (all null here: reaching one
-    /// would throw). It answers 202 with the record as it stands to the person who asked and to an admin of its org, and 404 to anyone
-    /// else, and sends the erase again only to them, and only while it is unfinished.
+    /// would throw; what it writes is returned, for Wolverine to execute). Past the retry budget, it answers 202 with the record as it
+    /// stands to the person who asked and to an admin of its org, and 404 to anyone else, and sends the erase again, with when, only
+    /// to them, and only while it is unfinished.
     /// </summary>
     [Theory]
     [InlineData("the asker", false, 202, true)]
@@ -770,7 +775,7 @@ public class RoomEndpointDecisionTests
             _ => new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin },
         };
 
-        var (answer, sent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(caller, asked, null), null!, null!, new FixedClock(), CancellationToken.None);
+        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(caller, asked, null), null!, null!, new FixedClock(), CancellationToken.None);
 
         if (status == 202)
         {
@@ -778,8 +783,54 @@ public class RoomEndpointDecisionTests
             accepted.Value.ShouldBe(new ThreadDeletionView(asked.Id, asked.RequestedAt, asked.CompletedAt), "the record as it stands");
         }
         else answer.ShouldBeOfType<NotFound>();
-        if (sendsTheEraseAgain) sent.ShouldHaveSingleItem().ShouldBe(new DeleteThread(asked.Id));
-        else sent.ShouldBeEmpty();
+        if (sendsTheEraseAgain)
+        {
+            sent.ShouldHaveSingleItem().ShouldBe(new DeleteThread(asked.Id));
+            resent.ShouldBe(new ThreadEraseResent(asked.Id, Now), "when it was sent, in the same commit");
+        }
+        else
+        {
+            sent.ShouldBeEmpty();
+            resent.ShouldBeNull();
+        }
+    }
+
+    public static TheoryData<string, DateTimeOffset, DateTimeOffset?, bool> ResendTimes() => new()
+    {
+        { "just asked", Now.AddMinutes(-5), null, false },
+        { "asked exactly the budget ago", Now - DeletionAnswer.ResendAfter, null, false },
+        { "asked just past the budget ago", Now - DeletionAnswer.ResendAfter - TimeSpan.FromTicks(1), null, true },
+        { "asked long ago, sent again just now", Now.AddDays(-5), Now.AddMinutes(-5), false },
+        { "asked long ago, sent again exactly the budget ago", Now.AddDays(-5), Now - DeletionAnswer.ResendAfter, false },
+        { "asked long ago, sent again past the budget ago", Now.AddDays(-5), Now - DeletionAnswer.ResendAfter - TimeSpan.FromMinutes(1), true },
+    };
+
+    /// <summary>
+    /// The asker of an unfinished erase is sent nothing again inside the budget, which runs from the last re-send when there was
+    /// one and from the first ask when there was not; past it, the erase and when it was sent. The answer is the record either way.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ResendTimes))]
+    public async Task a_delete_asked_again_sends_the_erase_again_only_past_the_retry_budget(string when, DateTimeOffset requestedAt, DateTimeOffset? resentAt,
+        bool sendsTheEraseAgain)
+    {
+        var asker = MemberOf(Owner());
+        var asked = Deletion(asker, null, requestedAt, resentAt);
+
+        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asker, asked, null), null!, null!, new FixedClock(), CancellationToken.None);
+
+        answer.ShouldBeOfType<Accepted<ThreadDeletionView>>().Value.ShouldBe(new ThreadDeletionView(asked.Id, requestedAt, null), when);
+        if (sendsTheEraseAgain)
+        {
+            sent.ShouldHaveSingleItem().ShouldBe(new DeleteThread(asked.Id), when);
+            resent.ShouldBe(new ThreadEraseResent(asked.Id, Now), when);
+        }
+        else
+        {
+            sent.ShouldBeEmpty(when);
+            resent.ShouldBeNull(when);
+        }
+        asked.ResentAt.ShouldBe(resentAt, "the record read is not changed: only the returned write is");
     }
 
     [Fact]
@@ -789,11 +840,12 @@ public class RoomEndpointDecisionTests
         var room = SharedRoom(owner, owner.Id);
 
         // The session, the reader and the clock are never touched on the way to this refusal (the lock would be the session's).
-        var (answer, sent) = await DeleteThreadEndpoint.Delete(Guid.NewGuid(), new ThreadDeleteAsk(owner, null, room), null!, null!, new FixedClock(), CancellationToken.None,
+        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(Guid.NewGuid(), new ThreadDeleteAsk(owner, null, room), null!, null!, new FixedClock(), CancellationToken.None,
             clearWorkspace: true);
 
         answer.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
         Title(answer).ShouldBe(DeleteThreadEndpoint.WorkspaceGoesWithRoomTitle);
         sent.ShouldBeEmpty();
+        resent.ShouldBeNull();
     }
 }
