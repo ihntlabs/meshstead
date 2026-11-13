@@ -63,6 +63,17 @@ public class NotBodyTests
             .Where(m => m.Name.StartsWith("Validate", StringComparison.Ordinal) || m.GetCustomAttributes<WolverineHttpMethodAttribute>().Any())
             .ToList();
 
+    /// <summary>Every type with a <c>[Wolverine*]</c> method: the HTTP endpoints, whatever they are called.</summary>
+    private static readonly IReadOnlyList<Type> HttpTypes = typeof(Program).Assembly.GetTypes()
+        .Where(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static).Any(m => m.GetCustomAttributes<WolverineHttpMethodAttribute>().Any()))
+        .ToList();
+
+    // Wolverine runs a public static method by these names before the endpoint method, and its values bind like LoadAsync's.
+    private static readonly string[] LoaderNames = ["Load", "LoadAsync", "Before", "BeforeAsync"];
+
+    /// <summary>The number of endpoints with a loader today. Adding or removing one is a change to this rule's reach: update it.</summary>
+    private const int EndpointCount = 16;
+
     private static Endpoint Named(Type type) =>
         Endpoints.SingleOrDefault(e => e.Type == type).ShouldNotBeNull($"{type.Name} has a LoadAsync but the rule did not find it");
 
@@ -70,6 +81,19 @@ public class NotBodyTests
     public void every_value_a_loader_supplies_is_taken_with_not_body()
     {
         Endpoints.ShouldNotBeEmpty("no endpoint with a LoadAsync found; the rule would pass vacuously");
+        Endpoints.Count.ShouldBe(EndpointCount, "the number of endpoints with a LoadAsync changed; if that is meant, update EndpointCount");
+
+        // Discovery: every loader on an HTTP endpoint is one this rule reads (a LoadAsync on a type named *Endpoint). A Load, a
+        // Before or BeforeAsync, or a LoadAsync on a class named otherwise, would drop out of the rule silently.
+        HttpTypes.ShouldContain(typeof(RenameRoomEndpoint), "the HTTP endpoints were not found; the discovery guard would pass vacuously");
+        HttpTypes.SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static)
+                .Where(m => LoaderNames.Contains(m.Name))
+                .Where(m => m.Name != "LoadAsync" || !Endpoints.Any(e => e.Type == t))
+                .Select(m => $"{t.Name}.{m.Name}"))
+            .ToList().ShouldBeEmpty("These loaders are not read by the rule; name the method LoadAsync and the class *Endpoint, or teach the rule:\n");
+
+        // Every loader supplies something: an unwrapping that missed a shape would leave its endpoint checking nothing.
+        Endpoints.Where(e => e.Loaded.Count == 0).Select(e => e.Type.Name).ToList().ShouldBeEmpty("these loaders supply nothing the rule can see:\n");
 
         // Known positive: rename's loader supplies the room and the caller, and its PUT takes both.
         var rename = Named(typeof(RenameRoomEndpoint));
@@ -79,6 +103,10 @@ public class NotBodyTests
         // A Validate is checked too, and a loader's third and fourth values (a record of later reads) are as well.
         Named(typeof(SetRoomPeopleEndpoint)).Taken().Select(t => t.ToString())
             .ShouldContain("SetRoomPeopleEndpoint.Validate(OrgPeople org)");
+
+        // The single-value path: CreateSharedRoom's loader returns the caller alone, and both methods that take it are checked.
+        Named(typeof(CreateSharedRoomEndpoint)).Taken().Select(t => t.ToString())
+            .ShouldBe(["CreateSharedRoomEndpoint.ValidateAsync(Person caller)", "CreateSharedRoomEndpoint.Post(Person caller)"], ignoreOrder: true);
 
         // Known exemption: the body. SetRoomPeople's Validate and PUT take the request's RoomPeople, which the loader also reads but
         // does not supply; it must stay bindable from the body, so the rule asks nothing of it.
