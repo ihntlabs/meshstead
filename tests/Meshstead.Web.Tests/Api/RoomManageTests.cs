@@ -469,8 +469,7 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         // The gate holds the first save until the second has read the room and come to save too.
         f.RoomGate.Arm();
         var removing = PutPeopleAsync(org.Owner, id, org.Owner, org.Member);
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (f.RoomGate.Held < 1 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await f.RoomGate.FirstHeld.WaitAsync(TimeSpan.FromSeconds(10));
         f.RoomGate.Held.ShouldBe(1);
         var stale = PutPeopleAsync(org.Admin, id, org.Owner, org.Member, org.Guest, org.Outsider);
 
@@ -505,6 +504,33 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         (told.Event, told.RoomId, told.ThreadId).ShouldBe(("roomChanged", id, null));
     }
 
+    /// <summary>
+    /// Either write of the change fails: the audit's insert (the store is unusable: 500) or the room's save (a lost race: 409).
+    /// Both ways nothing of the change is stored and no one is told, so the room and its records are one commit, and the
+    /// notice goes out after it. One row cannot see a change split in a given order; the pair sees it in either.
+    /// </summary>
+    [Theory]
+    [InlineData("the audit", 500)]
+    [InlineData("the room", 409)]
+    public async Task a_rename_that_fails_to_commit_changes_nothing_and_tells_no_one(string failing, int expected)
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+        var audits = (await AuditAsync(id)).Count;
+
+        if (failing == "the audit") f.CommitFailure.ArmInsert(d => d is RoomAudit { Kind: RoomEventKind.Renamed });
+        else f.CommitFailure.ArmDocuments<Room>();
+        (int Status, string? Title) result = default;
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<IMessageContext, Task>)(async _ => result = await PutNameAsync(org.Owner, id, "A new name")));
+
+        result.Status.ShouldBe(expected);
+        (await RoomAsync(id)).Name.ShouldBe(RoomName);
+        (await AuditAsync(id)).Count.ShouldBe(audits);
+        (await AuditAsync(id)).ShouldNotContain(a => a.Kind == RoomEventKind.Renamed);
+        tracked.Sent.MessagesOf<LifecycleNotice>().ShouldBeEmpty("the open pages are told only after a commit that happened");
+    }
+
     [Fact]
     public async Task a_stale_rename_is_refused_not_merged()
     {
@@ -514,8 +540,7 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         // The gate holds the first save until the second has read the room and come to save too.
         f.RoomGate.Arm();
         var first = PutNameAsync(org.Owner, id, "First name");
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (f.RoomGate.Held < 1 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        await f.RoomGate.FirstHeld.WaitAsync(TimeSpan.FromSeconds(10));
         f.RoomGate.Held.ShouldBe(1);
         var stale = PutNameAsync(org.Admin, id, "Second name");
 

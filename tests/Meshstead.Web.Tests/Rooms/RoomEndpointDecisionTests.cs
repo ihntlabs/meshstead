@@ -47,9 +47,14 @@ public class RoomEndpointDecisionTests
         problem.ProblemDetails.Title.ShouldBe(RenameRoomEndpoint.NameTitle);
     }
 
-    [Fact]
-    public void a_good_name_continues() =>
-        (RenameRoomEndpoint.Validate(new RenameRoom("Family")) is WolverineContinue).ShouldBeTrue();
+    public static TheoryData<string> GoodNames() =>
+        ["Family", new string('n', Names.MaxLength), "  " + new string('n', Names.MaxLength) + "  "];
+
+    /// <summary>Includes a name of exactly the longest length, and one that is only that long once trimmed.</summary>
+    [Theory]
+    [MemberData(nameof(GoodNames))]
+    public void a_good_name_continues(string name) =>
+        (RenameRoomEndpoint.Validate(new RenameRoom(name)) is WolverineContinue).ShouldBeTrue();
 
     [Fact]
     public void renaming_trims_notes_and_tells_the_room()

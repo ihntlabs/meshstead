@@ -74,7 +74,7 @@ internal static class RoomAccess
     {
         var caller = await session.LoadCallerAsync(user, ct);
         var room = await session.MemberRoomAsync(roomId, caller, ct);
-        return (room is null ? Results.NotFound() : WolverineContinue.Result(), room, caller);
+        return ((room is null ? RoomGate.NotFound : RoomGate.Allowed).Answer(), room, caller);
     }
 
     /// <summary>
@@ -85,7 +85,7 @@ internal static class RoomAccess
     {
         var caller = await session.LoadCallerAsync(user, ct);
         var found = await session.MemberThreadAsync(threadId, caller, ct);
-        return (found is null ? Results.NotFound() : WolverineContinue.Result(), found?.Room, caller);
+        return ((found is null ? RoomGate.NotFound : RoomGate.Allowed).Answer(), found?.Room, caller);
     }
 
     /// <summary>What a loader hands Wolverine for a gate: a continue when allowed, otherwise <see cref="Refusal"/>.</summary>

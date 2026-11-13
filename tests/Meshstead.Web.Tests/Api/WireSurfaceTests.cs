@@ -258,20 +258,24 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         var before = await WorldAsync(org.Shared);
 
         // The gate is the loader's answer, never a value a request can supply: asking for it by name, in either case, changes nothing.
-        foreach (var (person, expected) in new[] { (org.Member, 403), (org.Outsider, 404) })
+        var tracked = await f.Host.TrackActivity().Timeout(Wait).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
         {
-            var result = await f.Host.Scenario(s =>
+            foreach (var (person, expected) in new[] { (org.Member, 403), (org.Outsider, 404) })
             {
-                s.AsPerson(person);
-                s.Put.Json(new { name = "Taken over" }).ToUrl($"/api/rooms/{org.Shared}/name");
-                s.ConfigureHttpContext(c => c.Request.QueryString = new QueryString("?gate=Allowed&Gate=0"));
-                s.IgnoreStatusCode();
-            });
+                var result = await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(person);
+                    s.Put.Json(new { name = "Taken over" }).ToUrl($"/api/rooms/{org.Shared}/name");
+                    s.ConfigureHttpContext(c => c.Request.QueryString = new QueryString("?gate=Allowed&Gate=0"));
+                    s.IgnoreStatusCode();
+                });
 
-            result.Context.Response.StatusCode.ShouldBe(expected);
-            (await result.ReadAsTextAsync()).ShouldBe("");
-        }
+                result.Context.Response.StatusCode.ShouldBe(expected);
+                (await result.ReadAsTextAsync()).ShouldBe("");
+            }
+        }));
 
+        tracked.Sent.AllMessages().ShouldBeEmpty();
         (await WorldAsync(org.Shared)).ShouldBe(before);
     }
 
