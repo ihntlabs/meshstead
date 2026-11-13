@@ -342,6 +342,100 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task asking_to_clear_the_workspace_is_judged_after_who_may_ask_and_after_a_delete_asked_for_again()
+    {
+        var org = await OrgAsync();
+
+        // The room is shared, so the workspace flag is a 400: but only for someone who may delete the chat at all.
+        (await DeleteAsync(org.Outsider, org.Thread, clearWorkspace: true)).Status.ShouldBe(404);
+        (await DeleteAsync(org.Member, org.Thread, clearWorkspace: true)).Status.ShouldBe(403);
+        var refused = await DeleteAsync(org.Owner, org.Thread, clearWorkspace: true);
+        refused.Status.ShouldBe(400);
+        refused.Body.ShouldContain(DeleteThreadEndpoint.WorkspaceGoesWithRoomTitle);
+        (await DeletionAsync(org.Thread)).ShouldBeNull();
+
+        // A delete already asked for answers 202 whatever the flag says this time.
+        (await DeleteAsync(org.Owner, org.Thread)).Status.ShouldBe(202);
+        (await DeleteAsync(org.Owner, org.Thread, clearWorkspace: true)).Status.ShouldBe(202);
+    }
+
+    /// <summary>DELETE as <paramref name="person"/> with nothing tracked: for a test that runs another tracked call meanwhile.</summary>
+    private async Task<(int Status, string Body)> PlainDeleteAsync(Guid person, Guid thread)
+    {
+        var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Delete.Url($"/api/threads/{thread}"); s.IgnoreStatusCode(); });
+        return (r.Context.Response.StatusCode, await r.ReadAsTextAsync());
+    }
+
+    /// <summary>The chat as a failed delete must leave it: open, with no record, no close event, and reading as before.</summary>
+    private async Task AssertUntouchedAsync(Org org)
+    {
+        (await DeletionAsync(org.Thread)).ShouldBeNull();
+        (await f.ThreadEventsAsync(org.Thread)).OfType<ThreadClosed>().ShouldBeEmpty();
+        await using (var q = f.Query()) (await q.LoadAsync<ConversationThread>(org.Thread))!.Closed.ShouldBeFalse();
+        (await f.MessagesAsync(org.Starter, org.Thread)).Texts().ShouldBe(["hello"]);
+    }
+
+    /// <summary>
+    /// Either write of the delete fails: the record's insert (the store is unusable: 500) or the thread's close (a lost race: 409). Both
+    /// ways the chat is not closed, no record is stored and no erase is sent: the close and the record are one commit, in either order.
+    /// One row cannot see a split in a given order; the pair sees it in either.
+    /// </summary>
+    [Theory]
+    [InlineData("the record", 500)]
+    [InlineData("the close", 409)]
+    public async Task a_delete_that_fails_to_commit_closes_nothing_records_nothing_and_sends_nothing(string failing, int expected)
+    {
+        var org = await OrgAsync();
+        await f.SeedMessageAsync(org.Thread, org.Starter, "hello");
+        if (failing == "the record") f.CommitFailure.ArmInsert(o => o is ThreadDeletion);
+        else f.CommitFailure.Arm(e => e is ThreadClosed);
+
+        var answer = await DeleteAsync(org.Owner, org.Thread);
+
+        answer.Status.ShouldBe(expected);
+        await AssertUntouchedAsync(org);
+        answer.Tracked.Sent.AllMessages().ShouldBeEmpty("the erase is sent only for a commit that happened");
+    }
+
+    [Fact]
+    public async Task a_failure_that_is_not_a_lost_race_is_not_answered_as_the_winner()
+    {
+        var org = await OrgAsync();
+        await f.SeedMessageAsync(org.Thread, org.Starter, "hello");
+        // The other admin's delete is held between its read and its commit, and when it goes on its commit is refused for a reason that
+        // is not a lost race (the predicate is copied when the commit starts, before the hold, so the owner's record is not touched).
+        f.CommitFailure.ArmInsert(o => o is ThreadDeletion d && d.RequestedBy == org.OtherAdmin);
+        var held = f.CommitFailure.HoldNextCommit(u => u.AllChangedFor<ThreadDeletion>().Any());
+        var first = PlainDeleteAsync(org.OtherAdmin, org.Thread);
+        await held.Reached;
+
+        // The owner's record exists. (No second delete can get in under the chat's lock the held one has, so the record is written
+        // straight in: the state a delete that lost a race would find.)
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new ThreadDeletion { Id = org.Thread, OrgId = await f.OrgOfAsync(org.Admin), RoomId = org.Room, RequestedBy = org.Owner, RequestedAt = f.Clock.GetUtcNow() });
+            await s.SaveChangesAsync();
+        }
+
+        (int Status, string Body) failed = (0, "");
+        var tracked = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<IMessageContext, Task>)(async _ =>
+            {
+                held.Release();
+                failed = await first;
+            }));
+
+        // Another delete's record exists, but this commit did not lose to it: it failed, and answers as the failure.
+        failed.Status.ShouldBe(500, "a refused store write is not a lost race, so it is not answered as the winner's 202");
+        failed.Body.ShouldNotContain("requestedAt", Case.Insensitive);
+        tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty("the failed delete's erase was never stored");
+        (await DeletionAsync(org.Thread)).ShouldNotBeNull().RequestedBy.ShouldBe(org.Owner, "the record is still the winner's");
+        (await f.ThreadEventsAsync(org.Thread)).OfType<ThreadClosed>().ShouldBeEmpty("the failed commit closed nothing");
+        await using var q = f.Query();
+        (await q.Query<ThreadDeletion>().CountAsync()).ShouldBe(1);
+    }
+
+    [Fact]
     public async Task a_delete_interrupted_half_way_finishes_when_run_again()
     {
         var fam = await f.CheckpointFamilyAsync();

@@ -7,6 +7,7 @@ using Meshstead.Web.Lifecycle;
 using Meshstead.Web.Setup;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Tests.Rooms;
@@ -693,5 +694,106 @@ public class RoomEndpointDecisionTests
         deleted.Id.ShouldBe(HiddenThread.IdFor(caller.Id, thread));
         deleted.Id.ShouldNotBe(UnhideThreadEndpoint.Delete(thread, other).Entity.Id, "another person's record stays");
         deleted.Id.ShouldNotBe(UnhideThreadEndpoint.Delete(Guid.NewGuid(), caller).Entity.Id, "another chat's record stays");
+    }
+
+    [Fact]
+    public void a_post_to_an_archived_room_is_refused_before_its_text_is_checked()
+    {
+        var owner = Owner();
+        var live = SharedRoom(owner, owner.Id);
+        var archived = SharedRoom(owner, owner.Id);
+        archived.ArchivedAt = Now;
+
+        // Whatever the text (empty, missing, too long, or fine), an archived room answers 409 and says nothing of the text.
+        foreach (var text in new string?[] { "", null, new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1), "Fine" })
+        {
+            var refused = PostMessageEndpoint.Validate(new PostMessage(text), archived);
+            refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
+            Title(refused).ShouldBe(RoomAccess.ArchivedTitle);
+        }
+
+        // In a live room it is the text that is refused, with the 400.
+        foreach (var text in new string?[] { "", null, new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1) })
+        {
+            var refused = PostMessageEndpoint.Validate(new PostMessage(text), live);
+            refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
+            Title(refused).ShouldBe(PostMessageEndpoint.TextTitle);
+        }
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData(" ")] // blank is still text: only empty is refused
+    [InlineData("hello there")]
+    public void a_message_of_one_to_the_longest_length_continues(string text) =>
+        (PostMessageEndpoint.Validate(new PostMessage(text), SharedRoom(Owner())) is WolverineContinue).ShouldBeTrue();
+
+    [Fact]
+    public void a_message_of_exactly_the_longest_length_continues_and_one_more_is_a_400()
+    {
+        var room = SharedRoom(Owner());
+
+        (PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength)), room) is WolverineContinue).ShouldBeTrue();
+        PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1)), room)
+            .ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
+    }
+
+    private static ThreadDeletion Deletion(Person asker, DateTimeOffset? completedAt) => new()
+    {
+        Id = Guid.NewGuid(), OrgId = asker.OrgId, RoomId = Guid.NewGuid(), RequestedBy = asker.Id, RequestedAt = Now.AddMinutes(-5), CompletedAt = completedAt,
+    };
+
+    /// <summary>
+    /// The chat delete's asked-again branch decides before it touches the session, the reader or the lock (all null here: reaching one
+    /// would throw). It answers 202 with the record as it stands to the person who asked and to an admin of its org, and 404 to anyone
+    /// else, and sends the erase again only to them, and only while it is unfinished.
+    /// </summary>
+    [Theory]
+    [InlineData("the asker", false, 202, true)]
+    [InlineData("the asker", true, 202, false)]
+    [InlineData("an admin of the org", false, 202, true)]
+    [InlineData("an admin of the org", true, 202, false)]
+    [InlineData("another member of the org", false, 404, false)]
+    [InlineData("another member of the org", true, 404, false)]
+    [InlineData("an admin of another org", false, 404, false)]
+    [InlineData("an admin of another org", true, 404, false)]
+    public async Task a_delete_asked_again_answers_only_who_may_hear(string who, bool finished, int status, bool sendsTheEraseAgain)
+    {
+        var owner = Owner();
+        var asker = MemberOf(owner);
+        var asked = Deletion(asker, finished ? Now : null);
+        var caller = who switch
+        {
+            "the asker" => asker,
+            "an admin of the org" => Admin(owner),
+            "another member of the org" => MemberOf(owner),
+            _ => new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin },
+        };
+
+        var (answer, sent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(caller, asked, null), null!, null!, new FixedClock(), CancellationToken.None);
+
+        if (status == 202)
+        {
+            var accepted = answer.ShouldBeOfType<Accepted<ThreadDeletionView>>();
+            accepted.Value.ShouldBe(new ThreadDeletionView(asked.Id, asked.RequestedAt, asked.CompletedAt), "the record as it stands");
+        }
+        else answer.ShouldBeOfType<NotFound>();
+        if (sendsTheEraseAgain) sent.ShouldHaveSingleItem().ShouldBe(new DeleteThread(asked.Id));
+        else sent.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task asking_to_clear_the_workspace_of_a_chat_in_a_shared_room_is_a_400_before_the_lock_is_asked_for()
+    {
+        var owner = Owner();
+        var room = SharedRoom(owner, owner.Id);
+
+        // The session, the reader and the clock are never touched on the way to this refusal (the lock would be the session's).
+        var (answer, sent) = await DeleteThreadEndpoint.Delete(Guid.NewGuid(), new ThreadDeleteAsk(owner, null, room), null!, null!, new FixedClock(), CancellationToken.None,
+            clearWorkspace: true);
+
+        answer.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
+        Title(answer).ShouldBe(DeleteThreadEndpoint.WorkspaceGoesWithRoomTitle);
+        sent.ShouldBeEmpty();
     }
 }

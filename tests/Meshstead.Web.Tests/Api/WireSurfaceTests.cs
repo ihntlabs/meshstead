@@ -143,7 +143,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         PutName, PutAgents, PutOwner, PutPeople, PostArchive, PostRestore, DeleteRoom,
         PostLeave, PostThreads, PostMessages, PostSendAway, PutHidden, DeleteHidden, DeleteThread,
-        PostRooms, PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom,
+        PostRooms, PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom,
     }
 
     public enum Caller { Member, Outsider, OwnerOnPrivateRoom, Guest }
@@ -152,7 +152,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         [Route.PutName, Route.PutAgents, Route.PutOwner, Route.PutPeople, Route.PostArchive, Route.PostRestore, Route.DeleteRoom];
 
     private static readonly Route[] MemberWrites =
-        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostSendAway, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
+        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
 
     public static TheoryData<Route, Caller, int> Refusals()
     {
@@ -194,6 +194,9 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             // as well: a refused caller's Validate always gets a null room, so both rows answer 500 then.
             case Route.PostThreadsToAnArchivedRoom: s.Post.Json(new { title = new string('t', 201) }).ToUrl($"/api/rooms/{room}/threads"); break;
             case Route.PostMessages: s.Post.Json(new { text = "" }).ToUrl($"/api/threads/{thread}/messages"); break;
+            // As the archived start above: the room refuses a post (409), as does the empty text (400), and a caller refused at the gate is
+            // told neither. Only this row has an archived room, so it alone catches a loader that checks Archived before membership.
+            case Route.PostMessagesToAnArchivedRoom: s.Post.Json(new { text = "" }).ToUrl($"/api/threads/{thread}/messages"); break;
             case Route.PostSendAway: s.Post.Url($"/api/threads/{thread}/agents/jules/send-away"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteHidden: s.Delete.Url($"/api/threads/{thread}/hidden"); break;
@@ -236,7 +239,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             _ => org.Guest,
         };
         var room = caller == Caller.OwnerOnPrivateRoom ? org.Private : org.Shared;
-        if (route == Route.PostThreadsToAnArchivedRoom)
+        if (route is Route.PostThreadsToAnArchivedRoom or Route.PostMessagesToAnArchivedRoom)
         {
             // Straight into the store: archiving through the endpoint would cascade messages into the tracked window.
             await using var s = f.Host.DocumentStore().LightweightSession();

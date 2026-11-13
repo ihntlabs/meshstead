@@ -449,4 +449,150 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         hereRoom.ShouldNotBeNull().Id.ShouldBe(org.Room);
         thereRoom.ShouldNotBeNull().Id.ShouldBe(other);
     }
+
+    /// <summary>The chat delete loader's answer for <paramref name="person"/> asking to delete <paramref name="thread"/>, and every command it ran.</summary>
+    private async Task<(IResult Result, ThreadDeleteAsk Ask, QueryCounter Reads)> ThreadDeleteLoadAsync(Guid thread, Guid person)
+    {
+        var reads = new QueryCounter();
+        await using var q = f.Query();
+        q.Logger = reads;
+        var (result, ask) = await DeleteThreadEndpoint.LoadAsync(thread, Principal(person), q, CancellationToken.None);
+        return (result, ask, reads);
+    }
+
+    private const string EventsTable = "mt_events";
+    private const string MessageTable = "mt_doc_messagerecord";
+    private const string TurnTable = "mt_doc_turnrecord";
+    private const string DeletionTable = "mt_doc_threaddeletion";
+
+    /// <summary>
+    /// The caller, an earlier delete's record, the chat and its room: what the chat delete's gate reads for any caller who gets as far
+    /// as the room. The chat's starter is read after those (<see cref="ThreadStarter.OfAsync"/>: from the chat's first event, for a
+    /// snapshot that predates it), and only to decide between continuing and a 403.
+    /// </summary>
+    private const int ThreadDeleteGateCommands = 4;
+
+    [Fact]
+    public async Task a_refused_chat_delete_reads_the_starter_only_when_it_has_to_say_403()
+    {
+        var org = await OrgAsync();
+        // The snapshots as an older version stored them, with no StartedBy: the starter is then read from the chat's first event, a read
+        // that shows in the commands (a snapshot that has it needs none).
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var old = (await s.LoadAsync<ConversationThread>(org.OwnerThread)).ShouldNotBeNull();
+            old.StartedBy = null;
+            s.Store(old);
+            await s.SaveChangesAsync();
+        }
+        var stranger = await StrangerInTheRoomAsync(org);
+        var closed = await f.StartThreadAsync(org.Owner, org.Room, "Closed chat");
+        var deleting = await f.CreateSharedRoomAsync(org.Owner, "Room being deleted", [org.Owner, org.Member], ["jules"]);
+        var deletingThread = await f.StartThreadAsync(org.Owner, deleting, "Chat in a room being deleted");
+        var mine = await f.PrivateRoomAsync(org.Owner);
+        var privateThread = await f.StartThreadAsync(org.Owner, mine, "Private chat");
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var stream = await s.Events.FetchForExclusiveWriting<ConversationThread>(closed);
+            ThreadCloser.Close(stream, org.Owner, DateTimeOffset.UtcNow).ShouldBeTrue();
+            var room = (await s.LoadAsync<Room>(deleting)).ShouldNotBeNull();
+            room.DeletingAt = DateTimeOffset.UtcNow;
+            s.Store(room);
+            await s.SaveChangesAsync();
+        }
+
+        // One row for each clause that alone refuses before the starter is read: someone not in the room and not a shared room's admin;
+        // someone of another org in the room; a room being deleted; a private room an admin is not in; a closed chat; an absent one.
+        var (outsider, outsiderAsk, outsiderReads) = await ThreadDeleteLoadAsync(org.OwnerThread, org.Outsider);
+        var (elsewhere, elsewhereAsk, elsewhereReads) = await ThreadDeleteLoadAsync(org.OwnerThread, stranger);
+        var (inDeleting, deletingAsk, deletingReads) = await ThreadDeleteLoadAsync(deletingThread, org.Member);
+        var (adminPrivate, privateAsk, privateReads) = await ThreadDeleteLoadAsync(privateThread, org.Admin);
+        var (inClosed, closedAsk, closedReads) = await ThreadDeleteLoadAsync(closed, org.Owner);
+        var (missing, missingAsk, missingReads) = await ThreadDeleteLoadAsync(Guid.NewGuid(), org.Owner);
+
+        foreach (var (result, ask, who, reads, roomRead) in new[]
+                 {
+                     (outsider, outsiderAsk, org.Outsider, outsiderReads, true),
+                     (elsewhere, elsewhereAsk, stranger, elsewhereReads, true),
+                     (inDeleting, deletingAsk, org.Member, deletingReads, true),
+                     (adminPrivate, privateAsk, org.Admin, privateReads, true),
+                     // A chat that is closed, or absent, answers before its room is looked at.
+                     (inClosed, closedAsk, org.Owner, closedReads, false),
+                     (missing, missingAsk, org.Owner, missingReads, false),
+                 })
+        {
+            result.ShouldBeOfType<NotFound>("an empty 404, never a 403");
+            ask.Caller.Id.ShouldBe(who, "the caller is always the one loaded");
+            ask.Asked.ShouldBeNull();
+            if (roomRead) ask.Room.ShouldNotBeNull("the room had been read when it refused");
+            else ask.Room.ShouldBeNull("it refused before the room was read");
+            reads.Bound(who).ShouldBeTrue("the gate reads the caller");
+            reads.Touched(DeletionTable).ShouldBeTrue("an earlier record is the gate's first read");
+            reads.Touched(ThreadTable).ShouldBeTrue("the gate reads the chat");
+            reads.Touched(RoomTable).ShouldBe(roomRead);
+            reads.Commands.ShouldBe(roomRead ? ThreadDeleteGateCommands : ThreadDeleteGateCommands - 1, "the caller, the record, the chat and (once it is open) its room: nothing else");
+            reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            reads.Touched(EventsTable).ShouldBeFalse("the starter is not read for someone who is refused before the 403");
+            reads.Touched(MessageTable).ShouldBeFalse("nothing is counted for a refused caller");
+            reads.Touched(TurnTable).ShouldBeFalse("nothing is counted for a refused caller");
+            // The chat's starter is not the caller: only a read of the starter as a person would bind them.
+            if (who != org.Owner) reads.Bound(org.Owner).ShouldBeFalse("the chat's starter is not read as a person");
+        }
+
+        // A member of the room who may not delete this chat: the starter is read to decide, so the 403 is the one refusal that reads it.
+        var (member, memberAsk, memberReads) = await ThreadDeleteLoadAsync(org.OwnerThread, org.Member);
+        member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
+        memberAsk.Caller.Id.ShouldBe(org.Member);
+        memberAsk.Asked.ShouldBeNull();
+        memberAsk.Room.ShouldNotBeNull().Id.ShouldBe(org.Room);
+        memberReads.Touched(EventsTable).ShouldBeTrue("the starter is read from the chat's first event");
+        memberReads.Commands.ShouldBe(ThreadDeleteGateCommands + 1);
+        memberReads.Touched(MessageTable).ShouldBeFalse();
+        memberReads.Touched(TurnTable).ShouldBeFalse();
+
+        // Controls: the owner, and an admin who is not in the room, are let through with the room and the same reads.
+        foreach (var who in new[] { org.Owner, org.Admin })
+        {
+            var (allowed, ask, reads) = await ThreadDeleteLoadAsync(org.OwnerThread, who);
+            (allowed is WolverineContinue).ShouldBeTrue();
+            ask.Caller.Id.ShouldBe(who);
+            ask.Asked.ShouldBeNull();
+            ask.Room.ShouldNotBeNull().Id.ShouldBe(org.Room);
+            reads.Touched(EventsTable).ShouldBeTrue("once the room is passed, the starter is read");
+            reads.Commands.ShouldBe(ThreadDeleteGateCommands + 1);
+            reads.Touched(MessageTable).ShouldBeFalse("the counts are the endpoint method's, not the loader's");
+        }
+    }
+
+    [Fact]
+    public async Task a_chat_delete_asked_before_is_heard_by_its_asker_and_an_admin_and_nothing_else_is_read()
+    {
+        var org = await OrgAsync();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            // The asker is only a member now: the chat gate would answer 403 for them.
+            s.Insert(new ThreadDeletion { Id = org.OwnerThread, OrgId = await f.OrgOfAsync(org.Admin), RoomId = org.Room, RequestedBy = org.Member, RequestedAt = DateTimeOffset.UtcNow });
+            await s.SaveChangesAsync();
+        }
+
+        var (asker, askerAsk, askerReads) = await ThreadDeleteLoadAsync(org.OwnerThread, org.Member);
+        var (admin, adminAsk, adminReads) = await ThreadDeleteLoadAsync(org.OwnerThread, org.Admin);
+        var (other, otherAsk, otherReads) = await ThreadDeleteLoadAsync(org.OwnerThread, org.Owner);
+
+        (asker is WolverineContinue).ShouldBeTrue("the person who asked");
+        (admin is WolverineContinue).ShouldBeTrue("an admin of the org");
+        other.ShouldBeOfType<NotFound>("not the asker and not an admin: 404, though they own the room and started the chat");
+        foreach (var reads in new[] { askerReads, adminReads, otherReads })
+        {
+            reads.Touched(DeletionTable).ShouldBeTrue("the earlier record is the gate's first read");
+            reads.Touched(ThreadTable).ShouldBeFalse("the chat gate is not consulted");
+            reads.Touched(RoomTable).ShouldBeFalse("so the room is not read either");
+            reads.Commands.ShouldBe(2, "the caller and the record");
+        }
+        foreach (var ask in new[] { askerAsk, adminAsk, otherAsk })
+        {
+            ask.Asked.ShouldNotBeNull().RequestedBy.ShouldBe(org.Member);
+            ask.Room.ShouldBeNull("the room is not read once a delete was asked for");
+        }
+    }
 }
