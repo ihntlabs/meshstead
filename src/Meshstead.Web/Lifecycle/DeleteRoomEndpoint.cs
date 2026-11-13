@@ -27,15 +27,14 @@ public static class DeleteRoomEndpoint
     /// <c>roomDeleted</c> for open pages, and <see cref="DeleteRoom"/>, which does the erase. 202.
     /// </summary>
     [WolverineDelete("/api/rooms/{roomId}")]
-    public static async Task<(IResult, OutgoingMessages)> Delete(Guid roomId, ClaimsPrincipal user, IDocumentSession session, TimeProvider clock,
-        CancellationToken ct)
+    public static async Task<IResult> Delete(Guid roomId, ClaimsPrincipal user, IDocumentSession session, IDocumentStore store, IMessageBus bus,
+        TimeProvider clock, CancellationToken ct)
     {
-        var none = new OutgoingMessages();
         var caller = await session.LoadCallerAsync(user, ct);
-        if (await session.LoadAsync<RoomDeletion>(roomId, ct) is { } asked) return (Again(asked, caller), none);
+        if (await session.LoadAsync<RoomDeletion>(roomId, ct) is { } asked) return Again(asked, caller);
 
         var (gate, room) = await session.ManagedRoomAsync(roomId, caller, ct);
-        if (room is null) return (gate.Refusal(), none);
+        if (room is null) return gate.Refusal();
 
         var now = clock.GetUtcNow();
         room.DeletingAt = now;
@@ -50,12 +49,31 @@ public static class DeleteRoomEndpoint
         };
         session.Insert(deletion);
         RoomRecords.Note(session, room, RoomEventKind.Deleted, caller.Id, null, now);
-        return (Accepted(deletion),
-        [
-            new RoomPeopleChanged(room.Id, [.. room.People]),
-            new LifecycleNotice(HubRoomNotifier.RoomDeleted, room.Id, null, HubRoomNotifier.Audience(room, room.People)),
-            new DeleteRoom(room.Id),
-        ]);
+        // Published through the bus before the commit, so they go in its outbox: a commit that fails sends none of them.
+        await bus.PublishAsync(new RoomPeopleChanged(room.Id, [.. room.People]));
+        await bus.PublishAsync(new LifecycleNotice(HubRoomNotifier.RoomDeleted, room.Id, null, HubRoomNotifier.Audience(room, room.People)));
+        await bus.PublishAsync(new DeleteRoom(room.Id));
+        try
+        {
+            await session.SaveChangesAsync(ct);
+        }
+        catch (Exception)
+        {
+            // Another delete may have got in between the read and the commit (the room's version, or the record, was taken): it won,
+            // and this one is the same ask again. Its commit sent the messages; this one's were never stored. Anything else is
+            // not ours to answer.
+            if (await AskedAsync(store, roomId, ct) is not { } won) throw;
+            // Nothing of the lost commit is left for the commit that follows the endpoint to try again.
+            session.EjectAllPendingChanges();
+            return Again(won, caller);
+        }
+        return Accepted(deletion);
+    }
+
+    private static async Task<RoomDeletion?> AskedAsync(IDocumentStore store, Guid roomId, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        return await q.LoadAsync<RoomDeletion>(roomId, ct);
     }
 
     /// <summary>A delete already asked for: as it answered, to whoever asked or an admin of its org; 404 to anyone else.</summary>

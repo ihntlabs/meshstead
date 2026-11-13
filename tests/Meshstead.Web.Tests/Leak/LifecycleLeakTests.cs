@@ -2,9 +2,11 @@ using System.Text.Json;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Tools;
 using Meshstead.Web.Chat;
 using Npgsql;
 using Wolverine.Tracking;
+using static Meshstead.Web.Tests.ListTestData;
 
 namespace Meshstead.Web.Tests.Leak;
 
@@ -163,6 +165,39 @@ public class LifecycleLeakTests(MeshsteadFixture f) : IAsyncLifetime
             await f.Host.Scenario(s => { s.AsPerson(admin); s.Delete.Url($"/api/rooms/{room}"); s.StatusCodeShouldBe(202); })));
 
         (await RowsHoldingAsync(marker)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task a_list_in_a_room_being_deleted_is_not_visible_to_a_members_turn_elsewhere()
+    {
+        var fam = await f.FamilyAsync();
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var k = await f.CreateSharedRoomAsync(fam.Jeff, "Planning", [fam.Jeff, fam.Amanda], ["jules"]);
+        await f.SeedListAsync(org, $"room:{k}", "Plans", fam.Jeff, "surprise party");
+        var pa = await f.PrivateRoomAsync(fam.Amanda);
+        var amandaAlone = new Where(org, pa, fam.Amanda, [fam.Amanda]);
+        var read = System.Text.Json.JsonSerializer.Serialize(new { name = "Plans" });
+
+        // Control: before the delete, a turn in her private room reads the list.
+        var before = await f.ExecutedListAsync(amandaAlone.ListCall("list_read", read));
+        before.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        before.Content.ShouldContain("surprise party");
+
+        // The room is marked and its erase has not reached its lists yet.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var r = (await session.LoadAsync<Room>(k))!;
+            r.DeletingAt = f.Clock.GetUtcNow();
+            session.Store(r);
+            await session.SaveChangesAsync();
+        }
+
+        var after = await f.ExecutedListAsync(amandaAlone.ListCall("list_read", read));
+        after.Outcome.ShouldBe(ToolOutcome.Failed);
+        after.Content.ShouldNotContain("surprise party");
+        var all = await f.ExecutedListAsync(amandaAlone.ListCall("list_read", "{}"));
+        all.Content.ShouldNotContain("surprise party");
+        all.Content.ShouldNotContain("other list");
     }
 
     private async Task<List<Guid>> ListedAsync(Guid caller, string url)

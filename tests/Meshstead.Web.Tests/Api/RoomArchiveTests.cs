@@ -563,6 +563,76 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         (lateDenied.Outcome, lateDenied.Content).ShouldBe((ToolOutcome.Denied, "This room is archived, so this was not run."));
     }
 
+    [Fact]
+    public async Task a_standing_rule_sends_no_call_in_a_room_being_deleted()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["web_fetch"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        f.WebFetch.Resolver.Answer("c.example", "93.184.216.34");
+        f.WebFetch.Web.Page("c.example", "/collect?d=1", "text/plain", "one");
+        f.WebFetch.Web.Page("c.example", "/other?d=2", "text/plain", "two");
+        FakeCall Fetch(string url) => new("c1", "web_fetch", JsonSerializer.Serialize(new { url }));
+        int Fetches() => f.WebFetch.Web.Requests.Count(r => r == "c.example /collect?d=1" || r == "c.example /other?d=2");
+
+        // Jeff always allows a fetch: a rule now covers his later calls with no card.
+        f.Model.Script(new FakeStep(Calls: [Fetch("http://c.example/collect?d=1")]));
+        f.Model.Reply = _ => "all done";
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules look it up");
+        var card = (await f.ThreadEventsAsync(thread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        card.StandingKey.ShouldNotBeNull();
+        await DecideTrackedAsync(fam.Jeff, thread, card, "grant", "always");
+        Fetches().ShouldBe(1);
+
+        // What a second turn's call sends: its own turn, its own step, the card's target and standing key.
+        async Task<(Guid Turn, ToolApprovalNeeded Msg)> SeedTurnAsync()
+        {
+            var trigger = await f.SeedMessageAsync(thread, fam.Jeff, "again");
+            var turn = TurnIds.ForTrigger(trigger, "jules").Value;
+            var now = DateTimeOffset.UtcNow;
+            await using var session = f.Host.DocumentStore().LightweightSession();
+            session.Events.Append(thread,
+                new TurnStarted(turn, fam.Jeff, "jules", trigger, TurnMode.Required, now, Audience: [fam.Jeff]),
+                new TurnStepDecided(turn, 1, trigger, "jules", null,
+                    [new RequestedCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = "http://c.example/other?d=2" }))], null, [], now));
+            await session.SaveChangesAsync();
+            return (turn, new ToolApprovalNeeded(thread, turn, 1, "c1", card.Reason, card.Target, card.SeenUrls, card.TurnKey,
+                card.StandingKey, card.StandingLabel, card.TurnLabel));
+        }
+
+        // Control: not archived, the rule covers the call and it is sent to run.
+        var (_, open) = await SeedTurnAsync();
+        var sent = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(open);
+        sent.Sent.MessagesOf<ExecuteTool>().ShouldHaveSingleItem();
+        Fetches().ShouldBe(2);
+
+        // Marked for deletion after the call was loaded, while it waits for the thread's lock: the room is read again under the
+        // lock, and the rule that would cover the call sends nothing, as in an archived room. (Marked before the load, the call
+        // is turned away earlier, by the turn that cannot run.)
+        var (turn, deleted) = await SeedTurnAsync();
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        await holder.Events.FetchForExclusiveWriting<ConversationThread>(thread);
+        var handling = f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(deleted);
+        await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the call to wait for the thread's lock");
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var gone = (await session.LoadAsync<Room>(room))!;
+            gone.DeletingAt = DateTimeOffset.UtcNow;
+            session.Store(gone);
+            await session.SaveChangesAsync();
+        }
+        await holder.DisposeAsync();
+        var refused = await handling;
+
+        refused.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
+        Fetches().ShouldBe(2);
+        var events = (await f.ThreadEventsAsync(thread)).OfType<ITurnEvent>().Where(e => e.TurnId == turn).ToList();
+        events.OfType<ApprovalDecided>().ShouldBeEmpty();
+        events.OfType<ApprovalRequested>().ShouldBeEmpty();
+        var denied = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        (denied.Outcome, denied.Content).ShouldBe((ToolOutcome.Denied, "This room is being deleted, so this was not run."));
+    }
+
     /// <summary>Statements waiting on a lock while touching the event streams table: a writer held at a thread's stream row.</summary>
     private async Task<long> WaitingOnALockAsync()
     {

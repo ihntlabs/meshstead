@@ -131,7 +131,8 @@ public static class DeleteRoomHandler
             session.Store(await ThreadDeletions.NewAsync(session, reader, chat.Id, deletion.OrgId, deletion.Id, deletion.RequestedBy, now,
                 clearWorkspace: false, ct));
         await bus.PublishAsync(new DeleteThread(chat.Id));
-        if (!closedNow) await bus.ScheduleAsync(new DeleteRoom(deletion.Id), DeleteThreadHandler.SweepDelay);
+        // After the room's own erase is done, a chat found here is a late one, and its erase will not come back to the room: look again.
+        if (!closedNow || deletion.CompletedAt is not null) await bus.ScheduleAsync(new DeleteRoom(deletion.Id), DeleteThreadHandler.SweepDelay);
         await session.SaveChangesAsync(ct);
     }
 }

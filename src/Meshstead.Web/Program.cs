@@ -177,7 +177,8 @@ builder.Services.AddMarten(sp =>
         // A deleted chat's record: ids, times and counts only, never a title or text. Kept, and listed for the org's admins.
         opts.Schema.For<ThreadDeletion>().Index(d => d.OrgId);
         // A deleted room's record: ids, times and counts only, never a name. Kept; a retry finds what is left of the room by it.
-        opts.Schema.For<RoomDeletion>().Index(d => d.OrgId);
+        // Two closing steps at once must not write over each other's counts: the loser rolls back and finds it complete.
+        opts.Schema.For<RoomDeletion>().Index(d => d.OrgId).UseOptimisticConcurrency(true);
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ToolRun>();

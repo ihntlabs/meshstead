@@ -93,6 +93,7 @@ public static class Approvals
     public static string OwnerLeft(string name) => $"{name} is no longer in this room.";
     /// <summary>The words the model is given for a call declined because its room was archived.</summary>
     public const string RoomArchived = "This room is archived, so this was not run.";
+    public const string RoomGone = "This room is being deleted, so this was not run.";
 
     private static readonly ApprovalOutcome Nothing = new(ApprovalAnswer.NotFound, null, null, null);
 
@@ -349,8 +350,9 @@ public static class ToolApprovalNeededHandler
             var refusal =
                 record.Mode != TurnMode.Required ? Approvals.OptionalTurn
                 : cannot is not null ? cannot
-                // Before any cover is looked up: an allowance or a standing rule never sends a call in an archived room.
+                // Before any cover is looked up: an allowance or a standing rule never sends a call in an archived room, or one being deleted.
                 : room is { Archived: true } ? Approvals.RoomArchived
+                : room is { Gone: true } ? Approvals.RoomGone
                 : speakerLeft ? Approvals.OwnerLeft((await session.LoadAsync<Person>(record.Speaker, ct))?.DisplayName ?? "Someone")
                 : Scope.TryParse(msg.Target, out var target) && target.Kind == ScopeKind.Person && target != Scope.Person(new PersonId(record.Speaker))
                     ? Approvals.SomeoneElses

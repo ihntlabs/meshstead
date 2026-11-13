@@ -705,6 +705,113 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await RoomAsync(org.Room)).ShouldBeNull();
     }
 
+    /// <summary>DELETE as <paramref name="person"/> with nothing tracked: for a test that runs another tracked call meanwhile.</summary>
+    private async Task<(int Status, RoomDeletionView? View)> PlainDeleteAsync(Guid person, Guid room)
+    {
+        var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Delete.Url($"/api/rooms/{room}"); s.IgnoreStatusCode(); });
+        var status = r.Context.Response.StatusCode;
+        return (status, status == 202
+            ? JsonSerializer.Deserialize<RoomDeletionView>(await r.ReadAsTextAsync(), new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            : null);
+    }
+
+    [Fact]
+    public async Task two_closing_steps_at_once_leave_the_record_as_the_first_to_commit_wrote_it()
+    {
+        var org = await OrgAsync();
+        var emptied = await f.CreateSharedRoomAsync(org.Owner, "Empty", [org.Owner, org.Member], ["jules"]);
+        await f.SeedListAsync(org.Id, $"room:{emptied}", "Groceries", org.Owner, "milk");
+        var roomKey = CheckpointTestData.RoomKey(emptied);
+
+        // One closing step has read the record and what it counts, and is held at its commit.
+        var held = f.CommitFailure.HoldNextCommit(u => u.AllChangedFor<RoomDeletion>().Any(d => d.CompletedAt != null));
+        (await PlainDeleteAsync(org.Owner, emptied)).Status.ShouldBe(202);
+        await held.Reached;
+
+        // The other runs whole, and completes the room.
+        await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(new DeleteRoom(emptied));
+        var completed = (await DeletionAsync(emptied)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+        f.Clock.Advance(TimeSpan.FromMinutes(5));
+
+        // The first goes on from a record that is out of date: its commit is refused, whole, and it is tried again later.
+        held.Release();
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (!f.Logs.Entries.Any(e => e.Contains($"Erasing deleted room {emptied} failed on attempt 1")))
+        {
+            DateTime.UtcNow.ShouldBeLessThan(until, "the held commit was not refused: it wrote over the record");
+            await Task.Delay(50);
+        }
+
+        var record = (await DeletionAsync(emptied)).ShouldNotBeNull();
+        record.CompletedAt.ShouldBe(completed);
+        (record.Chats, record.Lists, record.StandingApprovals).ShouldBe((0, 1, 0));
+        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey], "the refused commit sent nothing");
+    }
+
+    [Fact]
+    public async Task two_deletes_at_the_same_moment_answer_the_same()
+    {
+        var org = await OrgAsync();
+        var held = f.CommitFailure.HoldNextCommit(u => u.AllChangedFor<RoomDeletion>().Any());
+        var first = PlainDeleteAsync(org.Owner, org.Room);
+        await held.Reached;
+
+        // A second delete gets in while the first is between its read and its commit.
+        f.Clock.Advance(TimeSpan.FromSeconds(30));
+        var second = await DeleteAsync(org.Owner, org.Room);
+        held.Release();
+        var lost = await first;
+
+        second.Status.ShouldBe(202);
+        lost.Status.ShouldBe(202, "the delete that lost the race answers as the one that won");
+        lost.View.ShouldNotBeNull().RequestedAt.ShouldBe(second.View.RequestedAt);
+        await using var q = f.Query();
+        (await q.Query<RoomDeletion>().CountAsync()).ShouldBe(1);
+        (await AuditAsync(org.Room)).Count(a => a.Kind == RoomEventKind.Deleted).ShouldBe(1);
+        (await RoomAsync(org.Room)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task two_chats_that_slip_in_after_the_room_is_gone_are_both_erased_by_the_sweep()
+    {
+        var org = await OrgAsync();
+        var answer = await DeleteAsync(org.Owner, org.Room);
+        answer.Status.ShouldBe(202);
+
+        Guid[] stragglers = [Guid.NewGuid(), Guid.NewGuid()];
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            foreach (var id in stragglers)
+                session.Events.StartStream<ConversationThread>(id, new ThreadStarted(id, org.Room, org.Id, "Late", org.Owner));
+            await session.SaveChangesAsync();
+        }
+
+        async Task<int> SweepsScheduledAsync() =>
+            (await f.Host.GetRuntime().Storage.Admin.AllIncomingAsync())
+                .Count(e => e.Status == EnvelopeStatus.Scheduled && e.MessageType == "meshstead.room.delete.v1");
+        var sweepsBefore = await SweepsScheduledAsync();
+        sweepsBefore.ShouldBeGreaterThan(0, "the erase's last commit scheduled the sweep");
+
+        // The sweep takes one chat, and looks again later.
+        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+
+        async Task<int> LeftAsync()
+        {
+            await using var left = f.Query();
+            var n = 0;
+            foreach (var id in stragglers) if (await left.Events.FetchStreamStateAsync(id) is not null) n++;
+            return n;
+        }
+        (await LeftAsync()).ShouldBe(1, "one sweep takes one chat");
+        (await SweepsScheduledAsync()).ShouldBeGreaterThan(sweepsBefore, "the sweep that found a late chat looks again later");
+
+        // Twelve minutes more: the next takes the other.
+        await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(new DeleteRoom(org.Room));
+        (await LeftAsync()).ShouldBe(0);
+        await using var q = f.Query();
+        foreach (var id in stragglers) (await q.LoadAsync<ConversationThread>(id)).ShouldBeNull();
+    }
+
     [Fact]
     public async Task a_room_is_erased_while_the_sandbox_is_down()
     {
