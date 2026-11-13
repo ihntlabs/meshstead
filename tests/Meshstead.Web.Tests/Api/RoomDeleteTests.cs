@@ -86,6 +86,13 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         public bool IsCompleted() => _seen;
     }
 
+    /// <summary>
+    /// How many <typeparamref name="T"/> a tracked session scheduled for later: each envelope once, however many records it has.
+    /// A failed delivery's retry is not one (its record is made before it is rescheduled).
+    /// </summary>
+    private static int ScheduledCount<T>(ITrackedSession tracked) =>
+        tracked.Scheduled.RecordsInOrder().Where(r => r.Message is T).Select(r => r.Envelope!.Id).Distinct().Count();
+
     private async Task<RoomDeletion?> DeletionAsync(Guid room)
     {
         await using var q = f.Query();
@@ -351,6 +358,10 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         }
         // Only the room's own workspace is asked to go: whole, once (the second ask is the sweep's).
         f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey]);
+        // The closing step schedules the sweep and the workspace's second removal once each; taking a chat schedules nothing
+        // (each chat here was closed by this erase, with the room not yet complete).
+        ScheduledCount<DeleteRoom>(answer.Tracked).ShouldBe(1);
+        ScheduledCount<RemoveWorkspace>(answer.Tracked).ShouldBe(1);
 
         // What stays: the records of what was done, each person's other things, the people and the agents.
         var deletion = (await DeletionAsync(org.Room)).ShouldNotBeNull();
@@ -872,11 +883,51 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         // Twelve minutes on.
-        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        var sweep = await answer.Tracked.PlayScheduledMessagesAsync(Wait);
 
         await using var q = f.Query();
         (await q.Events.FetchStreamStateAsync(straggler)).ShouldBeNull();
         (await q.LoadAsync<ConversationThread>(straggler)).ShouldBeNull();
+        (await q.LoadAsync<ThreadDeletion>(straggler)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+        // The sweep that took a late chat looks again later, once: that chat's erase does not come back to a room that is gone.
+        sweep.Sent.MessagesOf<DeleteThread>().ShouldHaveSingleItem().ThreadId.ShouldBe(straggler);
+        ScheduledCount<DeleteRoom>(sweep).ShouldBe(1);
+    }
+
+    /// <summary>
+    /// The sweep's step that takes a late chat returns the chat's <see cref="DeleteThread"/> and the next sweep. When its commit
+    /// fails, neither goes out (both were in that commit's outbox), the chat is left as it was, and tried again it takes the chat.
+    /// </summary>
+    [Fact]
+    public async Task a_failed_sweep_commit_sends_nothing_and_takes_the_late_chat_when_tried_again()
+    {
+        var org = await OrgAsync();
+        (await DeleteAsync(org.Owner, org.Room)).Status.ShouldBe(202);
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+        var straggler = Guid.NewGuid();
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Events.StartStream<ConversationThread>(straggler, new ThreadStarted(straggler, org.Room, org.Id, "Late", org.Owner));
+            await session.SaveChangesAsync();
+        }
+        // The commit that closes the late chat and stores its record is the one that fails, once.
+        f.CommitFailure.ArmDocuments<ThreadDeletion>();
+
+        var failed = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().WaitForCondition(new FirstRetry())
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(c => c.SendAsync(new DeleteRoom(org.Room)).AsTask()));
+
+        f.CommitFailure.Fired.ShouldBe(1, "the sweep's commit was the one that failed");
+        f.Logs.Entries.ShouldContain(e => e.Contains($"Erasing deleted room {org.Room} failed on attempt 1"));
+        failed.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty("the chat's erase was in the failed commit's outbox");
+        ScheduledCount<DeleteRoom>(failed).ShouldBe(0, "so was the next sweep");
+        (await ThreadDeletionAsync(straggler)).ShouldBeNull();
+
+        // Control: tried again, it takes the chat, and looks again later once.
+        var retried = await failed.PlayScheduledMessagesAsync(Wait);
+        retried.Sent.MessagesOf<DeleteThread>().ShouldHaveSingleItem().ThreadId.ShouldBe(straggler);
+        ScheduledCount<DeleteRoom>(retried).ShouldBe(1);
+        await using var q = f.Query();
+        (await q.Events.FetchStreamStateAsync(straggler)).ShouldBeNull();
         (await q.LoadAsync<ThreadDeletion>(straggler)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
     }
 
@@ -902,6 +953,9 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
 
         answer.Status.ShouldBe(202);
         (await RoomAsync(org.Room)).ShouldBeNull();
+        // Twice, once each: taking the chat that was closed already (its erase may finish with the room not yet marked), and
+        // the closing step's sweep. Taking the chat this erase closed schedules nothing.
+        ScheduledCount<DeleteRoom>(answer.Tracked).ShouldBe(2);
         var records = await ThreadDeletionsAsync(org.Room);
         records.Select(r => r.Id).ShouldBe([org.Thread, second], ignoreOrder: true);
         records.ShouldAllBe(r => r.CompletedAt != null);
@@ -999,6 +1053,66 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         record.CompletedAt.ShouldBe(completed);
         (record.Chats, record.Lists, record.StandingApprovals).ShouldBe((0, 1, 0));
         f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey], "the refused commit sent nothing");
+    }
+
+    /// <summary>
+    /// A delete asked for again commits its re-send (<see cref="RoomDeletion.ResentAt"/>) while the erase's closing step, which
+    /// read the record before it, is held at its commit. The step stores the record in the session that read it, so the store
+    /// is version-checked: its whole commit loses, writes nothing over the re-send and sends nothing, and the record is
+    /// completed once, by a later delivery.
+    /// </summary>
+    [Fact]
+    public async Task a_closing_step_held_while_a_repeated_delete_commits_loses_whole_and_the_record_completes_once()
+    {
+        var org = await OrgAsync();
+        var emptied = await f.CreateSharedRoomAsync(org.Owner, "Empty", [org.Owner, org.Member], ["jules"]);
+        await f.SeedListAsync(org.Id, $"room:{emptied}", "Groceries", org.Owner, "milk");
+        var roomKey = CheckpointTestData.RoomKey(emptied);
+
+        // The erase's closing step has read the record and what it counts, and is held at its commit.
+        var held = f.CommitFailure.HoldNextCommit(u => u.AllChangedFor<RoomDeletion>().Any(d => d.CompletedAt != null));
+        (await PlainDeleteAsync(org.Owner, emptied)).Status.ShouldBe(202);
+        await held.Reached;
+
+        // Past the budget the delete is asked for again, and its re-send commits. The erase it sends fails at its own closing
+        // step (a refused write, armed after the held commit had started, so not its), leaving the re-send as the only change.
+        f.Clock.Advance(PastTheBudget);
+        f.CommitFailure.ArmUpdate(o => o is RoomDeletion { CompletedAt: not null });
+        var again = await DeleteAsync(org.Owner, emptied, until: new FirstRetry());
+        again.Status.ShouldBe(202);
+        again.Tracked.Sent.MessagesOf<DeleteRoom>().ShouldHaveSingleItem();
+        var resent = (await DeletionAsync(emptied)).ShouldNotBeNull().ResentAt.ShouldNotBeNull();
+
+        // The held step goes on, from a record that is out of date.
+        var lost = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().WaitForCondition(new DeleteRoomHandled())
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ =>
+            {
+                held.Release();
+                return Task.CompletedTask;
+            }));
+
+        var record = (await DeletionAsync(emptied)).ShouldNotBeNull();
+        record.ResentAt.ShouldBe(resent, "the lost commit wrote nothing over the re-send");
+        record.CompletedAt.ShouldBeNull();
+        (record.Lists, record.StandingApprovals).ShouldBe((0, 0));
+        (await RoomAsync(emptied)).ShouldNotBeNull("the lost commit deleted nothing");
+        f.Logs.Entries.ShouldContain(e => e.Contains($"Erasing deleted room {emptied} failed on attempt 1: ") && e.Contains("ConcurrencyException"));
+        lost.Sent.MessagesOf<RemoveWorkspace>().ShouldBeEmpty("the lost commit's messages were in its outbox");
+        ScheduledCount<RemoveWorkspace>(lost).ShouldBe(0);
+        ScheduledCount<DeleteRoom>(lost).ShouldBe(0);
+        f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
+
+        // Completed once: the next delivery finishes it, keeping the re-send's time; one more finds it complete.
+        f.CommitFailure.Disarm();
+        await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(new DeleteRoom(emptied));
+        record = (await DeletionAsync(emptied)).ShouldNotBeNull();
+        var completed = record.CompletedAt.ShouldNotBeNull();
+        record.ResentAt.ShouldBe(resent);
+        (record.Lists, record.StandingApprovals).ShouldBe((1, 0));
+        (await RoomAsync(emptied)).ShouldBeNull();
+        await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(new DeleteRoom(emptied));
+        (await DeletionAsync(emptied)).ShouldNotBeNull().CompletedAt.ShouldBe(completed);
+        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey]);
     }
 
     [Fact]
@@ -1305,6 +1419,11 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         f.Logs.Entries.ShouldContain(e => e.Contains($"Erasing deleted room {org.Room} failed on attempt 1"));
         f.Logs.Entries.ShouldNotContain(e => e.Contains("lost a race"));
         (await DeletionAsync(org.Room))!.CompletedAt.ShouldBeNull();
+        // The closing step's messages were in that commit's outbox: the workspace was not asked to go, now or later, and no
+        // sweep was scheduled. (Taking the chat, before, committed: its DeleteThread went out, and scheduled nothing.)
+        answer.Tracked.Sent.MessagesOf<RemoveWorkspace>().ShouldBeEmpty();
+        ScheduledCount<RemoveWorkspace>(answer.Tracked).ShouldBe(0);
+        ScheduledCount<DeleteRoom>(answer.Tracked).ShouldBe(0);
 
         // Control: tried again, it finishes.
         await answer.Tracked.PlayScheduledMessagesAsync(Wait);
