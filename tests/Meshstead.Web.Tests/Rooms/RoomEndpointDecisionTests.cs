@@ -1,5 +1,6 @@
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;
 using Meshstead.Web.Setup;
@@ -96,5 +97,168 @@ public class RoomEndpointDecisionTests
         notice.ThreadId.ShouldBeNull();
         notice.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
         notice.People.ShouldBe([member, owner], ignoreOrder: true);
+    }
+
+    private static Room SharedRoom(Person owner, params Guid[] people) => new()
+    {
+        Id = Guid.NewGuid(), OrgId = owner.OrgId, Kind = RoomKind.Shared, Name = "Room", Owner = owner.Id, People = [.. people],
+    };
+
+    private static Person Owner() => new() { Id = Guid.NewGuid(), OrgId = Guid.NewGuid() };
+
+    [Fact]
+    public void archiving_an_archived_room_changes_and_sends_nothing()
+    {
+        var owner = Owner();
+        var earlier = Now.AddDays(-3);
+        var by = Guid.NewGuid();
+        var room = SharedRoom(owner, Guid.NewGuid());
+        room.ArchivedAt = earlier;
+        room.ArchivedBy = by;
+
+        var (change, messages) = ArchiveRoomEndpoint.Post(room, owner, new FixedClock());
+
+        change.ShouldBeNull();
+        messages.ShouldBeEmpty();
+        (room.ArchivedAt, room.ArchivedBy).ShouldBe((earlier, by));
+    }
+
+    [Fact]
+    public void archiving_notes_stops_the_workspace_and_tells_the_room()
+    {
+        var owner = Owner();
+        var member = Guid.NewGuid();
+        var room = SharedRoom(owner, member);
+
+        var (change, messages) = ArchiveRoomEndpoint.Post(room, owner, new FixedClock());
+
+        change.ShouldNotBeNull().Room.ShouldBeSameAs(room);
+        change.IsNew.ShouldBeFalse();
+        (room.ArchivedAt, room.ArchivedBy).ShouldBe((Now, owner.Id));
+        var audit = change.Audits.ShouldHaveSingleItem();
+        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.Archived, owner.Id, null, Now));
+        var notice = change.Notices.ShouldHaveSingleItem();
+        (notice.Kind, notice.Actor, notice.Subject, notice.At).ShouldBe((RoomEventKind.Archived, owner.Id, null, Now));
+
+        messages.Count.ShouldBe(3);
+        messages[0].ShouldBe(new RoomArchived(room.Id));
+        messages[1].ShouldBe(new StopWorkspace(WorkspaceKey.ForRoom(room.Id)));
+        var told = messages[2].ShouldBeOfType<LifecycleNotice>();
+        (told.Event, told.RoomId, told.ThreadId).ShouldBe(("roomChanged", room.Id, null));
+        told.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
+        told.People.ShouldBe([member, owner.Id], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void restoring_a_live_room_changes_and_sends_nothing()
+    {
+        var owner = Owner();
+        var room = SharedRoom(owner, Guid.NewGuid());
+
+        var (change, messages) = RestoreRoomEndpoint.Post(room, owner, new FixedClock());
+
+        change.ShouldBeNull();
+        messages.ShouldBeEmpty();
+        room.Archived.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void restoring_notes_and_tells_the_room()
+    {
+        var owner = Owner();
+        var member = Guid.NewGuid();
+        var room = SharedRoom(owner, member);
+        room.ArchivedAt = Now.AddDays(-1);
+        room.ArchivedBy = owner.Id;
+
+        var (change, messages) = RestoreRoomEndpoint.Post(room, owner, new FixedClock());
+
+        change.ShouldNotBeNull().Room.ShouldBeSameAs(room);
+        (room.ArchivedAt, room.ArchivedBy).ShouldBe((null, null));
+        var audit = change.Audits.ShouldHaveSingleItem();
+        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.Restored, owner.Id, null, Now));
+        change.Notices.ShouldHaveSingleItem().Kind.ShouldBe(RoomEventKind.Restored);
+        var told = messages.ShouldHaveSingleItem().ShouldBeOfType<LifecycleNotice>();
+        (told.Event, told.RoomId).ShouldBe(("roomChanged", room.Id));
+        told.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
+        told.People.ShouldBe([member, owner.Id], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void handing_to_the_current_owner_changes_nothing()
+    {
+        var owner = Owner();
+        var room = SharedRoom(owner, owner.Id);
+
+        var (change, notice) = TransferRoomEndpoint.Put(new TransferRoom(owner.Id), room, owner, new FixedClock());
+
+        change.ShouldBeNull();
+        notice.ShouldBeNull();
+        room.Owner.ShouldBe(owner.Id);
+    }
+
+    [Fact]
+    public void handing_on_notes_the_hand_over_and_tells_the_room()
+    {
+        var owner = Owner();
+        var member = Guid.NewGuid();
+        var room = SharedRoom(owner, owner.Id, member);
+
+        var (change, notice) = TransferRoomEndpoint.Put(new TransferRoom(member), room, owner, new FixedClock());
+
+        room.Owner.ShouldBe(member);
+        change.ShouldNotBeNull().Room.ShouldBeSameAs(room);
+        var audit = change.Audits.ShouldHaveSingleItem();
+        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.OwnerChanged, owner.Id, member, Now));
+        var shown = change.Notices.ShouldHaveSingleItem();
+        (shown.Kind, shown.Actor, shown.Subject).ShouldBe((RoomEventKind.OwnerChanged, owner.Id, member));
+        notice.ShouldNotBeNull().Event.ShouldBe("roomChanged");
+        notice.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
+        notice.People.ShouldBe([owner.Id, member], ignoreOrder: true);
+    }
+
+    private static TransferTarget Roles(params (Guid Person, OrgRole Role)[] roles) =>
+        new(roles.ToDictionary(r => new PersonId(r.Person), r => r.Role));
+
+    [Fact]
+    public void a_target_who_may_not_own_is_a_400()
+    {
+        var owner = Owner();
+        var member = Guid.NewGuid();
+        var guest = Guid.NewGuid();
+        var outsider = Guid.NewGuid();
+        var room = SharedRoom(owner, owner.Id, member, guest);
+
+        void Refused(Guid person, TransferTarget target) =>
+            TransferRoomEndpoint.Validate(new TransferRoom(person), room, target).ShouldBeOfType<ProblemHttpResult>().ProblemDetails
+                .ShouldSatisfyAllConditions(p => p.Status.ShouldBe(400), p => p.Title.ShouldBe(TransferRoomEndpoint.CannotOwnTitle));
+
+        Refused(guest, Roles((guest, OrgRole.Guest)));           // in the room, but a guest
+        Refused(outsider, Roles((outsider, OrgRole.Member)));    // an owner-grade role, but not in the room
+        Refused(member, Roles());                                // in the room, but no role was found (missing, or in another org)
+
+        // Control: in the room and not a guest.
+        (TransferRoomEndpoint.Validate(new TransferRoom(member), room, Roles((member, OrgRole.Member))) is WolverineContinue).ShouldBeTrue();
+        (TransferRoomEndpoint.Validate(new TransferRoom(member), room, Roles((member, OrgRole.Admin))) is WolverineContinue).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void the_agents_are_stored_distinct()
+    {
+        var owner = Owner();
+        var member = Guid.NewGuid();
+        var room = SharedRoom(owner, member);
+        room.Agents = ["old"];
+
+        var (change, notice) = SetRoomAgentsEndpoint.Put(new RoomAgents { "b", "a", "b", "a" }, room, owner, new FixedClock());
+
+        room.Agents.ShouldBe(["b", "a"]);
+        change.Room.ShouldBeSameAs(room);
+        var audit = change.Audits.ShouldHaveSingleItem();
+        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.AgentsChanged, owner.Id, null, Now));
+        change.Notices.ShouldBeEmpty();
+        notice.Event.ShouldBe("roomChanged");
+        notice.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
+        notice.People.ShouldBe([member, owner.Id], ignoreOrder: true);
     }
 }

@@ -117,4 +117,73 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             ask.Chats.ShouldBe(0);
         }
     }
+
+    private const string PersonTable = "mt_doc_person";
+
+    /// <summary>The loader's answer for a hand-over to <paramref name="target"/>, and every command it ran.</summary>
+    private async Task<(IResult Result, Room? Room, Person Caller, TransferTarget Target, QueryCounter Reads)> TransferLoadAsync(Guid room, Guid person, Guid target)
+    {
+        var reads = new QueryCounter();
+        await using var q = f.Query();
+        q.Logger = reads;
+        var (result, loaded, caller, found) = await TransferRoomEndpoint.LoadAsync(room, new TransferRoom(target), Principal(person), q, CancellationToken.None);
+        return (result, loaded, caller, found, reads);
+    }
+
+    [Fact]
+    public async Task a_refused_transfer_reads_no_target()
+    {
+        var org = await OrgAsync();
+
+        // Both name the owner, a valid non-guest member of the room, as the target.
+        var (member, memberRoom, memberCaller, memberTarget, memberReads) = await TransferLoadAsync(org.Room, org.Member, org.Owner);
+        var (outsider, outsiderRoom, outsiderCaller, outsiderTarget, outsiderReads) = await TransferLoadAsync(org.Room, org.Outsider, org.Owner);
+
+        member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
+        outsider.ShouldBeOfType<NotFound>();
+        foreach (var (who, room, caller, target, reads) in new[]
+                 {
+                     (org.Member, memberRoom, memberCaller, memberTarget, memberReads),
+                     (org.Outsider, outsiderRoom, outsiderCaller, outsiderTarget, outsiderReads),
+                 })
+        {
+            room.ShouldBeNull("a refusal is not handed the room");
+            caller.Id.ShouldBe(who);
+            target.Roles.ShouldBeEmpty("a refusal is handed no target");
+            // What it read, not only what it holds: the gate read the caller and the room, and nothing looked up the target.
+            reads.Bound(who).ShouldBeTrue("the gate reads the caller");
+            reads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
+            reads.Bound(org.Owner).ShouldBeFalse("the target is read only once the gate has allowed the caller");
+        }
+
+        // Control: the owner is let through, and the target is read (as a person) and holds its role.
+        var (allowed, room2, caller2, target2, ownerReads) = await TransferLoadAsync(org.Room, org.Owner, org.Member);
+        (allowed is WolverineContinue).ShouldBeTrue();
+        room2.ShouldNotBeNull().Id.ShouldBe(org.Room);
+        caller2.Id.ShouldBe(org.Owner);
+        ownerReads.Touched(PersonTable).ShouldBeTrue();
+        ownerReads.Bound(org.Member).ShouldBeTrue("once allowed, the target is read");
+        target2.Roles.ShouldBe(new Dictionary<PersonId, OrgRole> { [new PersonId(org.Member)] = OrgRole.Member });
+    }
+
+    [Fact]
+    public async Task a_transfer_target_who_is_missing_or_in_another_org_holds_no_role()
+    {
+        var org = await OrgAsync();
+        var elsewhere = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Store(new Person { Id = elsewhere, OrgId = Guid.NewGuid(), Role = OrgRole.Admin });
+            await s.SaveChangesAsync();
+        }
+
+        var (missingResult, _, _, missing, _) = await TransferLoadAsync(org.Room, org.Owner, Guid.NewGuid());
+        var (elsewhereResult, _, _, other, otherReads) = await TransferLoadAsync(org.Room, org.Owner, elsewhere);
+
+        (missingResult is WolverineContinue).ShouldBeTrue("the gate allowed the owner: only the target is empty");
+        (elsewhereResult is WolverineContinue).ShouldBeTrue();
+        missing.Roles.ShouldBeEmpty("no such person");
+        otherReads.Bound(elsewhere).ShouldBeTrue("control: the person was read");
+        other.Roles.ShouldBeEmpty("a person of another org has no role here");
+    }
 }

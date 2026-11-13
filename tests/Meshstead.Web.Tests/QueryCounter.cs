@@ -12,6 +12,7 @@ namespace Meshstead.Web.Tests;
 public sealed class QueryCounter : IMartenSessionLogger
 {
     private readonly List<string> _texts = [];
+    private readonly List<object?> _values = [];
 
     public int Commands { get; private set; }
 
@@ -28,6 +29,12 @@ public sealed class QueryCounter : IMartenSessionLogger
         return _texts.Any(name.IsMatch);
     }
 
+    /// <summary>
+    /// Whether some command run was handed <paramref name="value"/> as a parameter: a row looked up by that id (a table
+    /// name cannot say which of the rows of one table was read).
+    /// </summary>
+    public bool Bound(object value) => _values.Any(v => Equals(v, value));
+
     public void LogSuccess(NpgsqlCommand command) => Record(command);
     public void LogFailure(NpgsqlCommand command, Exception ex) => Record(command);
     public void LogSuccess(NpgsqlBatch batch) => Record(batch);
@@ -41,11 +48,16 @@ public sealed class QueryCounter : IMartenSessionLogger
     {
         Commands++;
         _texts.Add(command.CommandText);
+        foreach (NpgsqlParameter p in command.Parameters) _values.Add(p.Value);
     }
 
     private void Record(NpgsqlBatch batch)
     {
         Commands++;
-        foreach (var command in batch.BatchCommands) _texts.Add(command.CommandText);
+        foreach (var command in batch.BatchCommands)
+        {
+            _texts.Add(command.CommandText);
+            foreach (NpgsqlParameter p in command.Parameters) _values.Add(p.Value);
+        }
     }
 }

@@ -1,10 +1,10 @@
 using System.Security.Claims;
 using Marten;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
-using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Lifecycle;
@@ -15,26 +15,27 @@ public sealed class RoomAgents : List<string>;
 public static class SetRoomAgentsEndpoint
 {
     /// <summary>
-    /// Replaces a shared room's agents, behind <see cref="RoomAccess.ManagedRoomAsync"/> (the owner or any admin; 403 for
-    /// another member, 404 for anyone else and for a private room). 400 when it names an agent that does not exist in the
-    /// room's org. Audited as <see cref="RoomEventKind.AgentsChanged"/> and announced with
-    /// <see cref="HubRoomNotifier.RoomChanged"/>. 204.
+    /// The managed-room gate (<see cref="RoomAccess.ManagedAsync"/>): the owner, or any admin of the room's org. Anything but
+    /// a continue stops here, as an empty 403 (another member) or 404 (anyone else, a private room).
     /// </summary>
-    [WolverinePut("/api/rooms/{roomId}/agents")]
-    public static async Task<(IResult, OutgoingMessages)> Put(Guid roomId, RoomAgents agents, ClaimsPrincipal user, IDocumentSession session,
-        TimeProvider clock, CancellationToken ct)
+    public static Task<(IResult, Room?, Person)> LoadAsync(Guid roomId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct) =>
+        session.ManagedAsync(roomId, user, ct);
+
+    /// <summary>After the gate: 400 when the body names an agent that does not exist in the caller's org (a query, so it stays here).</summary>
+    public static async Task<IResult> ValidateAsync(RoomAgents agents, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        await RoomRules.CheckAgentsAsync(session, caller.OrgId, agents, ct) is { } problem
+            ? Results.Problem(statusCode: 400, title: problem)
+            : WolverineContinue.Result();
+
+    /// <summary>
+    /// Replaces a shared room's agents (each once), audited as <see cref="RoomEventKind.AgentsChanged"/> and announced with
+    /// <see cref="LifecycleNotice.RoomChanged"/>, in the endpoint's one commit. 204.
+    /// </summary>
+    [WolverinePut("/api/rooms/{roomId}/agents"), EmptyResponse]
+    public static (RoomChange, LifecycleNotice) Put(RoomAgents agents, [NotBody] Room room, [NotBody] Person caller, TimeProvider clock)
     {
-        var none = new OutgoingMessages();
-        var caller = await session.LoadCallerAsync(user, ct);
-        var (gate, room) = await session.ManagedRoomAsync(roomId, caller, ct);
-        if (room is null) return (gate.Refusal(), none);
-
-        if (await RoomRules.CheckAgentsAsync(session, caller.OrgId, agents, ct) is { } problem)
-            return (Results.Problem(statusCode: 400, title: problem), none);
-
         room.Agents = agents.Distinct().ToList();
-        session.Store(room);
-        RoomRecords.Note(session, room, RoomEventKind.AgentsChanged, caller.Id, null, clock.GetUtcNow());
-        return (Results.NoContent(), [new LifecycleNotice(HubRoomNotifier.RoomChanged, room.Id, null, HubRoomNotifier.Audience(room, room.People))]);
+        return (RoomChange.Of(room).Noted(RoomEventKind.AgentsChanged, caller.Id, null, clock.GetUtcNow()),
+            LifecycleNotice.RoomChanged(room, room.People));
     }
 }

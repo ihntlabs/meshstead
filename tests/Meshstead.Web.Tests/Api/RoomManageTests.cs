@@ -531,6 +531,33 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         tracked.Sent.MessagesOf<LifecycleNotice>().ShouldBeEmpty("the open pages are told only after a commit that happened");
     }
 
+    /// <summary>
+    /// A hand-over whose audit insert (the store is unusable: 500) or room save (a lost race: 409) fails stores nothing (not the
+    /// owner, not the audit, not the notice) and tells no one: the room and its records are one commit, in either order.
+    /// </summary>
+    [Theory]
+    [InlineData("the audit", 500)]
+    [InlineData("the room", 409)]
+    public async Task a_hand_over_that_fails_to_commit_changes_nothing_and_tells_no_one(string failing, int expected)
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+        var audits = (await AuditAsync(id)).Count;
+        var notices = (await NoticesAsync(id)).Count;
+
+        if (failing == "the audit") f.CommitFailure.ArmInsert(d => d is RoomAudit { Kind: RoomEventKind.OwnerChanged });
+        else f.CommitFailure.ArmDocuments<Room>();
+        (int Status, string? Title) result = default;
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
+            (Func<IMessageContext, Task>)(async _ => result = await TransferAsync(org.Owner, id, org.Member)));
+
+        result.Status.ShouldBe(expected);
+        (await RoomAsync(id)).Owner.ShouldBe(org.Owner);
+        (await AuditAsync(id)).Count.ShouldBe(audits);
+        (await NoticesAsync(id)).Count.ShouldBe(notices);
+        tracked.Sent.MessagesOf<LifecycleNotice>().ShouldBeEmpty("the open pages are told only after a commit that happened");
+    }
+
     [Fact]
     public async Task a_stale_rename_is_refused_not_merged()
     {
