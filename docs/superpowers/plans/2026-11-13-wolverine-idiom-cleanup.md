@@ -261,9 +261,16 @@ The existing three stay, because they are used by:
 33. **Tasks 11-12:** `DeleteRoomHandler.RetireAsync` is the second `ThreadDeletion` writer and is safe only because it takes the chat lock before its store: keep the `FetchForExclusiveWriting` before the `LoadAsync<ThreadDeletion>`/`Store` when the commit moves to the framework, or the chat delete gains a real lost-race path (a duplicate key at its insert, answered 500).
 34. **Task 10, thread side:** the asked-again branch is now `Delete`'s first statement and its pure test passes a null session; Task 10's `session.Store(asked)` will touch the session, so update `a_delete_asked_again_answers_only_who_may_hear` (stub the session, or split the "inside the window" rows from the store). The raced path must keep sending nothing; Task 8's fixed test pins that.
 
+35. **A policy behind a gate needs its own rows.** Where an `[Authorize(Policy = ...)]` route gains or keeps a room gate, give the policy a refusal row for a caller the gate alone would allow, and one it would answer differently: the non-admin owner (200 without the policy) and the outsider (404 without it). Name the mutation "drop the attribute". Applies to Task 14 and Task 15 if they run.
+36. **A filter line you touch needs a sibling it must exclude.** For every rewritten `Where` that scopes a list (to a room, an org or a thread), seed one row the filter must drop (another room's chat, a private room's chat) before asserting the exact set. Name the widening mutation.
+37. **Pin the order of a list the client renders as sent.** No `ignoreOrder` where the endpoint sorts.
+38. **Task 10:** `ResentAt` must not reach `GET /api/admin/thread-deletions`. The guard is `the_deletion_list_keeps_its_json`'s exact-names assertion: do not add the field to `ThreadDeletionRow`; seed one of that test's rows with `ResentAt` set; name the mutation "`ThreadDeletionRow` gains `ResentAt`".
+39. **N+1 rules are pinned at the caller.** A reader- or service-level one-query test cannot see a loop in the endpoint that calls it: call the endpoint method directly on a `QueryCounter` session and name that test for the mutation.
+40. **Harness:** a fresh scratch worktree per mutation gets its own remote folder and therefore a full build, which sidesteps the stale-mtime problem (rsync keeps old mtimes, so a reused scratch folder can keep the previous mutation's binary). Remove `~/remote-tests/<prefix>-*` afterwards.
+
 ## Review Focus
 
-1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it.
+1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it. On a policy-guarded route behind the managed gate, the gate's 403 for a member hides the policy's 403: the policy needs refusal rows for callers the gate would allow (the non-admin owner) or answer 404 (an outsider).
 2. **The gate cannot be talked past.** A request that adds `?gate=Allowed`, or a JSON body for a bodyless route, changes nothing. This is the class Fable found. Covered by:
    - Task 3: `a_query_string_cannot_open_the_gate`, proven able to fail by spike S1 (vi);
    - Task 1: the refusal row that sends a `Room` body to `POST archive`;
@@ -965,7 +972,7 @@ The `clearWorkspace` 400 stays in the endpoint method: after the gate, before th
 
 **Files:**
 - Modify those files.
-- Move `QueryCounter` (`tests/…/Leak/ReaderPrefilterTests.cs:284`) to `tests/Meshstead.Web.Tests/QueryCounter.cs`.
+- Move `QueryCounter` (`tests/…/Leak/ReaderPrefilterTests.cs:284`) to `tests/Meshstead.Web.Tests/QueryCounter.cs`. (DONE in Task 4; the brief's test line numbers are stale: `ChatDeleteTests:707-719` is now about `:764-791`, `RoomManageTests:440` about `:495`.)
 - Tests: `ChatDeleteTests:472,707-719`, `RoomManageTests.cs:440`, `Leak/ReaderPrefilterTests.cs`.
 
 **Interfaces:**
@@ -995,7 +1002,7 @@ public sealed record ThreadDeletionRow(Guid Id, Guid OrgId, Guid RoomId, Guid Re
 - [ ] **Step 2: failing test.** `counting_many_threads_messages_is_one_query`: three threads with 2, 0 and 5 messages, read through a `QueryCounter` session. Expected: `{2, 0, 5}` in one query. It fails to compile.
 - [ ] **Step 3: implement.** If Marten rejects that `GroupBy` shape at run time, select the thread ids and count in memory. That is still one query. Record the ruling.
 - [ ] **Step 4: codegen and read** `GET_api_admin_rooms_roomId_threads.cs`.
-- [ ] **Step 5: run** the named tests, `ReadPathTests`, the pins and the full Web suite: all PASS. Mutation: count per thread again. The one-query test goes red. Map `kind` through `.ToString().ToLowerInvariant()`: the JSON pin goes red.
+- [ ] **Step 5: run** the named tests, `ReadPathTests`, the pins and the full Web suite: all PASS. Mutation: count per thread again. The endpoint-level `GateLoaderTests` `Get` test goes red; the reader-level one-query test cannot see a caller (Task 9's review, note 26/39). Map `kind` through `.ToString().ToLowerInvariant()`: the JSON pin goes red.
 - [ ] **Step 6: commit:** `refactor(admin): the admin chat list uses the managed gate and one count; audit lists answer views`.
 
 ### Task 10 [Sonnet] (BEHAVIOUR CHANGE; needs the owner's yes; independent of later tasks): Bound the re-sent erase
