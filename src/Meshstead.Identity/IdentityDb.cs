@@ -23,7 +23,7 @@ public sealed class IdentityDb(DbContextOptions<IdentityDb> options)
         options.UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", Schema));
 }
 
-/// <summary>Lets <c>dotnet ef</c> build the context without starting the host.</summary>
+/// <summary>Lets <c>dotnet ef</c> build the context without starting the host: <c>dotnet ef migrations add &lt;Name&gt; --project src/Meshstead.Identity</c>.</summary>
 public sealed class IdentityDbDesignTimeFactory : IDesignTimeDbContextFactory<IdentityDb>
 {
     public IdentityDb CreateDbContext(string[] args)

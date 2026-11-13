@@ -26,6 +26,43 @@ public class IdentityMigrationPinTests(MeshsteadFixture f)
     [Fact]
     public void the_schema_is_identity() => IdentityDb.Schema.ShouldBe("identity");
 
+    private static readonly string[] IdentityTables =
+    [
+        "AspNetRoleClaims", "AspNetRoles", "AspNetUserClaims", "AspNetUserLogins", "AspNetUserPasskeys",
+        "AspNetUserRoles", "AspNetUserTokens", "AspNetUsers", "__EFMigrationsHistory",
+    ];
+
+    [Fact]
+    public async Task the_identity_schema_holds_exactly_the_tables_the_live_database_has()
+    {
+        await using var conn = new NpgsqlConnection(f.ConnectionString);
+        await conn.OpenAsync();
+        // Read from information_schema by literal schema name, so a renamed table or schema cannot move the test with it.
+        await using var cmd = new NpgsqlCommand("select table_name from information_schema.tables where table_schema = 'identity'", conn);
+        var tables = new List<string>();
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) tables.Add(reader.GetString(0));
+
+        tables.Order(StringComparer.Ordinal).ShouldBe(IdentityTables);
+    }
+
+    [Fact]
+    public async Task an_already_migrated_database_has_nothing_pending_and_migrating_again_changes_nothing()
+    {
+        // The fixture's database was migrated at host startup, so this is the state a deployed database is in at every restart.
+        using var scope = f.Host.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IdentityDb>();
+        (await db.Database.GetPendingMigrationsAsync()).ShouldBeEmpty();
+
+        await db.Database.MigrateAsync();
+
+        (await db.Database.GetAppliedMigrationsAsync()).ShouldBe([InitialMigration]);
+        await using var conn = new NpgsqlConnection(f.ConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = new NpgsqlCommand("""select count(*) from identity."__EFMigrationsHistory" """, conn);
+        ((long)(await cmd.ExecuteScalarAsync())!).ShouldBe(1);
+    }
+
     [Fact]
     public async Task the_startup_migration_recorded_itself_in_the_history_table_in_the_identity_schema()
     {

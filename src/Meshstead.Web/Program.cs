@@ -1,4 +1,3 @@
-using Meshstead.Identity;
 using System.Net;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.DataProtection;
@@ -13,6 +12,7 @@ using Marten;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Meshstead.Artifacts;
+using Meshstead.Identity;
 using Meshstead.Orgs;
 using Meshstead.Messages;
 using JasperFx.Events;
