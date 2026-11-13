@@ -281,6 +281,11 @@ The existing three stay, because they are used by:
 43. **A bound that silences a path hides the other guards on that path.** Wherever a later task adds a gate before an existing "sends nothing" or "writes nothing" assertion, every existing test of a *different* guard on the same path must be moved outside the new gate's reach, as I1 shows. Name a mutation of the other guard and run it.
 44. **Integration tests cannot stand on a time edge.** `TestClock` is the system clock plus an offset, so real time passes between two asks. Pin `>` versus `>=` with a pure test, and keep integration offsets at least a second away from the edge (`PastTheBudget = ResendAfter + 1 s`).
 
+45. **A returned-messages handler pins "a failed commit sends nothing" for every kind of message it returns,** not just one. For each message type the handler returns on the failing path, assert `Tracked.Sent.MessagesOf<T>()` empty, and `Tracked.Scheduled.MessagesOf<T>()` empty for delayed ones, after `until: new FirstRetry()`. The named mutation sends one of them on `new Wolverine.Runtime.MessageBus(runtime)` (non-transactional; add an `IWolverineRuntime` parameter). For Task 12 that is the room notices, `DeleteThread`, the delayed `DeleteRoom` and both `RemoveWorkspace`s.
+46. **Count delayed self-sends.** Task 12's `DeleteRoom.DelayedFor(SweepDelay)` (under `:136`'s condition and under `firstTime`) needs a test that sees it scheduled exactly once per step. A doubled one should fail by a count, not by a side effect that a second run happens to repeat. Name the mutation "scheduled twice".
+47. **R4 holds for Task 12 as written.** The generated `catch (System.Exception)` wraps `OperationCanceledException` exactly as an unfiltered hand-written catch does. `Executor` has no OCE rule, and `ClearAllAsync` runs before the retry is scheduled, so a failed commit's cascades are dropped. Task 12 does not need to re-prove this. It does need to read its own generated file and keep `=> throw …`.
+48. **Mutations that change a handler's signature** need no codegen in a fresh scratch worktree. It has no `Internal/Generated` folder, and the test host runs `Dynamic`. Never copy a Generated folder into a worktree whose handler signature you changed.
+
 ## Review Focus
 
 1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it. On a policy-guarded route behind the managed gate, the gate's 403 for a member hides the policy's 403: the policy needs refusal rows for callers the gate would allow (the non-admin owner) or answer 404 (an outsider).
@@ -1110,6 +1115,8 @@ public static class DeleteThreadHandler
 
   Restore both.
 - [ ] **Step 6: commit:** `refactor(lifecycle): the chat erase returns its messages and lets Wolverine commit; failures are redacted in OnException`.
+
+   (Task 11 as shipped, from its review: Step 5's first mutation: deleting `OnException` makes the stored exception the raw one, so `" exception: " && ThreadEraseFailedException` fails first ("lost a race" would be next); the second: an `OnException` that returns leaves no retry scheduled, so the tracked session times out waiting for `FirstRetry` (the delivery ends `MessageSucceeded`) and about ten tests go red after 60 s each: filter by method when running it. The outbox flush and a cancellation after `Handle` are now inside the redacting `try`: strictly more redaction, the same retry. Test line references are stale: use names. Step 2b: the commit-failure test also asserts nothing was sent or scheduled on the failed attempt.)
 
 ### Task 12 [Sonnet]: `DeleteRoomHandler` returns its messages, and the framework commits
 
