@@ -37,7 +37,7 @@ const line = (t: { startedAt: string; startedBy: string | null; messages: number
 // server declining to count for an admin who is not in the room, which is no counts (null) and not a failed read.
 const deleting = ref<string | null>(null)
 const loss = useQuery({
-  queryKey: computed(() => keys.lifecycle.threadLoss(deleting.value ?? '', false)),
+  queryKey: computed(() => keys.lifecycle.adminThreadLoss(deleting.value ?? '')),
   queryFn: async () => {
     try {
       return await threadLoss(deleting.value!)

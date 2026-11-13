@@ -73,6 +73,12 @@ export const keys = {
     root: () => ['lifecycle'] as const,
     /** What deleting one chat would lose, for one viewer and one workspace choice. */
     threadLoss: (id: string, workspace: boolean) => ['lifecycle', 'thread-loss', id, workspace] as const,
+    /**
+     * What deleting one chat would lose, as the admin page reads it. Its own key, never `threadLoss`'s: the admin page maps a 404
+     * (the server declining to count for an admin who is not in the room) to `null`, and that `null` must not be served to the
+     * chat menu, which would wait on "Reading what this deletes" for ever.
+     */
+    adminThreadLoss: (id: string) => ['lifecycle', 'admin-thread-loss', id] as const,
     /** What deleting a room would lose, for one viewer. */
     roomLoss: (id: string) => ['lifecycle', 'room-loss', id] as const,
     /** The chats in one room that the viewer has hidden for themselves. */

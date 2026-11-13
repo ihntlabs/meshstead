@@ -1,4 +1,5 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
@@ -89,6 +90,21 @@ function mountMenu(r: Room, me: string) {
 }
 
 const settle = async () => { for (let i = 0; i < 4; i++) await flushPromises() }
+/** Waits for something to be true, instead of guessing how many turns the page needs to get there. */
+const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000 })
+const newRoomBoxes = () => [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]
+const optionLabel = (b: HTMLElement) => b.closest('label')!.textContent!.trim()
+/** Opens the new-room dialog from the list and waits for it to be drawn. */
+async function openNewRoom(w: VueWrapper) {
+  await w.findAll('button').find((b) => b.text() === 'New shared room')!.trigger('click')
+  await until(() => expect(dialog()?.querySelector('input[type="text"]')).not.toBeNull())
+}
+async function nameNewRoom(value: string) {
+  const input = dialog()!.querySelector<HTMLInputElement>('input[type="text"]')!
+  input.value = value
+  input.dispatchEvent(new Event('input'))
+  await nextTick()
+}
 async function openMenu(w: VueWrapper, name = 'Garden') {
   await w.get(`button[aria-label="Actions for ${name}"]`).trigger('click')
   await settle()
@@ -521,7 +537,8 @@ describe('the archived banner', () => {
   })
 })
 
-describe('the room list', () => {
+// The new-room tests poll for up to 10 s, so a test is allowed longer than the default 5 s.
+describe('the room list', { timeout: 30_000 }, () => {
   const mountList = (rooms: Room[], role: 'Admin' | 'Member' | 'Guest' = 'Member', me = 'p-owner') => {
     const { plugins } = setup(rooms[0]!, me, rooms, role)
     const w = mount(RoomList, { global: { plugins }, attachTo: document.body })
@@ -565,23 +582,21 @@ describe('the room list', () => {
     const { calls, bodies } = stubFetch({ 'POST /api/rooms': { status: 201, body: { roomId: 'r9' } } })
     const w = mountList([kitchen])
     useChat().agents = [{ id: 'a1', displayName: 'The cartographer' }]
-    await newRoomButton(w)!.trigger('click')
-    await settle()
-    await typeName('Allotment')
+    await openNewRoom(w)
+    await nameNewRoom('Allotment')
     // Pick a person and the agent.
-    const boxes = [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]
-    const labelOf = (b: HTMLElement) => b.closest('label')!.textContent!.trim()
-    boxes.find((b) => labelOf(b) === 'The member')!.click()
-    boxes.find((b) => labelOf(b) === 'The cartographer')!.click()
-    await settle()
+    const boxes = newRoomBoxes()
+    boxes.find((b) => optionLabel(b) === 'The member')!.click()
+    boxes.find((b) => optionLabel(b) === 'The cartographer')!.click()
+    await until(() => expect(newRoomBoxes().filter((b) => b.getAttribute('data-state') === 'checked').map(optionLabel)).toEqual(['The member', 'The cartographer']))
+    await until(() => expect(dialogButton('Create room').disabled).toBe(false))
     dialogButton('Create room').click()
-    await settle()
+    // The new room is opened once it exists and the directory has been read again; that is the last thing the dialog does.
+    await until(() => expect(w.emitted('openRoom')).toEqual([['r9']]))
 
     expect(bodies['POST /api/rooms']).toEqual({ name: 'Allotment', people: ['p-member'], agents: ['a1'] })
-    // The directory is read again, the dialog closes, and the new room is opened.
     expect(calls.filter((c) => c === 'GET /api/rooms').length).toBeGreaterThan(0)
-    expect(dialog()).toBeNull()
-    expect(w.emitted('openRoom')).toEqual([['r9']])
+    await until(() => expect(dialog()).toBeNull())
     expect(toast.success).toHaveBeenCalledWith('Allotment created.')
   })
 
@@ -596,22 +611,19 @@ describe('the room list', () => {
   it('the_creator_is_not_offered_in_the_new_room_dialog', async () => {
     stubFetch({})
     const w = mountList([kitchen])
-    await newRoomButton(w)!.trigger('click')
-    await settle()
-    const offered = [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')].map((b) => b.closest('label')!.textContent!.trim())
+    await openNewRoom(w)
     // Everyone else is offered; the server adds the creator, so they are not a choice.
-    expect(offered).toEqual(['The member', 'The guest', 'The admin', 'The outsider'])
+    expect(newRoomBoxes().map(optionLabel)).toEqual(['The member', 'The guest', 'The admin', 'The outsider'])
   })
 
   it('a_refused_new_room_keeps_the_dialog_and_says_why', async () => {
     stubFetch({ 'POST /api/rooms': { status: 400, body: { title: 'A room name is required (up to 100 characters).' } } })
     const w = mountList([kitchen])
-    await newRoomButton(w)!.trigger('click')
-    await settle()
-    await typeName('Allotment')
+    await openNewRoom(w)
+    await nameNewRoom('Allotment')
+    await until(() => expect(dialogButton('Create room').disabled).toBe(false))
     dialogButton('Create room').click()
-    await settle()
-    expect(toast.error).toHaveBeenCalledWith('A room name is required (up to 100 characters).')
+    await until(() => expect(toast.error).toHaveBeenCalledWith('A room name is required (up to 100 characters).'))
     expect(dialog()).not.toBeNull()
     expect(w.emitted('openRoom')).toBeUndefined()
   })
