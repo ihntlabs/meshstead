@@ -51,7 +51,7 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task ClosedChatWithFileAsync(Org org)
     {
         var closed = await f.StartThreadAsync(org.Admin, org.Room, "Closing chat");
-        await f.SeedFileAsync(closed, $"room:{org.Room}", SeedFile.Text("from the closed chat, 38 bytes of it, more or less", "closed-chat-file.txt"));
+        await f.SeedFileAsync(closed, $"room:{org.Room}", SeedFile.Text("from the closed chat, a file nobody may see", "closed-chat-file.txt"));
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(closed, new ThreadClosed(org.Admin, DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
@@ -634,9 +634,14 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         (await LossAsync(org.Member, $"/api/rooms/{org.Room}/loss")).ShouldBe(new Loss(2, 0, 0, "hidden", null, null, 14, false));
         f.Sandbox.ZipsAsked.ShouldBeEmpty();
         f.Sandbox.UsageAsked.ShouldBeEmpty();
-        // The log says which workspace and what kind of failure, and nothing the store said.
-        f.Logs.Entries.ShouldContain(e => e.StartsWith("Warning") && e.Contains(org.Key) && e.Contains("could not be read"));
-        f.Logs.Entries.ShouldNotContain(e => e.Contains("not a list"));
+        // One warning for the download and one for the count, each holding only the workspace's key and the kind of failure: not the
+        // exception's message (which names the JSON path and the type it could not become) and no attached exception.
+        var warnings = f.Logs.Entries.Where(e => e.StartsWith("Warning") && e.Contains(org.Key)).ToList();
+        warnings.Count.ShouldBe(2, string.Join("\n", warnings));
+        foreach (var warning in warnings)
+            System.Text.RegularExpressions.Regex.IsMatch(warning,
+                $@"^Warning [\w.`]+: The record of workspace {org.Key} could not be read \(\w+\), so it is treated as not readable$").ShouldBeTrue(warning);
+        f.Logs.Entries.ShouldNotContain(e => e.Contains("$.Tags") || e.Contains("could not be converted") || e.Contains(" exception: "));
 
         // Control: the record made readable again is read.
         await using (var session = f.Host.DocumentStore().LightweightSession())
