@@ -1,9 +1,11 @@
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Web.Admin;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;
 using Meshstead.Web.Setup;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Wolverine.Http;
 
@@ -270,5 +272,319 @@ public class RoomEndpointDecisionTests
         notice.Event.ShouldBe("roomChanged");
         notice.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
         notice.People.ShouldBe([member, owner.Id], ignoreOrder: true);
+    }
+
+    // ---- SetRoomPeople, LeaveRoom, CreateSharedRoom ----
+
+    private static Person Someone(OrgRole role, Guid orgId, DateTimeOffset? createdAt = null) =>
+        new() { Id = Guid.NewGuid(), OrgId = orgId, Role = role, CreatedAt = createdAt };
+
+    /// <summary>What the loader hands <c>Put</c> when the owner goes: every id, and the people themselves.</summary>
+    private static OrgPeople Everyone(params Person[] people) => new([.. people.Select(p => p.Id)], people);
+
+    private static OrgPeople IdsOnly(params Guid[] ids) => new(ids, null);
+
+    [Fact]
+    public void removing_the_owner_hands_on_and_notes_both()
+    {
+        var owner = Owner();
+        var guest = Someone(OrgRole.Guest, owner.OrgId);
+        var caller = Someone(OrgRole.Admin, owner.OrgId, Now.AddDays(-1));
+        var fallback = Someone(OrgRole.Admin, owner.OrgId, Now.AddDays(-30)); // the earlier admin: neither the caller nor the owner
+        var room = SharedRoom(owner, owner.Id, guest.Id);
+        room.JoinedAt = new() { [owner.Id] = Now.AddDays(-9), [guest.Id] = Now.AddDays(-8) };
+
+        // Only a guest is left: a guest never takes a room over, so it falls to the earliest admin, who does not join it.
+        var (change, messages) = SetRoomPeopleEndpoint.Put([guest.Id], room, caller, Everyone(owner, guest, caller, fallback), new FixedClock());
+
+        room.Owner.ShouldBe(fallback.Id);
+        room.People.ShouldBe([guest.Id]);
+        room.JoinedAt.Keys.ShouldBe([guest.Id]);
+        change.Room.ShouldBeSameAs(room);
+        change.IsNew.ShouldBeFalse();
+        change.Audits.Select(a => a.Kind).ShouldBe([RoomEventKind.OwnerChanged, RoomEventKind.PeopleChanged]);
+        change.Audits.ShouldAllBe(a => a.Actor == caller.Id && a.At == Now);
+        change.Audits.Select(a => a.Subject).ShouldBe([fallback.Id, null]);
+        var shown = change.Notices.ShouldHaveSingleItem();
+        (shown.Kind, shown.Actor, shown.Subject, shown.At).ShouldBe((RoomEventKind.OwnerChanged, caller.Id, fallback.Id, Now));
+
+        messages.Count.ShouldBe(2);
+        var gone = messages[0].ShouldBeOfType<RoomPeopleChanged>();
+        gone.RoomId.ShouldBe(room.Id);
+        gone.Removed.ShouldBe([owner.Id]);
+        var told = messages[1].ShouldBeOfType<LifecycleNotice>();
+        (told.Event, told.RoomId, told.ThreadId).ShouldBe(("roomChanged", room.Id, null));
+        told.People.ShouldBe([owner.Id, guest.Id, fallback.Id], ignoreOrder: true); // the owner who went, the guest who stays, the new owner
+    }
+
+    [Fact]
+    public void removing_the_owner_hands_on_to_the_longest_standing_member_who_is_not_a_guest()
+    {
+        var owner = Owner();
+        var guest = Someone(OrgRole.Guest, owner.OrgId);
+        var later = Someone(OrgRole.Member, owner.OrgId);
+        var earlier = Someone(OrgRole.Member, owner.OrgId);
+        var caller = Someone(OrgRole.Admin, owner.OrgId, Now.AddDays(-1));
+        var room = SharedRoom(owner, owner.Id, guest.Id, later.Id, earlier.Id);
+        room.JoinedAt = new()
+        {
+            [owner.Id] = Now.AddDays(-9), [guest.Id] = Now.AddDays(-8), [later.Id] = Now.AddDays(-2), [earlier.Id] = Now.AddDays(-4),
+        };
+
+        var (change, _) = SetRoomPeopleEndpoint.Put([guest.Id, later.Id, earlier.Id], room, caller,
+            Everyone(owner, guest, later, earlier, caller), new FixedClock());
+
+        room.Owner.ShouldBe(earlier.Id);
+        change.Audits.First().Subject.ShouldBe(earlier.Id);
+        change.Audits.First().Actor.ShouldBe(caller.Id);
+    }
+
+    [Fact]
+    public void an_admin_adding_themselves_is_announced()
+    {
+        var owner = Owner();
+        var member = Guid.NewGuid();
+        var admin = Admin(owner);
+        var other = Admin(owner);
+        var room = SharedRoom(owner, owner.Id, member);
+
+        // Control: an admin adding someone else (another admin) is audited as a people change and announced to no one.
+        var (quiet, _) = SetRoomPeopleEndpoint.Put([owner.Id, member, other.Id], room, admin, IdsOnly(), new FixedClock());
+        quiet.Audits.Select(a => a.Kind).ShouldBe([RoomEventKind.PeopleChanged]);
+        quiet.Notices.ShouldBeEmpty();
+
+        var (change, messages) = SetRoomPeopleEndpoint.Put([owner.Id, member, other.Id, admin.Id], room, admin, IdsOnly(), new FixedClock());
+
+        change.Audits.Select(a => a.Kind).ShouldBe([RoomEventKind.AdminJoined, RoomEventKind.PeopleChanged]);
+        change.Audits.ShouldAllBe(a => a.Actor == admin.Id);
+        change.Audits[0].Subject.ShouldBe(admin.Id);
+        var shown = change.Notices.ShouldHaveSingleItem();
+        (shown.Kind, shown.Actor, shown.Subject, shown.At).ShouldBe((RoomEventKind.AdminJoined, admin.Id, admin.Id, Now));
+        room.JoinedAt[admin.Id].ShouldBe(Now);
+        messages.ShouldHaveSingleItem().ShouldBeOfType<LifecycleNotice>(); // nobody was removed: no RoomPeopleChanged
+    }
+
+    [Fact]
+    public void the_people_are_stored_in_the_order_asked()
+    {
+        var owner = Owner();
+        var (a, b, c, fresh) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var room = SharedRoom(owner, owner.Id, a, b, c);
+        room.JoinedAt = new() { [owner.Id] = Now.AddDays(-4), [a] = Now.AddDays(-3), [b] = Now.AddDays(-2), [c] = Now.AddDays(-1) };
+
+        // Mutating the list in place (take b out, put fresh on the end) would leave [owner, a, c, fresh].
+        SetRoomPeopleEndpoint.Put([c, fresh, a, c, owner.Id], room, owner, IdsOnly(), new FixedClock());
+
+        room.People.ShouldBe([c, fresh, a, owner.Id]);
+        room.JoinedAt.Keys.ShouldBe([owner.Id, a, c, fresh], ignoreOrder: true);
+    }
+
+    [Fact]
+    public void someone_taken_out_is_told_of_the_change_as_well_as_those_who_stay()
+    {
+        var owner = Owner();
+        var staying = Guid.NewGuid();
+        var going = Guid.NewGuid();
+        var room = SharedRoom(owner, owner.Id, staying, going);
+
+        var (change, messages) = SetRoomPeopleEndpoint.Put([owner.Id, staying], room, owner, IdsOnly(), new FixedClock());
+
+        change.Audits.ShouldHaveSingleItem().Kind.ShouldBe(RoomEventKind.PeopleChanged);
+        change.Notices.ShouldBeEmpty();
+        messages.Count.ShouldBe(2);
+        var gone = messages[0].ShouldBeOfType<RoomPeopleChanged>();
+        gone.RoomId.ShouldBe(room.Id);
+        gone.Removed.ShouldBe([going]);
+        var told = messages[1].ShouldBeOfType<LifecycleNotice>();
+        told.People.ShouldBe([going, staying, owner.Id], ignoreOrder: true, "the one taken out was in the room before: told, though no longer in it");
+    }
+
+    private static string? Title(IResult result) => (result as ProblemHttpResult)?.ProblemDetails.Title;
+
+    [Fact]
+    public void someone_outside_the_org_in_the_list_is_a_400()
+    {
+        var owner = Owner();
+        var member = Guid.NewGuid();
+        var room = SharedRoom(owner, owner.Id, member);
+
+        var refused = SetRoomPeopleEndpoint.Validate([owner.Id, member, Guid.NewGuid()], room, owner, IdsOnly(owner.Id, member));
+
+        refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
+        Title(refused).ShouldBe("Every person must be in this organization.");
+        // Control: everyone known.
+        (SetRoomPeopleEndpoint.Validate([owner.Id, member], room, owner, IdsOnly(owner.Id, member)) is WolverineContinue).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void an_archived_room_takes_no_one_new_but_lets_people_go()
+    {
+        var owner = Owner();
+        var (member, newcomer) = (Guid.NewGuid(), Guid.NewGuid());
+        var room = SharedRoom(owner, owner.Id, member);
+        room.ArchivedAt = Now.AddDays(-1);
+        var org = IdsOnly(owner.Id, member, newcomer);
+
+        var refused = SetRoomPeopleEndpoint.Validate([owner.Id, member, newcomer], room, owner, org);
+
+        refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
+        Title(refused).ShouldBe(RoomAccess.ArchivedTitle);
+        (SetRoomPeopleEndpoint.Validate([owner.Id], room, owner, org) is WolverineContinue).ShouldBeTrue("control: removing from an archived room");
+    }
+
+    [Fact]
+    public void the_owner_cannot_leave_themselves_out_but_an_owner_outside_the_room_can()
+    {
+        var owner = Owner();
+        var member = Guid.NewGuid();
+        var room = SharedRoom(owner, owner.Id, member);
+        var org = IdsOnly(owner.Id, member);
+
+        var refused = SetRoomPeopleEndpoint.Validate([member], room, owner, org);
+
+        refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
+        Title(refused).ShouldBe(SetRoomPeopleEndpoint.HandOnFirstTitle);
+        (SetRoomPeopleEndpoint.Validate([owner.Id, member], room, owner, org) is WolverineContinue).ShouldBeTrue("control: staying in");
+
+        // An owner who is an admin outside the room has not left by leaving themselves out of the list.
+        var outside = Admin(owner);
+        room.Owner = outside.Id;
+        (SetRoomPeopleEndpoint.Validate([member], room, outside, org) is WolverineContinue).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void a_people_change_with_two_faults_answers_the_400_first()
+    {
+        var owner = Owner();
+        var member = Guid.NewGuid();
+        var room = SharedRoom(owner, owner.Id, member);
+        var stranger = Guid.NewGuid();
+
+        // Someone outside the org AND the owner leaving themselves out: the 400, not the hand-on 409.
+        Title(SetRoomPeopleEndpoint.Validate([member, stranger], room, owner, IdsOnly(owner.Id, member))).ShouldBe("Every person must be in this organization.");
+
+        // Someone outside the org AND an addition to an archived room: the 400, not the archived 409.
+        room.ArchivedAt = Now.AddDays(-1);
+        Title(SetRoomPeopleEndpoint.Validate([owner.Id, member, stranger], room, owner, IdsOnly(owner.Id, member))).ShouldBe("Every person must be in this organization.");
+    }
+
+    [Fact]
+    public void an_archived_room_is_refused_before_the_owner_is_asked_to_hand_on()
+    {
+        var owner = Owner();
+        var (member, newcomer) = (Guid.NewGuid(), Guid.NewGuid());
+        var room = SharedRoom(owner, owner.Id, member);
+        room.ArchivedAt = Now.AddDays(-1);
+        var org = IdsOnly(owner.Id, member, newcomer);
+
+        // The owner leaves themselves out AND adds someone to an archived room: the archived 409 comes first.
+        Title(SetRoomPeopleEndpoint.Validate([member, newcomer], room, owner, org)).ShouldBe(RoomAccess.ArchivedTitle);
+        // Control: on a live room the same list is the hand-on 409.
+        room.ArchivedAt = null;
+        Title(SetRoomPeopleEndpoint.Validate([member, newcomer], room, owner, org)).ShouldBe(SetRoomPeopleEndpoint.HandOnFirstTitle);
+    }
+
+    [Fact]
+    public void leaving_notes_the_leaver_and_tells_who_was_there()
+    {
+        var owner = Owner();
+        var staying = Guid.NewGuid();
+        var leaver = Admin(owner); // an org admin who is in the room but does not own it
+        var room = SharedRoom(owner, owner.Id, staying, leaver.Id);
+        room.JoinedAt = new() { [owner.Id] = Now.AddDays(-3), [staying] = Now.AddDays(-2), [leaver.Id] = Now.AddDays(-1) };
+
+        var (change, messages) = LeaveRoomEndpoint.Post(room, leaver, new FixedClock());
+
+        room.People.ShouldBe([owner.Id, staying]);
+        room.JoinedAt.Keys.ShouldBe([owner.Id, staying], ignoreOrder: true);
+        change.Room.ShouldBeSameAs(room);
+        change.IsNew.ShouldBeFalse();
+        var audit = change.Audits.ShouldHaveSingleItem();
+        (audit.Kind, audit.Actor, audit.Subject, audit.At).ShouldBe((RoomEventKind.PeopleChanged, leaver.Id, leaver.Id, Now));
+        change.Notices.ShouldBeEmpty();
+
+        messages.Count.ShouldBe(2);
+        var gone = messages[0].ShouldBeOfType<RoomPeopleChanged>();
+        gone.RoomId.ShouldBe(room.Id);
+        gone.Removed.ShouldBe([leaver.Id]);
+        var told = messages[1].ShouldBeOfType<LifecycleNotice>();
+        (told.Event, told.RoomId, told.ThreadId).ShouldBe(("roomChanged", room.Id, null));
+        told.People.ShouldBe([owner.Id, staying, leaver.Id], ignoreOrder: true, "the leaver was there: told, though no longer in it");
+    }
+
+    [Fact]
+    public void leaving_is_refused_for_a_private_room_the_last_person_and_the_owner_in_that_order()
+    {
+        var owner = Owner();
+        var member = Someone(OrgRole.Member, owner.OrgId);
+
+        var privateRoom = new Room { Id = Guid.NewGuid(), OrgId = owner.OrgId, Kind = RoomKind.Private, People = [owner.Id] };
+        LeaveRoomEndpoint.Validate(privateRoom, owner).ShouldBeOfType<NotFound>("a private room is not left, even by its only person");
+
+        var alone = SharedRoom(owner, owner.Id);
+        var last = LeaveRoomEndpoint.Validate(alone, owner);
+        last.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
+        Title(last).ShouldBe(LeaveRoomEndpoint.LastPersonTitle);
+
+        var shared = SharedRoom(owner, owner.Id, member.Id);
+        var handOn = LeaveRoomEndpoint.Validate(shared, owner);
+        handOn.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
+        Title(handOn).ShouldBe(SetRoomPeopleEndpoint.HandOnFirstTitle);
+
+        (LeaveRoomEndpoint.Validate(shared, member) is WolverineContinue).ShouldBeTrue("control: a member who is neither");
+    }
+
+    private static CreateSharedRoom Create(string name = "Room", List<Guid>? people = null, List<string>? agents = null) => new(name, people, agents);
+
+    [Fact]
+    public async Task a_guest_cannot_create_a_room()
+    {
+        var guest = Someone(OrgRole.Guest, Guid.NewGuid());
+
+        // No session at all: the guest is refused before anything is read, and before the name is looked at.
+        var refused = await CreateSharedRoomEndpoint.ValidateAsync(Create(" ", [Guid.NewGuid()]), guest, null!, CancellationToken.None);
+
+        refused.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [MemberData(nameof(TooLong))]
+    public async Task a_blank_or_long_room_name_is_a_400_before_anything_is_read(string name)
+    {
+        var caller = Someone(OrgRole.Member, Guid.NewGuid());
+
+        var refused = await CreateSharedRoomEndpoint.ValidateAsync(Create(name, [Guid.NewGuid()]), caller, null!, CancellationToken.None);
+
+        refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
+        Title(refused).ShouldBe(CreateSharedRoomEndpoint.NameTitle);
+    }
+
+    [Fact]
+    public void the_creator_is_joined_first()
+    {
+        var caller = Someone(OrgRole.Admin, Guid.NewGuid());
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+
+        // The creator lists themselves last, and someone twice: still first, and each once.
+        var (response, change) = CreateSharedRoomEndpoint.Post(
+            Create("  Family  ", [first, second, first, caller.Id], ["b", "a", "b"]), caller, new FixedClock());
+
+        var room = change.Room;
+        change.IsNew.ShouldBeTrue("a room being created is inserted, not stored over one that exists");
+        room.Id.ShouldNotBe(Guid.Empty);
+        (room.OrgId, room.Kind, room.Name, room.Owner).ShouldBe((caller.OrgId, RoomKind.Shared, "Family", caller.Id));
+        room.People.ShouldBe([caller.Id, first, second]);
+        room.Agents.ShouldBe(["b", "a"]);
+        room.JoinedAt.Keys.ShouldBe([caller.Id, first, second], ignoreOrder: true);
+        room.JoinedAt.Values.ShouldAllBe(at => at == Now);
+        var audit = change.Audits.ShouldHaveSingleItem();
+        (audit.Kind, audit.Actor, audit.Subject, audit.At, audit.RoomId, audit.OrgId).ShouldBe((RoomEventKind.Created, caller.Id, null, Now, room.Id, caller.OrgId));
+        change.Notices.ShouldBeEmpty();
+
+        var created = response.ShouldBeOfType<Created<RoomCreated>>();
+        created.Location.ShouldBe($"/api/rooms/{room.Id}");
+        created.Value.ShouldBe(new RoomCreated(room.Id));
     }
 }

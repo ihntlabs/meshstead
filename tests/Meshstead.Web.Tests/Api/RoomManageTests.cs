@@ -3,6 +3,7 @@ using System.Text.Json;
 using Marten;
 using Microsoft.AspNetCore.SignalR;
 using Meshstead.Web.Chat;
+using Meshstead.Web.Lifecycle;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Wolverine;
@@ -130,6 +131,48 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         (await CreateAsync(org.Guest, "Guest room", org.Guest)).ShouldBe(HttpStatusCode.Forbidden);
         await using var q = f.Query();
         (await q.Query<Room>().CountAsync(r => r.Name == "Guest room")).ShouldBe(0);
+    }
+
+    /// <summary>
+    /// <c>RoomChange.Created</c> inserts: a room that already exists is not written over, and nothing of the change (not its
+    /// audit either) is stored. The wire cannot make two creates of one id (the id is new each time), so this runs the
+    /// change itself, in a session that never saw the room and in one that loaded it (where a store would be accepted and
+    /// would overwrite).
+    /// </summary>
+    [Fact]
+    public async Task a_second_create_of_a_room_fails_rather_than_overwrites()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+        var audits = (await AuditAsync(id)).Count;
+        var existing = await RoomAsync(id);
+        Room Again() => new() { Id = id, OrgId = existing.OrgId, Kind = RoomKind.Shared, Name = "Written over", Owner = org.Admin };
+        RoomChange Created() => RoomChange.Created(Again()).Noted(RoomEventKind.Created, org.Admin, null, f.Clock.GetUtcNow());
+
+        Created().IsNew.ShouldBeTrue();
+        await using (var blind = f.Host.DocumentStore().LightweightSession())
+        {
+            Created().Execute(blind);
+            await Should.ThrowAsync<Exception>(() => blind.SaveChangesAsync());
+        }
+        await using (var loaded = f.Host.DocumentStore().LightweightSession())
+        {
+            await loaded.LoadAsync<Room>(id);
+            Created().Execute(loaded);
+            await Should.ThrowAsync<Exception>(() => loaded.SaveChangesAsync());
+        }
+
+        (await RoomAsync(id)).Name.ShouldBe(RoomName);
+        (await AuditAsync(id)).Count.ShouldBe(audits);
+
+        // Control: in the session that loaded it, the same room as an update is stored over it, so only the insert refused it.
+        await using (var loaded = f.Host.DocumentStore().LightweightSession())
+        {
+            await loaded.LoadAsync<Room>(id);
+            RoomChange.Of(Again()).Execute(loaded);
+            await loaded.SaveChangesAsync();
+        }
+        (await RoomAsync(id)).Name.ShouldBe("Written over");
     }
 
     [Fact]

@@ -4,6 +4,7 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
+using Meshstead.Web.Lifecycle;
 using Meshstead.Web.Setup;
 using Wolverine.Http;
 
@@ -13,23 +14,37 @@ public sealed record CreateSharedRoom(string Name, List<Guid>? People, List<stri
 
 public static class CreateSharedRoomEndpoint
 {
+    public const string NameTitle = "A room name is required (up to 100 characters).";
+
+    /// <summary>The caller. There is no room to gate: a refusal is <see cref="ValidateAsync"/>'s.</summary>
+    public static Task<Person> LoadAsync(ClaimsPrincipal user, IQuerySession session, CancellationToken ct) =>
+        session.LoadCallerAsync(user, ct);
+
     /// <summary>
-    /// Any member or admin creates a shared room and owns it; a guest may not (403). The creator is joined first, whether
-    /// or not they listed themselves, then everyone listed.
+    /// In this order: an empty 403 for a guest, before anything is read; 400 for a blank or over-long name; 400 for a person
+    /// or an agent that is not in the caller's org.
     /// </summary>
-    [WolverinePost("/api/rooms")]
-    public static async Task<IResult> Post(CreateSharedRoom cmd, ClaimsPrincipal user, IDocumentSession session, TimeProvider clock, CancellationToken ct)
+    public static async Task<IResult> ValidateAsync(CreateSharedRoom cmd, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         if (caller.Role == OrgRole.Guest) return Results.StatusCode(StatusCodes.Status403Forbidden);
-        if (Names.Invalid(cmd.Name)) return Results.Problem(statusCode: 400, title: "A room name is required (up to 100 characters).");
+        if (Names.Invalid(cmd.Name)) return Results.Problem(statusCode: 400, title: NameTitle);
 
         var people = (cmd.People ?? []).Distinct().ToList();
         var agents = (cmd.Agents ?? []).Distinct().ToList();
         var problem = await RoomRules.CheckPeopleAsync(session, caller.OrgId, people, ct)
             ?? await RoomRules.CheckAgentsAsync(session, caller.OrgId, agents, ct);
-        if (problem is not null) return Results.Problem(statusCode: 400, title: problem);
+        return problem is null ? WolverineContinue.Result() : Results.Problem(statusCode: 400, title: problem);
+    }
 
+    /// <summary>
+    /// Any member or admin creates a shared room and owns it (a guest may not: <see cref="ValidateAsync"/>). The creator is
+    /// joined first, whether or not they listed themselves, then everyone listed. Inserted with its <see cref="RoomEventKind.Created"/>
+    /// audit in the endpoint's one commit. 201 with the new room's location and <see cref="RoomCreated"/> (so not a
+    /// <c>CreationResponse</c>, which would add a <c>url</c>).
+    /// </summary>
+    [WolverinePost("/api/rooms")]
+    public static (IResult, RoomChange) Post(CreateSharedRoom cmd, [NotBody] Person caller, TimeProvider clock)
+    {
         var now = clock.GetUtcNow();
         var room = new Room
         {
@@ -37,13 +52,12 @@ public static class CreateSharedRoomEndpoint
             OrgId = caller.OrgId,
             Kind = RoomKind.Shared,
             Name = cmd.Name.Trim(),
-            Agents = agents,
+            Agents = (cmd.Agents ?? []).Distinct().ToList(),
             Owner = caller.Id,
         };
         RoomOwnership.Join(room, caller.Id, now);
-        foreach (var person in people) RoomOwnership.Join(room, person, now);
-        session.Insert(room);
-        RoomRecords.Note(session, room, RoomEventKind.Created, caller.Id, null, now);
-        return Results.Created($"/api/rooms/{room.Id}", new RoomCreated(room.Id));
+        foreach (var person in (cmd.People ?? []).Distinct()) RoomOwnership.Join(room, person, now);
+        return (Results.Created($"/api/rooms/{room.Id}", new RoomCreated(room.Id)),
+            RoomChange.Created(room).Noted(RoomEventKind.Created, caller.Id, null, now));
     }
 }

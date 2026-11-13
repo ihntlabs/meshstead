@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Lifecycle;
 using Microsoft.AspNetCore.Http;
@@ -192,5 +193,79 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         missing.ShouldBeSameAs(TransferTarget.None, "no such person");
         otherReads.Bound(elsewhere).ShouldBeTrue("control: the person was read");
         other.ShouldBeSameAs(TransferTarget.None, "a person of another org has no role here");
+    }
+
+    /// <summary>The loader's answer for <paramref name="person"/> setting the room's people to <paramref name="people"/>, and every command it ran.</summary>
+    private async Task<(IResult Result, Room? Room, Person Caller, OrgPeople Org, QueryCounter Reads)> PeopleLoadAsync(Guid room, Guid person, params Guid[] people)
+    {
+        var reads = new QueryCounter();
+        await using var q = f.Query();
+        q.Logger = reads;
+        var (result, loaded, caller, org) = await SetRoomPeopleEndpoint.LoadAsync(room, [.. people], Principal(person), q, CancellationToken.None);
+        return (result, loaded, caller, org, reads);
+    }
+
+    [Fact]
+    public async Task org_people_are_read_only_when_an_admin_removes_the_owner()
+    {
+        var org = await OrgAsync();
+        var everyone = new[] { org.Admin, org.Owner, org.Member, org.Outsider };
+
+        // A refused caller, whose list takes the owner out (what would make the people be read, were they allowed).
+        var (member, memberRoom, memberCaller, memberOrg, memberReads) = await PeopleLoadAsync(org.Room, org.Member, org.Member);
+        var (outsider, outsiderRoom, outsiderCaller, outsiderOrg, outsiderReads) = await PeopleLoadAsync(org.Room, org.Outsider, org.Member);
+
+        member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
+        outsider.ShouldBeOfType<NotFound>();
+        foreach (var (who, room, caller, read, reads) in new[]
+                 {
+                     (org.Member, memberRoom, memberCaller, memberOrg, memberReads),
+                     (org.Outsider, outsiderRoom, outsiderCaller, outsiderOrg, outsiderReads),
+                 })
+        {
+            room.ShouldBeNull("a refusal is not handed the room");
+            caller.Id.ShouldBe(who);
+            read.ShouldBeSameAs(OrgPeople.None, "a refusal is handed no people");
+            read.Ids.ShouldBeEmpty();
+            read.People.ShouldBeNull();
+            // What it read, not only what it holds: the gate's two reads, as one person lookup and one room lookup, and no more.
+            reads.Bound(who).ShouldBeTrue("the gate reads the caller");
+            reads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
+            reads.Commands.ShouldBe(GateCommands, "the caller, then the room: the org is not read for them");
+            reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+        }
+
+        // The owner's plain change: the ids are read (all four people of the org), the people are not.
+        var (plain, _, _, plainOrg, plainReads) = await PeopleLoadAsync(org.Room, org.Owner, org.Owner, org.Member, org.Outsider);
+        (plain is WolverineContinue).ShouldBeTrue();
+        plainOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
+        plainOrg.People.ShouldBeNull();
+        plainReads.Commands.ShouldBe(GateCommands + 1, "the gate's reads, and the ids");
+        plainReads.CommandsTouching(PersonTable).ShouldBe(2, "the caller, then the ids");
+
+        // The owner taking themselves out is refused later (409), so the people are not read for them either.
+        var (leaving, _, _, leavingOrg, leavingReads) = await PeopleLoadAsync(org.Room, org.Owner, org.Member);
+        (leaving is WolverineContinue).ShouldBeTrue("Validate, not the loader, refuses the owner leaving");
+        leavingOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
+        leavingOrg.People.ShouldBeNull("the owner removing themselves is refused 409 before anyone is handed the room on");
+        leavingReads.Commands.ShouldBe(GateCommands + 1);
+        leavingReads.CommandsTouching(PersonTable).ShouldBe(2);
+
+        // An admin who is not the owner changing the list without taking the owner out: no people.
+        var (keeping, _, _, keepingOrg, keepingReads) = await PeopleLoadAsync(org.Room, org.Admin, org.Owner, org.Member, org.Outsider);
+        (keeping is WolverineContinue).ShouldBeTrue();
+        keepingOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
+        keepingOrg.People.ShouldBeNull();
+        keepingReads.Commands.ShouldBe(GateCommands + 1);
+
+        // An admin who is not the owner taking the owner out: the org's people are read too, as one more query.
+        var (removing, _, removingCaller, removingOrg, removingReads) = await PeopleLoadAsync(org.Room, org.Admin, org.Member);
+        (removing is WolverineContinue).ShouldBeTrue();
+        removingCaller.Id.ShouldBe(org.Admin);
+        removingOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
+        removingOrg.People.ShouldNotBeNull().Select(p => p.Id).ShouldBe(everyone, ignoreOrder: true);
+        removingOrg.People.ShouldAllBe(p => p.OrgId == removingCaller.OrgId);
+        removingReads.Commands.ShouldBe(GateCommands + 2, "the gate's reads, the ids, and the people");
+        removingReads.CommandsTouching(PersonTable).ShouldBe(3, "the caller, the ids, the people");
     }
 }
