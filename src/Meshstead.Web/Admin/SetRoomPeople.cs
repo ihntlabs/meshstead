@@ -30,8 +30,11 @@ public static class SetRoomPeopleEndpoint
     /// <summary>
     /// The managed-room gate (<see cref="RoomAccess.ManagedAsync"/>): the owner or any admin (403 for another member, 404 for
     /// anyone else and for a private room), then, only for a caller it allowed, the org's person ids, and the org's people
-    /// when an admin who is not the owner removes the owner. An owner who removes themselves is refused by
-    /// <see cref="Validate"/>, so the people are not read for them. A refused caller is handed <see cref="OrgPeople.None"/>.
+    /// when an admin who is not the owner removes an owner who is in the room. An owner who removes themselves is refused by
+    /// <see cref="Validate"/>, so the people are not read for them. They are read, and then unused, when <see cref="Validate"/>
+    /// goes on to refuse that same list: with the 400 (someone listed is not in the org) or the archived 409 (someone added
+    /// to an archived room). Not reading them there would mean repeating those rules here. A refused caller is handed
+    /// <see cref="OrgPeople.None"/>.
     /// </summary>
     public static async Task<(IResult, Room?, Person, OrgPeople)> LoadAsync(Guid roomId, RoomPeople people, ClaimsPrincipal user,
         IQuerySession session, CancellationToken ct)

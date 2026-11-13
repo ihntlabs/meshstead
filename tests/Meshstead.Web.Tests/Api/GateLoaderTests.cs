@@ -211,16 +211,17 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await OrgAsync();
         var everyone = new[] { org.Admin, org.Owner, org.Member, org.Outsider };
 
-        // A refused caller, whose list takes the owner out (what would make the people be read, were they allowed).
-        var (member, memberRoom, memberCaller, memberOrg, memberReads) = await PeopleLoadAsync(org.Room, org.Member, org.Member);
+        // A refused caller, whose list takes the owner out (what would make the people be read, were they allowed). Each list
+        // names someone who is neither the caller nor the room, so only a read of the asked people could bind them.
+        var (member, memberRoom, memberCaller, memberOrg, memberReads) = await PeopleLoadAsync(org.Room, org.Member, org.Admin);
         var (outsider, outsiderRoom, outsiderCaller, outsiderOrg, outsiderReads) = await PeopleLoadAsync(org.Room, org.Outsider, org.Member);
 
         member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
         outsider.ShouldBeOfType<NotFound>();
-        foreach (var (who, room, caller, read, reads) in new[]
+        foreach (var (who, asked, room, caller, read, reads) in new[]
                  {
-                     (org.Member, memberRoom, memberCaller, memberOrg, memberReads),
-                     (org.Outsider, outsiderRoom, outsiderCaller, outsiderOrg, outsiderReads),
+                     (org.Member, org.Admin, memberRoom, memberCaller, memberOrg, memberReads),
+                     (org.Outsider, org.Member, outsiderRoom, outsiderCaller, outsiderOrg, outsiderReads),
                  })
         {
             room.ShouldBeNull("a refusal is not handed the room");
@@ -233,7 +234,12 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             reads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
             reads.Commands.ShouldBe(GateCommands, "the caller, then the room: the org is not read for them");
             reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            // And no read folded into the gate's own commands: the person asked for is not looked up.
+            reads.Bound(asked).ShouldBeFalse("the people asked for are read only once the gate has allowed the caller");
         }
+
+        // One allowed row per clause of the people read, each where that clause alone stops it:
+        // the owner is the caller (leaving), the owner is not in the room (away), the list keeps the owner (keeping).
 
         // The owner's plain change: the ids are read (all four people of the org), the people are not.
         var (plain, _, _, plainOrg, plainReads) = await PeopleLoadAsync(org.Room, org.Owner, org.Owner, org.Member, org.Outsider);
@@ -257,6 +263,26 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         keepingOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
         keepingOrg.People.ShouldBeNull();
         keepingReads.Commands.ShouldBe(GateCommands + 1);
+        keepingReads.CommandsTouching(PersonTable).ShouldBe(2);
+
+        // An owner who is not in the room (as a fallback owner who never joined): an admin's list cannot take them out, so
+        // nobody is handed the room on, and the people are not read.
+        var away = await f.CreateSharedRoomAsync(org.Owner, "Away room display name", [org.Owner, org.Member], ["jules"]);
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var seeded = (await s.LoadAsync<Room>(away)).ShouldNotBeNull();
+            seeded.People = [org.Member];
+            s.Store(seeded);
+            await s.SaveChangesAsync();
+        }
+        var (outside, outsideRoom, _, outsideOrg, outsideReads) = await PeopleLoadAsync(away, org.Admin, org.Member);
+        (outside is WolverineContinue).ShouldBeTrue();
+        outsideRoom.ShouldNotBeNull().Owner.ShouldBe(org.Owner);
+        outsideRoom.People.ShouldNotContain(org.Owner);
+        outsideOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
+        outsideOrg.People.ShouldBeNull("an owner outside the room is not taken out by the list");
+        outsideReads.Commands.ShouldBe(GateCommands + 1);
+        outsideReads.CommandsTouching(PersonTable).ShouldBe(2);
 
         // An admin who is not the owner taking the owner out: the org's people are read too, as one more query.
         var (removing, _, removingCaller, removingOrg, removingReads) = await PeopleLoadAsync(org.Room, org.Admin, org.Member);
