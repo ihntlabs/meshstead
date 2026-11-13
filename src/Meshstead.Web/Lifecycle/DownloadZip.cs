@@ -5,6 +5,7 @@ using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Meshstead.Web.Chat;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Net.Http.Headers;
 using Marten;
 
@@ -178,6 +179,13 @@ internal static class DownloadZip
             response.Headers.XContentTypeOptions = "nosniff";
             response.Headers.CacheControl = "private, no-store";
             response.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileName = fileName }.ToString();
+            // For this response only, and it is needed for every entry, not just the stored workspace one. In .NET 10 an entry stream's
+            // DisposeAsync still ends in a synchronous Dispose (WrappedStream -> DirectToArchiveWriterStream.Dispose), which writes the
+            // entry's data descriptor, a deflate stream's final block, or an empty entry's local header with a synchronous Write. Kestrel
+            // throws on one by default: the download then aborted at the first entry and the browser showed it as failed. Those writes
+            // come only as an entry closes (a few bytes, up to some tens of KB for a large compressed file); the content itself is copied
+            // asynchronously. When ZipArchive's async dispose is fully async, this line can go.
+            if (http.Features.Get<IHttpBodyControlFeature>() is { } bodyControl) bodyControl.AllowSynchronousIO = true;
             try
             {
                 var missing = await WriteAsync(plan, response.Body, sandbox, files, clock, TimeSpan.FromSeconds(SandboxLimits.ZipSeconds), http.RequestAborted);
