@@ -17,13 +17,13 @@ set -euo pipefail
 umask 077
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="${MESHSTEAD_BACKUP_DIR:-${PORCHLIGHT_BACKUP_DIR:-$(cd "$here/.." && pwd)/backups}}"
-# One setting from deploy/.env, the file compose reads: the last "KEY=value" line, an unquoted value cut at " #", one pair of
+# One setting from deploy/.env, the file compose reads: the last "KEY=value" line (also "export KEY=value" and "KEY = value"), an unquoted value cut at " #", one pair of
 # surrounding quotes removed. The file is never sourced, and only the keys asked for below are read.
 from_env_file() {
   local key="$1" line value=""
   [[ -r "$here/.env" ]] || return 0
   while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" =~ ^[[:space:]]*"$key"=(.*)$ ]]; then value="${BASH_REMATCH[1]}"; fi
+    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?"$key"[[:space:]]*=[[:space:]]*(.*)$ ]]; then value="${BASH_REMATCH[2]}"; fi
   done < "$here/.env"
   value="${value%$'\r'}"
   if [[ "$value" =~ ^\"([^\"]*)\"([[:space:]]+#.*)?[[:space:]]*$ || "$value" =~ ^\'([^\']*)\'([[:space:]]+#.*)?[[:space:]]*$ ]]; then

@@ -14,6 +14,7 @@ checks=0
 ok() { checks=$((checks + 1)); }
 bad() { checks=$((checks + 1)); fail=$((fail + 1)); echo "FAIL: $*" >&2; }
 
+real_docker="$(command -v docker || true)"   # before the stubs are put on PATH
 mkdir -p "$tmp/bin"
 cat > "$tmp/bin/docker" <<'STUB'
 #!/usr/bin/env bash
@@ -151,6 +152,10 @@ env_case 'MESHSTEAD_BACKUP_OFFBOX="user@nas:/my backups/"  # a comment' UNSET "u
 env_case "MESHSTEAD_BACKUP_OFFBOX='nas:/q/'" UNSET "nas:/q/" "d2 d5"
 env_case 'MESHSTEAD_BACKUP_OFFBOX=nas:/c/ # trailing' UNSET "nas:/c/" "d2 d5"
 env_case $'MESHSTEAD_BACKUP_OFFBOX=nas:/crlf/\r\nMESHSTEAD_BACKUP_DAYS=3\r' UNSET "nas:/crlf/" "d2"
+env_case 'export MESHSTEAD_BACKUP_DAYS=3' UNSET none "d2"
+env_case 'MESHSTEAD_BACKUP_DAYS = 3' UNSET none "d2"
+env_case $'  export   MESHSTEAD_BACKUP_OFFBOX = "nas:/spaced/"  # c\nMESHSTEAD_BACKUP_DAYS=\t7' UNSET "nas:/spaced/" "d2 d5"
+env_case 'MESHSTEAD_BACKUP_DAYS=3' UNSET none "d2"
 env_case 'PORCHLIGHT_BACKUP_OFFBOX=nas:/legacy/' UNSET "nas:/legacy/" "d2 d5"
 env_case $'PORCHLIGHT_BACKUP_OFFBOX=nas:/legacy/\nMESHSTEAD_BACKUP_OFFBOX=nas:/new/' UNSET "nas:/new/" "d2 d5"
 env_case $'MESHSTEAD_BACKUP_OFFBOX=\nMESHSTEAD_BACKUP_DAYS=' UNSET none "d2 d5"
@@ -172,6 +177,21 @@ dir="$tmp/e3"; rm -rf "$dir"; mkdir -p "$dir"; : > "$STUB_LOG"
 env -u MESHSTEAD_BACKUP_DAYS MESHSTEAD_BACKUP_OFFBOX=nas:/env/ MESHSTEAD_BACKUP_DIR="$dir" bash "$tmp/deploy/backup.sh" > "$tmp/out" 2>&1
 grep -qx 'rsync nas:/env/' "$STUB_LOG" && ok || bad "the environment's off-box value did not win over deploy/.env"
 rm -f "$tmp/deploy/.env"
+
+# --- compose tells the app about an off-box copy under either name, as two keys -----------------------------------------------
+if [[ -n "$real_docker" ]] && "$real_docker" compose version > /dev/null 2>&1; then
+  mkdir -p "$tmp/compose"; cp "$root/deploy/compose.yaml" "$tmp/compose/"; : > "$tmp/compose/.env"
+  render() { # <extra env assignments...> -> "OffBox LegacyOffBox" as compose renders them
+    env -i PATH="$PATH" HOME="$HOME" MESHSTEAD_SANDBOX_TOKEN=t POSTGRES_PASSWORD=p MESHSTEAD_SANDBOX_UID=1 MESHSTEAD_SANDBOX_GID=1 MESHSTEAD_PODMAN_DIR=/x "$@" \
+      "$real_docker" compose -f "$tmp/compose/compose.yaml" config 2>&1 | awk '/Meshstead__Backup__OffBox:/ {a=$2} /Meshstead__Backup__LegacyOffBox:/ {b=$2} END {print a " " b}'
+  }
+  [[ "$(render)" == '"" ""' ]] && ok || bad "compose: neither name set did not render empty: $(render)"
+  [[ "$(render MESHSTEAD_BACKUP_OFFBOX=a)" == '"true" ""' ]] && ok || bad "compose: new name only: $(render MESHSTEAD_BACKUP_OFFBOX=a)"
+  [[ "$(render PORCHLIGHT_BACKUP_OFFBOX=a)" == '"" "true"' ]] && ok || bad "compose: legacy name only: $(render PORCHLIGHT_BACKUP_OFFBOX=a)"
+  [[ "$(render MESHSTEAD_BACKUP_OFFBOX=a PORCHLIGHT_BACKUP_OFFBOX=b)" == '"true" "true"' ]] && ok || bad "compose: both names: $(render MESHSTEAD_BACKUP_OFFBOX=a PORCHLIGHT_BACKUP_OFFBOX=b)"
+else
+  echo "docker compose not available: the compose off-box checks were skipped" >&2
+fi
 
 # --- every changed script parses --------------------------------------------------------------------------------------------
 for s in backup.sh backup-workspaces.sh; do bash -n "$root/deploy/$s" && ok || bad "bash -n $s"; done

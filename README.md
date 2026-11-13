@@ -215,12 +215,12 @@ what is in it first, and leave a room. Once, from the repo root, in this order:
    `backup.sh` takes it from there when it isn't in cron's environment) and in the sandbox user's crontab line for
    `backup-workspaces.sh`, which cannot read `deploy/.env`: `30 3 * * *  MESHSTEAD_BACKUP_DAYS=<n> ~/backup-workspaces.sh >> ~/backup.log 2>&1`.
    It must be a whole number from 1 to 365; the app refuses to start on anything else.
-3. **Deploy the sandbox with the core, or before it** (the sandbox protocol is now 2). Against an older sandbox,
+3. **If you copy backups off the box, set `MESHSTEAD_BACKUP_OFFBOX` in `deploy/.env`** (an rsync destination), not
+   only in cron's environment: the app reads it there to add "Copies you keep elsewhere are yours to remove." to the
+   delete dialogs. Without it the dialogs claim the data is out of backups within N days while your copies keep it. Compose reads `deploy/.env` when it creates the container, so do this before the deploy in the next item (or finish it with `docker compose -f deploy/compose.yaml up -d core`).
+4. **Deploy the sandbox with the core, or before it** (the sandbox protocol is now 2). Against an older sandbox,
    deleting a chat or room cannot remove its workspace: the removal is retried for a day and then goes to the error
    queue, and the delete dialogs' workspace sizes and the zip download show as unavailable.
-4. **If you copy backups off the box, set `MESHSTEAD_BACKUP_OFFBOX` in `deploy/.env`** (an rsync destination), not
-   only in cron's environment: the app reads it there to add "Copies you keep elsewhere are yours to remove." to the
-   delete dialogs. Without it the dialogs claim the data is out of backups within N days while your copies keep it.
 
 No new volume or database step is needed: the new document types and the chat-closing event are created or read at
 startup, and a chat or room deleted now erases itself in the background and then answers as finished.

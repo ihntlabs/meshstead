@@ -20,14 +20,15 @@ public sealed class BackupSettings
     public bool OffBox { get; set; }
 
     /// <summary>
-    /// Reads the section. <c>OffBox</c> is true only for a value that parses as true: compose passes an empty string when there
+    /// Reads the section. <c>OffBox</c> (or <c>LegacyOffBox</c>, the older name's) is true only for a value that parses as true: compose passes an empty string when there
     /// is no off-box copy. <c>Days</c> left out or empty is 14; anything else that is not a whole number of days from 1 to 365 (digits only) stops
     /// startup, since the dialog would otherwise state a number the backups do not keep.
     /// </summary>
     public static BackupSettings Read(IConfiguration config)
     {
         var section = config.GetSection(Section);
-        var settings = new BackupSettings { OffBox = bool.TryParse(section["OffBox"], out var offBox) && offBox };
+        // Compose passes one key for MESHSTEAD_BACKUP_OFFBOX and one for the older PORCHLIGHT_BACKUP_OFFBOX: either one is enough.
+        var settings = new BackupSettings { OffBox = IsTrue(section["OffBox"]) || IsTrue(section["LegacyOffBox"]) };
         if (section["Days"] is { Length: > 0 } days)
         {
             // Digits only, as the two backup scripts read it ("+7", " 7" and a number of more than three digits are not numbers there), and no more than they keep.
@@ -37,4 +38,6 @@ public sealed class BackupSettings
         }
         return settings;
     }
+
+    private static bool IsTrue(string? value) => bool.TryParse(value, out var on) && on;
 }
