@@ -3,17 +3,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import type { Room } from '@/features/chat/types'
+import { createRoom as createSharedRoom, setRoomPeople } from '@/features/chat/api'
+import RoomMenu from '@/features/chat/components/RoomMenu.vue'
 import { useChat } from '@/features/chat/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { nouns } from '@/shared/nouns'
-import { createSharedRoom, getRoomSettings, listAgents, listSharedRooms, listPeople, saveRoomSettings, setRoomPeople } from '../api'
+import { getRoomSettings, listAgents, listSharedRooms, listPeople, saveRoomSettings } from '../api'
 import AdminPage from '../components/AdminPage.vue'
+import RoomChats from '../components/RoomChats.vue'
 
 const queryClient = useQueryClient()
 
@@ -36,6 +40,12 @@ watch(
   { immediate: true },
 )
 const chat = useChat()
+
+/** Who looks after a room, in words: only someone in the room can, so an owner who has left it is no one. */
+function ownerName(room: Room) {
+  if (!room.owner || !room.people.includes(room.owner)) return 'No one in the room'
+  return people.value.find((p) => p.id === room.owner)?.displayName ?? 'Someone'
+}
 
 function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
   const i = list.indexOf(id)
@@ -148,10 +158,18 @@ const error = computed(() => {
 
     <section v-if="rooms.length" class="flex flex-col gap-4">
       <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">Rooms</h2>
-      <Card v-for="room in rooms" :key="room.id">
+      <Card v-for="room in rooms" :key="room.id" :data-room="room.id">
         <CardHeader>
-          <CardTitle>{{ room.name }}</CardTitle>
-          <CardDescription>Removing someone takes away their access to this room's history right away.</CardDescription>
+          <CardTitle class="flex flex-wrap items-center gap-2">
+            <span class="min-w-0 break-words">{{ room.name }}</span>
+            <Badge v-if="room.archivedAt" data-archived variant="secondary">Archived</Badge>
+          </CardTitle>
+          <CardDescription>
+            <span data-owner>Owner: {{ ownerName(room) }}</span>
+            <span class="block">Removing someone takes away their access to this room's history right away.</span>
+          </CardDescription>
+          <!-- Every action works without opening the room; the page reads its own list again after each one. -->
+          <CardAction><RoomMenu :room="room" /></CardAction>
         </CardHeader>
         <CardContent class="flex flex-col gap-4">
           <div class="grid gap-2 sm:grid-cols-2">
@@ -164,6 +182,7 @@ const error = computed(() => {
             </label>
           </div>
           <Button variant="outline" size="lg" class="self-start" @click="saveMembers.mutate(room)">Save people</Button>
+          <RoomChats :room="room" :people="people" />
         </CardContent>
       </Card>
     </section>

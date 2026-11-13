@@ -1,0 +1,88 @@
+<script setup lang="ts">
+import { useMutation, useQueryClient } from '@tanstack/vue-query'
+import { computed, ref } from 'vue'
+import { toast } from 'vue-sonner'
+import { useSession } from '@/features/auth/store'
+import { ApiError } from '@/shared/api/client'
+import { keys } from '@/shared/query/keys'
+import { Button } from '@/shared/ui/button'
+import { Checkbox } from '@/shared/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import { Input } from '@/shared/ui/input'
+import { createRoom } from '../api'
+import { useChat } from '../store'
+
+/**
+ * Starting a shared room: a name, who is in it and which agents. The server adds the person starting it as the room's owner,
+ * so they are not a choice here. It is shown while it is mounted; once the room exists the parent is told its id.
+ */
+const emit = defineEmits<{ created: [roomId: string]; cancel: [] }>()
+const chat = useChat()
+const session = useSession()
+const queryClient = useQueryClient()
+
+const name = ref('')
+const picked = ref<string[]>([])
+const pickedAgents = ref<string[]>([])
+const others = computed(() => chat.people.filter((p) => p.id !== session.me?.personId))
+
+function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
+  const i = list.indexOf(id)
+  if (on === true && i < 0) list.push(id)
+  if (on !== true && i >= 0) list.splice(i, 1)
+}
+
+const create = useMutation({
+  mutationFn: () => createRoom(name.value.trim(), picked.value, pickedAgents.value),
+  onSuccess: async ({ roomId }) => {
+    toast.success(`${name.value.trim()} created.`)
+    void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
+    // The directory first: the new room opens from it.
+    await chat.loadDirectory().catch(() => {})
+    emit('created', roomId)
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The room was not created.'),
+})
+
+const optionClass =
+  'flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]'
+</script>
+
+<template>
+  <Dialog :open="true" @update:open="(open) => { if (!open) emit('cancel') }">
+    <DialogContent class="sm:max-w-md" :show-close-button="false">
+      <form class="grid gap-4" @submit.prevent="name.trim() && !create.isPending.value && create.mutate()">
+        <DialogHeader>
+          <DialogTitle>New shared room</DialogTitle>
+          <DialogDescription>Everyone in it can see its conversations, and so can its agent.</DialogDescription>
+        </DialogHeader>
+        <label class="flex flex-col gap-1.5 text-sm font-semibold">
+          Name
+          <Input v-model="name" type="text" maxlength="100" autocomplete="off" placeholder="Family" />
+        </label>
+        <fieldset v-if="others.length" class="grid gap-2">
+          <legend class="pb-1 text-sm font-semibold">People</legend>
+          <div class="grid max-h-[24dvh] gap-2 overflow-y-auto">
+            <label v-for="p in others" :key="p.id" :class="optionClass">
+              <Checkbox :model-value="picked.includes(p.id)" @update:model-value="(v) => toggle(picked, p.id, v)" />
+              <span class="min-w-0 break-words">{{ p.displayName }}</span>
+            </label>
+          </div>
+        </fieldset>
+        <fieldset v-if="chat.agents.length" class="grid gap-2">
+          <legend class="pb-1 text-sm font-semibold">Agents</legend>
+          <div class="grid max-h-[24dvh] gap-2 overflow-y-auto">
+            <label v-for="a in chat.agents" :key="a.id" :class="optionClass">
+              <Checkbox :model-value="pickedAgents.includes(a.id)" @update:model-value="(v) => toggle(pickedAgents, a.id, v)" />
+              <span class="min-w-0 break-words">{{ a.displayName }}</span>
+            </label>
+          </div>
+        </fieldset>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="emit('cancel')">Cancel</Button>
+          <Button type="submit" :disabled="!name.trim() || create.isPending.value">Create room</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
+</template>

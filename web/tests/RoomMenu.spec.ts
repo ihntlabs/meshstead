@@ -69,11 +69,11 @@ function held() {
 
 let directory: Room[] = []
 const wrappers: VueWrapper[] = []
-function setup(r: Room, me: string, roomsInDirectory: Room[] = [r]) {
+function setup(r: Room, me: string, roomsInDirectory: Room[] = [r], role: 'Admin' | 'Member' | 'Guest' = 'Member') {
   const pinia = createPinia()
   setActivePinia(pinia)
   // The person first: the chat store drops everything it holds when the signed-in person changes.
-  useSession().me = { personId: me, displayName: 'Me', role: 'Member', orgName: 'Home' }
+  useSession().me = { personId: me, displayName: 'Me', role, orgName: 'Home' }
   const chat = useChat()
   chat.rooms = roomsInDirectory
   directory = roomsInDirectory
@@ -522,8 +522,8 @@ describe('the archived banner', () => {
 })
 
 describe('the room list', () => {
-  const mountList = (rooms: Room[]) => {
-    const { plugins } = setup(rooms[0]!, 'p-owner', rooms)
+  const mountList = (rooms: Room[], role: 'Admin' | 'Member' | 'Guest' = 'Member', me = 'p-owner') => {
+    const { plugins } = setup(rooms[0]!, me, rooms, role)
     const w = mount(RoomList, { global: { plugins }, attachTo: document.body })
     wrappers.push(w)
     return w
@@ -546,6 +546,74 @@ describe('the room list', () => {
     // An archived room opens like any other.
     await archived.findAll('button').find((b) => b.text().includes('Old attic'))!.trigger('click')
     expect(w.emitted('openRoom')).toEqual([['r3']])
+  })
+
+  const newRoomButton = (w: VueWrapper) => w.findAll('button').find((b) => b.text() === 'New shared room')
+
+  it('a_member_can_start_a_shared_room_and_a_guest_sees_no_button', async () => {
+    stubFetch({ 'POST /api/rooms': { status: 201, body: { roomId: 'r9' } } })
+    // The guest is in a shared room, so the section is there: it is the button that is not.
+    const guest = mountList([kitchen], 'Guest', 'p-guest')
+    expect(guest.find('section[aria-label="Together"]').exists()).toBe(true)
+    expect(newRoomButton(guest)).toBeUndefined()
+
+    for (const role of ['Member', 'Admin'] as const) {
+      const w = mountList([kitchen], role)
+      expect(newRoomButton(w)).toBeDefined()
+    }
+
+    const { calls, bodies } = stubFetch({ 'POST /api/rooms': { status: 201, body: { roomId: 'r9' } } })
+    const w = mountList([kitchen])
+    useChat().agents = [{ id: 'a1', displayName: 'The cartographer' }]
+    await newRoomButton(w)!.trigger('click')
+    await settle()
+    await typeName('Allotment')
+    // Pick a person and the agent.
+    const boxes = [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]
+    const labelOf = (b: HTMLElement) => b.closest('label')!.textContent!.trim()
+    boxes.find((b) => labelOf(b) === 'The member')!.click()
+    boxes.find((b) => labelOf(b) === 'The cartographer')!.click()
+    await settle()
+    dialogButton('Create room').click()
+    await settle()
+
+    expect(bodies['POST /api/rooms']).toEqual({ name: 'Allotment', people: ['p-member'], agents: ['a1'] })
+    // The directory is read again, the dialog closes, and the new room is opened.
+    expect(calls.filter((c) => c === 'GET /api/rooms').length).toBeGreaterThan(0)
+    expect(dialog()).toBeNull()
+    expect(w.emitted('openRoom')).toEqual([['r9']])
+    expect(toast.success).toHaveBeenCalledWith('Allotment created.')
+  })
+
+  it('a_member_with_no_shared_rooms_can_still_start_one', () => {
+    stubFetch({})
+    const { plugins } = setup(room({ kind: 'Private', id: 'r8', name: 'Cartographer' }), 'p-owner', [], 'Member')
+    const w = mount(RoomList, { global: { plugins }, attachTo: document.body })
+    wrappers.push(w)
+    expect(w.get('section[aria-label="Together"]').text()).toContain('New shared room')
+  })
+
+  it('the_creator_is_not_offered_in_the_new_room_dialog', async () => {
+    stubFetch({})
+    const w = mountList([kitchen])
+    await newRoomButton(w)!.trigger('click')
+    await settle()
+    const offered = [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')].map((b) => b.closest('label')!.textContent!.trim())
+    // Everyone else is offered; the server adds the creator, so they are not a choice.
+    expect(offered).toEqual(['The member', 'The guest', 'The admin', 'The outsider'])
+  })
+
+  it('a_refused_new_room_keeps_the_dialog_and_says_why', async () => {
+    stubFetch({ 'POST /api/rooms': { status: 400, body: { title: 'A room name is required (up to 100 characters).' } } })
+    const w = mountList([kitchen])
+    await newRoomButton(w)!.trigger('click')
+    await settle()
+    await typeName('Allotment')
+    dialogButton('Create room').click()
+    await settle()
+    expect(toast.error).toHaveBeenCalledWith('A room name is required (up to 100 characters).')
+    expect(dialog()).not.toBeNull()
+    expect(w.emitted('openRoom')).toBeUndefined()
   })
 
   it('with_nothing_archived_there_is_no_archived_toggle', () => {

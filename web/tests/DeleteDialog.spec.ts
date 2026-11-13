@@ -186,6 +186,16 @@ describe('DeleteDialog', () => {
     expect(button('Delete')!.disabled).toBe(false)
   })
 
+  it('a_chat_whose_counts_are_withheld_is_not_held_and_gives_no_number', async () => {
+    // An admin who is not in the room is refused the counts: there is nothing to wait for, and no number to give.
+    await show({ kind: 'chat', name: 'This chat', loss: null, countsWithheld: true })
+    expect(button('Delete')!.disabled).toBe(false)
+    expect(text()).toContain("You aren't in this room, so what it holds isn't shown to you.")
+    expect(text()).toContain('Delete this chat for everyone in it? It is gone now, and out of backups after the retention period.')
+    expect(text()).not.toContain('Reading what this deletes')
+    expect(text()).not.toContain('backups within')
+  })
+
   it('a_failed_read_is_said_and_holds_a_chat', async () => {
     await show({ kind: 'chat', name: 'Plan', loss: null, lossError: true })
     expect(text()).toContain("What this deletes couldn't be read.")

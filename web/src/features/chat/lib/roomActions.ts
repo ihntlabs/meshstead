@@ -14,6 +14,7 @@ export function useArchiveRestore(roomId: () => string) {
   const queryClient = useQueryClient()
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
+    void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
     void chat.loadDirectory()
   }
   const archive = useMutation({

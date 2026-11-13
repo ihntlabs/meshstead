@@ -38,9 +38,10 @@ const archived = computed(() => props.room.archivedAt !== null)
 const candidates = computed(() => chat.people.filter((p) => props.room.people.includes(p.id) && p.id !== me.value && p.id !== props.room.owner && p.role !== 'Guest'))
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback)
-/** The room, the directory and what the room menus read are all read again after a change. */
+/** The room, the directory, what the room menus read and the admin list of rooms are all read again after a change. */
 function refresh() {
   void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
+  void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
   void chat.loadDirectory()
 }
 
@@ -157,6 +158,7 @@ const remove = useMutation({
     // Gone to everyone at once: leave it now rather than when the erase finishes (the hub's later event finds nothing to do).
     void chat.onRoomDeleted({ roomId: props.room.id, threadId: null })
     void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
+    void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
     close()
     toast.success('Room deleted.')
   },

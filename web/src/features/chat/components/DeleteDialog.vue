@@ -42,8 +42,8 @@ const known = computed(() => props.loss?.workspace === 'known')
 const tooLarge = computed(() => props.loss?.workspace === 'tooLarge')
 /** Typing the name stands between a room and its delete, unless the workspace is known to hold nothing. */
 const nameRequired = computed(() => isRoom.value && !(props.loss?.workspace === 'known' && props.loss.workspaceFiles === 0))
-/** A chat has no name to type, so what stands between it and its delete is having read what goes. */
-const awaitingLoss = computed(() => !isRoom.value && props.loss === null)
+/** A chat has no name to type, so what stands between it and its delete is having read what goes (unless the counts are withheld: there is nothing to read). */
+const awaitingLoss = computed(() => !isRoom.value && props.loss === null && !props.countsWithheld)
 const canDelete = computed(() => !props.busy && !awaitingLoss.value && (!nameRequired.value || typed.value === props.name))
 
 /** A workspace too large to zip is left out of the download; a chat's workspace is in it only when its box is ticked. */
@@ -77,11 +77,11 @@ const counts = computed<string | null>(() => {
 /**
  * The backup sentence names the server's number of days, so a chat waits for the counts rather than guess. A room's dialog
  * always says it is irreversible: while the counts are unread, or withheld from an admin who is not in the room, there is no
- * number to give, so it says "after the retention period".
+ * number to give, so it says "after the retention period". A chat whose counts are withheld says the same and is not held.
  */
 const backup = computed(() => {
   if (props.loss) return `It is gone now, and out of backups within ${props.loss.backupDays} days.`
-  return isRoom.value ? 'It is gone now, and out of backups after the retention period.' : ''
+  return isRoom.value || props.countsWithheld ? 'It is gone now, and out of backups after the retention period.' : ''
 })
 
 function setClear(value: boolean) {
