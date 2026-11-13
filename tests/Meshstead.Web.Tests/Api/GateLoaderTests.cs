@@ -595,4 +595,101 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             ask.Room.ShouldBeNull("the room is not read once a delete was asked for");
         }
     }
+
+    /// <summary>The admin chat list's gate answer for <paramref name="person"/> asking for <paramref name="room"/>, and every command it ran.</summary>
+    private async Task<(IResult Result, Room? Room, Person Caller, QueryCounter Reads)> AdminListLoadAsync(Guid room, Guid person)
+    {
+        var reads = new QueryCounter();
+        await using var q = f.Query();
+        q.Logger = reads;
+        var (result, loaded, caller) = await AdminRoomThreadsEndpoint.LoadAsync(room, Principal(person), q, CancellationToken.None);
+        return (result, loaded, caller, reads);
+    }
+
+    [Fact]
+    public async Task the_admin_chat_list_gate_reads_only_the_caller_and_the_room_and_refuses_with_an_empty_404()
+    {
+        var org = await OrgAsync();
+        var mine = await f.PrivateRoomAsync(org.Owner);
+        var privateThread = await f.StartThreadAsync(org.Owner, mine, "Private chat");
+        var deleting = await f.CreateSharedRoomAsync(org.Owner, "Room being deleted", [org.Owner, org.Member], ["jules"]);
+        var deletingThread = await f.StartThreadAsync(org.Owner, deleting, "Chat in a room being deleted");
+        var elsewhere = await f.CreateSharedRoomAsync(org.Owner, "Room of another org", [org.Owner, org.Member], ["jules"]);
+        var elsewhereThread = await f.StartThreadAsync(org.Owner, elsewhere, "Chat in a room of another org");
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var going = (await s.LoadAsync<Room>(deleting)).ShouldNotBeNull();
+            going.DeletingAt = DateTimeOffset.UtcNow;
+            s.Store(going);
+            var theirs = (await s.LoadAsync<Room>(elsewhere)).ShouldNotBeNull();
+            theirs.OrgId = Guid.NewGuid();
+            s.Store(theirs);
+            await s.SaveChangesAsync();
+        }
+
+        // One row for each clause that alone refuses an admin who is in none of these rooms: no such room, a private room,
+        // a room being deleted, a room of another org.
+        var rows = new[]
+        {
+            (Name: "no such room", Result: await AdminListLoadAsync(Guid.NewGuid(), org.Admin), Chat: (Guid?)null),
+            (Name: "a private room", Result: await AdminListLoadAsync(mine, org.Admin), Chat: privateThread),
+            (Name: "a room being deleted", Result: await AdminListLoadAsync(deleting, org.Admin), Chat: deletingThread),
+            (Name: "a room of another org", Result: await AdminListLoadAsync(elsewhere, org.Admin), Chat: elsewhereThread),
+        };
+        foreach (var (name, (result, room, caller, reads), chat) in rows)
+        {
+            result.ShouldBeOfType<NotFound>($"{name}: an empty 404, never a 403");
+            room.ShouldBeNull($"{name}: a refusal is not handed the room");
+            caller.Id.ShouldBe(org.Admin, "the caller is always the one loaded");
+            reads.Commands.ShouldBe(GateCommands, $"{name}: the caller and the room, nothing else");
+            reads.CommandsTouching(PersonTable).ShouldBe(1, name);
+            reads.CommandsTouching(RoomTable).ShouldBe(1, name);
+            reads.Touched(ChatTable).ShouldBeFalse($"{name}: the room's chats are not listed for a refused caller");
+            reads.Touched(MessageTable).ShouldBeFalse($"{name}: nothing is counted for a refused caller");
+            if (chat is { } thread) reads.Bound(thread).ShouldBeFalse($"{name}: only a read of the chats would bind one");
+        }
+
+        // An admin who is neither the owner nor in the room is let in with the room: the not-found clause is the only way out.
+        var (allowed, room2, admin, _) = await AdminListLoadAsync(org.Room, org.Admin);
+        (allowed is WolverineContinue).ShouldBeTrue();
+        room2.ShouldNotBeNull().Id.ShouldBe(org.Room);
+        room2.People.ShouldNotContain(org.Admin);
+        room2.Owner.ShouldNotBe(org.Admin);
+        admin.Id.ShouldBe(org.Admin);
+    }
+
+    [Fact]
+    public async Task the_admin_chat_list_counts_every_chat_in_one_query_and_reads_a_starter_only_for_an_old_snapshot()
+    {
+        var org = await OrgAsync();
+        var third = await f.StartThreadAsync(org.Member, org.Room, "Third chat");
+        await f.SeedMessageAsync(org.OwnerThread, org.Owner, "one");
+        await f.SeedMessageAsync(org.OwnerThread, org.Owner, "two");
+        await f.SeedMessageAsync(third, org.Member, "three");
+        // The owner's snapshot as an older version stored it, with no StartedBy: only its starter is read from the stream.
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var old = (await s.LoadAsync<ConversationThread>(org.OwnerThread)).ShouldNotBeNull();
+            old.StartedBy = null;
+            s.Store(old);
+            await s.SaveChangesAsync();
+        }
+
+        var reads = new QueryCounter();
+        await using var q = f.Query();
+        q.Logger = reads;
+        var room = (await q.LoadAsync<Room>(org.Room)).ShouldNotBeNull();
+        var before = reads.Commands;
+        var rows = await AdminRoomThreadsEndpoint.Get(room, q, new MartenConversationReader(q), CancellationToken.None);
+
+        rows.Count.ShouldBe(3);
+        rows.Single(r => r.Id == org.OwnerThread).ShouldSatisfyAllConditions(r => r.Messages.ShouldBe(2), r => r.StartedBy.ShouldBe(org.Owner));
+        rows.Single(r => r.Id == third).ShouldSatisfyAllConditions(r => r.Messages.ShouldBe(1), r => r.StartedBy.ShouldBe(org.Member));
+        rows.Where(r => r.Id != org.OwnerThread && r.Id != third).ShouldHaveSingleItem().Messages.ShouldBe(0);
+        // The chats, one count for all three, and the one starter that the snapshot did not hold.
+        (reads.Commands - before).ShouldBe(3);
+        reads.CommandsTouching(ChatTable).ShouldBe(1);
+        reads.CommandsTouching(MessageTable).ShouldBe(1, "one count for every chat, not one each");
+        reads.CommandsTouching(EventsTable).ShouldBe(1, "a starter is read from the stream only for the snapshot that has none");
+    }
 }

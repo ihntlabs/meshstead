@@ -30,6 +30,12 @@ public interface IConversationReader
     /// shown with anything of what they say.
     /// </summary>
     Task<int> CountMessagesAsync(Guid threadId, CancellationToken ct);
+
+    /// <summary>
+    /// <see cref="CountMessagesAsync(Guid, CancellationToken)"/> for many threads in one query: an entry for every id asked
+    /// about (0 for a thread that holds none, or that does not exist), and none for any other.
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, int>> CountMessagesAsync(IReadOnlyCollection<Guid> threadIds, CancellationToken ct);
 }
 
 /// <summary>

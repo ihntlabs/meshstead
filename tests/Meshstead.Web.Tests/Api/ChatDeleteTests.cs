@@ -790,6 +790,92 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s => { s.AsPerson(org.OtherAdmin); s.Get.Url($"/api/admin/rooms/{mine}/threads"); s.StatusCodeShouldBe(404); });
     }
 
+    public enum Unlistable { NoSuchRoom, PrivateRoom, RoomOfAnotherOrg, RoomBeingDeleted }
+
+    [Theory]
+    [InlineData(Unlistable.NoSuchRoom)]
+    [InlineData(Unlistable.PrivateRoom)]
+    [InlineData(Unlistable.RoomOfAnotherOrg)]
+    [InlineData(Unlistable.RoomBeingDeleted)]
+    public async Task an_admin_is_answered_an_empty_404_for_a_room_that_has_no_chat_list_for_them(Unlistable which)
+    {
+        var org = await OrgAsync();
+        var room = which switch
+        {
+            Unlistable.NoSuchRoom => Guid.NewGuid(),
+            Unlistable.PrivateRoom => await f.PrivateRoomAsync(org.Owner),
+            _ => org.Room,
+        };
+        if (which is Unlistable.RoomOfAnotherOrg or Unlistable.RoomBeingDeleted)
+        {
+            // Straight into the store: the shared room, as another org's or as one whose delete has begun.
+            await using var s = f.Host.DocumentStore().LightweightSession();
+            var doc = (await s.LoadAsync<Room>(room))!;
+            if (which is Unlistable.RoomOfAnotherOrg) doc.OrgId = Guid.NewGuid(); else doc.DeletingAt = DateTimeOffset.UtcNow;
+            s.Store(doc);
+            await s.SaveChangesAsync();
+        }
+
+        var r = await f.Host.Scenario(s => { s.AsPerson(org.OtherAdmin); s.Get.Url($"/api/admin/rooms/{room}/threads"); s.IgnoreStatusCode(); });
+
+        r.Context.Response.StatusCode.ShouldBe(404);
+        (await r.ReadAsTextAsync()).ShouldBe("");
+    }
+
+    [Fact]
+    public async Task the_deletion_list_keeps_its_json()
+    {
+        var org = await OrgAsync();
+        var orgId = await f.OrgOfAsync(org.Admin);
+        var (done, unfinished, room) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        // An offset that is not UTC, with sub-second digits: how the list writes a time is part of what a client reads.
+        var requested = new DateTimeOffset(2026, 11, 13, 10, 30, 15, 123, TimeSpan.FromHours(2));
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new ThreadDeletion
+            {
+                Id = done, OrgId = orgId, RoomId = room, RequestedBy = org.Starter, RequestedAt = requested,
+                CompletedAt = requested.AddMinutes(5), ClearedWorkspace = true, ForgotLearned = false, Messages = 7, Turns = 3,
+            });
+            // Older, and not finished: its completion is written as null, not left out. Its flags are the other way round from the
+            // first row's, and its counts differ, so a view that crossed two of them is seen in one row or the other.
+            s.Insert(new ThreadDeletion
+            {
+                Id = unfinished, OrgId = orgId, RoomId = room, RequestedBy = org.Owner, RequestedAt = requested.AddHours(-1),
+                ClearedWorkspace = false, ForgotLearned = true, Messages = 2, Turns = 11,
+            });
+            await s.SaveChangesAsync();
+        }
+
+        var r = await f.Host.Scenario(s => { s.AsPerson(org.Admin); s.Get.Url("/api/admin/thread-deletions"); s.StatusCodeShouldBe(200); });
+        using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
+        var rows = json.RootElement.EnumerateArray().Where(e => e.GetProperty("roomId").GetGuid() == room).ToList();
+
+        // Newest first; each row has exactly these properties, in this order, and no other.
+        rows.Count.ShouldBe(2);
+        foreach (var row in rows)
+            row.EnumerateObject().Select(p => p.Name).ShouldBe(
+                ["id", "orgId", "roomId", "requestedBy", "requestedAt", "completedAt", "clearedWorkspace", "forgotLearned", "messages", "turns"]);
+        var (first, second) = (rows[0], rows[1]);
+        first.GetProperty("id").GetGuid().ShouldBe(done);
+        first.GetProperty("orgId").GetGuid().ShouldBe(orgId);
+        first.GetProperty("requestedBy").GetGuid().ShouldBe(org.Starter);
+        first.GetProperty("clearedWorkspace").GetRawText().ShouldBe("true");
+        first.GetProperty("forgotLearned").GetRawText().ShouldBe("false");
+        first.GetProperty("messages").GetRawText().ShouldBe("7");
+        first.GetProperty("turns").GetRawText().ShouldBe("3");
+        // The raw tokens: a time is ISO 8601 with its offset.
+        first.GetProperty("requestedAt").GetRawText().ShouldBe("\"2026-11-13T10:30:15.123+02:00\"");
+        first.GetProperty("completedAt").GetRawText().ShouldBe("\"2026-11-13T10:35:15.123+02:00\"");
+        second.GetProperty("id").GetGuid().ShouldBe(unfinished);
+        second.GetProperty("completedAt").GetRawText().ShouldBe("null");
+        second.GetProperty("requestedBy").GetGuid().ShouldBe(org.Owner);
+        second.GetProperty("clearedWorkspace").GetRawText().ShouldBe("false");
+        second.GetProperty("forgotLearned").GetRawText().ShouldBe("true");
+        second.GetProperty("messages").GetRawText().ShouldBe("2");
+        second.GetProperty("turns").GetRawText().ShouldBe("11");
+    }
+
     [Fact]
     public async Task a_failed_erase_commit_logs_no_store_text_and_finishes_when_tried_again()
     {
