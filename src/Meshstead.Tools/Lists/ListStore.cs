@@ -61,6 +61,14 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
     public async Task<ListLookup> FindAsync(TurnContext ctx, string name, CancellationToken ct) =>
         Find(ctx, (await LoadVisibleAsync(ctx, ct)).Lists, name);
 
+    /// <summary>
+    /// How many lists belong to <paramref name="scope"/> (the canonical text of a <see cref="Meshstead.Scope"/>), whoever may
+    /// see them: a count for an audit record when a room's lists are deleted with it, never shown with anything of what is on
+    /// them.
+    /// </summary>
+    public static async Task<int> CountInScopeAsync(IQuerySession session, string scope, CancellationToken ct) =>
+        await session.Query<SharedList>().CountAsync(l => l.Scope == scope, ct);
+
     /// <summary>Who may see what is read from <paramref name="list"/>: its scope, and the tags of every turn that changed it.</summary>
     public static Visibility VisibilityOf(SharedList list) =>
         new(ScopeOf(list), list.Tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>(), false);

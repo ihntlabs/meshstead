@@ -52,17 +52,7 @@ public static class DeleteThreadEndpoint
         var now = clock.GetUtcNow();
         if (!ThreadCloser.Close(stream, caller.Id, now)) return (Results.NotFound(), none);
 
-        var deletion = new ThreadDeletion
-        {
-            Id = threadId,
-            OrgId = room.OrgId,
-            RoomId = room.Id,
-            RequestedBy = caller.Id,
-            RequestedAt = now,
-            ClearedWorkspace = clearWorkspace,
-            Messages = await reader.CountMessagesAsync(threadId, ct),
-            Turns = await session.Query<TurnRecord>().CountAsync(t => t.ThreadId == threadId, ct),
-        };
+        var deletion = await ThreadDeletions.NewAsync(session, reader, threadId, room.OrgId, room.Id, caller.Id, now, clearWorkspace, ct);
         session.Insert(deletion);
         return (Accepted(deletion), [new DeleteThread(threadId)]);
     }

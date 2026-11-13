@@ -142,6 +142,29 @@ public class LifecycleLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await RowsHoldingAsync(marker)).ShouldBe(0);
     }
 
+    [Fact]
+    public async Task a_deleted_rooms_content_is_in_no_table()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        await f.CreateAgentAsync(admin);
+        var marker = "marker-" + Guid.NewGuid().ToString("N");
+        var room = await f.CreateSharedRoomAsync(admin, $"name {marker}", [admin, member], ["jules"]);
+        var first = await f.StartThreadAsync(member, room, $"title {marker}");
+        var second = await f.StartThreadAsync(admin, room);
+        await f.SeedMessageAsync(first, member, $"the text {marker} here");
+        await f.SeedMessageAsync(second, admin, "another chat");
+        await f.SeedListAsync(await f.OrgOfAsync(admin), $"room:{room}", $"list {marker}", admin, $"item {marker}");
+
+        // Control: before the delete, the room, a chat's title, its event and its message record, and the list hold it.
+        (await RowsHoldingAsync(marker)).ShouldBeGreaterThanOrEqualTo(6);
+
+        await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s => { s.AsPerson(admin); s.Delete.Url($"/api/rooms/{room}"); s.StatusCodeShouldBe(202); })));
+
+        (await RowsHoldingAsync(marker)).ShouldBe(0);
+    }
+
     private async Task<List<Guid>> ListedAsync(Guid caller, string url)
     {
         var r = await f.Host.Scenario(s => { s.AsPerson(caller); s.Get.Url(url); s.StatusCodeShouldBe(200); });

@@ -92,7 +92,7 @@ builder.Services.AddSingleton<IArtifactFileStore, FileSystemArtifactFileStore>()
 // How long backups keep a deleted chat: the delete dialog says it, and dead letters expire after it too.
 var backupSettings = BackupSettings.Read(builder.Configuration);
 builder.Services.AddSingleton(backupSettings);
-// Erases a deleted chat from the database (DeleteThreadHandler); Task 11 erases a room's chats with it.
+// Erases a deleted chat from the database (DeleteThreadHandler); a deleted room erases each of its chats this way (DeleteRoomHandler).
 builder.Services.AddScoped<Meshstead.Web.Lifecycle.ThreadEraser>();
 // The files shared into chats, read only through here (visibility and the thread checked on every read).
 builder.Services.AddScoped<ChatArtifactStore>();
@@ -176,6 +176,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<HiddenThread>().Index(h => h.ThreadId).Index(h => h.PersonId);
         // A deleted chat's record: ids, times and counts only, never a title or text. Kept, and listed for the org's admins.
         opts.Schema.For<ThreadDeletion>().Index(d => d.OrgId);
+        // A deleted room's record: ids, times and counts only, never a name. Kept; a retry finds what is left of the room by it.
+        opts.Schema.For<RoomDeletion>().Index(d => d.OrgId);
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ToolRun>();

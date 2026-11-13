@@ -100,7 +100,8 @@ public static class DeleteThreadHandler
         if (room is not null)
             await bus.PublishAsync(new LifecycleNotice(HubRoomNotifier.ThreadDeleted, room.Id, threadId, [.. room.People]));
         await bus.ScheduleAsync(new SweepDeletedThread(threadId, erased.TurnIds, checkpoints), SweepDelay);
-        // Task 11: when the room is Gone, publish DeleteRoom(room.Id) here; nothing sets Gone until then.
+        // A room being deleted erases its chats one at a time: this one's erase is what tells it to take the next.
+        if (room is { Gone: true }) await bus.PublishAsync(new DeleteRoom(room.Id));
         await session.SaveChangesAsync(ct);
     }
 

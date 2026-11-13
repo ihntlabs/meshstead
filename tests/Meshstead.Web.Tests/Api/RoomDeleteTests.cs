@@ -1,0 +1,780 @@
+using System.Text.Json;
+using Alba;
+using Marten;
+using Meshstead.Artifacts;
+using Meshstead.Messages;
+using Meshstead.Orgs;
+using Meshstead.Agents;
+using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools;
+using Meshstead.Web.Chat;
+using Meshstead.Web.Lifecycle;
+using Microsoft.AspNetCore.SignalR;
+using Npgsql;
+using Wolverine;
+using Wolverine.Tracking;
+
+namespace Meshstead.Web.Tests.Api;
+
+/// <summary>
+/// "Delete this room": who may, the erase of every chat and everything kept for the room, the room last, and the record that
+/// holds no name. A delete is sent inside a tracked session, which waits until the erase and everything it sent have run (the
+/// drain); what it scheduled is played when a test says the clock has moved on.
+/// </summary>
+[Collection("meshstead")]
+public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(60);
+
+    private const string RoomName = "room-name-marker";
+
+    /// <summary>
+    /// An org: an admin (in the room), another admin (in none), the room's owner, a member, an outsider; one agent that writes
+    /// files. The room holds the owner, the member and the admin.
+    /// </summary>
+    private sealed record Org(Guid Id, Guid Admin, Guid OtherAdmin, Guid Owner, Guid Member, Guid Outsider, Guid Room, Guid Thread);
+
+    private async Task<Org> OrgAsync()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var otherAdmin = (await f.AddPersonAsync(admin, "Other admin", OrgRole.Admin)).PersonId;
+        var owner = (await f.AddPersonAsync(admin, "Owner")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        var outsider = (await f.AddPersonAsync(admin, "Outsider")).PersonId;
+        await f.CreateAgentAsync(admin, provider: "fake", tools: CheckpointTestData.Tools);
+        var room = await f.CreateSharedRoomAsync(owner, RoomName, [owner, member, admin], ["jules"]);
+        var thread = await f.StartThreadAsync(owner, room, "Chat title marker-title");
+        return new Org(await f.OrgOfAsync(admin), admin, otherAdmin, owner, member, outsider, room, thread);
+    }
+
+    private sealed record Answer(int Status, string Body, ITrackedSession Tracked)
+    {
+        public RoomDeletionView View => JsonSerializer.Deserialize<RoomDeletionView>(Body, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+    }
+
+    /// <summary>DELETE as <paramref name="person"/>, then the drain: everything the delete set going has run.</summary>
+    private async Task<Answer> DeleteAsync(Guid person, Guid room, ITrackedCondition? until = null)
+    {
+        IScenarioResult? result = null;
+        var tracking = f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected();
+        if (until is not null) tracking = tracking.WaitForCondition(until);
+        var tracked = await tracking.ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            result = await f.Host.Scenario(s => { s.AsPerson(person); s.Delete.Url($"/api/rooms/{room}"); s.IgnoreStatusCode(); })));
+        return new Answer(result!.Context.Response.StatusCode, await result.ReadAsTextAsync(), tracked);
+    }
+
+    /// <summary>Ends a tracked session at the first failed attempt that is set aside for a retry.</summary>
+    private sealed class FirstRetry : ITrackedCondition
+    {
+        private volatile bool _seen;
+        public void Record(EnvelopeRecord record) { if (record.MessageEventType == MessageEventType.Requeued) _seen = true; }
+        public bool IsCompleted() => _seen;
+    }
+
+    /// <summary>Ends a tracked session when the workspace's removal has failed once: the erase's last commit is behind it.</summary>
+    private sealed class WorkspaceRemovalFailed : ITrackedCondition
+    {
+        private volatile bool _seen;
+        public void Record(EnvelopeRecord record)
+        {
+            if (record.MessageEventType == MessageEventType.Requeued && record.Envelope?.Message is RemoveWorkspace) _seen = true;
+        }
+        public bool IsCompleted() => _seen;
+    }
+
+    private async Task<RoomDeletion?> DeletionAsync(Guid room)
+    {
+        await using var q = f.Query();
+        return await q.LoadAsync<RoomDeletion>(room);
+    }
+
+    private async Task<ThreadDeletion?> ThreadDeletionAsync(Guid thread)
+    {
+        await using var q = f.Query();
+        return await q.LoadAsync<ThreadDeletion>(thread);
+    }
+
+    private async Task<Room?> RoomAsync(Guid room)
+    {
+        await using var q = f.Query();
+        return await q.LoadAsync<Room>(room);
+    }
+
+    private async Task<int> StatusAsync(Guid person, Action<Scenario> request)
+    {
+        var r = await f.Host.Scenario(s => { s.AsPerson(person); request(s); s.IgnoreStatusCode(); });
+        return r.Context.Response.StatusCode;
+    }
+
+    private async Task<List<RoomAudit>> AuditAsync(Guid room)
+    {
+        await using var q = f.Query();
+        return [.. await q.Query<RoomAudit>().Where(a => a.RoomId == room).ToListAsync()];
+    }
+
+    private async Task<List<ThreadDeletion>> ThreadDeletionsAsync(Guid room)
+    {
+        await using var q = f.Query();
+        return [.. await q.Query<ThreadDeletion>().Where(d => d.RoomId == room).ToListAsync()];
+    }
+
+    public enum Who { Owner, NonMemberAdmin, MemberAdmin, Member, Outsider }
+
+    [Theory]
+    [InlineData(Who.Owner, 202)]
+    [InlineData(Who.NonMemberAdmin, 202)]
+    [InlineData(Who.MemberAdmin, 202)]
+    [InlineData(Who.Member, 403)]
+    [InlineData(Who.Outsider, 404)]
+    public async Task only_the_owner_or_an_admin_deletes_a_room(Who who, int expect)
+    {
+        var org = await OrgAsync();
+        await f.SeedMessageAsync(org.Thread, org.Owner, "hello");
+        var caller = who switch
+        {
+            Who.Owner => org.Owner,
+            Who.NonMemberAdmin => org.OtherAdmin,
+            Who.MemberAdmin => org.Admin,
+            Who.Member => org.Member,
+            _ => org.Outsider,
+        };
+
+        var answer = await DeleteAsync(caller, org.Room);
+
+        answer.Status.ShouldBe(expect);
+        if (expect == 202)
+        {
+            answer.View.RoomId.ShouldBe(org.Room);
+            (await DeletionAsync(org.Room)).ShouldNotBeNull().RequestedBy.ShouldBe(caller);
+            (await RoomAsync(org.Room)).ShouldBeNull();
+        }
+        else
+        {
+            // Refused: nothing recorded, nothing closed, and the room still reads.
+            (await DeletionAsync(org.Room)).ShouldBeNull();
+            (await RoomAsync(org.Room)).ShouldNotBeNull().Gone.ShouldBeFalse();
+            (await f.MessagesAsync(org.Owner, org.Thread)).Texts().ShouldBe(["hello"]);
+            (await AuditAsync(org.Room)).ShouldNotContain(a => a.Kind == RoomEventKind.Deleted);
+        }
+    }
+
+    [Fact]
+    public async Task a_private_room_is_not_deleted_this_way()
+    {
+        var org = await OrgAsync();
+        var mine = await f.PrivateRoomAsync(org.Owner);
+
+        (await DeleteAsync(org.Owner, mine)).Status.ShouldBe(404);
+        (await DeleteAsync(org.Admin, mine)).Status.ShouldBe(404);
+
+        (await RoomAsync(mine)).ShouldNotBeNull();
+        (await DeletionAsync(mine)).ShouldBeNull();
+        // A room that is not there answers the same.
+        (await DeleteAsync(org.Admin, Guid.NewGuid())).Status.ShouldBe(404);
+    }
+
+    /// <summary>What <see cref="FillAsync"/> made in one chat.</summary>
+    private sealed record Filled(Guid Thread, Guid Turn, string FileId);
+
+    /// <summary>
+    /// A chat with one of everything: messages, a turn with a tool step and usage, a pending approval, a summary, a run with its
+    /// reply, a spilled result, a shared file with its bytes, a hidden mark and a checkpoint (a real write through the tools
+    /// module, in the workspace the audience's turn uses).
+    /// </summary>
+    private async Task<Filled> FillAsync(Guid thread, Guid speaker, Guid[] audience, string marker)
+    {
+        Guid org, room;
+        await using (var q = f.Query())
+        {
+            var t = (await q.LoadAsync<ConversationThread>(thread))!;
+            (org, room) = (t.OrgId, t.RoomId);
+        }
+        var scope = $"room:{room}";
+        var turn = Guid.NewGuid();
+        await f.WriteAsync(thread, speaker, audience, $"{marker}.txt", $"written {marker}", turn: turn, callId: "c3");
+
+        var trigger = await f.SeedMessageAsync(thread, speaker, $"asked {marker}");
+        await f.SeedMessageAsync(thread, speaker, $"again {marker}");
+        var now = DateTimeOffset.UtcNow;
+        var usage = new TokenUsage("fake", "m", 10, 5, null);
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Events.Append(thread,
+                new TurnStarted(turn, speaker, "jules", trigger, At: now, Audience: [.. audience]),
+                new TurnStepDecided(turn, 1, trigger, "jules", $"step {marker}",
+                    [new RequestedCall("c1", "write_file", "{}"), new RequestedCall("c2", "terminal", "{}")], usage, [], now),
+                new ApprovalRequested(turn, 1, "c2", "jules", "terminal", "{}", speaker, scope, [.. audience], [], $"why {marker}",
+                    now.AddHours(1), now),
+                new ThreadCompacted(Guid.NewGuid(), thread, room, org, turn, "jules", [.. audience], false, 1, $"summary {marker}", [], usage, now));
+            session.Store(new ToolRun
+            {
+                Id = ToolRun.IdFor(turn, "c1"), Tool = "write_file", StartedAt = now, FinishedAt = now,
+                Reply = new ToolExecuted(thread, turn, 1, "c1", ToolOutcome.Succeeded, $"reply {marker}", scope, [], [], false, false),
+            });
+            session.Store(new HiddenThread { Id = HiddenThread.IdFor(speaker, thread), PersonId = speaker, ThreadId = thread, At = now });
+            await session.SaveChangesAsync();
+        }
+        await f.SeedArtifactAsync(org, scope, $"spilled {marker}", id: ToolRun.IdFor(turn, "c1"));
+        var file = await f.SeedFileAsync(thread, scope, SeedFile.Text($"file {marker}", $"notes {marker}.txt"));
+        return new Filled(thread, turn, file);
+    }
+
+    /// <summary>How many rows of each document type the chat has.</summary>
+    private async Task<Dictionary<string, int>> RowsAsync(Filled c)
+    {
+        var prefix = $"{c.Turn:N}:";
+        await using var q = f.Query();
+        return new()
+        {
+            [nameof(MessageRecord)] = await q.Query<MessageRecord>().CountAsync(m => m.ThreadId == c.Thread),
+            [nameof(TurnRecord)] = await q.Query<TurnRecord>().CountAsync(t => t.ThreadId == c.Thread),
+            [nameof(TurnStepRecord)] = await q.Query<TurnStepRecord>().CountAsync(s => s.ThreadId == c.Thread),
+            [nameof(ThreadSummaryRecord)] = await q.Query<ThreadSummaryRecord>().CountAsync(s => s.ThreadId == c.Thread),
+            [nameof(ChatArtifact)] = await q.Query<ChatArtifact>().CountAsync(a => a.ThreadId == c.Thread),
+            [nameof(HiddenThread)] = await q.Query<HiddenThread>().CountAsync(h => h.ThreadId == c.Thread),
+            [nameof(WorkspaceCheckpoint)] = await q.Query<WorkspaceCheckpoint>().CountAsync(w => w.ThreadId == c.Thread),
+            [nameof(ToolRun)] = await q.Query<ToolRun>().CountAsync(r => r.Id.StartsWith(prefix)),
+            [nameof(Artifact)] = await q.Query<Artifact>().CountAsync(a => a.Id.StartsWith(prefix)),
+            [nameof(ConversationThread)] = await q.LoadAsync<ConversationThread>(c.Thread) is null ? 0 : 1,
+            ["stream"] = await q.Events.FetchStreamStateAsync(c.Thread) is null ? 0 : 1,
+        };
+    }
+
+    private string FolderOf(Guid thread) => Path.Combine(f.ArtifactsRoot, thread.ToString("N"));
+
+    /// <summary>A standing rule of <paramref name="owner"/>'s for <paramref name="target"/>, as an "always allow" makes it.</summary>
+    private async Task<Guid> RuleAsync(Guid org, Guid owner, string target, string key)
+    {
+        var id = StandingApprovals.IdFor(owner, "write_file", target, key);
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        session.Events.StartStream<StandingApprovalRule>(id, new StandingApprovalCreated(id, org, owner, "write_file", target, key,
+            "label", Guid.NewGuid(), Guid.NewGuid(), "c1", DateTimeOffset.UtcNow, Guid.NewGuid()));
+        await session.SaveChangesAsync();
+        return id;
+    }
+
+    private async Task NoticeAsync(Guid room, Guid actor)
+    {
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        session.Insert(new RoomNotice { Id = Guid.NewGuid(), RoomId = room, At = DateTimeOffset.UtcNow, Kind = RoomEventKind.OwnerChanged, Actor = actor });
+        await session.SaveChangesAsync();
+    }
+
+    private async Task<bool> RuleExistsAsync(Guid rule)
+    {
+        await using var q = f.Query();
+        var stream = await q.Events.FetchStreamStateAsync(rule);
+        var snapshot = await q.LoadAsync<StandingApprovalRule>(rule);
+        (stream is not null).ShouldBe(snapshot is not null, "a rule's stream and snapshot go together or stay together");
+        return snapshot is not null;
+    }
+
+    [Fact]
+    public async Task deleting_a_room_leaves_no_event_document_or_file_of_it()
+    {
+        var org = await OrgAsync();
+        var audience = new[] { org.Owner, org.Member };
+        var second = await f.StartThreadAsync(org.Member, org.Room, "Second");
+        var third = await f.StartThreadAsync(org.Owner, org.Room, "Third");
+        Filled[] chats =
+        [
+            await FillAsync(org.Thread, org.Owner, audience, "one"),
+            await FillAsync(second, org.Owner, audience, "two"),
+            await FillAsync(third, org.Member, audience, "three"),
+        ];
+        var scope = $"room:{org.Room}";
+        var roomKey = CheckpointTestData.RoomKey(org.Room);
+        await f.SeedListAsync(org.Id, scope, "Groceries list-marker", org.Owner, "milk");
+        await f.SeedListAsync(org.Id, scope, "Chores", org.Member, "dishes");
+        await NoticeAsync(org.Room, org.Owner);
+        var roomRule = await RuleAsync(org.Id, org.Owner, scope, "room-key");
+        var privateRule = await RuleAsync(org.Id, org.Owner, $"person:{org.Owner}", "private-key");
+
+        // The room beside it, in every way the same, and the person's own things.
+        var beside = await f.CreateSharedRoomAsync(org.Owner, "Beside", [org.Owner, org.Member], ["jules"]);
+        var besideThread = await f.StartThreadAsync(org.Owner, beside);
+        var kept = await FillAsync(besideThread, org.Owner, audience, "kept");
+        var besideScope = $"room:{beside}";
+        var besideKey = CheckpointTestData.RoomKey(beside);
+        await f.SeedListAsync(org.Id, besideScope, "Beside list", org.Owner, "eggs");
+        await f.SeedListAsync(org.Id, $"person:{org.Owner}", "Mine", org.Owner, "keys");
+        await NoticeAsync(beside, org.Owner);
+        var besideRule = await RuleAsync(org.Id, org.Owner, besideScope, "beside-key");
+
+        // Before: every kind of row is there, in each chat.
+        foreach (var chat in chats) (await RowsAsync(chat)).ShouldAllBe(r => r.Value > 0, "each chat to delete has every kind of row");
+        await using (var q = f.Query())
+        {
+            (await q.LoadAsync<WorkspaceTaint>(roomKey)).ShouldNotBeNull();
+            (await q.Query<WorkspaceCheckpoint>().CountAsync(c => c.Workspace == roomKey)).ShouldBeGreaterThan(0);
+            (await q.Query<SharedList>().CountAsync(l => l.Scope == scope)).ShouldBe(2);
+            (await q.Query<RoomNotice>().CountAsync(n => n.RoomId == org.Room)).ShouldBe(1);
+        }
+        (await RuleExistsAsync(roomRule)).ShouldBeTrue();
+        foreach (var chat in chats) Directory.Exists(FolderOf(chat.Thread)).ShouldBeTrue();
+        // A checkpoint record whose chat is gone already: the last write of a tool call that was running when its chat was erased.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Store(new WorkspaceCheckpoint
+            {
+                Id = "orphan", OrgId = org.Id, Workspace = roomKey, Scope = scope, ThreadId = Guid.NewGuid(), RoomId = org.Room,
+                TurnId = Guid.NewGuid(), Speaker = org.Owner, Agent = "jules", CreatedAt = DateTimeOffset.UtcNow,
+                LastChangedAt = DateTimeOffset.UtcNow,
+            });
+            await session.SaveChangesAsync();
+        }
+        var peopleBefore = await CountAsync<Person>();
+        var agentsBefore = await CountAsync<AgentDefinition>();
+
+        var answer = await DeleteAsync(org.Owner, org.Room);
+
+        answer.Status.ShouldBe(202);
+        (await RoomAsync(org.Room)).ShouldBeNull();
+        foreach (var chat in chats)
+        {
+            (await RowsAsync(chat)).Where(r => r.Value != 0).ShouldBeEmpty();
+            Directory.Exists(FolderOf(chat.Thread)).ShouldBeFalse();
+        }
+        await using (var q = f.Query())
+        {
+            (await q.LoadAsync<WorkspaceTaint>(roomKey)).ShouldBeNull();
+            (await q.Query<WorkspaceCheckpoint>().CountAsync(c => c.Workspace == roomKey || c.RoomId == org.Room)).ShouldBe(0);
+            (await q.Query<SharedList>().CountAsync(l => l.Scope == scope)).ShouldBe(0);
+            (await q.Query<RoomNotice>().CountAsync(n => n.RoomId == org.Room)).ShouldBe(0);
+            (await q.Query<ConversationThread>().CountAsync(t => t.RoomId == org.Room)).ShouldBe(0);
+            (await q.Events.FetchStreamStateAsync(roomRule)).ShouldBeNull();
+            (await q.LoadAsync<StandingApprovalRule>(roomRule)).ShouldBeNull();
+        }
+        // Only the room's own workspace is asked to go: whole, once (the second ask is the sweep's).
+        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey]);
+
+        // What stays: the records of what was done, each person's other things, the people and the agents.
+        var deletion = (await DeletionAsync(org.Room)).ShouldNotBeNull();
+        deletion.CompletedAt.ShouldNotBeNull();
+        (deletion.Chats, deletion.Lists, deletion.StandingApprovals).ShouldBe((3, 2, 1));
+        (await ThreadDeletionsAsync(org.Room)).Select(d => d.Id).ShouldBe([org.Thread, second, third], ignoreOrder: true);
+        (await ThreadDeletionsAsync(org.Room)).ShouldAllBe(d => d.CompletedAt != null && d.RequestedBy == org.Owner);
+        (await AuditAsync(org.Room)).ShouldContain(a => a.Kind == RoomEventKind.Deleted && a.Actor == org.Owner);
+        (await RuleExistsAsync(privateRule)).ShouldBeTrue("the person's other rule is theirs");
+        (await CountAsync<Person>()).ShouldBe(peopleBefore);
+        (await CountAsync<AgentDefinition>()).ShouldBe(agentsBefore);
+
+        // Control: the room beside it has all of it.
+        (await RoomAsync(beside)).ShouldNotBeNull();
+        (await RowsAsync(kept)).Where(r => r.Value == 0).ShouldBeEmpty();
+        Directory.Exists(FolderOf(kept.Thread)).ShouldBeTrue();
+        await using (var q = f.Query())
+        {
+            (await q.LoadAsync<WorkspaceTaint>(besideKey)).ShouldNotBeNull();
+            (await q.Query<WorkspaceCheckpoint>().CountAsync(c => c.Workspace == besideKey)).ShouldBeGreaterThan(0);
+            (await q.Query<SharedList>().CountAsync(l => l.Scope == besideScope)).ShouldBe(1);
+            (await q.Query<SharedList>().CountAsync(l => l.Scope == $"person:{org.Owner}")).ShouldBe(1);
+            (await q.Query<RoomNotice>().CountAsync(n => n.RoomId == beside)).ShouldBe(1);
+        }
+        (await RuleExistsAsync(besideRule)).ShouldBeTrue();
+        (await f.MessagesAsync(org.Owner, besideThread)).Texts().ShouldContain("asked kept");
+    }
+
+    private async Task<int> CountAsync<T>() where T : notnull
+    {
+        await using var q = f.Query();
+        return await q.Query<T>().CountAsync();
+    }
+
+    [Fact]
+    public async Task a_room_delete_interrupted_half_way_finishes_when_run_again()
+    {
+        var org = await OrgAsync();
+        var audience = new[] { org.Owner, org.Member };
+        var second = await f.StartThreadAsync(org.Member, org.Room, "Second");
+        var third = await f.StartThreadAsync(org.Owner, org.Room, "Third");
+        Filled[] chats =
+        [
+            await FillAsync(org.Thread, org.Owner, audience, "one"),
+            await FillAsync(second, org.Owner, audience, "two"),
+            await FillAsync(third, org.Member, audience, "three"),
+        ];
+        var roomKey = CheckpointTestData.RoomKey(org.Room);
+        // The second chat's erase commit is the one that fails, once.
+        var seen = 0;
+        f.CommitFailure.ArmCommit(u => u.DeletionsFor<MessageRecord>().Any() && Interlocked.Increment(ref seen) == 2);
+
+        var answer = await DeleteAsync(org.Owner, org.Room, until: new FirstRetry());
+
+        answer.Status.ShouldBe(202);
+        f.CommitFailure.Fired.ShouldBe(1, "the second chat's erase commit was the one that failed");
+        // The room is there still, so that a retry can find what is left; and it is gone to everyone meanwhile.
+        (await RoomAsync(org.Room)).ShouldNotBeNull().Gone.ShouldBeTrue();
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldBeNull();
+        var states = new List<int>();
+        foreach (var chat in chats) states.Add((await RowsAsync(chat))["stream"]);
+        states.Count(s => s == 0).ShouldBe(1, "one chat is erased; the one whose erase failed, and the one not yet taken, are not");
+        var records = await ThreadDeletionsAsync(org.Room);
+        records.Count.ShouldBe(2);
+        records.Count(r => r.CompletedAt is null).ShouldBe(1);
+        await f.MessagesAsync(org.Owner, org.Thread, expect: 404);
+        (await StatusAsync(org.Owner, s => s.Get.Url($"/api/rooms/{org.Room}/threads"))).ShouldBe(404);
+        (await StatusAsync(org.Admin, s => s.Put.Json(new[] { org.Owner }).ToUrl($"/api/rooms/{org.Room}/people"))).ShouldBe(404);
+        f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
+
+        // The retry, a minute later by the wall clock, is played: it takes up where the room was left.
+        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+
+        (await RoomAsync(org.Room)).ShouldBeNull();
+        foreach (var chat in chats) (await RowsAsync(chat)).Where(r => r.Value != 0).ShouldBeEmpty();
+        var completed = (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey]);
+        (await ThreadDeletionsAsync(org.Room)).ShouldAllBe(d => d.CompletedAt != null);
+
+        // Delivered once more, it finds the record complete and does nothing.
+        await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(new DeleteRoom(org.Room));
+        (await DeletionAsync(org.Room))!.CompletedAt.ShouldBe(completed);
+        f.Sandbox.DeletedWorkspaces.ShouldBe([roomKey]);
+    }
+
+    [Fact]
+    public async Task the_room_deletion_record_holds_no_name_title_or_text()
+    {
+        var org = await OrgAsync();
+        await FillAsync(org.Thread, org.Owner, [org.Owner, org.Member], "marker-text");
+        await f.SeedListAsync(org.Id, $"room:{org.Room}", "list-name-marker", org.Owner, "item");
+
+        (await DeleteAsync(org.Owner, org.Room)).Status.ShouldBe(202);
+
+        string deletion, audit;
+        await using (var q = f.Query())
+        {
+            deletion = (await q.Json.FindByIdAsync<RoomDeletion>(org.Room)).ShouldNotBeNull();
+            var deleted = (await AuditAsync(org.Room)).Single(a => a.Kind == RoomEventKind.Deleted);
+            audit = (await q.Json.FindByIdAsync<RoomAudit>(deleted.Id)).ShouldNotBeNull();
+        }
+        foreach (var json in new[] { deletion, audit })
+            foreach (var marker in new[] { RoomName, "marker-title", "list-name-marker", "marker-text" })
+                json.ShouldNotContain(marker);
+        // The record says who, when and how many, in ids.
+        deletion.ShouldContain(org.Owner.ToString());
+        (await DeletionAsync(org.Room))!.Chats.ShouldBe(1);
+        (await DeletionAsync(org.Room))!.Lists.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task posting_and_reading_answer_404_from_the_first_commit()
+    {
+        var org = await OrgAsync();
+        // Control: before, all three work.
+        (await StatusAsync(org.Owner, s => s.Get.Url($"/api/rooms/{org.Room}/threads"))).ShouldBe(200);
+        (await StatusAsync(org.Owner, s => s.Post.Json(new { text = "hi" }).ToUrl($"/api/threads/{org.Thread}/messages"))).ShouldBeLessThan(300);
+        (await StatusAsync(org.Admin, s => s.Put.Json(new[] { org.Owner, org.Member, org.Admin }).ToUrl($"/api/rooms/{org.Room}/people"))).ShouldBe(204);
+
+        // The handler's first commit fails, so no handler has done anything yet: the first commit is all there is.
+        f.CommitFailure.ArmDocuments<ThreadDeletion>();
+        var answer = await DeleteAsync(org.Owner, org.Room, until: new FirstRetry());
+
+        answer.Status.ShouldBe(202);
+        f.CommitFailure.Fired.ShouldBe(1);
+        (await RoomAsync(org.Room)).ShouldNotBeNull();
+        (await ThreadDeletionsAsync(org.Room)).ShouldBeEmpty("no chat was touched: this is the state after the first commit alone");
+        (await StatusAsync(org.Owner, s => s.Get.Url($"/api/rooms/{org.Room}/threads"))).ShouldBe(404);
+        (await StatusAsync(org.Member, s => s.Get.Url($"/api/threads/{org.Thread}/messages"))).ShouldBe(404);
+        (await StatusAsync(org.Member, s => s.Post.Json(new { text = "late" }).ToUrl($"/api/threads/{org.Thread}/messages"))).ShouldBe(404);
+        (await StatusAsync(org.Owner, s => s.Post.Json(new { title = "late" }).ToUrl($"/api/rooms/{org.Room}/threads"))).ShouldBe(404);
+        (await StatusAsync(org.Admin, s => s.Put.Json(new[] { org.Owner }).ToUrl($"/api/rooms/{org.Room}/people"))).ShouldBe(404);
+        (await StatusAsync(org.Admin, s => s.Post.Url($"/api/rooms/{org.Room}/archive"))).ShouldBe(404);
+
+        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        (await RoomAsync(org.Room)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task an_archived_room_can_be_deleted_directly()
+    {
+        var org = await OrgAsync();
+        await f.SeedMessageAsync(org.Thread, org.Owner, "hello");
+        (await StatusAsync(org.Owner, s => s.Post.Url($"/api/rooms/{org.Room}/archive"))).ShouldBe(204);
+        (await RoomAsync(org.Room)).ShouldNotBeNull().Archived.ShouldBeTrue();
+
+        var answer = await DeleteAsync(org.Owner, org.Room);
+
+        answer.Status.ShouldBe(202);
+        (await RoomAsync(org.Room)).ShouldBeNull();
+        await using var q = f.Query();
+        (await q.Events.FetchStreamStateAsync(org.Thread)).ShouldBeNull();
+        (await q.Query<MessageRecord>().CountAsync(m => m.ThreadId == org.Thread)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task deleting_a_room_twice_answers_the_same_and_records_once()
+    {
+        var org = await OrgAsync();
+
+        var first = await DeleteAsync(org.Owner, org.Room);
+        f.Clock.Advance(TimeSpan.FromMinutes(5));
+        var second = await DeleteAsync(org.Owner, org.Room);
+
+        first.Status.ShouldBe(202);
+        second.Status.ShouldBe(202);
+        second.View.RequestedAt.ShouldBe(first.View.RequestedAt);
+        second.View.CompletedAt.ShouldNotBeNull();
+        // An admin of the org is answered the same; anyone else learns nothing, though they were in the room.
+        var admin = await DeleteAsync(org.OtherAdmin, org.Room);
+        admin.Status.ShouldBe(202);
+        admin.View.RequestedAt.ShouldBe(first.View.RequestedAt);
+        (await DeleteAsync(org.Member, org.Room)).Status.ShouldBe(404);
+        (await DeleteAsync(org.Outsider, org.Room)).Status.ShouldBe(404);
+        await using var q = f.Query();
+        (await q.Query<RoomDeletion>().CountAsync()).ShouldBe(1);
+        (await AuditAsync(org.Room)).Count(a => a.Kind == RoomEventKind.Deleted).ShouldBe(1);
+    }
+
+    /// <summary>Whether some connection is waiting on a lock in a statement that names <paramref name="table"/>.</summary>
+    private async Task<bool> WaitingOnAsync(string table)
+    {
+        await using var q = f.Query();
+        var waiting = await q.QueryAsync<int>(
+            "select count(*)::int from pg_stat_activity where datname = current_database() and pid <> pg_backend_pid() "
+            + "and wait_event_type = 'Lock' and query ilike '%' || ? || '%'", table);
+        return waiting.Single() > 0;
+    }
+
+    private async Task WaitUntilWaitingOnAsync(string table, string never)
+    {
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while (!await WaitingOnAsync(table))
+        {
+            DateTime.UtcNow.ShouldBeLessThan(until, never);
+            await Task.Delay(50);
+        }
+    }
+
+    /// <summary>
+    /// A connection holding <paramref name="table"/> until the transaction ends: against writes only (reads still work) or, with
+    /// <paramref name="reads"/>, against reads too.
+    /// </summary>
+    private async Task<NpgsqlTransaction> HoldAsync(NpgsqlConnection connection, string table, bool reads = false)
+    {
+        await connection.OpenAsync();
+        var hold = await connection.BeginTransactionAsync();
+        var schema = f.Host.DocumentStore().Options.DatabaseSchemaName;
+        await using var command = new NpgsqlCommand($"lock table \"{schema}\".{table} in {(reads ? "access exclusive" : "share")} mode", connection, hold);
+        await command.ExecuteNonQueryAsync();
+        return hold;
+    }
+
+    [Fact]
+    public async Task a_chat_started_as_the_room_is_deleted_goes_with_it()
+    {
+        // A room with no chat: the first look for one finds none, and the erase goes on to its last step. The standing rules
+        // are read in that step (before the second look), so holding their table holds the step there, with the first look done.
+        var org = await OrgAsync();
+        var emptied = await f.CreateSharedRoomAsync(org.Owner, "Empty", [org.Owner, org.Member], ["jules"]);
+        var straggler = Guid.NewGuid();
+
+        await using var blocker = new NpgsqlConnection(f.ConnectionString);
+        await using var hold = await HoldAsync(blocker, "mt_doc_standingapprovalrule", reads: true);
+
+        Task<Answer> pending;
+        try
+        {
+            pending = DeleteAsync(org.Owner, emptied);
+            await WaitUntilWaitingOnAsync("mt_doc_standingapprovalrule", "the erase never reached its last step");
+
+            // A chat started on a read of the room from before the delete committed lands now, as the step waits.
+            await using var session = f.Host.DocumentStore().LightweightSession();
+            session.Events.StartStream<ConversationThread>(straggler, new ThreadStarted(straggler, emptied, org.Id, "Late", org.Owner));
+            await session.SaveChangesAsync();
+        }
+        finally
+        {
+            await hold.CommitAsync();
+        }
+        var answer = await pending;
+
+        answer.Status.ShouldBe(202);
+        await using var q = f.Query();
+        (await q.Events.FetchStreamStateAsync(straggler)).ShouldBeNull();
+        (await q.LoadAsync<ConversationThread>(straggler)).ShouldBeNull();
+        (await q.LoadAsync<Room>(emptied)).ShouldBeNull();
+        (await q.LoadAsync<ThreadDeletion>(straggler)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+        (await q.LoadAsync<RoomDeletion>(emptied)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task a_chat_that_slips_in_after_the_room_is_gone_is_erased_by_the_sweep()
+    {
+        var org = await OrgAsync();
+        var answer = await DeleteAsync(org.Owner, org.Room);
+        answer.Status.ShouldBe(202);
+        (await RoomAsync(org.Room)).ShouldBeNull();
+
+        // A chat started on a read of the room from before it went commits after the erase has finished.
+        var straggler = Guid.NewGuid();
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Events.StartStream<ConversationThread>(straggler, new ThreadStarted(straggler, org.Room, org.Id, "Late", org.Owner));
+            await session.SaveChangesAsync();
+        }
+
+        // Twelve minutes on.
+        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+
+        await using var q = f.Query();
+        (await q.Events.FetchStreamStateAsync(straggler)).ShouldBeNull();
+        (await q.LoadAsync<ConversationThread>(straggler)).ShouldBeNull();
+        (await q.LoadAsync<ThreadDeletion>(straggler)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task a_chat_deleted_on_its_own_just_before_goes_with_the_room()
+    {
+        var org = await OrgAsync();
+        var audience = new[] { org.Owner, org.Member };
+        var second = await f.StartThreadAsync(org.Member, org.Room, "Second");
+        await FillAsync(org.Thread, org.Owner, audience, "one");
+        await FillAsync(second, org.Owner, audience, "two");
+
+        // The member deletes their chat, and its erase fails, to be tried again in a minute: closed, not erased.
+        f.CommitFailure.ArmDeletions<MessageRecord>();
+        IScenarioResult? deleted = null;
+        var chat = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().WaitForCondition(new FirstRetry())
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+                deleted = await f.Host.Scenario(s => { s.AsPerson(org.Member); s.Delete.Url($"/api/threads/{second}"); s.StatusCodeShouldBe(202); })));
+        f.CommitFailure.Fired.ShouldBe(1);
+        (await ThreadDeletionsAsync(org.Room)).ShouldHaveSingleItem().CompletedAt.ShouldBeNull();
+
+        var answer = await DeleteAsync(org.Owner, org.Room);
+
+        answer.Status.ShouldBe(202);
+        (await RoomAsync(org.Room)).ShouldBeNull();
+        var records = await ThreadDeletionsAsync(org.Room);
+        records.Select(r => r.Id).ShouldBe([org.Thread, second], ignoreOrder: true);
+        records.ShouldAllBe(r => r.CompletedAt != null);
+        records.Single(r => r.Id == second).RequestedBy.ShouldBe(org.Member, "the chat's own delete keeps its record");
+        records.Single(r => r.Id == org.Thread).RequestedBy.ShouldBe(org.Owner);
+        await using var q = f.Query();
+        (await q.Events.FetchStreamStateAsync(second)).ShouldBeNull();
+
+        // The chat's own retry, played later, finds nothing to do.
+        await chat.PlayScheduledMessagesAsync(Wait);
+        (await ThreadDeletionsAsync(org.Room)).ShouldAllBe(r => r.CompletedAt != null);
+    }
+
+    /// <summary>Ends a tracked session when a <see cref="DeleteRoom"/> has been handled.</summary>
+    private sealed class DeleteRoomHandled : ITrackedCondition
+    {
+        private volatile bool _seen;
+        public void Record(EnvelopeRecord record)
+        {
+            if (record.MessageEventType == MessageEventType.ExecutionFinished && record.Envelope?.Message is DeleteRoom) _seen = true;
+        }
+        public bool IsCompleted() => _seen;
+    }
+
+    [Fact]
+    public async Task a_chat_whose_own_erase_finishes_just_after_the_room_is_marked_does_not_stall_the_room()
+    {
+        var org = await OrgAsync();
+        await FillAsync(org.Thread, org.Owner, [org.Owner, org.Member], "one");
+
+        // The owner deletes the chat; its erase has read the room (not yet marked) and is held at its last commit, the one that
+        // completes the record.
+        var held = f.CommitFailure.HoldNextCommit(u => u.AllChangedFor<ThreadDeletion>().Any(d => d.CompletedAt != null));
+        (await StatusAsync(org.Owner, s => s.Delete.Url($"/api/threads/{org.Thread}"))).ShouldBe(202);
+        await held.Reached;
+
+        // The room is marked and its erase finds the chat closed, its own erase unfinished. That erase will not tell the room.
+        var tracked = (await DeleteAsync(org.Owner, org.Room, until: new DeleteRoomHandled())).Tracked;
+        held.Release();
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while ((await ThreadDeletionAsync(org.Thread))?.CompletedAt is null)
+        {
+            DateTime.UtcNow.ShouldBeLessThan(until, "the chat's erase never finished");
+            await Task.Delay(50);
+        }
+        await Task.Delay(1500);
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldBeNull("nothing but the sweep is left to finish the room");
+        (await RoomAsync(org.Room)).ShouldNotBeNull();
+
+        // Twelve minutes on: the sweep finishes it.
+        await tracked.PlayScheduledMessagesAsync(Wait);
+
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+        (await RoomAsync(org.Room)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task a_room_is_erased_while_the_sandbox_is_down()
+    {
+        var org = await OrgAsync();
+        await FillAsync(org.Thread, org.Owner, [org.Owner, org.Member], "gone");
+        var roomKey = CheckpointTestData.RoomKey(org.Room);
+        f.Sandbox.Down = true;
+
+        var answer = await DeleteAsync(org.Owner, org.Room, until: new WorkspaceRemovalFailed());
+
+        answer.Status.ShouldBe(202);
+        (await RoomAsync(org.Room)).ShouldBeNull();
+        (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+        await using (var q = f.Query())
+        {
+            (await q.Events.FetchStreamStateAsync(org.Thread)).ShouldBeNull();
+            (await q.LoadAsync<WorkspaceTaint>(roomKey)).ShouldBeNull();
+        }
+        f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
+
+        // Wolverine times a retry by the wall clock: a minute later is played, not waited for.
+        f.Sandbox.Down = false;
+        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        f.Sandbox.DeletedWorkspaces.ShouldContain(roomKey);
+    }
+
+    [Fact]
+    public async Task the_membership_cache_reads_a_room_being_deleted_as_missing()
+    {
+        var org = await OrgAsync();
+        var cache = RoomMembershipCache.For(f.Host.DocumentStore(), TimeProvider.System);
+        (await cache.GetAsync(org.Room, CancellationToken.None)).ShouldNotBeNull().ShouldContain(org.Owner);
+
+        // The room is marked and its erase is held at the first commit, so the room is still there to be loaded.
+        f.CommitFailure.ArmDocuments<ThreadDeletion>();
+        var answer = await DeleteAsync(org.Owner, org.Room, until: new FirstRetry());
+        answer.Status.ShouldBe(202);
+        (await RoomAsync(org.Room)).ShouldNotBeNull();
+
+        cache.Evict(org.Room);
+        (await cache.GetAsync(org.Room, CancellationToken.None)).ShouldBeNull();
+        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+    }
+
+    [Fact]
+    public async Task members_are_told_the_room_is_gone()
+    {
+        var org = await OrgAsync();
+        await using var owner = await HubClient.ConnectAsync(f, org.Owner);
+        await using var member = await HubClient.ConnectAsync(f, org.Member);
+        await using var outsider = await HubClient.ConnectAsync(f, org.Outsider);
+
+        var answer = await DeleteAsync(org.OtherAdmin, org.Room);
+
+        answer.Status.ShouldBe(202);
+        // Their connections are asked to leave the room's chats (every former member), and the membership cache is evicted.
+        answer.Tracked.Executed.SingleMessage<RoomPeopleChanged>().ShouldSatisfyAllConditions(
+            m => m.RoomId.ShouldBe(org.Room), m => m.Removed.ShouldBe([org.Owner, org.Member, org.Admin], ignoreOrder: true));
+        foreach (var heard in new[] { owner, member })
+        {
+            var payload = await heard.WaitForAsync((n, _) => n == HubRoomNotifier.RoomDeleted);
+            payload.EnumerateObject().Select(p => p.Name).ShouldBe(["roomId", "threadId"], ignoreOrder: true);
+            payload.GetProperty("roomId").GetGuid().ShouldBe(org.Room);
+        }
+
+        // Control: someone who was never in the room hears nothing (a sentinel sent to them after proves delivery had its chance).
+        await f.Host.Services.GetRequiredService<IHubContext<ChatHub>>()
+            .Clients.Clients(f.Host.Services.GetRequiredService<ConnectionRegistry>().ConnectionsOf(new PersonId(org.Outsider)))
+            .SendAsync("sentinel", new { });
+        await outsider.WaitForAsync((n, _) => n == "sentinel");
+        outsider.Received.Select(r => r.Name).ShouldNotContain(HubRoomNotifier.RoomDeleted);
+    }
+}

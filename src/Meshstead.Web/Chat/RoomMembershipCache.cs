@@ -23,7 +23,8 @@ public sealed class RoomMembershipCache(Func<Guid, CancellationToken, Task<IRead
     public static RoomMembershipCache For(IDocumentStore store, TimeProvider clock) => new(async (roomId, ct) =>
     {
         await using var q = store.QuerySession();
-        return await q.LoadAsync<Room>(roomId, ct) is { } room ? room.People.ToHashSet() : null;
+        // A room being deleted has no people: it is as gone here as it is to both gates.
+        return await q.LoadAsync<Room>(roomId, ct) is { Gone: false } room ? room.People.ToHashSet() : null;
     }, clock);
 
     /// <summary>
