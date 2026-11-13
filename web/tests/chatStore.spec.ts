@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChat } from '@/features/chat/store'
+import type { Listening, Room, Thread } from '@/features/chat/types'
 import { queryClient } from '@/shared/query/client'
 import { createHub } from '@/shared/realtime/hub'
 import { flush, stubApi, stubApiDeferred } from './helpers'
@@ -33,6 +34,28 @@ const part = (over: Partial<Record<string, unknown>> = {}) => ({
     summary: 'notes.md',
     data: { title: 'Notes', mediaType: 'text/markdown', size: 12, sha256: 'abc', display: 'text', source: false, provenance: { class: 'tool', by: 'jules', tool: 'read_file', label: 'Read notes.md' } },
   },
+  ...over,
+})
+
+const room = (over: Partial<Room> = {}) => ({
+  id: 'r1',
+  kind: 'Private' as const,
+  name: 'A room',
+  agents: [] as string[],
+  people: [] as string[],
+  owner: null,
+  canManage: true,
+  archivedAt: null,
+  archivedBy: null,
+  ...over,
+})
+
+const thread = (over: Partial<Thread> = {}) => ({
+  id: 't1',
+  title: 'A chat',
+  startedAt: '2026-11-09T20:15:00Z',
+  listening: [] as Listening[],
+  canDelete: true,
   ...over,
 })
 
@@ -304,5 +327,84 @@ describe('chat store', () => {
 
     expect(createHub).toHaveBeenCalledTimes(1)
     expect(vi.mocked(createHub).mock.calls[0][2]?.queryClient).toBe(queryClient)
+  })
+
+  it('a_deleted_thread_leaves_the_list_and_closes_if_open', async () => {
+    stubApi({ 'GET /api/rooms/r1/threads': { status: 200, body: [] } })
+    const chat = useChat()
+    chat.rooms = [room()]
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.threads = [thread()]
+
+    chat.onThreadDeleted({ roomId: 'r1', threadId: 't1' })
+    await flush()
+
+    expect(chat.threads.map((t) => t.id)).toEqual([])
+    expect(chat.currentThreadId).toBeNull()
+    expect(chat.currentRoomId).toBe('r1')
+  })
+
+  it('a_deleted_thread_that_is_not_open_leaves_the_open_one_alone', async () => {
+    const chat = useChat()
+    chat.rooms = [room()]
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.threads = [thread(), thread({ id: 't2', title: 'Another' })]
+
+    chat.onThreadDeleted({ roomId: 'r1', threadId: 't2' })
+    await flush()
+
+    expect(chat.threads.map((t) => t.id)).toEqual(['t1'])
+    expect(chat.currentThreadId).toBe('t1')
+    expect(chat.currentRoomId).toBe('r1')
+  })
+
+  it('a_changed_room_reloads_the_directory', async () => {
+    const { calls } = stubApi({
+      'GET /api/rooms': { status: 200, body: [room()] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+      'GET /api/rooms/r1/threads': { status: 200, body: [thread()] },
+    })
+    const chat = useChat()
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.threads = [thread()]
+
+    chat.onRoomChanged({ roomId: 'r1', threadId: null })
+    await flush()
+
+    expect(calls).toContain('GET /api/rooms')
+    expect(calls).toContain('GET /api/rooms/r1/threads')
+  })
+
+  it('a_deleted_room_that_is_open_sends_you_home', async () => {
+    const { calls } = stubApi({
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    })
+    const chat = useChat()
+    chat.rooms = [room()]
+    chat.currentRoomId = 'r1'
+    chat.currentThreadId = 't1'
+    chat.threads = [thread()]
+
+    chat.onRoomDeleted({ roomId: 'r1', threadId: null })
+    await flush()
+
+    expect(calls).toContain('GET /api/rooms')
+    expect(chat.currentRoomId).toBeNull()
+    expect(chat.currentThreadId).toBeNull()
+    expect(chat.threads).toEqual([])
+  })
+
+  it('archived_rooms_are_listed_apart', () => {
+    const chat = useChat()
+    chat.rooms = [room(), room({ id: 'r2', archivedAt: '2026-11-09T20:00:00Z' }), room({ id: 'r3' })]
+
+    expect(chat.activeRooms.map((r) => r.id)).toEqual(['r1', 'r3'])
+    expect(chat.archivedRooms.map((r) => r.id)).toEqual(['r2'])
   })
 })

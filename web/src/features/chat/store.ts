@@ -20,7 +20,10 @@ import type {
   ListeningChangedEvent,
   PersonSummary,
   Room,
+  RoomChangedEvent,
+  RoomDeletedEvent,
   Thread,
+  ThreadDeletedEvent,
   TimelineItem,
   ToolFinishedEvent,
   ToolStartedEvent,
@@ -76,6 +79,9 @@ export const useChat = defineStore('chat', () => {
 
   const currentRoom = computed(() => rooms.value.find((r) => r.id === currentRoomId.value) ?? null)
   const currentThread = computed(() => threads.value.find((t) => t.id === currentThreadId.value) ?? null)
+  /** The shared rooms, split by whether they are archived: the room list shows one side, the archive the other. */
+  const activeRooms = computed(() => rooms.value.filter((r) => !r.archivedAt))
+  const archivedRooms = computed(() => rooms.value.filter((r) => r.archivedAt))
   const personName = (id: string) => people.value.find((p) => p.id === id)?.displayName ?? 'Someone'
   const agentName = (id: string) => agents.value.find((a) => a.id === id)?.displayName ?? id
 
@@ -344,6 +350,34 @@ export const useChat = defineStore('chat', () => {
     listeningByThread.value = { ...listeningByThread.value, [e.threadId]: e.listening }
   }
 
+  /** Drops one chat from the room's list; the thread is kept if it is not there (it is in another room). */
+  function removeThread(threadId: string) {
+    threads.value = threads.value.filter((t) => t.id !== threadId)
+  }
+
+  /** A chat is gone to everyone: drop it from the list, and if it was the open one, come back to its room with none open. */
+  async function onThreadDeleted(e: ThreadDeletedEvent) {
+    removeThread(e.threadId)
+    if (currentThreadId.value !== e.threadId) return
+    currentThreadId.value = null
+    await openRoom(e.roomId)
+  }
+
+  /** A room the person can manage changed: the directory is re-read, and the open room's thread list too. */
+  async function onRoomChanged(e: RoomChangedEvent) {
+    void loadDirectory()
+    if (e.roomId === currentRoomId.value) void refreshListening()
+  }
+
+  /** A room is gone to everyone: the directory is re-read, and if it was the open one, the page goes home. */
+  async function onRoomDeleted(e: RoomDeletedEvent) {
+    void loadDirectory()
+    if (e.roomId !== currentRoomId.value) return
+    currentRoomId.value = null
+    currentThreadId.value = null
+    threads.value = []
+  }
+
   function rememberListening(list: Thread[]) {
     const next = { ...listeningByThread.value }
     for (const t of list) next[t.id] = t.listening ?? []
@@ -374,6 +408,9 @@ export const useChat = defineStore('chat', () => {
         approvalDecidedForYou: onApprovalDecidedForYou as (p: never) => void,
         turnReset: onTurnReset as (p: never) => void,
         turnPart: onTurnPart as (p: never) => void,
+        threadDeleted: onThreadDeleted as (p: never) => void,
+        roomChanged: onRoomChanged as (p: never) => void,
+        roomDeleted: onRoomDeleted as (p: never) => void,
       },
       () => {
         // Anything said while we were away arrives with the reload.
@@ -556,8 +593,9 @@ export const useChat = defineStore('chat', () => {
   return {
     reset,
     rooms, people, agents, threads, currentRoomId, currentThreadId, messages, sending, loadingThread,
-    currentRoom, currentThread, timeline, answering, composerDisabled, personName, agentName, listening,
+    currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
+    onThreadDeleted, onRoomChanged, onRoomDeleted, removeThread,
     parts, onTurnPart,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,

@@ -68,4 +68,14 @@ export const keys = {
     /** Everyone's rules, for admins. */
     all: () => ['standing-approvals', 'all'] as const,
   },
+  lifecycle: {
+    /** Every lifecycle query. Invalidate this when a chat or room is deleted, archived, or otherwise changed. */
+    root: () => ['lifecycle'] as const,
+    /** What deleting one chat would lose, for one viewer and one workspace choice. */
+    threadLoss: (id: string, workspace: boolean) => ['lifecycle', 'thread-loss', id, workspace] as const,
+    /** What deleting a room would lose, for one viewer. */
+    roomLoss: (id: string) => ['lifecycle', 'room-loss', id] as const,
+    /** A room's notices, newest first. */
+    notices: (roomId: string) => ['lifecycle', 'notices', roomId] as const,
+  },
 }
