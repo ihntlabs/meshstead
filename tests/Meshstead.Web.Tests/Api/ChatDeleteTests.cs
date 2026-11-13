@@ -736,7 +736,9 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
     /// For a request that should send no <see cref="DeleteThread"/> to an erase that cannot finish: ends the tracked session as soon as the
     /// request is done if it sent none, and otherwise at the first failed attempt of what it sent. A request that wrongly sends one
     /// then fails on what it sent, not on a timeout waiting for a retry that is not played (<see cref="FirstRetry"/> alone would never
-    /// end a session that sends nothing; a session with no condition waits for that retry).
+    /// end a session that sends nothing; a session with no condition waits for that retry). It sees only what is sent by the time
+    /// the request has returned (the endpoint's outbox flush, inside its chain): a send made later, by some other handler, would end
+    /// the session unnoticed, so these pins do not cover that.
     /// </summary>
     private sealed class FirstRetryIfSent : ITrackedCondition
     {

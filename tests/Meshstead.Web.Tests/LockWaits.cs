@@ -5,8 +5,8 @@ using Npgsql;
 namespace Meshstead.Web.Tests;
 
 /// <summary>
-/// Waits on a Postgres row lock: a request or a write held at a row another session has locked. The one wait a test polls for
-/// (a message's completion is waited for with a tracked session), so it lives here, once.
+/// Waits on a Postgres row lock: a request or a write held at a row another session has locked. The one lock wait new tests
+/// share (a message's completion is waited for with a tracked session); some older test classes still keep copies of their own.
 /// </summary>
 public static class LockWaits
 {

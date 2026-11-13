@@ -16,9 +16,11 @@ public enum RoomGate { Allowed, Forbidden, NotFound }
 /// exist (404), so room ids don't leak. Changing a shared room goes through <see cref="ManagedRoomAsync"/>, which
 /// never reads its content.
 /// <para>
-/// A write endpoint does not call a gate itself: its <c>LoadAsync</c> is <see cref="ManagedAsync"/>, <see cref="MemberAsync"/>
-/// or <see cref="MemberOfThreadAsync"/>, which load the caller, ask the gate, and hand Wolverine the refusal
-/// (<see cref="Answer"/>), so the endpoint method runs only for an allowed caller.
+/// Most write endpoints' <c>LoadAsync</c> is, or starts with, <see cref="ManagedAsync"/>, <see cref="MemberAsync"/> or
+/// <see cref="MemberOfThreadAsync"/>, which load the caller, ask the gate, and hand Wolverine the refusal (<see cref="Answer"/>),
+/// so the endpoint method runs only for an allowed caller. The two deletes gate in their own loaders, because an earlier
+/// deletion record decides first: the room delete then asks <see cref="ManagedRoomAsync"/> itself, and the chat delete has
+/// rules of its own (<c>ThreadDeleteAuthority</c>).
 /// </para>
 /// </summary>
 internal static class RoomAccess

@@ -4,6 +4,7 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Runtime;
 
@@ -53,8 +54,14 @@ public static class DeleteRoomEndpoint
     /// its chats and the membership cache is evicted), <c>roomDeleted</c> for open pages, and <see cref="DeleteRoom"/>, which
     /// does the erase. 202.
     /// </summary>
+    /// <remarks>
+    /// The bus stays <see cref="IMessageBus"/>, not the <see cref="MessageContext"/> it is: Wolverine adds its request-id middleware
+    /// (the request's X-Correlation-ID onto the messages sent) only to a chain that takes <see cref="IMessageBus"/>, and the
+    /// generated chain then writes the 202 before the outbox flush, as it always has. The cast on the lost-race path always holds:
+    /// Wolverine hands the chain's own <see cref="MessageContext"/>, the one the session's outbox and the flush use.
+    /// </remarks>
     [WolverineDelete("/api/rooms/{roomId}")]
-    public static async Task<IResult> Delete([NotBody] RoomDeleteAsk ask, IDocumentSession session, IDocumentStore store, MessageContext bus,
+    public static async Task<IResult> Delete([NotBody] RoomDeleteAsk ask, IDocumentSession session, IDocumentStore store, IMessageBus bus,
         TimeProvider clock, CancellationToken ct)
     {
         IResult answer;
@@ -116,7 +123,7 @@ public static class DeleteRoomEndpoint
         {
             if (await AskedAsync(store, roomId, ct) is not { } won) throw;
             session.EjectAllPendingChanges();
-            await bus.ClearAllAsync();
+            if (bus is MessageContext context) await context.ClearAllAsync();
             return Again(won, ask.Caller);
         }
     }
