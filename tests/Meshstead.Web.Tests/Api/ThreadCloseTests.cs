@@ -438,6 +438,33 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_thread_write_that_waited_for_the_lock_when_the_thread_closed_writes_nothing()
+    {
+        // Whether the thread is closed is read under its lock: the write asks for the lock while the thread is open, waits, and
+        // by the time it has it the thread is closed.
+        var fam = await FamilyAsync();
+        var writer = f.Host.Services.GetRequiredService<TurnWriter>();
+        var turn = Guid.NewGuid();
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+
+        var written = false;
+        var write = writer.WriteThreadAsync(fam.GThread,
+            w => { written = true; w.Stream.AppendOne(new TurnPassed(turn)); return ValueTask.CompletedTask; }, CancellationToken.None);
+        await EventuallyAsync(async () => write.IsCompleted || await WaitingOnALockAsync() > 0, "the thread write to wait for the thread's lock");
+        write.IsCompleted.ShouldBeFalse("the write waits for the thread's lock");
+
+        ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
+        await holder.SaveChangesAsync();
+
+        (await write).ShouldBeFalse();
+        written.ShouldBeFalse();
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnPassed>().ShouldBeEmpty();
+        events.OfType<ThreadClosed>().ShouldHaveSingleItem();
+    }
+
+    [Fact]
     public async Task a_queued_turn_for_a_closed_thread_never_starts()
     {
         var fam = await FamilyAsync();

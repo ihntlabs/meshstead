@@ -18,6 +18,7 @@ public sealed record TurnWrite(IEventStream<ConversationThread> Stream, TurnReco
 /// takes the thread stream's exclusive lock (which every writer of a thread takes), and reads the turn's
 /// record. Only when the guard passes on that record does it run the write and commit the events and the
 /// outbox's messages in one transaction, so a turn's next step is sent exactly when its state is saved.
+/// A write for the thread as a whole (<see cref="WriteThreadAsync"/>) reads no record and asks no guard; the rest is the same.
 /// A lost lock race is retried with <see cref="TurnSettings.CommitDelays"/>: a session whose lock attempt
 /// failed is unusable, which is why nothing is reused between attempts.
 /// <para>
@@ -40,7 +41,23 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
     /// <paramref name="write"/> may run more than once (once per attempt); it must only append and publish through the
     /// <see cref="TurnWrite"/> it is given.
     /// </summary>
-    public async Task<bool> WriteAsync(Guid threadId, Guid turnId, Func<TurnRecord?, bool> guard, Func<TurnWrite, ValueTask> write, CancellationToken ct)
+    public Task<bool> WriteAsync(Guid threadId, Guid turnId, Func<TurnRecord?, bool> guard, Func<TurnWrite, ValueTask> write, CancellationToken ct) =>
+        WriteUnderLockAsync(threadId, (turnId, guard), write, ct);
+
+    /// <summary>
+    /// Writes for the thread as a whole, under the same lock and with the same hand-on as <see cref="WriteAsync"/>, but for no
+    /// one turn: no turn's record is read and no guard is asked (<see cref="TurnWrite.Record"/> is null). Returns false, having
+    /// written nothing, when the thread is missing or closed. <paramref name="write"/> may run more than once (once per attempt);
+    /// it must only append and publish through the <see cref="TurnWrite"/> it is given.
+    /// </summary>
+    public Task<bool> WriteThreadAsync(Guid threadId, Func<TurnWrite, ValueTask> write, CancellationToken ct) =>
+        WriteUnderLockAsync(threadId, null, write, ct);
+
+    /// <summary>
+    /// The one body of both writes: the closed-thread check and the hand-on live here once. <paramref name="turn"/> is the turn
+    /// whose record is read under the lock and given to its guard, or null for a thread write.
+    /// </summary>
+    private async Task<bool> WriteUnderLockAsync(Guid threadId, (Guid Id, Func<TurnRecord?, bool> Guard)? turn, Func<TurnWrite, ValueTask> write, CancellationToken ct)
     {
         var wrote = false;
         await CommitRetry.RunAsync(async () =>
@@ -56,8 +73,12 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             // append to a deleted thread's id from starting a stream there again; the second is what a late result, a
             // queued turn or a queued tool call meets when its chat is gone.
             if (stream.Aggregate is not { Closed: false }) return;
-            var record = await session.LoadAsync<TurnRecord>(turnId, ct);
-            if (!guard(record)) return;
+            TurnRecord? record = null;
+            if (turn is { } t)
+            {
+                record = await session.LoadAsync<TurnRecord>(t.Id, ct);
+                if (!t.Guard(record)) return;
+            }
 
             var before = stream.Aggregate;
             await write(new TurnWrite(stream, record, outbox));
