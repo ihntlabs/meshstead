@@ -654,7 +654,7 @@ public static class RenameRoomEndpoint
       - one `Renamed` audit by the owner, and no notice;
       - a `LifecycleNotice` with `Event == "roomChanged"` and `People == HubRoomNotifier.Audience(room, room.People)`.
   - **`RoomManageTests`** (integration):
-    - `a_rename_stores_the_room_its_audit_and_no_notice_in_one_commit`: replaces any unit check of `Execute`. There is no mocking package and no practical fake `IDocumentSession`.
+    - `a_rename_stores_the_room_and_its_audit_stores_no_notice_and_tells_the_room`: replaces any unit check of `Execute`. There is no mocking package and no practical fake `IDocumentSession`.
     - `a_stale_rename_is_refused_not_merged`, modelled on `:462`, with `f.RoomGate` armed. Expected: 204, then 409. The first name is stored, with one `Renamed` audit.
   - **`WireSurfaceTests.a_query_string_cannot_open_the_gate`:**
     - `PUT /api/rooms/{id}/name?gate=Allowed&Gate=0` as a member: 403, empty;
