@@ -220,7 +220,8 @@ what is in it first, and leave a room. Once, from the repo root, in this order:
    delete dialogs. Without it the dialogs claim the data is out of backups within N days while your copies keep it. Compose reads `deploy/.env` when it creates the container, so do this before the deploy in the next item (or finish it with `docker compose -f deploy/compose.yaml up -d core`).
 4. **Deploy the sandbox with the core, or before it** (the sandbox protocol is now 2). Against an older sandbox,
    deleting a chat or room cannot remove its workspace: the removal is retried for a day and then goes to the error
-   queue, and the delete dialogs' workspace sizes and the zip download show as unavailable.
+   queue, and the delete dialogs' workspace sizes and the zip download show as unavailable. Once the sandbox is updated,
+   deleting the chat or room again starts its erase again (at most once every 24 h 11 min, the length of its retries).
 
 No new volume or database step is needed: the new document types and the chat-closing event are created or read at
 startup, and a chat or room deleted now erases itself in the background and then answers as finished.
