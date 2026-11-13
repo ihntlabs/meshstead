@@ -969,6 +969,40 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await ThreadDeletionsAsync(org.Room)).ShouldAllBe(r => r.CompletedAt != null);
     }
 
+    /// <summary>
+    /// The erase takes a chat's lock before it reads the chat's record. The chat's own delete holds that lock while it closes the
+    /// chat and inserts its record; the erase waits, and once the delete commits it finds that record and keeps it. An erase that
+    /// read the record before the lock would find none, and its store would write over the chat's own.
+    /// </summary>
+    [Fact]
+    public async Task a_chat_deleted_on_its_own_while_the_erase_waits_for_its_lock_keeps_its_own_record()
+    {
+        var org = await OrgAsync();
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(org.Thread);
+
+        var tracked = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected()
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            {
+                (await PlainDeleteAsync(org.Owner, org.Room)).Status.ShouldBe(202);
+                await WaitUntilWaitingOnAsync("mt_streams", "the erase never waited for the chat's lock");
+
+                // The chat's own delete, as it commits under the lock: the chat closed and its record, unfinished.
+                ThreadCloser.Close(stream, org.Member, f.Clock.GetUtcNow()).ShouldBeTrue();
+                holder.Insert(new ThreadDeletion
+                {
+                    Id = org.Thread, OrgId = org.Id, RoomId = org.Room, RequestedBy = org.Member, RequestedAt = f.Clock.GetUtcNow(),
+                });
+                await holder.SaveChangesAsync();
+            }));
+
+        (await RoomAsync(org.Room)).ShouldBeNull();
+        var record = (await ThreadDeletionAsync(org.Thread)).ShouldNotBeNull();
+        record.RequestedBy.ShouldBe(org.Member, "the chat's own delete keeps its record");
+        record.CompletedAt.ShouldNotBeNull();
+        tracked.Sent.MessagesOf<DeleteThread>().ShouldAllBe(d => d.ThreadId == org.Thread);
+    }
+
     /// <summary>Ends a tracked session when a <see cref="DeleteRoom"/> has been handled.</summary>
     private sealed class DeleteRoomHandled : ITrackedCondition
     {

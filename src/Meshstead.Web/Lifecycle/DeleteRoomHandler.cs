@@ -111,8 +111,9 @@ public static class DeleteRoomHandler
         IConversationReader reader, TimeProvider clock, CancellationToken ct)
     {
         // The chat's lock before its record is read, held until the commit Wolverine makes after this returns. The chat's own
-        // delete (DeleteThreadEndpoint) is the other writer that creates a ThreadDeletion, under the same lock, so the two
-        // never both insert one.
+        // delete (DeleteThreadEndpoint) is the other writer that creates a ThreadDeletion, under the same lock, and re-reads
+        // under it; reading the record only under the lock is what keeps this store from writing over the record that delete
+        // inserted.
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(chat.Id, ct);
         var now = clock.GetUtcNow();
         var closedNow = ThreadCloser.Close(stream, deletion.RequestedBy, now);
