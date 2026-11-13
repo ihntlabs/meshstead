@@ -286,6 +286,29 @@ The existing three stay, because they are used by:
 47. **R4 holds for Task 12 as written.** The generated `catch (System.Exception)` wraps `OperationCanceledException` exactly as an unfiltered hand-written catch does. `Executor` has no OCE rule, and `ClearAllAsync` runs before the retry is scheduled, so a failed commit's cascades are dropped. Task 12 does not need to re-prove this. It does need to read its own generated file and keep `=> throw …`.
 48. **Mutations that change a handler's signature** need no codegen in a fresh scratch worktree. It has no `Internal/Generated` folder, and the test host runs `Dynamic`. Never copy a Generated folder into a worktree whose handler signature you changed.
 
+49. **A returning `OnException` hook does two things wrong.** It swallows the failure, and it also flushes the failed commit's cascades.
+    - The reason: `Executor` calls `ClearAllAsync` only in its `catch`, and `MessageSucceededContinuation` flushes `_outstanding`.
+    - Any handler that gains a hook keeps `=> throw …`, and its doc comment says both effects.
+    - Task 13's planned handlers have no hook. This applies only if one is added.
+50. **Task 13 Commit A makes two cascading handlers transactional** (R5). Their cascades (`ExpireApproval`, and whatever
+    `RoomPeopleChangedHandler` returns) now go through the Marten outbox. So a commit failure in that chain sends none of them. Nothing there
+    stages writes, though, so the generated commit is a no-op. Do not add "sends nothing on a failed commit" tests for a commit
+    that has nothing to fail. Do say in the report that the cascade's delivery now rides the outbox.
+51. **A stale-write mutation is `UseOptimisticConcurrency(false)`** (note 3), never `session.Eject(doc); session.Store(doc)`.
+    - My M5b (eject, then store) left every version-dependent test green, 42/42. That fits the session's version tracking
+      surviving `Eject`, so it is not a version-off mutation. Do not cite it as one.
+    - `Patch` is no substitute either. Test predicates on `AllChangedFor<T>()` do not see it, so holds and arms stop matching for
+      the wrong reason.
+52. **Lock-order pins** (Task 13 Commit B, the shared closed-thread check under `TurnWriter`'s lock). Use I1's shape:
+    1. a holder session takes `FetchForExclusiveWriting`;
+    2. the request waits (`WaitUntilWaitingOnAsync("mt_streams")` or `ThreadCloseTests.WaitingOnALockAsync`);
+    3. the holder commits the competing writer's state;
+    4. assert that the waiter acted on that state.
+
+    The named mutation moves the guarded read before the lock.
+53. **`PlayScheduledMessagesAsync` ignores delays, and `ScheduledCount` counts envelopes.** Where a delay matters, assert the
+    envelope's `ScheduledTime` (M2).
+
 ## Review Focus
 
 1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it. On a policy-guarded route behind the managed gate, the gate's 403 for a member hides the policy's 403: the policy needs refusal rows for callers the gate would allow (the non-admin owner) or answer 404 (an outsider).
@@ -1149,6 +1172,8 @@ public static class DeleteThreadHandler
   - Drop the delayed `DeleteRoom` in `RetireAsync`. A late-chat sweep test goes red.
   - Make `OnException` return. The room commit-failure test goes red.
 - [ ] **Step 6: commit:** `refactor(lifecycle): the room erase returns its messages and lets Wolverine commit`.
+
+   (Task 12 as shipped, from its review: note 45's list for this handler is `DeleteThread`, both delayed `DeleteRoom`s (closing step and `RetireAsync`) and both `RemoveWorkspace`s: it returns no `LifecycleNotice`. Step 5's second mutation (a returning `OnException`) goes red as a `TrackedSession` timeout after 60 s (no first retry), and `two_closing_steps_at_once_...` goes red in milliseconds (`DeletedWorkspaces` `[key, key]`) because a returning hook also flushes the failed commit's cascades: filter by method. Test line references are stale: use names. Add the Step 5 mutation: move the exclusive fetch after the `ThreadDeletion` read; the lock-order test `a_chat_deleted_on_its_own_while_the_erase_waits_for_its_lock_keeps_its_own_record` goes red at `RequestedBy`. Note 33's consequence is corrected: reading the record before the lock does not give a duplicate key at the chat delete's insert (it re-reads under the lock, and the erase still commits under it); it lets the erase's upsert silently overwrite the chat's own record. A duplicate key would need the lock dropped altogether.)
 
 ### Task 13 [Sonnet]: Small handlers, in two commits
 
