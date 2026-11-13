@@ -6,17 +6,19 @@ using Npgsql;
 namespace Meshstead.Web.Tests;
 
 /// <summary>
-/// Set as a session's <c>Logger</c>: counts the database round trips the session makes and keeps the text of every command
-/// (each command of a batch too), so a test can say which tables a read touched.
+/// Set as a session's <c>Logger</c>: counts the database round trips the session makes and keeps the text of every statement
+/// (each statement of a batch too), so a test can say which tables a read touched. Two units, then: <see cref="Commands"/>
+/// counts round trips (a batch is one), <see cref="StatementsTouching"/> counts statements (a batch can be several).
 /// </summary>
 public sealed class QueryCounter : IMartenSessionLogger
 {
     private readonly List<string> _texts = [];
     private readonly List<object?> _values = [];
 
+    /// <summary>The round trips made: one per command, and one per batch however many statements it holds.</summary>
     public int Commands { get; private set; }
 
-    /// <summary>The text of every command run, in order.</summary>
+    /// <summary>The text of every statement run, in order: each statement of a batch has its own entry.</summary>
     public IReadOnlyList<string> Texts => _texts;
 
     /// <summary>
@@ -30,14 +32,22 @@ public sealed class QueryCounter : IMartenSessionLogger
     }
 
     /// <summary>
-    /// Whether some command run was handed <paramref name="value"/> as a parameter: a row looked up by that id (a table
+    /// Whether some statement run was handed <paramref name="value"/> as a parameter: a row looked up by that id (a table
     /// name cannot say which of the rows of one table was read). A value inside an array or list parameter (a batch load by
-    /// ids) counts too.
+    /// ids) counts too, and so does a string parameter that is the value's text (an id bound as text, as a <c>-&gt;&gt;</c>
+    /// comparison or hand-written SQL binds it).
     /// </summary>
-    public bool Bound(object value) => _values.Any(v => Equals(v, value));
+    public bool Bound(object value)
+    {
+        var text = value.ToString();
+        return _values.Any(v => Equals(v, value) || (v is string s && s == text));
+    }
 
-    /// <summary>How many commands run name <paramref name="table"/> (as <see cref="Touched"/> does).</summary>
-    public int CommandsTouching(string table)
+    /// <summary>
+    /// How many statements run name <paramref name="table"/> (as <see cref="Touched"/> does). A unit of its own: a batch of
+    /// three statements is one of <see cref="Commands"/> and can be three here.
+    /// </summary>
+    public int StatementsTouching(string table)
     {
         var name = new Regex($"(?<![A-Za-z0-9_]){Regex.Escape(table)}(?![A-Za-z0-9_])", RegexOptions.IgnoreCase);
         return _texts.Count(name.IsMatch);

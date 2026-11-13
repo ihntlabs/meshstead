@@ -576,8 +576,9 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         (await AuditAsync(id)).Count(a => a.Kind == RoomEventKind.PeopleChanged).ShouldBe(1);
     }
 
+    /// <summary>What a rename leaves. That it is one commit is <c>a_rename_that_fails_to_commit_changes_nothing_and_tells_no_one</c>'s to show.</summary>
     [Fact]
-    public async Task a_rename_stores_the_room_its_audit_and_no_notice_in_one_commit()
+    public async Task a_rename_stores_the_room_and_its_audit_stores_no_notice_and_tells_the_room()
     {
         var org = await OrgAsync();
         var id = await OwnedRoomAsync(org);

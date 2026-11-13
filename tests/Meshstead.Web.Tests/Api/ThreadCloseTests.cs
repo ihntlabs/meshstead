@@ -59,19 +59,6 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         }
     }
 
-    /// <summary>
-    /// The number of statements in this database that are waiting on a lock while touching the event streams table: the request
-    /// held at the thread's stream row (<c>FetchForExclusiveWriting</c> locks that row), not any waiter there happens to be.
-    /// </summary>
-    private async Task<long> WaitingOnALockAsync()
-    {
-        await using var connection = new NpgsqlConnection(f.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(
-            "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid() and query ilike '%mt_streams%'", connection);
-        return (long)(await command.ExecuteScalarAsync())!;
-    }
-
     private ExecuteTool CallFor(Guid thread, Guid room, Guid person, Guid turn, string tool, string callId) =>
         new(thread, turn, 1, new ToolCall(callId, tool, "{}"),
             new TurnContextWire(Guid.NewGuid(), room, thread, person, [person], "jules", turn), DateTimeOffset.UtcNow.AddMinutes(1));
@@ -116,7 +103,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
 
         // The post passes its gate (the thread is still open) and then waits on the lock.
         var post = PostAsync(fam.Jeff, fam.GThread, "too late", expect: 404);
-        await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the post to wait for the thread's lock");
+        await f.UntilWaitingOnLockAsync("the post to wait for the thread's lock");
 
         ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
         await holder.SaveChangesAsync();
@@ -156,7 +143,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
             s.Post.Url($"/api/threads/{fam.GThread}/agents/jules/send-away");
             s.StatusCodeShouldBe(404);
         });
-        await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the send-away to wait for the thread's lock");
+        await f.UntilWaitingOnLockAsync("the send-away to wait for the thread's lock");
 
         ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
         await holder.SaveChangesAsync();
@@ -187,7 +174,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
                 s.Post.Url($"/api/threads/{fam.GThread}/agents/jules/send-away");
                 s.StatusCodeShouldBe(204);
             });
-            await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the send-away to wait for the thread's lock");
+            await f.UntilWaitingOnLockAsync("the send-away to wait for the thread's lock");
 
             stream.AppendOne(new AgentDisengaged("jules", DisengageReason.Dismissed, fam.Jeff, Now));
             await holder.SaveChangesAsync();
@@ -203,48 +190,24 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_outsider_is_refused_a_send_away_without_waiting_for_the_chats_lock()
     {
         // The gate decides before the lock is asked for: a caller who may not act never waits behind a turn holding the chat, so
-        // the 404 comes back as fast as an absent chat's (no timing tells them the chat is there and busy). Gus is not in G.
+        // the 404 comes back as fast as an absent chat's (no timing tells them the chat is there and busy). The guest is not in the shared room.
         var fam = await FamilyAsync();
-        await using var holder = f.Host.DocumentStore().LightweightSession();
-        _ = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
 
-        var refused = f.Host.Scenario(s =>
+        await f.AssertRefusedWithoutTheLockAsync(fam.GThread, s =>
         {
             s.AsPerson(fam.Gus);
             s.Post.Url($"/api/threads/{fam.GThread}/agents/jules/send-away");
             s.StatusCodeShouldBe(404);
         });
-        await EventuallyAsync(async () => refused.IsCompleted || await WaitingOnALockAsync() > 0, "the refusal, or a wait on the lock");
-
-        refused.IsCompleted.ShouldBeTrue("the gate refuses before the lock is asked for");
-        await holder.DisposeAsync();
-        await refused;
-    }
-
-    /// <summary>
-    /// A request that is refused at the gate while another session holds the chat's stream lock answers at once: it never asked for
-    /// the lock. (The wait is for the refusal, or for a statement stuck on a lock, whichever comes first; the assertion is the refusal.)
-    /// </summary>
-    private async Task AssertRefusedWithoutTheLockAsync(Guid thread, Action<Alba.Scenario> request)
-    {
-        await using var holder = f.Host.DocumentStore().LightweightSession();
-        _ = await holder.Events.FetchForExclusiveWriting<ConversationThread>(thread);
-
-        var refused = f.Host.Scenario(request);
-        await EventuallyAsync(async () => refused.IsCompleted || await WaitingOnALockAsync() > 0, "the refusal, or a wait on the lock");
-
-        refused.IsCompleted.ShouldBeTrue("the gate refuses before the lock is asked for");
-        await holder.DisposeAsync();
-        await refused;
     }
 
     [Fact]
     public async Task an_outsider_is_refused_a_post_without_waiting_for_the_chats_lock()
     {
-        // Gus is a guest of the org and not in G: the 404 comes back as fast as an absent chat's.
+        // The caller is a guest of the org and not in the shared room: the 404 comes back as fast as an absent chat's.
         var fam = await FamilyAsync();
 
-        await AssertRefusedWithoutTheLockAsync(fam.GThread, s =>
+        await f.AssertRefusedWithoutTheLockAsync(fam.GThread, s =>
         {
             s.AsPerson(fam.Gus);
             s.Post.Json(new { text = "hello" }).ToUrl($"/api/threads/{fam.GThread}/messages");
@@ -259,12 +222,12 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("a member who may not delete it", 403)]
     public async Task a_caller_who_may_not_delete_a_chat_is_refused_without_waiting_for_the_chats_lock(string who, int expected)
     {
-        // Gus is not in G. Amanda is: but she did not start this chat, does not own G and is not an admin. The member's refusal comes
+        // The guest is not in the shared room. The member is: but did not start this chat, does not own the room and is not an admin. The member's refusal comes
         // after the starter is read and before the lock: a caller who may not delete never queues behind a turn holding the chat.
         var fam = await FamilyAsync();
         var person = who == "an outsider" ? fam.Gus : fam.Amanda;
 
-        await AssertRefusedWithoutTheLockAsync(fam.GThread, s =>
+        await f.AssertRefusedWithoutTheLockAsync(fam.GThread, s =>
         {
             s.AsPerson(person);
             s.Delete.Url($"/api/threads/{fam.GThread}");
@@ -294,7 +257,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
                 s.Post.Json(new { text = "that makes sense, thanks" }).ToUrl($"/api/threads/{fam.GThread}/messages");
                 s.StatusCodeShouldBe(202);
             });
-            await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the post to wait for the thread's lock");
+            await f.UntilWaitingOnLockAsync("the post to wait for the thread's lock");
 
             stream.AppendOne(new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), f.Clock.GetUtcNow()));
             await holder.SaveChangesAsync();
@@ -316,8 +279,8 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         var otherAdmin = (await f.AddPersonAsync(fam.Jeff, "Other admin", Meshstead.Orgs.OrgRole.Admin)).PersonId;
-        // Amanda started this chat, so she passes the gate; Jeff (an admin) is the one whose delete wins.
-        var thread = await f.StartThreadAsync(fam.Amanda, fam.G, "Amanda's chat");
+        // The member started this chat, so passes the gate; the admin is the one whose delete wins.
+        var thread = await f.StartThreadAsync(fam.Amanda, fam.G, "The member's chat");
         var caller = who switch { "the one who asked" => fam.Jeff, "another admin of the org" => otherAdmin, _ => fam.Amanda };
         await using var holder = f.Host.DocumentStore().LightweightSession();
         var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(thread);
@@ -329,7 +292,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
         {
             var deleting = f.Host.Scenario(s => { s.AsPerson(caller); s.Delete.Url($"/api/threads/{thread}"); s.IgnoreStatusCode(); });
-            await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the delete to wait for the thread's lock");
+            await f.UntilWaitingOnLockAsync("the delete to wait for the thread's lock");
 
             ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
             var org = (await holder.LoadAsync<ConversationThread>(thread))!;
@@ -367,7 +330,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
         {
             var deleting = f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Delete.Url($"/api/threads/{fam.GThread}"); s.IgnoreStatusCode(); });
-            await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the delete to wait for the thread's lock");
+            await f.UntilWaitingOnLockAsync("the delete to wait for the thread's lock");
 
             ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
             await holder.SaveChangesAsync();
@@ -451,7 +414,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         var written = false;
         var write = writer.WriteThreadAsync(fam.GThread,
             w => { written = true; w.Stream.AppendOne(new TurnPassed(turn)); return ValueTask.CompletedTask; }, CancellationToken.None);
-        await EventuallyAsync(async () => write.IsCompleted || await WaitingOnALockAsync() > 0, "the thread write to wait for the thread's lock");
+        await f.UntilWaitingOnLockAsync("the thread write to wait for the thread's lock", orDone: write);
         write.IsCompleted.ShouldBeFalse("the write waits for the thread's lock");
 
         ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();

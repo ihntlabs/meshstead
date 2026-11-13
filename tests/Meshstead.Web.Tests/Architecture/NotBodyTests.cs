@@ -121,4 +121,32 @@ public class NotBodyTests
         Endpoints.SelectMany(e => e.Taken()).Where(t => !t.Marked).Select(t => t.ToString()).ToList().ShouldBeEmpty(
             "A value LoadAsync supplies must be taken with [NotBody], or a non-GET chain without a body type reads it from the request:\n");
     }
+
+    /// <summary>
+    /// What a request can bind by name, from the route, the query string or a header: an enum, a primitive (a number, a bool), a
+    /// string, a <see cref="Guid"/>, a <see cref="DateTimeOffset"/>, or any type with a static <c>TryParse</c>; nullable or not.
+    /// </summary>
+    private static bool BindsFromTheRequest(Type type)
+    {
+        var t = Nullable.GetUnderlyingType(type) ?? type;
+        return t.IsEnum || t.IsPrimitive || t == typeof(string) || t == typeof(Guid) || t == typeof(DateTimeOffset)
+            || t.GetMethods(BindingFlags.Public | BindingFlags.Static).Any(m => m.Name == "TryParse");
+    }
+
+    /// <summary>
+    /// No loader supplies a value of a type a request can bind by name (the plan's rule: never return an enum, a string, a Guid, a
+    /// number or a bool from Load). A parameter of such a type can be read from a route or query value of its name instead of the
+    /// loaded one, and <see cref="NotBodyAttribute"/>, which only keeps a parameter from being the body, says nothing about that:
+    /// a loaded id or flag travels inside a record.
+    /// </summary>
+    [Fact]
+    public void no_loader_supplies_a_value_a_request_can_bind()
+    {
+        BindsFromTheRequest(typeof(Guid)).ShouldBeTrue("control: the check sees a Guid");
+        BindsFromTheRequest(typeof(OrgRole?)).ShouldBeTrue("control: the check sees a nullable enum");
+        BindsFromTheRequest(typeof(Room)).ShouldBeFalse("control: a document is not bound by name");
+
+        Endpoints.SelectMany(e => e.Loaded.Where(BindsFromTheRequest).Select(t => $"{e.Type.Name}: {t.Name}")).ToList().ShouldBeEmpty(
+            "A loader must not supply an enum, a string, a Guid, a number, a bool or a parseable value; put it in a record:\n");
+    }
 }

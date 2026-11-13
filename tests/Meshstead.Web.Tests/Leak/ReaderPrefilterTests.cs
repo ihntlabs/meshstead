@@ -281,7 +281,7 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         // A thread with no message, and an id that is no thread, read 0; a thread that was not asked about is not in the answer.
         counts.ShouldBe(new Dictionary<Guid, int> { [two] = 2, [none] = 0, [five] = 5, [unknown] = 0 }, ignoreOrder: true);
         counter.Commands.ShouldBe(1, "one query for all of them, not one each");
-        counter.CommandsTouching(MessageTable).ShouldBe(1);
+        counter.StatementsTouching(MessageTable).ShouldBe(1);
         // The database does the counting: a query that loaded the messages and counted them here is one query too.
         counter.Texts.Single().ShouldContain("group by", Case.Insensitive);
     }

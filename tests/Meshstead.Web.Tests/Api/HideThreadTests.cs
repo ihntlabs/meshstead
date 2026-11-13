@@ -86,7 +86,7 @@ public class HideThreadTests(MeshsteadFixture f) : IAsyncLifetime
         await UnhideAsync(fam.Amanda, fam.GThread, 204);
 
         (await ThreadIdsAsync(fam.Amanda, fam.G)).ShouldContain(fam.GThread);
-        (await ThreadIdsAsync(fam.Jeff, fam.G)).ShouldNotContain(fam.GThread, "Jeff still has it hidden");
+        (await ThreadIdsAsync(fam.Jeff, fam.G)).ShouldNotContain(fam.GThread, "the other person still has it hidden");
         await using var after = f.Query();
         (await after.Query<HiddenThread>().Where(h => h.ThreadId == fam.GThread).ToListAsync()).ShouldHaveSingleItem().PersonId.ShouldBe(fam.Jeff);
     }

@@ -78,11 +78,15 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         memberReads.Touched(ChatTable).ShouldBeFalse("a refused member is not counted any chats");
         outsiderReads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
         outsiderReads.Touched(ChatTable).ShouldBeFalse("a refused outsider is not counted any chats");
+        // And nothing else: a read that counts the chats some other way (another table, hand-written SQL) is one more command.
+        memberReads.Commands.ShouldBe(3, "the caller, the earlier record, the room: nothing more for a refused member");
+        outsiderReads.Commands.ShouldBe(3, "the caller, the earlier record, the room: nothing more for a refused outsider");
 
         // Control: the owner is let through, with the room and its two chats counted.
         var (owner, ownerAsk, ownerReads) = await DeleteLoadAsync(org.Room, org.Owner);
         (owner is WolverineContinue).ShouldBeTrue();
         ownerReads.Touched(ChatTable).ShouldBeTrue("once allowed, the chats are counted");
+        ownerReads.Commands.ShouldBe(4, "the gate's three reads, then the count of the chats");
         ownerAsk.Room.ShouldNotBeNull().Id.ShouldBe(org.Room);
         ownerAsk.Chats.ShouldBe(2);
         ownerAsk.Asked.ShouldBeNull();
@@ -111,6 +115,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             reads.Touched("mt_doc_roomdeletion").ShouldBeTrue("the earlier record is the gate's first read");
             reads.Touched(RoomTable).ShouldBeFalse("the room gate is not consulted, so the room is not read");
             reads.Touched(ChatTable).ShouldBeFalse();
+            reads.Commands.ShouldBe(2, "the caller and the earlier record: nothing else");
         }
         foreach (var ask in new[] { askerAsk, adminAsk, otherAsk })
         {
@@ -161,7 +166,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             reads.Bound(org.Owner).ShouldBeFalse("the target is read only once the gate has allowed the caller");
             // Whatever its shape (by id, by a batch of ids, a query), an extra read is an extra command: the gate's own are two.
             reads.Commands.ShouldBe(GateCommands, "the caller, then the room: nothing read for the target");
-            reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            reads.StatementsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
         }
 
         // Control: the owner is let through, and the target is read (as a person) and holds its role.
@@ -171,7 +176,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         caller2.Id.ShouldBe(org.Owner);
         ownerReads.Bound(org.Member).ShouldBeTrue("once allowed, the target is read");
         ownerReads.Commands.ShouldBe(GateCommands + 1, "the gate's reads, and the target's");
-        ownerReads.CommandsTouching(PersonTable).ShouldBe(2, "the caller, then the target");
+        ownerReads.StatementsTouching(PersonTable).ShouldBe(2, "the caller, then the target");
         target2.Roles.ShouldBe(new Dictionary<PersonId, OrgRole> { [new PersonId(org.Member)] = OrgRole.Member });
     }
 
@@ -234,7 +239,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             reads.Bound(who).ShouldBeTrue("the gate reads the caller");
             reads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
             reads.Commands.ShouldBe(GateCommands, "the caller, then the room: the org is not read for them");
-            reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            reads.StatementsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
             // And no read folded into the gate's own commands: the person asked for is not looked up.
             reads.Bound(asked).ShouldBeFalse("the people asked for are read only once the gate has allowed the caller");
         }
@@ -248,7 +253,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         plainOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
         plainOrg.People.ShouldBeNull();
         plainReads.Commands.ShouldBe(GateCommands + 1, "the gate's reads, and the ids");
-        plainReads.CommandsTouching(PersonTable).ShouldBe(2, "the caller, then the ids");
+        plainReads.StatementsTouching(PersonTable).ShouldBe(2, "the caller, then the ids");
 
         // The owner taking themselves out is refused later (409), so the people are not read for them either.
         var (leaving, _, _, leavingOrg, leavingReads) = await PeopleLoadAsync(org.Room, org.Owner, org.Member);
@@ -256,7 +261,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         leavingOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
         leavingOrg.People.ShouldBeNull("the owner removing themselves is refused 409 before anyone is handed the room on");
         leavingReads.Commands.ShouldBe(GateCommands + 1);
-        leavingReads.CommandsTouching(PersonTable).ShouldBe(2);
+        leavingReads.StatementsTouching(PersonTable).ShouldBe(2);
 
         // An admin who is not the owner changing the list without taking the owner out: no people.
         var (keeping, _, _, keepingOrg, keepingReads) = await PeopleLoadAsync(org.Room, org.Admin, org.Owner, org.Member, org.Outsider);
@@ -264,7 +269,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         keepingOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
         keepingOrg.People.ShouldBeNull();
         keepingReads.Commands.ShouldBe(GateCommands + 1);
-        keepingReads.CommandsTouching(PersonTable).ShouldBe(2);
+        keepingReads.StatementsTouching(PersonTable).ShouldBe(2);
 
         // An owner who is not in the room (as a fallback owner who never joined): an admin's list cannot take them out, so
         // nobody is handed the room on, and the people are not read.
@@ -283,7 +288,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         outsideOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
         outsideOrg.People.ShouldBeNull("an owner outside the room is not taken out by the list");
         outsideReads.Commands.ShouldBe(GateCommands + 1);
-        outsideReads.CommandsTouching(PersonTable).ShouldBe(2);
+        outsideReads.StatementsTouching(PersonTable).ShouldBe(2);
 
         // An admin who is not the owner taking the owner out: the org's people are read too, as one more query.
         var (removing, _, removingCaller, removingOrg, removingReads) = await PeopleLoadAsync(org.Room, org.Admin, org.Member);
@@ -293,7 +298,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         removingOrg.People.ShouldNotBeNull().Select(p => p.Id).ShouldBe(everyone, ignoreOrder: true);
         removingOrg.People.ShouldAllBe(p => p.OrgId == removingCaller.OrgId);
         removingReads.Commands.ShouldBe(GateCommands + 2, "the gate's reads, the ids, and the people");
-        removingReads.CommandsTouching(PersonTable).ShouldBe(3, "the caller, the ids, the people");
+        removingReads.StatementsTouching(PersonTable).ShouldBe(3, "the caller, the ids, the people");
     }
 
     /// <summary>The member gate's answer for <paramref name="person"/> asking for <paramref name="room"/>, and every command it ran.</summary>
@@ -374,7 +379,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             reads.Bound(who).ShouldBeTrue("the gate reads the caller");
             reads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
             reads.Commands.ShouldBe(GateCommands, "the caller, then the room: nothing else is read for them");
-            reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            reads.StatementsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
             reads.Touched(ChatTable).ShouldBeFalse();
             // The room's owner and its other member are not the caller: only a read of them would bind them.
             foreach (var other in new[] { org.Owner, org.Admin }.Where(p => p != who)) reads.Bound(other).ShouldBeFalse("nobody but the caller is read");
@@ -430,7 +435,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             reads.Touched(ThreadTable).ShouldBeTrue("the gate reads the chat");
             reads.Touched(RoomTable).ShouldBe(roomRead);
             reads.Commands.ShouldBe(roomRead ? ThreadGateCommands : GateCommands, "the caller, the chat and (once it is open) its room: nothing else");
-            reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            reads.StatementsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
             // The chat's starter (the owner) is read by nothing here: only a read of the chat's people could bind them.
             if (who != org.Owner) reads.Bound(org.Owner).ShouldBeFalse("the chat's starter is not read for a refused caller");
         }
@@ -531,7 +536,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             reads.Touched(ThreadTable).ShouldBeTrue("the gate reads the chat");
             reads.Touched(RoomTable).ShouldBe(roomRead);
             reads.Commands.ShouldBe(roomRead ? ThreadDeleteGateCommands : ThreadDeleteGateCommands - 1, "the caller, the record, the chat and (once it is open) its room: nothing else");
-            reads.CommandsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            reads.StatementsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
             reads.Touched(EventsTable).ShouldBeFalse("the starter is not read for someone who is refused before the 403");
             reads.Touched(MessageTable).ShouldBeFalse("nothing is counted for a refused caller");
             reads.Touched(TurnTable).ShouldBeFalse("nothing is counted for a refused caller");
@@ -642,8 +647,8 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             room.ShouldBeNull($"{name}: a refusal is not handed the room");
             caller.Id.ShouldBe(org.Admin, "the caller is always the one loaded");
             reads.Commands.ShouldBe(GateCommands, $"{name}: the caller and the room, nothing else");
-            reads.CommandsTouching(PersonTable).ShouldBe(1, name);
-            reads.CommandsTouching(RoomTable).ShouldBe(1, name);
+            reads.StatementsTouching(PersonTable).ShouldBe(1, name);
+            reads.StatementsTouching(RoomTable).ShouldBe(1, name);
             reads.Touched(ChatTable).ShouldBeFalse($"{name}: the room's chats are not listed for a refused caller");
             reads.Touched(MessageTable).ShouldBeFalse($"{name}: nothing is counted for a refused caller");
             if (chat is { } thread) reads.Bound(thread).ShouldBeFalse($"{name}: only a read of the chats would bind one");
@@ -688,8 +693,8 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Where(r => r.Id != org.OwnerThread && r.Id != third).ShouldHaveSingleItem().Messages.ShouldBe(0);
         // The chats, one count for all three, and the one starter that the snapshot did not hold.
         (reads.Commands - before).ShouldBe(3);
-        reads.CommandsTouching(ChatTable).ShouldBe(1);
-        reads.CommandsTouching(MessageTable).ShouldBe(1, "one count for every chat, not one each");
-        reads.CommandsTouching(EventsTable).ShouldBe(1, "a starter is read from the stream only for the snapshot that has none");
+        reads.StatementsTouching(ChatTable).ShouldBe(1);
+        reads.StatementsTouching(MessageTable).ShouldBe(1, "one count for every chat, not one each");
+        reads.StatementsTouching(EventsTable).ShouldBe(1, "a starter is read from the stream only for the snapshot that has none");
     }
 }

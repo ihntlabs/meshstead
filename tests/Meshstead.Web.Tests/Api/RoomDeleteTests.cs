@@ -75,6 +75,23 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         public bool IsCompleted() => _seen;
     }
 
+    /// <summary>
+    /// For a request that should send no <see cref="DeleteRoom"/> to an erase that cannot finish: ends the tracked session as soon as the
+    /// request is done if it sent none, and otherwise at the first failed attempt of what it sent. A request that wrongly sends one
+    /// then fails on what it sent, not on a timeout waiting for a retry that is not played (<see cref="FirstRetry"/> alone would never
+    /// end a session that sends nothing; a session with no condition waits for that retry).
+    /// </summary>
+    private sealed class FirstRetryIfSent : ITrackedCondition
+    {
+        private volatile bool _sent, _retried;
+        public void Record(EnvelopeRecord record)
+        {
+            if (record.MessageEventType == MessageEventType.Sent && record.Envelope?.Message is DeleteRoom) _sent = true;
+            if (record.MessageEventType == MessageEventType.Requeued) _retried = true;
+        }
+        public bool IsCompleted() => !_sent || _retried;
+    }
+
     /// <summary>Ends a tracked session when the workspace's removal has failed once: the erase's last commit is behind it.</summary>
     private sealed class WorkspaceRemovalFailed : ITrackedCondition
     {
@@ -500,6 +517,24 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await RoomAsync(org.Room)).ShouldBeNull();
     }
 
+    /// <summary>
+    /// The 202 a room delete answers is exactly these properties, in this order, and no other: a client reads them, and reading
+    /// the body back into <see cref="RoomDeletionView"/> would not see one more.
+    /// </summary>
+    [Fact]
+    public async Task a_room_delete_answers_its_json()
+    {
+        var org = await OrgAsync();
+
+        var answer = await DeleteAsync(org.Owner, org.Room);
+
+        answer.Status.ShouldBe(202);
+        using var json = JsonDocument.Parse(answer.Body);
+        json.RootElement.EnumerateObject().Select(p => p.Name).ShouldBe(["roomId", "requestedAt", "completedAt"]);
+        json.RootElement.GetProperty("roomId").GetGuid().ShouldBe(org.Room);
+        json.RootElement.GetProperty("completedAt").GetRawText().ShouldBe("null", "answered at the commit, before the erase has run");
+    }
+
     [Fact]
     public async Task a_room_delete_asked_for_again_while_its_erase_is_unfinished_sends_the_erase_again()
     {
@@ -647,7 +682,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         resent.ShouldBeInRange(before, after);
 
         // Asked again at once, by an admin who may hear it: the budget now runs from that re-send, so nothing more goes out.
-        var soon = await DeleteAsync(org.OtherAdmin, room);
+        var soon = await DeleteAsync(org.OtherAdmin, room, until: new FirstRetryIfSent());
         soon.Status.ShouldBe(202);
         soon.Tracked.Sent.MessagesOf<DeleteRoom>().ShouldBeEmpty();
         (await DeletionAsync(room)).ShouldNotBeNull().ResentAt.ShouldBe(resent);
@@ -679,8 +714,8 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
 
         // The first goes on from a record that is out of date: its commit loses, and it answers as the record now reads.
         (int Status, RoomDeletionView? View) lost = default;
-        var tracked = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
-            (Func<IMessageContext, Task>)(async _ =>
+        var tracked = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().WaitForCondition(new FirstRetryIfSent())
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
             {
                 held.Release();
                 lost = await firstAgain;

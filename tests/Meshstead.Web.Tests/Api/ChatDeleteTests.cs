@@ -597,7 +597,7 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         resent.ShouldBeInRange(before, after);
 
         // Asked again at once, by an admin who may hear it: the budget now runs from that re-send, so nothing more goes out.
-        var soon = await DeleteAsync(org.OtherAdmin, org.Thread);
+        var soon = await DeleteAsync(org.OtherAdmin, org.Thread, until: new FirstRetryIfSent());
         soon.Status.ShouldBe(202);
         soon.Tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty();
         (await DeletionAsync(org.Thread)).ShouldNotBeNull().ResentAt.ShouldBe(resent);
@@ -678,6 +678,24 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await DeletionAsync(org.Thread)).ShouldNotBeNull().ResentAt.ShouldNotBeNull();
     }
 
+    /// <summary>
+    /// The 202 a chat delete answers is exactly these properties, in this order, and no other: a client reads them, and reading
+    /// the body back into <see cref="ThreadDeletionView"/> would not see one more.
+    /// </summary>
+    [Fact]
+    public async Task a_chat_delete_answers_its_json()
+    {
+        var org = await OrgAsync();
+
+        var answer = await DeleteAsync(org.Starter, org.Thread);
+
+        answer.Status.ShouldBe(202);
+        using var json = JsonDocument.Parse(answer.Body);
+        json.RootElement.EnumerateObject().Select(p => p.Name).ShouldBe(["threadId", "requestedAt", "completedAt"]);
+        json.RootElement.GetProperty("threadId").GetGuid().ShouldBe(org.Thread);
+        json.RootElement.GetProperty("completedAt").GetRawText().ShouldBe("null", "answered at the commit, before the erase has run");
+    }
+
     [Fact]
     public async Task the_audit_record_holds_no_title_text_or_file_name()
     {
@@ -712,6 +730,23 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         private volatile bool _seen;
         public void Record(EnvelopeRecord record) { if (record.MessageEventType == MessageEventType.Requeued) _seen = true; }
         public bool IsCompleted() => _seen;
+    }
+
+    /// <summary>
+    /// For a request that should send no <see cref="DeleteThread"/> to an erase that cannot finish: ends the tracked session as soon as the
+    /// request is done if it sent none, and otherwise at the first failed attempt of what it sent. A request that wrongly sends one
+    /// then fails on what it sent, not on a timeout waiting for a retry that is not played (<see cref="FirstRetry"/> alone would never
+    /// end a session that sends nothing; a session with no condition waits for that retry).
+    /// </summary>
+    private sealed class FirstRetryIfSent : ITrackedCondition
+    {
+        private volatile bool _sent, _retried;
+        public void Record(EnvelopeRecord record)
+        {
+            if (record.MessageEventType == MessageEventType.Sent && record.Envelope?.Message is DeleteThread) _sent = true;
+            if (record.MessageEventType == MessageEventType.Requeued) _retried = true;
+        }
+        public bool IsCompleted() => !_sent || _retried;
     }
 
     [Fact]

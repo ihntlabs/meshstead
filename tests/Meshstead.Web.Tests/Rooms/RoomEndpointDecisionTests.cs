@@ -725,7 +725,7 @@ public class RoomEndpointDecisionTests
     [InlineData("a")]
     [InlineData(" ")] // blank is still text: only empty is refused
     [InlineData("hello there")]
-    public void a_message_of_one_to_the_longest_length_continues(string text) =>
+    public void a_short_or_blank_message_continues(string text) =>
         (PostMessageEndpoint.Validate(new PostMessage(text), SharedRoom(Owner())) is WolverineContinue).ShouldBeTrue();
 
     [Fact]
@@ -739,11 +739,11 @@ public class RoomEndpointDecisionTests
     }
 
     /// <summary>A minute past the erase's retry budget, as the clock reads now.</summary>
-    private static readonly DateTimeOffset PastTheBudget = Now - DeletionAnswer.ResendAfter - TimeSpan.FromMinutes(1);
+    private static readonly DateTimeOffset RequestedPastTheBudget = Now - DeletionAnswer.ResendAfter - TimeSpan.FromMinutes(1);
 
     private static ThreadDeletion Deletion(Person asker, DateTimeOffset? completedAt, DateTimeOffset? requestedAt = null, DateTimeOffset? resentAt = null) => new()
     {
-        Id = Guid.NewGuid(), OrgId = asker.OrgId, RoomId = Guid.NewGuid(), RequestedBy = asker.Id, RequestedAt = requestedAt ?? PastTheBudget,
+        Id = Guid.NewGuid(), OrgId = asker.OrgId, RoomId = Guid.NewGuid(), RequestedBy = asker.Id, RequestedAt = requestedAt ?? RequestedPastTheBudget,
         CompletedAt = completedAt, ResentAt = resentAt,
     };
 
