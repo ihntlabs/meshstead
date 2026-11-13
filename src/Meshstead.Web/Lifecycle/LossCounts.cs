@@ -42,7 +42,7 @@ internal static class LossCounts
         Workspaces.TryOfRoom(room.Id, room.Kind == RoomKind.Shared, room.People, room.Agents);
 
     public static async Task<LossView> ReadAsync(IReadOnlyList<ConversationThread> chats, Workspace? workspace, PersonId viewer, OrgSnapshot org,
-        IQuerySession query, ChatArtifactStore artifacts, ISandboxClient sandbox, BackupSettings backup, CancellationToken ct)
+        IQuerySession query, ChatArtifactStore artifacts, ISandboxClient sandbox, BackupSettings backup, ILogger logger, CancellationToken ct)
     {
         var files = 0;
         long bytes = 0;
@@ -53,15 +53,15 @@ internal static class LossCounts
             bytes += listed.Sum(a => a.Size);
         }
 
-        var (state, usage) = await MeasureAsync(workspace, viewer, org, query, sandbox, ct);
+        var (state, usage) = await MeasureAsync(workspace, viewer, org, query, sandbox, logger, ct);
         var counted = state is LossView.Known or LossView.TooLarge;
         return new LossView(chats.Count, files, bytes, state, counted ? usage!.Files : null, counted ? usage!.Bytes : null, backup.Days, backup.OffBox);
     }
 
     private static async Task<(string State, WorkspaceUsage? Usage)> MeasureAsync(Workspace? workspace, PersonId viewer, OrgSnapshot org,
-        IQuerySession query, ISandboxClient sandbox, CancellationToken ct)
+        IQuerySession query, ISandboxClient sandbox, ILogger logger, CancellationToken ct)
     {
-        if (workspace is null || !await Workspaces.ViewerMayReadAsync(workspace, viewer, org, query, ct)) return (LossView.Hidden, null);
+        if (workspace is null || !await Workspaces.ViewerMayReadAsync(workspace, viewer, org, query, ct, logger)) return (LossView.Hidden, null);
         try
         {
             var usage = await sandbox.UsageAsync(workspace.Key, ct);

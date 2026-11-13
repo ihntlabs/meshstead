@@ -233,8 +233,10 @@ public static class Workspaces
     /// is now: never a guest, who can't use a workspace; never when its record can't be read; otherwise
     /// <see cref="VisibilityPolicy.CanSee"/> on its scope and the tags of everything written into it, as
     /// <see cref="VisibilityAsync"/> reads them. A workspace nothing was ever written to has no record and only its scope.
+    /// A record that can't be read is logged (<paramref name="logger"/>: the workspace's key and the kind of failure, nothing else).
     /// </summary>
-    public static async Task<bool> ViewerMayReadAsync(Workspace workspace, PersonId viewer, OrgSnapshot org, IQuerySession query, CancellationToken ct)
+    public static async Task<bool> ViewerMayReadAsync(Workspace workspace, PersonId viewer, OrgSnapshot org, IQuerySession query, CancellationToken ct,
+        ILogger? logger = null)
     {
         if (!org.People.TryGetValue(viewer, out var role) || role == OrgRole.Guest) return false;
         WorkspaceTaint? taint;
@@ -244,7 +246,8 @@ public static class Workspaces
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            // What can't be told is not shown.
+            // What can't be told is not shown. The key names the workspace by ids only; the store's own words are not logged.
+            logger?.LogWarning("The record of workspace {Workspace} could not be read ({Failure}), so it is treated as not readable", workspace.Key, e.GetType().Name);
             return false;
         }
         var tags = taint is null ? new HashSet<string>() : taint.Tags.ToHashSet(StringComparer.Ordinal);

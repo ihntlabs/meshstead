@@ -22,10 +22,10 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     /// <summary>
-    /// An org: an admin who owns the room, Amanda and Ben (members), Gus (a guest), and an admin who is in no room. A shared room
+    /// An org: an admin who owns the room, a member, a member who is on the tag rule and is shared files, a guest, and an admin who is in no room. A shared room
     /// with all four in it, and two chats.
     /// </summary>
-    private sealed record Org(Guid Id, Guid Admin, Guid Amanda, Guid Ben, Guid Gus, Guid Outsider, Guid Room, Guid First, Guid Second)
+    private sealed record Org(Guid Id, Guid Admin, Guid Member, Guid OnRule, Guid Guest, Guid Outsider, Guid Room, Guid First, Guid Second)
     {
         public string Key => WorkspaceKey.ForRoom(Room);
     }
@@ -33,15 +33,28 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task<Org> OrgAsync()
     {
         var admin = (await f.SetupOrgAsync("Admin")).PersonId;
-        var amanda = (await f.AddPersonAsync(admin, "Amanda")).PersonId;
-        var ben = (await f.AddPersonAsync(admin, "Ben")).PersonId;
-        var gus = (await f.AddPersonAsync(admin, "Gus", OrgRole.Guest)).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        var onRule = (await f.AddPersonAsync(admin, "On rule")).PersonId;
+        var guest = (await f.AddPersonAsync(admin, "Guest", OrgRole.Guest)).PersonId;
         var outsider = (await f.AddPersonAsync(admin, "Outsider admin", OrgRole.Admin)).PersonId;
         await f.CreateAgentAsync(admin);
-        var room = await f.CreateSharedRoomAsync(admin, "Room", [admin, amanda, ben, gus], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(admin, "Room", [admin, member, onRule, guest], ["jules"]);
         var first = await f.StartThreadAsync(admin, room, "First chat");
         var second = await f.StartThreadAsync(admin, room, "Second chat");
-        return new Org(await f.OrgOfAsync(admin), admin, amanda, ben, gus, outsider, room, first, second);
+        return new Org(await f.OrgOfAsync(admin), admin, member, onRule, guest, outsider, room, first, second);
+    }
+
+    /// <summary>
+    /// A third chat of the room with a file in it, closed as a delete closes it: it is gone to everyone, and neither the counts nor the zip
+    /// may hold the file (the file store alone would still list it).
+    /// </summary>
+    private async Task ClosedChatWithFileAsync(Org org)
+    {
+        var closed = await f.StartThreadAsync(org.Admin, org.Room, "Closing chat");
+        await f.SeedFileAsync(closed, $"room:{org.Room}", SeedFile.Text("from the closed chat, 38 bytes of it, more or less", "closed-chat-file.txt"));
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        session.Events.Append(closed, new ThreadClosed(org.Admin, DateTimeOffset.UtcNow));
+        await session.SaveChangesAsync();
     }
 
     private static readonly byte[] WorkspaceZip = [.. Enumerable.Range(0, 5000).Select(i => (byte)(i * 7 % 251))];
@@ -132,8 +145,9 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
             await session.SaveChangesAsync();
         }
         f.Sandbox.Zips[org.Key] = WorkspaceZip;
+        await ClosedChatWithFileAsync(org);
 
-        var (status, contentType, disposition, body) = await GetAsync(org.Amanda, $"/api/rooms/{org.Room}/download");
+        var (status, contentType, disposition, body) = await GetAsync(org.Member, $"/api/rooms/{org.Room}/download");
 
         status.ShouldBe(200);
         contentType.ShouldBe("application/zip");
@@ -162,40 +176,40 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await OrgAsync();
         var scope = $"room:{org.Room}";
         var marker = Guid.NewGuid().ToString("N");
-        await TagRuleAsync(org.Admin, org.Ben);
+        await TagRuleAsync(org.Admin, org.OnRule);
         await f.SeedFileAsync(org.First, scope, SeedFile.Text("for everybody", "everyone.txt"));
-        await f.SeedFileAsync(org.First, $"person:{org.Ben}", SeedFile.Text($"BEN-ONLY-{marker}", $"ben-only-{marker}.txt"));
+        await f.SeedFileAsync(org.First, $"person:{org.OnRule}", SeedFile.Text($"SHARED-ONLY-{marker}", $"shared-only-{marker}.txt"));
         await f.SeedFileAsync(org.Second, scope, SeedFile.Text($"WORK-{marker}", $"work-{marker}.txt"), tags: ["work"]);
         await f.SeedListAsync(org.Id, scope, "Open list", org.Admin, "anyone may read this");
         var quiet = await f.SeedListAsync(org.Id, scope, $"Quiet {marker}", org.Admin, $"QUIET-{marker}");
         await WriteWithoutGuestAsync(quiet.Id);
 
         // The guest is on neither the person-scoped file nor the tag rule, and the quiet list was written with no guest listening.
-        var guest = await GetAsync(org.Gus, $"/api/rooms/{org.Room}/download");
-        guest.Status.ShouldBe(200);
-        var seen = Entries(guest.Body);
+        var asGuest = await GetAsync(org.Guest, $"/api/rooms/{org.Room}/download");
+        asGuest.Status.ShouldBe(200);
+        var seen = Entries(asGuest.Body);
         seen.Keys.Order(StringComparer.Ordinal).ShouldBe(["chats/01 First chat/everyone.txt", "lists/Open list.md"]);
-        var everything = string.Concat(seen.Keys) + string.Concat(seen.Values.Select(Text)) + Latin1(guest.Body);
+        var everything = string.Concat(seen.Keys) + string.Concat(seen.Values.Select(Text)) + Latin1(asGuest.Body);
         everything.ShouldNotContain(marker);
 
-        // Amanda is a member on neither the person-scoped file nor the tag rule, but the quiet list is hers.
-        var amanda = Entries((await GetAsync(org.Amanda, $"/api/rooms/{org.Room}/download")).Body);
-        amanda.Keys.ShouldContain($"lists/Quiet {marker}.md");
-        amanda.Keys.ShouldNotContain(k => k.Contains("ben-only") || k.Contains("work-"));
+        // A plain member is on neither the person-scoped file nor the tag rule, but the quiet list is theirs.
+        var asMember = Entries((await GetAsync(org.Member, $"/api/rooms/{org.Room}/download")).Body);
+        asMember.Keys.ShouldContain($"lists/Quiet {marker}.md");
+        asMember.Keys.ShouldNotContain(k => k.Contains("shared-only") || k.Contains("work-"));
 
-        // Control: Ben, whom the file was shared with and who is on the rule, gets all of them.
-        var ben = Entries((await GetAsync(org.Ben, $"/api/rooms/{org.Room}/download")).Body);
-        ben.Keys.Order(StringComparer.Ordinal).ShouldBe(
+        // Control: the member whom the file was shared with and who is on the rule, gets all of them.
+        var asOnRule = Entries((await GetAsync(org.OnRule, $"/api/rooms/{org.Room}/download")).Body);
+        asOnRule.Keys.Order(StringComparer.Ordinal).ShouldBe(
         [
-            "chats/01 First chat/ben-only-" + marker + ".txt",
             "chats/01 First chat/everyone.txt",
+            "chats/01 First chat/shared-only-" + marker + ".txt",
             "chats/02 Second chat/work-" + marker + ".txt",
             "lists/Open list.md",
             "lists/Quiet " + marker + ".md",
             "workspace.zip",
         ]);
-        Text(ben[$"chats/01 First chat/ben-only-{marker}.txt"]).ShouldBe($"BEN-ONLY-{marker}");
-        Text(ben[$"chats/02 Second chat/work-{marker}.txt"]).ShouldBe($"WORK-{marker}");
+        Text(asOnRule[$"chats/01 First chat/shared-only-{marker}.txt"]).ShouldBe($"SHARED-ONLY-{marker}");
+        Text(asOnRule[$"chats/02 Second chat/work-{marker}.txt"]).ShouldBe($"WORK-{marker}");
     }
 
     private static string Latin1(byte[] bytes) => Encoding.Latin1.GetString(bytes);
@@ -204,11 +218,11 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_requester_who_may_not_read_the_workspace_gets_no_workspace_zip()
     {
         var org = await OrgAsync();
-        await TagRuleAsync(org.Admin, org.Ben);
+        await TagRuleAsync(org.Admin, org.OnRule);
         await TaintAsync(org.Key);
         f.Sandbox.Zips[org.Key] = WorkspaceZip;
 
-        foreach (var person in new[] { org.Amanda, org.Gus })
+        foreach (var person in new[] { org.Member, org.Guest })
         {
             var entries = await ZipOfAsync(person, $"/api/rooms/{org.Room}/download");
             entries.Keys.ShouldNotContain("workspace.zip");
@@ -217,8 +231,8 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         f.Sandbox.ZipsAsked.ShouldBeEmpty("a workspace nobody asked may read is not asked for");
 
         // Control: a member on the rule gets it.
-        var ben = await ZipOfAsync(org.Ben, $"/api/rooms/{org.Room}/download");
-        ben["workspace.zip"].ShouldBe(WorkspaceZip);
+        var onRule = await ZipOfAsync(org.OnRule, $"/api/rooms/{org.Room}/download");
+        onRule["workspace.zip"].ShouldBe(WorkspaceZip);
         f.Sandbox.ZipsAsked.ShouldBe([org.Key]);
     }
 
@@ -227,21 +241,22 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var org = await OrgAsync();
         var scope = $"room:{org.Room}";
-        await TagRuleAsync(org.Admin, org.Ben);
+        await TagRuleAsync(org.Admin, org.OnRule);
         await TaintAsync(org.Key);
         await f.SeedFileAsync(org.First, scope, SeedFile.Text("12345", "everyone.txt"));
-        await f.SeedFileAsync(org.First, $"person:{org.Ben}", SeedFile.Text("1234567", "ben-only.txt"));
+        await f.SeedFileAsync(org.First, $"person:{org.OnRule}", SeedFile.Text("1234567", "shared-only.txt"));
         await f.SeedFileAsync(org.Second, scope, SeedFile.Text("123456789", "work.txt"), tags: ["work"]);
         f.Sandbox.Usage[org.Key] = new WorkspaceUsage(214, 38_000_000, false);
+        await ClosedChatWithFileAsync(org);
 
-        var ben = await LossAsync(org.Ben, $"/api/rooms/{org.Room}/loss");
-        ben.ShouldBe(new Loss(2, 3, 21, "known", 214, 38_000_000, 14, false));
+        var onRule = await LossAsync(org.OnRule, $"/api/rooms/{org.Room}/loss");
+        onRule.ShouldBe(new Loss(2, 3, 21, "known", 214, 38_000_000, 14, false));
 
-        var amanda = await LossAsync(org.Amanda, $"/api/rooms/{org.Room}/loss");
-        amanda.ShouldBe(new Loss(2, 1, 5, "hidden", null, null, 14, false));
-        var gus = await LossAsync(org.Gus, $"/api/rooms/{org.Room}/loss");
-        gus.ShouldBe(amanda);
-        f.Sandbox.UsageAsked.ShouldBe([org.Key], "only Ben's count asked the sandbox: a workspace that is hidden is not measured");
+        var member = await LossAsync(org.Member, $"/api/rooms/{org.Room}/loss");
+        member.ShouldBe(new Loss(2, 1, 5, "hidden", null, null, 14, false));
+        var guest = await LossAsync(org.Guest, $"/api/rooms/{org.Room}/loss");
+        guest.ShouldBe(member);
+        f.Sandbox.UsageAsked.ShouldBe([org.Key], "only the on-rule member's count asked the sandbox: a workspace that is hidden is not measured");
     }
 
     [Fact]
@@ -252,18 +267,18 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         f.Sandbox.Usage[org.Key] = new WorkspaceUsage(7, 700, false);
 
         // Control: a sandbox that answers.
-        (await LossAsync(org.Amanda, url)).ShouldBe(new Loss(2, 0, 0, "known", 7, 700, 14, false));
+        (await LossAsync(org.Member, url)).ShouldBe(new Loss(2, 0, 0, "known", 7, 700, 14, false));
 
         f.Sandbox.Down = true;
-        (await LossAsync(org.Amanda, url)).ShouldBe(new Loss(2, 0, 0, "unknown", null, null, 14, false));
+        (await LossAsync(org.Member, url)).ShouldBe(new Loss(2, 0, 0, "unknown", null, null, 14, false));
         f.Sandbox.Down = false;
 
         f.Sandbox.Protocol = 1; // a sandbox from before the usage route
-        (await LossAsync(org.Amanda, url)).ShouldBe(new Loss(2, 0, 0, "unknown", null, null, 14, false));
+        (await LossAsync(org.Member, url)).ShouldBe(new Loss(2, 0, 0, "unknown", null, null, 14, false));
         f.Sandbox.Protocol = SandboxProtocol.Current;
 
         f.Sandbox.Usage[org.Key] = new WorkspaceUsage(7, 700, true); // the count was cut: a floor, not the whole
-        (await LossAsync(org.Amanda, url)).ShouldBe(new Loss(2, 0, 0, "unknown", null, null, 14, false));
+        (await LossAsync(org.Member, url)).ShouldBe(new Loss(2, 0, 0, "unknown", null, null, 14, false));
     }
 
     [Fact]
@@ -273,14 +288,14 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SeedFileAsync(org.First, $"room:{org.Room}", SeedFile.Text("alpha", "a1.txt"));
         f.Sandbox.Usage[org.Key] = new WorkspaceUsage(900, 3L * 1_073_741_824, false);
 
-        (await LossAsync(org.Amanda, $"/api/rooms/{org.Room}/loss")).ShouldBe(new Loss(2, 1, 5, "tooLarge", 900, 3L * 1_073_741_824, 14, false));
+        (await LossAsync(org.Member, $"/api/rooms/{org.Room}/loss")).ShouldBe(new Loss(2, 1, 5, "tooLarge", 900, 3L * 1_073_741_824, 14, false));
 
-        var withoutWorkspace = await ZipOfAsync(org.Amanda, $"/api/rooms/{org.Room}/download?workspace=false");
+        var withoutWorkspace = await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download?workspace=false");
         withoutWorkspace.Keys.ShouldBe(["chats/01 First chat/a1.txt"]);
         Text(withoutWorkspace["chats/01 First chat/a1.txt"]).ShouldBe("alpha");
 
         // Asked for, the zip says why the workspace is not in it, and the files are.
-        var asked = await ZipOfAsync(org.Amanda, $"/api/rooms/{org.Room}/download");
+        var asked = await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download");
         asked.Keys.Order(StringComparer.Ordinal).ShouldBe(["WORKSPACE-NOT-INCLUDED.txt", "chats/01 First chat/a1.txt"]);
         Text(asked["WORKSPACE-NOT-INCLUDED.txt"]).ShouldBe("The workspace is too large to download here.");
     }
@@ -292,7 +307,7 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SeedFileAsync(org.First, $"room:{org.Room}", SeedFile.Text("alpha", "a1.txt"));
         f.Sandbox.Down = true;
 
-        var asked = await ZipOfAsync(org.Amanda, $"/api/rooms/{org.Room}/download");
+        var asked = await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download");
 
         asked.Keys.Order(StringComparer.Ordinal).ShouldBe(["WORKSPACE-NOT-INCLUDED.txt", "chats/01 First chat/a1.txt"]);
         Text(asked["WORKSPACE-NOT-INCLUDED.txt"]).ShouldBe("The workspace couldn't be reached.");
@@ -310,11 +325,11 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
             $"/api/threads/{org.First}/download",
         };
 
-        foreach (var url in urls) (await StatusAsync(org.Amanda, url)).ShouldBe(200, $"control: a member, {url}");
+        foreach (var url in urls) (await StatusAsync(org.Member, url)).ShouldBe(200, $"control: a member, {url}");
         // An admin of the org who is in no room manages it without reading it.
         foreach (var url in urls) (await StatusAsync(org.Outsider, url)).ShouldBe(404, url);
         foreach (var url in new[] { $"/api/rooms/{Guid.NewGuid()}/loss", $"/api/rooms/{Guid.NewGuid()}/download", $"/api/threads/{Guid.NewGuid()}/loss", $"/api/threads/{Guid.NewGuid()}/download" })
-            (await StatusAsync(org.Amanda, url)).ShouldBe(404, url);
+            (await StatusAsync(org.Member, url)).ShouldBe(404, url);
     }
 
     [Fact]
@@ -413,9 +428,9 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
             settings.Days = 21;
             settings.OffBox = true;
 
-            var room = await LossAsync(org.Amanda, $"/api/rooms/{org.Room}/loss");
+            var room = await LossAsync(org.Member, $"/api/rooms/{org.Room}/loss");
             (room.BackupDays, room.OffBoxCopy).ShouldBe((21, true));
-            var thread = await LossAsync(org.Amanda, $"/api/threads/{org.First}/loss");
+            var thread = await LossAsync(org.Member, $"/api/threads/{org.First}/loss");
             (thread.BackupDays, thread.OffBoxCopy).ShouldBe((21, true));
         }
         finally
@@ -432,13 +447,13 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         f.Sandbox.Zips[org.Key] = WorkspaceZip;
 
         // Control: the same download, unbroken, is a whole zip.
-        (await ZipOfAsync(org.Amanda, $"/api/rooms/{org.Room}/download")).Keys.ShouldContain("workspace.zip");
+        (await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download")).Keys.ShouldContain("workspace.zip");
 
         f.Sandbox.ZipBreaksAfter = 1000;
 
         // The response had begun, so it can't change its status: it is aborted, and the client's read of the body fails. It does not end
         // as a short zip with its end-of-archive record written, which would open as a whole one.
-        await Should.ThrowAsync<IOException>(() => GetAsync(org.Amanda, $"/api/rooms/{org.Room}/download"));
+        await Should.ThrowAsync<IOException>(() => GetAsync(org.Member, $"/api/rooms/{org.Room}/download"));
     }
 
     /// <summary>The connection's end of an abort: counts how often the response was aborted.</summary>
@@ -449,20 +464,22 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         public void Abort() => Aborts++;
     }
 
+    private static Workspace RoomWorkspace(Org org) => new(org.Key, Scope.Room(new RoomId(org.Room)));
+
     [Fact]
     public async Task a_download_that_fails_after_it_began_aborts_the_response()
     {
         var org = await OrgAsync();
         f.Sandbox.Zips[org.Key] = WorkspaceZip;
         f.Sandbox.ZipBreaksAfter = 1000;
-        var plan = new DownloadZip.Plan([], [], await f.Sandbox.ZipAsync(org.Key, CancellationToken.None), null);
+        var plan = new DownloadZip.Plan([], [], RoomWorkspace(org));
         var probe = new AbortProbe();
         var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
         http.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpRequestLifetimeFeature>(probe);
         var body = new MemoryStream();
         http.Response.Body = body;
 
-        await new DownloadZip.Result(plan, "room.zip", f.Host.Services.GetRequiredService<Meshstead.Artifacts.IArtifactFileStore>(), TimeProvider.System,
+        await new DownloadZip.Result(plan, "room.zip", f.Sandbox, f.Host.Services.GetRequiredService<Meshstead.Artifacts.IArtifactFileStore>(), TimeProvider.System,
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).ExecuteAsync(http);
 
         probe.Aborts.ShouldBe(1);
@@ -476,7 +493,7 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         other.Features.Set<Microsoft.AspNetCore.Http.Features.IHttpRequestLifetimeFeature>(whole);
         var wholeBody = new MemoryStream();
         other.Response.Body = wholeBody;
-        await new DownloadZip.Result(new DownloadZip.Plan([], [], await f.Sandbox.ZipAsync(org.Key, CancellationToken.None), null), "room.zip",
+        await new DownloadZip.Result(new DownloadZip.Plan([], [], RoomWorkspace(org)), "room.zip", f.Sandbox,
             f.Host.Services.GetRequiredService<Meshstead.Artifacts.IArtifactFileStore>(), TimeProvider.System,
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).ExecuteAsync(other);
         whole.Aborts.ShouldBe(0);
@@ -537,19 +554,97 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_hung_sandbox_does_not_hold_the_download_open()
     {
+        var org = await OrgAsync();
         var files = f.Host.Services.GetRequiredService<Meshstead.Artifacts.IArtifactFileStore>();
         var output = new MemoryStream();
-        var hung = new SandboxZip(new HangingStream(WorkspaceZip[..100]), new NoOwner());
+        f.Sandbox.Zips[org.Key] = WorkspaceZip;
+        f.Sandbox.WrapZip = (_, _) => new HangingStream(WorkspaceZip[..100]);
 
         // Past its budget, the wait ends in a timeout, and the zip is left unfinished.
-        (await FailureOfAsync(DownloadZip.WriteAsync(new DownloadZip.Plan([], [], hung, null), output, files, TimeProvider.System,
+        (await FailureOfAsync(DownloadZip.WriteAsync(new DownloadZip.Plan([], [], RoomWorkspace(org)), output, f.Sandbox, files, TimeProvider.System,
             TimeSpan.FromMilliseconds(300), CancellationToken.None))).ShouldBeOfType<TimeoutException>();
         Should.Throw<InvalidDataException>(() => Entries(output.ToArray()));
 
         // A request given up on ends it too, as a cancellation and not as a timeout.
-        var other = new SandboxZip(new HangingStream(WorkspaceZip[..100]), new NoOwner());
         using var cancel = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
-        (await FailureOfAsync(DownloadZip.WriteAsync(new DownloadZip.Plan([], [], other, null), new MemoryStream(), files, TimeProvider.System,
+        (await FailureOfAsync(DownloadZip.WriteAsync(new DownloadZip.Plan([], [], RoomWorkspace(org)), new MemoryStream(), f.Sandbox, files, TimeProvider.System,
             TimeSpan.FromMinutes(5), cancel.Token))).ShouldBeAssignableTo<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task a_download_whose_response_never_runs_holds_no_sandbox_stream()
+    {
+        var org = await OrgAsync();
+        f.Sandbox.Zips[org.Key] = WorkspaceZip;
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var user = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+            [new System.Security.Claims.Claim(TestAuthHandler.PersonClaim, org.Member.ToString())], TestAuthHandler.SchemeName));
+
+        // The endpoint has answered, and the response it returned has not been written (the request ended first, say).
+        var result = await DownloadRoomEndpoint.Get(org.Room, user, services.GetRequiredService<IQuerySession>(),
+            services.GetRequiredService<Meshstead.Artifacts.ChatArtifactStore>(), services.GetRequiredService<IOrgSnapshotSource>(), f.Sandbox,
+            services.GetRequiredService<Meshstead.Artifacts.IArtifactFileStore>(), TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);
+
+        result.ShouldBeOfType<DownloadZip.Result>();
+        f.Sandbox.ZipsAsked.ShouldBeEmpty("planning opens nothing of the sandbox, so a response that never runs leaves nothing open");
+
+        // Written, it opens the workspace's zip, and puts it in.
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        var body = new MemoryStream();
+        http.Response.Body = body;
+        await result.ExecuteAsync(http);
+        f.Sandbox.ZipsAsked.ShouldBe([org.Key]);
+        Entries(body.ToArray())["workspace.zip"].ShouldBe(WorkspaceZip);
+    }
+
+    /// <summary>A workspace record the store can't turn back into a <see cref="WorkspaceTaint"/>: its tag list is a string.</summary>
+    private async Task UnreadableTaintAsync(string key)
+    {
+        var schema = f.Host.DocumentStore().Options.DatabaseSchemaName;
+        await using var connection = new Npgsql.NpgsqlConnection(f.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new Npgsql.NpgsqlCommand(
+            $"insert into \"{schema}\".mt_doc_workspacetaint (id, data, mt_dotnet_type) values (@id, @data::jsonb, 'Meshstead.Tools.WorkspaceTaint, Meshstead.Tools')", connection);
+        command.Parameters.AddWithValue("id", key);
+        command.Parameters.AddWithValue("data", $"{{\"Id\":\"{key}\",\"Tags\":\"not a list\",\"WrittenWithoutGuest\":false}}");
+        await command.ExecuteNonQueryAsync();
+    }
+
+    [Fact]
+    public async Task a_workspace_whose_record_cannot_be_read_is_not_included_and_not_measured()
+    {
+        var org = await OrgAsync();
+        f.Sandbox.Zips[org.Key] = WorkspaceZip;
+        f.Sandbox.Usage[org.Key] = new WorkspaceUsage(5, 500, false);
+
+        // Control: with no record the member reads the workspace, in the zip and in the counts.
+        (await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download")).Keys.ShouldContain("workspace.zip");
+        (await LossAsync(org.Member, $"/api/rooms/{org.Room}/loss")).Workspace.ShouldBe("known");
+        f.Sandbox.ZipsAsked.Clear();
+        f.Sandbox.UsageAsked.Clear();
+        f.Logs.Clear();
+
+        await UnreadableTaintAsync(org.Key);
+
+        var entries = await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download");
+        entries.Keys.ShouldNotContain("workspace.zip");
+        entries.Keys.ShouldNotContain("WORKSPACE-NOT-INCLUDED.txt", "a workspace the requester may not read is not mentioned");
+        (await LossAsync(org.Member, $"/api/rooms/{org.Room}/loss")).ShouldBe(new Loss(2, 0, 0, "hidden", null, null, 14, false));
+        f.Sandbox.ZipsAsked.ShouldBeEmpty();
+        f.Sandbox.UsageAsked.ShouldBeEmpty();
+        // The log says which workspace and what kind of failure, and nothing the store said.
+        f.Logs.Entries.ShouldContain(e => e.StartsWith("Warning") && e.Contains(org.Key) && e.Contains("could not be read"));
+        f.Logs.Entries.ShouldNotContain(e => e.Contains("not a list"));
+
+        // Control: the record made readable again is read.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.DeleteWhere<WorkspaceTaint>(t => t.Id == org.Key);
+            session.Insert(new WorkspaceTaint { Id = org.Key, Tags = [], WrittenWithoutGuest = false });
+            await session.SaveChangesAsync();
+        }
+        (await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download")).Keys.ShouldContain("workspace.zip");
     }
 }

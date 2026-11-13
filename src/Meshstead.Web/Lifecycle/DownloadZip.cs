@@ -29,10 +29,11 @@ internal static class DownloadZip
     public sealed record Chat(string Title, IReadOnlyList<ChatArtifact> Files);
 
     /// <summary>
-    /// Everything the zip holds, decided before the response begins. <see cref="Workspace"/> is open and is disposed by
-    /// <see cref="WriteAsync"/>; <see cref="NotIncluded"/> is the sentence for a workspace that was asked for and can't be in it.
+    /// What the zip holds, decided before the response begins. <see cref="Workspace"/> is the workspace the requester may read and asked
+    /// for, or null: nothing of it is opened here. <see cref="WriteAsync"/> opens the sandbox's zip itself, so a plan whose response never
+    /// runs holds no connection to the sandbox.
     /// </summary>
-    public sealed record Plan(IReadOnlyList<Chat> Chats, IReadOnlyList<SharedList> Lists, SandboxZip? Workspace, string? NotIncluded);
+    public sealed record Plan(IReadOnlyList<Chat> Chats, IReadOnlyList<SharedList> Lists, Workspace? Workspace);
 
     /// <summary>
     /// A name for one entry inside <paramref name="folder"/>: the title as <see cref="ArtifactTitles.Clean"/> leaves it (no slash, no
@@ -59,48 +60,55 @@ internal static class DownloadZip
     /// Decides the zip for <paramref name="viewer"/>: the files of each chat through <see cref="ChatArtifactStore.ListForViewerAsync"/>, the
     /// room's lists through <see cref="ListStore.InRoomForViewerAsync"/> when <paramref name="listsOf"/> is given, and the
     /// workspace, when one is asked for, only if <see cref="Workspaces.ViewerMayReadAsync"/> allows it (a workspace the viewer may
-    /// not read is not asked of the sandbox and not mentioned). The sandbox's zip is opened last, so nothing here can fail with it open.
+    /// not read is not asked of the sandbox and not mentioned).
     /// </summary>
     public static async Task<Plan> PlanAsync(IReadOnlyList<ConversationThread> chats, RoomId? listsOf, Workspace? workspace, PersonId viewer,
-        OrgSnapshot org, IQuerySession query, ChatArtifactStore artifacts, ISandboxClient sandbox, CancellationToken ct)
+        OrgSnapshot org, IQuerySession query, ChatArtifactStore artifacts, ILogger logger, CancellationToken ct)
     {
         var folders = new List<Chat>(chats.Count);
         foreach (var chat in chats)
             folders.Add(new Chat(chat.Title, await artifacts.ListForViewerAsync(chat.Id, viewer, org, ct)));
         var lists = listsOf is { } room ? await ListStore.InRoomForViewerAsync(query, room, viewer, org, ct) : [];
 
-        if (workspace is null || !await Workspaces.ViewerMayReadAsync(workspace, viewer, org, query, ct)) return new Plan(folders, lists, null, null);
-        try
-        {
-            return new Plan(folders, lists, await sandbox.ZipAsync(workspace.Key, ct), null);
-        }
-        catch (WorkspaceTooLargeException)
-        {
-            return new Plan(folders, lists, null, TooLargeText);
-        }
-        catch (SandboxUnavailableException)
-        {
-            return new Plan(folders, lists, null, UnreachedText);
-        }
+        var readable = workspace is not null && await Workspaces.ViewerMayReadAsync(workspace, viewer, org, query, ct, logger);
+        return new Plan(folders, lists, readable ? workspace : null);
     }
 
     /// <summary>
     /// Writes the zip to <paramref name="output"/> with the async <see cref="ZipArchive"/> API, and returns the ids of the files whose
-    /// bytes were not there (left out). The copy of the sandbox's zip is bound by <paramref name="ct"/> and by <paramref name="budget"/>
-    /// (a <see cref="TimeoutException"/>: the sandbox hung). Any failure is thrown with the archive left unfinished: its end-of-archive
+    /// bytes were not there (left out). The workspace's zip is opened first, before a byte is written: a workspace over the most, or a
+    /// sandbox that can't be reached, becomes a <c>WORKSPACE-NOT-INCLUDED.txt</c> entry and the rest of the zip is written. The copy of
+    /// the sandbox's zip is bound by <paramref name="ct"/> and by <paramref name="budget"/> (a <see cref="TimeoutException"/>: the sandbox hung). Any failure is thrown with the archive left unfinished: its end-of-archive
     /// record is never written, so what was sent can't be mistaken for a whole zip. The caller aborts the response.
     /// </summary>
-    public static async Task<IReadOnlyList<string>> WriteAsync(Plan plan, Stream output, IArtifactFileStore files, TimeProvider clock, TimeSpan budget,
-        CancellationToken ct)
+    public static async Task<IReadOnlyList<string>> WriteAsync(Plan plan, Stream output, ISandboxClient sandbox, IArtifactFileStore files,
+        TimeProvider clock, TimeSpan budget, CancellationToken ct)
     {
-        await using var workspace = plan.Workspace;
+        SandboxZip? opened = null;
+        string? notIncluded = null;
+        if (plan.Workspace is { } asked)
+        {
+            try
+            {
+                opened = await sandbox.ZipAsync(asked.Key, ct);
+            }
+            catch (WorkspaceTooLargeException)
+            {
+                notIncluded = TooLargeText;
+            }
+            catch (SandboxUnavailableException)
+            {
+                notIncluded = UnreachedText;
+            }
+        }
+        await using var workspace = opened;
         var archive = await ZipArchive.CreateAsync(output, ZipArchiveMode.Create, leaveOpen: true, entryNameEncoding: null, ct);
         // Neither the archive nor an entry is disposed when something throws: closing them writes the sizes and the central directory,
         // and a download that broke would then look like a whole one.
         var missing = new List<string>();
 
         if (workspace is not null) await WriteWorkspaceAsync(archive, workspace, clock, budget, ct);
-        if (plan.NotIncluded is { } sentence) await WriteTextAsync(archive, NotIncludedEntry, sentence, ct);
+        if (notIncluded is not null) await WriteTextAsync(archive, NotIncludedEntry, notIncluded, ct);
 
         var folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -161,7 +169,7 @@ internal static class DownloadZip
     /// The response: a zip as an attachment, written as it is made. Once it has begun a failure can't change its status, so the
     /// connection is aborted instead, and the client sees a download that failed rather than a short zip that ended.
     /// </summary>
-    public sealed class Result(Plan plan, string fileName, IArtifactFileStore files, TimeProvider clock, ILogger logger) : IResult
+    public sealed class Result(Plan plan, string fileName, ISandboxClient sandbox, IArtifactFileStore files, TimeProvider clock, ILogger logger) : IResult
     {
         public async Task ExecuteAsync(HttpContext http)
         {
@@ -172,7 +180,7 @@ internal static class DownloadZip
             response.Headers.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileName = fileName }.ToString();
             try
             {
-                var missing = await WriteAsync(plan, response.Body, files, clock, TimeSpan.FromSeconds(SandboxLimits.ZipSeconds), http.RequestAborted);
+                var missing = await WriteAsync(plan, response.Body, sandbox, files, clock, TimeSpan.FromSeconds(SandboxLimits.ZipSeconds), http.RequestAborted);
                 foreach (var id in missing) logger.LogWarning("Shared file {ArtifactId} has no bytes and is not in the download", id);
             }
             catch (Exception e)

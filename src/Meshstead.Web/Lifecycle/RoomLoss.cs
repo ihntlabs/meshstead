@@ -18,13 +18,13 @@ public static class RoomLossEndpoint
     /// </summary>
     [WolverineGet("/api/rooms/{roomId}/loss")]
     public static async Task<LossView?> Get(Guid roomId, ClaimsPrincipal user, IQuerySession session, ChatArtifactStore artifacts,
-        IOrgSnapshotSource snapshots, ISandboxClient sandbox, BackupSettings backup, CancellationToken ct)
+        IOrgSnapshotSource snapshots, ISandboxClient sandbox, BackupSettings backup, ILogger logger, CancellationToken ct)
     {
         var caller = await session.LoadCallerAsync(user, ct);
         if (await session.MemberRoomAsync(roomId, caller, ct) is not { } room) return null;
 
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var chats = await LossCounts.ChatsOfAsync(session, room.Id, ct);
-        return await LossCounts.ReadAsync(chats, LossCounts.WorkspaceOf(room), new PersonId(caller.Id), org, session, artifacts, sandbox, backup, ct);
+        return await LossCounts.ReadAsync(chats, LossCounts.WorkspaceOf(room), new PersonId(caller.Id), org, session, artifacts, sandbox, backup, logger, ct);
     }
 }

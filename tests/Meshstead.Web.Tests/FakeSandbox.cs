@@ -73,6 +73,9 @@ public sealed class FakeSandbox : ISandboxClient
     /// </summary>
     public int? ZipBreaksAfter { get; set; }
 
+    /// <summary>When set, each zip's stream (after <see cref="ZipBreaksAfter"/>) is what this makes of the workspace's key and the stream: a hung or slow body.</summary>
+    public Func<string, Stream, Stream>? WrapZip { get; set; }
+
     /// <summary>
     /// The protocol <see cref="StatusAsync"/> reports. 1 is a sandbox from before the lifecycle routes: the five lifecycle calls
     /// (usage, zip, stop, delete workspace, delete checkpoints) throw <see cref="SandboxClient.LifecycleUnsupported"/> and change nothing.
@@ -179,6 +182,7 @@ public sealed class FakeSandbox : ISandboxClient
         OnRead = null;
         OnWrite = null;
         WrapExport = null;
+        WrapZip = null;
         BeforeCommand = null;
         BeforeFingerprint = null;
         Down = false;
@@ -384,6 +388,7 @@ public sealed class FakeSandbox : ISandboxClient
         }
         Stream stream = new MemoryStream(zip, writable: false);
         if (ZipBreaksAfter is { } after) stream = new BreaksAfter(stream, after);
+        if (WrapZip is { } wrap) stream = wrap(workspace, stream);
         return new SandboxZip(stream, new NoOwner());
     }
 
