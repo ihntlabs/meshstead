@@ -1,3 +1,4 @@
+using Meshstead.Identity;
 using Alba;
 using JasperFx.CommandLine;
 using Marten;

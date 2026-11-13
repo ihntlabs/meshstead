@@ -4,7 +4,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 
 #nullable disable
 
-namespace Meshstead.Web.Auth.Migrations
+namespace Meshstead.Identity.Migrations
 {
     /// <inheritdoc />
     public partial class InitialIdentity : Migration
