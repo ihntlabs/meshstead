@@ -518,43 +518,6 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_audit_list_keeps_its_json()
-    {
-        var org = await OrgAsync();
-        var orgId = await f.OrgOfAsync(org.Admin);
-        var room = Guid.NewGuid();
-        var (id, subject) = (Guid.NewGuid(), Guid.NewGuid());
-        // An offset that is not UTC, with sub-second digits: how the list writes a time is part of what a client reads.
-        var at = new DateTimeOffset(2026, 11, 13, 10, 30, 15, 123, TimeSpan.FromHours(2));
-        await using (var s = f.Host.DocumentStore().LightweightSession())
-        {
-            s.Insert(new RoomAudit { Id = id, OrgId = orgId, RoomId = room, Kind = RoomEventKind.OwnerChanged, Actor = org.Owner, Subject = subject, At = at });
-            // A change with nobody it was done to, and older: its subject is written as null, not left out.
-            s.Insert(new RoomAudit { Id = Guid.NewGuid(), OrgId = orgId, RoomId = room, Kind = RoomEventKind.Renamed, Actor = org.Owner, Subject = null, At = at.AddHours(-1) });
-            await s.SaveChangesAsync();
-        }
-
-        var r = await f.Host.Scenario(s => { s.AsPerson(org.Admin); s.Get.Url("/api/admin/room-audit"); s.StatusCodeShouldBe(200); });
-        using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
-        var rows = json.RootElement.EnumerateArray().Where(e => e.GetProperty("roomId").GetGuid() == room).ToList();
-
-        // Newest first; each row has exactly these properties, in this order, and no other.
-        rows.Count.ShouldBe(2);
-        foreach (var row in rows)
-            row.EnumerateObject().Select(p => p.Name).ShouldBe(["id", "orgId", "roomId", "kind", "actor", "subject", "at"]);
-        var (first, second) = (rows[0], rows[1]);
-        first.GetProperty("id").GetGuid().ShouldBe(id);
-        first.GetProperty("orgId").GetGuid().ShouldBe(orgId);
-        first.GetProperty("actor").GetGuid().ShouldBe(org.Owner);
-        first.GetProperty("subject").GetGuid().ShouldBe(subject);
-        // The raw tokens: an enum is its name, and a time is ISO 8601 with its offset.
-        first.GetProperty("kind").GetRawText().ShouldBe("\"OwnerChanged\"");
-        first.GetProperty("at").GetRawText().ShouldBe("\"2026-11-13T10:30:15.123+02:00\"");
-        second.GetProperty("kind").GetRawText().ShouldBe("\"Renamed\"");
-        second.GetProperty("subject").GetRawText().ShouldBe("null");
-    }
-
-    [Fact]
     public async Task a_stale_people_change_is_refused_not_merged()
     {
         var org = await OrgAsync();

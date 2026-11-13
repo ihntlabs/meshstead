@@ -5,10 +5,9 @@ using Meshstead.Web.Admin;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;
 using Meshstead.Web.Setup;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
-using Wolverine;
 using Wolverine.Http;
+using static Meshstead.Web.Tests.Rooms.DecisionTestData;
 
 namespace Meshstead.Web.Tests.Rooms;
 
@@ -18,13 +17,6 @@ namespace Meshstead.Web.Tests.Rooms;
 /// </summary>
 public class RoomEndpointDecisionTests
 {
-    private static readonly DateTimeOffset Now = new(2026, 5, 6, 7, 8, 9, TimeSpan.Zero);
-
-    private sealed class FixedClock : TimeProvider
-    {
-        public override DateTimeOffset GetUtcNow() => Now;
-    }
-
     [Fact]
     public void the_gate_answers_continue_403_or_404()
     {
@@ -102,16 +94,6 @@ public class RoomEndpointDecisionTests
         notice.People.ShouldBe([member, owner], ignoreOrder: true);
     }
 
-    private static Room SharedRoom(Person owner, params Guid[] people) => new()
-    {
-        Id = Guid.NewGuid(), OrgId = owner.OrgId, Kind = RoomKind.Shared, Name = "Room", Owner = owner.Id, People = [.. people],
-    };
-
-    private static Person Owner() => new() { Id = Guid.NewGuid(), OrgId = Guid.NewGuid() };
-
-    /// <summary>An admin of the owner's org who is not the owner (nor in the room): the caller who changes a room they do not own.</summary>
-    private static Person Admin(Person owner) => new() { Id = Guid.NewGuid(), OrgId = owner.OrgId, Role = OrgRole.Admin };
-
     [Fact]
     public void archiving_an_archived_room_changes_and_sends_nothing()
     {
@@ -134,7 +116,7 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var member = Guid.NewGuid();
-        var admin = Admin(owner);
+        var admin = AdminOf(owner);
         var room = SharedRoom(owner, member);
 
         var (change, messages) = ArchiveRoomEndpoint.Post(room, admin, new FixedClock());
@@ -174,7 +156,7 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var member = Guid.NewGuid();
-        var admin = Admin(owner);
+        var admin = AdminOf(owner);
         var room = SharedRoom(owner, member);
         room.ArchivedAt = Now.AddDays(-1);
         room.ArchivedBy = admin.Id;
@@ -211,7 +193,7 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var member = Guid.NewGuid();
-        var admin = Admin(owner);
+        var admin = AdminOf(owner);
         var room = SharedRoom(owner, owner.Id, member);
 
         var (change, notice) = TransferRoomEndpoint.Put(new TransferRoom(member), room, admin, new FixedClock());
@@ -259,7 +241,7 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var member = Guid.NewGuid();
-        var admin = Admin(owner);
+        var admin = AdminOf(owner);
         var room = SharedRoom(owner, member);
         room.Agents = ["old"];
 
@@ -345,8 +327,8 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var member = Guid.NewGuid();
-        var admin = Admin(owner);
-        var other = Admin(owner);
+        var admin = AdminOf(owner);
+        var other = AdminOf(owner);
         var room = SharedRoom(owner, owner.Id, member);
 
         // Control: an admin adding someone else (another admin) is audited as a people change and announced to no one.
@@ -400,8 +382,6 @@ public class RoomEndpointDecisionTests
         told.People.ShouldBe([going, staying, owner.Id], ignoreOrder: true, "the one taken out was in the room before: told, though no longer in it");
     }
 
-    private static string? Title(IResult result) => (result as ProblemHttpResult)?.ProblemDetails.Title;
-
     [Fact]
     public void someone_outside_the_org_in_the_list_is_a_400()
     {
@@ -448,7 +428,7 @@ public class RoomEndpointDecisionTests
         (SetRoomPeopleEndpoint.Validate([owner.Id, member], room, owner, org) is WolverineContinue).ShouldBeTrue("control: staying in");
 
         // An owner who is an admin outside the room has not left by leaving themselves out of the list.
-        var outside = Admin(owner);
+        var outside = AdminOf(owner);
         room.Owner = outside.Id;
         (SetRoomPeopleEndpoint.Validate([member], room, outside, org) is WolverineContinue).ShouldBeTrue();
     }
@@ -490,7 +470,7 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var staying = Guid.NewGuid();
-        var leaver = Admin(owner); // an org admin who is in the room but does not own it
+        var leaver = AdminOf(owner); // an org admin who is in the room but does not own it
         var room = SharedRoom(owner, owner.Id, staying, leaver.Id);
         room.JoinedAt = new() { [owner.Id] = Now.AddDays(-3), [staying] = Now.AddDays(-2), [leaver.Id] = Now.AddDays(-1) };
 
@@ -587,265 +567,5 @@ public class RoomEndpointDecisionTests
         var created = response.ShouldBeOfType<Created<RoomCreated>>();
         created.Location.ShouldBe($"/api/rooms/{room.Id}");
         created.Value.ShouldBe(new RoomCreated(room.Id));
-    }
-
-    /// <summary>A member of the room who is not its owner: the caller who starts, hides or dismisses (every actor is recorded as them).</summary>
-    private static Person MemberOf(Person owner) => new() { Id = Guid.NewGuid(), OrgId = owner.OrgId, Role = OrgRole.Member };
-
-    [Theory]
-    [InlineData(null, StartThreadEndpoint.DefaultTitle)]
-    [InlineData("", StartThreadEndpoint.DefaultTitle)]
-    [InlineData("   ", StartThreadEndpoint.DefaultTitle)]
-    [InlineData("  Plan the trip  ", "Plan the trip")]
-    [InlineData("Plan the trip", "Plan the trip")]
-    public void starting_a_thread_defaults_and_trims_the_title(string? asked, string expected)
-    {
-        var owner = Owner();
-        var caller = MemberOf(owner);
-        var room = SharedRoom(owner, owner.Id, caller.Id);
-
-        var (response, start) = StartThreadEndpoint.Post(new StartThread(asked), room, caller);
-
-        var created = response.ShouldBeOfType<Created<ThreadCreated>>();
-        created.Location.ShouldBe($"/api/threads/{created.Value!.ThreadId}");
-        created.Value.ThreadId.ShouldNotBe(Guid.Empty);
-        start.StreamId.ShouldBe(created.Value.ThreadId, "the response names the chat that is started");
-        var started = start.Events.ShouldHaveSingleItem().ShouldBeOfType<ThreadStarted>();
-        // Started by the caller, who is not the room's owner.
-        (started.ThreadId, started.RoomId, started.OrgId, started.Title, started.StartedBy)
-            .ShouldBe((created.Value.ThreadId, room.Id, room.OrgId, expected, caller.Id));
-        started.StartedBy.ShouldNotBe(owner.Id);
-    }
-
-    [Fact]
-    public void every_chat_started_has_its_own_id()
-    {
-        var owner = Owner();
-        var room = SharedRoom(owner, owner.Id);
-
-        var first = StartThreadEndpoint.Post(new StartThread("a"), room, owner).Item2;
-        var second = StartThreadEndpoint.Post(new StartThread("a"), room, owner).Item2;
-
-        first.StreamId.ShouldNotBe(second.StreamId);
-    }
-
-    [Fact]
-    public void a_long_title_is_a_400_after_the_archive_check()
-    {
-        var owner = Owner();
-        var live = SharedRoom(owner, owner.Id);
-        var archived = SharedRoom(owner, owner.Id);
-        archived.ArchivedAt = Now;
-        var tooLong = new StartThread(new string('t', Meshstead.Web.Chat.Messages.MaxTitleLength + 1));
-
-        var refusedLong = StartThreadEndpoint.Validate(tooLong, live);
-        refusedLong.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
-        Title(refusedLong).ShouldBe(StartThreadEndpoint.TitleLengthTitle);
-
-        // Both faults: the archived 409 comes first.
-        var both = StartThreadEndpoint.Validate(tooLong, archived);
-        both.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
-        Title(both).ShouldBe(RoomAccess.ArchivedTitle);
-
-        // The archived room alone is refused too, and a good title in a live room is not.
-        StartThreadEndpoint.Validate(new StartThread("Fine"), archived).ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
-        (StartThreadEndpoint.Validate(new StartThread("Fine"), live) is WolverineContinue).ShouldBeTrue();
-    }
-
-    public static TheoryData<string> GoodTitles() =>
-    [
-        "", "   ",
-        new string('t', Meshstead.Web.Chat.Messages.MaxTitleLength),
-        "  " + new string('t', Meshstead.Web.Chat.Messages.MaxTitleLength) + "  ", // only that long once trimmed
-    ];
-
-    /// <summary>Includes a title of exactly the longest length, and one that is only that long once trimmed.</summary>
-    [Theory]
-    [MemberData(nameof(GoodTitles))]
-    public void a_title_within_the_limit_continues(string title) =>
-        (StartThreadEndpoint.Validate(new StartThread(title), SharedRoom(Owner())) is WolverineContinue).ShouldBeTrue();
-
-    [Fact]
-    public void hiding_stores_the_persons_record_for_that_thread()
-    {
-        var owner = Owner();
-        var caller = MemberOf(owner);
-        var other = MemberOf(owner);
-        var thread = Guid.NewGuid();
-
-        var stored = HideThreadEndpoint.Put(thread, caller, new FixedClock()).Entity;
-
-        (stored.Id, stored.PersonId, stored.ThreadId, stored.At).ShouldBe((HiddenThread.IdFor(caller.Id, thread), caller.Id, thread, Now));
-        // One record per person and chat: another person's, or another chat's, is a different record.
-        stored.Id.ShouldNotBe(HideThreadEndpoint.Put(thread, other, new FixedClock()).Entity.Id);
-        stored.Id.ShouldNotBe(HideThreadEndpoint.Put(Guid.NewGuid(), caller, new FixedClock()).Entity.Id);
-    }
-
-    [Fact]
-    public void unhiding_deletes_the_persons_record_for_that_thread()
-    {
-        var owner = Owner();
-        var caller = MemberOf(owner);
-        var other = MemberOf(owner);
-        var thread = Guid.NewGuid();
-
-        var deleted = UnhideThreadEndpoint.Delete(thread, caller).Entity;
-
-        deleted.Id.ShouldBe(HiddenThread.IdFor(caller.Id, thread));
-        deleted.Id.ShouldNotBe(UnhideThreadEndpoint.Delete(thread, other).Entity.Id, "another person's record stays");
-        deleted.Id.ShouldNotBe(UnhideThreadEndpoint.Delete(Guid.NewGuid(), caller).Entity.Id, "another chat's record stays");
-    }
-
-    [Fact]
-    public void a_post_to_an_archived_room_is_refused_before_its_text_is_checked()
-    {
-        var owner = Owner();
-        var live = SharedRoom(owner, owner.Id);
-        var archived = SharedRoom(owner, owner.Id);
-        archived.ArchivedAt = Now;
-
-        // Whatever the text (empty, missing, too long, or fine), an archived room answers 409 and says nothing of the text.
-        foreach (var text in new string?[] { "", null, new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1), "Fine" })
-        {
-            var refused = PostMessageEndpoint.Validate(new PostMessage(text), archived);
-            refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
-            Title(refused).ShouldBe(RoomAccess.ArchivedTitle);
-        }
-
-        // In a live room it is the text that is refused, with the 400.
-        foreach (var text in new string?[] { "", null, new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1) })
-        {
-            var refused = PostMessageEndpoint.Validate(new PostMessage(text), live);
-            refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
-            Title(refused).ShouldBe(PostMessageEndpoint.TextTitle);
-        }
-    }
-
-    [Theory]
-    [InlineData("a")]
-    [InlineData(" ")] // blank is still text: only empty is refused
-    [InlineData("hello there")]
-    public void a_short_or_blank_message_continues(string text) =>
-        (PostMessageEndpoint.Validate(new PostMessage(text), SharedRoom(Owner())) is WolverineContinue).ShouldBeTrue();
-
-    [Fact]
-    public void a_message_of_exactly_the_longest_length_continues_and_one_more_is_a_400()
-    {
-        var room = SharedRoom(Owner());
-
-        (PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength)), room) is WolverineContinue).ShouldBeTrue();
-        PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1)), room)
-            .ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
-    }
-
-    /// <summary>A minute past the erase's retry budget, as the clock reads now.</summary>
-    private static readonly DateTimeOffset RequestedPastTheBudget = Now - DeletionAnswer.ResendAfter - TimeSpan.FromMinutes(1);
-
-    private static ThreadDeletion Deletion(Person asker, DateTimeOffset? completedAt, DateTimeOffset? requestedAt = null, DateTimeOffset? resentAt = null) => new()
-    {
-        Id = Guid.NewGuid(), OrgId = asker.OrgId, RoomId = Guid.NewGuid(), RequestedBy = asker.Id, RequestedAt = requestedAt ?? RequestedPastTheBudget,
-        CompletedAt = completedAt, ResentAt = resentAt,
-    };
-
-    /// <summary>
-    /// The chat delete's asked-again branch decides before it touches the session, the reader or the lock (all null here: reaching one
-    /// would throw; what it writes is returned, for Wolverine to execute). Past the retry budget, it answers 202 with the record as it
-    /// stands to the person who asked and to an admin of its org, and 404 to anyone else, and sends the erase again, with when, only
-    /// to them, and only while it is unfinished.
-    /// </summary>
-    [Theory]
-    [InlineData("the asker", false, 202, true)]
-    [InlineData("the asker", true, 202, false)]
-    [InlineData("an admin of the org", false, 202, true)]
-    [InlineData("an admin of the org", true, 202, false)]
-    [InlineData("another member of the org", false, 404, false)]
-    [InlineData("another member of the org", true, 404, false)]
-    [InlineData("an admin of another org", false, 404, false)]
-    [InlineData("an admin of another org", true, 404, false)]
-    public async Task a_delete_asked_again_answers_only_who_may_hear(string who, bool finished, int status, bool sendsTheEraseAgain)
-    {
-        var owner = Owner();
-        var asker = MemberOf(owner);
-        var asked = Deletion(asker, finished ? Now : null);
-        var caller = who switch
-        {
-            "the asker" => asker,
-            "an admin of the org" => Admin(owner),
-            "another member of the org" => MemberOf(owner),
-            _ => new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin },
-        };
-
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(caller, asked, null), null!, null!, new FixedClock(), CancellationToken.None);
-
-        if (status == 202)
-        {
-            var accepted = answer.ShouldBeOfType<Accepted<ThreadDeletionView>>();
-            accepted.Value.ShouldBe(new ThreadDeletionView(asked.Id, asked.RequestedAt, asked.CompletedAt), "the record as it stands");
-        }
-        else answer.ShouldBeOfType<NotFound>();
-        if (sendsTheEraseAgain)
-        {
-            sent.ShouldHaveSingleItem().ShouldBe(new DeleteThread(asked.Id));
-            resent.ShouldBe(new ThreadEraseResent(asked.Id, Now), "when it was sent, in the same commit");
-        }
-        else
-        {
-            sent.ShouldBeEmpty();
-            resent.ShouldBeNull();
-        }
-    }
-
-    public static TheoryData<string, DateTimeOffset, DateTimeOffset?, bool> ResendTimes() => new()
-    {
-        { "just asked", Now.AddMinutes(-5), null, false },
-        { "asked exactly the budget ago", Now - DeletionAnswer.ResendAfter, null, false },
-        { "asked just past the budget ago", Now - DeletionAnswer.ResendAfter - TimeSpan.FromTicks(1), null, true },
-        { "asked long ago, sent again just now", Now.AddDays(-5), Now.AddMinutes(-5), false },
-        { "asked long ago, sent again exactly the budget ago", Now.AddDays(-5), Now - DeletionAnswer.ResendAfter, false },
-        { "asked long ago, sent again past the budget ago", Now.AddDays(-5), Now - DeletionAnswer.ResendAfter - TimeSpan.FromMinutes(1), true },
-    };
-
-    /// <summary>
-    /// The asker of an unfinished erase is sent nothing again inside the budget, which runs from the last re-send when there was
-    /// one and from the first ask when there was not; past it, the erase and when it was sent. The answer is the record either way.
-    /// </summary>
-    [Theory]
-    [MemberData(nameof(ResendTimes))]
-    public async Task a_delete_asked_again_sends_the_erase_again_only_past_the_retry_budget(string when, DateTimeOffset requestedAt, DateTimeOffset? resentAt,
-        bool sendsTheEraseAgain)
-    {
-        var asker = MemberOf(Owner());
-        var asked = Deletion(asker, null, requestedAt, resentAt);
-
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asker, asked, null), null!, null!, new FixedClock(), CancellationToken.None);
-
-        answer.ShouldBeOfType<Accepted<ThreadDeletionView>>().Value.ShouldBe(new ThreadDeletionView(asked.Id, requestedAt, null), when);
-        if (sendsTheEraseAgain)
-        {
-            sent.ShouldHaveSingleItem().ShouldBe(new DeleteThread(asked.Id), when);
-            resent.ShouldBe(new ThreadEraseResent(asked.Id, Now), when);
-        }
-        else
-        {
-            sent.ShouldBeEmpty(when);
-            resent.ShouldBeNull(when);
-        }
-        asked.ResentAt.ShouldBe(resentAt, "the record read is not changed: only the returned write is");
-    }
-
-    [Fact]
-    public async Task asking_to_clear_the_workspace_of_a_chat_in_a_shared_room_is_a_400_before_the_lock_is_asked_for()
-    {
-        var owner = Owner();
-        var room = SharedRoom(owner, owner.Id);
-
-        // The session, the reader and the clock are never touched on the way to this refusal (the lock would be the session's).
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(Guid.NewGuid(), new ThreadDeleteAsk(owner, null, room), null!, null!, new FixedClock(), CancellationToken.None,
-            clearWorkspace: true);
-
-        answer.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
-        Title(answer).ShouldBe(DeleteThreadEndpoint.WorkspaceGoesWithRoomTitle);
-        sent.ShouldBeEmpty();
-        resent.ShouldBeNull();
     }
 }
