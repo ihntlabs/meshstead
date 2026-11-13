@@ -43,6 +43,11 @@ internal static class ApprovalDecisions
                 return new ApprovalVerdict(ApprovalAnswer.Forbidden);
             if (grant && mode == ApprovalMode.Always && !Meshstead.Rooms.ApprovalAuthority.MayAlwaysAllow(me, approval, room, scene.Org))
                 return new ApprovalVerdict(ApprovalAnswer.Forbidden);
+            // An archived room is quiet: nothing is granted in it, even by a card the archive's own cleanup has not reached yet. A grant
+            // and a deny alike end the call as declined for the room.
+            if (scene.Room is { Archived: true })
+                return new ApprovalVerdict(ApprovalAnswer.Decided,
+                    ApprovalDecision.Decline(null, Approvals.RoomArchivedReason, Approvals.RoomArchived));
             if (approval.ExpiresAt <= scene.Now) return new ApprovalVerdict(ApprovalAnswer.Expired);
 
             // The owner has gone: nothing is granted, and nobody acts for someone who is no longer here. A grant is

@@ -349,6 +349,8 @@ public static class ToolApprovalNeededHandler
             var refusal =
                 record.Mode != TurnMode.Required ? Approvals.OptionalTurn
                 : cannot is not null ? cannot
+                // Before any cover is looked up: an allowance or a standing rule never sends a call in an archived room.
+                : room is { Archived: true } ? Approvals.RoomArchived
                 : speakerLeft ? Approvals.OwnerLeft((await session.LoadAsync<Person>(record.Speaker, ct))?.DisplayName ?? "Someone")
                 : Scope.TryParse(msg.Target, out var target) && target.Kind == ScopeKind.Person && target != Scope.Person(new PersonId(record.Speaker))
                     ? Approvals.SomeoneElses

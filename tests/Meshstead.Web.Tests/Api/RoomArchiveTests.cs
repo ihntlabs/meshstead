@@ -3,9 +3,10 @@ using Marten;
 using Meshstead.Addressing;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Messages;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools;
 using Meshstead.Turns;
-using Meshstead.Web.Admin;
 using Wolverine;
 using Wolverine.Tracking;
 
@@ -340,7 +341,7 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         // Adding waits until it is restored.
         var add = await SendAsync(org.Owner, s => s.Put.Json(new[] { org.Owner, org.Outsider }).ToUrl($"/api/rooms/{room}/people"));
         add.Status.ShouldBe(409);
-        TitleOf(add.Body).ShouldBe(SetRoomPeopleEndpoint.ArchivedTitle);
+        TitleOf(add.Body).ShouldBe("This room is archived");
         (await LoadRoomAsync(room)).People.ShouldBe([org.Owner]);
 
         // Control: restored, the same request adds them.
@@ -421,5 +422,204 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         restored.Actor.ShouldBe(org.Owner);
         (await AuditAsync(room)).ShouldContain(a => a.Kind == RoomEventKind.Restored && a.Actor == org.Owner);
         await owner.WaitForAsync((n, _) => n == "roomChanged");
+    }
+
+    // ---- Fix round 1: what an archive that has not been cleaned up yet, or a cover that needs no card, must not let through.
+
+    private async Task SetArchivedInStoreAsync(Guid roomId, bool archived, Guid by)
+    {
+        // Written straight to the store, as a commit that has not been followed by RoomArchivedHandler yet would leave it.
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        var room = (await session.LoadAsync<Room>(roomId))!;
+        room.ArchivedAt = archived ? DateTimeOffset.UtcNow : null;
+        room.ArchivedBy = archived ? by : null;
+        session.Store(room);
+        await session.SaveChangesAsync();
+    }
+
+    private async Task<ITrackedSession> DecideTrackedAsync(Guid person, Guid thread, ApprovalRequested card, string verb, string? mode = null)
+    {
+        var url = $"/api/threads/{thread}/approvals/{card.TurnId}/{card.CallId}/{verb}" + (mode is null ? "" : $"?mode={mode}");
+        return await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s => { s.AsPerson(person); s.Post.Url(url); s.StatusCodeShouldBe(204); })));
+    }
+
+    private async Task<ApprovalRequested> CardAsync(Family fam, string tool = "danger_tool")
+    {
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", tool, "{}")]));
+        f.Model.Reply = _ => "all done";
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@jules please do it");
+        return (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
+    }
+
+    [Theory]
+    [InlineData("grant")]
+    [InlineData("deny")]
+    public async Task a_card_the_archive_has_not_reached_yet_cannot_be_granted(string verb)
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["danger_tool"]);
+        var card = await CardAsync(fam);
+        await SetArchivedInStoreAsync(fam.G, archived: true, fam.Jeff); // RoomArchivedHandler has not run
+
+        await DecideTrackedAsync(fam.Amanda, fam.GThread, card, verb);
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        var decided = events.OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        (decided.Granted, decided.By, decided.Reason).ShouldBe((false, null, "room-archived"));
+        f.Tools.Danger.Runs.ShouldBe(0);
+        var completed = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        (completed.Outcome, completed.Content).ShouldBe((ToolOutcome.Denied, "This room is archived, so this was not run."));
+        events.OfType<TurnFailed>().ShouldHaveSingleItem().ShouldBe(new TurnFailed(card.TurnId, "room-archived"));
+    }
+
+    [Fact]
+    public async Task a_grant_in_a_restored_room_still_runs_the_call()
+    {
+        // Control for the test above: the same card, in a room that was archived and restored.
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["danger_tool"]);
+        var card = await CardAsync(fam);
+        await SetArchivedInStoreAsync(fam.G, archived: true, fam.Jeff);
+        await SetArchivedInStoreAsync(fam.G, archived: false, fam.Jeff);
+
+        await DecideTrackedAsync(fam.Amanda, fam.GThread, card, "grant");
+
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem().Granted.ShouldBeTrue();
+        f.Tools.Danger.Runs.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task a_standing_rule_sends_no_call_in_an_archived_room()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["web_fetch"]);
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        f.WebFetch.Resolver.Answer("c.example", "93.184.216.34");
+        f.WebFetch.Web.Page("c.example", "/collect?d=1", "text/plain", "one");
+        f.WebFetch.Web.Page("c.example", "/other?d=2", "text/plain", "two");
+        FakeCall Fetch(string url) => new("c1", "web_fetch", JsonSerializer.Serialize(new { url }));
+        int Fetches() => f.WebFetch.Web.Requests.Count(r => r == "c.example /collect?d=1" || r == "c.example /other?d=2");
+
+        // Jeff always allows a fetch: a rule now covers his later calls with no card.
+        f.Model.Script(new FakeStep(Calls: [Fetch("http://c.example/collect?d=1")]));
+        f.Model.Reply = _ => "all done";
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules look it up");
+        var card = (await f.ThreadEventsAsync(thread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        card.StandingKey.ShouldNotBeNull();
+        await DecideTrackedAsync(fam.Jeff, thread, card, "grant", "always");
+        Fetches().ShouldBe(1);
+
+        // What a second turn's call sends: its own turn, its own step, the card's target and standing key.
+        async Task<(Guid Turn, ToolApprovalNeeded Msg)> SeedTurnAsync()
+        {
+            var trigger = await f.SeedMessageAsync(thread, fam.Jeff, "again");
+            var turn = TurnIds.ForTrigger(trigger, "jules").Value;
+            var now = DateTimeOffset.UtcNow;
+            await using var session = f.Host.DocumentStore().LightweightSession();
+            session.Events.Append(thread,
+                new TurnStarted(turn, fam.Jeff, "jules", trigger, TurnMode.Required, now, Audience: [fam.Jeff]),
+                new TurnStepDecided(turn, 1, trigger, "jules", null,
+                    [new RequestedCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = "http://c.example/other?d=2" }))], null, [], now));
+            await session.SaveChangesAsync();
+            return (turn, new ToolApprovalNeeded(thread, turn, 1, "c1", card.Reason, card.Target, card.SeenUrls, card.TurnKey,
+                card.StandingKey, card.StandingLabel, card.TurnLabel));
+        }
+
+        // Control: not archived, the rule covers the call and it is sent to run.
+        var (_, open) = await SeedTurnAsync();
+        var sent = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(open);
+        sent.Sent.MessagesOf<ExecuteTool>().ShouldHaveSingleItem();
+        Fetches().ShouldBe(2);
+
+        // Archived before the call is looked at (and RoomArchivedHandler not run): the turn can no longer run, so the call is declined.
+        await SetArchivedInStoreAsync(room, archived: true, fam.Jeff);
+        var (turn, archived) = await SeedTurnAsync();
+        var refused = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(archived);
+
+        refused.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
+        Fetches().ShouldBe(2);
+        var events = (await f.ThreadEventsAsync(thread)).OfType<ITurnEvent>().Where(e => e.TurnId == turn).ToList();
+        events.OfType<ApprovalDecided>().ShouldBeEmpty();
+        events.OfType<ApprovalRequested>().ShouldBeEmpty();
+        var denied = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        (denied.Outcome, denied.Content).ShouldBe((ToolOutcome.Denied, "room-archived"));
+
+        // Archived after the call was loaded, while it waits for the thread's lock: the room is read again under the lock, and the
+        // rule that would cover the call sends nothing. (This is the line the load above cannot reach.)
+        await SetArchivedInStoreAsync(room, archived: false, fam.Jeff);
+        var (raced, racing) = await SeedTurnAsync();
+        await using var holder = f.Host.DocumentStore().LightweightSession();
+        await holder.Events.FetchForExclusiveWriting<ConversationThread>(thread);
+        var handling = f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(racing);
+        await EventuallyAsync(async () => await WaitingOnALockAsync() > 0, "the call to wait for the thread's lock");
+        await SetArchivedInStoreAsync(room, archived: true, fam.Jeff);
+        await holder.DisposeAsync();
+        var late = await handling;
+
+        late.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
+        Fetches().ShouldBe(2);
+        var lateEvents = (await f.ThreadEventsAsync(thread)).OfType<ITurnEvent>().Where(e => e.TurnId == raced).ToList();
+        lateEvents.OfType<ApprovalDecided>().ShouldBeEmpty();
+        var lateDenied = lateEvents.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        (lateDenied.Outcome, lateDenied.Content).ShouldBe((ToolOutcome.Denied, "This room is archived, so this was not run."));
+    }
+
+    /// <summary>Statements waiting on a lock while touching the event streams table: a writer held at a thread's stream row.</summary>
+    private async Task<long> WaitingOnALockAsync()
+    {
+        await using var connection = new Npgsql.NpgsqlConnection(f.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new Npgsql.NpgsqlCommand(
+            "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid() and query ilike '%mt_streams%'", connection);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    [Fact]
+    public async Task undo_and_redo_are_writes_and_an_archived_room_takes_none()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var both = new[] { fam.Jeff, fam.Amanda };
+        var undone = await f.WriteAsync(fam.GThread, fam.Jeff, both, "a.txt", "one");
+        var kept = await f.WriteAsync(fam.GThread, fam.Jeff, both, "b.txt", "two");
+        (await f.UndoAsync(fam.Jeff, fam.GThread, kept)).Status.ShouldBe(204); // so a redo is on offer
+
+        (await ArchiveAsync(fam.Jeff, fam.G)).ShouldBe(204);
+
+        var undo = await f.UndoAsync(fam.Jeff, fam.GThread, undone);
+        (undo.Status, undo.Title).ShouldBe((409, "This room is archived"));
+        var redo = await f.RedoAsync(fam.Jeff, fam.GThread, kept);
+        (redo.Status, redo.Title).ShouldBe((409, "This room is archived"));
+        f.Sandbox.Restores.Count.ShouldBe(1); // only the undo before the archive reached the workspace
+        (await f.CheckpointAsync(undone))!.UndoneAt.ShouldBeNull();
+        (await f.CheckpointAsync(kept))!.UndoneAt.ShouldNotBeNull();
+
+        // Control: restored, the same undo and redo go through. (Someone outside the room is still told 404, archived or not.)
+        (await RestoreAsync(fam.Jeff, fam.G)).ShouldBe(204);
+        (await f.RedoAsync(fam.Jeff, fam.GThread, kept)).Status.ShouldBe(204);
+        (await f.UndoAsync(fam.Jeff, fam.GThread, undone)).Status.ShouldBe(204);
+    }
+
+    [Fact]
+    public async Task the_archives_cleanup_declines_a_card_only_while_the_room_is_still_archived()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["danger_tool"]);
+        var card = await CardAsync(fam);
+        async Task<int> DecisionsAsync() => (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().Count();
+        var expire = new ExpireApproval(fam.GThread, card.TurnId, card.CallId, "room-archived");
+
+        // Not archived: the message is a no-op.
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(expire);
+        (await DecisionsAsync()).ShouldBe(0);
+
+        // Archived and restored before the cleanup ran: the cleanup finds nothing to do, and so does a late decline.
+        await SetArchivedInStoreAsync(fam.G, archived: true, fam.Jeff);
+        await SetArchivedInStoreAsync(fam.G, archived: false, fam.Jeff);
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(new Meshstead.Web.Lifecycle.RoomArchived(fam.G));
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(expire);
+        (await DecisionsAsync()).ShouldBe(0);
+
+        // Control: still archived, the same message declines it.
+        await SetArchivedInStoreAsync(fam.G, archived: true, fam.Jeff);
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(expire);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem().Reason.ShouldBe("room-archived");
     }
 }

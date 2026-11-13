@@ -14,7 +14,6 @@ public sealed class RoomPeople : List<Guid>;
 
 public static class SetRoomPeopleEndpoint
 {
-    public const string ArchivedTitle = "This room is archived";
     public const string HandOnFirstTitle = "Hand this room to someone before you leave.";
 
     /// <summary>
@@ -39,7 +38,7 @@ public static class SetRoomPeopleEndpoint
         var before = room.People.ToList();
         var removed = before.Except(next).ToList();
         var added = next.Except(before).ToList();
-        if (added.Count > 0 && room.Archived) return (Results.Problem(statusCode: 409, title: ArchivedTitle), none);
+        if (added.Count > 0 && room.Archived) return (RoomAccess.ArchivedRefusal(), none);
         if (room.Owner == caller.Id && removed.Contains(caller.Id)) return (Results.Problem(statusCode: 409, title: HandOnFirstTitle), none);
 
         var now = clock.GetUtcNow();
