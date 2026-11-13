@@ -235,6 +235,12 @@ The existing three stay, because they are used by:
 11. **`[NotBody]` in a bodyless chain is proved by the refusal rows** (they answer 400 when it is removed, in milliseconds). Race and retry tests also go red but only after their 30 s / 60 s waits, so a full-class run under that mutation looks hung: run `WireSurfaceTests` for it.
 12. **Task 10 keeps Task 4's asked-again pin green** (`a_room_delete_asked_for_again_whose_commit_loses_...`) and adds the real race: a second re-send, and `DeleteRoomHandler` completing the record.
 
+13. **Decision tests call the endpoint as someone who is not the owner** (an org admin) wherever the endpoint records an actor, and assert that admin is the actor (Task 5's review: recording `room.Owner ?? caller.Id` left all 61 tests green). Keep `Owner()` for the room and use the `Admin(owner)` helper.
+14. **Read pins use `Bound` (which flattens array parameters) plus a command count.** A refused loader's commands are pinned to the gate's own reads (the caller and the room); name two mutations: the read as `LoadAsync`/`Query`, and the same read as a batch or `Contains` load.
+15. **No control assertion that the gate itself satisfies.** A control must fail if the post-gate read is removed.
+16. **`[NotBody]` in a chain that has a body cannot be proved by a request** (the generated code is byte-identical without it). Do not spend a mutation on it per task. One structural reflection test lands at the end of the migration (Task 13's last step): for each `*Endpoint` class with a `LoadAsync`, every parameter of `Validate*` and of the `[Wolverine*]` method whose type is one of `LoadAsync`'s tuple element types (other than `IResult`) carries `NotBodyAttribute`.
+17. **Stale-write and atomicity theories per endpoint** are needed only where the endpoint itself takes a session or a store, or its commit is not the generated `RoomChange` path (`PostMessage` and `DeleteThreadEndpoint` in Task 8, and anything that commits explicitly). For value-returning endpoints the shared path is pinned by rename's theories; say so in the report instead of copying them. The cheapest split-commit mutation is a second session inside `RoomChange.Execute` that loads the room first.
+
 ## Review Focus
 
 1. **A refused caller on any migrated route.** They get exactly today's answer: an empty 403 for a member who may not, and an empty 404 for an outsider or for a private room under the managed gate. The order holds: gate, then 400, then 409. Nothing outside the gate is read for them. Covered by Task 1, `refusals_keep_their_status_and_empty_body`, and every task re-runs it.
@@ -1130,6 +1136,8 @@ public static class DeleteThreadHandler
 - [ ] **Step 4 (B):** implement. Run the turn suites above, `RoomArchiveTests` (`:215`, `:254`, `:672`), `ThreadCloseTests` and the full Web suite: all PASS. Mutation: in the shared body, skip the closed-thread check. `ThreadCloseTests.cs:196` goes red. Commit: `refactor(turns): a thread write needs no made-up turn id`.
 
 ---
+
+- [ ] **Final step (from Task 5's review): the structural `[NotBody]` reflection test** described in Template note 16, in `tests/Meshstead.Web.Tests/Architecture/`, with the mutation "remove `[NotBody]` from one `Validate` parameter" turning it red.
 
 ## Optional tail
 
