@@ -101,7 +101,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         var actual = f.Host.Services.GetServices<EndpointDataSource>()
             .SelectMany(s => s.Endpoints)
             .OfType<RouteEndpoint>()
-            .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? []).Select(m => $"{m} {e.RoutePattern.RawText}"))
+            // An endpoint with no method metadata answers every verb: it is listed as "*", so it can never match the literal list.
+            .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["*"]).Select(m => $"{m} {e.RoutePattern.RawText}"))
             .Where(r => r.Split(' ')[1].StartsWith("/api/", StringComparison.Ordinal))
             .Order(StringComparer.Ordinal)
             .ToList();
@@ -234,16 +235,42 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         var document = (await q.LoadAsync<Room>(room))!;
         var before = await WorldAsync(room);
 
-        var result = await f.Host.Scenario(s =>
-        {
-            s.AsPerson(person);
-            Request(s, route, org, room, document);
-            s.IgnoreStatusCode();
-        });
+        IScenarioResult? result = null;
+        var tracked = await f.Host.TrackActivity().Timeout(Wait).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            result = await f.Host.Scenario(s =>
+            {
+                s.AsPerson(person);
+                Request(s, route, org, room, document);
+                s.IgnoreStatusCode();
+            })));
 
-        result.Context.Response.StatusCode.ShouldBe(expected);
+        result!.Context.Response.StatusCode.ShouldBe(expected);
         (await result.ReadAsTextAsync()).ShouldBe("");
         (await WorldAsync(room)).ShouldBe(before);
+        // A refusal cascades nothing: no notice, no people change, nothing published before a commit that never came.
+        tracked.Sent.AllMessages().ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_body_cannot_stand_in_for_the_loaded_room()
+    {
+        var org = await OrgAsync();
+        // The owner may archive both rooms. A call for A that carries B's document as its body must change A, and only A.
+        var other = await f.CreateSharedRoomAsync(org.Owner, "Other room", [org.Member], ["jules"]);
+        await using var q = f.Query();
+        var otherDocument = (await q.LoadAsync<Room>(other))!;
+        var otherBefore = JsonSerializer.Serialize(otherDocument);
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Owner);
+            s.Post.Json(otherDocument).ToUrl($"/api/rooms/{org.Shared}/archive");
+            s.StatusCodeShouldBe(204);
+        });
+
+        await using var after = f.Query();
+        (await after.LoadAsync<Room>(org.Shared))!.Archived.ShouldBeTrue("the room in the route is the one archived");
+        JsonSerializer.Serialize(await after.LoadAsync<Room>(other)).ShouldBe(otherBefore);
     }
 
     [Fact]
