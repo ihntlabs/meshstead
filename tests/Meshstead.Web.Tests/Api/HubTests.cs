@@ -299,9 +299,10 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         // Her connection is still in the thread (nothing has dropped it), so only the evicted cache can stop her.
         await SetPeopleDirectlyAsync(fam.G, fam.Jeff);
         var services = f.Host.Services;
-        await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(fam.G, []), services.GetRequiredService<IDocumentStore>(),
-            services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
-            services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
+        await using (var q = services.GetRequiredService<IDocumentStore>().QuerySession())
+            await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(fam.G, []), q,
+                services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
+                services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
         release.SetResult();
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
@@ -328,9 +329,10 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         // Amanda is added while the step streams (the cached membership evicted, as the change's handler does), and opens the thread.
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
         var services = f.Host.Services;
-        await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(room, []), services.GetRequiredService<IDocumentStore>(),
-            services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
-            services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
+        await using (var q = services.GetRequiredService<IDocumentStore>().QuerySession())
+            await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(room, []), q,
+                services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
+                services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
         await amanda.JoinAsync(thread);
         release.SetResult();
