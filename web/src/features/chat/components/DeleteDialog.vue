@@ -9,7 +9,8 @@ import type { Loss } from '../types'
 /**
  * The question before a chat or room is deleted for everyone in it: what goes, what can be downloaded first, and (for a
  * room that holds files) the room's name typed back. It is shown while it is mounted; the parent says what was chosen.
- * `loss` is null while the counts are still being read, and the dialog then asks for the most (the name, no counts).
+ * `loss` is null until the counts for the current workspace choice have been read (or when they could not be: `lossError`).
+ * A room then asks for its name; a chat is held, because its one-line confirm is only honest with the consequences beside it.
  */
 const props = defineProps<{
   kind: 'chat' | 'room'
@@ -21,6 +22,8 @@ const props = defineProps<{
   canClearWorkspace?: boolean
   canArchive?: boolean
   busy?: boolean
+  /** The counts could not be read: the dialog says so, and a chat stays held. */
+  lossError?: boolean
 }>()
 const emit = defineEmits<{
   confirm: [clearWorkspace: boolean]
@@ -37,7 +40,9 @@ const known = computed(() => props.loss?.workspace === 'known')
 const tooLarge = computed(() => props.loss?.workspace === 'tooLarge')
 /** Typing the name stands between a room and its delete, unless the workspace is known to hold nothing. */
 const nameRequired = computed(() => isRoom.value && !(props.loss?.workspace === 'known' && props.loss.workspaceFiles === 0))
-const canDelete = computed(() => !props.busy && (!nameRequired.value || typed.value === props.name))
+/** A chat has no name to type, so what stands between it and its delete is having read what goes. */
+const awaitingLoss = computed(() => !isRoom.value && props.loss === null)
+const canDelete = computed(() => !props.busy && !awaitingLoss.value && (!nameRequired.value || typed.value === props.name))
 
 /** A workspace too large to zip is left out of the download; a chat's workspace is in it only when its box is ticked. */
 const withWorkspace = computed(() => !tooLarge.value && (isRoom.value || (props.canClearWorkspace === true && clear.value)))
@@ -94,6 +99,8 @@ function submit() {
         </DialogHeader>
 
         <div class="flex flex-col gap-2 text-sm">
+          <p v-if="!loss && !lossError" data-reading class="text-muted-foreground">Reading what this deletes…</p>
+          <p v-if="lossError" data-loss-error role="alert" class="text-destructive">What this deletes couldn't be read. Close this and try again.</p>
           <p v-if="loss?.offBoxCopy" data-off-box>Copies you keep elsewhere are yours to remove.</p>
           <p v-if="counts" data-counts class="break-words">{{ counts }}</p>
           <p v-if="loss && !isRoom && clear && known" data-workspace>The workspace has {{ workspaceSentence }}.</p>

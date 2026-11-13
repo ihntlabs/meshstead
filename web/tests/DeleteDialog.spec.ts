@@ -127,21 +127,74 @@ describe('DeleteDialog', () => {
   })
 
   it('a_chat_counts_its_shared_files_and_the_workspace_only_when_the_box_is_ticked_and_known', async () => {
-    const w = await show({ kind: 'chat', name: 'Plan', canClearWorkspace: true, loss: loss({ workspace: 'hidden', workspaceFiles: null, workspaceBytes: null, sharedFiles: 4 }) })
+    const box = () => dialog().querySelector('button[role="checkbox"]') as HTMLButtonElement
+    const none = { workspaceFiles: null, workspaceBytes: null }
+    const w = await show({ kind: 'chat', name: 'Plan', canClearWorkspace: true, loss: loss({ workspace: 'hidden', ...none, sharedFiles: 4 }) })
     expect(text()).toContain('4 files were shared in this chat.')
     expect(text()).not.toContain('The workspace has')
     // The box is there and unticked; ticking it tells the parent, which asks again with the workspace.
-    const box = dialog().querySelector('button[role="checkbox"]') as HTMLButtonElement
-    expect(box.getAttribute('aria-checked')).toBe('false')
+    expect(box().getAttribute('aria-checked')).toBe('false')
     expect(text()).toContain('Also clear the workspace')
-    box.click()
+
+    // Unticked, even a known workspace is not counted: the person has not asked about it.
+    await w.setProps({ loss: loss({ workspace: 'known', workspaceFiles: 214, workspaceBytes: 39_845_888, sharedFiles: 4 }) })
+    expect(text()).not.toContain('The workspace has')
+
+    box().click()
     await nextTick()
     expect(w.emitted('update:clearWorkspace')).toEqual([[true]])
+    // Ticked, a workspace the viewer may not read, or could not be measured, is not counted either.
+    await w.setProps({ loss: loss({ workspace: 'hidden', ...none, sharedFiles: 4 }) })
+    expect(text()).not.toContain('The workspace has')
+    await w.setProps({ loss: loss({ workspace: 'unknown', ...none, sharedFiles: 4 }) })
+    expect(text()).not.toContain('The workspace has')
+    // Ticked and known: it is.
     await w.setProps({ loss: loss({ workspace: 'known', workspaceFiles: 214, workspaceBytes: 39_845_888, sharedFiles: 4 }) })
     expect(text()).toContain('The workspace has 214 files (38.0 MB).')
     button('Delete')!.click()
     await nextTick()
     expect(w.emitted('confirm')).toEqual([[true]])
+  })
+
+  it('a_chats_download_includes_the_workspace_only_when_its_box_is_ticked_and_it_fits', async () => {
+    const w = await show({ kind: 'chat', name: 'Plan', canClearWorkspace: true, loss: loss({ workspace: 'known' }) })
+    expect(download()!.getAttribute('href')).toBe(URL_OF(false))
+    dialog().querySelector<HTMLElement>('button[role="checkbox"]')!.click()
+    await nextTick()
+    expect(download()!.getAttribute('href')).toBe(URL_OF(true))
+    // Too large to zip: left out even when the box is ticked.
+    await w.setProps({ loss: loss({ workspace: 'tooLarge' }) })
+    expect(download()!.getAttribute('href')).toBe(URL_OF(false))
+  })
+
+  it('a_chat_is_held_until_what_goes_has_been_read', async () => {
+    const w = await show({ kind: 'chat', name: 'Plan', loss: null })
+    // Loading: no consequence sentence yet, so no Delete; the reason is said.
+    expect(button('Delete')!.disabled).toBe(true)
+    expect(text()).toContain('Reading what this deletes')
+    expect(text()).not.toContain('backups within')
+    expect(text()).not.toContain("couldn't be read")
+    await w.setProps({ loss: loss({ backupDays: 21 }) })
+    expect(button('Delete')!.disabled).toBe(false)
+    expect(text()).toContain('Delete this chat for everyone in it? It is gone now, and out of backups within 21 days.')
+    expect(text()).not.toContain('Reading what this deletes')
+    // Control: a room with no counts is not held by this rule (it is asked for its name instead).
+    mounted.pop()!.unmount()
+    await show({ kind: 'room', loss: null })
+    expect(button('Delete')!.disabled).toBe(true)
+    await type('Garden')
+    expect(button('Delete')!.disabled).toBe(false)
+  })
+
+  it('a_failed_read_is_said_and_holds_a_chat', async () => {
+    await show({ kind: 'chat', name: 'Plan', loss: null, lossError: true })
+    expect(text()).toContain("What this deletes couldn't be read.")
+    expect(text()).not.toContain('Reading what this deletes')
+    expect(button('Delete')!.disabled).toBe(true)
+    mounted.pop()!.unmount()
+    // Control: no failure, no failure line.
+    await show({ kind: 'chat', name: 'Plan', loss: loss() })
+    expect(text()).not.toContain("couldn't be read")
   })
 
   it('the_fixed_line_is_always_there', async () => {
@@ -195,14 +248,22 @@ describe('DeleteDialog', () => {
     expect(link.hasAttribute('download')).toBe(true)
     mounted.pop()!.unmount()
 
-    // Control: a known workspace is downloaded with it.
+    // Control: a known workspace is downloaded with it, and says nothing of being too large.
     await show({ loss: loss({ workspace: 'known' }) })
     expect(download()!.getAttribute('href')).toBe(URL_OF(true))
+    expect(text()).not.toContain('too large to download')
   })
 
   it('an_unreadable_workspace_says_so', async () => {
     await show({ loss: loss({ workspace: 'unknown', workspaceFiles: null, workspaceBytes: null }) })
     expect(text()).toContain("The workspace's size couldn't be read.")
+    mounted.pop()!.unmount()
+    // Control: a workspace that was measured, or one the viewer may not read, does not say it couldn't be read.
+    for (const l of [loss({ workspace: 'known' }), loss({ workspace: 'hidden', workspaceFiles: null, workspaceBytes: null })]) {
+      await show({ loss: l })
+      expect(text()).not.toContain("size couldn't be read")
+      mounted.pop()!.unmount()
+    }
   })
 
   it('archive_instead_emits_archive', async () => {

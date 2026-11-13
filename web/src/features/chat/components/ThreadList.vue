@@ -17,7 +17,8 @@ import ChatMenu from './ChatMenu.vue'
 
 /** `loading`: this room's conversations are being fetched, so the list shows its skeleton. */
 defineProps<{ loading?: boolean }>()
-const emit = defineEmits<{ openThread: [threadId: string]; newThread: [] }>()
+/** `leaveThread`: the open chat was hidden, so the page should come back to its room. */
+const emit = defineEmits<{ openThread: [threadId: string]; newThread: []; leaveThread: [threadId: string] }>()
 const chat = useChat()
 
 /** Agents listening in a conversation right now: the open one from the live store, the rest from when the list was read. */
@@ -71,7 +72,8 @@ const unhide = useMutation({
           <Button type="button" size="sm" variant="outline" :disabled="unhide.isPending.value" @click="unhide.mutate(thread)">Unhide</Button>
         </li>
       </ul>
-      <p v-if="!hiddenQuery.isPending.value && !hidden.length" class="px-3 text-sm text-muted-foreground">You have not hidden any conversations here.</p>
+      <p v-if="hiddenQuery.isError.value" role="alert" data-hidden-error class="px-3 text-sm text-destructive">Your hidden conversations couldn't be read.</p>
+      <p v-else-if="hiddenQuery.isSuccess.value && !hidden.length" class="px-3 text-sm text-muted-foreground">You have not hidden any conversations here.</p>
     </template>
     <template v-else>
       <ul class="flex flex-col gap-1" aria-label="Conversations">
@@ -91,7 +93,7 @@ const unhide = useMutation({
               <span v-else-if="listeners(thread)" class="flex min-w-0 items-center gap-1.5"><i class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /><span class="truncate">{{ listeners(thread) }} listening</span></span>
             </span>
           </button>
-          <div class="absolute top-1.5 right-1.5"><ChatMenu :thread="thread" /></div>
+          <div class="absolute top-1.5 right-1.5"><ChatMenu :thread="thread" @hidden="(id) => { if (id === chat.currentThreadId) emit('leaveThread', id) }" /></div>
         </li>
       </ul>
       <p v-if="!chat.threads.length" class="px-3 text-sm text-muted-foreground">No conversations here yet. Start one below or with the button above.</p>

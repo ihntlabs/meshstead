@@ -12,18 +12,28 @@ const thread = (id: string, over: Partial<Thread> = {}): Thread => ({ id, title:
 const loss: Loss = { chats: 1, sharedFiles: 2, sharedBytes: 10, workspace: 'hidden', workspaceFiles: null, workspaceBytes: null, backupDays: 30, offBoxCopy: false }
 
 type Reply = { status: number; body?: unknown }
-/** Stubs fetch by method, path and whether the query string says `hidden=true`, and records each call as "METHOD /path[?query]". */
-function stubFetch(routes: Record<string, Reply>) {
+/** A reply that is worked out when the request arrives, or one that waits until `release` is called. */
+type Route = Reply | (() => Reply) | { wait: Promise<Reply> }
+/** Stubs fetch by method, path and query string, and records each call as "METHOD /path[?query]". */
+function stubFetch(routes: Record<string, Route>) {
   const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
     const key = `${(init?.method ?? 'GET').toUpperCase()} ${url.pathname}${url.search}`
     calls.push(key)
-    const route = routes[key]
-    if (!route) throw new Error(`unexpected fetch: ${key}`)
+    const found = routes[key]
+    if (!found) throw new Error(`unexpected fetch: ${key}`)
+    const route = typeof found === 'function' ? found() : 'wait' in found ? await found.wait : found
     return new Response(route.body === undefined ? null : JSON.stringify(route.body), { status: route.status, headers: { 'Content-Type': 'application/json' } })
   }))
   return calls
+}
+
+/** A reply held back until the test lets it go. */
+function held() {
+  let release!: (r: Reply) => void
+  const wait = new Promise<Reply>((resolve) => { release = resolve })
+  return { route: { wait }, release }
 }
 
 const wrappers: VueWrapper[] = []
@@ -184,5 +194,142 @@ describe('ChatMenu', () => {
     expect(chat.threads.map((t) => t.id)).toEqual(['t1', 'h1'])
     await w.findAll('button').find((b) => b.text() === 'Conversations')!.trigger('click')
     expect(w.text()).toContain('Quiet one')
+  })
+
+  it('deleting_the_open_chat_leaves_it_at_once', async () => {
+    stubFetch({
+      'GET /api/threads/t1/loss': { status: 200, body: loss },
+      'DELETE /api/threads/t1': { status: 200, body: { threadId: 't1', requestedAt: '2026-11-12T10:00:00Z', completedAt: null } },
+    })
+    const { w, chat } = mountList([thread('t1', { canDelete: true }), thread('t2')])
+    chat.currentThreadId = 't1'
+    await openMenu(w, 'Chat t1')
+    menuItem('Delete this chat').click()
+    await settle()
+    dialogButton('Delete').click()
+    await settle()
+    // The page moves off a chat that has `departed`; the hub's later event would find nothing left to do.
+    expect(chat.departed).toMatchObject({ roomId: 'r1', threadId: 't1' })
+    expect(chat.currentThreadId).toBeNull()
+  })
+
+  it('deleting_another_chat_leaves_the_open_one_alone', async () => {
+    stubFetch({
+      'GET /api/threads/t2/loss': { status: 200, body: loss },
+      'DELETE /api/threads/t2': { status: 200, body: { threadId: 't2', requestedAt: '2026-11-12T10:00:00Z', completedAt: null } },
+    })
+    const { w, chat } = mountList([thread('t1'), thread('t2', { canDelete: true })])
+    chat.currentThreadId = 't1'
+    await openMenu(w, 'Chat t2')
+    menuItem('Delete this chat').click()
+    await settle()
+    dialogButton('Delete').click()
+    await settle()
+    expect(chat.departed).toBeNull()
+    expect(chat.currentThreadId).toBe('t1')
+  })
+
+  it('delete_is_held_while_what_goes_is_read', async () => {
+    const slow = held()
+    stubFetch({ 'GET /api/threads/t1/loss': slow.route })
+    const { w } = mountList([thread('t1', { canDelete: true })])
+    await openMenu(w, 'Chat t1')
+    menuItem('Delete this chat').click()
+    await settle()
+    expect(dialogButton('Delete').disabled).toBe(true)
+    expect(dialog()!.textContent).toContain('Reading what this deletes')
+    slow.release({ status: 200, body: loss })
+    await settle()
+    expect(dialogButton('Delete').disabled).toBe(false)
+    expect(dialog()!.textContent).toContain('out of backups within 30 days')
+  })
+
+  it('a_failed_read_says_so_toasts_and_keeps_delete_held', async () => {
+    const calls = stubFetch({ 'GET /api/threads/t1/loss': { status: 500, body: { title: 'The server could not count.' } } })
+    const { w, chat } = mountList([thread('t1', { canDelete: true })])
+    await openMenu(w, 'Chat t1')
+    menuItem('Delete this chat').click()
+    await settle()
+    expect(dialog()!.textContent).toContain("What this deletes couldn't be read.")
+    expect(toast.error).toHaveBeenCalledWith("What deleting this chat removes couldn't be read.")
+    expect(dialogButton('Delete').disabled).toBe(true)
+    dialogButton('Delete').click()
+    await settle()
+    expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual([])
+    expect(chat.threads.map((t) => t.id)).toEqual(['t1'])
+  })
+
+  it('ticking_the_workspace_box_holds_delete_until_the_workspace_answer_arrives', async () => {
+    const ticked = held()
+    const calls = stubFetch({
+      'GET /api/threads/t1/loss': { status: 200, body: loss },
+      'GET /api/threads/t1/loss?workspace=true': ticked.route,
+      'DELETE /api/threads/t1?clearWorkspace=true': { status: 200, body: { threadId: 't1', requestedAt: '2026-11-12T10:00:00Z', completedAt: null } },
+    })
+    const { w } = mountList([thread('t1', { canDelete: true })], 'Private')
+    await openMenu(w, 'Chat t1')
+    menuItem('Delete this chat').click()
+    await settle()
+    expect(dialogButton('Delete').disabled).toBe(false)
+
+    dialog()!.querySelector<HTMLElement>('button[role="checkbox"]')!.click()
+    await settle()
+    // The unticked answer says nothing of the workspace; Delete waits for the one that does.
+    expect(dialogButton('Delete').disabled).toBe(true)
+    dialogButton('Delete').click()
+    await settle()
+    expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual([])
+
+    ticked.release({ status: 200, body: { ...loss, workspace: 'known', workspaceFiles: 5, workspaceBytes: 2048 } })
+    await settle()
+    expect(dialogButton('Delete').disabled).toBe(false)
+    expect(dialog()!.textContent).toContain('The workspace has 5 files (2 KB).')
+  })
+
+  it('hiding_the_open_chat_asks_the_page_to_come_back_to_its_room', async () => {
+    stubFetch({ 'PUT /api/threads/t1/hidden': { status: 204 }, 'PUT /api/threads/t2/hidden': { status: 204 } })
+    const { w, chat } = mountList([thread('t1'), thread('t2')])
+    chat.currentThreadId = 't1'
+    await openMenu(w, 'Chat t2')
+    menuItem('Hide for me').click()
+    await settle()
+    // Hiding some other chat leaves the open one where it is.
+    expect(w.emitted('leaveThread')).toBeUndefined()
+
+    await openMenu(w, 'Chat t1')
+    menuItem('Hide for me').click()
+    await settle()
+    expect(w.emitted('leaveThread')).toEqual([['t1']])
+  })
+
+  it('hiding_a_chat_makes_the_hidden_list_read_again', async () => {
+    let reads = 0
+    const calls = stubFetch({
+      'GET /api/rooms/r1/threads?hidden=true': () => ({ status: 200, body: reads++ === 0 ? [] : [thread('t2')] }),
+      'PUT /api/threads/t2/hidden': { status: 204 },
+    })
+    const { w } = mountList([thread('t1'), thread('t2')])
+    const tab = (label: string) => w.findAll('button').find((b) => b.text() === label)!
+    await tab('Hidden').trigger('click')
+    await settle()
+    expect(w.text()).toContain('You have not hidden any conversations here.')
+    await tab('Conversations').trigger('click')
+    await openMenu(w, 'Chat t2')
+    menuItem('Hide for me').click()
+    await settle()
+    // Inside the cache's fresh window a plain look would reuse the first (empty) answer; the hide made it stale.
+    await tab('Hidden').trigger('click')
+    await settle()
+    expect(calls.filter((c) => c === 'GET /api/rooms/r1/threads?hidden=true')).toHaveLength(2)
+    expect(w.text()).toContain('Chat t2')
+  })
+
+  it('a_failed_hidden_list_says_so_instead_of_claiming_there_are_none', async () => {
+    stubFetch({ 'GET /api/rooms/r1/threads?hidden=true': { status: 500, body: { title: 'nope' } } })
+    const { w } = mountList([thread('t1')])
+    await w.findAll('button').find((b) => b.text() === 'Hidden')!.trigger('click')
+    await settle()
+    expect(w.text()).toContain("Your hidden conversations couldn't be read.")
+    expect(w.text()).not.toContain('You have not hidden any conversations here.')
   })
 })

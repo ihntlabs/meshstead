@@ -58,7 +58,7 @@ async function mountChatPage(path: string) {
       stubs: {
         AppShell: { template: '<div><slot /></div>' },
         Conversation: { template: '<div data-conversation />' },
-        ThreadList: { template: '<div data-thread-list />' },
+        ThreadList: { emits: ['leaveThread'], template: `<button data-thread-list @click="$emit('leaveThread', 't1')" />` },
         NavButton: { template: '<div />' },
         SpeakerAvatar: { template: '<div />' },
       },
@@ -91,6 +91,18 @@ describe('ChatPage leaves a deleted room or chat', () => {
     expect(chat.currentThreadId).toBe('t1')
 
     chat.onThreadDeleted({ roomId: 'r1', threadId: 't1' })
+    await flush()
+
+    expect(router.currentRoute.value.path).toBe('/rooms/r1')
+  })
+
+  it('hiding_the_open_chat_brings_you_back_to_its_room_without_a_deleted_notice', async () => {
+    // A wide screen shows the conversation list beside the open chat, which is where its menu is.
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, media: '', addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+    const { router, wrapper } = await mountChatPage('/rooms/r1/threads/t1')
+    expect(router.currentRoute.value.path).toBe('/rooms/r1/threads/t1')
+
+    await wrapper.get('[data-thread-list]').trigger('click')
     await flush()
 
     expect(router.currentRoute.value.path).toBe('/rooms/r1')

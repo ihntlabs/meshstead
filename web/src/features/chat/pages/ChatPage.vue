@@ -116,6 +116,7 @@ const subtitle = computed(() => {
             :loading="loadingRoom"
             @open-thread="(id) => router.push(`/rooms/${roomId}/threads/${id}`)"
             @new-thread="router.push(`/rooms/${roomId}/new`)"
+            @leave-thread="router.replace(`/rooms/${roomId}`)"
           />
         </div>
       </section>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Ellipsis } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { plainTitle } from '@/shared/lib/plainTitle'
@@ -15,6 +15,8 @@ import DeleteDialog from './DeleteDialog.vue'
 
 /** The actions on one chat in the list: the one who may delete it deletes it for everyone; anyone else hides it from their own list. */
 const props = defineProps<{ thread: Thread }>()
+/** This chat was hidden from the person's own list. */
+const emit = defineEmits<{ hidden: [threadId: string] }>()
 const chat = useChat()
 const queryClient = useQueryClient()
 
@@ -23,13 +25,20 @@ const clearWorkspace = ref(false)
 /** Only a chat in a private room runs in a workspace that is the chat's own to clear. */
 const canClearWorkspace = computed(() => chat.currentRoom?.kind === 'Private')
 
-// What deleting would lose is asked only once the question is open, and again when the workspace box is ticked.
+// What deleting would lose is asked only once the question is open, and again when the workspace box is ticked. There is
+// no placeholder: the answer to the unticked question says nothing about the workspace, so until the ticked one arrives
+// the dialog has no counts and (for a chat) holds Delete.
 const loss = useQuery({
   queryKey: computed(() => keys.lifecycle.threadLoss(props.thread.id, clearWorkspace.value)),
   queryFn: () => threadLoss(props.thread.id, clearWorkspace.value),
   enabled: confirming,
-  placeholderData: keepPreviousData,
 })
+watch(
+  () => loss.isError.value,
+  (failed) => {
+    if (failed) toast.error("What deleting this chat removes couldn't be read.")
+  },
+)
 
 function close() {
   confirming.value = false
@@ -39,7 +48,8 @@ function close() {
 const remove = useMutation({
   mutationFn: (withWorkspace: boolean) => deleteThread(props.thread.id, withWorkspace),
   onSuccess: () => {
-    chat.removeThread(props.thread.id)
+    // Gone to everyone at once: leave it now rather than when the erase finishes (the hub's later event finds nothing to do).
+    void chat.onThreadDeleted({ roomId: chat.currentRoomId ?? '', threadId: props.thread.id })
     void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
     close()
     toast.success('Chat deleted.')
@@ -52,6 +62,7 @@ const hide = useMutation({
   onSuccess: () => {
     chat.removeThread(props.thread.id)
     void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
+    emit('hidden', props.thread.id)
     toast.success('Chat hidden. It is under Hidden.')
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not hidden.'),
@@ -75,6 +86,7 @@ const hide = useMutation({
     kind="chat"
     :name="plainTitle(thread.title)"
     :loss="loss.data.value ?? null"
+    :loss-error="loss.isError.value"
     :download-url="(workspace) => threadDownloadUrl(thread.id, workspace)"
     :can-clear-workspace="canClearWorkspace"
     :busy="remove.isPending.value"
