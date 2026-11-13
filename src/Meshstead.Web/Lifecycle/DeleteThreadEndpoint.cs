@@ -72,7 +72,7 @@ public static class DeleteThreadEndpoint
         if (clearWorkspace && room.Kind == RoomKind.Shared)
             return (Results.Problem(statusCode: 400, title: WorkspaceGoesWithRoomTitle), []);
 
-        // Locked here, after the gate, not by [WriteAggregate(LoadStyle = Exclusive)]: that loads the stream before Validate, so a caller who may not delete would take the chat's lock.
+        // Locked here, after the gate, not by [WriteAggregate(LoadStyle = Exclusive)]: that loads the stream before Load has decided, so a caller who may not delete would take the chat's lock.
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         // Another delete may have closed it while this one waited for the lock: it committed its record with the close.
         if (await session.LoadAsync<ThreadDeletion>(threadId, ct) is { } raced) return (Again(raced, ask.Caller), []);

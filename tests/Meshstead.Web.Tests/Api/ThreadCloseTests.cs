@@ -323,7 +323,8 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(thread);
 
         // The delete passes its gate (the chat is open and has no record) and waits on the lock. By the time it has the lock the
-        // other delete's close and record are committed: it answers from that record, as it did, and starts nothing.
+        // other delete's close and record are committed, and the record is as the race leaves it: unfinished, its erase not yet run. The
+        // loser answers from that record, as it did, and sends nothing (the winner's erase is the one that runs).
         (int Status, string Body) answer = (0, "");
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
         {
@@ -334,7 +335,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
             var org = (await holder.LoadAsync<ConversationThread>(thread))!;
             holder.Insert(new ThreadDeletion
             {
-                Id = thread, OrgId = org.OrgId, RoomId = org.RoomId, RequestedBy = fam.Jeff, RequestedAt = Now.AddMinutes(-1), CompletedAt = Now,
+                Id = thread, OrgId = org.OrgId, RoomId = org.RoomId, RequestedBy = fam.Jeff, RequestedAt = Now.AddMinutes(-1), CompletedAt = null,
             });
             await holder.SaveChangesAsync();
             var result = await deleting;
@@ -345,10 +346,10 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         if (expected == 202)
         {
             var view = JsonSerializer.Deserialize<ThreadDeletionView>(answer.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web)).ShouldNotBeNull();
-            view.ShouldBe(new ThreadDeletionView(thread, Now.AddMinutes(-1), Now), "the answer is the winner's record, as it stood");
+            view.ShouldBe(new ThreadDeletionView(thread, Now.AddMinutes(-1), null), "the answer is the winner's record, as it stood: unfinished");
         }
         else answer.Body.ShouldBe("");
-        tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty("the record was complete, and the delete that waited stored and sent nothing");
+        tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty("the record is unfinished, and still the delete that waited stored and sent nothing: the winner's erase is the one that runs");
         await using var q = f.Query();
         (await q.Query<ThreadDeletion>().CountAsync()).ShouldBe(1);
         (await q.LoadAsync<ThreadDeletion>(thread))!.RequestedBy.ShouldBe(fam.Jeff);

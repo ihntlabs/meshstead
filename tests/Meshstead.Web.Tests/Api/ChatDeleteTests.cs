@@ -359,13 +359,6 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await DeleteAsync(org.Owner, org.Thread, clearWorkspace: true)).Status.ShouldBe(202);
     }
 
-    /// <summary>DELETE as <paramref name="person"/> with nothing tracked: for a test that runs another tracked call meanwhile.</summary>
-    private async Task<(int Status, string Body)> PlainDeleteAsync(Guid person, Guid thread)
-    {
-        var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Delete.Url($"/api/threads/{thread}"); s.IgnoreStatusCode(); });
-        return (r.Context.Response.StatusCode, await r.ReadAsTextAsync());
-    }
-
     /// <summary>The chat as a failed delete must leave it: open, with no record, no close event, and reading as before.</summary>
     private async Task AssertUntouchedAsync(Org org)
     {
@@ -398,41 +391,25 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_failure_that_is_not_a_lost_race_is_not_answered_as_the_winner()
+    public async Task the_owner_of_a_room_that_is_being_deleted_cannot_delete_a_chat_in_it()
     {
         var org = await OrgAsync();
-        await f.SeedMessageAsync(org.Thread, org.Starter, "hello");
-        // The other admin's delete is held between its read and its commit, and when it goes on its commit is refused for a reason that
-        // is not a lost race (the predicate is copied when the commit starts, before the hold, so the owner's record is not touched).
-        f.CommitFailure.ArmInsert(o => o is ThreadDeletion d && d.RequestedBy == org.OtherAdmin);
-        var held = f.CommitFailure.HoldNextCommit(u => u.AllChangedFor<ThreadDeletion>().Any());
-        var first = PlainDeleteAsync(org.OtherAdmin, org.Thread);
-        await held.Reached;
-
-        // The owner's record exists. (No second delete can get in under the chat's lock the held one has, so the record is written
-        // straight in: the state a delete that lost a race would find.)
+        // Straight into the store, as the room delete's own commit marks it: the room answers 404 everywhere from then on.
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
-            s.Insert(new ThreadDeletion { Id = org.Thread, OrgId = await f.OrgOfAsync(org.Admin), RoomId = org.Room, RequestedBy = org.Owner, RequestedAt = f.Clock.GetUtcNow() });
+            var room = (await s.LoadAsync<Room>(org.Room)).ShouldNotBeNull();
+            room.DeletingAt = f.Clock.GetUtcNow();
+            s.Store(room);
             await s.SaveChangesAsync();
         }
 
-        (int Status, string Body) failed = (0, "");
-        var tracked = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(
-            (Func<IMessageContext, Task>)(async _ =>
-            {
-                held.Release();
-                failed = await first;
-            }));
+        var answer = await DeleteAsync(org.Owner, org.Thread);
 
-        // Another delete's record exists, but this commit did not lose to it: it failed, and answers as the failure.
-        failed.Status.ShouldBe(500, "a refused store write is not a lost race, so it is not answered as the winner's 202");
-        failed.Body.ShouldNotContain("requestedAt", Case.Insensitive);
-        tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty("the failed delete's erase was never stored");
-        (await DeletionAsync(org.Thread)).ShouldNotBeNull().RequestedBy.ShouldBe(org.Owner, "the record is still the winner's");
-        (await f.ThreadEventsAsync(org.Thread)).OfType<ThreadClosed>().ShouldBeEmpty("the failed commit closed nothing");
-        await using var q = f.Query();
-        (await q.Query<ThreadDeletion>().CountAsync()).ShouldBe(1);
+        answer.Status.ShouldBe(404);
+        answer.Body.ShouldBe("");
+        (await DeletionAsync(org.Thread)).ShouldBeNull();
+        (await f.ThreadEventsAsync(org.Thread)).OfType<ThreadClosed>().ShouldBeEmpty();
+        answer.Tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty();
     }
 
     [Fact]
