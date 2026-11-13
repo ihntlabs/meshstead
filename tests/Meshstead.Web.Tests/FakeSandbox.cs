@@ -46,6 +46,45 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>Awaited by <see cref="WriteFileAsync"/> (workspace, path) before it writes.</summary>
     public Func<string, string, Task>? OnWrite { get; set; }
 
+    /// <summary>Every <see cref="StopAsync"/> call that reached the fake, in order.</summary>
+    public List<string> Stopped { get; } = new();
+
+    /// <summary>Every <see cref="DeleteWorkspaceAsync"/> call that reached the fake, in order: a repeat is listed again.</summary>
+    public List<string> DeletedWorkspaces { get; } = new();
+
+    /// <summary>Every checkpoint <see cref="DeleteCheckpointsAsync"/> was asked to delete, in order.</summary>
+    public List<(string Workspace, string Id)> DeletedCheckpoints { get; } = new();
+
+    /// <summary>What <see cref="UsageAsync"/> answers for a workspace; one not listed is counted from <see cref="Files"/> and <see cref="Bytes"/>.</summary>
+    public Dictionary<string, WorkspaceUsage> Usage { get; } = new();
+
+    /// <summary>What <see cref="ZipAsync"/> answers for a workspace; one not listed is the empty zip.</summary>
+    public Dictionary<string, byte[]> Zips { get; } = new();
+
+    /// <summary>Every workspace <see cref="UsageAsync"/> was asked about, in order (a call that is refused or fails is still a call).</summary>
+    public List<string> UsageAsked { get; } = new();
+
+    /// <summary>Every workspace <see cref="ZipAsync"/> was asked for, in order (a call that is refused or fails is still a call).</summary>
+    public List<string> ZipsAsked { get; } = new();
+
+    /// <summary>
+    /// When set, each zip's stream gives this many bytes (or the whole zip, if shorter) and then throws <see cref="IOException"/>:
+    /// the sandbox's way of saying a zip failed after its first byte, the connection broken. The call itself succeeds.
+    /// </summary>
+    public int? ZipBreaksAfter { get; set; }
+
+    /// <summary>When set, each zip's stream (after <see cref="ZipBreaksAfter"/>) is what this makes of the workspace's key and the stream: a hung or slow body.</summary>
+    public Func<string, Stream, Stream>? WrapZip { get; set; }
+
+    /// <summary>
+    /// The protocol <see cref="StatusAsync"/> reports. 1 is a sandbox from before the lifecycle routes: the five lifecycle calls
+    /// (usage, zip, stop, delete workspace, delete checkpoints) throw <see cref="SandboxClient.LifecycleUnsupported"/> and change nothing.
+    /// </summary>
+    public int Protocol { get; set; } = SandboxProtocol.Current;
+
+    /// <summary>The zip of a workspace with no files: only the end-of-central-directory record, as the sandbox answers it.</summary>
+    public static readonly byte[] EmptyZip = [0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
     public bool Down { get; set; }
 
     /// <summary>The real sandbox every call goes to, from <see cref="Use"/> until <see cref="Reset"/>.</summary>
@@ -120,6 +159,14 @@ public sealed class FakeSandbox : ISandboxClient
             Bytes.Clear();
             Links.Clear();
             ExportCalls.Clear();
+            Stopped.Clear();
+            DeletedWorkspaces.Clear();
+            DeletedCheckpoints.Clear();
+            Usage.Clear();
+            Zips.Clear();
+            UsageAsked.Clear();
+            ZipsAsked.Clear();
+            ZipBreaksAfter = null;
             Checkpoints.Clear();
             Runs.Clear();
             Restores.Clear();
@@ -130,10 +177,12 @@ public sealed class FakeSandbox : ISandboxClient
             _entries.Clear();
         }
         _real = null;
+        Protocol = SandboxProtocol.Current;
         OnRun = (workspace, request) => new RunResult(0, "", "", RunEnd.Exited, false);
         OnRead = null;
         OnWrite = null;
         WrapExport = null;
+        WrapZip = null;
         BeforeCommand = null;
         BeforeFingerprint = null;
         Down = false;
@@ -144,6 +193,16 @@ public sealed class FakeSandbox : ISandboxClient
         CheckpointsBusy = false;
         FingerprintsFail = false;
         ListCut = false;
+    }
+
+    /// <summary>
+    /// <see cref="Guard"/>, then, for a sandbox at <see cref="Protocol"/> 1, what the client makes of its 404 on a lifecycle route:
+    /// the sandbox is older than the core.
+    /// </summary>
+    private async Task GuardLifecycle()
+    {
+        await Guard();
+        if (Protocol < SandboxProtocol.Current) throw new SandboxUnavailableException(SandboxClient.LifecycleUnsupported);
     }
 
     private Task Guard() => Down
@@ -293,7 +352,82 @@ public sealed class FakeSandbox : ISandboxClient
     {
         if (_real is { } real) return await real.StatusAsync(ct);
         await Guard();
-        return new SandboxStatus("test", true, []);
+        return new SandboxStatus("test", true, [], Protocol);
+    }
+
+    /// <summary>As the route: the regular files' count and bytes; a workspace that is not there is zeros, and nothing is created.</summary>
+    public async Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) return await real.UsageAsync(workspace, ct);
+        lock (Gate) UsageAsked.Add(workspace);
+        await GuardLifecycle();
+        lock (Gate) return UsageOf(workspace);
+    }
+
+    private WorkspaceUsage UsageOf(string workspace)
+    {
+        if (Usage.TryGetValue(workspace, out var set)) return set;
+        var texts = (Files.GetValueOrDefault(workspace) ?? []).Values.Select(t => (long)System.Text.Encoding.UTF8.GetByteCount(t));
+        var bytes = (Bytes.GetValueOrDefault(workspace) ?? []).Values.Select(b => (long)b.Length);
+        var all = texts.Concat(bytes).ToList();
+        return new WorkspaceUsage(all.Count, all.Sum(), false);
+    }
+
+    /// <summary>As the route: a workspace over <see cref="SandboxLimits.MaxZipBytes"/> (by <see cref="Usage"/>) is refused before any byte.</summary>
+    public async Task<SandboxZip> ZipAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) return await real.ZipAsync(workspace, ct);
+        lock (Gate) ZipsAsked.Add(workspace);
+        await GuardLifecycle();
+        byte[] zip;
+        lock (Gate)
+        {
+            if (UsageOf(workspace).Bytes > SandboxLimits.MaxZipBytes)
+                throw new WorkspaceTooLargeException($"{SandboxClient.Refused} {LifecycleProblems.ZipTooLarge}");
+            zip = Zips.GetValueOrDefault(workspace) ?? EmptyZip;
+        }
+        Stream stream = new MemoryStream(zip, writable: false);
+        if (ZipBreaksAfter is { } after) stream = new BreaksAfter(stream, after);
+        if (WrapZip is { } wrap) stream = wrap(workspace, stream);
+        return new SandboxZip(stream, new NoOwner());
+    }
+
+    public async Task StopAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) { await real.StopAsync(workspace, ct); return; }
+        await GuardLifecycle();
+        lock (Gate) Stopped.Add(workspace);
+    }
+
+    /// <summary>As the route: the files and the checkpoints go, and a workspace that is not there is deleted all the same.</summary>
+    public async Task DeleteWorkspaceAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) { await real.DeleteWorkspaceAsync(workspace, ct); return; }
+        await GuardLifecycle();
+        lock (Gate)
+        {
+            DeletedWorkspaces.Add(workspace);
+            Files.Remove(workspace);
+            Bytes.Remove(workspace);
+            Checkpoints.Remove(workspace);
+            Links.RemoveWhere(l => l.Workspace == workspace);
+            _binary.Remove(workspace);
+            _cut.Remove(workspace);
+            _entries.Remove(workspace);
+        }
+    }
+
+    /// <summary>Ids that are not there are fine. The client's split into requests of at most 500 is not mirrored: the fake takes the whole list.</summary>
+    public async Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct)
+    {
+        if (_real is { } real) { await real.DeleteCheckpointsAsync(workspace, ids, ct); return; }
+        await GuardLifecycle();
+        lock (Gate)
+            foreach (var id in ids)
+            {
+                DeletedCheckpoints.Add((workspace, id));
+                Checkpoints.GetValueOrDefault(workspace)?.Remove(id);
+            }
     }
 
     /// <summary>
@@ -340,6 +474,40 @@ public sealed class FakeSandbox : ISandboxClient
     }
 
     private static SandboxUnavailableException Refusal(string title) => new($"{SandboxClient.Refused} {title}");
+
+    /// <summary>A stream that gives <paramref name="limit"/> bytes of <paramref name="inner"/> and then a broken connection.</summary>
+    private sealed class BreaksAfter(Stream inner, int limit) : Stream
+    {
+        private int _given;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            var room = Math.Min(buffer.Length, limit - _given);
+            var read = room > 0 ? await inner.ReadAsync(buffer[..room], ct) : 0;
+            if (read == 0) throw new IOException("The response ended prematurely.");
+            _given += read;
+            return read;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>
+            ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+
+        public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) inner.Dispose();
+            base.Dispose(disposing);
+        }
+    }
 
     private sealed class NoOwner : IDisposable
     {

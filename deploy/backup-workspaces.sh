@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Nightly Meshstead workspace backup: every Podman volume a workspace lives in, gzipped, kept 14 days. Run by the
+# Nightly Meshstead workspace backup: every Podman volume a workspace lives in, gzipped, kept MESHSTEAD_BACKUP_DAYS
+# days, 14 unless set. Run by the
 # sandbox user's own crontab from an installed copy — rootless Podman is only reachable as that user, and that user
 # cannot read deploy/ (README, "The sandbox"). Install the copy (and again after an upgrade that changes this
 # script), then edit the user's crontab with sudo crontab -u meshstead-sandbox -e (the user has nologin):
@@ -7,9 +8,16 @@
 #     ~meshstead-sandbox/backup-workspaces.sh
 #   crontab:  30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1
 # Backups go to ~/backups/meshstead-ws-<date> unless MESHSTEAD_WORKSPACE_BACKUP_DIR says otherwise.
+# MESHSTEAD_BACKUP_DAYS comes from this user's own environment (put it in the crontab line): this user cannot read
+# deploy/.env, where the app and backup.sh read it. A whole number from 1 to 365; anything else stops the run.
 set -euo pipefail
 umask 077
 base="${MESHSTEAD_WORKSPACE_BACKUP_DIR:-$HOME/backups}"
+days="${MESHSTEAD_BACKUP_DAYS:-14}"
+if [[ ! "$days" =~ ^[0-9]{1,3}$ ]] || (( 10#$days < 1 || 10#$days > 365 )); then
+  echo "MESHSTEAD_BACKUP_DAYS must be a whole number from 1 to 365; got '$days'" >&2
+  exit 2
+fi
 dest="$base/meshstead-ws-$(date +%F)"
 mkdir -p "$dest"
 vols="$(podman volume ls --format '{{.Name}}')" || { echo "podman volume ls failed" >&2; exit 1; }
@@ -40,5 +48,6 @@ fi
 # Retention runs only after a run in which every workspace was written, or an engine that listed none — never after
 # a failure, which exits above before reaching it.
 if ((backed_up)) || ((matched == 0)); then
-  find "$base" -mindepth 1 -maxdepth 1 -type d -name 'meshstead-ws-*' -mtime +14 -exec rm -rf {} +
+  # Kept while less than N days old, less two hours: the last N nightly sets stay and tonight's is never touched.
+  find "$base" -mindepth 1 -maxdepth 1 -type d -name 'meshstead-ws-*' -mmin "+$(( 10#$days * 1440 - 120 ))" -exec rm -rf {} +
 fi

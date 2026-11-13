@@ -1,0 +1,56 @@
+using Marten;
+using Meshstead.Artifacts;
+using Meshstead.Rooms;
+using Meshstead.Tools;
+
+namespace Meshstead.Web.Lifecycle;
+
+/// <summary>What an erase removed that something outside the database still holds: the turns, and their checkpoints in the sandbox.</summary>
+public sealed record ErasedThread(List<Guid> TurnIds, IReadOnlyList<CheckpointFile> Checkpoints);
+
+/// <summary>
+/// Erases a chat from the database: its stream and every document projected from it or written for it. Marten's tombstone
+/// removes the stream and its events but leaves projected documents in place, so each is deleted here, in the same unit of
+/// work. It only deletes: the turn ids come from <see cref="TurnRecord"/>, the checkpoints from
+/// <see cref="CheckpointStore.FilesOfThreadAsync"/>, and no ruled document is queried. Safe to run again: a missing stream or
+/// document is no change. Left alone: <see cref="ProviderCallRecord"/> (ids and counts, so usage still adds up) and standing
+/// approvals (the person's settings).
+/// </summary>
+public sealed class ThreadEraser(CheckpointStore checkpoints)
+{
+    /// <summary>
+    /// Stages the erase in <paramref name="session"/> (the caller commits it) and returns what the caller still has to tell
+    /// the sandbox about. The checkpoints are read first, while their records are still there.
+    /// </summary>
+    public async Task<ErasedThread> EraseAsync(IDocumentSession session, Guid threadId, CancellationToken ct)
+    {
+        var files = await checkpoints.FilesOfThreadAsync(threadId, ct);
+        var turns = (await session.Query<TurnRecord>().Where(t => t.ThreadId == threadId).Select(t => t.Id).ToListAsync(ct)).ToList();
+
+        session.Events.TombstoneStream(threadId);
+        session.DeleteWhere<MessageRecord>(m => m.ThreadId == threadId);
+        session.DeleteWhere<TurnRecord>(t => t.ThreadId == threadId);
+        session.DeleteWhere<TurnStepRecord>(s => s.ThreadId == threadId);
+        session.DeleteWhere<ThreadSummaryRecord>(s => s.ThreadId == threadId);
+        session.DeleteWhere<ChatArtifact>(a => a.ThreadId == threadId);
+        session.DeleteWhere<HiddenThread>(h => h.ThreadId == threadId);
+        session.DeleteWhere<WorkspaceCheckpoint>(c => c.ThreadId == threadId);
+        DeleteTurnKeyed(session, turns);
+        session.Delete<ConversationThread>(threadId);
+        return new ErasedThread(turns, files);
+    }
+
+    /// <summary>
+    /// The documents keyed <c>"{turnId:N}:{callId}"</c> (<see cref="ToolRun.IdFor"/>): each call's run and reply, and the whole
+    /// result an over-long one spilled to.
+    /// </summary>
+    public static void DeleteTurnKeyed(IDocumentSession session, IEnumerable<Guid> turns)
+    {
+        foreach (var turn in turns)
+        {
+            var prefix = $"{turn:N}:";
+            session.DeleteWhere<ToolRun>(r => r.Id.StartsWith(prefix));
+            session.DeleteWhere<Artifact>(a => a.Id.StartsWith(prefix));
+        }
+    }
+}

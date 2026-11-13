@@ -1,0 +1,102 @@
+<script setup lang="ts">
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { Ellipsis } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
+import { ApiError } from '@/shared/api/client'
+import { plainTitle } from '@/shared/lib/plainTitle'
+import { keys } from '@/shared/query/keys'
+import { Button } from '@/shared/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
+import { deleteThread, hideThread, threadDownloadUrl, threadLoss } from '../api'
+import { useChat } from '../store'
+import type { Thread } from '../types'
+import DeleteDialog from './DeleteDialog.vue'
+
+/** The actions on one chat in the list: the one who may delete it deletes it for everyone; anyone else hides it from their own list. */
+const props = defineProps<{ thread: Thread }>()
+/** This chat was hidden from the person's own list. */
+const emit = defineEmits<{ hidden: [threadId: string] }>()
+const chat = useChat()
+const queryClient = useQueryClient()
+
+const confirming = ref(false)
+const clearWorkspace = ref(false)
+/** Only a chat in a private room runs in a workspace that is the chat's own to clear. */
+const canClearWorkspace = computed(() => chat.currentRoom?.kind === 'Private')
+
+// What deleting would lose is asked only once the question is open, and again when the workspace box is ticked. There is
+// no placeholder: the answer to the unticked question says nothing about the workspace, so until the ticked one arrives
+// the dialog has no counts and (for a chat) holds Delete.
+const loss = useQuery({
+  queryKey: computed(() => keys.lifecycle.threadLoss(props.thread.id, clearWorkspace.value)),
+  queryFn: () => threadLoss(props.thread.id, clearWorkspace.value),
+  enabled: confirming,
+})
+watch(
+  () => loss.isError.value,
+  (failed) => {
+    if (failed) toast.error("What deleting this chat removes couldn't be read.")
+  },
+)
+
+function close() {
+  confirming.value = false
+  clearWorkspace.value = false
+}
+
+const remove = useMutation({
+  mutationFn: (withWorkspace: boolean) => {
+    // Before the request: the hub may announce the delete before the reply, and the page must know it was asked for.
+    chat.beginSelfDelete('thread', props.thread.id)
+    return deleteThread(props.thread.id, withWorkspace)
+  },
+  onSuccess: () => {
+    // Gone to everyone at once: leave it now rather than when the erase finishes (the hub's later event finds nothing to do).
+    void chat.onThreadDeleted({ roomId: chat.currentRoomId ?? '', threadId: props.thread.id })
+    void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
+    close()
+    toast.success('Chat deleted.')
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not deleted.'),
+  onSettled: () => chat.endSelfDelete('thread', props.thread.id),
+})
+
+const hide = useMutation({
+  mutationFn: () => hideThread(props.thread.id),
+  onSuccess: () => {
+    chat.removeThread(props.thread.id)
+    void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
+    emit('hidden', props.thread.id)
+    toast.success('Chat hidden. It is under Hidden.')
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not hidden.'),
+})
+</script>
+
+<template>
+  <DropdownMenu :modal="false">
+    <DropdownMenuTrigger as-child>
+      <Button type="button" variant="ghost" size="icon-sm" :aria-label="`Actions for ${plainTitle(thread.title)}`">
+        <Ellipsis />
+      </Button>
+    </DropdownMenuTrigger>
+    <DropdownMenuContent align="end" class="w-auto">
+      <DropdownMenuItem v-if="thread.canDelete" variant="destructive" @select="confirming = true">Delete this chat</DropdownMenuItem>
+      <DropdownMenuItem v-else :disabled="hide.isPending.value" @select="hide.mutate()">Hide for me</DropdownMenuItem>
+    </DropdownMenuContent>
+  </DropdownMenu>
+  <DeleteDialog
+    v-if="confirming"
+    kind="chat"
+    :name="plainTitle(thread.title)"
+    :loss="loss.data.value ?? null"
+    :loss-error="loss.isError.value"
+    :download-url="(workspace) => threadDownloadUrl(thread.id, workspace)"
+    :can-clear-workspace="canClearWorkspace"
+    :busy="remove.isPending.value"
+    @update:clear-workspace="(v) => (clearWorkspace = v)"
+    @confirm="(withWorkspace) => remove.mutate(withWorkspace)"
+    @cancel="close"
+  />
+</template>

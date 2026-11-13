@@ -1,19 +1,34 @@
 <script setup lang="ts">
-import { Users } from '@lucide/vue'
-import { computed } from 'vue'
+import { ChevronDown, Plus, Users } from '@lucide/vue'
+import { computed, ref, useId } from 'vue'
+import { useSession } from '@/features/auth/store'
 import { cn } from '@/shared/lib/utils'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { useChat } from '../store'
 import type { Room } from '../types'
+import NewRoomDialog from './NewRoomDialog.vue'
 
 /** `loading`: the directory is being fetched for the first time, so the list shows its skeleton. */
 defineProps<{ loading?: boolean }>()
 const emit = defineEmits<{ openRoom: [roomId: string]; openAgent: [agentId: string] }>()
 const chat = useChat()
+const session = useSession()
 
-const privateRooms = computed(() => chat.rooms.filter((r) => r.kind === 'Private'))
-const sharedRooms = computed(() => chat.rooms.filter((r) => r.kind === 'Shared'))
+const privateRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Private'))
+const sharedRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Shared'))
+/** Archived rooms are quiet: they sit behind a toggle at the bottom instead of among the rooms in use. */
+const archivedRooms = computed(() => chat.archivedRooms.filter((r) => r.kind === 'Shared'))
+const showArchived = ref(false)
+/** The archived list the toggle shows and hides. */
+const archivedId = useId()
+/** Anyone but a guest may start a shared room. */
+const canStartRoom = computed(() => session.me !== null && session.me.role !== 'Guest')
+const starting = ref(false)
+function opened(roomId: string) {
+  starting.value = false
+  emit('openRoom', roomId)
+}
 /** Agents you haven't talked with privately yet: one tap opens that room. */
 const newAgents = computed(() => chat.agents.filter((a) => !privateRooms.value.some((r) => r.agents.includes(a.id))))
 
@@ -61,7 +76,7 @@ const itemClass = (active: boolean) =>
       <p v-if="!privateRooms.length && !newAgents.length" class="px-3 text-sm text-muted-foreground">No agents yet.</p>
     </section>
 
-    <section v-if="sharedRooms.length" class="flex flex-col gap-1">
+    <section v-if="sharedRooms.length || canStartRoom" class="flex flex-col gap-1" aria-label="Together">
       <h2 class="px-3 pb-1 text-[0.8125rem] font-semibold text-muted-foreground">Together</h2>
       <div v-for="room in sharedRooms" :key="room.id" class="relative">
         <button
@@ -80,6 +95,32 @@ const itemClass = (active: boolean) =>
           </span>
         </button>
         <span :id="`room-status-${room.id}`" class="sr-only">{{ working(room) ? 'An agent is answering now. ' : '' }}With {{ members(room) }}</span>
+      </div>
+      <button v-if="canStartRoom" type="button" :class="itemClass(false)" @click="starting = true">
+        <span class="grid size-9 shrink-0 place-items-center rounded-person border border-dashed text-muted-foreground" aria-hidden="true"><Plus class="size-[1.125rem]" /></span>
+        <span class="min-w-0 flex-1 truncate">New shared room</span>
+      </button>
+    </section>
+    <NewRoomDialog v-if="starting" @created="opened" @cancel="starting = false" />
+
+    <section v-if="archivedRooms.length" class="flex flex-col gap-1" :aria-label="showArchived ? 'Archived' : undefined">
+      <button
+        type="button"
+        class="flex min-h-11 items-center gap-2 rounded-xl px-3 text-left text-[0.8125rem] font-semibold text-muted-foreground hover:bg-sidebar-accent/70"
+        :aria-expanded="showArchived"
+        :aria-controls="archivedId"
+        @click="showArchived = !showArchived"
+      >
+        <ChevronDown class="size-4 transition-transform" :class="showArchived ? '' : '-rotate-90'" aria-hidden="true" />
+        Archived
+      </button>
+      <div :id="archivedId" class="flex flex-col gap-1">
+        <template v-if="showArchived">
+          <button v-for="room in archivedRooms" :key="room.id" :class="itemClass(room.id === chat.currentRoomId)" :aria-current="room.id === chat.currentRoomId ? 'page' : undefined" @click="emit('openRoom', room.id)">
+            <span class="grid size-9 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground opacity-70" aria-hidden="true"><Users class="size-[1.125rem]" /></span>
+            <span class="min-w-0 flex-1 truncate text-muted-foreground">{{ room.name }}</span>
+          </button>
+        </template>
       </div>
     </section>
   </nav>

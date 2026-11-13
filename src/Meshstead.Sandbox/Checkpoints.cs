@@ -44,6 +44,8 @@ sealed class Checkpoints(
     private static readonly TimeSpan RestoreStepTimeout = TimeSpan.FromSeconds(75);
     /// <summary>The bound of a look at the checkpoint volume, and of clearing a snapshot's partial file.</summary>
     private static readonly TimeSpan ShortStepTimeout = TimeSpan.FromSeconds(10);
+    /// <summary>The bound of removing the archives of a delete-checkpoints call (up to 500 names).</summary>
+    private static readonly TimeSpan DeleteStepTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>The snapshot script's answer when the checkpoint is already there; the restore script's when it is not.</summary>
     private const int AlreadyThere = 3, NotThere = 3;
@@ -235,6 +237,51 @@ sealed class Checkpoints(
             if (copied) await DropAsync(workspace, CheckpointId.BeforeUndoOf(id));
             throw new CheckpointFailedException(NothingRestored);
         }
+    }
+
+    /// <summary>
+    /// Removes the named checkpoints from the workspace's checkpoint volume, through a helper as a snapshot is, and forgets
+    /// them (<see cref="_known"/>), so the next change that asks for one makes it again. Nothing is made for a workspace with
+    /// no volumes. A name that is not there is not an error. Held beside the workspace's other exclusives and preempts, so it
+    /// never lands in the middle of a restore reading the archive it deletes. Every id is checked here as well as by the API.
+    /// Throws when the helper fails or does not finish: some of the checkpoints may then be gone.
+    /// </summary>
+    public async Task DeleteAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct)
+    {
+        foreach (var id in ids) Check(id);
+        if (ids.Count == 0) return;
+        // Commands in flight are not waited for: removing archives touches nothing they use.
+        await containers.ExclusiveAsync(workspace, TimeSpan.Zero, async _ =>
+        {
+            // The helper mounts both volumes (the workspace's read-only): with either missing it would make it.
+            if (!await containers.VolumeExistsAsync(SandboxNames.CheckpointVolume(settings.Prefix, workspace), ct)
+                || !await containers.VolumeExistsAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), ct))
+                return 0;
+            List<string> argv = ["rm", "-f", "--", .. ids.Distinct().Select(id => $"{HelperFlags.CheckpointsPath}/{id}.tar.gz")];
+            int exit;
+            try
+            {
+                exit = await RunHelperAsync(workspace, HelperAccess.Snapshot, argv, DeleteStepTimeout, ct);
+            }
+            finally
+            {
+                // Forgotten whatever became of the helper: a checkpoint it removed must not be called existing.
+                foreach (var id in ids) _known.TryRemove((workspace, id), out byte _);
+            }
+            if (exit != 0)
+            {
+                log.LogError("Delete of checkpoints in {Workspace} failed, exit {ExitCode}", workspace, exit);
+                throw new InvalidOperationException($"Removing the checkpoints exited {exit}.");
+            }
+            log.LogInformation("Deleted {Count} checkpoints in {Workspace}", ids.Count, workspace);
+            return 0;
+        }, ct);
+    }
+
+    /// <summary>Forgets every checkpoint this process knew in the workspace: for a workspace that was deleted.</summary>
+    public void Forget(string workspace)
+    {
+        foreach (var known in _known.Keys.Where(k => k.Workspace == workspace)) _known.TryRemove(known, out _);
     }
 
     /// <summary>Deletes a "before undo" copy. A failure is logged and does not fail the restore it follows.</summary>

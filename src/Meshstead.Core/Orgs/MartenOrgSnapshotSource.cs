@@ -18,7 +18,8 @@ public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapsho
 
         var people = await session.Query<Person>().Where(p => p.OrgId == id.Value).ToListAsync(ct);
 
-        var rooms = await session.Query<Room>().Where(r => r.OrgId == id.Value).ToListAsync(ct);
+        // A room being deleted has no members: what was kept for it is not visible to anyone while it is erased.
+        var rooms = await session.Query<Room>().Where(r => r.OrgId == id.Value && r.DeletingAt == null).ToListAsync(ct);
 
         // Only people currently in the org count as room members.
         var inOrg = people.Select(p => p.Id).ToHashSet();

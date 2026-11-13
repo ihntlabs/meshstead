@@ -18,7 +18,9 @@ public static class SendAwayEndpoint
         if (await session.MemberThreadAsync(threadId, caller, ct) is null) return (Results.NotFound(), none);
 
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
-        if (stream.Aggregate?.Engaged.ContainsKey(agentId) != true) return (Results.NoContent(), none);
+        // Closed (deleted) between the gate and the lock: it takes no write, and answers as a thread that is gone.
+        if (stream.Aggregate is not { Closed: false } thread) return (Results.NotFound(), none);
+        if (!thread.Engaged.ContainsKey(agentId)) return (Results.NoContent(), none);
 
         stream.AppendOne(new AgentDisengaged(agentId, DisengageReason.Dismissed, caller.Id, clock.GetUtcNow()));
         return (Results.NoContent(), new OutgoingMessages { new EngagementChanged(threadId) });

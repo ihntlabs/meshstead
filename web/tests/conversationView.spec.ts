@@ -10,8 +10,8 @@ import { flush, stubApi } from './helpers'
 vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writable: true, configurable: true })
 
-const privateRoom: Room = { id: 'r1', kind: 'Private', name: 'Jules', agents: ['jules'], people: ['p1'] }
-const sharedRoom: Room = { id: 'r2', kind: 'Shared', name: 'Family', agents: ['jules', 'sage'], people: ['p1', 'p2'] }
+const privateRoom: Room = { id: 'r1', kind: 'Private', name: 'Jules', agents: ['jules'], people: ['p1'], owner: null, canManage: false, archivedAt: null, archivedBy: null }
+const sharedRoom: Room = { id: 'r2', kind: 'Shared', name: 'Family', agents: ['jules', 'sage'], people: ['p1', 'p2'], owner: null, canManage: false, archivedAt: null, archivedBy: null }
 
 function open(room: Room) {
   const pinia = createPinia()

@@ -33,6 +33,12 @@ public static class RunTurnHandler
         {
             var trigger = await q.LoadAsync<MessageRecord>(cmd.TriggerMessageId, ct);
             var room = trigger is null ? null : await q.LoadAsync<Room>(trigger.RoomId, ct);
+            if (room is { Archived: true } or { Gone: true })
+            {
+                logger.LogInformation("Turn for message {MessageId} skipped: its room is archived or gone.", cmd.TriggerMessageId);
+                await LeaveTheLineAsync(cmd, writer, ct);
+                return [];
+            }
             if (trigger is null || room is null || trigger.ThreadId != cmd.ThreadId || !AgentId.TryParse(cmd.Agent, out var agentId))
             {
                 logger.LogWarning("Turn for message {MessageId} skipped: trigger, room or agent missing.", cmd.TriggerMessageId);

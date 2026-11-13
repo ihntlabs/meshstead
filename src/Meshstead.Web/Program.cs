@@ -69,6 +69,7 @@ builder.Services.AddMeshsteadAuthorization();
 
 builder.Services.AddSingleton<SetupToken>();
 builder.Services.AddScoped<IOrgSnapshotSource, MartenOrgSnapshotSource>();
+builder.Services.AddScoped<Meshstead.IThreadStatus, MartenThreadStatus>();
 builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 // One configured value feeds both the turn's own timeout and Wolverine's execution timeout for DecideNext
 // (which sits 30 s above it), so the two cannot drift.
@@ -88,6 +89,11 @@ artifactSettings.MaxThreadBytes = artifactSection.GetValue("MaxThreadBytes", art
 artifactSettings.Validate();
 builder.Services.AddSingleton(artifactSettings);
 builder.Services.AddSingleton<IArtifactFileStore, FileSystemArtifactFileStore>();
+// How long backups keep a deleted chat: the delete dialog says it, and dead letters expire after it too.
+var backupSettings = BackupSettings.Read(builder.Configuration);
+builder.Services.AddSingleton(backupSettings);
+// Erases a deleted chat from the database (DeleteThreadHandler); a deleted room erases each of its chats this way (DeleteRoomHandler).
+builder.Services.AddScoped<Meshstead.Web.Lifecycle.ThreadEraser>();
 // The files shared into chats, read only through here (visibility and the thread checked on every read).
 builder.Services.AddScoped<ChatArtifactStore>();
 // When a long thread is summarised; provider and model default to the agent's own.
@@ -124,6 +130,7 @@ builder.Services.AddSignalR()
 builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<HubTurnNotifier>();
+builder.Services.AddSingleton<HubRoomNotifier>();
 builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<HubTurnNotifier>());
 // Providers come from configuration and from what admins store in the app (keys encrypted with Data
 // Protection, so they are readable only by this install); configuration wins.
@@ -155,10 +162,23 @@ builder.Services.AddMarten(sp =>
 
         opts.Schema.For<Person>().Index(p => p.OrgId);
         opts.Schema.For<Invite>().Index(i => i.PersonId);
-        opts.Schema.For<Room>().Index(r => r.OrgId);
+        // Leave, the people list and a transfer can race; the loser gets a 409, never a last write that puts someone back.
+        opts.Schema.For<Room>().Index(r => r.OrgId).UseOptimisticConcurrency(true);
+        // Ids only, never a name (see RoomRecords). The audit outlives the room; notices go with it.
+        opts.Schema.For<RoomNotice>().Index(n => n.RoomId);
+        opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId);
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
+        // Counted and erased by thread when a chat is deleted.
+        opts.Schema.For<TurnRecord>().Index(t => t.ThreadId);
+        // A person's "Hide for me": deleted with the chat.
+        opts.Schema.For<HiddenThread>().Index(h => h.ThreadId).Index(h => h.PersonId);
+        // A deleted chat's record: ids, times and counts only, never a title or text. Kept, and listed for the org's admins.
+        opts.Schema.For<ThreadDeletion>().Index(d => d.OrgId);
+        // A deleted room's record: ids, times and counts only, never a name. Kept; a retry finds what is left of the room by it.
+        // Two closing steps at once must not write over each other's counts: the loser rolls back and finds it complete.
+        opts.Schema.For<RoomDeletion>().Index(d => d.OrgId).UseOptimisticConcurrency(true);
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ToolRun>();
@@ -215,6 +235,10 @@ builder.Host.UseWolverine(opts =>
     // but ordering and live updates are not: see the README, "Running more than one instance".
     opts.Durability.Mode = DurabilityMode.Solo;
 
+    // A dead letter may hold a tool result from a deleted chat: it goes when the backups that might hold that chat do.
+    opts.Durability.DeadLetterQueueExpirationEnabled = true;
+    opts.Durability.DeadLetterQueueExpiration = TimeSpan.FromDays(backupSettings.Days);
+
     // Turns survive a restart, and so do their scheduled steps, retries and watchdogs. Every message about a
     // thread goes to that thread's partition, so one thread's turns and steps run in order and off each
     // other's backs in the common case; the claim (ThreadClaim) is what makes overlap impossible.
@@ -257,6 +281,8 @@ builder.Services.CritterStackDefaults(x =>
 
 // After Marten's own startup work, so the schema exists before we look for an org.
 builder.Services.AddHostedService<SetupTokenStartup>();
+// Also after Marten: gives rooms from before ownership an owner. Idempotent.
+builder.Services.AddHostedService<RoomUpgradeStartup>();
 
 var app = builder.Build();
 

@@ -81,7 +81,27 @@ public sealed record FileContent(string Text, long Size, bool Cut, bool Binary);
 public sealed record FileEntry(string Name, string Kind, long Size);   // Kind: "file" | "dir" | "link" | "other"
 /// <summary>At most SandboxLimits.MaxEntries entries, by name. Cut: the folder holds more than these (the entry cap was hit, or the listing output was cut short).</summary>
 public sealed record FileListing(IReadOnlyList<FileEntry> Entries, bool Cut);
-public sealed record SandboxStatus(string Version, bool ImagePresent, IReadOnlyList<string> Warnings);
+/// <summary>
+/// <see cref="Protocol"/> is the version of the sandbox's API (<see cref="SandboxProtocol.Current"/>). A sandbox from before
+/// the field answers without it, which reads as 1: no usage, stop, delete-workspace or delete-checkpoints routes.
+/// </summary>
+public sealed record SandboxStatus(string Version, bool ImagePresent, IReadOnlyList<string> Warnings, int Protocol = 1);
+
+/// <summary>The sandbox API's protocol version. 2 added the usage, stop, delete-workspace and delete-checkpoints routes.</summary>
+public static class SandboxProtocol
+{
+    public const int Current = 2;
+}
+
+/// <summary>
+/// What the usage route answers: the regular files under a workspace's <c>/workspace</c> and their sizes added up. Links are
+/// never followed or counted. <see cref="Cut"/>: the workspace holds more than <see cref="SandboxLimits.MaxFingerprintEntries"/>
+/// entries, so the numbers are of the first ones seen and are a floor, not the whole.
+/// </summary>
+public sealed record WorkspaceUsage(long Files, long Bytes, bool Cut);
+
+/// <summary>The ids (<see cref="CheckpointId.IsValid"/>) of the checkpoints to delete, at most <see cref="SandboxLimits.MaxCheckpointIds"/>.</summary>
+public sealed record DeleteCheckpointsRequest(IReadOnlyList<string> Ids);
 
 public static class SandboxLimits
 {
@@ -101,6 +121,19 @@ public static class SandboxLimits
     public const int MaxExportBytes = 104_857_600;
     /// <summary>An export's whole budget: the wait for the workspace and the copy.</summary>
     public const int ExportSeconds = 45;
+    /// <summary>The largest workspace a zip is made of, in bytes (2 GiB).</summary>
+    public const long MaxZipBytes = 2_147_483_648L;
+    /// <summary>A zip's whole budget, in seconds.</summary>
+    public const int ZipSeconds = 600;
+    /// <summary>The most checkpoints one delete-checkpoints call names.</summary>
+    public const int MaxCheckpointIds = 500;
+}
+
+/// <summary>The titles of the lifecycle routes' refusals, as the sandbox's problems carry them.</summary>
+public static class LifecycleProblems
+{
+    public const string TooManyIds = "At most 500 checkpoints can be deleted at once.";
+    public const string ZipTooLarge = "The workspace is larger than the most that can be downloaded.";
 }
 
 /// <summary>

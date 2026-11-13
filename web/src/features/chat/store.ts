@@ -4,6 +4,7 @@ import { toast } from 'vue-sonner'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { queryClient } from '@/shared/query/client'
+import { keys } from '@/shared/query/keys'
 import { createHub } from '@/shared/realtime/hub'
 import * as chatApi from './api'
 import type {
@@ -20,7 +21,10 @@ import type {
   ListeningChangedEvent,
   PersonSummary,
   Room,
+  RoomChangedEvent,
+  RoomDeletedEvent,
   Thread,
+  ThreadDeletedEvent,
   TimelineItem,
   ToolFinishedEvent,
   ToolStartedEvent,
@@ -51,6 +55,14 @@ export const useChat = defineStore('chat', () => {
   const threads = ref<Thread[]>([])
   const currentRoomId = ref<string | null>(null)
   const currentThreadId = ref<string | null>(null)
+  /**
+   * A room or chat we had open was deleted: the page with it open navigates away. `threadId` null means the whole room is gone.
+   * `own` says this person is the one who deleted it (or left it), whose own flow already says so: the page adds no notice
+   * of its own. `removed` says the room is gone from this person's directory without a delete: someone took them out of it.
+   */
+  const departed = ref<{ roomId: string; threadId: string | null; at: number; own?: boolean; removed?: boolean } | null>(null)
+  /** Deletes and leaves this person has sent and not yet seen come back, as `thread:<id>`, `room:<id>` or `leave:<id>`; see `beginSelfDelete`. */
+  const selfDeleting = new Set<string>()
   const messages = ref<ChatMessage[]>([])
   const typing = ref<Typing[]>([])
   const approvals = ref<Approval[]>([])
@@ -76,6 +88,9 @@ export const useChat = defineStore('chat', () => {
 
   const currentRoom = computed(() => rooms.value.find((r) => r.id === currentRoomId.value) ?? null)
   const currentThread = computed(() => threads.value.find((t) => t.id === currentThreadId.value) ?? null)
+  /** The shared rooms, split by whether they are archived: the room list shows one side, the archive the other. */
+  const activeRooms = computed(() => rooms.value.filter((r) => !r.archivedAt))
+  const archivedRooms = computed(() => rooms.value.filter((r) => r.archivedAt))
   const personName = (id: string) => people.value.find((p) => p.id === id)?.displayName ?? 'Someone'
   const agentName = (id: string) => agents.value.find((a) => a.id === id)?.displayName ?? id
 
@@ -133,7 +148,7 @@ export const useChat = defineStore('chat', () => {
   /** True while an agent is answering in the open thread. */
   const answering = computed(() => typing.value.length > 0)
   /** The composer stays usable during and after a turn: new messages queue behind the running turn. */
-  const composerDisabled = computed(() => sending.value || (!currentThreadId.value && !currentRoomId.value))
+  const composerDisabled = computed(() => sending.value || (!currentThreadId.value && !currentRoomId.value) || currentRoom.value?.archivedAt != null)
 
   // --- hub events -----------------------------------------------------------------------------
 
@@ -344,6 +359,66 @@ export const useChat = defineStore('chat', () => {
     listeningByThread.value = { ...listeningByThread.value, [e.threadId]: e.listening }
   }
 
+  /** Drops one chat from the room's list; the thread is kept if it is not there (it is in another room). */
+  function removeThread(threadId: string) {
+    threads.value = threads.value.filter((t) => t.id !== threadId)
+  }
+
+  /**
+   * Marks a delete (or a leave) this person is about to send, before it is sent: the hub's event, or a directory read it
+   * prompts, can beat the HTTP response, and whichever arrives first raises `departed`, which must already know the person
+   * asked for it. Keyed per id: another room's departure is not this person's doing.
+   */
+  function beginSelfDelete(kind: 'thread' | 'room' | 'leave', id: string) {
+    selfDeleting.add(`${kind}:${id}`)
+  }
+  /** The request came back (done or refused): the mark has served, whether or not a departure used it. */
+  function endSelfDelete(kind: 'thread' | 'room' | 'leave', id: string) {
+    selfDeleting.delete(`${kind}:${id}`)
+  }
+
+  /** A chat is gone to everyone: drop it from the list, and if it was the open one, close it and tell the page to come back to its room. */
+  async function onThreadDeleted(e: ThreadDeletedEvent) {
+    removeThread(e.threadId)
+    // A deleted chat must not stay under Hidden (where Unhide would fail) or in an admin's list of the room's chats.
+    void queryClient.invalidateQueries({ queryKey: keys.lifecycle.hiddenThreads(e.roomId) })
+    void queryClient.invalidateQueries({ queryKey: keys.lifecycle.adminThreads(e.roomId) })
+    if (currentThreadId.value !== e.threadId) return
+    departed.value = { roomId: e.roomId, threadId: e.threadId, at: Date.now(), own: selfDeleting.has(`thread:${e.threadId}`) }
+    await openThread(null)
+  }
+
+  /** A shared room changed: it is told to every member (before and after the change) and its owner, so the directory is re-read, and the open room's thread list too. */
+  async function onRoomChanged(e: RoomChangedEvent) {
+    readDirectory()
+    void queryClient.invalidateQueries({ queryKey: keys.lifecycle.notices(e.roomId) })
+    // Another admin's Rooms page lists this room too.
+    void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
+    if (e.roomId === currentRoomId.value) void refreshListening()
+  }
+
+  /** The open room is no longer this person's to be in: close its thread and the room, and tell the page to go home. */
+  async function depart(roomId: string, flags: { own: boolean; removed?: boolean }) {
+    departed.value = { roomId, threadId: null, at: Date.now(), own: flags.own, removed: flags.removed }
+    await openThread(null)
+    currentRoomId.value = null
+    threads.value = []
+  }
+
+  /** A room is gone to everyone: the directory is re-read, and if it was the open one, close its thread and tell the page to go home. */
+  async function onRoomDeleted(e: RoomDeletedEvent) {
+    readDirectory()
+    void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
+    if (e.roomId !== currentRoomId.value) return
+    await depart(e.roomId, { own: selfDeleting.has(`room:${e.roomId}`) })
+  }
+
+  /** This person left the open room (the server said so): the page goes home, and the leave flow's own toast is the only one. */
+  async function onRoomLeft(roomId: string) {
+    if (roomId !== currentRoomId.value) return
+    await depart(roomId, { own: true })
+  }
+
   function rememberListening(list: Thread[]) {
     const next = { ...listeningByThread.value }
     for (const t of list) next[t.id] = t.listening ?? []
@@ -355,6 +430,24 @@ export const useChat = defineStore('chat', () => {
     if (!threadId) return
     await chatApi.sendAway(threadId, agentId)
     onListeningChanged({ threadId, listening: (listeningByThread.value[threadId] ?? []).filter((l) => l.agent !== agentId) })
+  }
+
+  /**
+   * The connection came back. A room or chat can be gone, or this person taken out of it, while it was down and no event
+   * reached them, so the directory is read again first (it sends them home from a room they are no longer in) and the open
+   * chat is re-read after it. A chat that is not there any more is the same as a delete heard live: one departure, one notice.
+   * Anything said while we were away arrives with that reload.
+   */
+  async function afterReconnect() {
+    await loadDirectory().catch(() => {})
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    try {
+      await openThread(threadId, true)
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404 && currentThreadId.value === threadId)
+        await onThreadDeleted({ roomId: currentRoomId.value ?? '', threadId })
+    }
   }
 
   function connect() {
@@ -374,19 +467,40 @@ export const useChat = defineStore('chat', () => {
         approvalDecidedForYou: onApprovalDecidedForYou as (p: never) => void,
         turnReset: onTurnReset as (p: never) => void,
         turnPart: onTurnPart as (p: never) => void,
+        threadDeleted: onThreadDeleted as (p: never) => void,
+        roomChanged: onRoomChanged as (p: never) => void,
+        roomDeleted: onRoomDeleted as (p: never) => void,
       },
-      () => {
-        // Anything said while we were away arrives with the reload.
-        if (currentThreadId.value) void openThread(currentThreadId.value, true)
-      },
+      () => void afterReconnect(),
       { queryClient },
     )
   }
 
   // --- loading --------------------------------------------------------------------------------
 
+  /** Counts directory reads (and a read that sets the rooms some other way), so a reply that is no longer the latest is thrown away. */
+  let directorySeq = 0
+
   async function loadDirectory() {
-    ;[rooms.value, people.value, agents.value] = await Promise.all([chatApi.listRooms(), chatApi.listPeople(), chatApi.listAgents()])
+    const seq = ++directorySeq
+    // The room open when the read STARTS is the one it can speak for: a room opened after that was never in what was asked.
+    const openAtStart = currentRoomId.value
+    const [r, p, a] = await Promise.all([chatApi.listRooms(), chatApi.listPeople(), chatApi.listAgents()])
+    // A newer read has started (or the rooms were set by a newer answer): this one is stale, and not even its lists are used.
+    if (seq !== directorySeq) return
+    ;[rooms.value, people.value, agents.value] = [r, p, a]
+    // Only an answer that came back says the open room is gone (a failed read throws above and leaves everything as it was).
+    // An archived room is still listed, so it stays. Whoever left or deleted it themselves has their own toast; anyone else
+    // was taken out of it, or it was deleted, and is told once.
+    if (openAtStart && currentRoomId.value === openAtStart && !r.some((x) => x.id === openAtStart)) {
+      const own = selfDeleting.has(`leave:${openAtStart}`) || selfDeleting.has(`room:${openAtStart}`)
+      await depart(openAtStart, { own, removed: true })
+    }
+  }
+
+  /** A directory read nobody waits for: a failure is dropped (the next event or reload corrects it), never an unhandled rejection. */
+  function readDirectory() {
+    void loadDirectory().catch(() => {})
   }
 
   async function openRoom(roomId: string | null) {
@@ -456,23 +570,28 @@ export const useChat = defineStore('chat', () => {
     return next
   }
 
-  async function refreshListening() {
+  /** Re-reads the open room's chats (and who is listening in each). False when the read failed; nothing changes then. */
+  async function refreshListening(): Promise<boolean> {
     const roomId = currentRoomId.value
-    if (!roomId) return
+    if (!roomId) return true
     try {
       const list = await chatApi.listThreads(roomId)
       if (currentRoomId.value === roomId) {
         threads.value = list
         rememberListening(list)
       }
+      return true
     } catch {
       // Best-effort; the next push or reload corrects it.
+      return false
     }
   }
 
   async function openPrivateRoom(agentId: string) {
     const { roomId } = await chatApi.openPrivateRoom(agentId)
-    if (!rooms.value.some((r) => r.id === roomId)) rooms.value = await chatApi.listRooms()
+    // A read started now is the latest started, so it outranks every read still on its way (which began before this room
+    // existed) without throwing away what a newer one carries: people and agents too.
+    if (!rooms.value.some((r) => r.id === roomId)) await loadDirectory()
     return roomId
   }
 
@@ -510,6 +629,10 @@ export const useChat = defineStore('chat', () => {
 
   /** Forget everything about the previous person: state and the hub connection their cookie opened. */
   function reset() {
+    // A directory read still on its way began for the previous person and must not land in the next one's sidebar.
+    directorySeq++
+    selfDeleting.clear()
+    departed.value = null
     const old = hub.value
     hub.value = null
     void old?.stop().catch(() => {})
@@ -555,9 +678,10 @@ export const useChat = defineStore('chat', () => {
 
   return {
     reset,
-    rooms, people, agents, threads, currentRoomId, currentThreadId, messages, sending, loadingThread,
-    currentRoom, currentThread, timeline, answering, composerDisabled, personName, agentName, listening,
+    rooms, people, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
+    currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
+    onThreadDeleted, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, beginSelfDelete, endSelfDelete, refreshListening,
     parts, onTurnPart,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,

@@ -140,8 +140,14 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
         fits.Stdout.Length.ShouldBe("1000\n".Length + 1_000);
     }
 
+    /// <summary>
+    /// <c>-S</c> (no <c>site</c>) and <c>-I</c> (which implies <c>-s</c>, no user site) each keep the user site off, so this
+    /// goes red only when both are dropped. <c>-I</c>'s other guards (no <c>PYTHON*</c> variables, no working folder on
+    /// <c>sys.path</c>) aren't behaviourally testable with the script's imports, which are all builtin or frozen; <c>-I</c>
+    /// is kept, pinned by the argv, as a defence against future imports.
+    /// </summary>
     [Fact]
-    public async Task a_planted_usercustomize_does_not_run()
+    public async Task a_planted_usercustomize_does_not_run_because_the_user_site_is_off()
     {
         // The agent owns $HOME (/workspace), so it can plant code in Python's user site-packages.
         var plant = await Run(

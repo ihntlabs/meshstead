@@ -31,7 +31,35 @@ public sealed class CommitFailure : IDocumentSessionListener
     /// <summary>Fails the next commit that stores a <typeparamref name="T"/> document.</summary>
     public void ArmDocuments<T>() { lock (_lock) { _document = u => u.AllChangedFor<T>().Any() || u.UpdatesFor<T>().Any(); _fired = 0; } }
 
-    public void Disarm() { lock (_lock) { _match = null; _document = null; _fired = 0; _insert = null; _update = null; } }
+    /// <summary>Fails the next commit that deletes a <typeparamref name="T"/> document (by id or by a where clause).</summary>
+    public void ArmDeletions<T>() { lock (_lock) { _document = u => u.DeletionsFor<T>().Any(); _fired = 0; } }
+
+    /// <summary>
+    /// Fails the next commit for which <paramref name="match"/> says so, once: a commit's pending changes are judged by a
+    /// predicate of the test's own (one that counts, to fail the second such commit, say).
+    /// </summary>
+    public void ArmCommit(Func<IUnitOfWork, bool> match) { lock (_lock) { _document = match; _fired = 0; } }
+
+    public void Disarm()
+    {
+        CommitHold? held;
+        lock (_lock) { _match = null; _document = null; _fired = 0; _insert = null; _update = null; held = _hold; _hold = null; }
+        held?.Release();
+    }
+
+    private CommitHold? _hold;
+
+    /// <summary>
+    /// Holds the next commit whose pending changes <paramref name="match"/> says so, before it has written anything (so it holds
+    /// no lock and no row), until <see cref="CommitHold.Release"/>: the handler that made it has read what it read, and the
+    /// world moves on before it commits. The wait is bounded, so a hold nobody releases fails the test instead of hanging it.
+    /// </summary>
+    public CommitHold HoldNextCommit(Func<IUnitOfWork, bool> match)
+    {
+        var hold = new CommitHold(match);
+        lock (_lock) _hold = hold;
+        return hold;
+    }
 
     private Func<object, bool>? _insert;
 
@@ -55,7 +83,18 @@ public sealed class CommitFailure : IDocumentSessionListener
         Func<object, bool>? insert, update;
         Func<IUnitOfWork, bool>? document;
         Func<object, CancellationToken, Task<bool>>? match;
-        lock (_lock) (insert, update, document, match) = (_insert, _update, _document, _match);
+        CommitHold? hold;
+        lock (_lock) (insert, update, document, match, hold) = (_insert, _update, _document, _match, _hold);
+
+        if (hold is not null && hold.Matches(session.PendingChanges))
+        {
+            lock (_lock)
+            {
+                if (_hold != hold) hold = null;
+                else _hold = null;
+            }
+            if (hold is not null) await hold.HoldAsync(token);
+        }
 
         if (insert is not null && session.PendingChanges.Inserts().Any(insert))
             throw new InvalidOperationException("Test: the store refused this insert.");
@@ -96,4 +135,26 @@ public sealed class CommitFailure : IDocumentSessionListener
     public Task AfterCommitAsync(IDocumentSession session, IChangeSet commit, CancellationToken token) => Task.CompletedTask;
     public void DocumentLoaded(object id, object document) { }
     public void DocumentAddedForStorage(object id, object document) { }
+}
+
+/// <summary>A commit held by <see cref="CommitFailure.HoldNextCommit"/>.</summary>
+public sealed class CommitHold(Func<IUnitOfWork, bool> match)
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(30);
+    private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal bool Matches(IUnitOfWork pending) => match(pending);
+
+    internal async Task HoldAsync(CancellationToken token)
+    {
+        _reached.TrySetResult();
+        await _released.Task.WaitAsync(Wait, token);
+    }
+
+    /// <summary>Completes when the commit has arrived and is being held; fails if it does not within thirty seconds.</summary>
+    public Task Reached => _reached.Task.WaitAsync(Wait);
+
+    /// <summary>Lets the commit go on.</summary>
+    public void Release() => _released.TrySetResult();
 }

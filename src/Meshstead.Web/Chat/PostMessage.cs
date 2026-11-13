@@ -27,6 +27,9 @@ public static class PostMessageEndpoint
         var caller = await session.LoadCallerAsync(user, ct);
         if (await session.MemberThreadAsync(threadId, caller, ct) is not { } found) return (Results.NotFound(), none);
 
+        // An archived room is quiet. (A post that passed this just before the archive is harmless: no turn it queues will start.)
+        if (found.Room.Archived) return (RoomAccess.ArchivedRefusal(), none);
+
         if (string.IsNullOrEmpty(cmd.Text) || cmd.Text.Length > Messages.MaxLength)
             return (Results.Problem(statusCode: 400, title: "A message is 1 to 64,000 characters."), none);
 
@@ -34,7 +37,8 @@ public static class PostMessageEndpoint
         // Several writers share a thread stream (people posting, the turn runner); the exclusive
         // fetch locks it, so appends serialize and the engagement read here is the current one.
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
-        var thread = stream.Aggregate ?? found.Thread;
+        // The thread may have been closed (deleted) between the gate above and the lock: it takes no post then.
+        if (stream.Aggregate is not { Closed: false } thread) return (Results.NotFound(), none);
         var now = clock.GetUtcNow();
         var posted = new MessagePosted(
             Guid.NewGuid(), threadId, room.Id, room.OrgId,

@@ -55,6 +55,16 @@ static class SandboxApi
         v1.MapPost("/workspaces/{key}/checkpoints/{id}/restore", (string key, string id, [FromQuery(Name = RestoreQuery.ReplaceCopy)] bool? replaceCopy,
             ISandboxRunner runner, CancellationToken aborted) =>
             Restore(key, id, replaceCopy == true, runner, log, aborted));
+        v1.MapGet("/workspaces/{key}/usage", (string key, ISandboxRunner runner, CancellationToken aborted) =>
+            Usage(key, runner, log, aborted));
+        v1.MapPost("/workspaces/{key}/stop", (string key, ISandboxRunner runner, CancellationToken aborted) =>
+            Lifecycle("Stop", key, runner.StopAsync, log, aborted));
+        v1.MapDelete("/workspaces/{key}", (string key, ISandboxRunner runner, CancellationToken aborted) =>
+            Lifecycle("Delete", key, runner.DeleteWorkspaceAsync, log, aborted));
+        v1.MapPost("/workspaces/{key}/checkpoints/delete", (string key, [FromBody] DeleteCheckpointsRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
+            DeleteCheckpoints(key, request, runner, log, aborted));
+        v1.MapGet("/workspaces/{key}/zip", (string key, HttpContext http, ISandboxRunner runner, IOptions<SandboxSettings> settings) =>
+            Zip(key, http, runner, settings.Value, log, time));
     }
 
     private static async Task<IResult> Status(ISandboxRunner runner, ILogger log, CancellationToken aborted)
@@ -252,6 +262,110 @@ static class SandboxApi
         return TypedResults.Bytes(bytes, "application/octet-stream");
     }
 
+    /// <summary>The zip of a workspace with no files: only the end-of-central-directory record.</summary>
+    private static readonly byte[] EmptyZip = [0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    /// <summary>
+    /// The whole workspace as one zip, through <see cref="ZipArgv"/>: a command in the workspace's container, never a read
+    /// of the service's own filesystem, and no link followed. The bytes are passed on as the command writes them, a piece at
+    /// a time, with no length: nothing is kept beyond the piece in hand and nothing is written to disk.
+    /// <para>
+    /// The workspace is counted first (<see cref="ISandboxRunner.UsageAsync"/>): more than the most is a 400 before anything
+    /// is zipped, and a workspace with no files (or no volume, which the count does not create) is an empty zip, with
+    /// nothing run. A zip that fails before its first byte is a problem answer. One that fails after it (a non-zero exit,
+    /// the most overrun, the 600 s budget, the runner failing) breaks the connection, so the caller never holds a zip that
+    /// looks whole: a stream that ends without its last chunk is the only way to say so once the 200 has gone.
+    /// </para>
+    /// </summary>
+    private static async Task<IResult> Zip(string key, HttpContext http, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        var aborted = http.RequestAborted;
+        var most = settings.ZipLimit;
+        var start = time.GetTimestamp();
+        var whole = TimeSpan.FromSeconds(SandboxLimits.ZipSeconds);
+        // The API's own deadline, past the runner's (which ends the command itself): a runner that never answers still ends
+        // the request.
+        using var deadline = new CancellationTokenSource(whole + PodmanSandboxRunner.Backstop, time);
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(aborted, deadline.Token);
+
+        WorkspaceUsage usage;
+        try
+        {
+            usage = await runner.UsageAsync(key, budget.Token);
+        }
+        catch (Exception ex)
+        {
+            if (ex is OperationCanceledException && !aborted.IsCancellationRequested)
+            {
+                log.LogWarning("Zip of {Workspace} ran out of time while counting", key);
+                return Problem(StatusCodes.Status500InternalServerError, TookTooLong);
+            }
+            return Failed("Zip", key, ex, log, aborted);
+        }
+        if (usage.Bytes > most)
+        {
+            log.LogInformation("Zip of {Workspace} refused: {Bytes} bytes, over {Most}", key, usage.Bytes, most);
+            return BadRequest(LifecycleProblems.ZipTooLarge);
+        }
+        if (usage is { Files: 0, Cut: false })
+        {
+            log.LogInformation("Zip of {Workspace}: no files", key);
+            // As every zip is answered: streamed, with no length.
+            http.Response.StatusCode = StatusCodes.Status200OK;
+            http.Response.ContentType = "application/zip";
+            await http.Response.Body.WriteAsync(EmptyZip, aborted);
+            return Results.Empty;
+        }
+
+        var spec = new RunSpec(key, ZipArgv.For(most), null, whole - time.GetElapsedTime(start), 0, null);
+        var started = false;
+        async ValueTask Send(ReadOnlyMemory<byte> piece, CancellationToken ct)
+        {
+            if (!started)
+            {
+                started = true;
+                http.Response.StatusCode = StatusCodes.Status200OK;
+                http.Response.ContentType = "application/zip";
+            }
+            await http.Response.Body.WriteAsync(piece, ct);
+        }
+
+        StreamedRunEnd end;
+        try
+        {
+            end = await runner.RunStreamedAsync(spec, Send, budget.Token);
+        }
+        catch (Exception ex)
+        {
+            if (started)
+            {
+                log.LogWarning("Zip of {Workspace} broke off after it started: {ExceptionType}", key, ex.GetType().Name);
+                http.Abort();
+                return Results.Empty;
+            }
+            if (ex is OperationCanceledException && !aborted.IsCancellationRequested)
+            {
+                log.LogWarning("Zip of {Workspace} ran out of time", key);
+                return Problem(StatusCodes.Status500InternalServerError, TookTooLong);
+            }
+            return Failed("Zip", key, ex, log, aborted);
+        }
+        log.LogInformation("Zip of {Workspace}: exit {ExitCode}, ended {End}, {Bytes} bytes", key, end.ExitCode, end.End, end.Bytes);
+
+        // Whole only when the script exited 0, which it does only after closing the archive, and the runner read the
+        // engine's stream to its end: a stream that broke first is reported Lost, never Exited, so this sends no truncated zip.
+        if (end is { End: RunEnd.Exited, ExitCode: 0 } && started) return Results.Empty;
+        if (started)
+        {
+            http.Abort();
+            return Results.Empty;
+        }
+        if (end.TimedOut) return Problem(StatusCodes.Status500InternalServerError, TookTooLong);
+        if (end is { End: RunEnd.Exited, ExitCode: ZipArgv.TooLarge }) return BadRequest(LifecycleProblems.ZipTooLarge);
+        return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+    }
+
     /// <summary>Always 200 for a valid key: a fingerprint that can't be taken is a null value, not an error.</summary>
     private static async Task<IResult> Fingerprint(string key, ISandboxRunner runner, ILogger log, CancellationToken aborted)
     {
@@ -272,6 +386,65 @@ static class SandboxApi
             log.LogError("Fingerprint of {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
             return TypedResults.Ok(new WorkspaceFingerprint(null));
         }
+    }
+
+    private static async Task<IResult> Usage(string key, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        try
+        {
+            var usage = await runner.UsageAsync(key, aborted);
+            log.LogInformation("Usage of {Workspace}: {Files} files, {Bytes} bytes, cut {Cut}", key, usage.Files, usage.Bytes, usage.Cut);
+            return TypedResults.Ok(usage);
+        }
+        catch (Exception ex)
+        {
+            return Failed("Usage", key, ex, log, aborted);
+        }
+    }
+
+    /// <summary>Stop and delete: one operation on the workspace, 204 when it is done (what it found there or not).</summary>
+    private static async Task<IResult> Lifecycle(string operation, string key, Func<string, CancellationToken, Task> run, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        try
+        {
+            await run(key, aborted);
+            log.LogInformation("{Operation} of {Workspace}: done", operation, key);
+            return TypedResults.NoContent();
+        }
+        catch (Exception ex)
+        {
+            return Failed(operation, key, ex, log, aborted);
+        }
+    }
+
+    private static async Task<IResult> DeleteCheckpoints(string key, DeleteCheckpointsRequest? request, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (request?.Ids is not { } ids) return BadRequest("The request has no body.");
+        if (ids.Count > SandboxLimits.MaxCheckpointIds) return BadRequest(LifecycleProblems.TooManyIds);
+        if (ids.Any(id => !CheckpointId.IsValid(id))) return BadCheckpoint();
+        try
+        {
+            await runner.DeleteCheckpointsAsync(key, ids, aborted);
+            log.LogInformation("Delete of {Count} checkpoints in {Workspace}: done", ids.Count, key);
+            return TypedResults.NoContent();
+        }
+        catch (Exception ex)
+        {
+            return Failed("Delete of checkpoints", key, ex, log, aborted);
+        }
+    }
+
+    /// <summary>A failed lifecycle call: logged by the workspace and the exception's type alone, answered with the fixed 500.</summary>
+    private static IResult Failed(string operation, string key, Exception ex, ILogger log, CancellationToken aborted)
+    {
+        if (ex is OperationCanceledException && aborted.IsCancellationRequested)
+            log.LogInformation("{Operation} of {Workspace} was abandoned by the caller", operation, key);
+        else
+            log.LogError("{Operation} of {Workspace} failed: {ExceptionType}", operation, key, ex.GetType().Name);
+        return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
     }
 
     private static async Task<IResult> Restore(string key, string id, bool replaceCopy, ISandboxRunner runner, ILogger log, CancellationToken aborted)

@@ -10,6 +10,13 @@ public sealed class ConversationThread
     public Guid OrgId { get; set; }
     public string Title { get; set; } = "";
     public DateTimeOffset StartedAt { get; set; }
+    /// <summary>The person who started the thread (<see cref="ThreadStarted.StartedBy"/>); null on a snapshot stored before this field (<see cref="ThreadStarter.OfAsync"/> reads it from the stream).</summary>
+    public Guid? StartedBy { get; set; }
+    /// <summary>When the thread was closed (deleted); null while it is open.</summary>
+    public DateTimeOffset? ClosedAt { get; set; }
+    public Guid? ClosedBy { get; set; }
+    /// <summary>A closed thread is written by nothing: every writer checks this under the thread's lock.</summary>
+    public bool Closed => ClosedAt is not null;
     public Guid? ActiveTurn { get; set; }
     /// <summary>Agents listening in this thread, by agent id.</summary>
     public Dictionary<string, Engagement> Engaged { get; set; } = [];
@@ -29,7 +36,14 @@ public sealed class ConversationThread
         OrgId = e.Data.OrgId,
         Title = e.Data.Title,
         StartedAt = e.Timestamp,
+        StartedBy = e.Data.StartedBy,
     };
+
+    public void Apply(ThreadClosed e)
+    {
+        ClosedAt = e.At;
+        ClosedBy = e.By;
+    }
 
     public void Apply(TurnStarted e)
     {

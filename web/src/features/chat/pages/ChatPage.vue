@@ -11,7 +11,10 @@ import BrandMark from '@/shared/ui/BrandMark.vue'
 import { Button } from '@/shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
+import ArchivedBanner from '../components/ArchivedBanner.vue'
 import Conversation from '../components/Conversation.vue'
+import RoomMenu from '../components/RoomMenu.vue'
+import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
 import { useChat } from '../store'
 
@@ -47,6 +50,24 @@ watch(
     }
   },
   { immediate: true },
+)
+
+// The route owns where we are; the store only knows what it had open. When something we had open is deleted,
+// the store raises `departed` and the page moves the URL off the room or chat that is gone.
+watch(
+  () => chat.departed,
+  (d) => {
+    if (!d || d.roomId !== roomId.value) return
+    // The person who deleted it has their own delete flow's toast; everyone else is told here. A room still being opened
+    // says so itself when its chats can't be read (a link to a room they are no longer in): one notice, not two.
+    if (d.threadId === null) {
+      if (!d.own && !loadingRoom.value) toast.info(d.removed ? "You're no longer in that room." : 'That room was deleted.')
+      void router.replace('/')
+    } else if (d.threadId === threadId.value) {
+      if (!d.own) toast.info('That chat was deleted.')
+      void router.replace(`/rooms/${d.roomId}`)
+    }
+  },
 )
 
 async function send(text: string) {
@@ -93,6 +114,7 @@ const subtitle = computed(() => {
         <header class="flex min-h-16 items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 lg:px-4">
           <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to rooms" @click="router.push('/')"><ArrowLeft /></Button>
           <h1 class="min-w-0 flex-1 truncate font-serif text-xl font-semibold tracking-[-0.01em]">{{ chat.currentRoom?.name }}</h1>
+          <RoomMenu v-if="chat.currentRoom?.kind === 'Shared'" :room="chat.currentRoom" />
           <NavButton />
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -100,6 +122,7 @@ const subtitle = computed(() => {
             :loading="loadingRoom"
             @open-thread="(id) => router.push(`/rooms/${roomId}/threads/${id}`)"
             @new-thread="router.push(`/rooms/${roomId}/new`)"
+            @leave-thread="router.replace(`/rooms/${roomId}`)"
           />
         </div>
       </section>
@@ -121,7 +144,12 @@ const subtitle = computed(() => {
           </div>
           <NavButton />
         </header>
-        <Conversation @send="send" />
+        <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
+        <Conversation @send="send">
+          <template #end>
+            <RoomNotices v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
+          </template>
+        </Conversation>
       </section>
     </div>
   </AppShell>

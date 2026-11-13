@@ -1,5 +1,5 @@
 import { api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, PersonSummary, Room, Thread, TurnPart } from './types'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, PersonSummary, Room, RoomNotice, Thread, TurnPart } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -23,3 +23,31 @@ export const redoCheckpoint = (threadId: string, turnId: string) =>
   api(`/api/threads/${threadId}/checkpoints/${turnId}/redo`, { method: 'POST' })
 export const denyApproval = (threadId: string, turnId: string, callId: string) =>
   api(`/api/threads/${threadId}/approvals/${turnId}/${encodeURIComponent(callId)}/deny`, { method: 'POST' })
+export const deleteThread = (threadId: string, clearWorkspace = false) =>
+  api<{ threadId: string; requestedAt: string; completedAt: string | null }>(`/api/threads/${threadId}${clearWorkspace ? '?clearWorkspace=true' : ''}`, { method: 'DELETE' })
+export const hideThread = (threadId: string) => api(`/api/threads/${threadId}/hidden`, { method: 'PUT' })
+export const unhideThread = (threadId: string) => api(`/api/threads/${threadId}/hidden`, { method: 'DELETE' })
+export const listHiddenThreads = (roomId: string) => api<Thread[]>(`/api/rooms/${roomId}/threads?hidden=true`)
+export const threadLoss = (threadId: string, workspace = false) =>
+  api<Loss>(`/api/threads/${threadId}/loss${workspace ? '?workspace=true' : ''}`)
+export const roomLoss = (roomId: string) => api<Loss>(`/api/rooms/${roomId}/loss`)
+export const threadDownloadUrl = (threadId: string, workspace = false) =>
+  `/api/threads/${threadId}/download${workspace ? '?workspace=true' : ''}`
+export const roomDownloadUrl = (roomId: string, workspace = true) =>
+  `/api/rooms/${roomId}/download${workspace ? '' : '?workspace=false'}`
+export const createRoom = (name: string, people: string[], agents: string[]) =>
+  api<{ roomId: string }>('/api/rooms', { method: 'POST', body: { name, people, agents } })
+export const renameRoom = (roomId: string, name: string) =>
+  api(`/api/rooms/${roomId}/name`, { method: 'PUT', body: { name } })
+export const setRoomPeople = (roomId: string, people: string[]) =>
+  api(`/api/rooms/${roomId}/people`, { method: 'PUT', body: people })
+export const setRoomAgents = (roomId: string, agents: string[]) =>
+  api(`/api/rooms/${roomId}/agents`, { method: 'PUT', body: agents })
+export const transferRoom = (roomId: string, personId: string) =>
+  api(`/api/rooms/${roomId}/owner`, { method: 'PUT', body: { personId } })
+export const leaveRoom = (roomId: string) => api(`/api/rooms/${roomId}/leave`, { method: 'POST' })
+export const archiveRoom = (roomId: string) => api(`/api/rooms/${roomId}/archive`, { method: 'POST' })
+export const restoreRoom = (roomId: string) => api(`/api/rooms/${roomId}/restore`, { method: 'POST' })
+export const deleteRoom = (roomId: string) =>
+  api<{ roomId: string; requestedAt: string; completedAt: string | null }>(`/api/rooms/${roomId}`, { method: 'DELETE' })
+export const listRoomNotices = (roomId: string) => api<RoomNotice[]>(`/api/rooms/${roomId}/notices`)

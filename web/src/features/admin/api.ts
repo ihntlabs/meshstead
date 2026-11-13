@@ -47,9 +47,9 @@ export const listAllStandingApprovals = () => api<AdminStandingApproval[]>('/api
 export const takeBackStandingApproval = (id: string) => api(`/api/admin/standing-approvals/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
 export const listSharedRooms = () => api<Room[]>('/api/admin/rooms')
-export const createSharedRoom = (name: string, people: string[], agents: string[]) =>
-  api<{ roomId: string }>('/api/rooms', { method: 'POST', body: { name, people, agents } })
-export const setRoomPeople = (roomId: string, people: string[]) => api(`/api/rooms/${roomId}/people`, { method: 'PUT', body: people })
+/** A chat as the admin list shows it. The server sends no title: an admin picks a chat to delete without reading it. */
+export type AdminThreadRow = { id: string; startedAt: string; startedBy: string | null; messages: number }
+export const listAdminRoomThreads = (roomId: string) => api<AdminThreadRow[]>(`/api/admin/rooms/${roomId}/threads`)
 /** The org's shared-room settings. `guestsSeeEarlierFiles`: a guest added later sees files shared from a workspace written without one. */
 export type RoomSettings = { guestsSeeEarlierFiles: boolean }
 export const getRoomSettings = () => api<RoomSettings>('/api/admin/room-settings')

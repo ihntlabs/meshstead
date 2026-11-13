@@ -604,6 +604,11 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
         public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct) => throw new NotSupportedException();
         public Task<SandboxStatus> StatusAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SandboxZip> ZipAsync(string workspace, CancellationToken ct) => throw new NotSupportedException();
+        public Task StopAsync(string workspace, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteWorkspaceAsync(string workspace, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct) => throw new NotSupportedException();
 
         private sealed class NoOwner : IDisposable
         {

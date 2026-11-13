@@ -34,6 +34,7 @@ public static class SetupEndpoint
             OrgId = org.Id,
             DisplayName = cmd.AdminDisplayName.Trim(),
             Role = OrgRole.Admin,
+            CreatedAt = clock.GetUtcNow(),
         };
         var invite = Invite.Issue(admin.Id, clock.GetUtcNow());
 

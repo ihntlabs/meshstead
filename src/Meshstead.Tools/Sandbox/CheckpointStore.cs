@@ -32,6 +32,9 @@ public sealed record UndoAnswer(UndoOutcome Outcome, string? Message = null, IRe
 public sealed record CheckpointInfo(WorkspaceCheckpoint Checkpoint, IReadOnlyList<WorkspaceCheckpoint> Later, IReadOnlyList<WorkspaceCheckpoint> Shown,
     int Hidden, UndoRight Undo, bool CanRedo);
 
+/// <summary>One checkpoint in the sandbox: its workspace's key and its id there (<c>CheckpointId.ForTurn</c> of its turn).</summary>
+public sealed record CheckpointFile(string Workspace, string CheckpointId);
+
 /// <summary>A changing call of a turn whose end was already seen: it must not be made.</summary>
 public sealed class TurnEndedException() : Exception("The turn has ended.");
 
@@ -234,6 +237,17 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
 
     /// <summary>A record whose turn left the files as they were: no undo is offered for it, and it is in no other's way.</summary>
     private static bool Unchanged(WorkspaceCheckpoint c) => c.Changes == FileChanges.Unchanged;
+
+    /// <summary>
+    /// The workspace and sandbox id of every checkpoint the thread's turns made, for deleting their files with the chat. Ids
+    /// only; nothing here decides who may see them.
+    /// </summary>
+    public async Task<IReadOnlyList<CheckpointFile>> FilesOfThreadAsync(Guid threadId, CancellationToken ct)
+    {
+        await using var query = store.QuerySession();
+        var records = await query.Query<WorkspaceCheckpoint>().Where(c => c.ThreadId == threadId).ToListAsync(ct);
+        return records.Select(c => new CheckpointFile(c.Workspace, c.Id)).ToList();
+    }
 
     /// <summary>
     /// The thread's checkpoints that <paramref name="viewer"/> may see, newest first, at most <see cref="MaxListed"/>. A

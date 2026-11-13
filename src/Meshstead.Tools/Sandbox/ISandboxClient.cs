@@ -36,6 +36,32 @@ public sealed class SandboxExport(Stream content, long size, IDisposable owner) 
     }
 }
 
+/// <summary>
+/// A workspace as one zip: the response body as a stream, which the caller reads and disposes (disposing it releases the
+/// response). The bytes are read as they arrive, and a transfer that breaks after the first byte is an exception from the
+/// read (an <see cref="IOException"/> or <see cref="HttpRequestException"/>), never a short stream that ends as if whole:
+/// the sandbox aborts the connection to say so. The caller must treat a failed read as a failed download and bound it by time.
+/// </summary>
+public sealed class SandboxZip(Stream content, IDisposable owner) : IAsyncDisposable
+{
+    public Stream Content { get; } = content;
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            await Content.DisposeAsync();
+        }
+        finally
+        {
+            owner.Dispose();
+        }
+    }
+}
+
+/// <summary>The sandbox refused to zip a workspace larger than the most it will. Nothing was sent.</summary>
+public sealed class WorkspaceTooLargeException(string message) : SandboxUnavailableException(message);
+
 public interface ISandboxClient
 {
     Task<RunResult> RunAsync(string workspace, RunRequest request, CancellationToken ct);
@@ -65,4 +91,21 @@ public interface ISandboxClient
     /// sandbox from before fingerprints. Throws <see cref="SandboxUnavailableException"/> when the sandbox can't be reached.
     /// </summary>
     Task<string?> FingerprintAsync(string workspace, CancellationToken ct) => Task.FromResult<string?>(null);
+
+    /// <summary>
+    /// What the workspace's files add up to; zeros for one that has none. Throws <see cref="SandboxUnavailableException"/>,
+    /// with <see cref="SandboxClient.LifecycleUnsupported"/> for a sandbox from before these routes.
+    /// </summary>
+    Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct);
+    /// <summary>
+    /// The whole workspace as a zip, streamed. Throws <see cref="WorkspaceTooLargeException"/> when it is over the most, before
+    /// any byte; otherwise as <see cref="UsageAsync"/>. The caller disposes the result.
+    /// </summary>
+    Task<SandboxZip> ZipAsync(string workspace, CancellationToken ct);
+    /// <summary>Stops the workspace's container; its files stay. Succeeds when there is nothing to stop.</summary>
+    Task StopAsync(string workspace, CancellationToken ct);
+    /// <summary>Removes the container, the files and the checkpoints. Safe to repeat: a workspace that is not there is deleted.</summary>
+    Task DeleteWorkspaceAsync(string workspace, CancellationToken ct);
+    /// <summary>Deletes the checkpoints' files, in requests of at most <see cref="SandboxLimits.MaxCheckpointIds"/>. Ids that are not there are fine.</summary>
+    Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct);
 }

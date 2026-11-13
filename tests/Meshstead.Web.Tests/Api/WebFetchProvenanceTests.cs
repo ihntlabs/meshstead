@@ -117,6 +117,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         var call = new ExecuteTool(thread, Guid.NewGuid(), 1, new ToolCall("c1", "fake_search", JsonSerializer.Serialize(new { query = Composed })),
             new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), thread, jeff, [jeff], "jules", Guid.NewGuid()), DateTimeOffset.UtcNow.AddMinutes(1));
 
+        await f.EnsureThreadAsync(thread);
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).InvokeMessageAndWaitAsync(call);
 
         var reply = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().Distinct().ShouldHaveSingleItem();
@@ -406,6 +407,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
             SeenUrls: seen);
         async Task<List<object>> RunAsync(ExecuteTool cmd)
         {
+            await f.EnsureThreadAsync(thread);
             var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).InvokeMessageAndWaitAsync(cmd);
             return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).Distinct().ToList();
         }

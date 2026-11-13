@@ -43,6 +43,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>Runs the message on the host and returns the one reply it cascaded.</summary>
     private async Task<object> ExecuteAsync(ExecuteTool cmd)
     {
+        await f.EnsureThreadAsync(cmd.ThreadId);
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).InvokeMessageAndWaitAsync(cmd);
         return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages())
             .Where(m => m is ToolExecuted or ToolApprovalNeeded).Distinct().ShouldHaveSingleItem();
@@ -178,6 +179,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         var logger = new CapturingLogger<ExecuteTool>();
         var cmd = Call("stubborn_tool", "{\"secret\":\"do-not-log\"}");
 
+        await f.EnsureThreadAsync(cmd.ThreadId);
         var reply = (await HandleDirectlyAsync(cmd, logger, CancellationToken.None)).ShouldBeOfType<ToolExecuted>();
         reply.Content.ShouldBe("stubborn_tool did not finish within 0.2 seconds.");
         logger.Entries.ShouldNotContain(e => e.Level == LogLevel.Warning, "nothing has failed yet");
@@ -194,11 +196,12 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         warning.Message.ShouldNotContain("do-not-log");
     }
 
+    /// <summary>The thread must exist already (<see cref="RoomTestData.EnsureThreadAsync"/>): a call for one that does not is not run.</summary>
     private Task<object> HandleDirectlyAsync(ExecuteTool cmd, ILogger<ExecuteTool> logger, CancellationToken ct)
     {
         var services = f.Host.Services;
         return ExecuteToolHandler.Handle(cmd, services.GetRequiredService<ToolRegistry>(), services.GetRequiredService<ToolSettings>(),
-            services.GetRequiredService<IDocumentStore>(), services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, logger, ct);
+            services.GetRequiredService<IDocumentStore>(), services.GetRequiredService<IServiceScopeFactory>(), TimeProvider.System, logger, ct)!;
     }
 
     private sealed record LogEntry(LogLevel Level, string Message, Exception? Exception);
@@ -228,6 +231,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         var cmd = Call("hang_write_tool");
         using var cts = new CancellationTokenSource();
 
+        await f.EnsureThreadAsync(cmd.ThreadId);
         var handling = HandleDirectlyAsync(cmd, f.Host.Services.GetRequiredService<ILogger<ExecuteTool>>(), cts.Token);
         await Tools.HangWrite.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await cts.CancelAsync();
@@ -437,6 +441,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         Tools.Write.BeforeApprovalCheck = () => Task.Run(() => bothChecked.SignalAndWait(TimeSpan.FromSeconds(10)).ShouldBeTrue());
         var cmd = Call("write_tool");
 
+        await f.EnsureThreadAsync(cmd.ThreadId);
         async Task<ToolExecuted> InvokeAsync()
         {
             await using var scope = f.Host.Services.CreateAsyncScope();

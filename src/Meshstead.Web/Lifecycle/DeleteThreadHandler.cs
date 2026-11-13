@@ -1,0 +1,121 @@
+using Marten;
+using Meshstead.Artifacts;
+using Meshstead.Messages;
+using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools;
+using Meshstead.Web.Chat;
+using Wolverine;
+using Wolverine.Attributes;
+using Wolverine.ErrorHandling;
+using Wolverine.Runtime.Handlers;
+
+namespace Meshstead.Web.Lifecycle;
+
+/// <summary>Erase a chat that was closed for deletion (its <see cref="ThreadDeletion"/> says so). Safe to run again.</summary>
+[MessageIdentity("meshstead.thread.delete.v1")]
+public sealed record DeleteThread(Guid ThreadId) : IThreadMessage;
+
+public static class DeleteThreadHandler
+{
+    /// <summary>How long after the erase the sweep runs: past the longest a tool call can still be running (630 s).</summary>
+    public static readonly TimeSpan SweepDelay = TimeSpan.FromSeconds(720);
+
+    /// <summary>
+    /// An erase that fails (the database busy, a lost race) is tried again later, from the start, as
+    /// <see cref="WorkspaceRemoval.Retries"/> times it: the chat is already closed, so nothing can write to it meanwhile.
+    /// The sweep is retried the same way. After the last, Wolverine moves the message, which carries only the thread's id, to
+    /// the error queue and logs it.
+    /// </summary>
+    public static void Configure(HandlerChain chain) => chain.OnException<Exception>().ScheduleRetry(WorkspaceRemoval.Retries);
+
+    /// <summary>
+    /// Each step is safe to repeat. No record, or one already complete: nothing to do. Then the chat's files on the core's
+    /// disk, while the database still says whose they are; then, in one commit, the erase (<see cref="ThreadEraser"/>), the
+    /// record's <see cref="ThreadDeletion.CompletedAt"/>, a <see cref="RemoveCheckpointFiles"/> per workspace for the
+    /// checkpoints' files (and each one's "before undo" copy), and, when the workspace was to go too, its taint, all its
+    /// checkpoint records and <see cref="RemoveWorkspace"/> (sent again with the sweep, for an empty workspace a racing usage
+    /// call may have made). The room's people are told, and the sweep is scheduled. The messages are published through
+    /// <paramref name="bus"/> before the commit, so they go in its outbox: a commit that fails sends none of them, leaves the
+    /// record incomplete, and the next delivery starts again from the files.
+    /// <para>
+    /// Whatever fails is logged as the thread's id, the attempt and the exception's type, and rethrown as
+    /// <see cref="ThreadEraseFailedException"/>: the underlying message can hold a file path or a statement's text.
+    /// </para>
+    /// <para>
+    /// No <c>SettleCheckpoint</c> is sent for the turns the close failed: settling measures a checkpoint's files for its undo
+    /// card, and both the card's record and the files are deleted here.
+    /// </para>
+    /// </summary>
+    public static async Task Handle(DeleteThread m, IDocumentSession session, IArtifactFileStore files, ThreadEraser eraser, IMessageBus bus,
+        TimeProvider clock, Envelope envelope, ILogger<DeleteThread> log, CancellationToken ct)
+    {
+        try
+        {
+            await EraseAsync(m.ThreadId, session, files, eraser, bus, clock, log, ct);
+        }
+        catch (Exception e)
+        {
+            throw Failed("Erasing", m.ThreadId, envelope, log, e);
+        }
+    }
+
+    private static async Task EraseAsync(Guid threadId, IDocumentSession session, IArtifactFileStore files, ThreadEraser eraser, IMessageBus bus,
+        TimeProvider clock, ILogger log, CancellationToken ct)
+    {
+        var deletion = await session.LoadAsync<ThreadDeletion>(threadId, ct);
+        if (deletion is null or { CompletedAt: not null }) return;
+
+        await files.DeleteThreadAsync(threadId);
+        var erased = await eraser.EraseAsync(session, threadId, ct);
+        var room = await session.LoadAsync<Room>(deletion.RoomId, ct);
+
+        deletion.CompletedAt = clock.GetUtcNow();
+        session.Store(deletion);
+
+        string? cleared = null;
+        if (deletion.ClearedWorkspace)
+        {
+            // Never block the database erase on the workspace: a room that can't name it leaves the workspace, and says so.
+            if (room is null)
+                log.LogWarning("Deleted thread {ThreadId} asked for its workspace to be cleared, but room {RoomId} is gone; the workspace is left",
+                    threadId, deletion.RoomId);
+            else if (room.Kind != RoomKind.Private
+                     || Workspaces.TryOfRoom(room.Id, shared: false, room.People, room.Agents) is not { } workspace)
+                log.LogWarning("Deleted thread {ThreadId} asked for its workspace to be cleared, but room {RoomId} does not name one; the workspace is left",
+                    threadId, room.Id);
+            else
+            {
+                cleared = workspace.Key;
+                session.Delete<WorkspaceTaint>(cleared);
+                session.DeleteWhere<WorkspaceCheckpoint>(c => c.Workspace == cleared);
+                await bus.PublishAsync(new RemoveWorkspace(cleared));
+                await bus.ScheduleAsync(new RemoveWorkspace(cleared), SweepDelay);
+            }
+        }
+        // A workspace that goes whole takes its checkpoints with it.
+        var checkpoints = erased.Checkpoints.Where(c => c.Workspace != cleared).ToList();
+        foreach (var remove in RemoveFiles(checkpoints)) await bus.PublishAsync(remove);
+
+        if (room is not null)
+            await bus.PublishAsync(new LifecycleNotice(HubRoomNotifier.ThreadDeleted, room.Id, threadId, [.. room.People]));
+        await bus.ScheduleAsync(new SweepDeletedThread(threadId, erased.TurnIds, checkpoints), SweepDelay);
+        // A room being deleted erases its chats one at a time: this one's erase is what tells it to take the next.
+        if (room is { Gone: true }) await bus.PublishAsync(new DeleteRoom(room.Id));
+        // Commit inside the try, so a failure is logged redacted.
+        await session.SaveChangesAsync(ct);
+    }
+
+    /// <summary>One <see cref="RemoveCheckpointFiles"/> per workspace: each checkpoint and its "before undo" copy.</summary>
+    public static IEnumerable<RemoveCheckpointFiles> RemoveFiles(IEnumerable<CheckpointFile> checkpoints) =>
+        checkpoints.GroupBy(c => c.Workspace).Select(w => new RemoveCheckpointFiles(w.Key,
+            [.. w.SelectMany(c => new[] { c.CheckpointId, CheckpointId.BeforeUndoOf(c.CheckpointId) }).Distinct()]));
+
+    /// <summary>Logs a failed erase or sweep as ids, the attempt and the exception's type only, and gives the exception to throw.</summary>
+    public static ThreadEraseFailedException Failed(string what, Guid threadId, Envelope envelope, ILogger log, Exception e)
+    {
+        log.LogWarning("{What} deleted thread {ThreadId} failed on attempt {Attempt}: {ExceptionType}",
+            what, threadId, envelope.Attempts, e.GetType().FullName);
+        return new ThreadEraseFailedException(threadId);
+    }
+}

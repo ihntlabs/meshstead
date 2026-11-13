@@ -24,6 +24,12 @@ public interface IConversationReader
     /// </summary>
     Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, CancellationToken ct,
         TurnId? liveTurn = null);
+
+    /// <summary>
+    /// How many messages the thread holds, whoever may see them: a count for an audit record or an admin's list, never
+    /// shown with anything of what they say.
+    /// </summary>
+    Task<int> CountMessagesAsync(Guid threadId, CancellationToken ct);
 }
 
 /// <summary>

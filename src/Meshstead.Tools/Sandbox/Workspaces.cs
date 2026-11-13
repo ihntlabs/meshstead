@@ -54,6 +54,23 @@ public static class Workspaces
         : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value), Scope.Room(ctx.Room));
 
     /// <summary>
+    /// The workspace a room's chats run in when it is cleared with the room or a chat of it: a shared room's own; for a private
+    /// room, its one person's with its one agent. It takes the room's fields, not the room: this module never sees
+    /// <c>Meshstead.Rooms</c>. A private room without exactly one person and one agent throws (<see cref="TryOfRoom"/> does not).
+    /// </summary>
+    public static Workspace OfRoom(Guid roomId, bool shared, IReadOnlyList<Guid> people, IReadOnlyList<string> agents) =>
+        TryOfRoom(roomId, shared, people, agents)
+        ?? throw new InvalidOperationException($"Private room {roomId} does not have exactly one person and one agent.");
+
+    /// <summary>As <see cref="OfRoom"/>, but null for a private room without exactly one person and one agent.</summary>
+    public static Workspace? TryOfRoom(Guid roomId, bool shared, IReadOnlyList<Guid> people, IReadOnlyList<string> agents)
+    {
+        if (shared) return new Workspace(WorkspaceKey.ForRoom(roomId), Scope.Room(new RoomId(roomId)));
+        if (people.Count != 1 || agents.Count != 1) return null;
+        return new Workspace(WorkspaceKey.ForPerson(people[0], agents[0]), Scope.Person(new PersonId(people[0])));
+    }
+
+    /// <summary>
     /// Declines a changing call when the speaker is a guest in the org as it is now, or is not in it at all; and when
     /// a guest is listening and the workspace's files were written without one (<see cref="GuestText"/>), so no card asks
     /// anyone to approve what can't run. A record that can't be read declines it with <see cref="NothingRunText"/>.
@@ -209,6 +226,32 @@ public static class Workspaces
         return taint is null || taint.Tags.Count == 0
             ? Visibility.Of(workspace.Scope)
             : new Visibility(workspace.Scope, taint.Tags.ToHashSet(StringComparer.Ordinal), NoShares, false);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="viewer"/> may read what is in the workspace (to download it), against <paramref name="org"/> as it
+    /// is now: never a guest, who can't use a workspace; never when its record can't be read; otherwise
+    /// <see cref="VisibilityPolicy.CanSee"/> on its scope and the tags of everything written into it, as
+    /// <see cref="VisibilityAsync"/> reads them. A workspace nothing was ever written to has no record and only its scope.
+    /// A record that can't be read is logged (<paramref name="logger"/>, required so that none goes unseen: the workspace's key and the kind of failure, nothing else).
+    /// </summary>
+    public static async Task<bool> ViewerMayReadAsync(Workspace workspace, PersonId viewer, OrgSnapshot org, IQuerySession query, CancellationToken ct,
+        ILogger logger)
+    {
+        if (!org.People.TryGetValue(viewer, out var role) || role == OrgRole.Guest) return false;
+        WorkspaceTaint? taint;
+        try
+        {
+            taint = await query.LoadAsync<WorkspaceTaint>(workspace.Key, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // What can't be told is not shown. The key names the workspace by ids only; the store's own words are not logged.
+            logger.LogWarning("The record of workspace {Workspace} could not be read ({Failure}), so it is treated as not readable", workspace.Key, e.GetType().Name);
+            return false;
+        }
+        var tags = taint is null ? new HashSet<string>() : taint.Tags.ToHashSet(StringComparer.Ordinal);
+        return VisibilityPolicy.CanSee(viewer, new Visibility(workspace.Scope, tags, NoShares, false), org);
     }
 
     /// <summary>
