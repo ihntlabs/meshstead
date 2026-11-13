@@ -495,6 +495,8 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await OrgAsync();
         var first = await DeleteAsync(org.Starter, org.Thread);
         (await DeletionAsync(org.Thread)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+        // Past the budget, where an unfinished erase would be sent again: inside it nothing would be, finished or not.
+        f.Clock.Advance(PastTheBudget);
 
         var again = await DeleteAsync(org.Starter, org.Thread);
         var byAdmin = await DeleteAsync(org.OtherAdmin, org.Thread);

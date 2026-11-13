@@ -520,6 +520,8 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await OrgAsync();
         (await DeleteAsync(org.Owner, org.Room)).Status.ShouldBe(202);
         (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
+        // Past the budget, where an unfinished erase would be sent again: inside it nothing would be, finished or not.
+        f.Clock.Advance(PastTheBudget);
 
         var again = await DeleteAsync(org.Owner, org.Room);
         var byAdmin = await DeleteAsync(org.OtherAdmin, org.Room);
