@@ -229,6 +229,29 @@ public static class Workspaces
     }
 
     /// <summary>
+    /// Whether <paramref name="viewer"/> may read what is in the workspace (to download it), against <paramref name="org"/> as it
+    /// is now: never a guest, who can't use a workspace; never when its record can't be read; otherwise
+    /// <see cref="VisibilityPolicy.CanSee"/> on its scope and the tags of everything written into it, as
+    /// <see cref="VisibilityAsync"/> reads them. A workspace nothing was ever written to has no record and only its scope.
+    /// </summary>
+    public static async Task<bool> ViewerMayReadAsync(Workspace workspace, PersonId viewer, OrgSnapshot org, IQuerySession query, CancellationToken ct)
+    {
+        if (!org.People.TryGetValue(viewer, out var role) || role == OrgRole.Guest) return false;
+        WorkspaceTaint? taint;
+        try
+        {
+            taint = await query.LoadAsync<WorkspaceTaint>(workspace.Key, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // What can't be told is not shown.
+            return false;
+        }
+        var tags = taint is null ? new HashSet<string>() : taint.Tags.ToHashSet(StringComparer.Ordinal);
+        return VisibilityPolicy.CanSee(viewer, new Visibility(workspace.Scope, tags, NoShares, false), org);
+    }
+
+    /// <summary>
     /// True when this call's audience holds a guest and the workspace holds files written by a turn that had none. Every
     /// sandbox tool checks it first and then answers <see cref="GuestText"/> without asking the sandbox, changing or not.
     /// It checks again after the sandbox call, for a write that landed meanwhile, and then gives <see cref="GuestText"/>

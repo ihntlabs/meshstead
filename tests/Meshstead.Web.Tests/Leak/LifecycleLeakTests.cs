@@ -200,6 +200,28 @@ public class LifecycleLeakTests(MeshsteadFixture f) : IAsyncLifetime
         all.Content.ShouldNotContain("other list");
     }
 
+    [Fact]
+    public async Task the_download_decides_per_viewer_against_the_org_now()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        await f.CreateAgentAsync(admin);
+        var room = await f.CreateSharedRoomAsync(admin, "Room", [admin, member], ["jules"]);
+        var thread = await f.StartThreadAsync(admin, room, "Chat");
+        await f.SeedFileAsync(thread, $"room:{room}", SeedFile.Text("kept for the room", "notes.txt"));
+        var urls = new[] { $"/api/rooms/{room}/download", $"/api/threads/{thread}/download", $"/api/rooms/{room}/loss", $"/api/threads/{thread}/loss" };
+
+        async Task<int> StatusAsync(string url) =>
+            (await f.Host.Scenario(s => { s.AsPerson(member); s.Get.Url(url); s.IgnoreStatusCode(); })).Status();
+
+        // Control: while they are in the room, the files were shared with them and every route answers.
+        foreach (var url in urls) (await StatusAsync(url)).ShouldBe(200, url);
+
+        // Taken out of the room after the files were shared: the same four requests, now answered as if nothing were there.
+        await f.SetRoomPeopleAsync(admin, room, admin);
+        foreach (var url in urls) (await StatusAsync(url)).ShouldBe(404, url);
+    }
+
     private async Task<List<Guid>> ListedAsync(Guid caller, string url)
     {
         var r = await f.Host.Scenario(s => { s.AsPerson(caller); s.Get.Url(url); s.StatusCodeShouldBe(200); });

@@ -69,6 +69,22 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
     public static async Task<int> CountInScopeAsync(IQuerySession session, string scope, CancellationToken ct) =>
         await session.Query<SharedList>().CountAsync(l => l.Scope == scope, ct);
 
+    /// <summary>
+    /// The lists that belong to <paramref name="room"/> and that <paramref name="viewer"/> may read, against <paramref name="org"/> as
+    /// it is now: those whose <see cref="VisibilityOf"/> they pass, and, for a guest, only those no turn without a guest wrote
+    /// (<see cref="SharedList.WrittenWithoutGuest"/>). By name. For a download, which reads outside any turn.
+    /// </summary>
+    public static async Task<IReadOnlyList<SharedList>> InRoomForViewerAsync(IQuerySession query, RoomId room, PersonId viewer, OrgSnapshot org,
+        CancellationToken ct)
+    {
+        var scope = Scope.Room(room).ToString();
+        var all = await query.Query<SharedList>().Where(l => l.OrgId == org.Id.Value && l.Scope == scope).ToListAsync(ct);
+        var guest = org.People.TryGetValue(viewer, out var role) && role == OrgRole.Guest;
+        return [.. all
+            .Where(l => Scope.TryParse(l.Scope, out _) && VisibilityPolicy.CanSee(viewer, VisibilityOf(l), org) && !(guest && l.WrittenWithoutGuest))
+            .OrderBy(l => l.NameKey, StringComparer.Ordinal)];
+    }
+
     /// <summary>Who may see what is read from <paramref name="list"/>: its scope, and the tags of every turn that changed it.</summary>
     public static Visibility VisibilityOf(SharedList list) =>
         new(ScopeOf(list), list.Tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>(), false);

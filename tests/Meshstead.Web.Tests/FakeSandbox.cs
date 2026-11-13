@@ -61,6 +61,12 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>What <see cref="ZipAsync"/> answers for a workspace; one not listed is the empty zip.</summary>
     public Dictionary<string, byte[]> Zips { get; } = new();
 
+    /// <summary>Every workspace <see cref="UsageAsync"/> was asked about, in order (a call that is refused or fails is still a call).</summary>
+    public List<string> UsageAsked { get; } = new();
+
+    /// <summary>Every workspace <see cref="ZipAsync"/> was asked for, in order (a call that is refused or fails is still a call).</summary>
+    public List<string> ZipsAsked { get; } = new();
+
     /// <summary>
     /// When set, each zip's stream gives this many bytes (or the whole zip, if shorter) and then throws <see cref="IOException"/>:
     /// the sandbox's way of saying a zip failed after its first byte, the connection broken. The call itself succeeds.
@@ -155,6 +161,8 @@ public sealed class FakeSandbox : ISandboxClient
             DeletedCheckpoints.Clear();
             Usage.Clear();
             Zips.Clear();
+            UsageAsked.Clear();
+            ZipsAsked.Clear();
             ZipBreaksAfter = null;
             Checkpoints.Clear();
             Runs.Clear();
@@ -347,6 +355,7 @@ public sealed class FakeSandbox : ISandboxClient
     public async Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct)
     {
         if (_real is { } real) return await real.UsageAsync(workspace, ct);
+        lock (Gate) UsageAsked.Add(workspace);
         await GuardLifecycle();
         lock (Gate) return UsageOf(workspace);
     }
@@ -364,6 +373,7 @@ public sealed class FakeSandbox : ISandboxClient
     public async Task<SandboxZip> ZipAsync(string workspace, CancellationToken ct)
     {
         if (_real is { } real) return await real.ZipAsync(workspace, ct);
+        lock (Gate) ZipsAsked.Add(workspace);
         await GuardLifecycle();
         byte[] zip;
         lock (Gate)
