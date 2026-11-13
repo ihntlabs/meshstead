@@ -7,8 +7,8 @@ namespace Meshstead.Web.Lifecycle;
 /// <summary>
 /// One change to a room, returned by an endpoint and executed by Wolverine in the session that loaded the room: the room
 /// document, then each <see cref="RoomAudit"/> and <see cref="RoomNotice"/> it leaves, saved in the endpoint's one commit.
-/// The room is stored (<see cref="Of"/>), not updated, as the endpoints did before: a stale save still fails, because it is
-/// the same session that loaded the room that stores it.
+/// The room is stored (<see cref="Of"/>) in the session that loaded it, and that is what keeps the optimistic version check:
+/// a stale save still fails.
 /// </summary>
 public sealed class RoomChange : IMartenOp
 {

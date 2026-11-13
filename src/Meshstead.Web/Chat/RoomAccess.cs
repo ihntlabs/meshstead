@@ -15,6 +15,11 @@ public enum RoomGate { Allowed, Forbidden, NotFound }
 /// <see cref="MemberThreadAsync"/>: a room the caller is not currently in is indistinguishable from one that does not
 /// exist (404), so room ids don't leak. Changing a shared room goes through <see cref="ManagedRoomAsync"/>, which
 /// never reads its content.
+/// <para>
+/// A write endpoint does not call a gate itself: its <c>LoadAsync</c> is <see cref="ManagedAsync"/>, <see cref="MemberAsync"/>
+/// or <see cref="MemberOfThreadAsync"/>, which load the caller, ask the gate, and hand Wolverine the refusal
+/// (<see cref="Answer"/>), so the endpoint method runs only for an allowed caller.
+/// </para>
 /// </summary>
 internal static class RoomAccess
 {

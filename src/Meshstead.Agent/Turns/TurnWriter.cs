@@ -9,7 +9,8 @@ namespace Meshstead.Turns;
 
 /// <summary>
 /// What a turn write sees: the thread stream, locked; the turn's record, current under that lock (null when
-/// the turn has no events yet, as at its claim); and an outbox whose messages commit with the events.
+/// the turn has no events yet, as at its claim, and always null for a thread write, <see cref="TurnWriter.WriteThreadAsync"/>);
+/// and an outbox whose messages commit with the events.
 /// </summary>
 public sealed record TurnWrite(IEventStream<ConversationThread> Stream, TurnRecord? Record, IMartenOutbox Outbox);
 

@@ -2,7 +2,6 @@ using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
 using Wolverine;
 using Wolverine.Http;

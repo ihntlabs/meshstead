@@ -5,7 +5,6 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;
 using Wolverine;
-using Meshstead.Web.Auth;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
@@ -44,7 +43,7 @@ public static class PostMessageEndpoint
     {
         // Several writers share a thread stream (people posting, the turn runner); the exclusive
         // fetch locks it, so appends serialize and the engagement read here is the current one. Locked here, after the gate, not by
-        // [WriteAggregate(LoadStyle = Exclusive)]: that loads the stream before Validate, so a caller who may not post would take the chat's lock.
+        // [WriteAggregate(LoadStyle = Exclusive)]: that loads the stream before Load has decided, so a caller who may not post would take the chat's lock.
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         // The thread may have been closed (deleted) between the gate and the lock: it takes no post then.
         if (stream.Aggregate is not { Closed: false } thread) return (Results.NotFound(), []);

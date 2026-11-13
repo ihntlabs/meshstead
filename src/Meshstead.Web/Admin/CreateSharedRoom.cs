@@ -14,7 +14,8 @@ public sealed record CreateSharedRoom(string Name, List<Guid>? People, List<stri
 
 public static class CreateSharedRoomEndpoint
 {
-    public const string NameTitle = "A room name is required (up to 100 characters).";
+    /// <summary>The same refusal as a rename's: one rule for a room's name.</summary>
+    public const string NameTitle = RenameRoomEndpoint.NameTitle;
 
     /// <summary>The caller. There is no room to gate: a refusal is <see cref="ValidateAsync"/>'s.</summary>
     public static Task<Person> LoadAsync(ClaimsPrincipal user, IQuerySession session, CancellationToken ct) =>

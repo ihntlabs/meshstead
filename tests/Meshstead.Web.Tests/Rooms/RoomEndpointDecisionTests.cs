@@ -640,7 +640,7 @@ public class RoomEndpointDecisionTests
 
         var refusedLong = StartThreadEndpoint.Validate(tooLong, live);
         refusedLong.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
-        Title(refusedLong).ShouldBe(StartThreadEndpoint.TitleTooLong);
+        Title(refusedLong).ShouldBe(StartThreadEndpoint.TitleLengthTitle);
 
         // Both faults: the archived 409 comes first.
         var both = StartThreadEndpoint.Validate(tooLong, archived);

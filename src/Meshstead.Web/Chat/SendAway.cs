@@ -20,6 +20,7 @@ public static class SendAwayEndpoint
     [WolverinePost("/api/threads/{threadId}/agents/{agentId}/send-away")]
     public static async Task<(IResult, EngagementChanged?)> Post(Guid threadId, string agentId, [NotBody] Person caller, IDocumentSession session, TimeProvider clock, CancellationToken ct)
     {
+        // Locked here, after the gate, not by [WriteAggregate(LoadStyle = Exclusive)]: that loads the stream before Load has decided, so a caller who may not send it away would take the chat's lock.
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         // Closed (deleted) between the gate and the lock: it takes no write, and answers as a thread that is gone.
         if (stream.Aggregate is not { Closed: false } thread) return (Results.NotFound(), null);

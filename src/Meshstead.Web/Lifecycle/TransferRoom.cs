@@ -1,8 +1,8 @@
+using System.Collections.Frozen;
 using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
 using Wolverine.Http;
 
@@ -17,7 +17,7 @@ public sealed record TransferRoom(Guid PersonId);
 public sealed record TransferTarget(IReadOnlyDictionary<PersonId, OrgRole> Roles)
 {
     /// <summary>No role: what a refused caller is handed, and what a missing person or one of another org holds.</summary>
-    public static TransferTarget None { get; } = new(new Dictionary<PersonId, OrgRole>());
+    public static TransferTarget None { get; } = new(FrozenDictionary<PersonId, OrgRole>.Empty);
 }
 
 public static class TransferRoomEndpoint

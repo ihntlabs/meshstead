@@ -13,7 +13,7 @@ public sealed record ThreadCreated(Guid ThreadId);
 public static class StartThreadEndpoint
 {
     public const string DefaultTitle = "New conversation";
-    public const string TitleTooLong = "A thread title is at most 200 characters.";
+    public const string TitleLengthTitle = "A thread title is at most 200 characters.";
 
     /// <summary>The member gate (<see cref="RoomAccess.MemberAsync"/>): a continue for someone in the room, otherwise an empty 404.</summary>
     public static Task<(IResult, Room?, Person)> LoadAsync(Guid roomId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct) =>
@@ -23,7 +23,7 @@ public static class StartThreadEndpoint
     public static IResult Validate(StartThread cmd, [NotBody] Room room)
     {
         if (room.Archived) return RoomAccess.ArchivedRefusal();
-        if (TitleOf(cmd).Length > Messages.MaxTitleLength) return Results.Problem(statusCode: 400, title: TitleTooLong);
+        if (TitleOf(cmd).Length > Messages.MaxTitleLength) return Results.Problem(statusCode: 400, title: TitleLengthTitle);
         return WolverineContinue.Result();
     }
 

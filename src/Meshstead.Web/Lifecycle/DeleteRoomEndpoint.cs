@@ -4,7 +4,6 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
-using Wolverine;
 using Wolverine.Http;
 using Wolverine.Runtime;
 
@@ -25,7 +24,7 @@ public sealed record RoomDeleteAsk(Person Caller, RoomDeletion? Asked, Room? Roo
 public static class DeleteRoomEndpoint
 {
     /// <summary>
-    /// The gate, in today's order: the caller; then an earlier <see cref="RoomDeletion"/>. If there is one, whoever may hear it
+    /// The gate, in this order: the caller; then an earlier <see cref="RoomDeletion"/>. If there is one, whoever may hear it
     /// (<see cref="DeletionAnswer.MayHear"/>) continues and anyone else is answered 404, with the room gate not consulted.
     /// Otherwise <see cref="RoomAccess.ManagedRoomAsync"/> decides (the owner or any admin; an empty 403 for another member, 404
     /// for anyone else and for a private room), and only an allowed caller has the room's chats counted. A refusal reads nothing
@@ -55,7 +54,7 @@ public static class DeleteRoomEndpoint
     /// does the erase. 202.
     /// </summary>
     [WolverineDelete("/api/rooms/{roomId}")]
-    public static async Task<IResult> Delete([NotBody] RoomDeleteAsk ask, IDocumentSession session, IDocumentStore store, IMessageBus bus,
+    public static async Task<IResult> Delete([NotBody] RoomDeleteAsk ask, IDocumentSession session, IDocumentStore store, MessageContext bus,
         TimeProvider clock, CancellationToken ct)
     {
         IResult answer;
@@ -68,6 +67,8 @@ public static class DeleteRoomEndpoint
             // time since it was last sent, and when is stored with it. A rate limit: it does not end the room erase's own 720 s
             // loop for a chat that is stuck for good. The record is stored by the session that loaded it, so the store is
             // version-checked: a re-send that loses to another, or to the erase completing the record, loses the commit below.
+            // Unlike the chat delete's, this branch does not ask MayHear again: it relies on the loader, which answered 404 to
+            // anyone who may not hear the record, so whoever reaches here may.
             roomId = asked.Id;
             if (asked.CompletedAt is null && DeletionAnswer.MayResend(asked.RequestedAt, asked.ResentAt, now))
             {
@@ -83,6 +84,7 @@ public static class DeleteRoomEndpoint
             var room = ask.Room!;
             roomId = room.Id;
             room.DeletingAt = now;
+            // Run here, not returned: this endpoint makes its own commit, below, and a returned RoomChange would run after it.
             RoomChange.Of(room).Noted(RoomEventKind.Deleted, ask.Caller.Id, null, now).Execute(session);
             var deletion = new RoomDeletion
             {
@@ -114,7 +116,7 @@ public static class DeleteRoomEndpoint
         {
             if (await AskedAsync(store, roomId, ct) is not { } won) throw;
             session.EjectAllPendingChanges();
-            if (bus is MessageContext context) await context.ClearAllAsync();
+            await bus.ClearAllAsync();
             return Again(won, ask.Caller);
         }
     }

@@ -37,7 +37,7 @@ public static class DeleteThreadEndpoint
     public const string WorkspaceGoesWithRoomTitle = "A room's workspace goes with the room, not with one chat.";
 
     /// <summary>
-    /// The gate, in today's order, stopping at the first refusal and reading nothing more: the caller; then an earlier
+    /// The gate, in this order, stopping at the first refusal and reading nothing more: the caller; then an earlier
     /// <see cref="ThreadDeletion"/>, which whoever may hear it (<see cref="DeletionAnswer.MayHear"/>) continues with and anyone else is
     /// answered 404 (the chat is not read). Otherwise: 404 for a chat that is not there or already closed; 404 for a room that is
     /// not there, being deleted or in another org; 404 for someone neither in the room nor an admin of a shared room; and only

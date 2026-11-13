@@ -33,8 +33,9 @@ public static class DeleteThreadHandler
     /// In the catch around <see cref="Handle"/> and the commit and outbox flush that follow it: whatever fails (the files, the
     /// erase, the commit, a cancellation) is logged as the thread's id, the attempt and the exception's type, and rethrown as
     /// <see cref="ThreadEraseFailedException"/>, because the underlying message can hold a file path or a statement's text.
-    /// It must throw: an <c>OnException</c> that returns normally swallows the failure, and the message is acknowledged with
-    /// the chat half-erased and nothing left to retry it. What it throws (ids and a type) is what the retry policy in
+    /// It must throw: an <c>OnException</c> that returns normally swallows the failure, the message is acknowledged with the
+    /// chat half-erased and nothing left to retry it, and the messages of the commit that failed are sent all the same
+    /// (Wolverine clears them only for a failure it sees). What it throws (ids and a type) is what the retry policy in
     /// <see cref="Configure"/> sees and stores.
     /// </summary>
     public static void OnException(Exception e, DeleteThread m, Envelope envelope, ILogger<DeleteThread> log) =>

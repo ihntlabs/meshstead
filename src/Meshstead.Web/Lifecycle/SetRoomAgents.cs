@@ -3,7 +3,6 @@ using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Admin;
-using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
 using Wolverine.Http;
 
