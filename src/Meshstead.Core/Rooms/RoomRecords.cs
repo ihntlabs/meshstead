@@ -42,14 +42,24 @@ public static class RoomRecords
         [RoomEventKind.OwnerChanged, RoomEventKind.Archived, RoomEventKind.Restored, RoomEventKind.AdminJoined];
 
     /// <summary>
-    /// Records a change to <paramref name="room"/> in the caller's session (saved with the change itself): always a
-    /// <see cref="RoomAudit"/>, and a <see cref="RoomNotice"/> too for <see cref="RoomEventKind.OwnerChanged"/>,
-    /// <see cref="RoomEventKind.Archived"/>, <see cref="RoomEventKind.Restored"/> and <see cref="RoomEventKind.AdminJoined"/>.
+    /// The records of one change to <paramref name="room"/>, built and not stored: always a <see cref="RoomAudit"/>, and a
+    /// <see cref="RoomNotice"/> too for <see cref="RoomEventKind.OwnerChanged"/>, <see cref="RoomEventKind.Archived"/>,
+    /// <see cref="RoomEventKind.Restored"/> and <see cref="RoomEventKind.AdminJoined"/>.
+    /// </summary>
+    public static (RoomAudit Audit, RoomNotice? Notice) For(Room room, RoomEventKind kind, Guid actor, Guid? subject, DateTimeOffset at) =>
+        (new RoomAudit { Id = Guid.NewGuid(), OrgId = room.OrgId, RoomId = room.Id, Kind = kind, Actor = actor, Subject = subject, At = at },
+            Announced.Contains(kind)
+                ? new RoomNotice { Id = Guid.NewGuid(), RoomId = room.Id, At = at, Kind = kind, Actor = actor, Subject = subject }
+                : null);
+
+    /// <summary>
+    /// Records a change to <paramref name="room"/> in the caller's session (saved with the change itself), as
+    /// <see cref="For"/> builds it. Goes with its last caller, once every endpoint returns a <c>RoomChange</c>.
     /// </summary>
     public static void Note(IDocumentSession session, Room room, RoomEventKind kind, Guid actor, Guid? subject, DateTimeOffset at)
     {
-        session.Insert(new RoomAudit { Id = Guid.NewGuid(), OrgId = room.OrgId, RoomId = room.Id, Kind = kind, Actor = actor, Subject = subject, At = at });
-        if (Announced.Contains(kind))
-            session.Insert(new RoomNotice { Id = Guid.NewGuid(), RoomId = room.Id, At = at, Kind = kind, Actor = actor, Subject = subject });
+        var (audit, notice) = For(room, kind, actor, subject, at);
+        session.Insert(audit);
+        if (notice is not null) session.Insert(notice);
     }
 }

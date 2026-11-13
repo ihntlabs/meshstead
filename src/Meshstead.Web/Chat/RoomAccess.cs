@@ -1,6 +1,9 @@
+using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Web.Auth;
+using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
 
@@ -50,6 +53,43 @@ internal static class RoomAccess
         if (room.Owner == caller.Id || caller.Role == OrgRole.Admin) return (RoomGate.Allowed, room);
         return room.People.Contains(caller.Id) ? (RoomGate.Forbidden, null) : (RoomGate.NotFound, null);
     }
+
+    /// <summary>
+    /// A <c>LoadAsync</c> for an endpoint that changes a shared room: the caller, then <see cref="ManagedRoomAsync"/>. The
+    /// <see cref="IResult"/> is first, so Wolverine stops the request on anything but a continue; the room is null then,
+    /// and the caller is always the one loaded.
+    /// </summary>
+    public static async Task<(IResult, Room?, Person)> ManagedAsync(this IQuerySession session, Guid roomId, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var caller = await session.LoadCallerAsync(user, ct);
+        var (gate, room) = await session.ManagedRoomAsync(roomId, caller, ct);
+        return (gate.Answer(), room, caller);
+    }
+
+    /// <summary>
+    /// A <c>LoadAsync</c> for an endpoint that acts in a room the caller is in (<see cref="MemberRoomAsync"/>): a continue,
+    /// or an empty 404 with a null room.
+    /// </summary>
+    public static async Task<(IResult, Room?, Person)> MemberAsync(this IQuerySession session, Guid roomId, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var caller = await session.LoadCallerAsync(user, ct);
+        var room = await session.MemberRoomAsync(roomId, caller, ct);
+        return (room is null ? Results.NotFound() : WolverineContinue.Result(), room, caller);
+    }
+
+    /// <summary>
+    /// A <c>LoadAsync</c> for an endpoint that acts in a chat of a room the caller is in (<see cref="MemberThreadAsync"/>): a
+    /// continue, or an empty 404 with a null room. The room is the chat's own.
+    /// </summary>
+    public static async Task<(IResult, Room?, Person)> MemberOfThreadAsync(this IQuerySession session, Guid threadId, ClaimsPrincipal user, CancellationToken ct)
+    {
+        var caller = await session.LoadCallerAsync(user, ct);
+        var found = await session.MemberThreadAsync(threadId, caller, ct);
+        return (found is null ? Results.NotFound() : WolverineContinue.Result(), found?.Room, caller);
+    }
+
+    /// <summary>What a loader hands Wolverine for a gate: a continue when allowed, otherwise <see cref="Refusal"/>.</summary>
+    public static IResult Answer(this RoomGate gate) => gate == RoomGate.Allowed ? WolverineContinue.Result() : gate.Refusal();
 
     /// <summary>The answer for a gate that did not allow: 403 or 404.</summary>
     public static IResult Refusal(this RoomGate gate) =>

@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.SignalR;
 using Meshstead.Web.Chat;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Wolverine;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -479,6 +481,50 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         var room = await RoomAsync(id);
         room.People.ShouldBe([org.Owner, org.Member], ignoreOrder: true); // the guest stays removed; the outsider was never added
         (await AuditAsync(id)).Count(a => a.Kind == RoomEventKind.PeopleChanged).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task a_rename_stores_the_room_its_audit_and_no_notice_in_one_commit()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+
+        (int Status, string? Title) result = default;
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            result = await PutNameAsync(org.Owner, id, "  A new name  ")));
+
+        result.Status.ShouldBe(204);
+        (await RoomAsync(id)).Name.ShouldBe("A new name");
+        var audits = await AuditAsync(id);
+        var renamed = audits.Where(a => a.Kind == RoomEventKind.Renamed).ShouldHaveSingleItem();
+        renamed.Actor.ShouldBe(org.Owner);
+        renamed.Subject.ShouldBeNull();
+        (await NoticesAsync(id)).ShouldBeEmpty("a rename is audited but not shown to the room");
+        // And the open pages are told, once, after that commit.
+        var told = tracked.Sent.MessagesOf<LifecycleNotice>().ShouldHaveSingleItem();
+        (told.Event, told.RoomId, told.ThreadId).ShouldBe(("roomChanged", id, null));
+    }
+
+    [Fact]
+    public async Task a_stale_rename_is_refused_not_merged()
+    {
+        var org = await OrgAsync();
+        var id = await OwnedRoomAsync(org);
+
+        // The gate holds the first save until the second has read the room and come to save too.
+        f.RoomGate.Arm();
+        var first = PutNameAsync(org.Owner, id, "First name");
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (f.RoomGate.Held < 1 && DateTime.UtcNow < deadline) await Task.Delay(10);
+        f.RoomGate.Held.ShouldBe(1);
+        var stale = PutNameAsync(org.Admin, id, "Second name");
+
+        (await first).Status.ShouldBe(204);
+        (await stale).Status.ShouldBe(409);
+        f.RoomGate.Held.ShouldBe(2);
+
+        (await RoomAsync(id)).Name.ShouldBe("First name");
+        (await AuditAsync(id)).Count(a => a.Kind == RoomEventKind.Renamed).ShouldBe(1);
     }
 
     [Fact]

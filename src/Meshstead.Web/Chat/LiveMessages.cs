@@ -67,7 +67,20 @@ public static class RoomPeopleChangedHandler
 /// sent after the commit to every connection of each listed person. Ids only; each page re-reads through its own gate.
 /// </summary>
 [MessageIdentity("meshstead.lifecycle.notice.v1")]
-public sealed record LifecycleNotice(string Event, Guid RoomId, Guid? ThreadId, List<Guid> People);
+public sealed record LifecycleNotice(string Event, Guid RoomId, Guid? ThreadId, List<Guid> People)
+{
+    /// <summary>The room changed: told to everyone in it before (<paramref name="before"/>) and now, and its owner.</summary>
+    public static LifecycleNotice RoomChanged(Room room, IEnumerable<Guid> before) =>
+        new(HubRoomNotifier.RoomChanged, room.Id, null, HubRoomNotifier.Audience(room, before));
+
+    /// <summary>The room is being deleted: told to everyone in it and its owner.</summary>
+    public static LifecycleNotice RoomDeleted(Room room) =>
+        new(HubRoomNotifier.RoomDeleted, room.Id, null, HubRoomNotifier.Audience(room, room.People));
+
+    /// <summary>A chat of the room was deleted: told to the room's people.</summary>
+    public static LifecycleNotice ThreadDeleted(Room room, Guid threadId) =>
+        new(HubRoomNotifier.ThreadDeleted, room.Id, threadId, [.. room.People]);
+}
 
 public static class LifecycleNoticeHandler
 {

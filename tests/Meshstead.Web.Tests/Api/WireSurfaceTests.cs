@@ -252,6 +252,30 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_query_string_cannot_open_the_gate()
+    {
+        var org = await OrgAsync();
+        var before = await WorldAsync(org.Shared);
+
+        // The gate is the loader's answer, never a value a request can supply: asking for it by name, in either case, changes nothing.
+        foreach (var (person, expected) in new[] { (org.Member, 403), (org.Outsider, 404) })
+        {
+            var result = await f.Host.Scenario(s =>
+            {
+                s.AsPerson(person);
+                s.Put.Json(new { name = "Taken over" }).ToUrl($"/api/rooms/{org.Shared}/name");
+                s.ConfigureHttpContext(c => c.Request.QueryString = new QueryString("?gate=Allowed&Gate=0"));
+                s.IgnoreStatusCode();
+            });
+
+            result.Context.Response.StatusCode.ShouldBe(expected);
+            (await result.ReadAsTextAsync()).ShouldBe("");
+        }
+
+        (await WorldAsync(org.Shared)).ShouldBe(before);
+    }
+
+    [Fact]
     public async Task a_body_cannot_stand_in_for_the_loaded_room()
     {
         var org = await OrgAsync();
