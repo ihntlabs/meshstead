@@ -27,6 +27,9 @@ public static class PostMessageEndpoint
         var caller = await session.LoadCallerAsync(user, ct);
         if (await session.MemberThreadAsync(threadId, caller, ct) is not { } found) return (Results.NotFound(), none);
 
+        // An archived room is quiet. (A post that passed this just before the archive is harmless: no turn it queues will start.)
+        if (found.Room.Archived) return (RoomAccess.ArchivedRefusal(), none);
+
         if (string.IsNullOrEmpty(cmd.Text) || cmd.Text.Length > Messages.MaxLength)
             return (Results.Problem(statusCode: 400, title: "A message is 1 to 64,000 characters."), none);
 

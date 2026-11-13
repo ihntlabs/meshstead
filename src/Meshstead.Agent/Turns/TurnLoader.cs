@@ -30,7 +30,8 @@ public static class TurnLoader
     /// <summary>
     /// Null when the turn has no record (nothing to do). Throws <see cref="TurnCannotRunException"/>,
     /// with a reason fit for <c>TurnFailed</c>, when the turn exists but can no longer run: its trigger,
-    /// room or agent is gone, or the speaker or agent has left the room.
+    /// room or agent is gone, the room is archived (<see cref="Approvals.RoomArchivedReason"/>), or the speaker or agent has
+    /// left the room.
     /// </summary>
     public static async Task<LoadedTurn?> LoadAsync(IDocumentStore store, IOrgSnapshotSource snapshots, Guid threadId, Guid turnId, CancellationToken ct)
     {
@@ -41,8 +42,10 @@ public static class TurnLoader
         var trigger = await q.LoadAsync<MessageRecord>(record.TriggerMessageId, ct);
         if (trigger is null || trigger.ThreadId != threadId)
             throw new TurnCannotRunException("The message the turn answers is gone.");
-        var room = await q.LoadAsync<Room>(trigger.RoomId, ct)
-            ?? throw new TurnCannotRunException("The room is gone.");
+        var room = await q.LoadAsync<Room>(trigger.RoomId, ct);
+        if (room is null or { Gone: true }) throw new TurnCannotRunException("The room is gone.");
+        // An archived room is quiet: a step that has not begun does not begin, and the turn ends with this reason.
+        if (room.Archived) throw new TurnCannotRunException(Approvals.RoomArchivedReason);
         var agent = await q.LoadAsync<AgentDefinition>(record.Agent, ct);
         if (agent is null || agent.OrgId != room.OrgId || !AgentId.TryParse(record.Agent, out var agentId))
             throw new TurnCannotRunException("The agent is gone.");

@@ -100,7 +100,7 @@ public sealed record ApprovalRequested(
 
 /// <summary>
 /// An approval was answered, by a person or by time. <see cref="OnBehalfOf"/> is the owner when someone
-/// else decided ("by admin for owner"). <see cref="Reason"/> is "granted", "denied", "expired", "owner-left", or "unchecked" (a grant of a call stored without
+/// else decided ("by admin for owner"). <see cref="Reason"/> is "granted", "denied", "expired", "owner-left", "room-archived" (its room was archived), or "unchecked" (a grant of a call stored without
 /// its keys checked, refused instead of run).
 /// <see cref="CallsEndBy"/>, on a grant, is when the call it sends must have ended: <see cref="At"/> plus the start
 /// window, the call's stored budget, and a margin. Null on a decline, and on every event written before it existed.

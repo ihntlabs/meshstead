@@ -17,6 +17,7 @@ public static class StartThreadEndpoint
         var caller = await session.LoadCallerAsync(user, ct);
         var room = await session.MemberRoomAsync(roomId, caller, ct);
         if (room is null) return Results.NotFound();
+        if (room.Archived) return RoomAccess.ArchivedRefusal();
 
         var title = string.IsNullOrWhiteSpace(cmd.Title) ? "New conversation" : cmd.Title.Trim();
         if (title.Length > Messages.MaxTitleLength)

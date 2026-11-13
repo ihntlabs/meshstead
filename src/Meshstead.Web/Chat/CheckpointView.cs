@@ -60,7 +60,9 @@ internal static class CheckpointAnswers
         CheckpointStore checkpoints, bool redo, CancellationToken ct)
     {
         var caller = await session.LoadCallerAsync(user, ct);
-        if (await session.MemberThreadAsync(threadId, caller, ct) is not var (thread, _)) return Results.NotFound();
+        if (await session.MemberThreadAsync(threadId, caller, ct) is not var (thread, room)) return Results.NotFound();
+        // Undo and redo change the workspace: a write, and an archived room takes none (restore it first).
+        if (room.Archived) return RoomAccess.ArchivedRefusal();
 
         RunningTurns running = async (turns, token) => turns.Count == 0
             ? new HashSet<Guid>()
