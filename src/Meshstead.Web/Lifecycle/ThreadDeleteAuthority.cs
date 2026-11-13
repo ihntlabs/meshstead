@@ -16,6 +16,8 @@ public static class ThreadDeleteAuthority
         if (caller.OrgId != room.OrgId) return false;
         var inRoom = room.People.Contains(caller.Id);
         if (room.Kind == RoomKind.Private) return inRoom;
+        // Both callers reach here only for someone in the room (or an admin), so the starter's inRoom test cannot fail through
+        // them today. It stays as defence in depth: a starter who has left must never delete because a new caller forgot to gate.
         return (inRoom && startedBy == caller.Id) || room.Owner == caller.Id || caller.Role == OrgRole.Admin;
     }
 }

@@ -56,13 +56,18 @@ public static class Workspaces
     /// <summary>
     /// The workspace a room's chats run in when it is cleared with the room or a chat of it: a shared room's own; for a private
     /// room, its one person's with its one agent. It takes the room's fields, not the room: this module never sees
-    /// <c>Meshstead.Rooms</c>. A private room without exactly one person and one agent throws.
+    /// <c>Meshstead.Rooms</c>. A private room without exactly one person and one agent throws (<see cref="TryOfRoom"/> does not).
     /// </summary>
-    public static Workspace OfRoom(Guid roomId, bool shared, IReadOnlyList<Guid> people, IReadOnlyList<string> agents)
+    public static Workspace OfRoom(Guid roomId, bool shared, IReadOnlyList<Guid> people, IReadOnlyList<string> agents) =>
+        TryOfRoom(roomId, shared, people, agents)
+        ?? throw new InvalidOperationException($"Private room {roomId} does not have exactly one person and one agent.");
+
+    /// <summary>As <see cref="OfRoom"/>, but null for a private room without exactly one person and one agent.</summary>
+    public static Workspace? TryOfRoom(Guid roomId, bool shared, IReadOnlyList<Guid> people, IReadOnlyList<string> agents)
     {
         if (shared) return new Workspace(WorkspaceKey.ForRoom(roomId), Scope.Room(new RoomId(roomId)));
-        var person = people.Single();
-        return new Workspace(WorkspaceKey.ForPerson(person, agents.Single()), Scope.Person(new PersonId(person)));
+        if (people.Count != 1 || agents.Count != 1) return null;
+        return new Workspace(WorkspaceKey.ForPerson(people[0], agents[0]), Scope.Person(new PersonId(people[0])));
     }
 
     /// <summary>

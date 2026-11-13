@@ -324,14 +324,21 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await DeletionAsync(fam.GThread)).ShouldBeNull();
         (await f.MessagesAsync(fam.Jeff, fam.GThread)).ShouldNotBeEmpty();
 
-        (await DeleteAsync(fam.Jeff, fam.GThread)).Status.ShouldBe(202);
+        var answer = await DeleteAsync(fam.Jeff, fam.GThread);
+        answer.Status.ShouldBe(202);
 
         f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
         var room = CheckpointTestData.RoomKey(fam.G);
         var id = CheckpointId.ForTurn(gone.Turn);
         f.Sandbox.DeletedCheckpoints.ShouldBe([(room, id), (room, CheckpointId.BeforeUndoOf(id))], ignoreOrder: true);
-        await using var q = f.Query();
-        (await q.LoadAsync<WorkspaceTaint>(room)).ShouldNotBeNull();
+        await using (var q = f.Query())
+            (await q.LoadAsync<WorkspaceTaint>(room)).ShouldNotBeNull();
+
+        // The sweep asks again, for a checkpoint a call still running at the erase made after the first ask reached the sandbox.
+        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        f.Sandbox.DeletedCheckpoints.ShouldBe([(room, id), (room, CheckpointId.BeforeUndoOf(id)), (room, id), (room, CheckpointId.BeforeUndoOf(id))],
+            ignoreOrder: true);
+        f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
     }
 
     [Fact]
@@ -345,6 +352,8 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         answer.Status.ShouldBe(202);
 
         f.CommitFailure.Fired.ShouldBe(1, "the erase's commit was the one that failed");
+        // Its messages were in that commit's outbox: none went out.
+        f.Sandbox.DeletedCheckpoints.ShouldBeEmpty();
         (await DeletionAsync(gone.Thread)).ShouldNotBeNull().CompletedAt.ShouldBeNull();
         (await RowsAsync(gone))[nameof(MessageRecord)].ShouldBeGreaterThan(0, "nothing of the failed commit was written");
         // The chat is closed from the first commit: gone to everyone meanwhile.
@@ -499,6 +508,88 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
             .SendAsync("sentinel", new { });
         await removed.WaitForAsync((n, _) => n == "sentinel");
         removed.Received.Select(r => r.Name).ShouldNotContain(HubRoomNotifier.ThreadDeleted);
+    }
+
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task a_failed_erase_logs_no_path_and_finishes_when_tried_again()
+    {
+        var org = await OrgAsync();
+        await f.SeedFileAsync(org.Thread, $"room:{org.Room}");
+        var folder = FolderOf(org.Thread);
+        var mode = File.GetUnixFileMode(folder);
+        Answer answer;
+        try
+        {
+            // A folder whose files can't be removed: Directory.Delete throws, naming the full path.
+            File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+            answer = await DeleteAsync(org.Starter, org.Thread, until: new FirstRetry());
+            answer.Status.ShouldBe(202);
+            Directory.Exists(folder).ShouldBeTrue("the file store must have failed, or this test proves nothing");
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, mode);
+        }
+
+        // What the logs and the error queue keep is ids and a type: never the path. Wolverine logs the exception it stores
+        // with the envelope, whole (inner exceptions included), so what it logged is what it keeps.
+        f.Logs.Entries.ShouldContain(e => e.Contains(" exception: ") && e.Contains(nameof(ThreadEraseFailedException)));
+        f.Logs.Entries.ShouldNotContain(e => e.Contains(f.ArtifactsRoot));
+        f.Logs.Entries.ShouldContain(e => e.Contains($"Erasing deleted thread {org.Thread} failed on attempt 1"));
+        (await DeletionAsync(org.Thread))!.CompletedAt.ShouldBeNull();
+
+        // Control: tried again with the folder removable, it finishes.
+        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        Directory.Exists(folder).ShouldBeFalse();
+        (await DeletionAsync(org.Thread))!.CompletedAt.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task a_private_room_that_names_no_workspace_still_erases_the_chat()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        await FillAsync(fam.PJThread, fam.Jeff, [fam.Jeff], "gone");
+        // Malformed: a private room with two people. Its workspace can't be named, so it is left; the chat must still go.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var room = (await session.LoadAsync<Room>(fam.PJ))!;
+            room.People.Add(fam.Amanda);
+            session.Store(room);
+            await session.SaveChangesAsync();
+        }
+
+        (await DeleteAsync(fam.Jeff, fam.PJThread, clearWorkspace: true)).Status.ShouldBe(202);
+
+        (await DeletionAsync(fam.PJThread))!.CompletedAt.ShouldNotBeNull();
+        await using (var q = f.Query())
+            (await q.Events.FetchStreamStateAsync(fam.PJThread)).ShouldBeNull();
+        f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
+        f.Logs.Entries.ShouldContain(e => e.Contains($"Deleted thread {fam.PJThread} asked for its workspace to be cleared, but room {fam.PJ} does not name one"));
+    }
+
+    [Fact]
+    public async Task a_workspace_clear_whose_room_is_gone_is_logged_and_the_chat_still_erased()
+    {
+        var fam = await f.FamilyAsync();
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(fam.PJThread);
+            ThreadCloser.Close(stream, fam.Jeff, DateTimeOffset.UtcNow).ShouldBeTrue();
+            session.Insert(new ThreadDeletion
+            {
+                Id = fam.PJThread, OrgId = stream.Aggregate!.OrgId, RoomId = fam.PJ, RequestedBy = fam.Jeff,
+                RequestedAt = DateTimeOffset.UtcNow, ClearedWorkspace = true,
+            });
+            session.Delete<Room>(fam.PJ);
+            await session.SaveChangesAsync();
+        }
+
+        await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(new DeleteThread(fam.PJThread));
+
+        (await DeletionAsync(fam.PJThread))!.CompletedAt.ShouldNotBeNull();
+        f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
+        f.Logs.Entries.ShouldContain(e => e.Contains($"Deleted thread {fam.PJThread} asked for its workspace to be cleared, but room {fam.PJ} is gone"));
     }
 
     [Fact]
