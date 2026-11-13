@@ -21,26 +21,25 @@ public static class SweepDeletedThreadHandler
     public static void Configure(HandlerChain chain) => DeleteThreadHandler.Configure(chain);
 
     /// <summary>
-    /// Each delete is a no-op when there is nothing there, so a sweep run twice is fine. The checkpoints' files are asked for
-    /// again (the erase's, and any record written since), in the same commit; failures are reported as the erase's are.
+    /// In the catch around <see cref="Handle"/> and the commit that follows it: a failure is reported as the erase's are
+    /// (<see cref="DeleteThreadHandler.OnException"/>). It must throw, for the same reason: returning would swallow it.
     /// </summary>
-    public static async Task Handle(SweepDeletedThread m, IDocumentSession session, IArtifactFileStore files, CheckpointStore checkpoints,
-        IMessageBus bus, Envelope envelope, ILogger<SweepDeletedThread> log, CancellationToken ct)
+    public static void OnException(Exception e, SweepDeletedThread m, Envelope envelope, ILogger<SweepDeletedThread> log) =>
+        throw DeleteThreadHandler.Failed("Sweeping", m.ThreadId, envelope, log, e);
+
+    /// <summary>
+    /// Each delete is a no-op when there is nothing there, so a sweep run twice is fine. The checkpoints' files are asked for
+    /// again (the erase's, and any record written since), returned so that Wolverine sends them with the one commit it makes
+    /// after this returns.
+    /// </summary>
+    public static async Task<OutgoingMessages> Handle(SweepDeletedThread m, IDocumentSession session, IArtifactFileStore files,
+        CheckpointStore checkpoints, CancellationToken ct)
     {
-        try
-        {
-            await files.DeleteThreadAsync(m.ThreadId);
-            var late = await checkpoints.FilesOfThreadAsync(m.ThreadId, ct);
-            ThreadEraser.DeleteTurnKeyed(session, m.TurnIds);
-            session.DeleteWhere<ChatArtifact>(a => a.ThreadId == m.ThreadId);
-            session.DeleteWhere<WorkspaceCheckpoint>(c => c.ThreadId == m.ThreadId);
-            foreach (var remove in DeleteThreadHandler.RemoveFiles([.. m.Checkpoints ?? [], .. late])) await bus.PublishAsync(remove);
-            // Commit inside the try, so a failure is logged redacted.
-            await session.SaveChangesAsync(ct);
-        }
-        catch (Exception e)
-        {
-            throw DeleteThreadHandler.Failed("Sweeping", m.ThreadId, envelope, log, e);
-        }
+        await files.DeleteThreadAsync(m.ThreadId);
+        var late = await checkpoints.FilesOfThreadAsync(m.ThreadId, ct);
+        ThreadEraser.DeleteTurnKeyed(session, m.TurnIds);
+        session.DeleteWhere<ChatArtifact>(a => a.ThreadId == m.ThreadId);
+        session.DeleteWhere<WorkspaceCheckpoint>(c => c.ThreadId == m.ThreadId);
+        return [.. DeleteThreadHandler.RemoveFiles([.. m.Checkpoints ?? [], .. late])];
     }
 }

@@ -795,6 +795,32 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         removed.Received.Select(r => r.Name).ShouldNotContain(HubRoomNotifier.ThreadDeleted);
     }
 
+    /// <summary>
+    /// The erase tells the room's people that the chat is gone, and only them (today's rule): an owner who is not one of them
+    /// (an admin who owns the room as its fallback, say) is not told, unlike a room's own notices, which add its owner.
+    /// </summary>
+    [Fact]
+    public async Task the_erase_tells_the_rooms_people_and_not_an_owner_outside_them()
+    {
+        var org = await OrgAsync();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var seeded = (await s.LoadAsync<Room>(org.Room)).ShouldNotBeNull();
+            seeded.People.Remove(org.Owner);
+            s.Store(seeded);
+            await s.SaveChangesAsync();
+        }
+
+        var answer = await DeleteAsync(org.Starter, org.Thread);
+
+        answer.Status.ShouldBe(202);
+        var told = answer.Tracked.Sent.MessagesOf<LifecycleNotice>().ShouldHaveSingleItem();
+        told.Event.ShouldBe(HubRoomNotifier.ThreadDeleted);
+        told.RoomId.ShouldBe(org.Room);
+        told.ThreadId.ShouldBe(org.Thread);
+        told.People.ShouldBe([org.Admin, org.Starter, org.Member], ignoreOrder: true);
+    }
+
     [Fact]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task a_failed_erase_logs_no_path_and_finishes_when_tried_again()
@@ -869,6 +895,42 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         // Control: with the folder removable, the same sweep finishes.
         await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(sweep);
         Directory.Exists(folder).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// The sweep's twin of <see cref="a_failed_erase_commit_logs_no_store_text_and_finishes_when_tried_again"/>: its commit fails
+    /// with the store's text (a <see cref="JasperFx.ConcurrencyException"/>, as a lost race would), and what comes back and is
+    /// logged is ids and a type.
+    /// </summary>
+    [Fact]
+    public async Task a_failed_sweep_commit_logs_no_store_text()
+    {
+        var org = await OrgAsync();
+        var sweep = new SweepDeletedThread(org.Thread, []);
+        // The sweep's commit: it deletes the chat's checkpoint records by a where clause, and nothing else here does.
+        f.CommitFailure.ArmDeletions<WorkspaceCheckpoint>();
+
+        Exception? thrown = null;
+        try
+        {
+            await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().InvokeMessageAndWaitAsync(sweep);
+        }
+        catch (Exception e)
+        {
+            thrown = e;
+        }
+
+        f.CommitFailure.Fired.ShouldBe(1, "the sweep's commit was the one that failed");
+        // Invoked inline, the failure comes back to the caller: the fixed-text exception, never the store's.
+        var failed = thrown.ShouldNotBeNull().ShouldBeOfType<ThreadEraseFailedException>();
+        failed.InnerException.ShouldBeNull();
+        failed.ToString().ShouldNotContain("lost a race");
+        f.Logs.Entries.ShouldContain(e => e.Contains($"Sweeping deleted thread {org.Thread} failed on attempt"));
+        f.Logs.Entries.ShouldNotContain(e => e.Contains("lost a race"));
+
+        // Control: tried again, the same sweep commits (an exception here would fail the test).
+        await f.Host.TrackActivity().Timeout(Wait).InvokeMessageAndWaitAsync(sweep);
+        f.CommitFailure.Fired.ShouldBe(1, "only the first commit failed");
     }
 
     [Fact]
