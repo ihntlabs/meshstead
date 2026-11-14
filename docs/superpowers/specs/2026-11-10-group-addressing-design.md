@@ -78,8 +78,9 @@ fails like any provider error (admins see the reason). The echo provider passes 
 
 ## 3. Engagement
 
-Per (thread, agent). Starts on a naming message (either kind). It is the visible "Carlos is
-listening" state.
+Per (thread, agent). Starts on a naming message (either kind), or, when the speaker is the only person in
+the room, on a message that names nobody (the agent is then restarted if its listening just ended). It is the
+visible "Carlos is listening" state.
 
 **Ends when**, whichever first:
 - **Dismissed:** anyone in the room presses "Send away" on the indicator.
@@ -88,7 +89,10 @@ listening" state.
   between (*Claude's call*: the agent's own reply resets the count, since an agent that keeps
   answering is still part of the conversation — drift means people talking past it).
 
-Ending posts nothing into the thread; the indicator disappears. Naming the agent again re-engages.
+Ending posts nothing into the thread; the indicator disappears. Naming the agent again re-engages. An
+agent that was sent away stays away: a sole person's untagged messages do not bring it back (the thread
+remembers who was dismissed); naming it does. Idle and drift endings are not remembered this way, so a
+sole person's next untagged message restarts those agents.
 Idle/drift are evaluated lazily (when the next message arrives, and by clients from an
 `expiresAt` the server returns), so no timer job is needed. An idle ending is written when the
 next person's message arrives, dated with the moment the 60 minutes ran out; if nobody posts

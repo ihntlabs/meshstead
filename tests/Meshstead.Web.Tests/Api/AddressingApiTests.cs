@@ -81,6 +81,72 @@ public class AddressingApiTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.AgentMessagesAsync(thread)).ShouldHaveSingleItem();
     }
 
+    private Task SendAwayAsync(Guid person, Guid thread, string agent) =>
+        f.Host.Scenario(s => { s.AsPerson(person); s.Post.Url($"/api/threads/{thread}/agents/{agent}/send-away"); s.StatusCodeShouldBe(204); });
+
+    private async Task<ConversationThread> ThreadAsync(Guid thread)
+    {
+        await using var q = f.Query();
+        return (await q.LoadAsync<ConversationThread>(thread))!;
+    }
+
+    [Fact]
+    public async Task an_agent_the_only_person_sent_away_stays_away_until_named()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.CreateAgentAsync(fam.Jeff, id: "sage", provider: "fake", displayName: "Sage");
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Just Jeff", [fam.Jeff], ["jules", "sage"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        f.Model.SendMessage = _ => null;
+        await f.PostAndWaitAsync(fam.Jeff, thread, "Hey guys.");
+        await SendAwayAsync(fam.Jeff, thread, "sage");
+        (await ThreadAsync(thread)).Engaged.Keys.ShouldBe(["jules"]);
+        var before = (await f.ThreadEventsAsync(thread)).Count;
+
+        await f.PostAndWaitAsync(fam.Jeff, thread, "anything else?");
+
+        var after = (await f.ThreadEventsAsync(thread)).Skip(before).ToList();
+        after.OfType<TurnQueued>().ShouldHaveSingleItem().Agent.ShouldBe("jules");
+        after.OfType<AgentEngaged>().ShouldBeEmpty("sage was sent away and is not named");
+        after.OfType<TurnSkipped>().ShouldBeEmpty();
+        (await ThreadAsync(thread)).Engaged.Keys.ShouldBe(["jules"]);
+
+        // Naming it brings it back: it answers and listens again.
+        before = (await f.ThreadEventsAsync(thread)).Count;
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@sage are you there?");
+
+        after = (await f.ThreadEventsAsync(thread)).Skip(before).ToList();
+        after.OfType<TurnQueued>().ShouldHaveSingleItem().Agent.ShouldBe("sage");
+        after.OfType<AgentEngaged>().ShouldHaveSingleItem().Agent.ShouldBe("sage");
+        after.OfType<TurnCompleted>().ShouldHaveSingleItem();
+        var now = await ThreadAsync(thread);
+        now.Engaged.Keys.ShouldBe(["jules", "sage"], ignoreOrder: true);
+        now.Dismissed.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_agent_whose_listening_drifted_out_on_the_only_persons_message_is_listening_again_and_runs()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.CreateAgentAsync(fam.Jeff, id: "sage", provider: "fake", displayName: "Sage");
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Just Jeff", [fam.Jeff], ["jules", "sage"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        f.Model.SendMessage = _ => null; // both pass, so nothing resets the drift count
+        f.Host.Services.GetRequiredService<Meshstead.Addressing.EngagementSettings>().DriftMessages = 1;
+
+        await f.PostAndWaitAsync(fam.Jeff, thread, "Hey guys.");
+        await f.PostAndWaitAsync(fam.Jeff, thread, "and what do you think?");
+        await f.PostAndWaitAsync(fam.Jeff, thread, "anyone?");
+
+        var events = await f.ThreadEventsAsync(thread);
+        events.OfType<AgentDisengaged>().Select(e => e.Reason).Distinct().ShouldBe([DisengageReason.Drift], "the drift setting ended their listening");
+        events.OfType<AgentDisengaged>().Select(e => e.Agent).Distinct().Order().ShouldBe(["jules", "sage"]);
+        events.OfType<TurnSkipped>().ShouldBeEmpty("an agent ended on a message is engaged again by it, so its turn is not skipped as not-engaged");
+        events.OfType<TurnPassed>().Count().ShouldBe(6);
+        f.Model.Calls.Count.ShouldBe(6);
+        (await ThreadAsync(thread)).Engaged.Keys.ShouldBe(["jules", "sage"], ignoreOrder: true);
+    }
+
     [Fact]
     public async Task at_mention_runs_a_required_turn_and_engages()
     {

@@ -59,7 +59,7 @@ public static class PostMessageEndpoint
         var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
         var agents = room.Agents.Select(a => new RoomAgent(a, names.Agent(a))).ToList();
         var otherPeople = room.People.Where(p => p != caller.Id).Select(names.Person).ToList();
-        var decision = Meshstead.Addressing.Addressing.Decide(text, room.Kind, agents, otherPeople, thread.Engaged, now, engagement);
+        var decision = Meshstead.Addressing.Addressing.Decide(text, room.Kind, agents, otherPeople, thread.Engaged, now, engagement, dismissed: thread.Dismissed);
 
         var cascade = new OutgoingMessages { new BroadcastMessage(posted.MessageId) };
         foreach (var ending in decision.Ended)

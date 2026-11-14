@@ -15,14 +15,16 @@ public sealed record AddressingDecision(IReadOnlyList<Ending> Ended, IReadOnlyLi
 /// When the speaker is the only person in a shared room and names no agent, every agent in the room gets a turn
 /// and starts listening in the thread (an optional turn runs only while its agent is listening; one already
 /// listening is left as it is). Nobody else is there for the message to be meant for, and the agents settle between
-/// themselves who answers. With exactly one agent due a turn, that turn is required.
+/// themselves who answers. With exactly one agent due a turn, that turn is required. An agent a person sent away
+/// is left out of this until someone names it again.
 /// </summary>
 public static class Addressing
 {
     private static readonly AddressingDecision Nothing = new([], [], []);
 
     public static AddressingDecision Decide(string text, RoomKind kind, IReadOnlyList<RoomAgent> agents, IReadOnlyCollection<string> otherPeopleNames,
-        IReadOnlyDictionary<string, Engagement> engaged, DateTimeOffset now, EngagementSettings settings)
+        IReadOnlyDictionary<string, Engagement> engaged, DateTimeOffset now, EngagementSettings settings,
+        IReadOnlyCollection<string>? dismissed = null)
     {
         if (kind == RoomKind.Private)
             return agents.Count == 0 ? Nothing : new([], [], [new PlannedTurn(agents[0].Id, TurnMode.Required, false)]);
@@ -64,7 +66,8 @@ public static class Addressing
         var engage = ordered.Select(n => n.Agent.Id).ToList();
         if (otherPeopleNames.Count == 0 && named.Count == 0 && agents.Count > 0)
         {
-            var everyone = agents.Select(a => a.Id).Distinct().Order(StringComparer.Ordinal).ToList();
+            // Room.Agents holds each id once (both writers de-duplicate). A sent-away agent stays out until someone names it.
+            var everyone = agents.Select(a => a.Id).Where(id => dismissed?.Contains(id) != true).Order(StringComparer.Ordinal).ToList();
             turns = everyone.Select(id => new PlannedTurn(id, TurnMode.Optional, false)).ToList();
             engage = everyone.Where(id => !listening.Contains(id)).ToList();
         }

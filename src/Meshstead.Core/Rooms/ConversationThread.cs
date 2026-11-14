@@ -20,6 +20,11 @@ public sealed class ConversationThread
     public Guid? ActiveTurn { get; set; }
     /// <summary>Agents listening in this thread, by agent id.</summary>
     public Dictionary<string, Engagement> Engaged { get; set; } = [];
+    /// <summary>
+    /// Agents a person sent away (<see cref="DisengageReason.Dismissed"/>) and nobody has named since: a sole person's untagged
+    /// message does not bring them back. Idle and drift endings are not in it. Empty on a snapshot stored before this field.
+    /// </summary>
+    public HashSet<string> Dismissed { get; set; } = [];
     /// <summary>The latest queued trigger message per agent (the debounce's "newest").</summary>
     public Dictionary<string, Guid> LastQueued { get; set; } = [];
     /// <summary>Tool calls waiting on a person, keyed <see cref="TurnStepRecord.CallKey"/>; they leave when decided or when their turn ends.</summary>
@@ -100,10 +105,17 @@ public sealed class ConversationThread
             PendingApprovals.Remove(key);
     }
 
-    public void Apply(AgentEngaged e) =>
+    public void Apply(AgentEngaged e)
+    {
         Engaged[e.Agent] = new Engagement { EngagedAt = e.At, LastActivity = e.At, PeopleMessagesSince = 0 };
+        Dismissed.Remove(e.Agent); // naming the agent again brings it back
+    }
 
-    public void Apply(AgentDisengaged e) => Engaged.Remove(e.Agent);
+    public void Apply(AgentDisengaged e)
+    {
+        Engaged.Remove(e.Agent);
+        if (e.Reason == DisengageReason.Dismissed) Dismissed.Add(e.Agent);
+    }
 
     public void Apply(TurnQueued e) => LastQueued[e.Agent] = e.TriggerMessageId;
 

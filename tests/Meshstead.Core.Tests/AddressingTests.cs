@@ -12,8 +12,8 @@ public class AddressingTests
     private static readonly RoomAgent Sage = new("sage", "Sage");
 
     private static AddressingDecision InSharedRoom(string text, IReadOnlyDictionary<string, Engagement>? engaged = null,
-        string[]? people = null, RoomAgent[]? agents = null) =>
-        A.Decide(text, RoomKind.Shared, agents ?? [Carlos], people ?? [], engaged ?? new Dictionary<string, Engagement>(), Now, Settings);
+        string[]? people = null, RoomAgent[]? agents = null, string[]? dismissed = null) =>
+        A.Decide(text, RoomKind.Shared, agents ?? [Carlos], people ?? [], engaged ?? new Dictionary<string, Engagement>(), Now, Settings, dismissed);
 
     private static Dictionary<string, Engagement> EngagedCarlos(TimeSpan? ago = null, int since = 0) => new()
     {
@@ -224,9 +224,10 @@ public class AddressingTests
     }
 
     [Fact]
-    public void one_person_room_with_one_listening_agent_must_answer_an_unaddressed_message()
+    public void one_person_room_with_one_listening_agent_gets_a_required_turn_and_is_not_engaged_again()
     {
-        // Nobody else is here to be talked to, so a message that names nobody can only be for the agent.
+        // Nobody else is here to be talked to, so a message that names nobody can only be for the agent. The sole-person rule
+        // decides this (not the listening path, which cannot give anyone a turn here); the agent is already listening, so not engaged again.
         var d = InSharedRoom("Are you listening?", EngagedCarlos(), people: []);
         d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Required, false)]);
         d.Engage.ShouldBeEmpty();
@@ -263,6 +264,41 @@ public class AddressingTests
     }
 
     [Fact]
+    public void alone_a_dismissed_agent_is_left_out_and_the_others_still_get_a_turn()
+    {
+        var d = InSharedRoom("Hey guys.", agents: [Carlos, Sage], dismissed: ["sage"]);
+        d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Required, false)]); // the one due turn is promoted
+        d.Engage.ShouldBe(["carlos"]);
+        d.Ended.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void alone_with_three_agents_one_dismissed_the_other_two_get_optional_turns()
+    {
+        var rex = new RoomAgent("rex", "Rex");
+        var d = InSharedRoom("Hey guys.", agents: [Sage, rex, Carlos], dismissed: ["rex"]);
+        d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, false), new PlannedTurn("sage", TurnMode.Optional, false)]);
+        d.Engage.ShouldBe(["carlos", "sage"]);
+    }
+
+    [Fact]
+    public void alone_with_every_agent_dismissed_nobody_gets_a_turn_and_nobody_is_engaged()
+    {
+        var d = InSharedRoom("Hey guys.", agents: [Carlos, Sage], dismissed: ["carlos", "sage"]);
+        d.Turns.ShouldBeEmpty();
+        d.Engage.ShouldBeEmpty();
+        d.Ended.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void alone_a_dismissed_agent_that_is_named_still_answers()
+    {
+        var d = InSharedRoom("@sage are you there?", agents: [Carlos, Sage], dismissed: ["sage"]);
+        d.Turns.ShouldBe([new PlannedTurn("sage", TurnMode.Required, false)]);
+        d.Engage.ShouldBe(["sage"]);
+    }
+
+    [Fact]
     public void private_room_is_unchanged_by_the_alone_rule()
     {
         var d = A.Decide("Hey guys.", RoomKind.Private, [Carlos, Sage], [], new Dictionary<string, Engagement>(), Now, Settings);
@@ -273,6 +309,27 @@ public class AddressingTests
 
 public class ConversationThreadTests
 {
+    [Fact]
+    public void only_a_dismissal_is_remembered_and_naming_the_agent_clears_it()
+    {
+        var t = new ConversationThread();
+        var by = Guid.NewGuid();
+        t.Apply(new AgentEngaged("carlos", by, Guid.NewGuid(), T0));
+        t.Apply(new AgentEngaged("sage", by, Guid.NewGuid(), T0));
+        t.Apply(new AgentEngaged("rex", by, Guid.NewGuid(), T0));
+
+        t.Apply(new AgentDisengaged("carlos", DisengageReason.Dismissed, by, T0.AddMinutes(1)));
+        t.Apply(new AgentDisengaged("sage", DisengageReason.Idle, null, T0.AddMinutes(60)));
+        t.Apply(new AgentDisengaged("rex", DisengageReason.Drift, null, T0.AddMinutes(2)));
+
+        t.Engaged.ShouldBeEmpty();
+        t.Dismissed.ShouldBe(["carlos"]);
+
+        t.Apply(new AgentEngaged("carlos", by, Guid.NewGuid(), T0.AddMinutes(3)));
+        t.Dismissed.ShouldBeEmpty();
+        t.Engaged.ShouldContainKey("carlos");
+    }
+
     private static readonly DateTimeOffset T0 = new(2026, 11, 10, 18, 0, 0, TimeSpan.Zero);
 
     private static MessagePosted Post(AuthorKind kind, string author, DateTimeOffset at) =>
