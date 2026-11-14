@@ -125,6 +125,48 @@ public class AddressingApiTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_thread_saved_before_dismissals_were_remembered_loads_with_none_and_still_works()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.CreateAgentAsync(fam.Jeff, id: "sage", provider: "fake", displayName: "Sage");
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Just Jeff", [fam.Jeff], ["jules", "sage"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+        f.Model.SendMessage = _ => null;
+        await f.PostAndWaitAsync(fam.Jeff, thread, "Hey guys.");
+        await SendAwayAsync(fam.Jeff, thread, "sage");
+        (await ThreadAsync(thread)).Dismissed.ShouldBe(["sage"]); // it is there before
+        // Strip the field from the stored snapshot, as one saved before it existed would be.
+        var store = f.Host.DocumentStore();
+        await using (var session = store.LightweightSession())
+        {
+            session.QueueSqlCommand($"update {store.Options.DatabaseSchemaName}.mt_doc_conversationthread set data = data - 'Dismissed' where id = '{thread}'");
+            await session.SaveChangesAsync();
+        }
+
+        var loaded = await ThreadAsync(thread);
+        loaded.Dismissed.ShouldNotBeNull().ShouldBeEmpty();
+        loaded.Engaged.Keys.ShouldBe(["jules"]);
+        await using (var session = store.LightweightSession())
+        {
+            var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(thread);
+            stream.Aggregate!.Dismissed.ShouldNotBeNull().ShouldBeEmpty();
+        }
+
+        // A post works; the old dismissal is forgotten, so both agents get a turn.
+        var before = (await f.ThreadEventsAsync(thread)).Count;
+        await f.PostAndWaitAsync(fam.Jeff, thread, "anything else?");
+        var after = (await f.ThreadEventsAsync(thread)).Skip(before).ToList();
+        after.OfType<TurnQueued>().Select(q => q.Agent).ShouldBe(["jules", "sage"]);
+        after.OfType<TurnSkipped>().ShouldBeEmpty();
+
+        // And a new Send away is saved.
+        await SendAwayAsync(fam.Jeff, thread, "sage");
+        var saved = await ThreadAsync(thread);
+        saved.Dismissed.ShouldBe(["sage"]);
+        saved.Engaged.Keys.ShouldBe(["jules"]);
+    }
+
+    [Fact]
     public async Task an_agent_whose_listening_drifted_out_on_the_only_persons_message_is_listening_again_and_runs()
     {
         var fam = await f.FamilyAsync(provider: "fake");
