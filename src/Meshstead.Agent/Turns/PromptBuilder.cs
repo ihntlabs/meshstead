@@ -5,6 +5,7 @@ using Microsoft.Extensions.AI;
 using Meshstead.Agents;
 using Meshstead.Product;
 using Meshstead.Rooms;
+using Meshstead.Tools;
 
 namespace Meshstead.Turns;
 
@@ -156,6 +157,8 @@ public static partial class PromptBuilder
 
     private const int MaxMates = 12;
     private const int MaxTools = 8;
+    // The same limit as Names.MaxLength (Meshstead.Web, Setup/Names.cs), which this project cannot reference. If that one
+    // is ever raised, a valid long name is cut in the roster; if it is lowered, nothing changes. Drift only cuts more, never less.
     private const int MaxNameLength = 100;
 
     /// <summary>
@@ -196,11 +199,15 @@ public static partial class PromptBuilder
         return string.Join("\n", lines);
     }
 
-    /// <summary>The text on one line, and cut to its first <c>max - 1</c> characters plus <c>…</c> when it is longer than <paramref name="max"/>.</summary>
+    /// <summary>
+    /// The text on one line, and cut to its first <c>max - 1</c> characters plus <c>…</c> when it is longer than
+    /// <paramref name="max"/>. The cut never falls between the halves of a surrogate pair (<see cref="TextCuts.End"/>), so it
+    /// then keeps one character fewer.
+    /// </summary>
     private static string Capped(string? text, int max)
     {
         var line = OneLine(text);
-        return line.Length > max ? line[..(max - 1)] + "…" : line;
+        return line.Length > max ? line[..TextCuts.End(line, max - 1)] + "…" : line;
     }
 
     /// <summary>The text closed with a full stop, unless it already ends a sentence (or was cut, which ends in <c>…</c>).</summary>

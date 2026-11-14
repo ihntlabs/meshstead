@@ -30,4 +30,37 @@ public class RoomMatesTests
 
         mates.ShouldHaveSingleItem().Tools.ShouldBe(["terminal", "web_fetch"]);
     }
+
+    [Fact]
+    public void a_mates_tools_are_ordered_whatever_order_they_are_stored_in()
+    {
+        var self = Agent("self");
+        var other = Agent("ada", "web_fetch", "artifact_read", "terminal", "Zed");
+
+        var mates = RoomMates.From(self, [other], ["web_fetch", "artifact_read", "terminal", "Zed"], []);
+
+        mates.ShouldHaveSingleItem().Tools.ShouldBe(["Zed", "artifact_read", "terminal", "web_fetch"]);
+    }
+
+    [Fact]
+    public void a_mate_carries_its_id_name_and_role_and_nothing_else_of_the_agent()
+    {
+        var self = Agent("self");
+        var other = new AgentDefinition
+        {
+            Id = "ada", DisplayName = "Ada Lovelace", Role = "Reviews pull requests", Soul = "SOUL-MARKER",
+            Provider = "provider-marker", Model = "model-marker", Tools = ["terminal"],
+        };
+
+        var mate = RoomMates.From(self, [self, other], ["terminal"], []).ShouldHaveSingleItem();
+
+        mate.Id.ShouldBe("ada");
+        mate.DisplayName.ShouldBe("Ada Lovelace");
+        mate.Role.ShouldBe("Reviews pull requests");
+        mate.Tools.ShouldBe(["terminal"]);
+        var everything = System.Text.Json.JsonSerializer.Serialize(mate);
+        foreach (var marker in new[] { "SOUL-MARKER", "provider-marker", "model-marker" })
+            everything.ShouldNotContain(marker);
+    }
 }
+
