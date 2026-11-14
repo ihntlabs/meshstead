@@ -274,7 +274,7 @@ The copy rules:
 - **Last agent.** When there are parts and **every** part comes from rule 2 (no mate has answered, is queued or is working), append `" You are the last agent with a turn on this message."`. This is the "after you" backstop. It is a harness fact, computed from `OnTrigger` and history.
 
 **Exact `QuietRule`:**
-> `Call stay_quiet when the message is for another agent, by name or because it plainly fits another agent's role better than yours, or when another agent has already covered it: don't repeat what they said or just agree with it. Speak when it is for you, when you can add something they need that hasn't been said, or when it is meant for one of you and every other agent with a turn on it has stayed quiet.`
+> `Call stay_quiet when the message is for another agent, by name or because it plainly fits another agent's role better than yours, or when it asks something another agent has already answered: don't repeat what they said or just agree with it. A message to everyone (a greeting, 'hey guys', 'anyone') is for each of you: answer it in your own voice even if another agent already has. Speak when it is for you, when you can add something they need that hasn't been said, or when it is meant for one of you and every other agent with a turn on it has stayed quiet.`
 
 **Exact `NamedQuietNote`** (only when `namedPlainly`):
 > ` You were named in it: if it is asking you, answer your part even if another agent has answered theirs.`
@@ -299,6 +299,7 @@ With no mates, it stays byte-identical to today. `ListeningExample` is the same 
     - optional with mates: the tail ends with `QuietRule`;
     - optional and `namedPlainly` with mates: the tail ends with `QuietRule + NamedQuietNote`;
     - optional without mates: equal to today's text, so the existing `the_listening_note_rides_in_the_tail_on_optional_turns` assertions still hold.
+  - `the_quiet_rule_says_a_message_to_everyone_is_for_each_agent`: `QuietRule` contains `"A message to everyone"` and `"even if another agent already has"`, and the clause that tells an agent to stay quiet for "already answered" comes before it (a greeting is not "covered" by the first reply). Mutation: delete the sentence from `QuietRule`; the test goes red. Owner's rule (2026-11-13): "Hey guys" is answered by both; a role-specific question by the best-fit agent only.
   - `AddressingTests`, two characterisation tests that pin `Addressing.cs:55` for the bare-name case. Both pass today.
     - `engaged_agent_stays_out_when_another_agent_is_named_plainly`. `"Sage, what do you think"`, with Carlos engaged, agents `[Carlos, Sage]` and `people: ["Amanda"]`, gives `[new PlannedTurn("sage", TurnMode.Optional, true)]`.
     - `alone_with_two_agents_a_plainly_named_one_must_answer_and_the_listener_stays_out`. The same text with no other people gives `[new PlannedTurn("sage", TurnMode.Required, true)]`. The single due turn is promoted (`Addressing.cs:61-62`; `InSharedRoom` defaults `people` to `[]`, `AddressingTests.cs:14-16`).
