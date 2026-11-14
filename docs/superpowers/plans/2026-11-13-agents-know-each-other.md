@@ -432,8 +432,9 @@ Setup:
 - Engage both by sending "@bill @scout hello".
 
 Then:
+0. "Hey guys." Expected: BOTH answer, each in its own voice (a message to everyone is for each agent).
 1. "Who is best suited for research?" Expected: one answer, naming Scout from its role. The other agent stays quiet, or adds only something new.
-2. "Do you know each other's roles?" Expected: both quote the roster. Neither says "inference".
+2. "Do you know each other's roles?" Expected: whoever answers quotes the roster (the other may stay quiet rather than repeat it). Nobody says "inference".
 3. "Scout, can you look into X?" Expected: only Scout gets a turn (Addressing). Bill says nothing.
 4. A question that fits neither agent well ("What's 17 × 23?"). Expected: exactly one answer. The later agent may answer because the earlier one stayed quiet. If **neither** answers, that is the "after you" failure: report it.
 5. Five more unaddressed questions, split between the two roles. Expected: mostly one reply each.
