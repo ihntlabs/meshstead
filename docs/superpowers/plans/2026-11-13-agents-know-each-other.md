@@ -83,7 +83,7 @@ The owner asked for two things:
   - role: 160 characters, so a longer one becomes its first 159 plus `…`, with no full stop added after the `…`;
   - display name: 100 characters (`Names.MaxLength`), so a longer one becomes 99 plus `…`;
   - tools: 8 names, then ` and N more`;
-  - roster: 12 agents, then `- …and 1 more agent.` or `- …and N more agents.`; the "On this message" line shows the first 12 mates by id with no tail (a tail inside a semicolon sentence would be malformed), and its two facts (the last-agent sentence, "No other agent is answering this message.") are computed over EVERY mate, not just the 12 shown.
+  - roster: 12 agents, then `- …and 1 more agent.` or `- …and N more agents.`; the "On this message" line shows the first 12 parts by mate id (mates left out by rule 5 use no slot) with no tail (a tail inside a semicolon sentence would be malformed), and its two facts (the last-agent sentence, "No other agent is answering this message.") are computed over EVERY mate, not just the 12 shown.
   - Format characters (`\p{Cf}`) are refused in a role at the API (Task 1). The builder does not strip them, which is the same as for display names today. That gap is recorded and accepted.
 - **Deterministic tail.** Mates are ordered by agent id, ordinal, and tools ordinal. `RoomMates.From`, `OthersNote` and `OnThisMessage` each sort by id themselves. The same inputs give the same bytes, whatever order they come in.
 - **Wire and stored compatibility.**
@@ -261,7 +261,7 @@ The copy rules:
   - `public const string PromptBuilder.NamedQuietNote`;
   - `public static string PromptBuilder.ListeningExample`, which Task 5 uses.
 
-**Rules for each mate.** Take the first 12 mates in id order, the same cap as the roster; `OnThisMessage` sorts them itself. For each, the first rule that applies:
+**Rules for each mate.** Judge EVERY mate (sorted by id; `OnThisMessage` sorts them itself) and show the first 12 parts in id order (mates left out by rule 5 use no slot, so the line is never an empty `On this message: .`); the two facts below cover every mate. (Shipped as a ruling in Task 3's fix round.) For each, the first rule that applies:
 1. **Answered.** History holds a message with `AuthorKind.Agent`, `AuthorId == mate.Id` and `InReplyTo == TriggerId`. The part is `"{name} has already answered it (above)"`. This is decided from history, not from status, so a reply this audience cannot see is never claimed.
 2. **Status `Passed`:** `"{name} chose to stay quiet"`.
 3. **Status `Queued`:** `"{name} has not had its turn on it yet"`. This turn holds the thread, so a queued turn runs later (`ThreadClaim.cs:114-123`). A queued turn may still be Required, or may be skipped as superseded (`:125-137`), so the copy promises nothing more.
@@ -299,7 +299,7 @@ With no mates, it stays byte-identical to today. `ListeningExample` is the same 
     - optional with mates: the tail ends with `QuietRule`;
     - optional and `namedPlainly` with mates: the tail ends with `QuietRule + NamedQuietNote`;
     - optional without mates: equal to today's text, so the existing `the_listening_note_rides_in_the_tail_on_optional_turns` assertions still hold.
-  - `the_quiet_rule_says_a_message_to_everyone_is_for_each_agent`: `QuietRule` contains `"A greeting or a message to everyone"`, `"even if another agent already has"` and `"A question to anyone"` (checked case-sensitively), and the clause that tells an agent to stay quiet for "already answered" comes before it (a greeting is not "covered" by the first reply). Mutation: delete the sentence from `QuietRule`; the test goes red. Owner's rule (2026-11-13): "Hey guys" is answered by both; a role-specific question by the best-fit agent only.
+  - `the_quiet_rule_says_a_message_to_everyone_is_for_each_agent_and_a_question_to_anyone_has_one_answer`: `QuietRule` contains `"A greeting or a message to everyone"`, `"even if another agent already has"` and `"A question to anyone"` (checked case-sensitively), and the clause that tells an agent to stay quiet for "already answered" comes before it (a greeting is not "covered" by the first reply). Mutation: delete the sentence from `QuietRule`; the test goes red. Owner's rule (2026-11-13): "Hey guys" is answered by both; a role-specific question by the best-fit agent only.
   - `AddressingTests`, two characterisation tests that pin `Addressing.cs:55` for the bare-name case. Both pass today.
     - `engaged_agent_stays_out_when_another_agent_is_named_plainly`. `"Sage, what do you think"`, with Carlos engaged, agents `[Carlos, Sage]` and `people: ["Amanda"]`, gives `[new PlannedTurn("sage", TurnMode.Optional, true)]`.
     - `alone_with_two_agents_a_plainly_named_one_must_answer_and_the_listener_stays_out`. The same text with no other people gives `[new PlannedTurn("sage", TurnMode.Required, true)]`. The single due turn is promoted (`Addressing.cs:61-62`; `InSharedRoom` defaults `people` to `[]`, `AddressingTests.cs:14-16`).
@@ -495,7 +495,7 @@ Each finding was checked against the cited source before it was applied.
    - the display name is capped at 100 in the builder (`Setup/Names.cs:6`);
    - the overflow line uses the singular "1 more agent".
 9. The `OnTrigger` load keeps only records with this thread and trigger. It is marked as a defensive second check with no test.
-10. `OnThisMessage` takes the same first 12 mates.
+10. `OnThisMessage` shows the first 12 parts by mate id (rule 5 mates use no slot), with no tail; its facts cover every mate.
 11. `\p{Cf}` is refused in a role at the API, with two theory rows and a mutation. The builder does not strip it, the same as for display names today. That is recorded in Global Constraints.
 12. Drift: added to Risks (3) and to the manual script.
 13. Manual script timing: it now runs after Task 5, with the `PUT` route for running it after Task 4 alone.
