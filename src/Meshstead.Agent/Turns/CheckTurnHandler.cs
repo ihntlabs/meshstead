@@ -60,6 +60,6 @@ public static class CheckTurnHandler
         // Announcing needs where the turn was, not who it was for: every send checks the room's members itself.
         if (await TurnLoader.NoticeContextAsync(store, record, ct) is not { } ctx) return;
 
-        await TurnNotices.InterruptedAsync(notifier, logger, [new InterruptedTurn(record.Id, record.Agent, record.Mode)], _ => ctx, agentNames);
+        await TurnNotices.InterruptedAsync(notifier, logger, [new InterruptedTurn(record.Id, record.Agent)], _ => ctx, agentNames);
     }
 }

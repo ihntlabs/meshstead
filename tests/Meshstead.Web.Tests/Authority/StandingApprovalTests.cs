@@ -646,15 +646,19 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        await AlwaysAsync(fam.Amanda, fam.GThread, "@jules look it up", Fetch("c1", OnC));
+        var (_, ruled) = await AlwaysAsync(fam.Amanda, fam.GThread, "@jules look it up", Fetch("c1", OnC));
 
-        // Nobody names jules: a listening turn, which nobody asked for.
-        var turn = LatestTurn(await AskAsync(fam.Amanda, fam.GThread, "anyone know a link?", new FakeStep(Calls: [Fetch("c1", OnC2)]), new FakeStep("Never mind.")));
+        // Nobody names jules: a listening turn. Amanda's rule would cover the call, but rules are for turns named with @ (G6):
+        // the call is put to her on a card instead, and the rule is not used.
+        var turn = LatestTurn(await AskAsync(fam.Amanda, fam.GThread, "anyone know a link?", new FakeStep(Calls: [Fetch("c1", OnC2)])));
 
-        turn.OfType<ApprovalRequested>().ShouldBeEmpty();
+        turn.OfType<TurnStarted>().ShouldHaveSingleItem().Mode.ShouldBe(TurnMode.Optional);
+        var asked = turn.OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        (asked.Owner, asked.Tool, asked.Target, asked.StandingKey).ShouldBe((fam.Amanda, ruled.Tool, ruled.Target, ruled.StandingKey),
+            "the premise: the rule's own tool, target and key");
         turn.OfType<ApprovalDecided>().ShouldBeEmpty();
-        var declined = turn.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        (declined.Outcome, declined.Content).ShouldBe((ToolOutcome.Denied, Approvals.OptionalTurn));
+        turn.OfType<ToolCallCompleted>().ShouldBeEmpty();
+        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().CallId.ShouldBe("c1");
         Fetches(OnC2).ShouldBe(0);
     }
 

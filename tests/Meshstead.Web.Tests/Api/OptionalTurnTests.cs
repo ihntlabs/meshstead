@@ -186,7 +186,7 @@ public class OptionalTurnTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task at_the_step_limit_stay_quiet_with_text_is_silent_and_keeps_the_text()
+    public async Task at_the_step_limit_stay_quiet_fails_the_turn_and_keeps_the_text()
     {
         var fam = await EngagedAsync("echo_tool");
         Settings.MaxSteps = 1;
@@ -196,9 +196,12 @@ public class OptionalTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
+        // A listening turn at the limit has used tools: no answer then fails it, as a named turn's would. Nothing is posted,
+        // and the text is kept on the step.
         (await f.AgentMessagesAsync(fam.GThread)).Count.ShouldBe(1);
         var events = await f.ThreadEventsAsync(fam.GThread);
-        events.OfType<TurnPassed>().ShouldHaveSingleItem();
+        events.OfType<TurnPassed>().ShouldBeEmpty();
+        events.OfType<TurnFailed>().ShouldHaveSingleItem().Reason.ShouldBe("step limit: no answer after 1 tool steps");
         events.OfType<TurnStepDecided>().Last().UnpostedText.ShouldBe("hmm, not mine");
     }
 
@@ -255,7 +258,7 @@ public class OptionalTurnTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task optional_failure_reaches_admins_only()
+    public async Task a_listening_failure_is_told_to_everyone_without_the_detail()
     {
         var fam = await EngagedAsync();
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);     // admin
@@ -266,9 +269,14 @@ public class OptionalTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
+        // As a named turn's: the plain message to everyone, the provider's own error to admins only. (A client shows it only
+        // for a turn it has a bubble for, so a listener that fails before any tool still shows nothing.)
         var toJeff = await jeff.WaitForAsync((n, _) => n == "turnFailed");
+        toJeff.GetProperty("message").GetString().ShouldBe("Jules couldn't answer just now — try again.");
         toJeff.GetProperty("detail").GetString().ShouldNotBeNull().ShouldContain("fake provider exploded");
-        amanda.Received.Select(r => r.Name).ShouldNotContain("turnFailed");
+        var toAmanda = await amanda.WaitForAsync((n, _) => n == "turnFailed");
+        toAmanda.GetProperty("message").GetString().ShouldBe("Jules couldn't answer just now — try again.");
+        toAmanda.TryGetProperty("detail", out _).ShouldBeFalse("the provider's own error is for admins");
     }
 
     [Fact]

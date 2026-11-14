@@ -69,7 +69,6 @@ public sealed record ApprovalOutcome(ApprovalAnswer Answer, PendingApproval? App
 /// </summary>
 public static class Approvals
 {
-    public const string OptionalTurn = "This needs approval, and nobody asked for this turn. Tell the person to mention you with @ and your id: then you can ask them to approve it.";
     public const string SomeoneElses = "This belongs to someone else.";
     public const string NobodyInTime = "Nobody approved this in time.";
     public const string Expired = "expired";
@@ -310,12 +309,13 @@ public static class Approvals
 
 /// <summary>
 /// A call that must be approved before it runs. Declined at once in a listening turn whose agent was sent away
-/// (<see cref="ConversationThread.SentAway"/>, before anything else), in a turn nobody asked for (optional), when the
-/// speaker has left the room (checked again under the thread lock), and when it acts on a person's things that are
-/// not the speaker's. Then, when an earlier card of the same turn was allowed for the turn with this call's tool, target
-/// and turn key, and its asker may still approve this one, it is granted at once ("turn-allowance"), with no card; or else,
-/// when the asker has an active standing rule for its tool, target and standing key, and may still approve it, it is
-/// granted by that rule ("standing-rule"), with no card. Otherwise the approval is put to the people in the room:
+/// (<see cref="ConversationThread.SentAway"/>, before anything else), when the speaker has left the room (checked again
+/// under the thread lock), and when it acts on a person's things that are not the speaker's. A listening turn is otherwise
+/// asked as a named one is: its card goes to its speaker, the author of the message it answers. Then, when an earlier card of
+/// the same turn was allowed for the turn with this call's tool, target and turn key, and its asker may still approve this
+/// one, it is granted at once ("turn-allowance"), with no card; or else, for a named (Required) turn only, when the asker has
+/// an active standing rule for its tool, target and standing key, and may still approve it, it is granted by that rule
+/// ("standing-rule"), with no card. Otherwise the approval is put to the people in the room:
 /// the call is marked waiting, its expiry is scheduled, and when nothing else is still running the turn parks,
 /// letting go of the thread. The target is the one the tool found on the server, never what the model said.
 /// </summary>
@@ -367,7 +367,6 @@ public static class ToolApprovalNeededHandler
             var refusal =
                 // First, before any cover: a listening turn whose agent was sent away is put no card and covered by nothing.
                 thread.SentAway(record) ? Approvals.SentAway
-                : record.Mode != TurnMode.Required ? Approvals.OptionalTurn
                 : cannot is not null ? cannot
                 // Before any cover is looked up: an allowance or a standing rule never sends a call in an archived room, or one being deleted.
                 : room is { Archived: true } ? Approvals.RoomArchived
@@ -392,8 +391,10 @@ public static class ToolApprovalNeededHandler
                 : msg.TurnKey is { } turnKey
                   && record.Allowances.FirstOrDefault(a => a.Tool == call.Tool && a.Target == msg.Target && a.Key == turnKey) is { } allowance
                     ? new Cover(allowance.GrantedBy, ApprovalModes.TurnAllowance, turnKey, null)
-                // Looked up by the turn's asker, so a rule approves only its owner's own calls.
+                // Looked up by the turn's asker, so a rule approves only its owner's own calls. Only on a named turn: "always" was
+                // given for an agent named with @, so a listening turn gets a card instead (an untagged "ok" never reaches a rule).
                 : msg.StandingKey is { } standingKey
+                  && (record.Mode ?? TurnMode.Required) == TurnMode.Required
                   && await StandingRules.FindAsync(session, thread.OrgId, record.Speaker, call.Tool, msg.Target, standingKey, ct) is { } rule
                     ? new Cover(record.Speaker, ApprovalModes.StandingRule, standingKey, rule.Id)
                 : null;
@@ -539,12 +540,11 @@ public static class ResumeTurnHandler
         {
             logger.LogWarning("Turn {TurnId} cannot go on after its approvals: {Reason}", cmd.TurnId, cannot);
             if (notice is not null)
-                await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(notice, TurnNotices.FailureMessage("The agent"), cannot,
-                    everyone: record?.Mode == TurnMode.Required));
+                await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(notice, TurnNotices.FailureMessage("The agent"), cannot));
             return [];
         }
 
-        await TurnNotices.NotifyAsync(logger, () => notifier.TurnStarted(loaded!.Context));
+        await TurnNotices.NotifyAsync(logger, () => notifier.TurnStarted(loaded!.Context, listening: record?.Mode == TurnMode.Optional));
         return [];
     }
 }

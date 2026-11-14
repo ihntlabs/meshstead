@@ -425,7 +425,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_listening_turn_is_not_offered_terminal()
+    public async Task a_listening_turn_is_offered_terminal_as_a_named_turn_is()
     {
         var fam = await FamilyAsync();
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
@@ -434,11 +434,9 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
-        // The turn that was asked is offered both; the one that was only listening, neither.
+        // An engaged agent's listening turn is offered what the named turn was, and the two signals; it chose to stay quiet.
         f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe([.. AgentTools, "artifact_read"], ignoreOrder: true);
-        var listening = f.Model.OfferedTools[1].Select(t => t.Name).ToList();
-        listening.ShouldNotContain("terminal");
-        listening.ShouldNotContain("execute_code");
+        f.Model.OfferedTools[1].Select(t => t.Name).ShouldBe([.. AgentTools, "artifact_read", "send_message", "stay_quiet"], ignoreOrder: true);
         Sandbox.Runs.ShouldBeEmpty();
     }
 

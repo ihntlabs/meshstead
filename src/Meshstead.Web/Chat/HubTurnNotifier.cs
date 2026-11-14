@@ -21,8 +21,11 @@ namespace Meshstead.Web.Chat;
 /// </summary>
 public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry registry, IDocumentStore store, EngagementSettings engagement, TimeProvider clock, RoomMembershipCache membership) : ITurnNotifier
 {
-    public Task TurnStarted(TurnContext ctx) =>
-        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnStarted", new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value });
+    /// <summary>A turn's bubble, to current room members. A listening turn's says so (<c>listening: true</c>); a named one's has no such field.</summary>
+    public Task TurnStarted(TurnContext ctx, bool listening = false) =>
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnStarted", listening
+            ? new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value, listening = true }
+            : new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value });
 
     /// <summary>
     /// The only send that uses the cached membership: a reply streams many deltas, and loading the
@@ -78,11 +81,8 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });
 
-    /// <summary>
-    /// Everyone gets the plain message; admins also get the provider's own error, to fix it. With
-    /// <paramref name="everyone"/> false (an optional turn nobody asked for) only admins hear of it.
-    /// </summary>
-    public async Task TurnFailed(TurnContext ctx, string userMessage, string detail, bool everyone = true)
+    /// <summary>Everyone gets the plain message; admins also get the provider's own error, to fix it.</summary>
+    public async Task TurnFailed(TurnContext ctx, string userMessage, string detail)
     {
         HashSet<PersonId> admins;
         await using (var q = store.QuerySession())
@@ -93,9 +93,8 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
                 .Select(id => new PersonId(id))
                 .ToHashSet();
 
-        if (everyone)
-            await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => !admins.Contains(p), "turnFailed",
-                new { turnId = ctx.Turn.Value, message = userMessage });
+        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => !admins.Contains(p), "turnFailed",
+            new { turnId = ctx.Turn.Value, message = userMessage });
         await SendAsync(ctx.Thread.Value, ctx.Room.Value, admins.Contains, "turnFailed",
             new { turnId = ctx.Turn.Value, message = userMessage, detail });
     }

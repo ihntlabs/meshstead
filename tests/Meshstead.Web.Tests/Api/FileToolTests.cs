@@ -393,7 +393,7 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_listening_turn_may_read_but_is_not_offered_write_file()
+    public async Task a_listening_turn_is_offered_write_file_as_a_named_turn_is()
     {
         var fam = await FamilyAsync();
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
@@ -402,11 +402,9 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
+        // An engaged agent's listening turn may change files too: it is offered what the named turn was, and the two signals.
         f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe([.. AgentTools, "artifact_read"], ignoreOrder: true);
-        var listening = f.Model.OfferedTools[1].Select(t => t.Name).ToList();
-        listening.ShouldContain("read_file");
-        listening.ShouldContain("list_files");
-        listening.ShouldNotContain("write_file");
+        f.Model.OfferedTools[1].Select(t => t.Name).ShouldBe([.. AgentTools, "artifact_read", "send_message", "stay_quiet"], ignoreOrder: true);
     }
 
     [Fact]

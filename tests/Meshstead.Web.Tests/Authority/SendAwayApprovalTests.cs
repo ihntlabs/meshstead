@@ -12,9 +12,9 @@ namespace Meshstead.Web.Tests.Authority;
 
 /// <summary>
 /// Send away is the stop, and it holds while a listening turn waits on a card (plan v5, Task 2): Send away withdraws the agent's
-/// cards, a grant pressed after it is a decline, and no card is asked after it. A listening turn cannot park on a card yet (its
-/// cards are refused until Task 3), so each turn here is seeded: jules's listening turn in G for Amanda's message, parked on
-/// call c1 of step 1, a card Amanda owns.
+/// cards, a grant pressed after it is a decline, and no card is asked after it. Each turn here is seeded, so that every race is
+/// ordered: jules's listening turn in G for Amanda's message, parked on call c1 of step 1, a card Amanda owns. A real listening
+/// turn parked on a real card is <c>EngagedWorkTests.send_away_stops_a_real_listener_parked_on_a_real_card</c>.
 /// </summary>
 [Collection("meshstead")]
 public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
@@ -231,22 +231,31 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// The control for ask time, live now: a named turn's agent was sent away, and its call is still put to a person (a card, its
-    /// expiry scheduled), not refused. (The lapse control at ask time, a listening turn whose listening lapsed still getting its card,
-    /// can only be written once Task 3 removes the listening-turn refusal.)
+    /// The controls for ask time: Send away stops only a listening turn, and only by a dismissal. A named turn whose agent was sent
+    /// away, and a listening turn whose listening merely lapsed (drift: neither listening nor sent away), are still put a card (its
+    /// expiry scheduled), not refused.
     /// </summary>
-    [Fact]
-    public async Task a_named_turn_whose_agent_was_sent_away_still_gets_its_card()
+    [Theory]
+    [InlineData(NotStopped.NamedTurnSentAway)]
+    [InlineData(NotStopped.ListeningLapsedNotSentAway)]
+    public async Task a_turn_that_send_away_does_not_stop_still_gets_its_card(NotStopped row)
     {
         var fam = await FamilyAsync();
-        var trigger = await f.SeedMessageAsync(fam.GThread, fam.Amanda, "@jules can you tidy up the notes?");
+        var named = row == NotStopped.NamedTurnSentAway;
+        var trigger = await f.SeedMessageAsync(fam.GThread, fam.Amanda, (named ? "@jules " : "") + "can you tidy up the notes?");
         var turn = TurnIds.ForTrigger(trigger, "jules").Value;
         var now = DateTimeOffset.UtcNow;
         await AppendAsync(fam.GThread,
             new AgentEngaged("jules", fam.Amanda, trigger, now),
-            new TurnStarted(turn, fam.Amanda, "jules", trigger, TurnMode.Required, now, Audience: [fam.Jeff, fam.Amanda]),
+            new TurnStarted(turn, fam.Amanda, "jules", trigger, named ? TurnMode.Required : TurnMode.Optional, now, Audience: [fam.Jeff, fam.Amanda]),
             new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, [], now),
-            new AgentDisengaged("jules", DisengageReason.Dismissed, fam.Jeff, now));
+            new AgentDisengaged("jules", named ? DisengageReason.Dismissed : DisengageReason.Drift, named ? fam.Jeff : null, now));
+        await using (var q = f.Query())
+        {
+            var thread = (await q.LoadAsync<ConversationThread>(fam.GThread))!;
+            thread.Dismissed.Contains("jules").ShouldBe(named, "the row's premise");
+            thread.Engaged.ShouldNotContainKey("jules", "the row's premise");
+        }
 
         var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
             new ToolApprovalNeeded(fam.GThread, turn, 1, "c1", "danger_tool can't be undone.", $"person:{fam.Amanda}"));
@@ -279,9 +288,9 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// M1: text-only until Task 3. The turn holds an allowance that covers the call, and its agent is sent away before the card is
-    /// asked: no card, no cover, and the model is told it was sent away. (Today the listening-turn refusal would refuse it too, in
-    /// other words; Task 3 removes that refusal and re-runs this test's mutations where the allowance is live.)
+    /// The turn holds an allowance that covers the call, and its agent is sent away before the card is asked: no card, no cover
+    /// (no <see cref="ExecuteTool"/>), and the model is told it was sent away. The ask-time Send-away check is first in the refusal
+    /// chain, before every cover; with it gone, or after the covers, the allowance would run the call (M1, re-run in Task 3).
     /// </summary>
     [Fact]
     public async Task sent_away_before_the_card_is_asked_gets_no_card()

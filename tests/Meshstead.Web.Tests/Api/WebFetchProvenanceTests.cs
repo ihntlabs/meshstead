@@ -427,7 +427,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_listening_turn_cannot_fetch_a_composed_address()
+    public async Task a_listening_turn_fetches_a_composed_address_once_its_speaker_approves()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: AgentTools);
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
@@ -435,13 +435,18 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
 
         var events = await AskAsync(fam.Amanda, fam.GThread, "anyone know a link?",
             new FakeStep(Calls: [FetchCall("c1", Composed)]),
-            new FakeStep("Never mind."));
+            new FakeStep("Here it is."));
 
-        events.OfType<ApprovalRequested>().ShouldBeEmpty();
-        var declined = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        declined.Outcome.ShouldBe(ToolOutcome.Denied);
-        declined.Content.ShouldBe(Approvals.OptionalTurn);
-        Net.Web.Requests.ShouldBeEmpty();
+        // An address the agent wrote itself waits for the speaker, on a listening turn as on a named one.
+        var asked = events.OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        (asked.Owner, asked.Tool).ShouldBe((fam.Amanda, "web_fetch"));
+        events.OfType<ToolCallCompleted>().ShouldBeEmpty();
+        Net.Web.Requests.ShouldBeEmpty("nothing is fetched before the approval");
+
+        (await DecideAsync(fam.Amanda, fam.GThread, asked, "grant")).ShouldBe(204);
+
+        WasFetched(Net, "c.example", "/collect?d=what+jeff+said").ShouldBeTrue();
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("collected");
     }
 
     [Fact]

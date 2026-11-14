@@ -213,8 +213,7 @@ public static class CompactThreadHandler
                 return;
             }
             if (!failed) return;
-            var optional = record.Mode == TurnMode.Optional;
-            await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, TurnNotices.FailureMessage(agent.DisplayName), reason, everyone: !optional));
+            await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, TurnNotices.FailureMessage(agent.DisplayName), reason));
         }
 
         async Task RetryAsync(string reason, TimeSpan delay)

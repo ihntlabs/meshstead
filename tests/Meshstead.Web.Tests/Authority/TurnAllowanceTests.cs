@@ -586,34 +586,34 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_listening_turn_gets_no_allowance()
+    public async Task a_listening_turn_uses_its_turn_allowance()
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
-        // An allowance this listening turn could never have been given, put on its record while its first call runs
-        // (a listening turn is offered only tools that read, so its card could only ever be web_fetch's).
-        Guid? turn = null;
-        f.Tools.Secret.BeforeRun = async () =>
-        {
-            await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
-            turn = (await session.LoadAsync<ConversationThread>(fam.GThread))!.ActiveTurn;
-            session.Events.Append(fam.GThread, new ApprovalDecided(turn!.Value, 1, "x0", true, fam.Amanda, null, "granted", DateTimeOffset.UtcNow, null,
-                ApprovalModes.Turn, null, "web_fetch", $"person:{fam.Amanda}", WebFetchTool.ComposedTurnKey));
-            await session.SaveChangesAsync();
-        };
-
+        // Amanda's untagged follow-up, a listening turn: its first composed address is put to her, and she allows it for the turn.
         var events = await AskAsync(fam.Amanda, fam.GThread, "anyone know a link?",
-            new FakeStep(Calls: [new FakeCall("c1", "secret_tool", "{}")]),
-            new FakeStep(Calls: [Fetch("c2", OnC)]),
-            new FakeStep("Never mind."));
+            new FakeStep(Calls: [Fetch("c1", OnC)]),
+            new FakeStep(Calls: [Fetch("c2", OnD)]),
+            new FakeStep("Found two."));
+        var asked = Asked(events, "c1");
+        (asked.Owner, asked.TurnKey).ShouldBe((fam.Amanda, WebFetchTool.ComposedTurnKey));
+        events.OfType<TurnStarted>().Single(t => t.TurnId == asked.TurnId).Mode.ShouldBe(TurnMode.Optional);
 
-        (await RecordAsync(turn.ShouldNotBeNull())).Allowances.ShouldBe([new TurnAllowance("web_fetch", $"person:{fam.Amanda}", "composed-urls", fam.Amanda)]);
-        events.OfType<ApprovalRequested>().ShouldBeEmpty();
-        var declined = events.OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
-        declined.Outcome.ShouldBe(ToolOutcome.Denied);
-        declined.Content.ShouldBe(Approvals.OptionalTurn);
-        Net.Web.Requests.ShouldBeEmpty();
+        (await DecideAsync(fam.Amanda, fam.GThread, asked, mode: "turn")).ShouldBe(204);
+
+        // The next composed address runs with no card: the allowance covers it, as on a named turn.
+        Fetched(OnC).ShouldBeTrue();
+        Fetched(OnD).ShouldBeTrue();
+        var after = await f.ThreadEventsAsync(fam.GThread);
+        after.OfType<ApprovalDecided>().Select(d => (d.CallId, d.Granted, d.By, d.Mode)).ShouldBe(
+        [
+            ("c1", true, (Guid?)fam.Amanda, ApprovalModes.Turn),
+            ("c2", true, fam.Amanda, ApprovalModes.TurnAllowance),
+        ]);
+        (await PendingAsync(fam.GThread)).ShouldBeEmpty("no card waits: the allowance granted c2 in the write that asked it");
+        (await RecordAsync(asked.TurnId)).Allowances.ShouldBe([new TurnAllowance("web_fetch", $"person:{fam.Amanda}", "composed-urls", fam.Amanda)]);
+        (await f.AgentMessagesAsync(fam.GThread)).Last().Text.ShouldBe("Found two.");
     }
 
     [Fact]

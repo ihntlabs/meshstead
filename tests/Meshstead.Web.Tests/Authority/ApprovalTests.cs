@@ -649,36 +649,26 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task an_optional_turn_never_asks_for_approval()
+    public async Task an_engaged_listener_asks_its_speaker()
     {
         var fam = await FamilyAsync();
-        // The model is never offered anything but read tools in an optional turn...
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]), new FakeStep(Calls: [new FakeCall("s1", "send_message", """{"text":"no"}""")]));
+        // Amanda's untagged follow-up is a listening turn. It asks for approval as a named turn does: of her, the speaker.
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]));
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "maybe delete it?");
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalRequested>().ShouldBeEmpty();
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
+        var asked = events.OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        (asked.CallId, asked.Tool, asked.Owner, asked.Target).ShouldBe(("c1", "danger_tool", fam.Amanda, $"person:{fam.Amanda}"));
+        asked.Audience.Order().ShouldBe(new[] { fam.Jeff, fam.Amanda }.Order());
+        events.OfType<ToolCallCompleted>().ShouldBeEmpty("the call waits on the card: not refused, not run");
+        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().Owner.ShouldBe(fam.Amanda);
         Tools.Danger.Runs.ShouldBe(0);
 
-        // ...and should a call in one ever need approval, it is declined, never put to a person.
-        var trigger = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "now?");
-        var turn = TurnIds.ForTrigger(trigger, "jules").Value;
-        var now = DateTimeOffset.UtcNow;
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            session.Events.Append(fam.PJThread,
-                new TurnStarted(turn, fam.Jeff, "jules", trigger, TurnMode.Optional, now),
-                new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, [], now));
-            await session.SaveChangesAsync();
-        }
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("s1", "send_message", """{"text":"skipped"}""")]));
+        (await DecideAsync(fam.Amanda, fam.GThread, asked, "grant")).ShouldBe(204);
 
-        await f.Host.InvokeMessageAndWaitAsync(new ToolApprovalNeeded(fam.PJThread, turn, 1, "c1", "danger_tool can't be undone.", $"person:{fam.Jeff}"));
-
-        var events = await f.ThreadEventsAsync(fam.PJThread);
-        events.OfType<ApprovalRequested>().ShouldBeEmpty();
-        var denied = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        denied.Outcome.ShouldBe(ToolOutcome.Denied);
-        denied.Content.ShouldBe("This needs approval, and nobody asked for this turn. Tell the person to mention you with @ and your id: then you can ask them to approve it.");
+        Tools.Danger.Runs.ShouldBe(1);
     }
 
     [Fact]
