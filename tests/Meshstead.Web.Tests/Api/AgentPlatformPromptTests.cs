@@ -21,6 +21,13 @@ public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
             .Select(b => (b.GetProperty("key").GetString()!, b.GetProperty("title").GetString()!, b.GetProperty("text").GetString()!))
             .ToArray();
 
+    // The whole example, with the "This turn" note spelled out here so a typo in the server's text is caught (ShouldBe is exact,
+    // unlike ShouldStartWith/ShouldEndWith, which ignore case), then the "Other agents here" note for the placeholder mate.
+    private static readonly string ExpectedTailExample =
+        "## This turn\nYou are talking with {speaker}. Also here: {others}.\nIt is {date and time} in {zone}, {speaker}'s time zone."
+        + "\n\n"
+        + PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]);
+
     [Fact]
     public async Task shows_the_blocks_that_apply_to_this_agent()
     {
@@ -28,8 +35,7 @@ public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
         var none = await PromptAsync(family.Jeff);
         none.GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("key").GetString()).ShouldBe([PlatformPrompt.CoreKey]);
         Blocks(none).ShouldBe(PlatformPrompt.For([], toolsOffered: false).Select(b => (b.Key, b.Title, b.Text)));
-        none.GetProperty("tailExample").GetString().ShouldStartWith(
-            "## This turn\nYou are talking with {speaker}. Also here: {others}.\nIt is {date and time} in {zone}, {speaker}'s time zone.\n\n## Other agents here\n");
+        none.GetProperty("tailExample").GetString().ShouldBe(ExpectedTailExample);
 
         await f.CreateAgentAsync(family.Jeff, id: "ada", displayName: "Ada", tools: ["terminal", "share_file"]);
         var some = await PromptAsync(family.Jeff, "ada");
@@ -44,8 +50,7 @@ public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
         var family = await f.FamilyAsync();
         var view = await PromptAsync(family.Jeff);
 
-        view.GetProperty("tailExample").GetString().ShouldEndWith(
-            PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]));
+        view.GetProperty("tailExample").GetString().ShouldBe(ExpectedTailExample);
         view.GetProperty("listeningExample").GetString().ShouldBe(PromptBuilder.ListeningExample);
     }
 

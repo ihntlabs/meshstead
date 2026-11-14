@@ -146,6 +146,9 @@ describe('AgentsPage', () => {
     expect((wrapper.get('input#agent-role').element as HTMLInputElement).value).toBe('Finds things out.')
     expect(wrapper.get('label[for=agent-role]').text()).toBe('Role (one line)')
     expect(wrapper.get('input#agent-role').attributes('maxlength')).toBe('160')
+    expect(wrapper.text()).toContain(
+      'What this agent is for. Other agents in a shared room are told it, and people there may hear it from them. Leave empty if it has no set role.',
+    )
     // One line: an input, not a textarea.
     expect(wrapper.get('#agent-role').element.tagName).toBe('INPUT')
   })

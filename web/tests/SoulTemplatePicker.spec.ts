@@ -74,6 +74,7 @@ describe('SoulTemplatePicker', () => {
     await dialogButton('cancel')!.click()
     await flush()
     expect(wrapper.emitted('update:soul')).toBeUndefined()
+    expect(wrapper.emitted('update:role')).toBeUndefined()
     expect(wrapper.text()).not.toContain('Works best with')
 
     // And Replace does the replacing.
