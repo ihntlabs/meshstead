@@ -270,7 +270,8 @@ public class PromptBuilderTests
 
         // Completed with no reply this audience can see: never claimed.
         OnThis(Listening(new Dictionary<string, TurnStatus> { ["scout"] = TurnStatus.Completed }, scout))
-            .ShouldBe("No other agent is answering this message.");
+            .ShouldBe(
+            "No other agent has a turn on this message, so none of them will answer it. If it fits another agent better, say so and suggest the person mention that agent with @ and its id, rather than staying quiet.");
 
         // A reply to a different message is not an answer to this one, so the status decides.
         OnThis(Listening(new Dictionary<string, TurnStatus> { ["scout"] = TurnStatus.Queued }, scout), ReplyBy("scout", Guid.NewGuid()))
@@ -278,7 +279,8 @@ public class PromptBuilderTests
 
         // Only an agent's own reply counts: another agent's reply to this message is not Scout's.
         OnThis(Listening(new Dictionary<string, TurnStatus> { ["scout"] = TurnStatus.Completed }, scout), ReplyBy("ada", Trigger))
-            .ShouldBe("No other agent is answering this message.");
+            .ShouldBe(
+            "No other agent has a turn on this message, so none of them will answer it. If it fits another agent better, say so and suggest the person mention that agent with @ and its id, rather than staying quiet.");
     }
 
     [Fact]
@@ -358,7 +360,7 @@ public class PromptBuilderTests
     {
         var mates = Enumerable.Range(0, 13).Select(i => Mate($"m{i:00}", $"M{i:00}")).ToArray();
 
-        // Only the thirteenth is working (the rest completed with no visible reply): the line is about it, never "No other agent is answering".
+        // Only the thirteenth is working (the rest completed with no visible reply): the line is about it, never "No other agent has a turn".
         var rest = mates.ToDictionary(m => m.Id, m => m.Id == "m12" ? TurnStatus.Started : TurnStatus.Completed);
         OnThis(Listening(rest, mates)).ShouldBe("On this message: M12 is still working on it.");
     }
@@ -378,11 +380,30 @@ public class PromptBuilderTests
         OnThis(Listening(new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["scout"] = TurnStatus.Started }, mates)).ShouldNotContain("last agent");
         OnThis(Listening(new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["scout"] = TurnStatus.AwaitingApproval }, mates)).ShouldNotContain("last agent");
         // Nobody with a turn at all is not "the last agent" either.
-        OnThis(Listening(new Dictionary<string, TurnStatus>(), mates)).ShouldBe("No other agent is answering this message.");
+        OnThis(Listening(new Dictionary<string, TurnStatus>(), mates)).ShouldBe(
+            "No other agent has a turn on this message, so none of them will answer it. If it fits another agent better, say so and suggest the person mention that agent with @ and its id, rather than staying quiet.");
     }
 
     private static IList<ChatMessage> Listened(OtherAgents? others, TurnMode mode, bool named = false) =>
         PromptBuilder.Build(Ctx(Amanda, Amanda), Jules, Names, [], mode: mode, namedPlainly: named, now: Noon, others: others);
+
+    [Fact]
+    public void a_lone_listener_whose_mates_have_no_turn_is_told_none_of_them_will_answer_and_keeps_the_quiet_rule()
+    {
+        const string NoTurn = "No other agent has a turn on this message, so none of them will answer it. " +
+            "If it fits another agent better, say so and suggest the person mention that agent with @ and its id, rather than staying quiet.";
+        var ada = Mate("ada", "Ada");
+
+        // Ada's turn completed with nothing visible, and a mate with no turn record at all: neither has a turn on this message.
+        foreach (var status in new Dictionary<string, TurnStatus>[] { new() { ["ada"] = TurnStatus.Completed }, new() })
+        {
+            var tail = Tail(Listened(Listening(status, ada), TurnMode.Optional));
+
+            tail.ShouldContain("\n" + NoTurn + "\n", Case.Sensitive);
+            tail.ShouldEndWith(PromptBuilder.QuietRule, Case.Sensitive);
+            tail.ShouldNotContain("is answering", Case.Sensitive);
+        }
+    }
 
     [Fact]
     public void the_quiet_rule_rides_only_on_optional_turns_with_other_agents()

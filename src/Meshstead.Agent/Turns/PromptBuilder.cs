@@ -183,6 +183,13 @@ public static partial class PromptBuilder
 
     private const int MaxMates = 12;
     private const int MaxTools = 8;
+
+    /// <summary>
+    /// The "On this message" line when no mate has a turn on it. It does not say nobody else is answering and stop: an agent
+    /// told by <see cref="QuietRule"/> to leave a question to the best-fit agent must be told that this one has no turn.
+    /// </summary>
+    private const string NoMateHasATurn =
+        "No other agent has a turn on this message, so none of them will answer it. If it fits another agent better, say so and suggest the person mention that agent with @ and its id, rather than staying quiet.";
     // The same limit as Names.MaxLength (Meshstead.Web, Setup/Names.cs), which this project cannot reference. If that one
     // is ever raised, a valid long name is cut in the roster; if it is lowered, nothing changes. Drift only cuts more, never less.
     private const int MaxNameLength = 100;
@@ -226,19 +233,18 @@ public static partial class PromptBuilder
     }
 
     /// <summary>
-    /// What the room's other agents did with the message that started this turn, or "No other agent is answering this message."
+    /// What the room's other agents did with the message that started this turn, or <see cref="NoMateHasATurn"/> when none has a turn.
     /// For each mate (ordered by id here), the first rule that applies: it has a visible reply to the
     /// trigger in <paramref name="history"/> (decided from history, never from status, so a reply this audience cannot see is
     /// never claimed); its turn was <see cref="TurnStatus.Passed"/>; it is <see cref="TurnStatus.Queued"/> (this turn holds the
     /// thread, so it runs later, and may still be skipped, so nothing more is promised); it is <see cref="TurnStatus.Started"/>
     /// or awaiting approval. Anything else leaves the mate out. When every part is a pass, the agent is told it is the last
-    /// with a turn: the backstop against every listener waiting for another. Those facts, and the "nobody is answering" line,
-    /// are worked out over every mate; only the parts shown are cut to the first 12 by id, with no tail (the roster gives the count).
+    /// with a turn: the backstop against every listener waiting for another.
     /// </summary>
     public static string OnThisMessage(OtherAgents others, IReadOnlyList<MessageRecord> history)
     {
-        // Every mate is judged, so what the line claims (nobody else is answering, you are the last with a turn) is true of the
-        // whole room; only the parts it shows are cut to the first 12 by id.
+        // Every mate is judged, so what the line claims (no other agent has a turn, you are the last with a turn) is true of the
+        // whole room; only the parts it shows are cut to the first 12 by id, with no tail (the roster gives the count).
         var parts = new List<(string Text, bool Passed)>();
         foreach (var m in others.Mates.OrderBy(m => m.Id, StringComparer.Ordinal))
         {
@@ -250,7 +256,7 @@ public static partial class PromptBuilder
             else if (status == TurnStatus.Queued) parts.Add(($"{name} has not had its turn on it yet", false));
             else if (status is TurnStatus.Started or TurnStatus.AwaitingApproval) parts.Add(($"{name} is still working on it", false));
         }
-        if (parts.Count == 0) return "No other agent is answering this message.";
+        if (parts.Count == 0) return NoMateHasATurn;
         return "On this message: " + string.Join("; ", parts.Take(MaxMates).Select(p => p.Text)) + "."
             + (parts.All(p => p.Passed) ? " You are the last agent with a turn on this message." : "");
     }
