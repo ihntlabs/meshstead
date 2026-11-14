@@ -12,8 +12,9 @@ public sealed record AddressingDecision(IReadOnlyList<Ending> Ended, IReadOnlyLi
 /// Who answers a person's message. Private rooms: the room's agent, always. Shared rooms: an agent
 /// answers when named (<c>@id</c> must answer; a bare display name may pass), or, while listening
 /// in the thread, may answer a message that names nobody else. Listening ends when idle or drifted.
-/// When the speaker is the only person in a shared room and exactly one agent is due a turn, that turn is required:
-/// nobody else is there for the message to be meant for.
+/// When the speaker is the only person in a shared room and names no agent, every agent in the room gets a turn
+/// (nobody else is there for the message to be meant for, and the agents settle between themselves who answers);
+/// with exactly one agent due a turn, that turn is required.
 /// </summary>
 public static class Addressing
 {
@@ -55,6 +56,11 @@ public static class Addressing
                 .Where(id => !IsNamed(id) && !personNamed && named.Count == 0) // addressed to someone else → stay out
                 .Select(id => new PlannedTurn(id, TurnMode.Optional, false)))
             .ToList();
+
+        // Alone in the room and naming no agent: the message is for the agents, so each one gets a turn, once, in id order.
+        if (otherPeopleNames.Count == 0 && named.Count == 0 && agents.Count > 0)
+            turns = agents.Select(a => a.Id).Distinct().Order(StringComparer.Ordinal)
+                .Select(id => new PlannedTurn(id, TurnMode.Optional, false)).ToList();
 
         // Alone in the room with one agent due a turn: the message can only be for that agent, so it must answer.
         // With two people (or two agents due a turn) who it was meant for is open, and the turn stays as planned.

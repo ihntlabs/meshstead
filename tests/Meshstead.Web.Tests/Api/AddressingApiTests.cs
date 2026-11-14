@@ -26,6 +26,43 @@ public class AddressingApiTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task the_only_person_in_a_room_with_two_agents_naming_nobody_queues_an_optional_turn_for_each()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.CreateAgentAsync(fam.Jeff, id: "sage", provider: "fake", displayName: "Sage");
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Just Jeff", [fam.Jeff], ["jules", "sage"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+
+        await f.PostAndWaitAsync(fam.Jeff, thread, "Hey guys.");
+
+        var events = await f.ThreadEventsAsync(thread);
+        var message = events.OfType<MessagePosted>().Where(m => m.AuthorKind == AuthorKind.Person).ShouldHaveSingleItem();
+        var queued = events.OfType<TurnQueued>().ToList();
+        queued.Select(q => q.Agent).ShouldBe(["jules", "sage"]);
+        queued.ShouldAllBe(q => q.Mode == TurnMode.Optional && q.TriggerMessageId == message.MessageId);
+        events.OfType<AgentEngaged>().ShouldBeEmpty("an untagged message engages nobody");
+    }
+
+    [Fact]
+    public async Task the_only_person_in_a_room_with_one_agent_naming_nobody_gets_a_required_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Just Jeff", [fam.Jeff], ["jules"]);
+        var thread = await f.StartThreadAsync(fam.Jeff, room);
+
+        await f.PostAndWaitAsync(fam.Jeff, thread, "anyone seen my keys?");
+
+        var events = await f.ThreadEventsAsync(thread);
+        var message = events.OfType<MessagePosted>().Where(m => m.AuthorKind == AuthorKind.Person).ShouldHaveSingleItem();
+        var queued = events.OfType<TurnQueued>().ShouldHaveSingleItem();
+        queued.Agent.ShouldBe("jules");
+        queued.Mode.ShouldBe(TurnMode.Required);
+        queued.TriggerMessageId.ShouldBe(message.MessageId);
+        events.OfType<AgentEngaged>().ShouldBeEmpty();
+        (await f.AgentMessagesAsync(thread)).ShouldHaveSingleItem();
+    }
+
+    [Fact]
     public async Task at_mention_runs_a_required_turn_and_engages()
     {
         var fam = await f.FamilyAsync(provider: "fake");
