@@ -460,21 +460,43 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
             (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe("");
     }
 
-    [Theory]
-    [InlineData(160)]
-    [InlineData(0)]
-    public async Task a_role_of_the_longest_length_or_ordinary_spaces_is_allowed(int length)
+    // What the admin sends, and what is stored: the length limit is checked on the trimmed role.
+    public static IEnumerable<TheoryDataRow<string, string>> AllowedRoles()
     {
-        var role = length == 160 ? new string('r', 160) : "Finds things out and reports them.";
+        var full = new string('r', 160);
+        yield return new(full, full) { TestDisplayName = "exactly 160 characters" };
+        yield return new("Finds things out and reports them.", "Finds things out and reports them.") { TestDisplayName = "ordinary spaces inside" };
+        yield return new($"  {full}  ", full) { TestDisplayName = "160 characters with spaces on both sides" };
+    }
+
+    [Theory]
+    [MemberData(nameof(AllowedRoles))]
+    public async Task a_role_that_is_one_short_line_after_trimming_is_allowed(string sent, string stored)
+    {
         var setup = await f.SetupOrgAsync();
         await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
-            s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role }).ToUrl("/api/agents");
+            s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role = sent }).ToUrl("/api/agents");
             s.StatusCodeShouldBe(201);
         });
-        await using var q = f.Query();
-        (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe(role);
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe(stored);
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role = (string?)null }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(204);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role = sent }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(204);
+        });
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe(stored);
     }
 
     [Fact]
