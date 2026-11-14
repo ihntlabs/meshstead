@@ -175,7 +175,9 @@ public static class DecideNextHandler
                 // The room's other agents (never the org's) and what they did with this message: tail only, never the head.
                 others: new OtherAgents(agent.Role,
                     RoomMates.From(agent, loaded.RoomAgents, catalog.All.Select(t => t.Name).ToList(), catalog.AlwaysOffered),
-                    trigger.Id, loaded.OnTrigger));
+                    trigger.Id, loaded.OnTrigger),
+                // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
+                mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read));
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 

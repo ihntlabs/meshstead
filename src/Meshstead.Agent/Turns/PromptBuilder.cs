@@ -32,6 +32,13 @@ public static partial class PromptBuilder
         "\nYou were mentioned by name, but people may be talking about you rather than to you.";
 
     /// <summary>
+    /// Added to the listening paragraph of an optional turn that is offered tools that change things. Passing means not
+    /// acting: the model changes nothing unless the message is for it and it takes it on, and says so when it does.
+    /// </summary>
+    public const string ActingNote =
+        " You can change things on this turn. Change nothing unless this message is for you and you are taking it on, and if you take it on, say so.";
+
+    /// <summary>
     /// When to stay quiet, said on an optional turn in a room with other agents. A message to everyone is the exception to
     /// "already answered": a greeting is answered by each agent, a role-specific question by the best-fit agent only.
     /// </summary>
@@ -51,7 +58,10 @@ public static partial class PromptBuilder
     /// listening note, a placeholder for the "On this message" line, and the rule. Without the optional notes.
     /// </summary>
     public static string ListeningExample =>
-        ListeningNote + "\nOn this message: {who has answered, stayed quiet, or not had their turn yet}.\n" + QuietRule;
+        ListeningNote + ActingNote + " (when it has tools that change things)" +
+        "\nOn this message: {who has answered, stayed quiet, or not had their turn yet}." +
+        "\n" + BetweenPeople(["{the people who wrote them}"]) + " (only when the last messages here were all written by people, at least two of them)" +
+        "\n" + QuietRule;
 
     /// <summary>What the model is told in place of a result some of the audience may not see.</summary>
     public const string WithheldResult = "This result can't be used here: not everyone in this conversation may see it.";
@@ -87,6 +97,10 @@ public static partial class PromptBuilder
     /// "Jeff (America/New_York)", and the speaker's own zone gives the time; a zone that is not a zone this host knows is
     /// left out. <paramref name="now"/> is the time of the turn (the caller passes the turn's start, so every step of a turn
     /// shows the same time); without it the system clock is read.
+    /// With <paramref name="mayChange"/>, an optional turn that is offered tools that change things is also told to change nothing
+    /// unless the message is for it (<see cref="ActingNote"/>). It is only the listening paragraph; the head never changes.
+    /// In a room with other agents, an optional turn is also told when the last messages were between people
+    /// (<see cref="BetweenPeopleLine"/>), after the "On this message" line and before the quiet rule.
     /// With <paramref name="summary"/>, the summary of the older history follows the head as a user message
     /// (<see cref="SummaryPrefix"/> and the text), and the history after it; the head itself does not change.
     /// With <paramref name="ownTurnExempt"/> (the default), the turn being decided keeps what it said and asked beside a
@@ -108,7 +122,8 @@ public static partial class PromptBuilder
         bool ownTurnExempt = true,
         string? orgName = null,
         DateTimeOffset? now = null,
-        OtherAgents? others = null)
+        OtherAgents? others = null,
+        bool mayChange = false)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -147,10 +162,14 @@ public static partial class PromptBuilder
         if (mode == TurnMode.Optional)
         {
             var followsOwnReply = history.Count >= 2 && !IsOwn(history[^1]) && IsOwn(history[^2]);
-            var listening = ListeningNote + (followsOwnReply ? OwnReplyNote : "") + (namedPlainly ? NamedNote : "");
-            // With other agents in the room: what they did with this message, then when to stay quiet. Without, today's note.
+            var listening = ListeningNote + (followsOwnReply ? OwnReplyNote : "") + (namedPlainly ? NamedNote : "")
+                + (mayChange ? ActingNote : "");
+            // With other agents in the room: what they did with this message, whether it was between people, then when to stay
+            // quiet. Without, today's note.
             if (others is { Mates.Count: > 0 })
-                listening += "\n" + OnThisMessage(others, history) + "\n" + QuietRule + (namedPlainly ? NamedQuietNote : "");
+                listening += "\n" + OnThisMessage(others, history)
+                    + (BetweenPeopleLine(names, history, others.TriggerId) is { } between ? "\n" + between : "")
+                    + "\n" + QuietRule + (namedPlainly ? NamedQuietNote : "");
             tail += "\n\n" + listening;
         }
         messages.Add(new ChatMessage(ChatRole.System, tail));
@@ -243,6 +262,47 @@ public static partial class PromptBuilder
         var quote = Capped(text, MaxQuote);
         if (quote.Length == 0) return null;
         return Anchor(PersonName(names, ctx.Speaker), quote);
+    }
+
+    private const int MaxNamedPeople = 3;
+    private const int MessagesLookedAt = 3;
+
+    /// <summary>
+    /// The line that says the last messages were between people, or null. It looks at the trigger and up to two messages
+    /// immediately before it, in the audience-filtered <paramref name="history"/>. It is said only when every one of them was
+    /// written by a person and at least two different people wrote them: one person alone, or any agent's message among them,
+    /// gives null. A trigger that is not in the history gives null. People are told apart by id and named in order of first
+    /// appearance, each name on one line and cut to its cap (<see cref="PersonName"/>, <see cref="Capped"/>).
+    /// </summary>
+    private static string? BetweenPeopleLine(IReadOnlyDictionary<PersonId, string> names, IReadOnlyList<MessageRecord> history, Guid triggerId)
+    {
+        var at = -1;
+        for (var i = 0; i < history.Count; i++)
+            if (history[i].Id == triggerId) { at = i; break; }
+        if (at < 0) return null;
+
+        var window = history.Skip(Math.Max(0, at - MessagesLookedAt + 1)).Take(Math.Min(at + 1, MessagesLookedAt)).ToList();
+        if (window.Any(m => m.AuthorKind != AuthorKind.Person)) return null;
+        var shown = window.Select(m => m.AuthorId).Distinct().ToList();
+        if (shown.Count < 2) return null;
+        return BetweenPeople([.. shown.Select(id =>
+            Capped(Guid.TryParse(id, out var g) ? PersonName(names, new PersonId(g)) : Unknown, AgentDefinition.MaxNameLength))]);
+    }
+
+    /// <summary>
+    /// The sentence that says the last messages were between these people: "A and B", "A, B and C", and past
+    /// <see cref="MaxNamedPeople"/> names "A, B, C and 2 others". The names must already be clean (one line, capped).
+    /// </summary>
+    public static string BetweenPeople(IReadOnlyList<string> people)
+    {
+        var who = people.Count switch
+        {
+            1 => people[0],
+            2 => people[0] + " and " + people[1],
+            <= MaxNamedPeople => string.Join(", ", people.Take(people.Count - 1)) + " and " + people[^1],
+            _ => string.Join(", ", people.Take(MaxNamedPeople)) + " and " + (people.Count - MaxNamedPeople) + (people.Count - MaxNamedPeople == 1 ? " other" : " others"),
+        };
+        return $"The last messages here were between {who}: they may be talking to each other and not to you.";
     }
 
     private const int MaxMates = 12;
