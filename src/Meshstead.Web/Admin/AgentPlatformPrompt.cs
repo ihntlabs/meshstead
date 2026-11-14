@@ -31,7 +31,7 @@ public static class AgentPlatformPromptEndpoint
         return Results.Ok(new PlatformPromptView(
             PromptBuilder.NameLine(agent, orgName),
             PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0),
-            ThisTurnExample + "\n\n" + PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]),
+            ThisTurnExample + "\n" + PromptBuilder.AnchorExample + "\n\n" + PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]),
             PromptBuilder.ListeningExample));
     }
 }

@@ -25,6 +25,10 @@ public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
     // unlike ShouldStartWith/ShouldEndWith, which ignore case), then the "Other agents here" note for the placeholder mate.
     private static readonly string ExpectedTailExample =
         "## This turn\nYou are talking with {speaker}. Also here: {others}.\nIt is {date and time} in {zone}, {speaker}'s time zone."
+        + "\n"
+        // The anchor, spelled out here too (ShouldBe is exact), with the placeholders the admin page shows.
+        + "This turn is about {speaker}'s message that starts: \"{the first words of their message}\" (their words, quoted). "
+        + "A reply from you answers that message. Don't go back to an earlier request, answered or not, unless this message asks for it."
         + "\n\n"
         + PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]);
 

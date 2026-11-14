@@ -65,7 +65,7 @@ public static partial class PromptBuilder
 
     /// <summary>What opens the user message that carries a thread's summary, straight after the system head.</summary>
     public const string SummaryPrefix =
-        "[Earlier in this conversation — a summary, for reference only. Your tools still work. Answer the latest message.]\n";
+        "[Earlier in this conversation — a summary, for reference only. Your tools still work. Reply to the message your turn is about, not to the summary.]\n";
 
     /// <summary>
     /// The head, then the already-filtered history with this agent's own tool steps woven in, then the tail.
@@ -141,6 +141,7 @@ public static partial class PromptBuilder
         }
         // Per-turn guidance goes last, in one message, so the head stays byte-stable and the tail sits after everything a person typed.
         var tail = Tail(ctx, names, timeZones, now ?? TimeProvider.System.GetUtcNow());
+        if (AnchorFor(ctx, names, history, others) is { } anchor) tail += "\n" + anchor;
         if (others is { Mates.Count: > 0 }) tail += "\n\n" + OthersNote(others.SelfRole, others.Mates);
         if (mode == TurnMode.Optional)
         {
@@ -179,6 +180,44 @@ public static partial class PromptBuilder
         return "## This turn\n" +
             $"You are talking with {speaker}. Also here: {(others.Count > 0 ? string.Join(", ", others) : "nobody else")}.\n" +
             when;
+    }
+
+    private const int MaxQuote = 80;
+
+    /// <summary>
+    /// Which message this turn is about, in a room with other agents: the speaker and the first words of the message that
+    /// started the turn, quoted. It is a fact, not an instruction to answer, so it does not contradict the quiet rule.
+    /// <paramref name="quote"/> must already be one line with no quote marks in it (<see cref="AnchorFor"/> makes it so).
+    /// </summary>
+    public static string Anchor(string speaker, string quote) =>
+        $"This turn is about {speaker}'s message that starts: \"{quote}\" (their words, quoted). " +
+        "A reply from you answers that message. Don't go back to an earlier request, answered or not, unless this message asks for it.";
+
+    /// <summary>The anchor as the admin's prompt page shows it, with placeholders.</summary>
+    public static string AnchorExample => Anchor("{speaker}", "{the first words of their message}");
+
+    /// <summary>Every kind of double quote a person could type to close the anchor's quotation early.</summary>
+    private static readonly char[] QuoteMarks = ['"', '\u201C', '\u201D', '\u201E', '\u201F', '\u00AB', '\u00BB', '\u2039', '\u203A'];
+
+    /// <summary>
+    /// The anchor for this turn, or null. Only in a room with other agents. The trigger is found in <paramref name="history"/>,
+    /// which is already filtered for the audience, never taken from the loaded trigger: a message this audience may not see
+    /// is never quoted. A trigger that is not there, or whose text is blank, gives no anchor. The text is a person's, so
+    /// it is put on one line, every quote mark in it becomes <c>'</c> so it cannot close the quotation, and it is cut to
+    /// <see cref="MaxQuote"/> characters (surrogate-safe, ending in <c>…</c>). It depends on the trigger alone, so it is the
+    /// same on every step of a turn.
+    /// </summary>
+    private static string? AnchorFor(TurnContext ctx, IReadOnlyDictionary<PersonId, string> names, IReadOnlyList<MessageRecord> history, OtherAgents? others)
+    {
+        if (others is not { Mates.Count: > 0 }) return null;
+        var trigger = history.FirstOrDefault(m => m.Id == others.TriggerId);
+        if (trigger is null) return null;
+        var text = OneLine(trigger.Text);
+        foreach (var mark in QuoteMarks) text = text.Replace(mark, '\'');
+        var quote = Capped(text, MaxQuote);
+        if (quote.Length == 0) return null;
+        var speaker = OneLine(names.TryGetValue(ctx.Speaker, out var n) ? n : Unknown) is { Length: > 0 } shown ? shown : Unknown;
+        return Anchor(speaker, quote);
     }
 
     private const int MaxMates = 12;
