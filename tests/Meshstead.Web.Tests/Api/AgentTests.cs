@@ -489,6 +489,9 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
             s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role = (string?)null }).ToUrl("/api/agents/jules");
             s.StatusCodeShouldBe(204);
         });
+        // The clear proves UpdateAgent writes the role at all: the POST left a value, and only the PUT can remove it.
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe("");
         await f.Host.Scenario(s =>
         {
             s.AsPerson(setup.PersonId);
