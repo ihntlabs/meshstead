@@ -51,38 +51,17 @@ public class TurnConfigurationTests
     }
 
     [Fact]
-    public void a_new_turn_settings_has_a_one_minute_short_card_life() =>
-        new TurnSettings().OptionalApprovalLifetime.ShouldBe(TimeSpan.FromSeconds(60));
-
-    [Fact]
-    public void nothing_configured_is_a_one_minute_short_card_life() =>
-        TurnConfiguration.Read(Config()).OptionalApprovalLifetime.ShouldBe(TimeSpan.FromSeconds(60));
-
-    [Fact]
-    public void the_short_card_life_is_read_from_its_key() =>
-        TurnConfiguration.Read(Config(("Meshstead:Approvals:OptionalExpireSeconds", "90"))).OptionalApprovalLifetime
-            .ShouldBe(TimeSpan.FromSeconds(90));
-
-    [Fact]
-    public void a_short_card_life_equal_to_the_long_one_is_accepted()
+    public void an_approval_life_of_zero_stops_startup_naming_its_key()
     {
-        var turns = TurnConfiguration.Read(Config(("Meshstead:Approvals:OptionalExpireSeconds", "86400"), ("Meshstead:Approvals:ExpireHours", "24")));
-        turns.OptionalApprovalLifetime.ShouldBe(turns.ApprovalLifetime);
-        Should.NotThrow(() => TurnConfiguration.Validate(turns));
+        var turns = TurnConfiguration.Read(Config(("Meshstead:Approvals:ExpireHours", "0")));
+        Should.Throw<InvalidOperationException>(() => TurnConfiguration.Validate(turns)).Message
+            .ShouldStartWith("Meshstead:Approvals:ExpireHours is 0; it must be more than 0.", Case.Sensitive);
     }
 
-    [Theory]
-    [InlineData("0", "24", "Meshstead:Approvals:OptionalExpireSeconds is 0; it must be more than 0.")]
-    [InlineData("-5", "24", "Meshstead:Approvals:OptionalExpireSeconds is -5; it must be more than 0.")]
-    // One second past the long card's day.
-    [InlineData("86401", "24", "Meshstead:Approvals:OptionalExpireSeconds is 86401; it must not be more than Meshstead:Approvals:ExpireHours (86400 s).")]
-    [InlineData("60", "0", "Meshstead:Approvals:ExpireHours is 0; it must be more than 0.")]
-    public void a_card_life_that_cannot_hold_stops_startup_naming_its_key(string optionalSeconds, string expireHours, string expected)
-    {
-        var turns = TurnConfiguration.Read(Config(
-            ("Meshstead:Approvals:OptionalExpireSeconds", optionalSeconds), ("Meshstead:Approvals:ExpireHours", expireHours)));
-        Should.Throw<InvalidOperationException>(() => TurnConfiguration.Validate(turns)).Message.ShouldStartWith(expected, Case.Sensitive);
-    }
+    /// <summary>The short-card setting was removed: a value left in a deployment's config is not read, even one that once stopped startup.</summary>
+    [Fact]
+    public void a_leftover_short_card_setting_is_ignored() =>
+        Should.NotThrow(() => TurnConfiguration.Validate(TurnConfiguration.Read(Config(("Meshstead:Approvals:OptionalExpireSeconds", "0")))));
 
     [Fact]
     public void a_step_limit_below_one_is_refused() =>
