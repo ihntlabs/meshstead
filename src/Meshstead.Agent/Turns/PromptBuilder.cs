@@ -30,6 +30,27 @@ public static partial class PromptBuilder
     private const string NamedNote =
         "\nYou were mentioned by name, but people may be talking about you rather than to you.";
 
+    /// <summary>
+    /// When to stay quiet, said on an optional turn in a room with other agents. A message to everyone is the exception to
+    /// "already answered": a greeting is answered by each agent, a role-specific question by the best-fit agent only.
+    /// </summary>
+    public const string QuietRule =
+        "Call " + StayQuietTool + " when the message is for another agent, by name or because it plainly fits another agent's role better than yours, " +
+        "or when it asks something another agent has already answered: don't repeat what they said or just agree with it. " +
+        "A message to everyone (a greeting, 'hey guys', 'anyone') is for each of you: answer it in your own voice even if another agent already has. " +
+        "Speak when it is for you, when you can add something they need that hasn't been said, or when it is meant for one of you and every other agent with a turn on it has stayed quiet.";
+
+    /// <summary>Added after <see cref="QuietRule"/> when the agent was named plainly in the message.</summary>
+    public const string NamedQuietNote =
+        " You were named in it: if it is asking you, answer your part even if another agent has answered theirs.";
+
+    /// <summary>
+    /// The listening part of an optional turn in a room with other agents, as the admin's prompt page shows it: the
+    /// listening note, a placeholder for the "On this message" line, and the rule. Without the optional notes.
+    /// </summary>
+    public static string ListeningExample =>
+        ListeningNote + "\nOn this message: {who has answered, stayed quiet, or not had their turn yet}.\n" + QuietRule;
+
     /// <summary>What the model is told in place of a result some of the audience may not see.</summary>
     public const string WithheldResult = "This result can't be used here: not everyone in this conversation may see it.";
 
@@ -123,7 +144,11 @@ public static partial class PromptBuilder
         if (mode == TurnMode.Optional)
         {
             var followsOwnReply = history.Count >= 2 && !IsOwn(history[^1]) && IsOwn(history[^2]);
-            tail += "\n\n" + ListeningNote + (followsOwnReply ? OwnReplyNote : "") + (namedPlainly ? NamedNote : "");
+            var listening = ListeningNote + (followsOwnReply ? OwnReplyNote : "") + (namedPlainly ? NamedNote : "");
+            // With other agents in the room: what they did with this message, then when to stay quiet. Without, today's note.
+            if (others is { Mates.Count: > 0 })
+                listening += "\n" + OnThisMessage(others, history) + "\n" + QuietRule + (namedPlainly ? NamedQuietNote : "");
+            tail += "\n\n" + listening;
         }
         messages.Add(new ChatMessage(ChatRole.System, tail));
         return messages;
@@ -197,6 +222,37 @@ public static partial class PromptBuilder
             lines.Add(more == 1 ? "- …and 1 more agent." : $"- …and {more} more agents.");
         }
         return string.Join("\n", lines);
+    }
+
+    /// <summary>
+    /// What the room's other agents did with the message that started this turn, or "No other agent is answering this message."
+    /// For each of the first 12 mates (ordered by id here), the first rule that applies: it has a visible reply to the
+    /// trigger in <paramref name="history"/> (decided from history, never from status, so a reply this audience cannot see is
+    /// never claimed); its turn was <see cref="TurnStatus.Passed"/>; it is <see cref="TurnStatus.Queued"/> (this turn holds the
+    /// thread, so it runs later, and may still be skipped, so nothing more is promised); it is <see cref="TurnStatus.Started"/>
+    /// or awaiting approval. Anything else leaves the mate out. When every part is a pass, the agent is told it is the last
+    /// with a turn: the backstop against every listener waiting for another.
+    /// </summary>
+    public static string OnThisMessage(OtherAgents others, IReadOnlyList<MessageRecord> history)
+    {
+        var parts = new List<string>();
+        var allPassed = true;
+        foreach (var m in others.Mates.OrderBy(m => m.Id, StringComparer.Ordinal).Take(MaxMates))
+        {
+            var name = Capped(m.DisplayName, MaxNameLength) is { Length: > 0 } shown ? shown : m.Id;
+            var answered = history.Any(h => h.AuthorKind == AuthorKind.Agent && h.AuthorId == m.Id && h.InReplyTo == others.TriggerId);
+            var status = others.OnTrigger.TryGetValue(m.Id, out var s) ? s : (TurnStatus?)null;
+            var part = answered ? $"{name} has already answered it (above)"
+                : status == TurnStatus.Passed ? $"{name} chose to stay quiet"
+                : status == TurnStatus.Queued ? $"{name} has not had its turn on it yet"
+                : status is TurnStatus.Started or TurnStatus.AwaitingApproval ? $"{name} is still working on it"
+                : null;
+            if (part is null) continue;
+            parts.Add(part);
+            if (answered || status != TurnStatus.Passed) allPassed = false;
+        }
+        if (parts.Count == 0) return "No other agent is answering this message.";
+        return "On this message: " + string.Join("; ", parts) + "." + (allPassed ? " You are the last agent with a turn on this message." : "");
     }
 
     /// <summary>

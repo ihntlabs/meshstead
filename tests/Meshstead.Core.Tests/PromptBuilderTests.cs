@@ -245,6 +245,173 @@ public class PromptBuilderTests
         PromptBuilder.OthersNote("Plans the week", []).ShouldBe("");
     }
 
+    private static readonly Guid Trigger = Guid.NewGuid();
+
+    private static OtherAgents Listening(IReadOnlyDictionary<string, TurnStatus> onTrigger, params RoomMate[] mates) => new("", mates, Trigger, onTrigger);
+
+    private static MessageRecord ReplyBy(string agent, Guid inReplyTo) => new()
+    {
+        Id = Guid.NewGuid(), ThreadId = T.Value, RoomId = G.Value, AuthorKind = AuthorKind.Agent, AuthorId = agent, Text = "an answer",
+        Scope = $"room:{G}", InReplyTo = inReplyTo,
+    };
+
+    private static string OnThis(OtherAgents others, params MessageRecord[] history) => PromptBuilder.OnThisMessage(others, history);
+
+    [Fact]
+    public void the_note_says_who_answered_from_history_not_status()
+    {
+        var scout = Mate("scout", "Scout");
+
+        // A visible reply to this message, whatever the status says.
+        OnThis(Listening(new Dictionary<string, TurnStatus> { ["scout"] = TurnStatus.Completed }, scout), ReplyBy("scout", Trigger))
+            .ShouldBe("On this message: Scout has already answered it (above).");
+        OnThis(Listening(new Dictionary<string, TurnStatus> { ["scout"] = TurnStatus.Passed }, scout), ReplyBy("scout", Trigger))
+            .ShouldBe("On this message: Scout has already answered it (above).");
+
+        // Completed with no reply this audience can see: never claimed.
+        OnThis(Listening(new Dictionary<string, TurnStatus> { ["scout"] = TurnStatus.Completed }, scout))
+            .ShouldBe("No other agent is answering this message.");
+
+        // A reply to a different message is not an answer to this one, so the status decides.
+        OnThis(Listening(new Dictionary<string, TurnStatus> { ["scout"] = TurnStatus.Queued }, scout), ReplyBy("scout", Guid.NewGuid()))
+            .ShouldBe("On this message: Scout has not had its turn on it yet.");
+
+        // Only an agent's own reply counts: another agent's reply to this message is not Scout's.
+        OnThis(Listening(new Dictionary<string, TurnStatus> { ["scout"] = TurnStatus.Completed }, scout), ReplyBy("ada", Trigger))
+            .ShouldBe("No other agent is answering this message.");
+    }
+
+    [Fact]
+    public void the_note_says_who_passed_and_who_has_not_had_its_turn()
+    {
+        var status = new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["scout"] = TurnStatus.Queued };
+
+        // Passed in the order [scout, ada]: the line is ordered by id, not by the order they arrive in.
+        OnThis(Listening(status, Mate("scout", "Scout"), Mate("ada", "Ada")))
+            .ShouldBe("On this message: Ada chose to stay quiet; Scout has not had its turn on it yet.");
+    }
+
+    [Fact]
+    public void a_working_mate_is_named_and_the_rest_are_left_out()
+    {
+        var status = new Dictionary<string, TurnStatus>
+        {
+            ["ada"] = TurnStatus.Started, ["sage"] = TurnStatus.AwaitingApproval, ["scout"] = TurnStatus.Failed, ["tess"] = TurnStatus.Skipped,
+        };
+        var mates = new[] { Mate("ada", "Ada"), Mate("sage", "Sage"), Mate("scout", "Scout"), Mate("tess", "Tess"), Mate("zed", "Zed") }; // zed has no record
+
+        OnThis(Listening(status, mates)).ShouldBe("On this message: Ada is still working on it; Sage is still working on it.");
+    }
+
+    [Fact]
+    public void the_note_names_a_mate_by_its_cleaned_name_or_else_its_id()
+    {
+        var status = new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["sage"] = TurnStatus.Passed };
+
+        OnThis(Listening(status, Mate("ada", "A\nda"), Mate("sage", " ")))
+            .ShouldBe("On this message: A da chose to stay quiet; sage chose to stay quiet. You are the last agent with a turn on this message.");
+    }
+
+    [Fact]
+    public void the_note_covers_the_first_twelve_mates_in_id_order()
+    {
+        var mates = Enumerable.Range(0, 13).Select(i => Mate($"m{i:00}", $"M{i:00}")).Reverse().ToArray();
+        var status = mates.ToDictionary(m => m.Id, _ => TurnStatus.Passed);
+
+        var line = OnThis(Listening(status, mates));
+
+        line.ShouldContain("M00 chose to stay quiet");
+        line.ShouldContain("M11 chose to stay quiet");
+        line.ShouldNotContain("M12");
+    }
+
+    [Fact]
+    public void the_last_agent_is_told_so()
+    {
+        const string Last = " You are the last agent with a turn on this message.";
+        var both = new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["scout"] = TurnStatus.Passed };
+        var mates = new[] { Mate("ada", "Ada"), Mate("scout", "Scout") };
+
+        OnThis(Listening(both, mates)).ShouldBe("On this message: Ada chose to stay quiet; Scout chose to stay quiet." + Last);
+
+        // Controls: anyone who answered, is queued or is working means this agent is not the last.
+        OnThis(Listening(both, mates), ReplyBy("scout", Trigger)).ShouldNotContain("last agent");
+        OnThis(Listening(new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["scout"] = TurnStatus.Queued }, mates)).ShouldNotContain("last agent");
+        OnThis(Listening(new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["scout"] = TurnStatus.Started }, mates)).ShouldNotContain("last agent");
+        // Nobody with a turn at all is not "the last agent" either.
+        OnThis(Listening(new Dictionary<string, TurnStatus>(), mates)).ShouldBe("No other agent is answering this message.");
+    }
+
+    private static IList<ChatMessage> Listened(OtherAgents? others, TurnMode mode, bool named = false) =>
+        PromptBuilder.Build(Ctx(Amanda, Amanda), Jules, Names, [], mode: mode, namedPlainly: named, now: Noon, others: others);
+
+    [Fact]
+    public void the_quiet_rule_rides_only_on_optional_turns_with_other_agents()
+    {
+        var mates = new[] { Mate("ada", "Ada") };
+        var others = Listening(new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed }, mates);
+        var onThis = OnThis(others);
+        var plain = ListeningPart(Listened(null, TurnMode.Optional)); // today's listening note
+
+        // Required: neither the rule nor the line.
+        Tail(Listened(others, TurnMode.Required)).ShouldNotContain(PromptBuilder.QuietRule);
+        Tail(Listened(others, TurnMode.Required)).ShouldNotContain("On this message");
+
+        // Optional with mates: the note, the line, then the rule, last.
+        var optional = Tail(Listened(others, TurnMode.Optional));
+        ListeningPart(Listened(others, TurnMode.Optional)).ShouldBe(plain + "\n" + onThis + "\n" + PromptBuilder.QuietRule);
+        optional.ShouldEndWith(PromptBuilder.QuietRule, Case.Sensitive);
+
+        // Named plainly: the named note follows the rule.
+        var named = ListeningPart(Listened(others, TurnMode.Optional, named: true));
+        named.ShouldEndWith(PromptBuilder.QuietRule + PromptBuilder.NamedQuietNote, Case.Sensitive);
+        named.ShouldBe(plain + "\nYou were mentioned by name, but people may be talking about you rather than to you.\n" + onThis + "\n" +
+            PromptBuilder.QuietRule + PromptBuilder.NamedQuietNote);
+        PromptBuilder.NamedQuietNote.ShouldBe(" You were named in it: if it is asking you, answer your part even if another agent has answered theirs.");
+
+        // Optional without mates (none, or an empty roster): today's text, byte for byte.
+        foreach (var none in new OtherAgents?[] { null, Listening(new Dictionary<string, TurnStatus>()) })
+        {
+            Tail(Listened(none, TurnMode.Optional)).ShouldBe(Tail(Listened(null, TurnMode.Optional)));
+            Tail(Listened(none, TurnMode.Optional)).ShouldNotContain("On this message");
+            Tail(Listened(none, TurnMode.Optional)).ShouldNotContain("stay_quiet when");
+        }
+        plain.ShouldEndWith("call stay_quiet to say nothing.", Case.Sensitive);
+
+        // After the agent's own reply, the own-reply note stays where it was, before the line.
+        var own = new[] { Msg(AuthorKind.Person, Jeff.Value.ToString(), "hi"), Msg(AuthorKind.Agent, "jules", "hello"), Msg(AuthorKind.Person, Jeff.Value.ToString(), "and?") };
+        var followed = PromptBuilder.Build(Ctx(Amanda, Amanda), Jules, Names, own, mode: TurnMode.Optional, now: Noon, others: others)[^1].Text;
+        followed.ShouldContain("usually meant for you.\nOn this message: ");
+    }
+
+    [Fact]
+    public void the_quiet_rule_says_a_message_to_everyone_is_for_each_agent()
+    {
+        const string Everyone = "A message to everyone";
+        const string Anyway = "even if another agent already has";
+        var rule = PromptBuilder.QuietRule;
+
+        rule.ShouldBe(
+            "Call stay_quiet when the message is for another agent, by name or because it plainly fits another agent's role better than yours, " +
+            "or when it asks something another agent has already answered: don't repeat what they said or just agree with it. " +
+            "A message to everyone (a greeting, 'hey guys', 'anyone') is for each of you: answer it in your own voice even if another agent already has. " +
+            "Speak when it is for you, when you can add something they need that hasn't been said, or when it is meant for one of you and every other agent with a turn on it has stayed quiet.");
+        rule.ShouldContain(Everyone, Case.Sensitive);
+        rule.ShouldContain(Anyway, Case.Sensitive);
+        // The "already answered" clause comes first, and the exception for everyone comes after it, so a greeting is not "covered" by the first reply.
+        rule.IndexOf("already answered", StringComparison.Ordinal).ShouldBeLessThan(rule.IndexOf(Everyone, StringComparison.Ordinal));
+        rule.IndexOf(Everyone, StringComparison.Ordinal).ShouldBeLessThan(rule.IndexOf("Speak when", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void the_listening_example_is_the_listening_note_with_a_placeholder_line()
+    {
+        var plain = ListeningPart(Listened(null, TurnMode.Optional));
+
+        PromptBuilder.ListeningExample.ShouldBe(
+            plain + "\nOn this message: {who has answered, stayed quiet, or not had their turn yet}.\n" + PromptBuilder.QuietRule);
+    }
+
     [Fact]
     public void a_hostile_role_stays_one_capped_line()
     {
