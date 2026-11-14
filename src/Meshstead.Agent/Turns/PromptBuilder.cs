@@ -40,10 +40,12 @@ public static partial class PromptBuilder
 
     /// <summary>
     /// When to stay quiet, said on an optional turn in a room with other agents. A message to everyone is the exception to
-    /// "already answered": a greeting is answered by each agent, a role-specific question by the best-fit agent only.
+    /// "already answered": a greeting is answered by each agent, a role-specific question by the best-fit agent only. Another
+    /// agent already working on the message is a reason to stay quiet too: no server guard keeps two agents off one message.
     /// </summary>
     public const string QuietRule =
         "Call " + StayQuietTool + " when the message is for another agent, by name or because it plainly fits another agent's role better than yours, " +
+        "or when another agent is already working on it, " +
         "or when it asks something another agent has already answered: don't repeat what they said or just agree with it. " +
         "A greeting or a message to everyone ('hey guys') is for each of you: answer it in your own voice even if another agent already has. " +
         "A question to anyone ('can anyone...') needs one answer: leave it to the agent it fits best. " +
@@ -99,8 +101,8 @@ public static partial class PromptBuilder
     /// shows the same time); without it the system clock is read.
     /// With <paramref name="mayChange"/>, an optional turn that is offered tools that change things is also told to change nothing
     /// unless the message is for it (<see cref="ActingNote"/>). It is only the listening paragraph; the head never changes.
-    /// In a room with other agents, an optional turn is also told when the last messages were between people
-    /// (<see cref="BetweenPeopleLine"/>), after the "On this message" line and before the quiet rule.
+    /// An optional turn is also told when the last messages were between people (<see cref="BetweenPeopleLine"/>): in a room with
+    /// other agents after the "On this message" line and before the quiet rule, and without them at the end of the listening paragraph.
     /// With <paramref name="summary"/>, the summary of the older history follows the head as a user message
     /// (<see cref="SummaryPrefix"/> and the text), and the history after it; the head itself does not change.
     /// With <paramref name="ownTurnExempt"/> (the default), the turn being decided keeps what it said and asked beside a
@@ -164,12 +166,15 @@ public static partial class PromptBuilder
             var followsOwnReply = history.Count >= 2 && !IsOwn(history[^1]) && IsOwn(history[^2]);
             var listening = ListeningNote + (followsOwnReply ? OwnReplyNote : "") + (namedPlainly ? NamedNote : "")
                 + (mayChange ? ActingNote : "");
-            // With other agents in the room: what they did with this message, whether it was between people, then when to stay
-            // quiet. Without, today's note.
+            // Whether the last messages were between people, said with or without other agents in the room.
+            var between = others is null ? null : BetweenPeopleLine(names, history, others.TriggerId);
+            // With other agents in the room: what they did with this message, the between-people line, then when to stay quiet.
             if (others is { Mates.Count: > 0 })
                 listening += "\n" + OnThisMessage(others, history)
-                    + (BetweenPeopleLine(names, history, others.TriggerId) is { } between ? "\n" + between : "")
+                    + (between is not null ? "\n" + between : "")
                     + "\n" + QuietRule + (namedPlainly ? NamedQuietNote : "");
+            else if (between is not null)
+                listening += "\n" + between;
             tail += "\n\n" + listening;
         }
         messages.Add(new ChatMessage(ChatRole.System, tail));

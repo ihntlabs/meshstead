@@ -449,10 +449,13 @@ public class PromptBuilderTests
 
         rule.ShouldBe(
             "Call stay_quiet when the message is for another agent, by name or because it plainly fits another agent's role better than yours, " +
+            "or when another agent is already working on it, " +
             "or when it asks something another agent has already answered: don't repeat what they said or just agree with it. " +
             "A greeting or a message to everyone ('hey guys') is for each of you: answer it in your own voice even if another agent already has. " +
             "A question to anyone ('can anyone...') needs one answer: leave it to the agent it fits best. " +
             "Speak when it is for you, when you can add something they need that hasn't been said, or when it is meant for one of you and every other agent with a turn on it has stayed quiet.");
+        // G8: another agent already at work on the message is a reason to stay quiet, said among the reasons, before "already answered".
+        rule.ShouldContain("better than yours, or when another agent is already working on it, or when it asks something", Case.Sensitive);
         rule.ShouldContain(Everyone, Case.Sensitive);
         rule.ShouldContain(Anyway, Case.Sensitive);
         rule.ShouldContain(Anyone, Case.Sensitive);
@@ -483,7 +486,12 @@ public class PromptBuilderTests
             "\nOn this message: {who has answered, stayed quiet, or not had their turn yet}." +
             "\nThe last messages here were between {the people who wrote them}: they may be talking to each other and not to you." +
             " (only when the last messages here were all written by people, at least two of them)" +
-            "\n" + PromptBuilder.QuietRule);
+            "\nCall stay_quiet when the message is for another agent, by name or because it plainly fits another agent's role better than yours, " +
+            "or when another agent is already working on it, " +
+            "or when it asks something another agent has already answered: don't repeat what they said or just agree with it. " +
+            "A greeting or a message to everyone ('hey guys') is for each of you: answer it in your own voice even if another agent already has. " +
+            "A question to anyone ('can anyone...') needs one answer: leave it to the agent it fits best. " +
+            "Speak when it is for you, when you can add something they need that hasn't been said, or when it is meant for one of you and every other agent with a turn on it has stayed quiet.");
     }
 
     // ---- Passing means not acting: the acting sentence ----
@@ -583,7 +591,7 @@ public class PromptBuilderTests
     private static string BetweenTail(List<MessageRecord> history, TurnMode mode = TurnMode.Optional,
         IReadOnlyDictionary<PersonId, string>? names = null, bool withMates = true) =>
         PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, names ?? NamesWithMore, history, mode: mode, now: Noon,
-            others: withMates ? Listening(new Dictionary<string, TurnStatus>(), Mate("ada", "Ada")) : null)[^1].Text;
+            others: withMates ? Listening(new Dictionary<string, TurnStatus>(), Mate("ada", "Ada")) : Listening(new Dictionary<string, TurnStatus>()))[^1].Text;
 
     [Fact]
     public void when_two_people_trade_messages_the_listening_note_says_they_may_be_talking_to_each_other()
@@ -649,16 +657,22 @@ public class PromptBuilderTests
     }
 
     [Fact]
-    public void a_required_turn_a_room_without_other_agents_and_no_listening_have_no_between_people_line()
+    public void the_between_people_line_is_said_without_other_agents_too()
     {
         var history = Said(P(Amanda), P(Jeff), P(Amanda));
+        IList<ChatMessage> Alone(List<MessageRecord> h, TurnMode mode = TurnMode.Optional, bool mayChange = false) =>
+            PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, NamesWithMore, h, mode: mode, now: Noon,
+                others: Listening(new Dictionary<string, TurnStatus>()), mayChange: mayChange);
 
+        // Two people and one agent: the line ends the listening paragraph, after the acting sentence. No roster, no quiet rule.
+        ListeningPart(Alone(history, mayChange: true)).ShouldBe(
+            ListeningNoteOnly + ActingSentence + "\nThe last messages here were between Amanda and Jeff: they may be talking to each other and not to you.");
+        Tail(Alone(history)).ShouldNotContain("stay_quiet when", Case.Sensitive);
+        // One person alone gives no line: the paragraph is the note alone.
+        ListeningPart(Alone(Said(P(Jeff), P(Jeff), P(Jeff)))).ShouldBe(ListeningNoteOnly); // ShouldBe on strings is ordinal
+        // A named turn has no listening paragraph, so no line, with or without other agents.
+        Tail(Alone(history, TurnMode.Required)).ShouldNotContain("The last messages here were between");
         BetweenTail(history, TurnMode.Required).ShouldNotContain("The last messages here were between");
-        BetweenTail(history, withMates: false).ShouldNotContain("The last messages here were between");
-        BetweenTail(history, TurnMode.Required, withMates: false).ShouldNotContain("The last messages here were between");
-        // Without other agents the tail is exactly what it was before this existed.
-        BetweenTail(history, withMates: false).ShouldBe(
-            PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, NamesWithMore, history, mode: TurnMode.Optional, now: Noon)[^1].Text);
     }
 
     [Fact]
