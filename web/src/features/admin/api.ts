@@ -2,7 +2,7 @@ import { api } from '@/shared/api/client'
 import type { AgentSummary, PersonSummary, Room } from '@/features/chat/types'
 
 export type Role = PersonSummary['role']
-export type AgentInput = { displayName: string; soul: string; provider: string; model: string; tools: string[]; contextWindow: number | null; commandSeconds: number | null }
+export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; contextWindow: number | null; commandSeconds: number | null }
 export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive' }
 
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -35,7 +35,7 @@ export const listSoulTemplates = () => api<SoulTemplate[]>('/api/admin/soul-temp
 /** One part of the prompt every agent gets before the persona. */
 export type PromptBlock = { key: string; title: string; text: string }
 /** What every agent is told about the system it runs in, assembled for one agent. */
-export type PlatformPromptView = { nameLine: string; blocks: PromptBlock[]; tailExample: string }
+export type PlatformPromptView = { nameLine: string; blocks: PromptBlock[]; tailExample: string; listeningExample: string }
 export const getPlatformPrompt = (id: string) => api<PlatformPromptView>(`/api/agents/${encodeURIComponent(id)}/platform-prompt`)
 
 export type SandboxView = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null }

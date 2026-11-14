@@ -53,6 +53,14 @@ describe('SoulTemplatePicker', () => {
     expect(wrapper.get('[data-turn-on]').text()).toBe('Turn these on')
   })
 
+  it('applying_a_template_suggests_its_summary_as_the_role', async () => {
+    const { wrapper } = await loaded(mountPicker())
+
+    await wrapper.findAll('[data-use-soul]')[0].trigger('click')
+
+    expect(wrapper.emitted('update:role')).toEqual([[templates[0].summary]])
+  })
+
   it('asks_before_replacing_an_existing_persona', async () => {
     const { wrapper } = await loaded(mountPicker('Write me first.'))
 

@@ -10,13 +10,13 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
 
-/// <summary>What every agent is told about the system it runs in, assembled for one agent: the blocks, the name line, and the tail note's shape.</summary>
-public sealed record PlatformPromptView(string NameLine, IReadOnlyList<PromptBlock> Blocks, string TailExample);
+/// <summary>What every agent is told about the system it runs in, assembled for one agent: the blocks, the name line, the tail note's shape, and the rule an agent is told on a turn it may pass.</summary>
+public sealed record PlatformPromptView(string NameLine, IReadOnlyList<PromptBlock> Blocks, string TailExample, string ListeningExample);
 
 public static class AgentPlatformPromptEndpoint
 {
     // The "This turn" note that every turn ends with, in its shape with placeholders — not a real person.
-    private const string TailExample =
+    private const string ThisTurnExample =
         "## This turn\nYou are talking with {speaker}. Also here: {others}.\nIt is {date and time} in {zone}, {speaker}'s time zone.";
 
     [Authorize(Policy = Policies.Admin)]
@@ -31,6 +31,7 @@ public static class AgentPlatformPromptEndpoint
         return Results.Ok(new PlatformPromptView(
             PromptBuilder.NameLine(agent, orgName),
             PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0),
-            TailExample));
+            ThisTurnExample + "\n\n" + PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]),
+            PromptBuilder.ListeningExample));
     }
 }

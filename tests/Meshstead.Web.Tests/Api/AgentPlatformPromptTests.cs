@@ -28,14 +28,25 @@ public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
         var none = await PromptAsync(family.Jeff);
         none.GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("key").GetString()).ShouldBe([PlatformPrompt.CoreKey]);
         Blocks(none).ShouldBe(PlatformPrompt.For([], toolsOffered: false).Select(b => (b.Key, b.Title, b.Text)));
-        none.GetProperty("tailExample").GetString().ShouldBe(
-            "## This turn\nYou are talking with {speaker}. Also here: {others}.\nIt is {date and time} in {zone}, {speaker}'s time zone.");
+        none.GetProperty("tailExample").GetString().ShouldStartWith(
+            "## This turn\nYou are talking with {speaker}. Also here: {others}.\nIt is {date and time} in {zone}, {speaker}'s time zone.\n\n## Other agents here\n");
 
         await f.CreateAgentAsync(family.Jeff, id: "ada", displayName: "Ada", tools: ["terminal", "share_file"]);
         var some = await PromptAsync(family.Jeff, "ada");
         some.GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("key").GetString())
             .ShouldBe([PlatformPrompt.CoreKey, PlatformPrompt.ToolsKey, PlatformPrompt.WorkspaceKey, PlatformPrompt.FilesKey, PlatformPrompt.ToolResultsKey]);
         Blocks(some).ShouldBe(PlatformPrompt.For(["terminal", "share_file"], toolsOffered: true).Select(b => (b.Key, b.Title, b.Text)));
+    }
+
+    [Fact]
+    public async Task the_examples_are_built_from_what_agents_are_told()
+    {
+        var family = await f.FamilyAsync();
+        var view = await PromptAsync(family.Jeff);
+
+        view.GetProperty("tailExample").GetString().ShouldEndWith(
+            PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]));
+        view.GetProperty("listeningExample").GetString().ShouldBe(PromptBuilder.ListeningExample);
     }
 
     [Fact]

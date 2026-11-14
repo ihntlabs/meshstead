@@ -30,6 +30,10 @@ const data = computed(() => prompt.data.value ?? null)
         <p class="text-sm font-semibold">Each turn also adds:</p>
         <pre data-tail-example class="mt-1 whitespace-pre-wrap font-mono text-sm leading-relaxed">{{ data.tailExample }}</pre>
       </div>
+      <div>
+        <p class="text-sm font-semibold">On a turn it may pass, it is also told:</p>
+        <pre data-listening-example class="mt-1 whitespace-pre-wrap font-mono text-sm leading-relaxed">{{ data.listeningExample }}</pre>
+      </div>
     </div>
   </details>
 </template>

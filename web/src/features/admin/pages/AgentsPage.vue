@@ -35,7 +35,7 @@ const tools = computed(() => toolsQuery.data.value ?? [])
 /** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
 const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const form = ref({ id: '', displayName: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '' })
+const form = ref({ id: '', displayName: '', role: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '' })
 const chat = useChat()
 
 const isNew = computed(() => editing.value === null)
@@ -91,7 +91,7 @@ watch(
 
 function startNew() {
   editing.value = null
-  form.value = { id: '', displayName: '', provider: providerNamesQuery.data.value?.[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '' }
+  form.value = { id: '', displayName: '', role: '', provider: providerNamesQuery.data.value?.[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '' }
 }
 
 function edit(agent: AgentSummary) {
@@ -99,6 +99,7 @@ function edit(agent: AgentSummary) {
   form.value = {
     id: agent.id,
     displayName: agent.displayName,
+    role: agent.role ?? '',
     provider: agent.provider ?? '',
     model: agent.model ?? '',
     soul: agent.soul ?? '',
@@ -117,6 +118,11 @@ function toggleTool(name: string) {
 // The soul picker's suggested tools: add the given names to the form, keeping it sorted and free of duplicates.
 function addSuggestedTools(names: string[]) {
   form.value.tools = [...new Set([...form.value.tools, ...names])].sort()
+}
+
+// The soul picker suggests its summary as the role; a role already written is never replaced.
+function suggestRole(summary: string) {
+  if (form.value.role.trim() === '') form.value.role = summary
 }
 
 // Saving changes what the list and the chat's directory of agents show, so both are refetched.
@@ -142,7 +148,7 @@ function save() {
   // The disabled button stops a click; this stops an Enter-key submit too.
   if (commandSecondsInvalid.value) return
   const { id, ...rest } = form.value
-  const input = { displayName: rest.displayName, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }
+  const input = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }
   saveAgent.mutate({ id, input, create: isNew.value })
 }
 </script>
@@ -188,6 +194,11 @@ function save() {
                 <FieldLabel for="agent-id">Id</FieldLabel>
                 <Input id="agent-id" v-model="form.id" :disabled="!isNew" pattern="[a-z][a-z0-9\-]{1,31}" required />
                 <FieldDescription>Lowercase letters, digits and dashes. It can't change later.</FieldDescription>
+              </Field>
+              <Field class="sm:col-span-2">
+                <FieldLabel for="agent-role">Role (one line)</FieldLabel>
+                <Input id="agent-role" v-model="form.role" maxlength="160" />
+                <FieldDescription>What this agent is for. Other agents in a shared room are told it, and people there may hear it from them. Leave empty if it has no set role.</FieldDescription>
               </Field>
               <Field>
                 <FieldLabel for="agent-provider">Provider</FieldLabel>
@@ -263,7 +274,7 @@ function save() {
                 </label>
               </div>
             </FieldSet>
-            <SoulTemplatePicker :key="form.id || 'new'" :soul="form.soul" :tools="form.tools" @update:soul="form.soul = $event" @turn-on="addSuggestedTools" />
+            <SoulTemplatePicker :key="form.id || 'new'" :soul="form.soul" :tools="form.tools" @update:soul="form.soul = $event" @update:role="suggestRole" @turn-on="addSuggestedTools" />
             <Field>
               <FieldLabel for="agent-soul">Persona (SOUL.md)</FieldLabel>
               <Textarea id="agent-soul" v-model="form.soul" class="min-h-[22rem] font-mono text-sm leading-relaxed" spellcheck="true" />

@@ -28,7 +28,7 @@ export type RoomDeletedEvent = { roomId: string; threadId: string | null }
 /** A chat was deleted for everyone in its room: the room and the chat. */
 export type ThreadDeletedEvent = { roomId: string; threadId: string }
 export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member' | 'Guest' }
-export type AgentSummary = { id: string; displayName: string; soul?: string; provider?: string; model?: string; tools?: string[]; contextWindow?: number | null; commandSeconds?: number | null }
+export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; contextWindow?: number | null; commandSeconds?: number | null }
 
 export type TurnStartedEvent = { turnId: string; threadId: string; agent: string }
 export type TurnDeltaEvent = { turnId: string; text: string }
