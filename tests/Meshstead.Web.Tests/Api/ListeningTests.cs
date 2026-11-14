@@ -364,7 +364,11 @@ public class ListeningTests(MeshsteadFixture f) : IAsyncLifetime
         if (row == CannotMatter.AlreadySentAway)
             await SendAwayAsync(fam.Amanda, fam.GThread, "jules", 204);
         await using (var q = f.Query())
+        {
             (await q.LoadAsync<ConversationThread>(thread))!.Dismissed.Contains(agent).ShouldBe(row == CannotMatter.AlreadySentAway, "the row's premise");
+            // Only the room-agent row has an agent the room does not have: the private row is a no-op for being private.
+            (await q.LoadAsync<Room>(row == CannotMatter.PrivateRoom ? fam.PJ : fam.G))!.Agents.Contains(agent).ShouldBe(row != CannotMatter.NotInTheRoom, "the row's premise");
+        }
         var before = (await f.ThreadEventsAsync(thread)).Count;
 
         // The private room is Jeff's own.

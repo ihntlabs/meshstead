@@ -193,6 +193,71 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         amanda.Received.Select(r => r.Name).ShouldNotContain("approvalDecidedForYou");
     }
 
+    public enum NotStopped { NamedTurnSentAway, ListeningLapsedNotSentAway }
+
+    /// <summary>
+    /// The controls for the grant: Send away stops only a listening turn, and only by a dismissal. A named turn whose agent was sent
+    /// away, and a listening turn whose listening merely lapsed (drift: neither listening nor sent away), are granted and the call runs.
+    /// </summary>
+    [Theory]
+    [InlineData(NotStopped.NamedTurnSentAway)]
+    [InlineData(NotStopped.ListeningLapsedNotSentAway)]
+    public async Task a_grant_that_send_away_does_not_stop_runs(NotStopped row)
+    {
+        var fam = await FamilyAsync();
+        var named = row == NotStopped.NamedTurnSentAway;
+        var turn = await ParkedAsync(fam, named ? TurnMode.Required : TurnMode.Optional);
+        if (named) await DismissAsync(fam);
+        else await AppendAsync(fam.GThread, new AgentDisengaged("jules", DisengageReason.Drift, null, DateTimeOffset.UtcNow));
+        await using (var q = f.Query())
+        {
+            var thread = (await q.LoadAsync<ConversationThread>(fam.GThread))!;
+            thread.Dismissed.Contains("jules").ShouldBe(named, "the row's premise");
+            thread.Engaged.ShouldNotContainKey("jules", "the row's premise");
+        }
+        f.Model.Script(new FakeStep(Text: "REPLY-MARKER"));
+
+        var tracked = await TrackAsync(() => f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Post.Url($"/api/threads/{fam.GThread}/approvals/{turn}/c1/grant");
+            s.StatusCodeShouldBe(204);
+        }));
+
+        tracked.Sent.MessagesOf<ExecuteTool>().ShouldContain(e => e.TurnId == turn && e.Call.CallId == "c1");
+        var decided = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        (decided.Granted, decided.By, decided.Reason).ShouldBe((true, (Guid?)fam.Amanda, "granted"));
+        f.Tools.Danger.Runs.ShouldBe(1);
+    }
+
+    /// <summary>
+    /// The control for ask time, live now: a named turn's agent was sent away, and its call is still put to a person (a card, its
+    /// expiry scheduled), not refused. (The lapse control at ask time, a listening turn whose listening lapsed still getting its card,
+    /// can only be written once Task 3 removes the listening-turn refusal.)
+    /// </summary>
+    [Fact]
+    public async Task a_named_turn_whose_agent_was_sent_away_still_gets_its_card()
+    {
+        var fam = await FamilyAsync();
+        var trigger = await f.SeedMessageAsync(fam.GThread, fam.Amanda, "@jules can you tidy up the notes?");
+        var turn = TurnIds.ForTrigger(trigger, "jules").Value;
+        var now = DateTimeOffset.UtcNow;
+        await AppendAsync(fam.GThread,
+            new AgentEngaged("jules", fam.Amanda, trigger, now),
+            new TurnStarted(turn, fam.Amanda, "jules", trigger, TurnMode.Required, now, Audience: [fam.Jeff, fam.Amanda]),
+            new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, [], now),
+            new AgentDisengaged("jules", DisengageReason.Dismissed, fam.Jeff, now));
+
+        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
+            new ToolApprovalNeeded(fam.GThread, turn, 1, "c1", "danger_tool can't be undone.", $"person:{fam.Amanda}"));
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ApprovalRequested>().ShouldHaveSingleItem().ShouldSatisfyAllConditions(a => a.CallId.ShouldBe("c1"), a => a.Owner.ShouldBe(fam.Amanda));
+        events.OfType<ToolCallCompleted>().ShouldNotContain(c => c.CallId == "c1");
+        tracked.Scheduled.MessagesOf<ExpireApproval>().ShouldContain(e => e.TurnId == turn && e.CallId == "c1");
+        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().CallId.ShouldBe("c1");
+    }
+
     [Fact]
     public async Task a_deny_after_send_away_is_still_a_deny()
     {
@@ -233,6 +298,9 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
             new ApprovalDecided(turn, 1, "c0", true, fam.Amanda, null, "granted", now, null, ApprovalModes.Turn, null, "danger_tool", target, "danger:tidy"),
             new TurnStepDecided(turn, 2, trigger, "jules", null, [new RequestedCall("c2", "danger_tool", "{}")], null, [], now),
             new AgentDisengaged("jules", DisengageReason.Dismissed, fam.Amanda, now));
+        await using (var q = f.Query())
+            (await q.LoadAsync<TurnRecord>(turn))!.Allowances.ShouldBe([new TurnAllowance("danger_tool", target, "danger:tidy", fam.Amanda)],
+                "the premise: an allowance that would cover c2");
         f.Model.Script(new FakeStep(Text: "REPLY-MARKER"));
 
         var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
