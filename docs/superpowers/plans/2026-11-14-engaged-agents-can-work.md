@@ -271,7 +271,7 @@ The spec as implemented: the anchor sentence, its placement after "## This turn"
 
 For reference, the anchor is:
 
-`This turn is about {speaker}'s message that starts: "{quote}" (their words, quoted). A reply from you answers that message. Don't go back to an earlier request, answered or not, unless this message asks for it.`
+`This turn is about {speaker}'s message that starts: "{quote}" (their words, quoted). A reply from you answers that message. Don't go back to an earlier request, answered or not, unless that message asks for it.` (As shipped by Task 1b; the first draft said "this message" twice.)
 
 ### Task 1b [Sonnet]: Two more quote characters in the anchor (plan should 7)
 
