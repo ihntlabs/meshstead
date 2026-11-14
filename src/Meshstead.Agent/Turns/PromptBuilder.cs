@@ -37,7 +37,8 @@ public static partial class PromptBuilder
     public const string QuietRule =
         "Call " + StayQuietTool + " when the message is for another agent, by name or because it plainly fits another agent's role better than yours, " +
         "or when it asks something another agent has already answered: don't repeat what they said or just agree with it. " +
-        "A message to everyone (a greeting, 'hey guys', 'anyone') is for each of you: answer it in your own voice even if another agent already has. " +
+        "A greeting or a message to everyone ('hey guys') is for each of you: answer it in your own voice even if another agent already has. " +
+        "A question to anyone ('can anyone...') needs one answer: leave it to the agent it fits best. " +
         "Speak when it is for you, when you can add something they need that hasn't been said, or when it is meant for one of you and every other agent with a turn on it has stayed quiet.";
 
     /// <summary>Added after <see cref="QuietRule"/> when the agent was named plainly in the message.</summary>
@@ -207,7 +208,7 @@ public static partial class PromptBuilder
         };
         foreach (var m in sorted.Take(MaxMates))
         {
-            var name = Capped(m.DisplayName, MaxNameLength) is { Length: > 0 } shown ? shown : m.Id;
+            var name = MateName(m);
             var role = Capped(m.Role, AgentDefinition.MaxRoleLength);
             var tools = m.Tools.Count > MaxTools
                 ? $"{string.Join(", ", m.Tools.Take(MaxTools))} and {m.Tools.Count - MaxTools} more."
@@ -226,34 +227,36 @@ public static partial class PromptBuilder
 
     /// <summary>
     /// What the room's other agents did with the message that started this turn, or "No other agent is answering this message."
-    /// For each of the first 12 mates (ordered by id here), the first rule that applies: it has a visible reply to the
+    /// For each mate (ordered by id here), the first rule that applies: it has a visible reply to the
     /// trigger in <paramref name="history"/> (decided from history, never from status, so a reply this audience cannot see is
     /// never claimed); its turn was <see cref="TurnStatus.Passed"/>; it is <see cref="TurnStatus.Queued"/> (this turn holds the
     /// thread, so it runs later, and may still be skipped, so nothing more is promised); it is <see cref="TurnStatus.Started"/>
     /// or awaiting approval. Anything else leaves the mate out. When every part is a pass, the agent is told it is the last
-    /// with a turn: the backstop against every listener waiting for another.
+    /// with a turn: the backstop against every listener waiting for another. Those facts, and the "nobody is answering" line,
+    /// are worked out over every mate; only the parts shown are cut to the first 12 by id, with no tail (the roster gives the count).
     /// </summary>
     public static string OnThisMessage(OtherAgents others, IReadOnlyList<MessageRecord> history)
     {
-        var parts = new List<string>();
-        var allPassed = true;
-        foreach (var m in others.Mates.OrderBy(m => m.Id, StringComparer.Ordinal).Take(MaxMates))
+        // Every mate is judged, so what the line claims (nobody else is answering, you are the last with a turn) is true of the
+        // whole room; only the parts it shows are cut to the first 12 by id.
+        var parts = new List<(string Text, bool Passed)>();
+        foreach (var m in others.Mates.OrderBy(m => m.Id, StringComparer.Ordinal))
         {
-            var name = Capped(m.DisplayName, MaxNameLength) is { Length: > 0 } shown ? shown : m.Id;
+            var name = MateName(m);
             var answered = history.Any(h => h.AuthorKind == AuthorKind.Agent && h.AuthorId == m.Id && h.InReplyTo == others.TriggerId);
             var status = others.OnTrigger.TryGetValue(m.Id, out var s) ? s : (TurnStatus?)null;
-            var part = answered ? $"{name} has already answered it (above)"
-                : status == TurnStatus.Passed ? $"{name} chose to stay quiet"
-                : status == TurnStatus.Queued ? $"{name} has not had its turn on it yet"
-                : status is TurnStatus.Started or TurnStatus.AwaitingApproval ? $"{name} is still working on it"
-                : null;
-            if (part is null) continue;
-            parts.Add(part);
-            if (answered || status != TurnStatus.Passed) allPassed = false;
+            if (answered) parts.Add(($"{name} has already answered it (above)", false));
+            else if (status == TurnStatus.Passed) parts.Add(($"{name} chose to stay quiet", true));
+            else if (status == TurnStatus.Queued) parts.Add(($"{name} has not had its turn on it yet", false));
+            else if (status is TurnStatus.Started or TurnStatus.AwaitingApproval) parts.Add(($"{name} is still working on it", false));
         }
         if (parts.Count == 0) return "No other agent is answering this message.";
-        return "On this message: " + string.Join("; ", parts) + "." + (allPassed ? " You are the last agent with a turn on this message." : "");
+        return "On this message: " + string.Join("; ", parts.Take(MaxMates).Select(p => p.Text)) + "."
+            + (parts.All(p => p.Passed) ? " You are the last agent with a turn on this message." : "");
     }
+
+    /// <summary>A mate's name as the prompt shows it: its display name on one line and cut to its cap, or its id when that is blank.</summary>
+    private static string MateName(RoomMate m) => Capped(m.DisplayName, MaxNameLength) is { Length: > 0 } shown ? shown : m.Id;
 
     /// <summary>
     /// The text on one line, and cut to its first <c>max - 1</c> characters plus <c>…</c> when it is longer than

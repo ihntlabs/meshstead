@@ -304,6 +304,16 @@ public class PromptBuilderTests
     }
 
     [Fact]
+    public void the_note_is_ordered_by_id_not_by_name()
+    {
+        var status = new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["zed"] = TurnStatus.Queued };
+
+        // "Zara" sorts after "Abe", but `ada` sorts before `zed`: the id decides.
+        OnThis(Listening(status, Mate("zed", "Abe"), Mate("ada", "Zara")))
+            .ShouldBe("On this message: Zara chose to stay quiet; Abe has not had its turn on it yet.");
+    }
+
+    [Fact]
     public void the_note_names_a_mate_by_its_cleaned_name_or_else_its_id()
     {
         var status = new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["sage"] = TurnStatus.Passed };
@@ -320,9 +330,37 @@ public class PromptBuilderTests
 
         var line = OnThis(Listening(status, mates));
 
-        line.ShouldContain("M00 chose to stay quiet");
-        line.ShouldContain("M11 chose to stay quiet");
-        line.ShouldNotContain("M12");
+        line.ShouldContain("M00 chose to stay quiet", Case.Sensitive); // the name, not the id
+        line.ShouldContain("M11 chose to stay quiet", Case.Sensitive);
+        line.ShouldNotContain("12", Case.Sensitive);
+        line.ShouldNotContain("more");   // no "…and N more" tail on this line: the roster gives the count
+        line.ShouldEndWith("quiet. You are the last agent with a turn on this message.", Case.Sensitive);
+    }
+
+    [Fact]
+    public void a_mate_past_the_twelfth_still_counts_for_what_the_line_claims()
+    {
+        // m00..m11 passed; m12 is past the cap, so it is not listed, but it changes what is true.
+        var mates = Enumerable.Range(0, 13).Select(i => Mate($"m{i:00}", $"M{i:00}")).Reverse().ToArray();
+        Dictionary<string, TurnStatus> Status(TurnStatus last) =>
+            mates.ToDictionary(m => m.Id, m => m.Id == "m12" ? last : TurnStatus.Passed);
+
+        // A queued thirteenth: another agent still has a turn, so this one is not the last, and m12 is not shown.
+        var queued = OnThis(Listening(Status(TurnStatus.Queued), mates));
+        queued.ShouldStartWith("On this message: M00 chose to stay quiet;", Case.Sensitive);
+        queued.ShouldEndWith("M11 chose to stay quiet.", Case.Sensitive);
+        queued.ShouldNotContain("last agent");
+        queued.ShouldNotContain("M12");
+    }
+
+    [Fact]
+    public void a_working_mate_past_the_twelfth_is_never_reported_as_nobody_answering()
+    {
+        var mates = Enumerable.Range(0, 13).Select(i => Mate($"m{i:00}", $"M{i:00}")).ToArray();
+
+        // Only the thirteenth is working (the rest completed with no visible reply): the line is about it, never "No other agent is answering".
+        var rest = mates.ToDictionary(m => m.Id, m => m.Id == "m12" ? TurnStatus.Started : TurnStatus.Completed);
+        OnThis(Listening(rest, mates)).ShouldBe("On this message: M12 is still working on it.");
     }
 
     [Fact]
@@ -338,6 +376,7 @@ public class PromptBuilderTests
         OnThis(Listening(both, mates), ReplyBy("scout", Trigger)).ShouldNotContain("last agent");
         OnThis(Listening(new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["scout"] = TurnStatus.Queued }, mates)).ShouldNotContain("last agent");
         OnThis(Listening(new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["scout"] = TurnStatus.Started }, mates)).ShouldNotContain("last agent");
+        OnThis(Listening(new Dictionary<string, TurnStatus> { ["ada"] = TurnStatus.Passed, ["scout"] = TurnStatus.AwaitingApproval }, mates)).ShouldNotContain("last agent");
         // Nobody with a turn at all is not "the last agent" either.
         OnThis(Listening(new Dictionary<string, TurnStatus>(), mates)).ShouldBe("No other agent is answering this message.");
     }
@@ -385,22 +424,27 @@ public class PromptBuilderTests
     }
 
     [Fact]
-    public void the_quiet_rule_says_a_message_to_everyone_is_for_each_agent()
+    public void the_quiet_rule_says_a_message_to_everyone_is_for_each_agent_and_a_question_to_anyone_has_one_answer()
     {
-        const string Everyone = "A message to everyone";
+        const string Everyone = "A greeting or a message to everyone";
         const string Anyway = "even if another agent already has";
+        const string Anyone = "A question to anyone";
         var rule = PromptBuilder.QuietRule;
 
         rule.ShouldBe(
             "Call stay_quiet when the message is for another agent, by name or because it plainly fits another agent's role better than yours, " +
             "or when it asks something another agent has already answered: don't repeat what they said or just agree with it. " +
-            "A message to everyone (a greeting, 'hey guys', 'anyone') is for each of you: answer it in your own voice even if another agent already has. " +
+            "A greeting or a message to everyone ('hey guys') is for each of you: answer it in your own voice even if another agent already has. " +
+            "A question to anyone ('can anyone...') needs one answer: leave it to the agent it fits best. " +
             "Speak when it is for you, when you can add something they need that hasn't been said, or when it is meant for one of you and every other agent with a turn on it has stayed quiet.");
         rule.ShouldContain(Everyone, Case.Sensitive);
         rule.ShouldContain(Anyway, Case.Sensitive);
+        rule.ShouldContain(Anyone, Case.Sensitive);
+        rule.ShouldNotContain("'anyone'", Case.Sensitive); // "anyone" is no longer an example of a message to everyone
         // The "already answered" clause comes first, and the exception for everyone comes after it, so a greeting is not "covered" by the first reply.
         rule.IndexOf("already answered", StringComparison.Ordinal).ShouldBeLessThan(rule.IndexOf(Everyone, StringComparison.Ordinal));
-        rule.IndexOf(Everyone, StringComparison.Ordinal).ShouldBeLessThan(rule.IndexOf("Speak when", StringComparison.Ordinal));
+        rule.IndexOf(Everyone, StringComparison.Ordinal).ShouldBeLessThan(rule.IndexOf(Anyone, StringComparison.Ordinal));
+        rule.IndexOf(Anyone, StringComparison.Ordinal).ShouldBeLessThan(rule.IndexOf("Speak when", StringComparison.Ordinal));
     }
 
     [Fact]
