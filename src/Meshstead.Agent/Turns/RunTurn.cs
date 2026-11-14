@@ -67,6 +67,32 @@ public sealed class TurnSettings
     /// </summary>
     public TimeSpan ApprovalLifetime { get; set; } = DefaultApprovalLifetime;
 
+    /// <summary>How long a card on a turn nobody named waits by default: a minute.</summary>
+    public static readonly TimeSpan DefaultOptionalApprovalLifetime = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// How long a tool call asked by an agent nobody named may wait for a person's approval before it lapses
+    /// (<c>Meshstead:Approvals:OptionalExpireSeconds</c>). It is never longer than <see cref="ApprovalLifetime"/>
+    /// (<see cref="ApprovalProblem"/>). The initialiser matters: settings built directly, as tests do, must not start at zero.
+    /// </summary>
+    public TimeSpan OptionalApprovalLifetime { get; set; } = DefaultOptionalApprovalLifetime;
+
+    /// <summary>
+    /// Why these approval lifetimes cannot hold, as one sentence naming the setting, or null when they can: each must be
+    /// positive, and the short card's life must not be longer than the long one's.
+    /// </summary>
+    public string? ApprovalProblem()
+    {
+        if (ApprovalLifetime <= TimeSpan.Zero)
+            return $"Meshstead:Approvals:ExpireHours is {ApprovalLifetime.TotalHours:0.##}; it must be more than 0.";
+        if (OptionalApprovalLifetime <= TimeSpan.Zero)
+            return $"Meshstead:Approvals:OptionalExpireSeconds is {OptionalApprovalLifetime.TotalSeconds:0.##}; it must be more than 0.";
+        if (OptionalApprovalLifetime > ApprovalLifetime)
+            return $"Meshstead:Approvals:OptionalExpireSeconds is {OptionalApprovalLifetime.TotalSeconds:0.##}; it must not be more than "
+                + $"Meshstead:Approvals:ExpireHours ({ApprovalLifetime.TotalSeconds:0.##} s).";
+        return null;
+    }
+
     /// <summary>
     /// How long a turn's lease must last: the turn's timeout plus a minute of headroom. It runs from the
     /// turn's last activity (<see cref="Meshstead.Rooms.TurnRecord.LastActivityAt"/>), not from its start.

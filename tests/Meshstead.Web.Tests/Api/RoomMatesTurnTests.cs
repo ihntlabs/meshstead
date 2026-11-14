@@ -127,6 +127,36 @@ public class RoomMatesTurnTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["ok", "ok", "Research is mine."]);
     }
 
+    /// <summary>
+    /// The live case: an old question that looks unanswered, then a greeting. The turn on the greeting is told which message
+    /// it is about, so it answers the greeting and not the question.
+    /// </summary>
+    [Fact]
+    public async Task a_greeting_after_an_old_question_is_anchored_to_the_greeting()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.CreateAgentAsync(fam.Jeff, id: "sage", provider: "fake", displayName: "Sage");
+        await SetAgentsAsync(fam.G, "jules", "sage");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules and @sage, hi"); // both are engaged now
+        f.Model.SendMessage = _ => null; // both pass
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "What's the latest php release?");
+        var asked = f.Model.Calls.Count;
+        asked.ShouldBe(4);
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hey");
+
+        // Jules was named, so its turn is a Required one: no listening note.
+        var required = f.Model.Calls.Skip(asked)
+            .Where(c => c[0].Text.StartsWith("You are Jules (agent id `jules`)", StringComparison.Ordinal))
+            .Single(c => !c.TailText().Contains("## Listening", StringComparison.Ordinal));
+        var tail = required.TailText();
+        tail.Contains(PromptBuilder.Anchor("Jeff", "@jules hey"), StringComparison.Ordinal).ShouldBeTrue(tail);
+        tail.Contains("php release?\" (their words", StringComparison.Ordinal).ShouldBeFalse(tail);
+        // The old question's own turns were anchored to it.
+        f.Model.Calls[2].TailText().Contains(PromptBuilder.Anchor("Jeff", "What's the latest php release?"), StringComparison.Ordinal).ShouldBeTrue();
+        f.Model.Calls[3].TailText().Contains(PromptBuilder.Anchor("Jeff", "What's the latest php release?"), StringComparison.Ordinal).ShouldBeTrue();
+    }
+
     [Fact]
     public async Task an_agent_with_no_role_reads_as_no_role_given()
     {

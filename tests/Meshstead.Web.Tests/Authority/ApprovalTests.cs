@@ -678,7 +678,7 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         events.OfType<ApprovalRequested>().ShouldBeEmpty();
         var denied = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         denied.Outcome.ShouldBe(ToolOutcome.Denied);
-        denied.Content.ShouldBe("This needs approval, and nobody asked for this turn.");
+        denied.Content.ShouldBe("This needs approval, and nobody asked for this turn. Tell the person to mention you with @ and your id: then you can ask them to approve it.");
     }
 
     [Fact]

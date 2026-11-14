@@ -69,7 +69,7 @@ public sealed record ApprovalOutcome(ApprovalAnswer Answer, PendingApproval? App
 /// </summary>
 public static class Approvals
 {
-    public const string OptionalTurn = "This needs approval, and nobody asked for this turn.";
+    public const string OptionalTurn = "This needs approval, and nobody asked for this turn. Tell the person to mention you with @ and your id: then you can ask them to approve it.";
     public const string SomeoneElses = "This belongs to someone else.";
     public const string NobodyInTime = "Nobody approved this in time.";
     public const string Expired = "expired";
