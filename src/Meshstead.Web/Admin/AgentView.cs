@@ -3,8 +3,8 @@ using System.Text.Json.Serialization;
 namespace Meshstead.Web.Admin;
 
 /// <summary>
-/// Members see id and name; admins also see soul, provider, model, the tool list, the context window and the command
-/// time. An admin's view leaves <c>contextWindow</c> and <c>commandSeconds</c> out when none is set.
+/// Members see id and name; admins also see soul, provider, model, the tool list, the context window, the command
+/// time and the role. An admin's view leaves <c>contextWindow</c>, <c>commandSeconds</c> and <c>role</c> out when none is set.
 /// </summary>
 public sealed record AgentView(
     string Id,
@@ -14,4 +14,5 @@ public sealed record AgentView(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Model = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Tools = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ContextWindow = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? CommandSeconds = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? CommandSeconds = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Role = null);

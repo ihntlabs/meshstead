@@ -26,6 +26,13 @@ public sealed class AgentDefinition
     /// </summary>
     public int? CommandSeconds { get; set; }
 
+    /// <summary>
+    /// What this agent is for, in one line an admin wrote. Other agents in a shared room are told it. Never the soul.
+    /// Stored trimmed; agents stored before roles existed load with none.
+    /// </summary>
+    public string Role { get; set; } = "";
+
+    public const int MaxRoleLength = 160;
     public const int DefaultCommandSeconds = ToolLimits.DefaultCommandSeconds;
     public const int MinCommandSeconds = 30;
     public const int MaxCommandSeconds = 600;
