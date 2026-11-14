@@ -51,6 +51,39 @@ public class TurnConfigurationTests
     }
 
     [Fact]
+    public void a_new_turn_settings_has_a_one_minute_short_card_life() =>
+        new TurnSettings().OptionalApprovalLifetime.ShouldBe(TimeSpan.FromSeconds(60));
+
+    [Fact]
+    public void nothing_configured_is_a_one_minute_short_card_life() =>
+        TurnConfiguration.Read(Config()).OptionalApprovalLifetime.ShouldBe(TimeSpan.FromSeconds(60));
+
+    [Fact]
+    public void the_short_card_life_is_read_from_its_key() =>
+        TurnConfiguration.Read(Config(("Meshstead:Approvals:OptionalExpireSeconds", "90"))).OptionalApprovalLifetime
+            .ShouldBe(TimeSpan.FromSeconds(90));
+
+    [Fact]
+    public void a_short_card_life_equal_to_the_long_one_is_accepted()
+    {
+        var turns = TurnConfiguration.Read(Config(("Meshstead:Approvals:OptionalExpireSeconds", "86400"), ("Meshstead:Approvals:ExpireHours", "24")));
+        turns.OptionalApprovalLifetime.ShouldBe(turns.ApprovalLifetime);
+        Should.NotThrow(() => TurnConfiguration.Validate(turns));
+    }
+
+    [Theory]
+    [InlineData("0", "24", "Meshstead:Approvals:OptionalExpireSeconds")]
+    [InlineData("-5", "24", "Meshstead:Approvals:OptionalExpireSeconds")]
+    [InlineData("86401", "24", "Meshstead:Approvals:OptionalExpireSeconds")] // one second past the long card's day
+    [InlineData("60", "0", "Meshstead:Approvals:ExpireHours")]
+    public void a_card_life_that_cannot_hold_stops_startup_naming_its_key(string optionalSeconds, string expireHours, string named)
+    {
+        var turns = TurnConfiguration.Read(Config(
+            ("Meshstead:Approvals:OptionalExpireSeconds", optionalSeconds), ("Meshstead:Approvals:ExpireHours", expireHours)));
+        Should.Throw<InvalidOperationException>(() => TurnConfiguration.Validate(turns)).Message.ShouldContain(named, Case.Sensitive);
+    }
+
+    [Fact]
     public void a_step_limit_below_one_is_refused() =>
         Should.Throw<InvalidOperationException>(() => TurnConfiguration.Validate(TurnConfiguration.Read(Config(("Meshstead:Turns:MaxSteps", "0")))))
             .Message.ShouldStartWith("Meshstead:Turns:MaxSteps is too small");
