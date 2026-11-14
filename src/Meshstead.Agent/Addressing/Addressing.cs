@@ -12,15 +12,19 @@ public sealed record AddressingDecision(IReadOnlyList<Ending> Ended, IReadOnlyLi
 /// Who answers a person's message. Private rooms: the room's agent, always. Shared rooms: an agent
 /// answers when named (<c>@id</c> must answer; a bare display name may pass), or, while listening
 /// in the thread, may answer a message that names nobody else. Listening ends when idle or drifted.
-/// When the speaker is the only person in a shared room and exactly one agent is due a turn, that turn is required:
-/// nobody else is there for the message to be meant for.
+/// When the speaker is the only person in a shared room and names no agent, every agent in the room gets a turn
+/// and starts listening in the thread (an optional turn runs only while its agent is listening; one already
+/// listening is left as it is). Nobody else is there for the message to be meant for, and the agents settle between
+/// themselves who answers. With exactly one agent due a turn, that turn is required. An agent a person sent away
+/// is left out of this until someone names it again.
 /// </summary>
 public static class Addressing
 {
     private static readonly AddressingDecision Nothing = new([], [], []);
 
     public static AddressingDecision Decide(string text, RoomKind kind, IReadOnlyList<RoomAgent> agents, IReadOnlyCollection<string> otherPeopleNames,
-        IReadOnlyDictionary<string, Engagement> engaged, DateTimeOffset now, EngagementSettings settings)
+        IReadOnlyDictionary<string, Engagement> engaged, DateTimeOffset now, EngagementSettings settings,
+        IReadOnlyCollection<string>? dismissed = null)
     {
         if (kind == RoomKind.Private)
             return agents.Count == 0 ? Nothing : new([], [], [new PlannedTurn(agents[0].Id, TurnMode.Required, false)]);
@@ -56,12 +60,24 @@ public static class Addressing
                 .Select(id => new PlannedTurn(id, TurnMode.Optional, false)))
             .ToList();
 
+        // Alone in the room and naming no agent: the message is for the agents, so each one gets a turn, once, in id order,
+        // and starts listening, since an optional turn only runs for a listener. One still listening is not engaged again
+        // (that would reset its clocks); one whose listening ended on this very message is engaged anew.
+        var engage = ordered.Select(n => n.Agent.Id).ToList();
+        if (otherPeopleNames.Count == 0 && named.Count == 0 && agents.Count > 0)
+        {
+            // Room.Agents holds each id once (both writers de-duplicate). A sent-away agent stays out until someone names it.
+            var everyone = agents.Select(a => a.Id).Where(id => dismissed?.Contains(id) != true).Order(StringComparer.Ordinal).ToList();
+            turns = everyone.Select(id => new PlannedTurn(id, TurnMode.Optional, false)).ToList();
+            engage = everyone.Where(id => !listening.Contains(id)).ToList();
+        }
+
         // Alone in the room with one agent due a turn: the message can only be for that agent, so it must answer.
         // With two people (or two agents due a turn) who it was meant for is open, and the turn stays as planned.
         if (otherPeopleNames.Count == 0 && turns.Count == 1 && turns[0].Mode != TurnMode.Required)
             turns[0] = turns[0] with { Mode = TurnMode.Required };
 
-        return new AddressingDecision(ended, ordered.Select(n => n.Agent.Id).ToList(), turns);
+        return new AddressingDecision(ended, engage, turns);
     }
 
     /// <summary><c>@id</c> as its own token: not inside a word, an email address or a path.</summary>

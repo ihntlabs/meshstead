@@ -203,8 +203,9 @@ public class OptionalTurnTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task one_person_alone_with_a_listening_agent_gets_a_required_turn_and_a_reply()
+    public async Task one_person_alone_with_one_agent_gets_a_required_turn_and_a_reply()
     {
+        // The sole-person rule decides this (a lone agent's turn is required); the "@jules hi" before it only makes the reply list as it is.
         var fam = await f.FamilyAsync(provider: "fake");
         var solo = await f.CreateSharedRoomAsync(fam.Jeff, "Solo", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, solo);

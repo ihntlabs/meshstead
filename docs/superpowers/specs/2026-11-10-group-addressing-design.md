@@ -38,6 +38,7 @@ Applied when a **person** posts in a thread. Agent messages never trigger a turn
 | Message contains the agent's display name as a whole word (case-insensitive), no `@` | Turn in mode *Optional*, with a prompt note that it may be talked about rather than to. Engages the thread. |
 | Thread engaged with the agent, message names nobody | Turn in mode *Optional*, after the debounce. |
 | Thread engaged with the agent, message names another person in the room or another agent, and not this agent | No turn for this agent. Engagement unchanged. |
+| The speaker is the only person in the room, message names no agent | Turn for every agent in the room, mode *Optional* (a lone agent: *Required*). Each agent not already listening starts listening (an Optional turn runs only for a listener). |
 | Otherwise | Nothing. |
 
 "Names" means `@id` or a whole-word display-name match. Several agents named → one turn each, in
@@ -52,9 +53,11 @@ come together, the agent stays quiet and the text is kept, for admins' eyes only
 `UnpostedText`; so is text written beside read-only tool calls ("let me check"), which is never a reply.
 On the step past the tool-step limit calls are ignored and plain text is the reply. Optional turns show **no** typing bubble — nobody sees anything unless the agent
 speaks. (Revised 2026-11-11: plain text used to be discarded as a pass, which dropped real answers.)
-When the speaker is the only person in a group room and exactly one agent is due a turn, that turn
-is Required: nobody else is there for the message to be meant for. Like an `@mention`, that turn
-is not debounced: it runs at once. A
+When the speaker is the only person in a group room and names no agent, every agent in the room is
+given a turn (Optional, in agent-id order) and starts listening in the thread, if it is not already: nobody else is there for the message to be meant for, and
+the agents settle between themselves, by the roster and the quiet rule, who answers ("Hey guys" is
+answered by each; a question for one role by the best fit). When exactly one agent is due a turn,
+that turn is Required and, like an `@mention`, is not debounced: it runs at once. A
 provider error or timeout in an Optional turn is `TurnFailed` and reaches **admins only** (with the
 provider detail); others see nothing, since nobody asked.
 
@@ -75,8 +78,9 @@ fails like any provider error (admins see the reason). The echo provider passes 
 
 ## 3. Engagement
 
-Per (thread, agent). Starts on a naming message (either kind). It is the visible "Carlos is
-listening" state.
+Per (thread, agent). Starts on a naming message (either kind), or, when the speaker is the only person in
+the room, on a message that names nobody (the agent is then restarted if its listening just ended). It is the
+visible "Carlos is listening" state.
 
 **Ends when**, whichever first:
 - **Dismissed:** anyone in the room presses "Send away" on the indicator.
@@ -85,7 +89,10 @@ listening" state.
   between (*Claude's call*: the agent's own reply resets the count, since an agent that keeps
   answering is still part of the conversation — drift means people talking past it).
 
-Ending posts nothing into the thread; the indicator disappears. Naming the agent again re-engages.
+Ending posts nothing into the thread; the indicator disappears. Naming the agent again re-engages. An
+agent that was sent away stays away: a sole person's untagged messages do not bring it back (the thread
+remembers who was dismissed); naming it does. Idle and drift endings are not remembered this way, so a
+sole person's next untagged message restarts those agents.
 Idle/drift are evaluated lazily (when the next message arrives, and by clients from an
 `expiresAt` the server returns), so no timer job is needed. An idle ending is written when the
 next person's message arrives, dated with the moment the 60 minutes ran out; if nobody posts
