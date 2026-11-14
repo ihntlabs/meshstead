@@ -76,7 +76,7 @@ public sealed record TurnQueued(Guid TurnId, string Agent, Guid TriggerMessageId
 
 /// <summary>
 /// An optional turn that posted nothing: the agent chose silence, or (<see cref="Reason"/>
-/// "sent-away") it was sent away while it was thinking.
+/// "sent-away") a person sent it away while it was thinking or between its steps.
 /// </summary>
 public sealed record TurnPassed(Guid TurnId, string? Reason = null) : ITurnEvent;
 

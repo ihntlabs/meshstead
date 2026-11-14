@@ -98,11 +98,12 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
     }
 
     /// <summary>
-    /// The turns these events end having run (completed or failed), each once: whatever they did to a workspace is done.
-    /// A passed or skipped turn ran no changing tool.
+    /// The turns these events end having run (completed, failed or passed), each once: whatever they did to a workspace is
+    /// done. A passed turn may have run tools (a listener that worked and then stayed quiet, or one sent away between steps);
+    /// settling one that changed nothing is a no-op. A skipped turn never ran.
     /// </summary>
     internal static IReadOnlyList<Guid> Settled(IReadOnlyList<ITurnEvent> appended) =>
-        appended.Where(e => e is TurnCompleted or TurnFailed).Select(e => e.TurnId).Distinct().ToList();
+        appended.Where(e => e is TurnCompleted or TurnFailed or TurnPassed).Select(e => e.TurnId).Distinct().ToList();
 
     /// <summary>
     /// The waiting turn to hand the thread to after <paramref name="appended"/>, or null. Decided from the

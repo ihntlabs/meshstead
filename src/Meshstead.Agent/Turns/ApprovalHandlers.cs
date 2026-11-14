@@ -94,6 +94,16 @@ public static class Approvals
     /// <summary>The words the model is given for a call declined because its room was archived.</summary>
     public const string RoomArchived = "This room is archived, so this was not run.";
     public const string RoomGone = "This room is being deleted, so this was not run.";
+    /// <summary>
+    /// The words the model is given for a call not run because a person sent its agent away from a listening turn
+    /// (<see cref="ConversationThread.SentAway"/>); the turn ends with <see cref="SentAwayReason"/>.
+    /// </summary>
+    public const string SentAway = "You were sent away, so this was not run.";
+    /// <summary>
+    /// The reason a person's Send away gives: a listening turn it stops passes with it (<see cref="TurnPassed.Reason"/>), and
+    /// a card it withdraws is declined with it (<see cref="ApprovalDecided.Reason"/>).
+    /// </summary>
+    public const string SentAwayReason = "sent-away";
 
     private static readonly ApprovalOutcome Nothing = new(ApprovalAnswer.NotFound, null, null, null);
 

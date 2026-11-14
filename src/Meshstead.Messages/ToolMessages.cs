@@ -75,7 +75,7 @@ public sealed record ToolApprovalNeeded(Guid ThreadId, Guid TurnId, int Step, st
     string? TurnLabel = null) : IThreadMessage;
 
 /// <summary>
-/// Agent → Tools: the turn has ended (completed or failed), so whatever it did to its workspace is done; measure whether
+/// Agent → Tools: the turn has ended (completed, failed or passed), so whatever it did to its workspace is done; measure whether
 /// that changed the files (<c>CheckpointStore.SettleAsync</c>). Sent with the event that ends the turn, in the same
 /// outbox, for every turn, whether or not it touched a workspace. Not a thread message: measuring is a sandbox call, and
 /// must not hold up the thread's next turn.

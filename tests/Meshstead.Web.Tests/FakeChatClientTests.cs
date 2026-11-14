@@ -45,6 +45,25 @@ public class FakeChatClientTests
     }
 
     [Fact]
+    public async Task a_held_call_says_it_was_made_and_waits_for_its_release_while_the_others_do_not()
+    {
+        var fake = new FakeChatClient();
+        fake.Script(new FakeStep("one"), new FakeStep("two"), new FakeStep("three"));
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.HoldCall(2, reached, release);
+
+        (await fake.GetResponseAsync(Hi)).Text.ShouldBe("one");
+        reached.Task.IsCompleted.ShouldBeFalse("the first call is not the held one");
+        var second = StreamAsync(fake);
+        await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        second.IsCompleted.ShouldBeFalse("the held call waits for its release");
+        release.SetResult();
+        string.Concat((await second).Select(u => u.Text)).ShouldBe("two");
+        (await fake.GetResponseAsync(Hi)).Text.ShouldBe("three");
+    }
+
+    [Fact]
     public async Task unparseable_arguments_surface_as_an_exception_on_the_call()
     {
         var fake = new FakeChatClient();

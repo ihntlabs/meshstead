@@ -31,6 +31,7 @@ public sealed class FakeChatClient : IChatClient
     private readonly Queue<FakeStep> _script = new();
     private TaskCompletionSource? _gate;
     private (TaskCompletionSource Reached, TaskCompletionSource Release)? _midStream;
+    private (int Call, TaskCompletionSource Reached, TaskCompletionSource Release)? _held;
 
     /// <summary>Reply for the n-th call (1-based). Default "ok".</summary>
     public Func<int, string> Reply { get; set; } = _ => "ok";
@@ -64,6 +65,27 @@ public sealed class FakeChatClient : IChatClient
     public void BlockNextCall(TaskCompletionSource gate) { lock (_lock) _gate = gate; }
 
     /// <summary>
+    /// The <paramref name="call"/>-th call (1-based, counting every call since <see cref="Reset"/>, as <see cref="Calls"/> does)
+    /// completes <paramref name="reached"/> once it is made, then waits for <paramref name="release"/> (honouring cancellation)
+    /// before it answers. It holds a later step's call, where <see cref="BlockNextCall"/> would catch the first, and says when
+    /// the call is being made, so nothing polls for it.
+    /// </summary>
+    public void HoldCall(int call, TaskCompletionSource reached, TaskCompletionSource release) { lock (_lock) _held = (call, reached, release); }
+
+    /// <summary>Under the lock, just after a call is recorded: the gate it waits on (a held call's, else the next call's), and the held call's signal.</summary>
+    private (TaskCompletionSource? Gate, TaskCompletionSource? Reached) TakeGate()
+    {
+        if (_held is { } held && held.Call == _calls.Count)
+        {
+            _held = null;
+            return (held.Release, held.Reached);
+        }
+        var gate = _gate;
+        _gate = null;
+        return (gate, null);
+    }
+
+    /// <summary>
     /// The next streamed call yields its first chunk, completes <paramref name="reached"/>, then waits for
     /// <paramref name="release"/> (honouring cancellation) before the rest.
     /// </summary>
@@ -77,7 +99,7 @@ public sealed class FakeChatClient : IChatClient
 
     public void Reset()
     {
-        lock (_lock) { _calls.Clear(); _tools.Clear(); _gate = null; _midStream = null; _script.Clear(); }
+        lock (_lock) { _calls.Clear(); _tools.Clear(); _gate = null; _midStream = null; _held = null; _script.Clear(); }
         SendMessage = null;
         PlainText = null;
         Reply = _ => "ok";
@@ -90,6 +112,7 @@ public sealed class FakeChatClient : IChatClient
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
     {
         TaskCompletionSource? gate = null;
+        TaskCompletionSource? reached = null;
         FakeStep? step = null;
         lock (_lock)
         {
@@ -98,13 +121,13 @@ public sealed class FakeChatClient : IChatClient
                 step = _script.Dequeue();
                 _calls.Add(messages.ToList());
                 _tools.Add(options?.Tools?.ToList() ?? []);
-                gate = _gate;
-                _gate = null;
+                (gate, reached) = TakeGate();
             }
         }
 
         if (step is not null)
         {
+            reached?.TrySetResult();
             if (gate is not null) await WaitAsync(gate, cancellationToken);
             if (step.Throw is { } ex) throw ex;
             var contents = new List<AIContent>();
@@ -127,11 +150,11 @@ public sealed class FakeChatClient : IChatClient
                 _calls.Add(messages.ToList());
                 _tools.Add(tools.ToList());
                 call = _calls.Count;
-                gate = _gate;
-                _gate = null;
+                (gate, reached) = TakeGate();
                 throwAfter = ThrowAfterChunks;
                 ThrowAfterChunks = null;
             }
+            reached?.TrySetResult();
             if (gate is not null) await WaitAsync(gate, cancellationToken);
             if (throwAfter is not null) throw new HttpRequestException("fake provider exploded");
 
@@ -154,6 +177,7 @@ public sealed class FakeChatClient : IChatClient
     {
         int call;
         TaskCompletionSource? gate;
+        TaskCompletionSource? reached;
         (TaskCompletionSource Reached, TaskCompletionSource Release)? midStream = null;
         int? throwAfter = null;
         FakeStep? step = null;
@@ -162,8 +186,7 @@ public sealed class FakeChatClient : IChatClient
             _calls.Add(messages.ToList());
             _tools.Add(options?.Tools?.ToList() ?? []);
             call = _calls.Count;
-            gate = _gate;
-            _gate = null;
+            (gate, reached) = TakeGate();
             if (_script.Count > 0) step = _script.Dequeue();
             else
             {
@@ -174,6 +197,7 @@ public sealed class FakeChatClient : IChatClient
             }
         }
 
+        reached?.TrySetResult();
         if (gate is not null) await WaitAsync(gate, cancellationToken);
 
         if (step is not null)

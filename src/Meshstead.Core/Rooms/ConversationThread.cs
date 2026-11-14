@@ -34,6 +34,16 @@ public sealed class ConversationThread
     /// <summary>The input size of each agent's latest model call, by agent id; compaction forgets them.</summary>
     public Dictionary<string, long> LastInputTokens { get; set; } = [];
 
+    /// <summary>
+    /// The one stop rule: <paramref name="turn"/> is a listening (Optional) turn whose agent a person sent away
+    /// (<see cref="Dismissed"/>). A named turn is never stopped by it, and a turn with no mode reads as named. An idle or drift
+    /// lapse is not in <see cref="Dismissed"/>, so it never stops a turn that has started. Read only under the thread lock,
+    /// on the thread as that lock read it, by: the step write (its calls are refused and the turn ends), the reply write (it
+    /// says nothing), ask time (no card), a person's grant (a decline), and the <c>ExpireApproval("sent-away")</c> verdict.
+    /// </summary>
+    public bool SentAway(TurnRecord turn) =>
+        (turn.Mode ?? TurnMode.Required) == TurnMode.Optional && Dismissed.Contains(turn.Agent);
+
     public static ConversationThread Create(IEvent<ThreadStarted> e) => new()
     {
         Id = e.Data.ThreadId,

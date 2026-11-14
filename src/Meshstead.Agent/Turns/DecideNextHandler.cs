@@ -339,11 +339,12 @@ public static class DecideNextHandler
                 {
                     w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value));
                 }
-                else if (optional && w.Stream.Aggregate?.Engaged.ContainsKey(ctx.Agent.Value) != true)
+                else if (w.Stream.Aggregate!.SentAway(w.Record!))
                 {
                     // Sent away while thinking: say nothing. The check and the reply share the stream lock,
-                    // so a send-away either lands first (silence) or after the reply is posted.
-                    w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, "sent-away"));
+                    // so a send-away either lands first (silence) or after the reply is posted. A listening that lapsed
+                    // (idle or drift) while the turn worked is not a send-away: the reply is posted.
+                    w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, Approvals.SentAwayReason));
                 }
                 else
                 {
@@ -435,6 +436,9 @@ public static class DecideNextHandler
     /// were cut off or are not valid JSON (or the whole response hit the output limit), or when its tool was
     /// not offered; every other call goes on the outbox, committed with the decision (<see cref="ToolSends"/>: a long
     /// tool's to its own queue). When nothing is left running (every call refused) the next step is sent in the same write.
+    /// A listening turn whose agent a person sent away (<see cref="ConversationThread.SentAway"/>, read under that lock) has every
+    /// call refused with <see cref="Approvals.SentAway"/> before any other reason, and passes (<see cref="Approvals.SentAwayReason"/>)
+    /// in the same write, with no next step; after the commit <c>TurnCompleted</c> is notified, and nothing is posted.
     /// <para>
     /// Each call's budget is decided here, once, from the agent's command time (<see cref="Meshstead.Agents.AgentDefinition.BudgetSecondsFor"/>),
     /// and stored on the call; every later send of it copies it. The decision stores when the calls it sends must have
@@ -477,6 +481,8 @@ public static class DecideNextHandler
         var startBy = now + settings.ToolStartWindow;
         var wire = TurnContextWire.From(ctx);
         var started = new List<RequestedCall>();
+        // A person sent the agent away from this listening turn: nothing is sent, and the turn ends here.
+        var stopped = false;
 
         bool saved;
         try
@@ -484,6 +490,8 @@ public static class DecideNextHandler
             saved = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, live, async w =>
             {
                 started.Clear();
+                // Read on the thread this attempt locked: a Send away that lands before the commit is seen.
+                stopped = w.Stream.Aggregate!.SentAway(w.Record!);
                 var used = w.Record!.CallIds.ToHashSet(StringComparer.Ordinal);
                 // What the turn has read up to this step: a workspace a call changes takes it on.
                 var read = ToolSends.SourceTags(w.Record, sourceTags);
@@ -493,7 +501,8 @@ public static class DecideNextHandler
 
                 // Which calls are refused is decided first, so the decision can say when the calls it sends end.
                 var refusals = requested.Select((call, i) =>
-                    held is null ? SecretForms.NotChecked
+                    stopped ? Approvals.SentAway
+                    : held is null ? SecretForms.NotChecked
                     : used.Contains(call.CallId) || repeated.Contains(call.CallId) ? UsedCallId
                     : calls[i].Exception is not null || cutOff ? CutOffArguments
                     : !offeredNames.Contains(call.Tool) ? $"{stored[i].Tool} isn't available here."
@@ -526,6 +535,13 @@ public static class DecideNextHandler
                     started.Add(call);
                 }
 
+                if (stopped)
+                {
+                    // Every call was refused; the turn passes, and no next step follows.
+                    w.Stream.AppendOne(new TurnPassed(cmd.TurnId, Approvals.SentAwayReason));
+                    return;
+                }
+
                 // Decided from the state after this write: the turn is running, and only the calls sent are open.
                 if (TurnProgress.After(TurnStatus.Started, open) == NextMove.Decide)
                     await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
@@ -541,6 +557,12 @@ public static class DecideNextHandler
         if (!saved)
         {
             logger.LogWarning("Turn {TurnId} was closed before step {Step} could be saved; dropping it.", ctx.Turn, cmd.Step);
+            return;
+        }
+        if (stopped)
+        {
+            // Nothing is posted: this clears any bubble, and reloads the checkpoints the turn's settle may change.
+            await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
             return;
         }
         foreach (var call in started)
