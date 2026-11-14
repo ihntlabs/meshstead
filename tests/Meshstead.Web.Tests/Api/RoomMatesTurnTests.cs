@@ -54,7 +54,8 @@ public class RoomMatesTurnTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync(provider: "fake");
         await JulesRoleAsync(fam.Jeff, "Keeps the house running.");
         await f.CreateAgentAsync(fam.Jeff, id: "sage", provider: "fake", displayName: "Sage", soul: "# SAGE-SOUL-MARKER",
-            tools: ["web_fetch"], role: "Finds things out.");
+            // artifact_read is offered to every agent, so the roster leaves it out of sage's tools.
+            tools: ["artifact_read", "web_fetch"], role: "Finds things out.");
         await SetAgentsAsync(fam.G, "jules", "sage");
 
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
