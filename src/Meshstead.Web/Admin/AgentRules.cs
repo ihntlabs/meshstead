@@ -17,6 +17,13 @@ internal static partial class AgentRules
     [GeneratedRegex(@"[\p{Cc}\p{Cf}\u2028\u2029]")]
     private static partial Regex NotOneLine();
 
+    /// <summary>
+    /// Whether a role is refused: more than <see cref="AgentDefinition.MaxRoleLength"/> characters once trimmed, or not one line.
+    /// A blank role is allowed (it means none). What <see cref="CheckAsync"/> applies, and what every starter template's summary must pass.
+    /// </summary>
+    public static bool RoleInvalid(string? role) =>
+        !string.IsNullOrWhiteSpace(role) && (role.Trim().Length > AgentDefinition.MaxRoleLength || NotOneLine().IsMatch(role));
+
     public static async Task<ProblemDetails?> CheckAsync(string displayName, string? soul, string? role, string provider, string model, IAgentChatClientFactory providers,
         IReadOnlyList<string>? tools, int? contextWindow, int? commandSeconds, IToolCatalog catalog, CancellationToken ct)
     {
@@ -24,7 +31,7 @@ internal static partial class AgentRules
             return new ProblemDetails { Status = 400, Title = "A display name is required (up to 100 characters)." };
         if ((soul?.Length ?? 0) > MaxSoulLength)
             return new ProblemDetails { Status = 400, Title = "The soul is too long." };
-        if (!string.IsNullOrWhiteSpace(role) && (role.Trim().Length > AgentDefinition.MaxRoleLength || NotOneLine().IsMatch(role)))
+        if (RoleInvalid(role))
             return new ProblemDetails { Status = 400, Title = "A role is one line of up to 160 characters." };
         if (string.IsNullOrWhiteSpace(provider) || !await providers.HasProviderAsync(provider, ct))
             return new ProblemDetails { Status = 400, Title = $"Unknown provider '{provider}'." };

@@ -1,3 +1,4 @@
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
@@ -27,6 +28,14 @@ public class RoomEndpointDecisionTests
         forbidden.StatusCode.ShouldBe(403);
 
         RoomGate.NotFound.Answer().ShouldBeOfType<NotFound>();
+    }
+
+    [Fact]
+    public void the_name_cap_is_the_one_the_prompt_roster_cuts_at()
+    {
+        // The 400 titles say "100 characters"; Core's constant is what the roster is cut at.
+        Names.MaxLength.ShouldBe(AgentDefinition.MaxNameLength);
+        Names.MaxLength.ShouldBe(100);
     }
 
     public static TheoryData<string> TooLong() => [new string('n', Names.MaxLength + 1)];

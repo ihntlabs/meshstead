@@ -42,17 +42,16 @@ public class SoulTemplatesTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task every_summary_is_one_line_that_fits_a_role()
+    public async Task every_summary_is_a_role_the_api_accepts()
     {
-        // The picker fills an empty role with the summary, so a summary the role rules would refuse makes Save fail on text the admin never typed.
+        // The picker fills an empty role with the summary, so a summary the role rules refuse makes Save fail on text the admin never typed.
         var fam = await f.FamilyAsync();
         var templates = await TemplatesAsync(fam.Jeff);
 
         templates.ShouldNotBeEmpty();
         foreach (var t in templates)
         {
-            t.Summary.ShouldNotBeNullOrWhiteSpace(t.Id);
-            t.Summary.ShouldNotContain("\n", customMessage: t.Id);
+            AgentRules.RoleInvalid(t.Summary).ShouldBeFalse(t.Id);
             t.Summary.Length.ShouldBeLessThanOrEqualTo(AgentDefinition.MaxRoleLength, t.Id);
         }
     }
