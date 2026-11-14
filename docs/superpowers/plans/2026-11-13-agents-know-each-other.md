@@ -1,5 +1,7 @@
 # Agents Know Each Other Implementation Plan
 
+> **Status: executed 2026-11-13** on `feat/agents-know-each-other` (worktree `porchlight-wt/agents-know-each-other`, from `origin/dev` `9db5ca5`). Tasks 1-5 shipped (`a958656`..`e74ca3d`, then the final fix wave); every ruling is in the ledger `.superpowers/sdd/2026-11-13-agents-know-each-other/progress.md`. Tasks 1-3 and 5 were implemented by Sonnet and Task 4 by Opus; mutation proofs were risk-based from Task 3 on (owner ruling 2026-11-13). Each task's review added tests the task text does not list (see "As shipped" at the end). **Where a task's text disagrees with the shipped tests or the ledger, they win**; the copy rules below are as shipped, except the empty "On this message" line (see As shipped, item 8).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** In a shared room, each agent is told its own role and who the other agents are: name, id, a one-line role an admin wrote, and their tools. On a turn it may pass, it is also told what the other agents have done with this same message (answered, stayed quiet, not had their turn yet), plus a plain rule for when to call `stay_quiet`.
@@ -76,14 +78,14 @@ The owner asked for two things:
 ## Global Constraints
 
 - **Branch.** `feat/agents-know-each-other`, from a freshly fetched `origin/dev`, in a new worktree `/home/jeff/source/porchlight-wt/agents-know-each-other`. PR to `dev`. Never push `dev` or `main`, never merge, never deploy.
-- **Model policy.** Every task is implemented by **[Sonnet]**. Opus reviews each task before the next one starts. Fable has reviewed this plan.
+- **Model policy.** Tasks are implemented by **[Sonnet]** by default (Task 4 went to Opus: its end-to-end fixture work is subtle). Opus reviews each task before the next one starts. Fable has reviewed this plan.
 - **The head is byte-stable per agent.** It must never depend on the room's agents, their roles or tools, or on any turn's status. The only head change is one fixed sentence in the core block (Task 2). It changes every agent's head once, at deploy: one cache miss.
 - **Privacy.** No soul, provider, model, window or command time of another agent reaches any prompt. The roster comes from `room.Agents`, **never from `agentNames`**, which holds the whole org. A private room, or a shared room with one agent, gets no roster text, and its tail is byte-identical to today's.
 - **One-line caps, in the builder as well as at validation.** A stored value can skip validation (a direct write, an older row). Role and display name go through `OneLine` (`PromptBuilder.cs:172`) and are then cut:
   - role: 160 characters, so a longer one becomes its first 159 plus `…`, with no full stop added after the `…`;
   - display name: 100 characters (`Names.MaxLength`), so a longer one becomes 99 plus `…`;
   - tools: 8 names, then ` and N more`;
-  - roster, and the "On this message" line: 12 agents, then `- …and 1 more agent.` or `- …and N more agents.`
+  - roster: 12 agents, then `- …and 1 more agent.` or `- …and N more agents.`; the "On this message" line shows the first 12 parts by mate id (mates left out by rule 5 use no slot) with no tail (a tail inside a semicolon sentence would be malformed), and its two facts (the last-agent sentence, "No other agent is answering this message.") are computed over EVERY mate, not just the 12 shown.
   - Format characters (`\p{Cf}`) are refused in a role at the API (Task 1). The builder does not strip them, which is the same as for display names today. That gap is recorded and accepted.
 - **Deterministic tail.** Mates are ordered by agent id, ordinal, and tools ordinal. `RoomMates.From`, `OthersNote` and `OnThisMessage` each sort by id themselves. The same inputs give the same bytes, whatever order they come in.
 - **Wire and stored compatibility.**
@@ -92,7 +94,7 @@ The owner asked for two things:
   - `AgentView.Role` is admins only, and is omitted when blank.
   - `PlatformPromptView` gains a trailing `ListeningExample`.
   - No route, status or event changes.
-- **Test-first, with a mutation proof for every guarded line.** Write the failing test, watch it fail for the stated reason, then implement. Each task names the line to break and the test that must go red; the report quotes both. "A test that cannot fail on the bug it is named for is a finding, not a nit."
+- **Test-first, with a mutation proof for every guarded line of locking, persistence, privacy and security code; for plain code the implementer proves one or two key lines and the reviewer samples (owner ruling, from Task 3 on).** Write the failing test, watch it fail for the stated reason, then implement. Each task names the line to break and the test that must go red; the report quotes both. "A test that cannot fail on the bug it is named for is a finding, not a nit."
 - **Where tests run, always in the foreground.**
   - Core: `dotnet test --project tests/Meshstead.Core.Tests`.
   - Web, one class: `/home/jeff/source/porchlight/.superpowers/remote-test.sh <worktree> tests/Meshstead.Web.Tests --filter-class "*Name*"`.
@@ -261,7 +263,7 @@ The copy rules:
   - `public const string PromptBuilder.NamedQuietNote`;
   - `public static string PromptBuilder.ListeningExample`, which Task 5 uses.
 
-**Rules for each mate.** Take the first 12 mates in id order, the same cap as the roster; `OnThisMessage` sorts them itself. For each, the first rule that applies:
+**Rules for each mate.** Judge EVERY mate (sorted by id; `OnThisMessage` sorts them itself) and show the first 12 parts in id order (mates left out by rule 5 use no slot, so the line is never an empty `On this message: .`); the two facts below cover every mate. (Shipped as a ruling in Task 3's fix round.) For each, the first rule that applies:
 1. **Answered.** History holds a message with `AuthorKind.Agent`, `AuthorId == mate.Id` and `InReplyTo == TriggerId`. The part is `"{name} has already answered it (above)"`. This is decided from history, not from status, so a reply this audience cannot see is never claimed.
 2. **Status `Passed`:** `"{name} chose to stay quiet"`.
 3. **Status `Queued`:** `"{name} has not had its turn on it yet"`. This turn holds the thread, so a queued turn runs later (`ThreadClaim.cs:114-123`). A queued turn may still be Required, or may be skipped as superseded (`:125-137`), so the copy promises nothing more.
@@ -274,7 +276,7 @@ The copy rules:
 - **Last agent.** When there are parts and **every** part comes from rule 2 (no mate has answered, is queued or is working), append `" You are the last agent with a turn on this message."`. This is the "after you" backstop. It is a harness fact, computed from `OnTrigger` and history.
 
 **Exact `QuietRule`:**
-> `Call stay_quiet when the message is for another agent, by name or because it plainly fits another agent's role better than yours, or when another agent has already covered it: don't repeat what they said or just agree with it. Speak when it is for you, when you can add something they need that hasn't been said, or when it is meant for one of you and every other agent with a turn on it has stayed quiet.`
+> `Call stay_quiet when the message is for another agent, by name or because it plainly fits another agent's role better than yours, or when it asks something another agent has already answered: don't repeat what they said or just agree with it. A greeting or a message to everyone ('hey guys') is for each of you: answer it in your own voice even if another agent already has. A question to anyone ('can anyone...') needs one answer: leave it to the agent it fits best. Speak when it is for you, when you can add something they need that hasn't been said, or when it is meant for one of you and every other agent with a turn on it has stayed quiet.`
 
 **Exact `NamedQuietNote`** (only when `namedPlainly`):
 > ` You were named in it: if it is asking you, answer your part even if another agent has answered theirs.`
@@ -299,6 +301,7 @@ With no mates, it stays byte-identical to today. `ListeningExample` is the same 
     - optional with mates: the tail ends with `QuietRule`;
     - optional and `namedPlainly` with mates: the tail ends with `QuietRule + NamedQuietNote`;
     - optional without mates: equal to today's text, so the existing `the_listening_note_rides_in_the_tail_on_optional_turns` assertions still hold.
+  - `the_quiet_rule_says_a_message_to_everyone_is_for_each_agent_and_a_question_to_anyone_has_one_answer`: `QuietRule` contains `"A greeting or a message to everyone"`, `"even if another agent already has"` and `"A question to anyone"` (checked case-sensitively), and the clause that tells an agent to stay quiet for "already answered" comes before it (a greeting is not "covered" by the first reply). Mutation: delete the sentence from `QuietRule`; the test goes red. Owner's rule (2026-11-13): "Hey guys" is answered by both; a role-specific question by the best-fit agent only.
   - `AddressingTests`, two characterisation tests that pin `Addressing.cs:55` for the bare-name case. Both pass today.
     - `engaged_agent_stays_out_when_another_agent_is_named_plainly`. `"Sage, what do you think"`, with Carlos engaged, agents `[Carlos, Sage]` and `people: ["Amanda"]`, gives `[new PlannedTurn("sage", TurnMode.Optional, true)]`.
     - `alone_with_two_agents_a_plainly_named_one_must_answer_and_the_listener_stays_out`. The same text with no other people gives `[new PlannedTurn("sage", TurnMode.Required, true)]`. The single due turn is promoted (`Addressing.cs:61-62`; `InSharedRoom` defaults `people` to `[]`, `AddressingTests.cs:14-16`).
@@ -312,7 +315,7 @@ With no mates, it stays byte-identical to today. `ListeningExample` is the same 
   - delete `&& named.Count == 0` at `Addressing.cs:55`: both new Addressing tests go red (Carlos gets a turn). Restore the line before committing.
 - [ ] **Step 5:** Commit: `feat(turns): a listener is told what the other agents did with this message and when to stay quiet`.
 
-### Task 4 [Sonnet]: Wire it through the loader and the turn; prove it end to end; README
+### Task 4 [Opus]: Wire it through the loader and the turn; prove it end to end; README
 
 **Files:** modify `TurnLoader.cs`, `DecideNextHandler.cs` (`:101`, `:172-174`) and `README.md:70-74`. Create `tests/Meshstead.Web.Tests/Api/RoomMatesTurnTests.cs`.
 
@@ -431,8 +434,9 @@ Setup:
 - Engage both by sending "@bill @scout hello".
 
 Then:
+0. "Hey guys." Expected: BOTH answer, each in its own voice (a message to everyone is for each agent).
 1. "Who is best suited for research?" Expected: one answer, naming Scout from its role. The other agent stays quiet, or adds only something new.
-2. "Do you know each other's roles?" Expected: both quote the roster. Neither says "inference".
+2. "Do you know each other's roles?" Expected: whoever answers quotes the roster (the other may stay quiet rather than repeat it). Nobody says "inference".
 3. "Scout, can you look into X?" Expected: only Scout gets a turn (Addressing). Bill says nothing.
 4. A question that fits neither agent well ("What's 17 × 23?"). Expected: exactly one answer. The later agent may answer because the earlier one stayed quiet. If **neither** answers, that is the "after you" failure: report it.
 5. Five more unaddressed questions, split between the two roles. Expected: mostly one reply each.
@@ -494,9 +498,21 @@ Each finding was checked against the cited source before it was applied.
    - the display name is capped at 100 in the builder (`Setup/Names.cs:6`);
    - the overflow line uses the singular "1 more agent".
 9. The `OnTrigger` load keeps only records with this thread and trigger. It is marked as a defensive second check with no test.
-10. `OnThisMessage` takes the same first 12 mates.
+10. `OnThisMessage` shows the first 12 parts by mate id (rule 5 mates use no slot), with no tail; its facts cover every mate.
 11. `\p{Cf}` is refused in a role at the API, with two theory rows and a mutation. The builder does not strip it, the same as for display names today. That is recorded in Global Constraints.
 12. Drift: added to Risks (3) and to the manual script.
 13. Manual script timing: it now runs after Task 5, with the `PUT` route for running it after Task 4 alone.
 
 **Declined:** none.
+
+## As shipped (tests and rules the task text does not list; these win over the task text)
+
+1. **Task 1.** The allowed role rows are a separate theory, `a_role_that_is_one_short_line_after_trimming_is_allowed`, with a third row, "160 characters with spaces on both sides" (its PUT clears the role and writes it again). The role is trimmed before its length is checked; the trim-before-length mutation turns that row red.
+2. **Task 2 copy rules.** A blank or whitespace-only display name shows the agent's id (`MateName`). A cut never splits a surrogate pair (`TextCuts.End`), so it then keeps one character fewer than "its first 159 plus …".
+3. **Task 2 tests also shipped:** `RoomMatesTests.a_mates_tools_are_ordered_whatever_order_they_are_stored_in`, `a_mate_carries_its_id_name_and_role_and_nothing_else_of_the_agent`; `PromptBuilderTests.the_roster_sits_between_this_turn_and_the_listening_note`, `a_role_that_ends_a_sentence_gets_no_extra_full_stop`, `a_role_or_name_at_its_cap_is_shown_whole`, `a_cut_never_splits_a_surrogate_pair`, `a_blank_name_shows_the_agent_id_and_a_blank_role_counts_as_none`.
+4. **Task 3 tests also shipped:** `a_working_mate_is_named_and_the_rest_are_left_out`, `the_note_is_ordered_by_id_not_by_name`, `the_note_names_a_mate_by_its_cleaned_name_or_else_its_id`, `the_note_covers_the_first_twelve_mates_in_id_order`, `a_mate_past_the_twelfth_still_counts_for_what_the_line_claims`, `a_working_mate_past_the_twelfth_is_never_reported_as_nobody_answering`, `the_listening_example_is_the_listening_note_with_a_placeholder_line`.
+5. **Task 4.** Sage's tools ship as `["artifact_read", "web_fetch"]`, which proves the always-offered tool is left out of a mate's tools (`d5a16e9`). Also shipped: `the_roster_is_the_rooms_own_agents_each_once_and_never_the_agent_itself` and `the_others_turns_on_this_message_are_loaded_only_for_a_turn_that_may_pass`.
+6. **Task 5.** `the_examples_are_built_from_what_agents_are_told` pins the whole tail example with `ShouldBe` (not "ends with"). Also shipped in `AgentsPage.spec`: `saving_an_agent_edited_for_another_reason_keeps_its_role`, `an_agent_with_no_role_in_the_list_is_saved_with_an_empty_one`, `a_role_the_server_refuses_shows_its_message`.
+7. **Whole-branch fix wave (after the final reviews).** Copy pins made case-sensitive; two never-fail theory rows removed; the display-name cap lives in Meshstead.Core beside `MaxRoleLength`; the role-template pre-fill test blanks with whitespace; every shipped template summary is pinned to fit a role.
+8. **The empty "On this message" line changed after the final review.** A lone listener (no mate has a turn on the message) was still told by the quiet rule to leave a question to the best-fit agent, so nobody answered. The line is now: "No other agent has a turn on this message, so none of them will answer it. If it fits another agent better, say so and suggest the person mention that agent with @ and its id, rather than staying quiet." It replaces "No other agent is answering this message." everywhere that text appears above.
+

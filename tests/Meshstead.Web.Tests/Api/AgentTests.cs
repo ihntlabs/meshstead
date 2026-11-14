@@ -387,6 +387,157 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task an_admin_sets_and_clears_an_agents_role()
+    {
+        var setup = await f.SetupOrgAsync();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role = "  Finds things out and reports them.  " }).ToUrl("/api/agents");
+            s.StatusCodeShouldBe(201);
+        });
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe("Finds things out and reports them.");
+        (await AgentAsDoc(setup.PersonId)).GetProperty("role").GetString().ShouldBe("Finds things out and reports them.");
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role = "  Reviews it.  " }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(204);
+        });
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe("Reviews it.");
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role = (string?)null }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(204);
+        });
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe("");
+        (await AgentAsDoc(setup.PersonId)).TryGetProperty("role", out _).ShouldBeFalse();
+    }
+
+    public static TheoryData<string> BadRoles => new()
+    {
+        new string('r', 161),
+        "a\nb",
+        "a\rb",
+        "a\u2028b",
+        "a\u2029b",
+        "a\u0007b",
+        "a\u200bb",
+        "a\u202eb",
+    };
+
+    [Theory]
+    [MemberData(nameof(BadRoles))]
+    public async Task a_role_must_be_one_short_line(string role)
+    {
+        const string title = "A role is one line of up to 160 characters.";
+        var setup = await f.SetupOrgAsync();
+        var created = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role }).ToUrl("/api/agents");
+            s.StatusCodeShouldBe(400);
+        });
+        (await created.ReadAsTextAsync()).Contains(title, StringComparison.Ordinal).ShouldBeTrue();
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules")).ShouldBeNull();
+
+        await f.CreateAgentAsync(setup.PersonId);
+        var updated = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(400);
+        });
+        (await updated.ReadAsTextAsync()).Contains(title, StringComparison.Ordinal).ShouldBeTrue();
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe("");
+    }
+
+    // What the admin sends, and what is stored: the length limit is checked on the trimmed role.
+    public static IEnumerable<TheoryDataRow<string, string>> AllowedRoles()
+    {
+        var full = new string('r', 160);
+        yield return new(full, full) { TestDisplayName = "exactly 160 characters" };
+        yield return new("Finds things out and reports them.", "Finds things out and reports them.") { TestDisplayName = "ordinary spaces inside" };
+        yield return new($"  {full}  ", full) { TestDisplayName = "160 characters with spaces on both sides" };
+    }
+
+    [Theory]
+    [MemberData(nameof(AllowedRoles))]
+    public async Task a_role_that_is_one_short_line_after_trimming_is_allowed(string sent, string stored)
+    {
+        var setup = await f.SetupOrgAsync();
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role = sent }).ToUrl("/api/agents");
+            s.StatusCodeShouldBe(201);
+        });
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe(stored);
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role = (string?)null }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(204);
+        });
+        // The clear proves UpdateAgent writes the role at all: the POST left a value, and only the PUT can remove it.
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe("");
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role = sent }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(204);
+        });
+        await using (var q = f.Query())
+            (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe(stored);
+    }
+
+    [Fact]
+    public async Task an_agent_saved_before_roles_loads_with_none()
+    {
+        var setup = await f.SetupOrgAsync();
+        await f.CreateAgentAsync(setup.PersonId, role: "Finds things out.");
+        var store = f.Host.Services.GetRequiredService<Marten.IDocumentStore>();
+        await using (var session = store.LightweightSession())
+        {
+            var table = $"{((Marten.DocumentStore)store).Options.DatabaseSchemaName}.mt_doc_agentdefinition";
+            session.QueueSqlCommand($"update {table} set data = data - 'Role'");
+            await session.SaveChangesAsync();
+        }
+
+        await using var q = f.Query();
+        var agent = (await q.LoadAsync<AgentDefinition>("jules"))!;
+        agent.Role.ShouldBe("");
+        agent.DisplayName.ShouldBe("Jules");
+        (await AgentAsDoc(setup.PersonId)).TryGetProperty("role", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task members_do_not_see_an_agents_role()
+    {
+        var setup = await f.SetupOrgAsync();
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
+        await f.CreateAgentAsync(setup.PersonId, role: "Finds things out.");
+
+        var asMember = await (await f.Host.Scenario(s => { s.AsPerson(amanda.PersonId); s.Get.Url("/api/agents"); })).ReadAsTextAsync();
+        asMember.ShouldContain("\"id\":\"jules\"");
+        asMember.ShouldNotContain("\"role\"");
+        asMember.ShouldNotContain("Finds things out.");
+
+        (await AgentAsDoc(setup.PersonId)).GetProperty("role").GetString().ShouldBe("Finds things out.");
+    }
+
+    [Fact]
     public async Task admin_lists_tools_and_members_cannot()
     {
         var setup = await f.SetupOrgAsync();

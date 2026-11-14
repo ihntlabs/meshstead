@@ -5,7 +5,7 @@ import AgentsPage from '@/features/admin/pages/AgentsPage.vue'
 import { useChat } from '@/features/chat/store'
 import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
-const carlos = { id: 'carlos', displayName: 'Carlos', soul: '', provider: 'deepseek', model: 'deepseek-v4.1-flash', tools: ['web_fetch'], contextWindow: 64000, commandSeconds: 45 }
+const carlos = { id: 'carlos', displayName: 'Carlos', role: 'Finds things out.', soul: '', provider: 'deepseek', model: 'deepseek-v4.1-flash', tools: ['web_fetch'], contextWindow: 64000, commandSeconds: 45 }
 
 async function mountPage(models: { models: string[] | null; error?: string | null }) {
   const stub = stubApi({
@@ -20,6 +20,8 @@ async function mountPage(models: { models: string[] | null; error?: string | nul
       ],
     },
     'PUT /api/agents/carlos': { status: 204 },
+    'GET /api/admin/soul-templates': { status: 200, body: [{ id: 'coder', title: 'Coder', summary: 'Writes and runs code.', suggestedTools: [], soul: 'You write careful code.' }] },
+    'GET /api/agents/carlos/platform-prompt': { status: 200, body: { nameLine: 'You are Carlos.', blocks: [], tailExample: '', listeningExample: '' } },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -136,6 +138,125 @@ describe('AgentsPage', () => {
     const { wrapper } = await mountPage({ models: null })
 
     expect((wrapper.get('[data-command-seconds]').element as HTMLInputElement).value).toBe('45')
+  })
+
+  it('an_agents_role_is_shown_when_editing', async () => {
+    const { wrapper } = await mountPage({ models: null })
+
+    expect((wrapper.get('input#agent-role').element as HTMLInputElement).value).toBe('Finds things out.')
+    expect(wrapper.get('label[for=agent-role]').text()).toBe('Role (one line)')
+    expect(wrapper.get('input#agent-role').attributes('maxlength')).toBe('160')
+    expect(wrapper.text()).toContain(
+      'What this agent is for. Other agents in a shared room are told it, and people there may hear it from them. Leave empty if it has no set role.',
+    )
+    // One line: an input, not a textarea.
+    expect(wrapper.get('#agent-role').element.tagName).toBe('INPUT')
+  })
+
+  it('a_role_is_sent_on_create_and_update', async () => {
+    const { wrapper, fetchMock } = await mountPage({ models: null })
+    const lastWith = (method: string) => fetchMock.mock.calls.filter(([, init]) => init?.method === method).at(-1)!
+
+    // The page does not trim: the server does.
+    await wrapper.get('input#agent-role').setValue('  Reads the docs.  ')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    expect(JSON.parse(lastWith('PUT')[1]!.body as string).role).toBe('  Reads the docs.  ')
+
+    fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'POST' && String(url) === '/api/agents' ? new Response(null, { status: 201 }) : new Response(JSON.stringify([carlos]), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    )
+    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await flush()
+    expect((wrapper.get('input#agent-role').element as HTMLInputElement).value).toBe('')
+    await wrapper.get('input#agent-id').setValue('ada')
+    await wrapper.get('input#agent-role').setValue('  Keeps the lists.  ')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    expect(JSON.parse(lastWith('POST')[1]!.body as string).role).toBe('  Keeps the lists.  ')
+  })
+
+  it('saving_an_agent_edited_for_another_reason_keeps_its_role', async () => {
+    const { wrapper, fetchMock } = await mountPage({ models: null })
+
+    // Only the context window is touched; the role is not.
+    await wrapper.get('input#agent-context-window').setValue('48000')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    const body = JSON.parse(put![1]!.body as string)
+    expect(body.contextWindow).toBe(48000)
+    expect(body.role).toBe('Finds things out.')
+  })
+
+  it('an_agent_with_no_role_in_the_list_is_saved_with_an_empty_one', async () => {
+    const { role: _role, ...noRole } = carlos
+    stubApi({
+      'GET /api/agents': { status: 200, body: [noRole] },
+      'GET /api/admin/providers': { status: 200, body: ['deepseek'] },
+      'GET /api/admin/providers/deepseek/models': { status: 200, body: { models: null } },
+      'GET /api/admin/tools': { status: 200, body: [] },
+      'GET /api/admin/soul-templates': { status: 200, body: [] },
+      'GET /api/agents/carlos/platform-prompt': { status: 200, body: { nameLine: '', blocks: [], tailExample: '', listeningExample: '' } },
+      'PUT /api/agents/carlos': { status: 204 },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+    })
+    const fetchMock = vi.mocked(globalThis.fetch)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect((wrapper.get('input#agent-role').element as HTMLInputElement).value).toBe('')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(put![1]!.body as string).role).toBe('')
+  })
+
+  it('a_role_the_server_refuses_shows_its_message', async () => {
+    const { wrapper, fetchMock } = await mountPage({ models: null })
+    fetchMock.mockImplementation(async (_url: RequestInfo | URL, init?: RequestInit) =>
+      init?.method === 'PUT'
+        ? new Response(JSON.stringify({ title: 'A role is one line of up to 160 characters.' }), { status: 400, headers: { 'Content-Type': 'application/problem+json' } })
+        : new Response(JSON.stringify([carlos]), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    )
+
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    await flush()
+
+    expect(wrapper.get('[data-error]').text()).toBe('A role is one line of up to 160 characters.')
+  })
+
+  it('picking_a_template_fills_a_blank_role_and_keeps_a_written_one', async () => {
+    const { wrapper } = await mountPage({ models: null })
+    const role = () => (wrapper.get('input#agent-role').element as HTMLInputElement).value
+    const useCoder = async () => {
+      await wrapper.get('[data-use-soul]').trigger('click')
+      await flush()
+    }
+    const confirmReplace = async () => {
+      // When the persona is written, the picker asks first; the dialog teleports to the body.
+      const button = document.querySelector('[data-replace]') as HTMLButtonElement | null
+      button?.click()
+      await flush()
+      return button
+    }
+
+    // A written role is kept. (The persona is empty here, so the first pick applies without asking.)
+    expect(role()).toBe('Finds things out.')
+    await useCoder()
+    await confirmReplace()
+    expect(role()).toBe('Finds things out.')
+
+    // A role of only spaces counts as blank and is filled with the template's summary. The persona is written by now, so the picker asks.
+    await wrapper.get('input#agent-role').setValue('   ')
+    await useCoder()
+    expect(await confirmReplace()).not.toBeNull()
+    expect(role()).toBe('Writes and runs code.')
   })
 
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {

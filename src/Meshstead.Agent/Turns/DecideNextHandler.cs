@@ -171,7 +171,11 @@ public static class DecideNextHandler
             // every step.
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
                 steps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
-                ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow());
+                ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow(),
+                // The room's other agents (never the org's) and what they did with this message: tail only, never the head.
+                others: new OtherAgents(agent.Role,
+                    RoomMates.From(agent, loaded.RoomAgents, catalog.All.Select(t => t.Name).ToList(), catalog.AlwaysOffered),
+                    trigger.Id, loaded.OnTrigger));
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 

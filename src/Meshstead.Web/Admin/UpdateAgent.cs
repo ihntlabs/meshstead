@@ -11,12 +11,12 @@ using Wolverine.Http;
 namespace Meshstead.Web.Admin;
 
 public sealed record UpdateAgent(string DisplayName, string Soul, string Provider, string Model,
-    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null);
+    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null);
 
 public static class UpdateAgentEndpoint
 {
     public static async Task<ProblemDetails> ValidateAsync(UpdateAgent cmd, IAgentChatClientFactory providers, IToolCatalog catalog, CancellationToken ct) =>
-        await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct)
+        await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Role, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct)
         ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
         ?? WolverineContinue.NoProblems;
 
@@ -35,6 +35,7 @@ public static class UpdateAgentEndpoint
         agent.Tools = AgentRules.StoredTools(cmd.Tools);
         agent.ContextWindow = cmd.ContextWindow;
         agent.CommandSeconds = cmd.CommandSeconds;
+        agent.Role = cmd.Role?.Trim() ?? "";
         session.Store(agent);
         return Results.NoContent();
     }

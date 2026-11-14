@@ -18,6 +18,18 @@ public sealed record LoadedTurn(
 {
     /// <summary>The org's name as it is now, which the agent's name line says it is in; empty when the org has none.</summary>
     public string OrgName { get; init; } = "";
+
+    /// <summary>
+    /// The room's other agents: those in the room's own agent list that exist in its org, each once, ordered by id, never
+    /// this turn's agent. Never the org's other agents. Empty in a private room or a shared room with one agent.
+    /// </summary>
+    public IReadOnlyList<AgentDefinition> RoomAgents { get; init; } = [];
+
+    /// <summary>
+    /// What each of <see cref="RoomAgents"/> did with this turn's trigger, keyed by agent id: their turns on the same
+    /// message in the same thread. Read only for a turn that may pass (the one told it); empty otherwise.
+    /// </summary>
+    public IReadOnlyDictionary<string, TurnStatus> OnTrigger { get; init; } = new Dictionary<string, TurnStatus>();
 }
 
 /// <summary>
@@ -67,10 +79,30 @@ public static class TurnLoader
         var people = await q.Query<Person>().Where(p => p.OrgId == room.OrgId).ToListAsync(ct);
         var names = people.ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
         var timeZones = people.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone);
-        var agentNames = (await q.Query<AgentDefinition>().Where(a => a.OrgId == room.OrgId).ToListAsync(ct))
-            .ToDictionary(a => a.Id, a => a.DisplayName);
+        var orgAgents = await q.Query<AgentDefinition>().Where(a => a.OrgId == room.OrgId).ToListAsync(ct);
+        var agentNames = orgAgents.ToDictionary(a => a.Id, a => a.DisplayName);
+        // The roster is the room's own agents, never the whole org. Taken from the org's list (one row per id) and kept
+        // when the room lists it, so an id the room lists twice, or that is not an agent of this org, gives no mate.
+        var inRoom = room.Agents.ToHashSet(StringComparer.Ordinal);
+        var roomAgents = orgAgents
+            .Where(a => inRoom.Contains(a.Id))
+            .Where(a => a.Id != agent.Id)
+            .OrderBy(a => a.Id, StringComparer.Ordinal)
+            .ToList();
+        // What the others did with this message, for a turn that may pass (the only one told it). Their turn ids derive from
+        // the message and the agent, so one batched read; the thread and trigger are checked again, as for the turn itself.
+        IReadOnlyDictionary<string, TurnStatus> onTrigger = new Dictionary<string, TurnStatus>();
+        if (record.Mode == TurnMode.Optional && roomAgents.Count > 0)
+            onTrigger = (await q.LoadManyAsync<TurnRecord>(ct, roomAgents.Select(a => TurnIds.ForTrigger(trigger.Id, a.Id).Value)))
+                .Where(r => r.ThreadId == threadId && r.TriggerMessageId == trigger.Id)
+                .ToDictionary(r => r.Agent, r => r.Status);
         var orgName = (await q.LoadAsync<Organization>(room.OrgId, ct))?.Name ?? "";
-        return new LoadedTurn(record, ctx, trigger, agent, org, names, agentNames, timeZones) { OrgName = orgName };
+        return new LoadedTurn(record, ctx, trigger, agent, org, names, agentNames, timeZones)
+        {
+            OrgName = orgName,
+            RoomAgents = roomAgents,
+            OnTrigger = onTrigger,
+        };
     }
 
     /// <summary>

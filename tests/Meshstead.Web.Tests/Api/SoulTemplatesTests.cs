@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Meshstead.Agents;
 using Meshstead.Tools;
 using Meshstead.Web.Admin;
 
@@ -38,6 +39,21 @@ public class SoulTemplatesTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var r = await f.Host.Scenario(s => { s.AsPerson(admin); s.Get.Url("/api/admin/soul-templates"); });
         return JsonSerializer.Deserialize<IReadOnlyList<SoulTemplate>>(await r.ReadAsTextAsync(), Web)!;
+    }
+
+    [Fact]
+    public async Task every_summary_is_a_role_the_api_accepts()
+    {
+        // The picker fills an empty role with the summary, so a summary the role rules refuse makes Save fail on text the admin never typed.
+        var fam = await f.FamilyAsync();
+        var templates = await TemplatesAsync(fam.Jeff);
+
+        templates.ShouldNotBeEmpty();
+        foreach (var t in templates)
+        {
+            AgentRules.RoleInvalid(t.Summary).ShouldBeFalse(t.Id);
+            t.Summary.Length.ShouldBeLessThanOrEqualTo(AgentDefinition.MaxRoleLength, t.Id);
+        }
     }
 
     [Fact]

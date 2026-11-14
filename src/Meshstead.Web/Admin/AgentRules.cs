@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Agents;
 using Meshstead.Providers;
@@ -6,19 +7,32 @@ using Meshstead.Web.Setup;
 
 namespace Meshstead.Web.Admin;
 
-internal static class AgentRules
+internal static partial class AgentRules
 {
     public const int MaxSoulLength = 100_000;
     public const int MinContextWindow = 1_000;
     public const int MaxContextWindow = 2_000_000;
 
-    public static async Task<ProblemDetails?> CheckAsync(string displayName, string? soul, string provider, string model, IAgentChatClientFactory providers,
+    /// <summary>Control characters, format characters (zero-width, direction overrides) and the Unicode line and paragraph separators.</summary>
+    [GeneratedRegex(@"[\p{Cc}\p{Cf}\u2028\u2029]")]
+    private static partial Regex NotOneLine();
+
+    /// <summary>
+    /// Whether a role is refused: more than <see cref="AgentDefinition.MaxRoleLength"/> characters once trimmed, or not one line.
+    /// A blank role is allowed (it means none). What <see cref="CheckAsync"/> applies, and what every starter template's summary must pass.
+    /// </summary>
+    public static bool RoleInvalid(string? role) =>
+        !string.IsNullOrWhiteSpace(role) && (role.Trim().Length > AgentDefinition.MaxRoleLength || NotOneLine().IsMatch(role));
+
+    public static async Task<ProblemDetails?> CheckAsync(string displayName, string? soul, string? role, string provider, string model, IAgentChatClientFactory providers,
         IReadOnlyList<string>? tools, int? contextWindow, int? commandSeconds, IToolCatalog catalog, CancellationToken ct)
     {
         if (Names.Invalid(displayName))
             return new ProblemDetails { Status = 400, Title = "A display name is required (up to 100 characters)." };
         if ((soul?.Length ?? 0) > MaxSoulLength)
             return new ProblemDetails { Status = 400, Title = "The soul is too long." };
+        if (RoleInvalid(role))
+            return new ProblemDetails { Status = 400, Title = "A role is one line of up to 160 characters." };
         if (string.IsNullOrWhiteSpace(provider) || !await providers.HasProviderAsync(provider, ct))
             return new ProblemDetails { Status = 400, Title = $"Unknown provider '{provider}'." };
         if (string.IsNullOrWhiteSpace(model))

@@ -96,6 +96,24 @@ public class AddressingTests
     }
 
     [Fact]
+    public void engaged_agent_stays_out_when_another_agent_is_named_plainly()
+    {
+        // Carlos is engaged, and the message names Sage by bare name: Carlos does not also get a listening turn.
+        var d = InSharedRoom("Sage, what do you think", EngagedCarlos(), people: ["Amanda"], agents: [Carlos, Sage]);
+
+        d.Turns.ShouldBe([new PlannedTurn("sage", TurnMode.Optional, true)]);
+    }
+
+    [Fact]
+    public void alone_with_two_agents_a_plainly_named_one_must_answer_and_the_listener_stays_out()
+    {
+        // No other people: the single due turn can only be for the one named, so it is promoted to Required.
+        var d = InSharedRoom("Sage, what do you think", EngagedCarlos(), agents: [Carlos, Sage]);
+
+        d.Turns.ShouldBe([new PlannedTurn("sage", TurnMode.Required, true)]);
+    }
+
+    [Fact]
     public void idle_engagement_ends_dated_at_expiry()
     {
         var engaged = EngagedCarlos(TimeSpan.FromMinutes(61));

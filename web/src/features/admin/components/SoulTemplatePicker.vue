@@ -9,7 +9,8 @@ import { listSoulTemplates, type SoulTemplate } from '../api'
 
 // The persona text and the ticked tools as the page has them now. Choosing a soul is the page's to apply, and so is ticking tools.
 const props = defineProps<{ soul: string; tools: string[] }>()
-const emit = defineEmits<{ 'update:soul': [soul: string]; turnOn: [tools: string[]] }>()
+// `update:role` suggests the template's summary as the agent's role; the page keeps a role already written.
+const emit = defineEmits<{ 'update:soul': [soul: string]; 'update:role': [summary: string]; turnOn: [tools: string[]] }>()
 
 const templatesQuery = useQuery({ queryKey: keys.soulTemplates.all(), queryFn: listSoulTemplates })
 const templates = computed(() => templatesQuery.data.value ?? [])
@@ -28,6 +29,7 @@ function choose(template: SoulTemplate) {
 function apply(template: SoulTemplate) {
   applied.value = template
   emit('update:soul', template.soul)
+  emit('update:role', template.summary)
 }
 
 function replace() {

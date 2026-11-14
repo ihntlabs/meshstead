@@ -10,6 +10,7 @@ const view = {
     { key: 'tools', title: 'The tools', text: 'You may use tools.\nBe careful.' },
   ],
   tailExample: '## This turn\nYou are talking with {speaker}.',
+  listeningExample: "This message didn't name you.\nOn this message: {who has answered}.\nStay quiet if another agent has it covered.",
 }
 
 function mountPanel() {
@@ -71,6 +72,16 @@ describe('PlatformPromptPanel', () => {
     expect(wrapper.text()).toContain('You are in Meshstead.')
     expect(wrapper.text()).toContain('The tools')
     expect(wrapper.get('[data-tail-example]').text()).toContain(view.tailExample)
+  })
+
+  it('shows_the_listening_example', async () => {
+    const { wrapper } = mountPanel()
+    for (let i = 0; i < 3; i++) await flush()
+
+    expect(wrapper.text()).toContain('On a turn it may pass, it is also told:')
+    const example = wrapper.get('[data-listening-example]')
+    expect(example.text()).toBe(view.listeningExample)
+    expect(example.classes()).toContain('whitespace-pre-wrap')
   })
 
   it('a_blocks_text_keeps_its_lines', async () => {
