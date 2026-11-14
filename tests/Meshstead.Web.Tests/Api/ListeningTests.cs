@@ -302,4 +302,76 @@ public class ListeningTests(MeshsteadFixture f) : IAsyncLifetime
         events.OfType<TurnCompleted>().ShouldContain(c => c.TurnId == started.TurnId);
         events.OfType<TurnPassed>().ShouldBeEmpty();
     }
+
+    // ---- Send away always lands (plan v5, Task 2) ------------------------------------------------------------------------------
+
+    /// <summary>
+    /// F2: jules's listening lapsed by drift while its listening turn works, so the Listening list no longer shows it. A Send away
+    /// still records the dismissal, and the turn's next step stops (Task 1).
+    /// </summary>
+    [Fact]
+    public async Task an_agent_whose_listening_lapsed_can_still_be_sent_away()
+    {
+        var fam = await EngagedAsync();
+        f.Model.Script(Echoes("c1"), Echoes("c2"));
+        var (reached, release) = HoldCall(2); // step 2's
+        var count = 0;
+
+        await TrackAsync(async () =>
+        {
+            await PostAsync(fam.Amanda, fam.GThread, "can you check the page?");
+            await reached.Task.WaitAsync(Wait);
+            await DriftAsync(fam);
+            count = (await f.ThreadEventsAsync(fam.GThread)).Count;
+            await SendAwayAsync(fam.Amanda, fam.GThread, "jules", 204);
+            release.SetResult();
+        });
+
+        f.Tools.Echo.Runs.ShouldBe(1, "step 2's call was never sent");
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        // Recorded by the Send away itself, while the step was held: the first thing after the lapse.
+        var ended = events.Skip(count).First().ShouldBeOfType<AgentDisengaged>();
+        (ended.Agent, ended.Reason, ended.By).ShouldBe(("jules", DisengageReason.Dismissed, (Guid?)fam.Amanda));
+        var turn = events.OfType<TurnStarted>().Last().TurnId;
+        EndOf(events, turn, 2, "c2").Content.ShouldBe(Approvals.SentAway);
+        events.OfType<TurnPassed>().ShouldHaveSingleItem().ShouldBe(new TurnPassed(turn, Approvals.SentAwayReason));
+    }
+
+    public enum CannotMatter { AlreadySentAway, NotInTheRoom, PrivateRoom }
+
+    /// <summary>
+    /// A Send away that cannot matter is a 204 that records and sends nothing: an agent already sent away and not named since (no card
+    /// can have been asked since, so none is left to withdraw), an agent that is not in the room (nothing arbitrary is kept), and any
+    /// agent in a private room (it never listens there, and a dismissal would change what the room's sole person can say to it).
+    /// </summary>
+    [Theory]
+    [InlineData(CannotMatter.AlreadySentAway)]
+    [InlineData(CannotMatter.NotInTheRoom)]
+    [InlineData(CannotMatter.PrivateRoom)]
+    public async Task send_away_records_nothing_when_it_cannot_matter(CannotMatter row)
+    {
+        var fam = await EngagedAsync();
+        var (thread, agent) = row switch
+        {
+            CannotMatter.NotInTheRoom => (fam.GThread, "sage"),
+            CannotMatter.PrivateRoom => (fam.PJThread, "jules"),
+            _ => (fam.GThread, "jules"),
+        };
+        if (row == CannotMatter.NotInTheRoom)
+            await f.CreateAgentAsync(fam.Jeff, id: "sage", provider: "fake", displayName: "Sage");
+        if (row == CannotMatter.PrivateRoom)
+            await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hi");
+        if (row == CannotMatter.AlreadySentAway)
+            await SendAwayAsync(fam.Amanda, fam.GThread, "jules", 204);
+        await using (var q = f.Query())
+            (await q.LoadAsync<ConversationThread>(thread))!.Dismissed.Contains(agent).ShouldBe(row == CannotMatter.AlreadySentAway, "the row's premise");
+        var before = (await f.ThreadEventsAsync(thread)).Count;
+
+        // The private room is Jeff's own.
+        var caller = row == CannotMatter.PrivateRoom ? fam.Jeff : fam.Amanda;
+        var tracked = await TrackAsync(() => SendAwayAsync(caller, thread, agent, 204));
+
+        (await f.ThreadEventsAsync(thread)).Count.ShouldBe(before, "nothing is recorded");
+        tracked.Sent.AllMessages().ShouldBeEmpty();
+    }
 }

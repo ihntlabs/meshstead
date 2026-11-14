@@ -343,8 +343,10 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         // A room that is archived already, and one that is not; the owner of both is already its owner.
         var archived = await f.CreateSharedRoomAsync(org.Owner, "Archived room", [org.Member], ["jules"]);
         await f.Host.Scenario(s => { s.AsPerson(org.Owner); s.Post.Url($"/api/rooms/{archived}/archive"); s.StatusCodeShouldBe(204); });
-        // A chat no agent is listening in.
+        // A chat jules has been sent away from already. (Send away records a dismissal for an agent in the room whether or not it is
+        // listening, so that one whose listening lapsed while it works can still be stopped: only a repeat is a no-op.)
         var chat = await f.StartThreadAsync(org.Owner, org.Shared, "Quiet chat");
+        await f.Host.Scenario(s => { s.AsPerson(org.Owner); s.Post.Url($"/api/threads/{chat}/agents/jules/send-away"); s.StatusCodeShouldBe(204); });
 
         async Task<(int Audit, int Notices, int Events, string Rooms)> StateAsync()
         {

@@ -113,7 +113,9 @@ public static class Approvals
     /// grant also sends the call to run (<see cref="ToolSends"/>): approved, for the approval's target, with a context rebuilt
     /// from the room as it is now, due to start within <see cref="TurnSettings.ToolStartWindow"/>, and with the budget stored on
     /// the call; the grant says when that call must have ended (<see cref="ApprovalDecided.CallsEndBy"/>). A decline appends the
-    /// call's denied result and moves the turn on. "By X for Y": <c>OnBehalfOf</c> is the owner whenever someone else decided.
+    /// call's denied result and moves the turn on. A grant on a listening turn whose agent was sent away
+    /// (<see cref="ConversationThread.SentAway"/>) is a decline "sent-away" by nobody instead: the call never runs.
+    /// "By X for Y": <c>OnBehalfOf</c> is the owner whenever someone else decided.
     /// </summary>
     public static async Task<ApprovalOutcome> DecideAsync(TurnWriter writer, TurnSettings settings, TimeProvider clock,
         Guid threadId, Guid turnId, string callId, Func<ApprovalScene, ValueTask<ApprovalVerdict>> decide, CancellationToken ct)
@@ -144,6 +146,10 @@ public static class Approvals
             // A call stored with placeholders where its arguments couldn't be checked for keys never runs, granted or not.
             if (decision.Granted && pending.ArgumentsJson.Contains(SecretForms.Unchecked, StringComparison.Ordinal))
                 decision = ApprovalDecision.Decline(decision.By, UncheckedReason, SecretForms.NotChecked);
+            // A listening turn whose agent a person sent away runs nothing more, even with a yes: the Send away's withdrawal of this
+            // card has not landed yet. Nobody declined it, so it is recorded as the withdrawal is, by nobody.
+            if (decision.Granted && thread.SentAway(record))
+                decision = ApprovalDecision.Decline(null, SentAwayReason, SentAway);
             // Built only for a grant, so a card someone may not see, or may not act on, costs no more than none at all.
             var context = decision.Granted && room is not null ? await ContextAsync(session, record, room, org, ct) : null;
             if (decision.Granted && context is null)
@@ -303,7 +309,8 @@ public static class Approvals
 }
 
 /// <summary>
-/// A call that must be approved before it runs. Declined at once in a turn nobody asked for (optional), when the
+/// A call that must be approved before it runs. Declined at once in a listening turn whose agent was sent away
+/// (<see cref="ConversationThread.SentAway"/>, before anything else), in a turn nobody asked for (optional), when the
 /// speaker has left the room (checked again under the thread lock), and when it acts on a person's things that are
 /// not the speaker's. Then, when an earlier card of the same turn was allowed for the turn with this call's tool, target
 /// and turn key, and its asker may still approve this one, it is granted at once ("turn-allowance"), with no card; or else,
@@ -358,7 +365,9 @@ public static class ToolApprovalNeededHandler
             var speakerLeft = room?.People.Contains(record.Speaker) != true;
 
             var refusal =
-                record.Mode != TurnMode.Required ? Approvals.OptionalTurn
+                // First, before any cover: a listening turn whose agent was sent away is put no card and covered by nothing.
+                thread.SentAway(record) ? Approvals.SentAway
+                : record.Mode != TurnMode.Required ? Approvals.OptionalTurn
                 : cannot is not null ? cannot
                 // Before any cover is looked up: an allowance or a standing rule never sends a call in an archived room, or one being deleted.
                 : room is { Archived: true } ? Approvals.RoomArchived
@@ -542,8 +551,9 @@ public static class ResumeTurnHandler
 
 /// <summary>
 /// Declines an approval nobody answered. Scheduled for its expiry ("expired"), or sent at once when its owner leaves
-/// the room ("owner-left") or its room is archived ("room-archived"). It acts only on an approval that is still pending and
-/// still due for that reason (lapsed, the owner really gone, the room still archived); otherwise it does nothing.
+/// the room ("owner-left"), its room is archived ("room-archived") or its agent is sent away ("sent-away"). It acts only on an
+/// approval that is still pending and still due for that reason (lapsed, the owner really gone, the room still archived, a
+/// listening turn whose agent is still sent away: <see cref="ConversationThread.SentAway"/>); otherwise it does nothing.
 /// </summary>
 public static class ExpireApprovalHandler
 {
@@ -558,6 +568,9 @@ public static class ExpireApprovalHandler
                     Approvals.OwnerLeft(await scene.NameOfAsync(approval.Owner))));
             if (cmd.Reason == Approvals.RoomArchivedReason && scene.Room is { Archived: true })
                 return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Decline(null, Approvals.RoomArchivedReason, Approvals.RoomArchived));
+            // A person's Send away: a listening turn's card only. A named turn's card, or one whose agent was named again since, is left.
+            if (cmd.Reason == Approvals.SentAwayReason && scene.Thread.SentAway(scene.Record))
+                return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Decline(null, Approvals.SentAwayReason, Approvals.SentAway));
             if (approval.ExpiresAt <= scene.Now)
                 return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Decline(null, Approvals.Expired, Approvals.NobodyInTime));
             return new ApprovalVerdict(ApprovalAnswer.NotFound);
