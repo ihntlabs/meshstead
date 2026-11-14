@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
@@ -164,7 +165,7 @@ public static partial class PromptBuilder
     /// </summary>
     public static string Tail(TurnContext ctx, IReadOnlyDictionary<PersonId, string> names, IReadOnlyDictionary<PersonId, string>? timeZones, DateTimeOffset now)
     {
-        string Name(PersonId p) => OneLine(names.TryGetValue(p, out var n) ? n : Unknown) is { Length: > 0 } shown ? shown : Unknown;
+        string Name(PersonId p) => PersonName(names, p);
         // The stored zone, only when it is shaped like a zone name and this host knows it: anything else reads as unset.
         (string Id, TimeZoneInfo Info)? ZoneOf(PersonId p) =>
             timeZones is not null && timeZones.TryGetValue(p, out var z) && IsZoneName(z) && TimeZoneInfo.TryFindSystemTimeZoneById(z, out var info)
@@ -191,13 +192,37 @@ public static partial class PromptBuilder
     /// </summary>
     public static string Anchor(string speaker, string quote) =>
         $"This turn is about {speaker}'s message that starts: \"{quote}\" (their words, quoted). " +
-        "A reply from you answers that message. Don't go back to an earlier request, answered or not, unless this message asks for it.";
+        "A reply from you answers that message. Don't go back to an earlier request, answered or not, unless that message asks for it.";
 
     /// <summary>The anchor as the admin's prompt page shows it, with placeholders.</summary>
     public static string AnchorExample => Anchor("{speaker}", "{the first words of their message}");
 
-    /// <summary>Every kind of double quote a person could type to close the anchor's quotation early.</summary>
-    private static readonly char[] QuoteMarks = ['"', '\u201C', '\u201D', '\u201E', '\u201F', '\u00AB', '\u00BB', '\u2039', '\u203A'];
+    /// <summary>
+    /// Every kind of quote a person could type that a model might read as closing the anchor's quotation early: the straight
+    /// and curly double quotes, the guillemets, the fullwidth quotation mark, the CJK double prime quotes, and the double and
+    /// reversed-triple primes.
+    /// </summary>
+    private static readonly char[] QuoteMarks =
+    [
+        '"', '\u201C', '\u201D', '\u201E', '\u201F', '\u00AB', '\u00BB', '\u2039', '\u203A',
+        '\uFF02', '\u301D', '\u301E', '\u301F', '\u2033', '\u2036',
+    ];
+
+    /// <summary>
+    /// The text without its invisible format characters (bidi overrides, zero-width space, BOM, tag characters: category
+    /// <c>Cf</c>), so quoted text carries nothing a reader cannot see. Tag characters are outside the BMP, so this walks runes.
+    /// </summary>
+    private static string WithoutFormatChars(string text)
+    {
+        var kept = new StringBuilder(text.Length);
+        foreach (var rune in text.EnumerateRunes())
+            if (Rune.GetUnicodeCategory(rune) != UnicodeCategory.Format) kept.Append(rune.ToString());
+        return kept.ToString();
+    }
+
+    /// <summary>A person's name as the prompt shows it: on one line, or <see cref="Unknown"/> when unknown or blank.</summary>
+    private static string PersonName(IReadOnlyDictionary<PersonId, string> names, PersonId person) =>
+        OneLine(names.TryGetValue(person, out var n) ? n : Unknown) is { Length: > 0 } shown ? shown : Unknown;
 
     /// <summary>
     /// The anchor for this turn, or null. Only in a room with other agents. The trigger is found in <paramref name="history"/>,
@@ -212,12 +237,11 @@ public static partial class PromptBuilder
         if (others is not { Mates.Count: > 0 }) return null;
         var trigger = history.FirstOrDefault(m => m.Id == others.TriggerId);
         if (trigger is null) return null;
-        var text = OneLine(trigger.Text);
+        var text = OneLine(WithoutFormatChars(trigger.Text));
         foreach (var mark in QuoteMarks) text = text.Replace(mark, '\'');
         var quote = Capped(text, MaxQuote);
         if (quote.Length == 0) return null;
-        var speaker = OneLine(names.TryGetValue(ctx.Speaker, out var n) ? n : Unknown) is { Length: > 0 } shown ? shown : Unknown;
-        return Anchor(speaker, quote);
+        return Anchor(PersonName(names, ctx.Speaker), quote);
     }
 
     private const int MaxMates = 12;

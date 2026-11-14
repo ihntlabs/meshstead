@@ -28,7 +28,7 @@ public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
         + "\n"
         // The anchor, spelled out here too (ShouldBe is exact), with the placeholders the admin page shows.
         + "This turn is about {speaker}'s message that starts: \"{the first words of their message}\" (their words, quoted). "
-        + "A reply from you answers that message. Don't go back to an earlier request, answered or not, unless this message asks for it."
+        + "A reply from you answers that message. Don't go back to an earlier request, answered or not, unless that message asks for it."
         + "\n\n"
         + PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]);
 
