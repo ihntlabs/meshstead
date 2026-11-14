@@ -444,7 +444,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
             s.Post.Json(new { id = "jules", displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role }).ToUrl("/api/agents");
             s.StatusCodeShouldBe(400);
         });
-        (await created.ReadAsTextAsync()).ShouldContain(title);
+        (await created.ReadAsTextAsync()).Contains(title, StringComparison.Ordinal).ShouldBeTrue();
         await using (var q = f.Query())
             (await q.LoadAsync<AgentDefinition>("jules")).ShouldBeNull();
 
@@ -455,7 +455,7 @@ public class AgentTests(MeshsteadFixture f) : IAsyncLifetime
             s.Put.Json(new { displayName = "Jules", soul = "", provider = "echo", model = "echo-1", role }).ToUrl("/api/agents/jules");
             s.StatusCodeShouldBe(400);
         });
-        (await updated.ReadAsTextAsync()).ShouldContain(title);
+        (await updated.ReadAsTextAsync()).Contains(title, StringComparison.Ordinal).ShouldBeTrue();
         await using (var q = f.Query())
             (await q.LoadAsync<AgentDefinition>("jules"))!.Role.ShouldBe("");
     }

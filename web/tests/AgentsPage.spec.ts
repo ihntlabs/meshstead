@@ -168,6 +168,7 @@ describe('AgentsPage', () => {
     )
     await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
     await flush()
+    expect((wrapper.get('input#agent-role').element as HTMLInputElement).value).toBe('')
     await wrapper.get('input#agent-id').setValue('ada')
     await wrapper.get('input#agent-role').setValue('  Keeps the lists.  ')
     await wrapper.get('form').trigger('submit')
@@ -238,21 +239,23 @@ describe('AgentsPage', () => {
       await flush()
     }
     const confirmReplace = async () => {
-      // The persona is written, so the picker asks first; the dialog teleports to the body.
-      ;(document.querySelector('[data-replace]') as HTMLButtonElement | null)?.click()
+      // When the persona is written, the picker asks first; the dialog teleports to the body.
+      const button = document.querySelector('[data-replace]') as HTMLButtonElement | null
+      button?.click()
       await flush()
+      return button
     }
 
-    // A written role is kept.
+    // A written role is kept. (The persona is empty here, so the first pick applies without asking.)
     expect(role()).toBe('Finds things out.')
     await useCoder()
     await confirmReplace()
     expect(role()).toBe('Finds things out.')
 
-    // A blank one is filled with the template's summary.
-    await wrapper.get('input#agent-role').setValue('')
+    // A role of only spaces counts as blank and is filled with the template's summary. The persona is written by now, so the picker asks.
+    await wrapper.get('input#agent-role').setValue('   ')
     await useCoder()
-    await confirmReplace()
+    expect(await confirmReplace()).not.toBeNull()
     expect(role()).toBe('Writes and runs code.')
   })
 

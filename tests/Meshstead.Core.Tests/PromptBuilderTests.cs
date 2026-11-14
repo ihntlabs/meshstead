@@ -235,13 +235,10 @@ public class PromptBuilderTests
     {
         var today = Tail(PromptBuilder.Build(Ctx(Amanda, Amanda), Jules, Names, [], now: Noon));
 
-        foreach (var others in new OtherAgents?[] { null, Others("Plans the week") })
-        {
-            var tail = Tail(WithOthers(others));
-            tail.ShouldBe(today);
-            tail.ShouldNotContain("## Other agents here");
-            tail.ShouldNotContain("Your own role");
-        }
+        var tail = Tail(WithOthers(Others("Plans the week")));
+        tail.ShouldBe(today);
+        tail.ShouldNotContain("## Other agents here");
+        tail.ShouldNotContain("Your own role");
         PromptBuilder.OthersNote("Plans the week", []).ShouldBe("");
     }
 
@@ -430,12 +427,10 @@ public class PromptBuilderTests
         PromptBuilder.NamedQuietNote.ShouldBe(" You were named in it: if it is asking you, answer your part even if another agent has answered theirs.");
 
         // Optional without mates (none, or an empty roster): today's text, byte for byte.
-        foreach (var none in new OtherAgents?[] { null, Listening(new Dictionary<string, TurnStatus>()) })
-        {
-            Tail(Listened(none, TurnMode.Optional)).ShouldBe(Tail(Listened(null, TurnMode.Optional)));
-            Tail(Listened(none, TurnMode.Optional)).ShouldNotContain("On this message");
-            Tail(Listened(none, TurnMode.Optional)).ShouldNotContain("stay_quiet when");
-        }
+        var none = Listening(new Dictionary<string, TurnStatus>());
+        Tail(Listened(none, TurnMode.Optional)).ShouldBe(Tail(Listened(null, TurnMode.Optional)));
+        Tail(Listened(none, TurnMode.Optional)).ShouldNotContain("On this message");
+        Tail(Listened(none, TurnMode.Optional)).ShouldNotContain("stay_quiet when");
         plain.ShouldEndWith("call stay_quiet to say nothing.", Case.Sensitive);
 
         // After the agent's own reply, the own-reply note stays where it was, before the line.
@@ -552,17 +547,17 @@ public class PromptBuilderTests
     public void long_lists_are_capped()
     {
         string[] nine = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
-        Tail(WithOthers(Others("", Mate("ada", "Ada", "R", nine)))).ShouldContain("Tools: a, b, c, d, e, f, g, h and 1 more.");
+        Tail(WithOthers(Others("", Mate("ada", "Ada", "R", nine)))).ShouldContain("Tools: a, b, c, d, e, f, g, h and 1 more.", Case.Sensitive);
         Tail(WithOthers(Others("", Mate("ada", "Ada", "R", nine[..8])))).ShouldContain("Tools: a, b, c, d, e, f, g, h.");
-        Tail(WithOthers(Others("", Mate("ada", "Ada", "R", [.. nine, "j", "k"])))).ShouldContain("h and 3 more.");
+        Tail(WithOthers(Others("", Mate("ada", "Ada", "R", [.. nine, "j", "k"])))).ShouldContain("h and 3 more.", Case.Sensitive);
 
         RoomMate[] Many(int n) => [.. Enumerable.Range(0, n).Select(i => Mate($"m{i:00}", $"M{i:00}"))];
 
         var thirteen = Tail(WithOthers(Others("", Many(13))));
         thirteen.Split('\n').Count(l => l.StartsWith("- M", StringComparison.Ordinal)).ShouldBe(12);
-        thirteen.ShouldEndWith("\n- …and 1 more agent.");
+        thirteen.ShouldEndWith("\n- …and 1 more agent.", Case.Sensitive);
         thirteen.ShouldNotContain("`m12`");
-        Tail(WithOthers(Others("", Many(14)))).ShouldEndWith("\n- …and 2 more agents.");
+        Tail(WithOthers(Others("", Many(14)))).ShouldEndWith("\n- …and 2 more agents.", Case.Sensitive);
         // Which twelve are listed is decided by id, not by the order they arrive in.
         Tail(WithOthers(Others("", [.. Many(13).Reverse()]))).ShouldBe(thirteen);
         Tail(WithOthers(Others("", Many(12)))).ShouldNotContain("more agent");

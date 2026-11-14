@@ -33,6 +33,8 @@ public sealed class AgentDefinition
     public string Role { get; set; } = "";
 
     public const int MaxRoleLength = 160;
+    /// <summary>The longest a display name may be: an agent's, and (as <c>Names.MaxLength</c> in the web project) a room's, a person's or an org's.</summary>
+    public const int MaxNameLength = 100;
     public const int DefaultCommandSeconds = ToolLimits.DefaultCommandSeconds;
     public const int MinCommandSeconds = 30;
     public const int MaxCommandSeconds = 600;

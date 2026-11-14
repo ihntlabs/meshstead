@@ -190,15 +190,12 @@ public static partial class PromptBuilder
     /// </summary>
     private const string NoMateHasATurn =
         "No other agent has a turn on this message, so none of them will answer it. If it fits another agent better, say so and suggest the person mention that agent with @ and its id, rather than staying quiet.";
-    // The same limit as Names.MaxLength (Meshstead.Web, Setup/Names.cs), which this project cannot reference. If that one
-    // is ever raised, a valid long name is cut in the roster; if it is lowered, nothing changes. Drift only cuts more, never less.
-    private const int MaxNameLength = 100;
 
     /// <summary>
     /// The "Other agents here" note: this agent's own role and one line for each of the room's other agents (name, id, role,
     /// tools), or <c>""</c> when there are none. It is part of the tail, never of the head. Role and name are stored text, so
     /// each is kept to one line (<see cref="OneLine"/>) and cut to its cap: a role to <see cref="AgentDefinition.MaxRoleLength"/>
-    /// characters, a name to 100, with a final <c>…</c> in place of the rest. Up to 8 tools and 12 agents are listed, then
+    /// characters, a name to <see cref="AgentDefinition.MaxNameLength"/>, with a final <c>…</c> in place of the rest. Up to 8 tools and 12 agents are listed, then
     /// a count of the rest. The mates are ordered by id here, whatever order they come in, so the same room gives the same bytes.
     /// </summary>
     public static string OthersNote(string selfRole, IReadOnlyList<RoomMate> mates)
@@ -262,7 +259,7 @@ public static partial class PromptBuilder
     }
 
     /// <summary>A mate's name as the prompt shows it: its display name on one line and cut to its cap, or its id when that is blank.</summary>
-    private static string MateName(RoomMate m) => Capped(m.DisplayName, MaxNameLength) is { Length: > 0 } shown ? shown : m.Id;
+    private static string MateName(RoomMate m) => Capped(m.DisplayName, AgentDefinition.MaxNameLength) is { Length: > 0 } shown ? shown : m.Id;
 
     /// <summary>
     /// The text on one line, and cut to its first <c>max - 1</c> characters plus <c>…</c> when it is longer than
