@@ -228,7 +228,8 @@ public static partial class PromptBuilder
     /// The anchor for this turn, or null. Only in a room with other agents. The trigger is found in <paramref name="history"/>,
     /// which is already filtered for the audience, never taken from the loaded trigger: a message this audience may not see
     /// is never quoted. A trigger that is not there, or whose text is blank, gives no anchor. The text is a person's, so
-    /// it is put on one line, every quote mark in it becomes <c>'</c> so it cannot close the quotation, and it is cut to
+    /// its invisible format characters (<c>\p{Cf}</c>: bidi overrides, zero-width characters, tags) are dropped (from the quote only,
+    /// never from names), it is put on one line, every quote mark in it becomes <c>'</c> so it cannot close the quotation, and it is cut to
     /// <see cref="MaxQuote"/> characters (surrogate-safe, ending in <c>…</c>). It depends on the trigger alone, so it is the
     /// same on every step of a turn.
     /// </summary>

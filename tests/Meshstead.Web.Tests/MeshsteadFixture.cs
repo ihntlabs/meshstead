@@ -200,6 +200,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         turns.MaxSteps = 12;
         turns.ToolStartWindow = TurnSettings.DefaultToolStartWindow;
         turns.ApprovalLifetime = TurnSettings.DefaultApprovalLifetime;
+        turns.OptionalApprovalLifetime = TurnSettings.DefaultOptionalApprovalLifetime;
         var engagement = Host.Services.GetRequiredService<Meshstead.Addressing.EngagementSettings>();
         engagement.Idle = Meshstead.Addressing.EngagementSettings.DefaultIdle;
         engagement.DriftMessages = Meshstead.Addressing.EngagementSettings.DefaultDriftMessages;

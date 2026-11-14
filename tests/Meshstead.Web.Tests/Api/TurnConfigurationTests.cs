@@ -72,15 +72,16 @@ public class TurnConfigurationTests
     }
 
     [Theory]
-    [InlineData("0", "24", "Meshstead:Approvals:OptionalExpireSeconds")]
-    [InlineData("-5", "24", "Meshstead:Approvals:OptionalExpireSeconds")]
-    [InlineData("86401", "24", "Meshstead:Approvals:OptionalExpireSeconds")] // one second past the long card's day
-    [InlineData("60", "0", "Meshstead:Approvals:ExpireHours")]
-    public void a_card_life_that_cannot_hold_stops_startup_naming_its_key(string optionalSeconds, string expireHours, string named)
+    [InlineData("0", "24", "Meshstead:Approvals:OptionalExpireSeconds is 0; it must be more than 0.")]
+    [InlineData("-5", "24", "Meshstead:Approvals:OptionalExpireSeconds is -5; it must be more than 0.")]
+    // One second past the long card's day.
+    [InlineData("86401", "24", "Meshstead:Approvals:OptionalExpireSeconds is 86401; it must not be more than Meshstead:Approvals:ExpireHours (86400 s).")]
+    [InlineData("60", "0", "Meshstead:Approvals:ExpireHours is 0; it must be more than 0.")]
+    public void a_card_life_that_cannot_hold_stops_startup_naming_its_key(string optionalSeconds, string expireHours, string expected)
     {
         var turns = TurnConfiguration.Read(Config(
             ("Meshstead:Approvals:OptionalExpireSeconds", optionalSeconds), ("Meshstead:Approvals:ExpireHours", expireHours)));
-        Should.Throw<InvalidOperationException>(() => TurnConfiguration.Validate(turns)).Message.ShouldContain(named, Case.Sensitive);
+        Should.Throw<InvalidOperationException>(() => TurnConfiguration.Validate(turns)).Message.ShouldStartWith(expected, Case.Sensitive);
     }
 
     [Fact]
