@@ -38,7 +38,7 @@ Applied when a **person** posts in a thread. Agent messages never trigger a turn
 | Message contains the agent's display name as a whole word (case-insensitive), no `@` | Turn in mode *Optional*, with a prompt note that it may be talked about rather than to. Engages the thread. |
 | Thread engaged with the agent, message names nobody | Turn in mode *Optional*, after the debounce. |
 | Thread engaged with the agent, message names another person in the room or another agent, and not this agent | No turn for this agent. Engagement unchanged. |
-| The speaker is the only person in the room, message names no agent | Turn for every agent in the room, mode *Optional* (a lone agent: *Required*). Engages nothing. |
+| The speaker is the only person in the room, message names no agent | Turn for every agent in the room, mode *Optional* (a lone agent: *Required*). Each agent not already listening starts listening (an Optional turn runs only for a listener). |
 | Otherwise | Nothing. |
 
 "Names" means `@id` or a whole-word display-name match. Several agents named → one turn each, in
@@ -54,7 +54,7 @@ come together, the agent stays quiet and the text is kept, for admins' eyes only
 On the step past the tool-step limit calls are ignored and plain text is the reply. Optional turns show **no** typing bubble — nobody sees anything unless the agent
 speaks. (Revised 2026-11-11: plain text used to be discarded as a pass, which dropped real answers.)
 When the speaker is the only person in a group room and names no agent, every agent in the room is
-given a turn (Optional, in agent-id order): nobody else is there for the message to be meant for, and
+given a turn (Optional, in agent-id order) and starts listening in the thread, if it is not already: nobody else is there for the message to be meant for, and
 the agents settle between themselves, by the roster and the quiet rule, who answers ("Hey guys" is
 answered by each; a question for one role by the best fit). When exactly one agent is due a turn,
 that turn is Required and, like an `@mention`, is not debounced: it runs at once. A

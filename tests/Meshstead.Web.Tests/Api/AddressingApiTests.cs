@@ -26,12 +26,13 @@ public class AddressingApiTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_only_person_in_a_room_with_two_agents_naming_nobody_queues_an_optional_turn_for_each()
+    public async Task the_only_person_in_a_room_with_two_agents_naming_nobody_is_answered_by_both_and_they_keep_listening()
     {
         var fam = await f.FamilyAsync(provider: "fake");
         await f.CreateAgentAsync(fam.Jeff, id: "sage", provider: "fake", displayName: "Sage");
         var room = await f.CreateSharedRoomAsync(fam.Jeff, "Just Jeff", [fam.Jeff], ["jules", "sage"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
+        f.Model.SendMessage = n => n == 1 ? "Hi, Jeff." : null; // one agent speaks, the other passes: both ran
 
         await f.PostAndWaitAsync(fam.Jeff, thread, "Hey guys.");
 
@@ -40,11 +41,27 @@ public class AddressingApiTests(MeshsteadFixture f) : IAsyncLifetime
         var queued = events.OfType<TurnQueued>().ToList();
         queued.Select(q => q.Agent).ShouldBe(["jules", "sage"]);
         queued.ShouldAllBe(q => q.Mode == TurnMode.Optional && q.TriggerMessageId == message.MessageId);
-        events.OfType<AgentEngaged>().ShouldBeEmpty("an untagged message engages nobody");
+        events.OfType<AgentEngaged>().Select(e => e.Agent).ShouldBe(["jules", "sage"], "each agent starts listening, so its optional turn may run");
+        events.OfType<TurnSkipped>().ShouldBeEmpty();
+        events.OfType<TurnStarted>().Select(t => t.Agent).ShouldBe(["jules", "sage"], ignoreOrder: true);
+        (events.OfType<TurnCompleted>().Count() + events.OfType<TurnPassed>().Count()).ShouldBe(2);
+        f.Model.Calls.Count.ShouldBe(2);
+        (await f.AgentMessagesAsync(thread)).Select(m => m.Text).ShouldBe(["Hi, Jeff."]);
+
+        // A second message naming nobody: both are listening already, so no new engagement, and both are given a turn again.
+        var before = events.Count;
+        await f.PostAndWaitAsync(fam.Jeff, thread, "and what do you think?");
+
+        var after = (await f.ThreadEventsAsync(thread)).Skip(before).ToList();
+        after.OfType<AgentEngaged>().ShouldBeEmpty();
+        after.OfType<TurnSkipped>().ShouldBeEmpty();
+        after.OfType<TurnQueued>().Select(q => q.Agent).ShouldBe(["jules", "sage"]);
+        (after.OfType<TurnCompleted>().Count() + after.OfType<TurnPassed>().Count()).ShouldBe(2);
+        f.Model.Calls.Count.ShouldBe(4);
     }
 
     [Fact]
-    public async Task the_only_person_in_a_room_with_one_agent_naming_nobody_gets_a_required_turn()
+    public async Task the_only_person_in_a_room_with_one_agent_naming_nobody_gets_a_required_turn_and_the_agent_listens()
     {
         var fam = await f.FamilyAsync(provider: "fake");
         var room = await f.CreateSharedRoomAsync(fam.Jeff, "Just Jeff", [fam.Jeff], ["jules"]);
@@ -58,7 +75,9 @@ public class AddressingApiTests(MeshsteadFixture f) : IAsyncLifetime
         queued.Agent.ShouldBe("jules");
         queued.Mode.ShouldBe(TurnMode.Required);
         queued.TriggerMessageId.ShouldBe(message.MessageId);
-        events.OfType<AgentEngaged>().ShouldBeEmpty();
+        events.OfType<AgentEngaged>().ShouldHaveSingleItem().Agent.ShouldBe("jules");
+        events.OfType<TurnSkipped>().ShouldBeEmpty();
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
         (await f.AgentMessagesAsync(thread)).ShouldHaveSingleItem();
     }
 

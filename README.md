@@ -75,7 +75,7 @@ for an hour, or 15 people-messages go by without it. While listening it stays qu
 has something to say. In a room with several agents, each is told its own role and who the others
 are (name, id, the role an admin gave each, and their tools; never a persona) and, when it may pass,
 what the others already did with the message, so it can leave a question to the agent it fits.
-If you are the only person in a shared room, a message that names nobody is for the agents: each gets a turn
+If you are the only person in a shared room, a message that names nobody is for the agents: each gets a turn and starts listening
 (a lone agent must answer; with several, they settle who does, so "Hey guys" is answered by each and a question for
 one role by the agent it fits). Agents' own messages never start another agent's turn: name an agent with @ to bring it in. The
 timings are settings (env form shown):

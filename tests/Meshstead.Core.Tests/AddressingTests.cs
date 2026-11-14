@@ -43,7 +43,7 @@ public class AddressingTests
     {
         var d = InSharedRoom("anyone seen my keys?");
         d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Required, false)]);
-        d.Engage.ShouldBeEmpty();
+        d.Engage.ShouldBe(["carlos"]);
         d.Ended.ShouldBeEmpty();
     }
 
@@ -53,7 +53,7 @@ public class AddressingTests
         // Given sage first, so the order proves it comes from the ids and not from the room's list.
         var d = InSharedRoom("Hey guys.", agents: [Sage, Carlos]);
         d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, false), new PlannedTurn("sage", TurnMode.Optional, false)]);
-        d.Engage.ShouldBeEmpty();
+        d.Engage.ShouldBe(["carlos", "sage"], "each starts listening, in id order");
         d.Ended.ShouldBeEmpty();
     }
 
@@ -63,8 +63,21 @@ public class AddressingTests
         // Carlos is listening (so already due a turn) and Sage is not: neither is planned twice.
         var d = InSharedRoom("Are you listening?", EngagedCarlos(), agents: [Sage, Carlos]);
         d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, false), new PlannedTurn("sage", TurnMode.Optional, false)]);
-        d.Engage.ShouldBeEmpty();
+        d.Engage.ShouldBe(["sage"], "Carlos is already listening: engaging him again would reset his clocks");
         d.Ended.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(61, 0, DisengageReason.Idle)]
+    [InlineData(1, 15, DisengageReason.Drift)]
+    public void alone_an_agent_whose_listening_ended_on_this_message_is_engaged_again(int minutesAgo, int since, DisengageReason reason)
+    {
+        var engaged = EngagedCarlos(TimeSpan.FromMinutes(minutesAgo), since);
+        var d = InSharedRoom("Hey guys.", engaged, agents: [Carlos, Sage]);
+        d.Ended.ShouldHaveSingleItem().Reason.ShouldBe(reason);
+        d.Ended[0].Agent.ShouldBe("carlos");
+        d.Engage.ShouldBe(["carlos", "sage"]);
+        d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, false), new PlannedTurn("sage", TurnMode.Optional, false)]);
     }
 
     [Fact]
@@ -158,6 +171,7 @@ public class AddressingTests
         var d = InSharedRoom("Sage, what do you think", EngagedCarlos(), agents: [Carlos, Sage]);
 
         d.Turns.ShouldBe([new PlannedTurn("sage", TurnMode.Required, true)]);
+        d.Engage.ShouldBe(["sage"], "naming someone engages only who is named, as before");
     }
 
     [Fact]
@@ -204,7 +218,9 @@ public class AddressingTests
         InSharedRoom("@carlos hi", people: ["Amanda"], agents: [Sage]).Turns.ShouldBeEmpty();
         InSharedRoom("hi", EngagedCarlos(), people: ["Amanda"], agents: [Sage]).Turns.ShouldBeEmpty(); // a stale engagement for an absent agent is ignored
         // Alone, the agent who is in the room is addressed by an untagged message; the absent one still isn't.
-        InSharedRoom("hi", EngagedCarlos(), agents: [Sage]).Turns.ShouldBe([new PlannedTurn("sage", TurnMode.Required, false)]);
+        var alone = InSharedRoom("hi", EngagedCarlos(), agents: [Sage]);
+        alone.Turns.ShouldBe([new PlannedTurn("sage", TurnMode.Required, false)]);
+        alone.Engage.ShouldBe(["sage"]);
     }
 
     [Fact]
@@ -232,16 +248,18 @@ public class AddressingTests
     public void one_person_but_two_agents_due_a_turn_stays_optional()
     {
         var both = new Dictionary<string, Engagement>(EngagedCarlos()) { ["sage"] = EngagedCarlos()["carlos"] };
-        InSharedRoom("Are you listening?", both, people: [], agents: [Carlos, Sage]).Turns.ShouldBe(
-            [new PlannedTurn("carlos", TurnMode.Optional, false), new PlannedTurn("sage", TurnMode.Optional, false)]);
+        var d = InSharedRoom("Are you listening?", both, people: [], agents: [Carlos, Sage]);
+        d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, false), new PlannedTurn("sage", TurnMode.Optional, false)]);
+        d.Engage.ShouldBeEmpty("both are listening already");
     }
 
     [Fact]
     public void one_person_with_two_agents_but_only_one_listening_still_gives_both_a_turn()
     {
         // Sage is in the room, not listening and not named: alone, an untagged message is for both agents.
-        InSharedRoom("Are you listening?", EngagedCarlos(), people: [], agents: [Carlos, Sage]).Turns.ShouldBe(
-            [new PlannedTurn("carlos", TurnMode.Optional, false), new PlannedTurn("sage", TurnMode.Optional, false)]);
+        var d = InSharedRoom("Are you listening?", EngagedCarlos(), people: [], agents: [Carlos, Sage]);
+        d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Optional, false), new PlannedTurn("sage", TurnMode.Optional, false)]);
+        d.Engage.ShouldBe(["sage"]);
     }
 
     [Fact]
