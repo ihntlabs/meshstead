@@ -72,7 +72,11 @@ hostname, so set it before anyone registers. (`Meshstead:Passkeys:ServerDomain` 
 room an agent answers when someone names it (`@carlos` must be answered; a plain "Carlos" may be
 passed), then listens in that conversation until someone presses **Send away**, nobody involves it
 for an hour, or 15 people-messages go by without it. While listening it stays quiet unless it
-has something to say. The timings are settings (env form shown):
+has something to say. In a room with several agents, each is told its own role and who the others
+are (name, id, the role an admin gave each, and their tools; never a persona) and, when it may pass,
+what the others already did with the message, so it can leave a question to the agent it fits.
+Agents' own messages never start another agent's turn: name an agent with @ to bring it in. The
+timings are settings (env form shown):
 
 ```bash
 Meshstead__Engagement__IdleMinutes=60      # listening ends after this long without the agent being named or posting
