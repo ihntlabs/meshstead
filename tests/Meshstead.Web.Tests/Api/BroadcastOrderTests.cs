@@ -1,14 +1,15 @@
 using Meshstead.Web.Chat;
 using Wolverine;
 using Wolverine.Configuration;
+using Wolverine.Runtime.Partitioning;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
 /// A page appends the messages it is sent in the order they arrive, so people's messages must be broadcast in the order they
-/// were posted. Their broadcasts run one at a time, on their own queue (<see cref="BroadcastMessageHandler.Queue"/>); a default
-/// local queue runs messages side by side, and the later of two quick posts can then reach the page first.
+/// were posted. One thread's broadcasts run one at a time, on queues partitioned by thread (<see cref="BroadcastMessageHandler.Queue"/>);
+/// a plain local queue runs messages side by side, and the later of two quick posts can then reach the page first.
 /// </summary>
 [Collection("meshstead")]
 public class BroadcastOrderTests(MeshsteadFixture f) : IAsyncLifetime
@@ -39,13 +40,18 @@ public class BroadcastOrderTests(MeshsteadFixture f) : IAsyncLifetime
         // As the outbox sends them after each post's commit: one after another, as fast as they come.
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async bus =>
         {
-            foreach (var id in ids) await bus.PublishAsync(new BroadcastMessage(id));
+            foreach (var id in ids) await bus.PublishAsync(new BroadcastMessage(id, fam.GThread));
         }));
         await UntilAllArrivedAsync(amanda, ids);
 
         Posted(amanda).ShouldBe(ids);
     }
 
+    /// <summary>
+    /// End to end, through the post's outbox. An illustration, not a proof: on a parallel queue it fails only in some runs (about
+    /// half on one machine, none in five on another), because each post's whole request gives its broadcast a head start. The
+    /// test above and the configuration test below are what fail on the bug.
+    /// </summary>
     [Fact]
     public async Task messages_posted_one_after_another_reach_a_page_in_the_order_they_were_posted()
     {
@@ -69,15 +75,29 @@ public class BroadcastOrderTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public void broadcasts_have_a_durable_queue_of_their_own_that_runs_one_at_a_time()
+    public void broadcasts_are_partitioned_by_thread_over_durable_queues_that_keep_each_threads_order()
     {
         var runtime = f.Host.GetRuntime();
-        var destination = runtime.RoutingFor(typeof(BroadcastMessage)).RouteForPublish(new BroadcastMessage(Guid.NewGuid()), null)
-            .ShouldHaveSingleItem().Destination.ShouldNotBeNull();
-        destination.ToString().ShouldBe($"local://{BroadcastMessageHandler.Queue}/");
+        var router = runtime.RoutingFor(typeof(BroadcastMessage));
+        var route = router.Routes.ShouldHaveSingleItem().Describe();
+        route.Description.ShouldBe("Partitioned");
+        var queues = route.Partitions.Select(p => p.Endpoint.ToString()).ToList();
+        queues.ShouldBe(Enumerable.Range(1, BroadcastMessageHandler.Queues).Select(i => $"local://{BroadcastMessageHandler.Queue}{i}/"));
 
-        var queue = runtime.Endpoints.EndpointFor(destination).ShouldNotBeNull();
-        queue.MaxDegreeOfParallelism.ShouldBe(1);
-        queue.Mode.ShouldBe(EndpointMode.Durable);
+        foreach (var uri in queues)
+        {
+            var queue = runtime.Endpoints.EndpointFor(new Uri(uri)).ShouldNotBeNull();
+            queue.Mode.ShouldBe(EndpointMode.Durable);
+            // Sorted into single-worker lanes by group id: one group's messages run one at a time, in arrival order.
+            queue.GroupShardingSlotNumber.ShouldBe(PartitionSlots.Five);
+        }
+
+        // The group is the thread: every broadcast of one thread goes to the same queue, and different threads spread out.
+        string QueueOf(Guid thread) =>
+            router.RouteForPublish(new BroadcastMessage(Guid.NewGuid(), thread), null).ShouldHaveSingleItem().Destination!.ToString();
+        var threads = Enumerable.Range(0, 40).Select(_ => Guid.NewGuid()).ToList();
+        foreach (var thread in threads)
+            Enumerable.Range(0, 10).Select(_ => QueueOf(thread)).Distinct().ShouldHaveSingleItem();
+        threads.Select(QueueOf).Distinct().Count().ShouldBeGreaterThan(1);
     }
 }

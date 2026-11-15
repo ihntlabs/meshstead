@@ -272,11 +272,20 @@ builder.Host.UseWolverine(opts =>
     // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
     // window. Their calls are sent to it by name, in the same outbox (ToolSends); nothing routes to it by type.
     opts.LocalQueue(ToolSends.LongQueue).UseDurableInbox().MaximumParallelMessages(8);
-    // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a default local
-    // queue runs its messages side by side. One queue for every thread, one message at a time: this is one node, and a
-    // broadcast is a few reads and a hub send. Not a thread message, which would put it behind a model step in the partition.
-    opts.PublishMessage<BroadcastMessage>().ToLocalQueue(BroadcastMessageHandler.Queue);
-    opts.LocalQueue(BroadcastMessageHandler.Queue).UseDurableInbox().Sequential();
+    // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a plain local
+    // queue runs its messages side by side. So broadcasts are partitioned by thread: each of the 4 queues sorts what it gets
+    // into 5 lanes by thread, and a lane runs one message at a time, so one thread's broadcasts go out in the order they were
+    // sent. The trade-off: a broadcast waits for its hub send, which a stalled page (a full send buffer) can hold for up to
+    // SignalR's client timeout (30 s), and the broadcasts in that lane wait with it: those of the threads the stalled page is
+    // in, and of the others that hash to the same lanes (1 in 20), never all of them. Broadcasts queued before the thread id
+    // existed carry an empty one and share one lane. Not on the turns partitions, where they would wait behind model steps.
+    opts.MessagePartitioning
+        .ByMessage<BroadcastMessage>(m => m.ThreadId.ToString())
+        .PublishToPartitionedLocalMessaging(BroadcastMessageHandler.Queue, BroadcastMessageHandler.Queues, topology =>
+        {
+            topology.Message<BroadcastMessage>();
+            topology.ConfigureQueues(queue => queue.UseDurableInbox());
+        });
 
     // Under a test host the entry assembly is the test project; pin discovery to this one.
     opts.ApplicationAssembly = typeof(Program).Assembly;
