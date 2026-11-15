@@ -13,6 +13,8 @@ using Meshstead.Web.Auth;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
+using OpenTelemetry.Exporter;
+using OpenTelemetry.Trace;
 using Testcontainers.PostgreSql;
 using Wolverine;
 using Wolverine.Tracking;
@@ -50,6 +52,10 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public FakeSandbox Sandbox { get; } = new();
     /// <summary>The host's clock: real time, plus whatever a test moves it forward by. Reset to real time in <see cref="ResetAsync"/>.</summary>
     public TestClock Clock { get; } = new();
+    /// <summary>The spans the host's tracer provider ends, while a test records them (see <see cref="SpanRecorder"/>).</summary>
+    public SpanRecorder Spans { get; } = new();
+    /// <summary>What an OTLP exporter in the host would send through. No endpoint is configured, so it must see nothing.</summary>
+    public OtlpTrap Otlp { get; } = new();
 
     /// <summary>The one host an admin allowed <c>web_fetch</c> to reach on the LAN, in the test host's settings.</summary>
     public const string AllowedLanHost = "nas.test";
@@ -127,6 +133,9 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
                 services.AddSingleton<ISandboxClient>(Sandbox);
                 services.AddSingleton<TimeProvider>(Clock);
+                // Telemetry as the host configured it (no OTLP endpoint): the spans it would export, and where an exporter would send.
+                services.ConfigureOpenTelemetryTracerProvider(b => b.AddProcessor(Spans));
+                services.Configure<OtlpExporterOptions>(o => o.HttpClientFactory = () => new HttpClient(Otlp, disposeHandler: false));
                 services.AddAuthentication(o =>
                     {
                         o.DefaultScheme = TestAuthHandler.SchemeName;

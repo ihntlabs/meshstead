@@ -493,6 +493,46 @@ now on are named `meshstead-<date>.dump`; the 14-day cleanup does not touch your
 
 `deploy/traefik-meshstead.yml` is a Traefik file-provider route for the hostname.
 
+## Observability
+
+Meshstead collects OpenTelemetry traces and metrics from Wolverine (its message handling), Marten and ASP.NET Core,
+and sends them over OTLP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Without it nothing leaves the process. To
+send them to your collector, put the standard settings in `deploy/.env` (this repo does not ship a collector):
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://collector.lan:4317   # gRPC; for HTTP use port 4318 and the next line
+# OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+# OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer ...     # if your collector wants a key
+# OTEL_SERVICE_NAME=meshstead                              # the default
+```
+
+**What is sent.** Spans:
+- each request: method, route template such as `/api/threads/{threadId}`, status, scheme, protocol, the server's own
+  address and port (`server.address`, `server.port`), and on failure the exception's type (`error.type`);
+- each SignalR hub call: the hub and method names;
+- each message Wolverine handles: its type, queue, message and correlation ids, payload size, reply address, the
+  handler's class name (`handler.type`, `message.handler`), timing and outcome, and for messages about a chat (and the
+  broadcasts of its messages) the chat's id as `thread.id`.
+
+Metrics:
+- Wolverine: handler time (`wolverine-execution-time`), send-to-done time (`wolverine-effective-time`; the difference is
+  how long a message waited in its queue), successes, failures and dead letters, by message type and queue; and its
+  inbox, outbox and scheduled counts, tagged with the database, and its database connection counts and budget, tagged
+  with the database server's host and port;
+- ASP.NET Core: request durations by route and status; route-match attempts and active requests; Kestrel connections;
+  SignalR connections; sign-in, authentication and authorization counts by result and scheme (no names); the memory
+  pool;
+- Marten: nothing as configured today (its instruments are opt-in and Meshstead's projections are all inline).
+
+A chat's id is an opaque random id, and it is on spans only, never on a metric. Only `OTEL_EXPORTER_OTLP_ENDPOINT`
+turns sending on: the per-signal endpoints (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and the like) alone send nothing.
+
+**What is not sent.** What anyone wrote, what a model was sent or answered, a tool's arguments or result, file contents,
+names, sign-in names, and the text of an exception: a failed step's or request's span says only the exception's type.
+Requests' paths, query strings and user agents are dropped. Logs are not exported. Outgoing HTTP calls (model providers,
+`web_fetch`) and database commands are not traced, and no call out carries a trace id. Treat the collector as holding
+operational data: ids and timings, enough to tell when someone used Meshstead, though not what they said.
+
 ## The sandbox
 
 A third container, `sandbox`, drives a **rootless Podman** owned by an unprivileged host user. Each workspace gets
