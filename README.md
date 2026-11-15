@@ -517,11 +517,12 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://collector.lan:4317   # gRPC; for HTTP use por
 Metrics:
 - Wolverine: handler time (`wolverine-execution-time`), send-to-done time (`wolverine-effective-time`; the difference is
   how long a message waited in its queue), successes, failures and dead letters, by message type and queue; and its
-  inbox, outbox and scheduled counts, tagged with the database (and the database server's host and port where a gauge
-  names it);
-- ASP.NET Core: request durations by route and status; Kestrel connections; SignalR connections; sign-in, authentication
-  and authorization counts by result and scheme (no names); the memory pool;
-- Marten: each projection's progress.
+  inbox, outbox and scheduled counts, tagged with the database, and its database connection counts and budget, tagged
+  with the database server's host and port;
+- ASP.NET Core: request durations by route and status; route-match attempts and active requests; Kestrel connections;
+  SignalR connections; sign-in, authentication and authorization counts by result and scheme (no names); the memory
+  pool;
+- Marten: nothing as configured today (its instruments are opt-in and Meshstead's projections are all inline).
 
 A chat's id is an opaque random id, and it is on spans only, never on a metric. Only `OTEL_EXPORTER_OTLP_ENDPOINT`
 turns sending on: the per-signal endpoints (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and the like) alone send nothing.
