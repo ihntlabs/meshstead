@@ -25,6 +25,12 @@ public sealed class ConversationThread
     /// message does not bring them back. Idle and drift endings are not in it. Empty on a snapshot stored before this field.
     /// </summary>
     public HashSet<string> Dismissed { get; set; } = [];
+    /// <summary>
+    /// When a person last sent each agent away (<see cref="DisengageReason.Dismissed"/>), by agent id. Never cleared: naming the agent
+    /// again takes it out of <see cref="Dismissed"/> for its later turns, but a turn already running when it was sent away stays
+    /// stopped (<see cref="SentAway"/>). Empty on a snapshot stored before this field.
+    /// </summary>
+    public Dictionary<string, DateTimeOffset> DismissedAt { get; set; } = [];
     /// <summary>The latest queued trigger message per agent (the debounce's "newest").</summary>
     public Dictionary<string, Guid> LastQueued { get; set; } = [];
     /// <summary>Tool calls waiting on a person, keyed <see cref="TurnStepRecord.CallKey"/>; they leave when decided or when their turn ends.</summary>
@@ -33,6 +39,19 @@ public sealed class ConversationThread
     public List<QueuedTurn> Waiting { get; set; } = [];
     /// <summary>The input size of each agent's latest model call, by agent id; compaction forgets them.</summary>
     public Dictionary<string, long> LastInputTokens { get; set; } = [];
+
+    /// <summary>
+    /// The one stop rule: <paramref name="turn"/> is a listening (Optional) turn whose agent a person sent away: the agent is in
+    /// <see cref="Dismissed"/>, or the turn started at or before its agent was last sent away (<see cref="DismissedAt"/>), so naming
+    /// the agent again does not bring back the turn it was sent away from. A named turn is never stopped by it, and a turn with no
+    /// mode reads as named. An idle or drift lapse is in neither, so it never stops a turn that has started. Read only under the thread lock,
+    /// on the thread as that lock read it, by: the step write (its calls are refused and the turn ends), the reply write (it
+    /// says nothing), ask time (no card), a person's grant (a decline), and the <c>ExpireApproval("sent-away")</c> verdict.
+    /// </summary>
+    public bool SentAway(TurnRecord turn) =>
+        (turn.Mode ?? TurnMode.Required) == TurnMode.Optional
+        && (Dismissed.Contains(turn.Agent)
+            || DismissedAt.TryGetValue(turn.Agent, out var at) && turn.StartedAt is { } started && started <= at);
 
     public static ConversationThread Create(IEvent<ThreadStarted> e) => new()
     {
@@ -114,7 +133,9 @@ public sealed class ConversationThread
     public void Apply(AgentDisengaged e)
     {
         Engaged.Remove(e.Agent);
-        if (e.Reason == DisengageReason.Dismissed) Dismissed.Add(e.Agent);
+        if (e.Reason != DisengageReason.Dismissed) return;
+        Dismissed.Add(e.Agent);
+        DismissedAt[e.Agent] = e.At;
     }
 
     public void Apply(TurnQueued e) => LastQueued[e.Agent] = e.TriggerMessageId;

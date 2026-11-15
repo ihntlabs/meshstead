@@ -101,6 +101,39 @@ describe('chat store', () => {
     expect(chat.composerDisabled).toBe(false)
   })
 
+  it('a_failed_turn_with_no_bubble_shows_no_failure', () => {
+    // The server tells everyone a listener failed; only those who had its bubble see it.
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+
+    chat.onTurnFailed({ turnId: 'u1', message: "Jules couldn't answer just now — try again." })
+
+    expect(chat.timeline.filter((i) => i.kind === 'failed')).toHaveLength(0)
+  })
+
+  it('a_turn_started_says_listening_only_when_the_server_does', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', listening: true })
+    chat.onTurnStarted({ turnId: 'u2', threadId: 't1', agent: 'sage' }) // a named turn, or an older server
+    chat.onTurnStarted({ turnId: 'u3', threadId: 't1', agent: 'ada', listening: false })
+
+    const bubbles = chat.timeline.filter((i) => i.kind === 'typing')
+    expect(bubbles.map((b) => [b.agent, !!b.listening])).toEqual([['jules', true], ['sage', false], ['ada', false]])
+  })
+
+  // The server sends a listening turn's turnStarted at every step that sends calls, and again at a resume: one bubble per turn.
+  it('a_repeated_turn_started_keeps_one_bubble', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', listening: true })
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', listening: true })
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+
+    const bubbles = chat.timeline.filter((i) => i.kind === 'typing')
+    expect(bubbles.map((b) => [b.agent, !!b.listening])).toEqual([['jules', true]])
+  })
+
   it('turn_failed_keeps_the_provider_detail_admins_receive', () => {
     const chat = useChat()
     chat.currentThreadId = 't1'

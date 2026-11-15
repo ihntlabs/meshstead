@@ -164,8 +164,8 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         await using var holder = f.Host.DocumentStore().LightweightSession();
         var stream = await holder.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
 
-        // Whether the agent is still listening is read under the lock: the send-away passes its gate (it is listening now), waits on
-        // the lock, and by the time it has it the agent has gone.
+        // Whether the agent was already sent away is read under the lock: the send-away passes its gate, waits on the lock, and by the
+        // time it has it another person has sent the agent away, so it is a repeat and records nothing.
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
         {
             var sendAway = f.Host.Scenario(s =>

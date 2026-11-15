@@ -7,15 +7,19 @@ namespace Meshstead.Turns;
 /// <summary>Live updates for a turn. Implementations must apply the visibility rule themselves.</summary>
 public interface ITurnNotifier
 {
-    Task TurnStarted(TurnContext ctx);
+    /// <summary>
+    /// A turn's bubble: at a named turn's start, at a resume, and when a listening (<paramref name="listening"/>) turn's step sends
+    /// a call. A client that already shows the turn's bubble ignores it.
+    /// </summary>
+    Task TurnStarted(TurnContext ctx, bool listening = false);
     Task Delta(TurnContext ctx, string text);
     Task MessagePosted(MessageRecord record);
     Task TurnCompleted(TurnContext ctx);
     /// <summary>
-    /// <paramref name="detail"/> is the provider's own error; only admins may receive it. With
-    /// <paramref name="everyone"/> false, nobody but admins hears of the failure at all.
+    /// Every failure's plain <paramref name="userMessage"/> goes to everyone; <paramref name="detail"/> is the provider's own
+    /// error, and only admins may receive it. A client shows the failure only for a turn it shows a bubble for.
     /// </summary>
-    Task TurnFailed(TurnContext ctx, string userMessage, string detail, bool everyone = true);
+    Task TurnFailed(TurnContext ctx, string userMessage, string detail);
     /// <summary>A step's model call failed and will be tried again: whatever it streamed so far is void.</summary>
     Task StepRetrying(TurnContext ctx);
     /// <summary>A tool call was sent to run. Refused calls never start, so they are not announced.</summary>
@@ -31,8 +35,9 @@ public interface ITurnNotifier
     /// <summary>
     /// A call waits on a person's approval. Sent only to those who may see the card
     /// (<see cref="ApprovalAuthority.CanSeeCard"/>), each with what they themselves may do with it.
+    /// <paramref name="listening"/>: the turn is a listening one, whose card offers Send away.
     /// </summary>
-    Task ApprovalRequested(TurnContext ctx, PendingApproval approval);
+    Task ApprovalRequested(TurnContext ctx, PendingApproval approval, bool listening = false);
     /// <summary>
     /// An approval was answered (<paramref name="by"/> is null when time or the owner leaving answered it). Sent to
     /// those who may see the card; when someone other than the owner decided, the owner is told on every connection.
@@ -47,16 +52,16 @@ public interface ITurnNotifier
 
 public sealed class NullTurnNotifier : ITurnNotifier
 {
-    public Task TurnStarted(TurnContext ctx) => Task.CompletedTask;
+    public Task TurnStarted(TurnContext ctx, bool listening = false) => Task.CompletedTask;
     public Task Delta(TurnContext ctx, string text) => Task.CompletedTask;
     public Task MessagePosted(MessageRecord record) => Task.CompletedTask;
     public Task TurnCompleted(TurnContext ctx) => Task.CompletedTask;
-    public Task TurnFailed(TurnContext ctx, string userMessage, string detail, bool everyone = true) => Task.CompletedTask;
+    public Task TurnFailed(TurnContext ctx, string userMessage, string detail) => Task.CompletedTask;
     public Task StepRetrying(TurnContext ctx) => Task.CompletedTask;
     public Task ToolStarted(TurnContext ctx, string callId, string tool) => Task.CompletedTask;
     public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) => Task.CompletedTask;
     public Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq) => Task.CompletedTask;
-    public Task ApprovalRequested(TurnContext ctx, PendingApproval approval) => Task.CompletedTask;
+    public Task ApprovalRequested(TurnContext ctx, PendingApproval approval, bool listening = false) => Task.CompletedTask;
     public Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by) => Task.CompletedTask;
     public Task StandingApprovalTakenBack(Guid owner, Guid ruleId) => Task.CompletedTask;
 }
@@ -75,8 +80,7 @@ public static class TurnNotices
     }
 
     /// <summary>
-    /// Announces turns closed as interrupted. An optional turn's failure reaches admins only; so does one
-    /// whose mode is unknown. <paramref name="contextFor"/> gives the context to announce each one in.
+    /// Announces turns closed as interrupted, as every failure is. <paramref name="contextFor"/> gives the context to announce each one in.
     /// </summary>
     public static async Task InterruptedAsync(ITurnNotifier notifier, ILogger logger, IEnumerable<InterruptedTurn> closed,
         Func<InterruptedTurn, TurnContext> contextFor, IReadOnlyDictionary<string, string> agentNames)
@@ -84,8 +88,7 @@ public static class TurnNotices
         foreach (var turn in closed)
         {
             var who = agentNames.TryGetValue(turn.Agent ?? "", out var name) ? name : "The agent";
-            await NotifyAsync(logger, () => notifier.TurnFailed(contextFor(turn), FailureMessage(who), "interrupted",
-                everyone: turn.Mode == TurnMode.Required));
+            await NotifyAsync(logger, () => notifier.TurnFailed(contextFor(turn), FailureMessage(who), "interrupted"));
         }
     }
 }

@@ -91,7 +91,8 @@ public static class RunTurnHandler
                 return [];
         }
 
-        // An optional turn shows nothing until the agent decides to speak: no typing bubble that ends in nothing.
+        // An optional turn shows nothing at its start: its bubble comes with its first tool line, or its reply comes alone, so no
+        // typing bubble ends in nothing.
         if (cmd.Mode != TurnMode.Optional) await TurnNotices.NotifyAsync(logger, () => notifier.TurnStarted(ctx));
         return [];
     }

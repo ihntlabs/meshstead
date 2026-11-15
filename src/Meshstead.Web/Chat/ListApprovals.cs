@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
+using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 
@@ -22,10 +23,13 @@ public static class ListApprovalsEndpoint
         var org = await snapshots.GetAsync(new OrgId(thread.OrgId), ct);
         var names = (await session.Query<Person>().Where(p => p.OrgId == thread.OrgId).ToListAsync(ct))
             .ToDictionary(p => p.Id, p => p.DisplayName);
+        // Each card's turn, for its mode: a listening turn's card offers Send away (read here, not stored on the card).
+        var turns = await session.LoadManyAsync<TurnRecord>(ct, thread.PendingApprovals.Values.Select(a => a.TurnId).Distinct().ToList());
         var me = new PersonId(caller.Id);
         return thread.PendingApprovals.Values
             .OrderBy(a => a.RequestedAt)
-            .Select(a => ApprovalView.For(me, a, new RoomId(room.Id), org, names.GetValueOrDefault(a.Owner, "Someone")))
+            .Select(a => ApprovalView.For(me, a, new RoomId(room.Id), org, names.GetValueOrDefault(a.Owner, "Someone"),
+                turns.Any(t => t.Id == a.TurnId && t.Mode == TurnMode.Optional)))
             .OfType<ApprovalView>()
             .ToList();
     }

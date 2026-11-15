@@ -13,8 +13,8 @@ public enum ClaimKind { Start, Resume }
 /// </summary>
 public enum ClaimOutcome { Taken, Done, RetryAfter }
 
-/// <summary>A turn closed as interrupted during a claim. Agent and mode are null when no record says.</summary>
-public sealed record InterruptedTurn(Guid TurnId, string? Agent, TurnMode? Mode);
+/// <summary>A turn closed as interrupted during a claim. Agent is null when no record says.</summary>
+public sealed record InterruptedTurn(Guid TurnId, string? Agent);
 
 /// <summary>What a claim decided, and any turns it closed on the way (the caller announces them).</summary>
 public sealed record ClaimResult(ClaimOutcome Outcome, TimeSpan Delay, IReadOnlyList<InterruptedTurn> Interrupted);
@@ -107,7 +107,7 @@ public static class ThreadClaim
             // Started, never finished, and past its lease: the runner died. Close it; never answer twice.
             logger.LogWarning("Turn {TurnId} was interrupted; marking it failed.", turn);
             w.Stream.AppendOne(new TurnFailed(turn, "interrupted"));
-            return new ClaimResult(ClaimOutcome.Done, TimeSpan.Zero, [new InterruptedTurn(turn, cmd.Agent, record?.Mode ?? cmd.Mode)]);
+            return new ClaimResult(ClaimOutcome.Done, TimeSpan.Zero, [new InterruptedTurn(turn, cmd.Agent)]);
         }
 
         var interrupted = new List<InterruptedTurn>();
@@ -199,7 +199,7 @@ public static class ThreadClaim
         // The thread is held by a turn past its lease. Free it, and carry on in this same commit.
         logger.LogWarning("Turn {Active} held the thread past its lease; marking it interrupted.", active);
         w.Stream.AppendOne(new TurnFailed(active, "interrupted"));
-        interrupted.Add(new InterruptedTurn(active, other?.Agent, other?.Mode));
+        interrupted.Add(new InterruptedTurn(active, other?.Agent));
         return null;
     }
 }

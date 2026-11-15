@@ -26,8 +26,9 @@ public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJ
 /// of them must have ended: <see cref="At"/> plus the start window, the longest budget among them, and a margin. The
 /// turn's lease runs at least that long (<c>TurnLease</c>). Null for a step without calls, and on every event written
 /// before it existed.
-/// <see cref="UnpostedText"/> is text an optional (listening) turn produced but did not post because the model also
-/// chose to stay quiet; it is kept so the data shows it, and it is never read back into a prompt, a projection or a
+/// <see cref="UnpostedText"/> is text an optional (listening) turn produced but did not post: beside a <c>stay_quiet</c>, or
+/// beside the tool calls it made (the <c>send_message</c> text, or else the plain text), and on a step past the limit that
+/// failed for want of an answer. It is kept so the data shows it, and it is never read back into a prompt, a projection or a
 /// payload. An event written before it existed reads it as null.
 /// <see cref="ReadPrivate"/> is true when the step's prompt held a record scoped to something other than the thread's
 /// room or org (a person's own workspace, say): what the turn puts out from then on is only for the people it spoke
@@ -100,8 +101,8 @@ public sealed record ApprovalRequested(
 
 /// <summary>
 /// An approval was answered, by a person or by time. <see cref="OnBehalfOf"/> is the owner when someone
-/// else decided ("by admin for owner"). <see cref="Reason"/> is "granted", "denied", "expired", "owner-left", "room-archived" (its room was archived), or "unchecked" (a grant of a call stored without
-/// its keys checked, refused instead of run).
+/// else decided ("by admin for owner"). <see cref="Reason"/> is "granted", "denied", "expired", "owner-left", "room-archived" (its room was archived), "unchecked" (a grant of a call stored without
+/// its keys checked, refused instead of run), or "sent-away" (a person sent a listening turn's agent away).
 /// <see cref="CallsEndBy"/>, on a grant, is when the call it sends must have ended: <see cref="At"/> plus the start
 /// window, the call's stored budget, and a margin. Null on a decline, and on every event written before it existed.
 /// <see cref="Mode"/> is how far a grant reaches (<see cref="ApprovalModes"/>): a person's "once", "turn" or "always", or, for

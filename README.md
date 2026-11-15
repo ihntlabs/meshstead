@@ -70,15 +70,44 @@ hostname, so set it before anyone registers. (`Meshstead:Passkeys:ServerDomain` 
 
 **When agents speak in shared rooms.** In a private room the agent answers everything. In a shared
 room an agent answers when someone names it (`@carlos` must be answered; a plain "Carlos" may be
-passed), then listens in that conversation until someone presses **Send away** (naming it again brings it back), nobody involves it
+passed), then listens in that conversation until someone presses **Send away** (naming it again brings it back for new messages), nobody involves it
 for an hour, or 15 people-messages go by without it. While listening it stays quiet unless it
 has something to say. In a room with several agents, each is told its own role and who the others
 are (name, id, the role an admin gave each, and their tools; never a persona) and, when it may pass,
 what the others already did with the message, so it can leave a question to the agent it fits.
 If you are the only person in a shared room, a message that names nobody is for the agents: each gets a turn and starts listening (not one you sent away; name it to bring it back)
 (a lone agent must answer; with several, they settle who does, so "Hey guys" is answered by each and a question for
-one role by the agent it fits). Agents' own messages never start another agent's turn: name an agent with @ to bring it in. The
-timings are settings (env form shown):
+one role by the agent it fits). With several agents each of those turns is a listening turn with its full tools, so more
+than one may act on the same message: name one with `@` when only one should. Agents' own messages never start another agent's turn: name an agent with @ to bring it in.
+
+An agent someone has named keeps working with the group, not only answering it:
+- An untagged follow-up from anyone gets the agent its full tools, and its approval cards go to whoever wrote that message.
+  The old "mention me with @ to change things" refusal is gone. The agent is told to stay quiet unless a message is
+  for it (and, when the last messages were between people, that they may be talking to each other), but that is
+  guidance to a model, not a guarantee: naming an agent with `@` is how you make sure it acts.
+- **"Always allow" rules apply only when you name the agent with `@`.** A bare name, or no name, gets a card (except in a
+  private room, or when you are the only person there and one agent answers: those are named turns). "Always allow"
+  pressed on such a card makes a rule that only `@`-named turns use.
+- **Send away** (on the listening chip, on the agent's working bubble, or on its approval card) stops work that an untagged
+  or bare-name message started, at its next step, and withdraws its cards. Naming the agent afterwards brings it back for
+  new messages, not for the job you sent it away from: that job still stops. A job you named the agent for with `@` finishes; Send away
+  only ends its listening. Work it already did shows in the undo card. A command already running is not killed.
+  Sending away an agent that is not listening keeps it out of a lone person's untagged messages until someone names it again;
+  it does nothing in a private room.
+- Once a listening agent has a message to work on, later messages from other people are not shown to that job (use Send
+  away to stop it); later words from the person it is working for are. This holds from the message on, so a listener is not
+  told when someone else has since answered it ("Carlos, when's pickup?", then "Amanda, it's at 3": Carlos does not see the
+  answer), and may reply anyway.
+- A listening agent that works and then has nothing to say stays quiet, as long as it has tool steps left, and its undo card
+  shows what changed. One that uses all its tool steps without answering, even by choosing to stay quiet, fails visibly ("couldn't answer just now") instead of passing silently. Any
+  failure of a listening agent's turn, this one included, is now shown to everyone who sees its bubble (unless the agent was
+  sent away: then it ends silently); before, only admins were told. If its listening lapses while it works, it finishes and posts its reply.
+- **Alone in a shared room with one agent**, an untagged message is a direct request: it works as a named turn, Send away
+  does not stop it, and "always allow" rules apply.
+- After 60 minutes idle, or 15 people's messages that don't involve it, an agent stops listening, but a job it has started
+  finishes.
+
+The timings are settings (env form shown):
 
 ```bash
 Meshstead__Engagement__IdleMinutes=60      # listening ends after this long without the agent being named or posting
@@ -563,7 +592,7 @@ mean running the zip in a fresh helper container with the workspace mounted read
 
 **Approvals:** a card can be answered Approve once, Allow for this reply, or Always allow. "Always" makes a rule that
 belongs to the person who asked, covers only the one thing the card named, and applies only when that person is
-asking; it is listed under "Always allowed" and can be taken back there. Things only an admin may grant, and things
+asking and names the agent with `@` (or is in a private room, or is the only person there and one agent answers); it is listed under "Always allowed" and can be taken back there. Things only an admin may grant, and things
 that are refused outright, never offer it.
 
 **`web_fetch`:** an address carrying a key is always refused; an address the agent wrote itself asks first. Known

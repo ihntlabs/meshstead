@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, type VNode } from 'vue'
 import AgentTag from '@/shared/ui/AgentTag.vue'
+import { Button } from '@/shared/ui/button'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 
 /**
@@ -8,9 +9,10 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
  * (`narration`, oldest first; the last few show, the rest fold), then what it is doing right now.
  */
 /** `waiting`: the turn is paused on an approval card below — `you` can decide it, or `someone` else must. */
-const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; waiting?: 'you' | 'someone' }>(), {
+const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; waiting?: 'you' | 'someone'; listening?: boolean }>(), {
   narration: () => [],
 })
+defineEmits<{ sendAway: [] }>()
 
 const VISIBLE = 4
 const expanded = ref(false)
@@ -34,6 +36,8 @@ function arrive(vnode: VNode) {
         <SpeakerAvatar :name="agentName" agent working size="sm" class="sm:hidden" />
         <span class="font-semibold text-foreground">{{ agentName }}</span>
         <AgentTag />
+        <!-- A listening turn (an untagged message to an engaged agent) can be stopped from its bubble; a named turn's cannot. -->
+        <Button v-if="listening" data-send-away type="button" variant="ghost" size="sm" class="h-auto rounded-pill px-2 py-0.5 text-xs text-muted-foreground" @click="$emit('sendAway')">Send away</Button>
       </header>
       <div class="message-prose flex w-fit max-w-full flex-col gap-2.5 rounded-2xl rounded-tl-md bg-bubble-agent px-4 py-3 text-bubble-agent-foreground">
         <div v-if="narration.length || !text" class="flex flex-col items-start gap-1">

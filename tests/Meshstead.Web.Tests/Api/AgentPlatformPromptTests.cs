@@ -56,6 +56,15 @@ public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
 
         view.GetProperty("tailExample").GetString().ShouldBe(ExpectedTailExample);
         view.GetProperty("listeningExample").GetString().ShouldBe(PromptBuilder.ListeningExample);
+
+        // The optional notes are shown as placeholders, spelled out here (ShouldBe is exact) so a typo in the server's text is caught.
+        var listening = view.GetProperty("listeningExample").GetString()!;
+        listening.ShouldContain(
+            " You can change things on this turn. Change nothing unless this message is for you and you are taking it on, and if you take it on, say so. (when it has tools that change things)\n",
+            Case.Sensitive);
+        listening.ShouldContain(
+            "\nThe last messages here were between {the people who wrote them}: they may be talking to each other and not to you. (only when the last messages here were all written by people, at least two of them)\n"
+            + PromptBuilder.QuietRule, Case.Sensitive);
     }
 
     [Fact]

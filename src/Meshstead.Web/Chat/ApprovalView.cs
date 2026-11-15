@@ -11,22 +11,24 @@ namespace Meshstead.Web.Chat;
 /// <see cref="TurnLabel"/> the words for what the turn would cover (null: the card does not offer the turn);
 /// <see cref="CanAllowTurn"/> is whether the caller may allow it for the turn (<see cref="ApprovalAuthority.MayAllowForTurn"/>),
 /// and <see cref="CanAlwaysAllow"/> whether they may always allow it (<see cref="ApprovalAuthority.MayAlwaysAllow"/>).
+/// <see cref="Listening"/> is whether the turn that asked is a listening one (an untagged message to an engaged agent), so the
+/// card can offer Send away; read from the turn's mode when the card is shown, not stored.
 /// </summary>
 public sealed record ApprovalView(Guid TurnId, string CallId, string Agent, string Tool, string Arguments, string Reason,
     Guid Owner, string OwnerName, string Target, bool CanApprove, bool CanDeny, DateTimeOffset RequestedAt, DateTimeOffset ExpiresAt,
-    string? TurnKey, string? StandingKey, string? StandingLabel, bool CanAllowTurn, bool CanAlwaysAllow, string? TurnLabel)
+    string? TurnKey, string? StandingKey, string? StandingLabel, bool CanAllowTurn, bool CanAlwaysAllow, string? TurnLabel, bool Listening)
 {
     /// <summary>
     /// The card for <paramref name="viewer"/>, or null when they may not see it (<see cref="ApprovalAuthority.CanSeeCard"/>).
     /// </summary>
-    public static ApprovalView? For(PersonId viewer, PendingApproval a, RoomId threadRoom, OrgSnapshot org, string ownerName)
+    public static ApprovalView? For(PersonId viewer, PendingApproval a, RoomId threadRoom, OrgSnapshot org, string ownerName, bool listening)
     {
         if (!ApprovalAuthority.CanSeeCard(viewer, a, threadRoom, org)) return null;
         var (approve, deny) = ApprovalAuthority.For(viewer, a, threadRoom, org);
         return new ApprovalView(a.TurnId, a.CallId, a.Agent, a.Tool, a.ArgumentsJson, a.Reason, a.Owner, ownerName,
             TargetKind(a.Target), approve, deny, a.RequestedAt, a.ExpiresAt, a.TurnKey, a.StandingKey, a.StandingLabel,
             ApprovalAuthority.MayAllowForTurn(viewer, a, threadRoom, org), ApprovalAuthority.MayAlwaysAllow(viewer, a, threadRoom, org),
-            a.TurnLabel);
+            a.TurnLabel, listening);
     }
 
     /// <summary>The kind of thing a target scope names, as the card shows it.</summary>

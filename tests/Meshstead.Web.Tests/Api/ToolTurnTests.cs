@@ -178,22 +178,24 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task an_optional_turns_send_message_ends_it_and_its_other_calls_are_dropped()
+    public async Task an_optional_turns_send_message_beside_a_call_is_not_the_reply_and_the_call_runs()
     {
         var fam = await FamilyAsync("echo_tool");
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
-        f.Model.Script(Calling(new FakeCall("s1", "send_message", """{"text":"4 works"}"""), Echo("c1", "x")));
+        f.Model.Script(Calling(new FakeCall("s1", "send_message", """{"text":"4 works"}"""), Echo("c1", "x")), new FakeStep("4 works, checked"));
 
         var tracked = await f.PostTrackedAsync(fam.Amanda, fam.GThread, "how about 4?");
 
-        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["ok", "4 works"]);
-        Tools.Echo.Runs.ShouldBe(0);
-        tracked.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
+        // Work beats words (G7): the call runs, the words beside it are kept on its step, and the reply comes once it is done.
+        Tools.Echo.Runs.ShouldBe(1);
+        tracked.Sent.MessagesOf<ExecuteTool>().Select(e => e.Call.CallId).ShouldBe(["c1"]);
         var events = await f.ThreadEventsAsync(fam.GThread);
-        events.OfType<ToolCallCompleted>().ShouldBeEmpty();
-        events.OfType<TurnStepDecided>().Last().Calls.ShouldBeEmpty();
+        var first = events.OfType<TurnStepDecided>().Single(d => d.Step == 1 && d.Calls.Count > 0);
+        first.Calls.Select(c => c.CallId).ShouldBe(["c1"]);
+        first.UnpostedText.ShouldBe("4 works");
+        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["ok", "4 works, checked"]);
         events.Last().ShouldBeOfType<TurnCompleted>();
-        f.Model.Calls.Count.ShouldBe(2);
+        f.Model.Calls.Count.ShouldBe(3);
     }
 
     [Fact]
@@ -317,15 +319,16 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task an_optional_turn_is_offered_only_read_tools()
+    public async Task an_optional_turn_is_offered_every_tool_a_named_one_is()
     {
         var fam = await FamilyAsync("echo_tool", "danger_tool");
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
 
         await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "how about 4?");
 
+        // The listening turn's tools are the named turn's, then the two signals: danger_tool (destructive) included.
         Names(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "danger_tool", "echo_tool"]);
-        Names(f.Model.OfferedTools[1]).ShouldBe(["artifact_read", "echo_tool", "send_message", "stay_quiet"]);
+        Names(f.Model.OfferedTools[1]).ShouldBe(["artifact_read", "danger_tool", "echo_tool", "send_message", "stay_quiet"]);
     }
 
     [Fact]

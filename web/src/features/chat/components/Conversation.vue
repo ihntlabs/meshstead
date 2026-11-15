@@ -5,6 +5,7 @@ import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { useSession } from '@/features/auth/store'
 import { groupTimeline } from '../lib/grouping'
+import { sendAwayWithNotice } from '../lib/sendAway'
 import { starterPrompts } from '../lib/starters'
 import { useChat } from '../store'
 import ApprovalCard from './ApprovalCard.vue'
@@ -138,8 +139,9 @@ watch(
                 @approve-turn="chat.approve(row.item.approval, 'turn')"
                 @approve-always="chat.approve(row.item.approval, 'always')"
                 @deny="chat.deny(row.item.approval)"
+                @send-away="sendAwayWithNotice(row.item.approval.agent)"
               />
-              <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" />
+              <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" @send-away="sendAwayWithNotice(row.item.agent)" />
               <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
               <TurnFiles v-else-if="row.item.kind === 'files'" :thread-id="chat.currentThreadId ?? ''" :parts="row.item.parts" />
             </div>

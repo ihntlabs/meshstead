@@ -6,7 +6,7 @@ import { Alert } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 
 const props = defineProps<{ approval: Approval; agentName: string; busy?: boolean }>()
-defineEmits<{ approve: []; approveTurn: []; approveAlways: []; deny: [] }>()
+defineEmits<{ approve: []; approveTurn: []; approveAlways: []; deny: []; sendAway: [] }>()
 
 const pretty = computed(() => {
   try {
@@ -54,11 +54,13 @@ const waiting = computed(() =>
     </div>
     <pre class="max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ pretty }}</pre>
     <!-- Stacked full width on a phone, a row from sm up. Only "Approve once" is solid; the wider grants are quieter. -->
-    <div v-if="approval.canApprove || approval.canDeny" class="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:justify-end">
+    <div v-if="approval.canApprove || approval.canDeny || approval.listening" class="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:justify-end">
       <Button v-if="approval.canApprove" data-approve type="button" size="lg" class="w-full sm:w-auto" :disabled="busy" @click="$emit('approve')">Approve once</Button>
       <Button v-if="turnOffered" data-approve-turn type="button" size="lg" variant="secondary" class="w-full sm:w-auto" :disabled="busy" @click="$emit('approveTurn')">Allow for this reply</Button>
       <Button v-if="approval.canApprove && approval.canAlwaysAllow" data-approve-always type="button" size="lg" variant="secondary" class="w-full sm:w-auto" :disabled="busy" @click="$emit('approveAlways')">Always allow</Button>
       <Button v-if="approval.canDeny" type="button" size="lg" variant="outline" class="w-full sm:w-auto" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
+      <!-- A listening turn (an untagged message to an engaged agent) can be stopped from its card, by anyone who sees it. -->
+      <Button v-if="approval.listening" data-send-away type="button" size="lg" variant="ghost" class="w-full sm:w-auto" @click="$emit('sendAway')">Send away {{ agentName }}</Button>
     </div>
     <p v-if="turnOffered" data-turn-label class="text-sm break-words text-notice-foreground/85">{{ turnLine }}</p>
     <p v-if="approval.canApprove && approval.canAlwaysAllow" data-always-label class="text-sm break-words text-notice-foreground/85">{{ alwaysLine }}</p>

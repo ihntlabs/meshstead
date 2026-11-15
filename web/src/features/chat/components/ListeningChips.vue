@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { toast } from 'vue-sonner'
-import { ApiError } from '@/shared/api/client'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
+import { sendAwayWithNotice } from '../lib/sendAway'
 import { useChat } from '../store'
 
 const chat = useChat()
@@ -14,16 +13,6 @@ const hint = computed(() => {
   if (!room || room.kind !== 'Shared' || chat.listening.length || !room.agents.length) return null
   return `Mention ${room.agents.map(chat.agentName).join(' or ')} to ask.`
 })
-
-async function sendAway(agent: string) {
-  const name = chat.agentName(agent)
-  try {
-    await chat.sendAway(agent)
-    toast.success(`${name} stopped listening.`)
-  } catch (e) {
-    toast.error(e instanceof ApiError ? e.message : `${name} couldn't be sent away. Try again.`)
-  }
-}
 </script>
 
 <template>
@@ -33,7 +22,7 @@ async function sendAway(agent: string) {
         <span class="listening-dot" aria-hidden="true" />
         {{ chat.agentName(l.agent) }} is listening
       </Badge>
-      <Button variant="ghost" size="sm" class="rounded-pill text-muted-foreground hover:bg-card" @click="sendAway(l.agent)">Send away</Button>
+      <Button variant="ghost" size="sm" class="rounded-pill text-muted-foreground hover:bg-card" @click="sendAwayWithNotice(l.agent)">Send away</Button>
     </div>
   </div>
   <p v-else-if="hint" class="px-1 text-[0.8125rem] text-muted-foreground">{{ hint }}</p>

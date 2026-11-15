@@ -133,4 +133,23 @@ describe('ApprovalCard', () => {
     expect(wrapper.findAll('button')).toHaveLength(0)
     expect(wrapper.text()).toContain('Waiting for Jeff or an admin to decide.')
   })
+
+  it('a_listening_card_offers_send_away_and_a_named_card_does_not', async () => {
+    const listening = mount(ApprovalCard, { props: { approval: { ...a, listening: true }, agentName: 'Jules' } })
+    const away = listening.get('[data-send-away]')
+    expect(away.text()).toBe('Send away Jules')
+    await away.trigger('click')
+    expect(listening.emitted('sendAway')).toEqual([[]])
+    expect(listening.emitted('deny')).toBeUndefined()
+
+    // A named turn's card says listening: false; a card from a server that does not know the field has none. Neither offers it.
+    expect(mount(ApprovalCard, { props: { approval: { ...a, listening: false }, agentName: 'Jules' } }).find('[data-send-away]').exists()).toBe(false)
+    expect(mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } }).find('[data-send-away]').exists()).toBe(false)
+  })
+
+  it('a_listening_card_offers_send_away_to_someone_who_may_not_decide_it', () => {
+    const wrapper = mount(ApprovalCard, { props: { approval: { ...a, canApprove: false, canDeny: false, listening: true }, agentName: 'Jules' } })
+    expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Send away Jules'])
+    expect(wrapper.text()).toContain('Waiting for Jeff or an admin to decide.')
+  })
 })

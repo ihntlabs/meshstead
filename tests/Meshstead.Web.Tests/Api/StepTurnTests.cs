@@ -489,6 +489,18 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnSkipped>().ShouldHaveSingleItem().TurnId.ShouldBe(TurnFor(b));
     }
 
+    /// <summary>A passed turn may have run tools (a listener that worked and stayed quiet, or one sent away): it is settled too, once.</summary>
+    [Fact]
+    public void settled_includes_a_passed_turn()
+    {
+        Guid passed = Guid.NewGuid(), completed = Guid.NewGuid(), failed = Guid.NewGuid(), skipped = Guid.NewGuid();
+
+        TurnWriter.Settled([
+            new TurnPassed(passed, "sent-away"), new TurnCompleted(completed), new TurnFailed(failed, "x"),
+            new TurnSkipped(skipped, "jules", Guid.NewGuid(), "superseded"), new TurnPassed(passed),
+        ]).ShouldBe([passed, completed, failed]);
+    }
+
     [Fact]
     public async Task the_busy_backstop_waits_for_the_lease()
     {

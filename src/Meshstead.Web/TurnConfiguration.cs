@@ -2,14 +2,14 @@ using Meshstead.Turns;
 
 namespace Meshstead.Web;
 
-/// <summary>Turn limits from configuration (<c>Meshstead:Turns:*</c>, <c>Meshstead:Approvals:ExpireHours</c> and <c>OptionalExpireSeconds</c>).</summary>
+/// <summary>Turn limits from configuration (<c>Meshstead:Turns:*</c> and <c>Meshstead:Approvals:ExpireHours</c>).</summary>
 public static class TurnConfiguration
 {
     /// <summary>
     /// Throws, naming the setting, when the limits cannot keep a tool call inside its turn's lease
     /// (<see cref="TurnSettings.LeaseProblem"/>): <c>Meshstead:Turns:TimeoutSeconds</c> must be at least 91 with the
-    /// default tool start window, and <c>Meshstead:Turns:MaxSteps</c> at least 1; and when the approval lifetimes cannot hold
-    /// (<see cref="TurnSettings.ApprovalProblem"/>), naming <c>Meshstead:Approvals:OptionalExpireSeconds</c> or <c>ExpireHours</c>.
+    /// default tool start window, and <c>Meshstead:Turns:MaxSteps</c> at least 1; and when the approval lifetime cannot hold
+    /// (<see cref="TurnSettings.ApprovalProblem"/>), naming <c>Meshstead:Approvals:ExpireHours</c>.
     /// </summary>
     public static void Validate(TurnSettings settings)
     {
@@ -30,8 +30,6 @@ public static class TurnConfiguration
             MaxSteps = turns.GetValue("MaxSteps", new TurnSettings().MaxSteps),
             // How long a tool call may wait for a person's approval before it lapses and is declined.
             ApprovalLifetime = TimeSpan.FromHours(config.GetValue("Meshstead:Approvals:ExpireHours", TurnSettings.DefaultApprovalLifetime.TotalHours)),
-            // How long a card on a turn nobody named waits: a minute unless set.
-            OptionalApprovalLifetime = TimeSpan.FromSeconds(config.GetValue("Meshstead:Approvals:OptionalExpireSeconds", (int)TurnSettings.DefaultOptionalApprovalLifetime.TotalSeconds)),
         };
     }
 }

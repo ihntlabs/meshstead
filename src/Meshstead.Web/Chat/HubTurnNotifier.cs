@@ -21,8 +21,11 @@ namespace Meshstead.Web.Chat;
 /// </summary>
 public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry registry, IDocumentStore store, EngagementSettings engagement, TimeProvider clock, RoomMembershipCache membership) : ITurnNotifier
 {
-    public Task TurnStarted(TurnContext ctx) =>
-        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnStarted", new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value });
+    /// <summary>A turn's bubble, to current room members. A listening turn's says so (<c>listening: true</c>); a named one's has no such field.</summary>
+    public Task TurnStarted(TurnContext ctx, bool listening = false) =>
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnStarted", listening
+            ? new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value, listening = true }
+            : new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value });
 
     /// <summary>
     /// The only send that uses the cached membership: a reply streams many deltas, and loading the
@@ -78,11 +81,8 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });
 
-    /// <summary>
-    /// Everyone gets the plain message; admins also get the provider's own error, to fix it. With
-    /// <paramref name="everyone"/> false (an optional turn nobody asked for) only admins hear of it.
-    /// </summary>
-    public async Task TurnFailed(TurnContext ctx, string userMessage, string detail, bool everyone = true)
+    /// <summary>Everyone gets the plain message; admins also get the provider's own error, to fix it.</summary>
+    public async Task TurnFailed(TurnContext ctx, string userMessage, string detail)
     {
         HashSet<PersonId> admins;
         await using (var q = store.QuerySession())
@@ -93,9 +93,8 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
                 .Select(id => new PersonId(id))
                 .ToHashSet();
 
-        if (everyone)
-            await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => !admins.Contains(p), "turnFailed",
-                new { turnId = ctx.Turn.Value, message = userMessage });
+        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => !admins.Contains(p), "turnFailed",
+            new { turnId = ctx.Turn.Value, message = userMessage });
         await SendAsync(ctx.Thread.Value, ctx.Room.Value, admins.Contains, "turnFailed",
             new { turnId = ctx.Turn.Value, message = userMessage, detail });
     }
@@ -151,9 +150,10 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     /// <summary>
     /// An approval card, computed per connection: only a connection whose person may see the card
     /// (<see cref="ApprovalAuthority.CanSeeCard"/>, against the org as it is now) gets it, each with its own
-    /// <c>canApprove</c>, <c>canDeny</c>, <c>canAllowTurn</c> and <c>canAlwaysAllow</c>, and the card's keys.
+    /// <c>canApprove</c>, <c>canDeny</c>, <c>canAllowTurn</c> and <c>canAlwaysAllow</c>, and the card's keys. <c>listening</c> says the
+    /// turn is a listening one (<paramref name="listening"/>), so the card offers Send away.
     /// </summary>
-    public async Task ApprovalRequested(TurnContext ctx, PendingApproval approval)
+    public async Task ApprovalRequested(TurnContext ctx, PendingApproval approval, bool listening = false)
     {
         var joined = registry.InThread(ctx.Thread.Value);
         if (joined.Count == 0) return;
@@ -163,7 +163,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         var ownerName = (await q.LoadAsync<Person>(approval.Owner))?.DisplayName ?? "Someone";
         foreach (var (connection, person) in joined)
         {
-            if (ApprovalView.For(person, approval, ctx.Room, org, ownerName) is not { } view) continue;
+            if (ApprovalView.For(person, approval, ctx.Room, org, ownerName, listening) is not { } view) continue;
             await hub.Clients.Client(connection).SendAsync("approvalRequested", new
             {
                 threadId = ctx.Thread.Value,
@@ -186,6 +186,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
                 view.CanAllowTurn,
                 view.CanAlwaysAllow,
                 view.TurnLabel,
+                view.Listening,
             });
         }
     }

@@ -12,9 +12,10 @@ public static class PromptHistory
     /// directly after the message it answered, and the trigger comes last, followed by any other
     /// agent's answer to it (two agents named in one message: the second sees the first's reply).
     /// A required turn leaves out people's messages that arrived after the trigger (they get their
-    /// own turn). An optional turn (<paramref name="includeLater"/>) keeps them in place: a later
-    /// message that would have given this agent a turn superseded it, so whatever is left is
-    /// conversation it should see before deciding to speak.
+    /// own turn). An optional turn (<paramref name="includeLater"/>) keeps in place the later messages
+    /// of the trigger's own author (a "stop" or "also..." in words), and agents' messages; another
+    /// person's later message is left out: it is theirs, starts its own turn, and never steers this one,
+    /// which acts on its speaker's authority.
     /// </summary>
     public static IReadOnlyList<MessageRecord> Arrange(IReadOnlyList<MessageRecord> history, MessageRecord trigger, bool includeLater = false)
     {
@@ -29,7 +30,8 @@ public static class PromptHistory
         {
             if (m.Id == trigger.Id && !includeLater) continue;
             if (m.AuthorKind == AuthorKind.Agent && m.InReplyTo is { } q && present.Contains(q)) continue; // placed after its question
-            if (!includeLater && m.AuthorKind == AuthorKind.Person && m.Version > trigger.Version) continue; // a later turn's message
+            if (m.AuthorKind == AuthorKind.Person && m.Version > trigger.Version && (!includeLater || m.AuthorId != trigger.AuthorId))
+                continue; // a later turn's message: anyone's for a named turn, another person's for a listening one
             arranged.Add(m);
             arranged.AddRange(repliesTo[m.Id]);
         }

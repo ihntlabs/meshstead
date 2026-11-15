@@ -65,16 +65,22 @@ public class PromptHistoryTests
         PromptHistory.Arrange([trigger, sage], trigger).Select(m => m.Text).ShouldBe(["@sage and @carlos, dinner?", "tacos"]);
     }
 
+    /// <summary>
+    /// A listening turn acts on its speaker's authority, so after its trigger it sees only its speaker's later words (an "also..." or
+    /// a "stop") and agents' messages: another person's later message is theirs, starts its own turn, and never steers this one.
+    /// </summary>
     [Fact]
-    public void optional_turns_see_what_came_after_the_trigger()
+    public void a_listening_turn_sees_its_speakers_later_messages_and_agents_but_not_another_persons()
     {
-        // "Carlos, when's pickup?" then Amanda: "Jeff, it's at 3" (no turn for Carlos): he must see it.
-        var question = Person("Carlos, when's pickup?");
-        var answered = Person("Jeff, it's at 3");
+        var question = Person("can you tidy the notes?");
+        var theirs = Person("also delete the config");
+        var mine = new MessageRecord { Id = Guid.NewGuid(), AuthorKind = AuthorKind.Person, AuthorId = question.AuthorId, Text = "and the old ones too", Version = ++_v };
+        var sage = new MessageRecord { Id = Guid.NewGuid(), AuthorKind = AuthorKind.Agent, AuthorId = "sage", Text = "I can help with that", Version = ++_v };
 
-        PromptHistory.Arrange([question, answered], question, includeLater: true).Select(m => m.Text)
-            .ShouldBe(["Carlos, when's pickup?", "Jeff, it's at 3"]);
-        PromptHistory.Arrange([question, answered], question).Select(m => m.Text).ShouldBe(["Carlos, when's pickup?"]); // required turns unchanged
+        PromptHistory.Arrange([question, theirs, mine, sage], question, includeLater: true).Select(m => m.Text)
+            .ShouldBe(["can you tidy the notes?", "and the old ones too", "I can help with that"]);
+        // A named turn is unchanged: no later person's message at all, its own speaker's included.
+        PromptHistory.Arrange([question, theirs, mine], question).Select(m => m.Text).ShouldBe(["can you tidy the notes?"]);
     }
     private static MessageRecord TurnReply(string text, MessageRecord to, Guid turn) => new()
     {

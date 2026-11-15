@@ -1,11 +1,13 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'vue-sonner'
 import ListeningChips from '@/features/chat/components/ListeningChips.vue'
 import { useChat } from '@/features/chat/store'
 import { flush, stubApi } from './helpers'
 
 vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => ({ join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) })) }))
+vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
 
 const NOW = new Date('2026-11-10T18:00:00Z').getTime()
 const inMinutes = (m: number) => new Date(NOW + m * 60_000).toISOString()
@@ -39,6 +41,24 @@ describe('listening', () => {
     expect(chat.listening).toEqual([])
     chat.currentThreadId = 't2'
     expect(chat.listening.map((l) => l.agent)).toEqual(['carlos'])
+  })
+
+  // The chip reports its Send away through the shared helper, as the bubble and the card do.
+  it('the_chip_says_the_agent_stopped_listening', async () => {
+    stubApi({ 'POST /api/threads/t1/agents/carlos/send-away': { status: 204 } })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const chat = useChat()
+    chat.agents = [{ id: 'carlos', displayName: 'Carlos' }]
+    chat.currentThreadId = 't1'
+    chat.onListeningChanged({ threadId: 't1', listening: [{ agent: 'carlos', expiresAt: inMinutes(30) }] })
+    vi.mocked(toast.success).mockClear()
+
+    const wrapper = mount(ListeningChips, { global: { plugins: [pinia] } })
+    await wrapper.get('button').trigger('click')
+    await flush()
+
+    expect(vi.mocked(toast.success).mock.calls).toEqual([['Carlos stopped listening.']])
   })
 
   it('send_away_calls_the_api_and_clears_the_chip', async () => {

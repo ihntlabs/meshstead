@@ -46,4 +46,16 @@ describe('TypingBubble', () => {
     expect(theirs.text()).toContain('Waiting for approval')
     expect(theirs.text()).not.toContain('your approval')
   })
+
+  it('a_listening_bubble_offers_send_away_and_a_named_one_does_not', async () => {
+    const listening = mount(TypingBubble, { props: { agentName: 'Jules', text: '', listening: true } })
+    const away = listening.get('[data-send-away]')
+    expect(away.text()).toBe('Send away')
+    await away.trigger('click')
+    expect(listening.emitted('sendAway')).toEqual([[]])
+
+    // A named turn's bubble, and one from a server that does not send the field, have no button.
+    expect(mount(TypingBubble, { props: { agentName: 'Jules', text: '', listening: false } }).find('[data-send-away]').exists()).toBe(false)
+    expect(mount(TypingBubble, { props: { agentName: 'Jules', text: '' } }).find('[data-send-away]').exists()).toBe(false)
+  })
 })
