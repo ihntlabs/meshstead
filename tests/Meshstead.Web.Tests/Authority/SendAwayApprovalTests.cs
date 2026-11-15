@@ -315,12 +315,15 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
             new ToolApprovalNeeded(fam.GThread, turn, 2, "c2", "danger_tool can't be undone.", target, TurnKey: "danger:tidy"));
 
+        // First: the allowance was not used. (A cover writes the card it stands for beside its grant, so "no card" alone would
+        // not say whether the call was sent.)
+        tracked.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
+        f.Tools.Danger.Runs.ShouldBe(0);
         var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ApprovalDecided>().ShouldNotContain(d => d.CallId == "c2");
         events.OfType<ApprovalRequested>().ShouldBeEmpty();
         var denied = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         (denied.CallId, denied.Outcome, denied.Content).ShouldBe(("c2", ToolOutcome.Denied, Approvals.SentAway));
-        tracked.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
-        f.Tools.Danger.Runs.ShouldBe(0);
     }
 
     public enum NotApplying { NamedAgainSince, ListeningLapsedNotSentAway, NamedTurnsCard }
