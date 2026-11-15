@@ -1,5 +1,17 @@
 # Engaged Agents Can Work, Simplified (plan v5)
 
+> **Status: executed 2026-11-14** on `feat/engaged-agents-simple` (worktree `porchlight-wt/engaged-simple`, from `origin/dev` `d13ec80`).
+> Tasks 0-4 shipped, then a whole-branch review (two Opus seats and a Fable read of the authority path) and one fix wave. The owner
+> chose **option 2** for the stop gap (M3): Send away on a listening turn's approval card, plus the bubble button. **Where this text
+> disagrees with the shipped code, tests or the README, they win.** Departures that shipped beyond the plan: (1) `ConversationThread.DismissedAt`,
+> one derived snapshot field (a per-agent time, never cleared, additive) so naming an agent after Send away does not revive the turn it
+> was sent away from (Fable F1); (2) a listening turn's history after the trigger keeps only its speaker's later messages and agents'
+> messages, so another member's message never steers a running turn (owner ruling (b)); (3) the anchor is given on every listening turn;
+> (4) the client retries Send away once on a 409 (there is no server-side retry pattern in the repo); (5) a sent-away listener's failures
+> pass silently. Sizes: production net +148 lines (the archive: +551), tests about 47% of the archive's. Not built: stopping a running
+> tool call, stopping a NAMED job with Send away, the bubble for a lapsed listener that is running (not parked) for someone who loads the
+> page later (plan M3 residual). The sections below are the plan as written before execution.
+
 > **Status: revised 2026-11-14 after Fable's plan review** (`.superpowers/sdd/plan-review-fable.md` in this worktree:
 > APPROVE WITH CHANGES; every item applied, see "Rulings on Fable's plan review"). **Task 4's stop control is pending the owner's
 > ruling** (M3). This plan replaces the archived 10-task plan
