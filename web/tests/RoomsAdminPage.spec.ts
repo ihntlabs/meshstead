@@ -30,7 +30,7 @@ const loss: Loss = { chats: 1, sharedFiles: 2, sharedBytes: 10, workspace: 'hidd
 
 /**
  * Waits for something to be true, instead of guessing how many turns the page needs to get there. It looks every 5 ms, not at the 50 ms
- * default: the page is ready after a turn or two, and roughly forty waits at 50 ms each tripled the file's run time.
+ * default: the page is ready after a turn or two, and roughly forty waits at 50 ms each more than doubled the file's run time.
  */
 const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000, interval: 5 })
 const wrappers: VueWrapper[] = []
