@@ -265,6 +265,8 @@ builder.Host.UseWolverine(opts =>
     // Every thread message's span carries its thread's id (thread.id), so a slow chat's steps can be found and timed. The
     // id is opaque; nothing else of a message is put on its span.
     opts.Policies.ForMessagesOfType<IThreadMessage>().Audit(x => x.ThreadId);
+    // Broadcasts carry their thread too (it partitions them), but are not thread messages: those would go to the turns queues.
+    opts.Policies.ForMessagesOfType<BroadcastMessage>().Audit(x => x.ThreadId);
     // A failed attempt's span says the exception's type, not its message, which can hold a tool's result or a model's words.
     opts.Tracking.RecordExceptionsOnSpans = false;
     opts.MessagePartitioning

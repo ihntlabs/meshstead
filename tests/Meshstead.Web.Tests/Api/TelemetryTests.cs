@@ -75,10 +75,12 @@ public class TelemetryTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Calls[1].Everything().ShouldContain(t => t.Contains(toolResult));
         (await f.AgentMessagesAsync(fam.PJThread)).Select(m => m.Text).ShouldBe([reply]);
 
-        string[] expected = [typeof(RunTurn).ToMessageTypeName(), typeof(DecideNext).ToMessageTypeName(), typeof(ToolExecuted).ToMessageTypeName()];
+        // The person's message is also broadcast to open pages (BroadcastMessage, partitioned by thread, not a thread message).
+        string[] expected = [typeof(RunTurn).ToMessageTypeName(), typeof(DecideNext).ToMessageTypeName(), typeof(ToolExecuted).ToMessageTypeName(),
+            typeof(Meshstead.Web.Chat.BroadcastMessage).ToMessageTypeName()];
         var spans = await recording.UntilAsync(
             s => expected.All(type => s.Any(span => IsAbout(span, fam.PJThread) && MessageType(span) == type)),
-            "the turn's thread messages' spans, tagged with the thread");
+            "the turn's thread messages' and the broadcast's spans, tagged with the thread");
 
         spans.Where(s => s.Source.Name == "Wolverine").ShouldNotBeEmpty();
         foreach (var span in spans)
