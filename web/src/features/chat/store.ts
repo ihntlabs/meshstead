@@ -37,7 +37,7 @@ import type {
 } from './types'
 
 /** A turn in progress: `narration` is what the agent said between tool calls, oldest first; `text` is streaming now. */
-type Typing = { turnId: string; agent: string; text: string; narration: string[]; tool?: string }
+type Typing = { turnId: string; agent: string; text: string; narration: string[]; tool?: string; listening?: boolean }
 type Failure = { turnId: string; message: string; detail?: string }
 
 /** HTTP reason phrases: an error whose whole message is one of these says nothing a person can act on. */
@@ -102,7 +102,7 @@ export const useChat = defineStore('chat', () => {
     const bubble = (t: Typing) => {
       const asks = approvals.value.filter((a) => a.turnId === t.turnId)
       const waiting = asks.length ? (asks.some((a) => a.canApprove) ? ('you' as const) : ('someone' as const)) : undefined
-      return { kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agentName: agentName(t.agent), text: t.text, narration: t.narration, tool: t.tool, waiting }
+      return { kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agent: t.agent, agentName: agentName(t.agent), listening: t.listening, text: t.text, narration: t.narration, tool: t.tool, waiting }
     }
     const asking = new Set(approvals.value.map((a) => a.turnId))
     const items: TimelineItem[] = [
@@ -164,7 +164,7 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnStarted(e: TurnStartedEvent) {
     if (e.threadId !== currentThreadId.value) return
-    if (!typing.value.some((t) => t.turnId === e.turnId)) typing.value.push({ turnId: e.turnId, agent: e.agent, text: '', narration: [] })
+    if (!typing.value.some((t) => t.turnId === e.turnId)) typing.value.push({ turnId: e.turnId, agent: e.agent, text: '', narration: [], listening: e.listening })
   }
 
   function onTurnDelta(e: TurnDeltaEvent) {

@@ -44,6 +44,16 @@ describe('approvals', () => {
     expect(chat.timeline.map((i) => i.kind)).toEqual(['typing', 'approval'])
   })
 
+  it('a_cards_listening_flag_comes_from_the_server_and_is_absent_from_an_older_one', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onApprovalRequested({ ...a, callId: 'c1', listening: true, threadId: 't1' })
+    chat.onApprovalRequested({ ...a, callId: 'c2', listening: false, threadId: 't1' })
+    chat.onApprovalRequested({ ...a, callId: 'c3', threadId: 't1' }) // an older server sends no such field
+
+    expect(chat.approvals.map((x) => [x.callId, x.listening])).toEqual([['c1', true], ['c2', false], ['c3', undefined]])
+  })
+
   it('narration_survives_an_approval_request', () => {
     const chat = useChat()
     chat.currentThreadId = 't1'

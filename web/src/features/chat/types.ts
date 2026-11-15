@@ -30,7 +30,8 @@ export type ThreadDeletedEvent = { roomId: string; threadId: string }
 export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member' | 'Guest' }
 export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; contextWindow?: number | null; commandSeconds?: number | null }
 
-export type TurnStartedEvent = { turnId: string; threadId: string; agent: string }
+/** `listening`: an untagged turn of an engaged agent, which Send away can stop; absent (an older server) means not. */
+export type TurnStartedEvent = { turnId: string; threadId: string; agent: string; listening?: boolean }
 export type TurnDeltaEvent = { turnId: string; text: string }
 export type TurnCompletedEvent = { turnId: string }
 /** `detail` is the provider's own error; the server sends it to admins only. */
@@ -43,7 +44,7 @@ export type FilePartData = { artifactId: string; title: string; mediaType: strin
 /** A part of a turn as the chat draws it: its place in the thread and its content (see `FilePartData` for kind `file`). */
 export type TurnPart = { threadId: string; turnId: string; seq: number; at: string; part: { partId: string; kind: string; kindVersion: number; callId: string | null; summary: string; data: unknown } }
 
-export type Approval = { turnId: string; callId: string; agent: string; tool: string; arguments: string; reason: string; owner: string; ownerName: string; target: 'person' | 'room' | 'org'; canApprove: boolean; canDeny: boolean; requestedAt: string; expiresAt: string; canAllowTurn: boolean; canAlwaysAllow: boolean; standingLabel: string | null; turnLabel: string | null }
+export type Approval = { turnId: string; callId: string; agent: string; tool: string; arguments: string; reason: string; owner: string; ownerName: string; target: 'person' | 'room' | 'org'; canApprove: boolean; canDeny: boolean; requestedAt: string; expiresAt: string; canAllowTurn: boolean; canAlwaysAllow: boolean; standingLabel: string | null; turnLabel: string | null; listening?: boolean }
 /** How far an approval reaches: `once` (default), `turn` (this reply's later calls) or `always` (a standing rule). */
 export type ApprovalMode = 'once' | 'turn' | 'always'
 /** A later turn an undo would take with it: whose it was, which agent made it, and when. */
@@ -64,6 +65,6 @@ export type TurnResetEvent = { turnId: string }
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
-  | { kind: 'typing'; key: string; turnId: string; agentName: string; text: string; narration: string[]; tool?: string; waiting?: 'you' | 'someone' }
+  | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; tool?: string; waiting?: 'you' | 'someone' }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }
   | { kind: 'files'; key: string; turnId: string; parts: TurnPart[] }

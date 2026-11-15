@@ -150,9 +150,10 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     /// <summary>
     /// An approval card, computed per connection: only a connection whose person may see the card
     /// (<see cref="ApprovalAuthority.CanSeeCard"/>, against the org as it is now) gets it, each with its own
-    /// <c>canApprove</c>, <c>canDeny</c>, <c>canAllowTurn</c> and <c>canAlwaysAllow</c>, and the card's keys.
+    /// <c>canApprove</c>, <c>canDeny</c>, <c>canAllowTurn</c> and <c>canAlwaysAllow</c>, and the card's keys. <c>listening</c> says the
+    /// turn is a listening one (<paramref name="listening"/>), so the card offers Send away.
     /// </summary>
-    public async Task ApprovalRequested(TurnContext ctx, PendingApproval approval)
+    public async Task ApprovalRequested(TurnContext ctx, PendingApproval approval, bool listening = false)
     {
         var joined = registry.InThread(ctx.Thread.Value);
         if (joined.Count == 0) return;
@@ -162,7 +163,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         var ownerName = (await q.LoadAsync<Person>(approval.Owner))?.DisplayName ?? "Someone";
         foreach (var (connection, person) in joined)
         {
-            if (ApprovalView.For(person, approval, ctx.Room, org, ownerName) is not { } view) continue;
+            if (ApprovalView.For(person, approval, ctx.Room, org, ownerName, listening) is not { } view) continue;
             await hub.Clients.Client(connection).SendAsync("approvalRequested", new
             {
                 threadId = ctx.Thread.Value,
@@ -185,6 +186,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
                 view.CanAllowTurn,
                 view.CanAlwaysAllow,
                 view.TurnLabel,
+                view.Listening,
             });
         }
     }

@@ -9,7 +9,8 @@ harness themselves and are comfortable with Docker. It is deliberately small: ev
 **People and agents together**
 - Private chats (one person, one agent) and shared rooms (any mix of people and agents).
 - Addressing in shared rooms: `@agent` engages an agent; engaged agents listen and answer when a message is for
-  them, or stay quiet.
+  them, or stay quiet, and can do the work an untagged follow-up asks for (their approval cards go to its author).
+  Send away stops a listening agent from its chip, its working bubble or its approval card.
 - Identity from authentication only (passkeys); an agent always knows who is speaking.
 - The visibility rule: a conversation uses only what its whole audience may see, enforced by the system.
 

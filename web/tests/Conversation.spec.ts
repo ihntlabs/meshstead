@@ -98,4 +98,30 @@ describe('Conversation', () => {
     expect(button(wrapper, 'Approve once').attributes('disabled')).toBeDefined()
     expect(button(wrapper, "Don't allow").attributes('disabled')).toBeDefined()
   })
+
+  it('pressing_it_sends_the_agent_away', async () => {
+    const { calls } = stubApi({ 'POST /api/threads/t1/agents/jules/send-away': { status: 204 } })
+    const { pinia, chat } = withStore([{ ...a1, listening: true }])
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', listening: true })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+
+    // The working bubble above the card, and the card: each is the same call, for this thread and this agent.
+    const buttons = wrapper.findAll('[data-send-away]')
+    expect(buttons.map((b) => b.text())).toEqual(['Send away', 'Send away jules'])
+    await buttons[0]!.trigger('click')
+    await flush()
+    await buttons[1]!.trigger('click')
+    await flush()
+
+    expect(calls).toEqual(['POST /api/threads/t1/agents/jules/send-away', 'POST /api/threads/t1/agents/jules/send-away'])
+  })
+
+  it('a_named_turn_has_no_send_away_on_its_bubble_or_card', () => {
+    const { pinia, chat } = withStore([{ ...a1, listening: false }])
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+
+    expect(wrapper.find('article[aria-label="jules is answering"]').exists()).toBe(true)
+    expect(wrapper.find('[data-send-away]').exists()).toBe(false)
+  })
 })

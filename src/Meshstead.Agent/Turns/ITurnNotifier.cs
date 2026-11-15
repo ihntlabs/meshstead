@@ -35,8 +35,9 @@ public interface ITurnNotifier
     /// <summary>
     /// A call waits on a person's approval. Sent only to those who may see the card
     /// (<see cref="ApprovalAuthority.CanSeeCard"/>), each with what they themselves may do with it.
+    /// <paramref name="listening"/>: the turn is a listening one, whose card offers Send away.
     /// </summary>
-    Task ApprovalRequested(TurnContext ctx, PendingApproval approval);
+    Task ApprovalRequested(TurnContext ctx, PendingApproval approval, bool listening = false);
     /// <summary>
     /// An approval was answered (<paramref name="by"/> is null when time or the owner leaving answered it). Sent to
     /// those who may see the card; when someone other than the owner decided, the owner is told on every connection.
@@ -60,7 +61,7 @@ public sealed class NullTurnNotifier : ITurnNotifier
     public Task ToolStarted(TurnContext ctx, string callId, string tool) => Task.CompletedTask;
     public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) => Task.CompletedTask;
     public Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq) => Task.CompletedTask;
-    public Task ApprovalRequested(TurnContext ctx, PendingApproval approval) => Task.CompletedTask;
+    public Task ApprovalRequested(TurnContext ctx, PendingApproval approval, bool listening = false) => Task.CompletedTask;
     public Task ApprovalResolved(TurnContext ctx, PendingApproval approval, bool granted, string reason, Guid? by) => Task.CompletedTask;
     public Task StandingApprovalTakenBack(Guid owner, Guid ruleId) => Task.CompletedTask;
 }

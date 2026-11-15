@@ -451,7 +451,7 @@ public static class ToolApprovalNeededHandler
         }
 
         if (asked is not null)
-            await TurnNotices.NotifyAsync(logger, () => notifier.ApprovalRequested(loaded!.Context, PendingApproval.From(asked)));
+            await TurnNotices.NotifyAsync(logger, () => notifier.ApprovalRequested(loaded!.Context, PendingApproval.From(asked), record!.Mode == TurnMode.Optional));
         else if (declined is not null)
             await TurnNotices.NotifyAsync(logger, async () =>
             {
