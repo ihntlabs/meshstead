@@ -20,8 +20,8 @@ public sealed record TurnWrite(IEventStream<ConversationThread> Stream, TurnReco
 /// record. Only when the guard passes on that record does it run the write and commit the events and the
 /// outbox's messages in one transaction, so a turn's next step is sent exactly when its state is saved.
 /// A write for the thread as a whole (<see cref="WriteThreadAsync"/>) reads no record and asks no guard; the rest is the same.
-/// A lost lock race is retried with <see cref="TurnSettings.CommitDelays"/>: a session whose lock attempt
-/// failed is unusable, which is why nothing is reused between attempts.
+/// A lost lock race, or a database blip, is retried with <see cref="TurnSettings.CommitDelays"/> (<see cref="CommitRetry"/>):
+/// a session whose lock attempt failed is unusable, which is why nothing is reused between attempts.
 /// <para>
 /// Every write also hands the thread on. When the events a write appends free the thread (the holder's
 /// <c>TurnCompleted</c>, <c>TurnFailed</c>, <c>TurnPassed</c>, <c>TurnSkipped</c> or <c>TurnParked</c>, an

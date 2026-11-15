@@ -11,9 +11,12 @@ namespace Meshstead.Web.Chat;
 // Every local queue is durable, so these are stored by name until handled: each carries a versioned alias, so renaming
 // or moving the type does not strand one already queued.
 
-/// <summary>Broadcast a stored person's message, after its transaction committed (cascaded through the outbox).</summary>
+/// <summary>
+/// Broadcast a stored person's message, after its transaction committed (cascaded through the outbox). <c>ThreadId</c> is the
+/// message's thread, which partitions the broadcasts; one queued before it was added has an empty one.
+/// </summary>
 [MessageIdentity("meshstead.chat.broadcast-message.v1")]
-public sealed record BroadcastMessage(Guid MessageId);
+public sealed record BroadcastMessage(Guid MessageId, Guid ThreadId);
 
 /// <summary>A thread's listening agents changed (engaged, sent away, idle, drift).</summary>
 [MessageIdentity("meshstead.thread.engagement-changed.v1")]
@@ -25,10 +28,18 @@ public sealed record RoomPeopleChanged(Guid RoomId, List<Guid> Removed);
 
 /// <summary>
 /// Tells the thread's connections about a person's message. The message is loaded by id (<c>MessageId</c>); one that is gone
-/// by the time this runs (its chat deleted) is told to no one.
+/// by the time this runs (its chat deleted) is told to no one. One thread's broadcasts run one at a time, in the order they were
+/// sent, on their own partitioned queues (<see cref="Queue"/>, Program.cs), so two quick posts reach a page in the order they
+/// were posted; other threads' run beside them.
 /// </summary>
 public static class BroadcastMessageHandler
 {
+    /// <summary>The base name of the partitioned local queues (<c>broadcast1</c> to <c>broadcast4</c>) broadcasts go to.</summary>
+    public const string Queue = "broadcast";
+
+    /// <summary>How many queues the broadcasts are partitioned over; each runs one lane per group of threads (five).</summary>
+    public const int Queues = 4;
+
     public static Task Handle(BroadcastMessage m, [Entity("MessageId", Required = false)] MessageRecord? record, ITurnNotifier notifier) =>
         record is null ? Task.CompletedTask : notifier.MessagePosted(record);
 }

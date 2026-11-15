@@ -247,6 +247,19 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.OnException<Marten.Exceptions.StreamLockedException>()
         .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
         .Then.ScheduleRetry(2.Seconds());
+    // A database blip (a dropped connection, a command or commit timeout, a deadlock) re-runs the whole handler, on a fresh
+    // session, connection and timeout. Every handler a blip can escape is safe to run again from the top: it escapes
+    // before the step's model call or a tool's side effect, after a call that failed and was to be retried anyway, or
+    // after a write that its guard (under the thread lock), ToolRun or a deterministic id makes a no-op the second time. A
+    // blip after a model call that answered does not come here: the turn's own commit retries it (CommitRetry). Anything
+    // not transient (a constraint, a bug) still goes to the error queue at once. The erase and workspace handlers' own
+    // rules come first (Configure(HandlerChain)).
+    opts.Policies.OnException(DatabaseFaults.IsTransient, "a transient database fault")
+        .RetryWithCooldown(250.Milliseconds(), 1.Seconds())
+        .Then.ScheduleRetry(5.Seconds(), 30.Seconds());
+    // Wolverine logs every failed attempt, retried or not, at Error by default; a retried blip is not one. A message that
+    // runs out of attempts still logs at Error as it goes to the error queue.
+    opts.Policies.MessageFailureLogLevel(LogLevel.Warning);
     opts.MessagePartitioning
         .ByMessage<IThreadMessage>(x => x.ThreadId.ToString())
         .PublishToPartitionedLocalMessaging("turns", 16, topology => topology.MessagesImplementing<IThreadMessage>());
@@ -259,6 +272,20 @@ builder.Host.UseWolverine(opts =>
     // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
     // window. Their calls are sent to it by name, in the same outbox (ToolSends); nothing routes to it by type.
     opts.LocalQueue(ToolSends.LongQueue).UseDurableInbox().MaximumParallelMessages(8);
+    // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a plain local
+    // queue runs its messages side by side. So broadcasts are partitioned by thread: each of the 4 queues sorts what it gets
+    // into 5 lanes by thread, and a lane runs one message at a time, so one thread's broadcasts go out in the order they were
+    // sent. The trade-off: a broadcast waits for its hub send, which a stalled page (a full send buffer) can hold for up to
+    // SignalR's client timeout (30 s), and the broadcasts in that lane wait with it: those of the threads the stalled page is
+    // in, and of the others that hash to the same lanes (1 in 20), never all of them. Broadcasts queued before the thread id
+    // existed carry an empty one and share one lane. Not on the turns partitions, where they would wait behind model steps.
+    opts.MessagePartitioning
+        .ByMessage<BroadcastMessage>(m => m.ThreadId.ToString())
+        .PublishToPartitionedLocalMessaging(BroadcastMessageHandler.Queue, BroadcastMessageHandler.Queues, topology =>
+        {
+            topology.Message<BroadcastMessage>();
+            topology.ConfigureQueues(queue => queue.UseDurableInbox());
+        });
 
     // Under a test host the entry assembly is the test project; pin discovery to this one.
     opts.ApplicationAssembly = typeof(Program).Assembly;

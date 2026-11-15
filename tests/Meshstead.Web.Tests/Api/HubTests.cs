@@ -173,7 +173,7 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_broadcast_of_a_message_that_is_gone_does_not_fail()
     {
         // The chat was erased between the post's commit and its broadcast: the message's record is gone, and there is nothing to tell.
-        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(new BroadcastMessage(Guid.NewGuid()));
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(new BroadcastMessage(Guid.NewGuid(), Guid.NewGuid()));
     }
 
     [Fact]

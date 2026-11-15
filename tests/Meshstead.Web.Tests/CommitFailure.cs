@@ -14,6 +14,7 @@ public sealed class CommitFailure : IDocumentSessionListener
     private readonly Lock _lock = new();
     private Func<object, CancellationToken, Task<bool>>? _match;
     private Func<IUnitOfWork, bool>? _document;
+    private Func<Exception>? _fault;
     private int _fired;
 
     /// <summary>How many commits it failed (1 once it has done its work).</summary>
@@ -26,7 +27,17 @@ public sealed class CommitFailure : IDocumentSessionListener
     /// As <see cref="Arm(Func{object, bool})"/>, with a predicate that may itself use the store (awaited, never blocked on).
     /// Predicates run with no lock held, so one that saves a session (which comes back through this listener) can't deadlock.
     /// </summary>
-    public void Arm(Func<object, CancellationToken, Task<bool>> match) { lock (_lock) { _match = match; _fired = 0; } }
+    public void Arm(Func<object, CancellationToken, Task<bool>> match) { lock (_lock) { _match = match; _fault = null; _fired = 0; } }
+
+    /// <summary>
+    /// As <see cref="Arm(Func{object, bool})"/>, but the commit fails with <paramref name="fault"/> instead of a lost race (a
+    /// database blip, say), still before anything is written.
+    /// </summary>
+    public void Arm(Func<object, bool> match, Func<Exception> fault)
+    {
+        Func<object, CancellationToken, Task<bool>> m = (e, _) => Task.FromResult(match(e));
+        lock (_lock) { _match = m; _fault = fault; _fired = 0; }
+    }
 
     /// <summary>Fails the next commit that stores a <typeparamref name="T"/> document.</summary>
     public void ArmDocuments<T>() { lock (_lock) { _document = u => u.AllChangedFor<T>().Any() || u.UpdatesFor<T>().Any(); _fired = 0; } }
@@ -43,7 +54,7 @@ public sealed class CommitFailure : IDocumentSessionListener
     public void Disarm()
     {
         CommitHold? held;
-        lock (_lock) { _match = null; _document = null; _fired = 0; _insert = null; _update = null; held = _hold; _hold = null; }
+        lock (_lock) { _match = null; _document = null; _fault = null; _fired = 0; _insert = null; _update = null; held = _hold; _hold = null; }
         held?.Release();
     }
 
@@ -83,8 +94,9 @@ public sealed class CommitFailure : IDocumentSessionListener
         Func<object, bool>? insert, update;
         Func<IUnitOfWork, bool>? document;
         Func<object, CancellationToken, Task<bool>>? match;
+        Func<Exception>? fault;
         CommitHold? hold;
-        lock (_lock) (insert, update, document, match, hold) = (_insert, _update, _document, _match, _hold);
+        lock (_lock) (insert, update, document, match, fault, hold) = (_insert, _update, _document, _match, _fault, _hold);
 
         if (hold is not null && hold.Matches(session.PendingChanges))
         {
@@ -122,7 +134,7 @@ public sealed class CommitFailure : IDocumentSessionListener
                 _fired++;
             }
         }
-        throw new ConcurrencyException("Test: this commit lost a race.", null);
+        throw fault?.Invoke() ?? new ConcurrencyException("Test: this commit lost a race.", null);
     }
 
     private static async Task<bool> AnyAsync(IReadOnlyList<object> events, Func<object, CancellationToken, Task<bool>> match, CancellationToken token)

@@ -61,7 +61,7 @@ public static class PostMessageEndpoint
         var otherPeople = room.People.Where(p => p != caller.Id).Select(names.Person).ToList();
         var decision = Meshstead.Addressing.Addressing.Decide(text, room.Kind, agents, otherPeople, thread.Engaged, now, engagement, dismissed: thread.Dismissed);
 
-        var cascade = new OutgoingMessages { new BroadcastMessage(posted.MessageId) };
+        var cascade = new OutgoingMessages { new BroadcastMessage(posted.MessageId, threadId) };
         foreach (var ending in decision.Ended)
             stream.AppendOne(new AgentDisengaged(ending.Agent, ending.Reason, null, ending.At));
         foreach (var agent in decision.Engage)

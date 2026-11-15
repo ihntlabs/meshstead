@@ -20,7 +20,13 @@ namespace Meshstead.Turns;
 /// provider error is retried by scheduling this same message again: no worker waits out the delay. Writes
 /// are explicit, so a failure is recorded and a partial reply never is. The provider not answering within
 /// <see cref="TurnSettings.Timeout"/> fails the turn; the handler's own token being cancelled (Wolverine's execution
-/// timeout, or shutdown) does not, and is let go to the message's retry policy with nothing written.
+/// timeout, or shutdown) does not, and is let go to Wolverine with nothing written.
+/// <para>
+/// A transient database fault (<see cref="DatabaseFaults"/>) never fails the turn. Before the model call it is let go, and
+/// Wolverine's rule for it runs the whole step again: nothing has been bought or written yet. After the call it can only
+/// come from a write, and <see cref="TurnWriter"/> retries the write alone (<see cref="CommitRetry"/>), so the reply is
+/// not bought twice.
+/// </para>
 /// <para>
 /// The model is offered the agent's own tools and <see cref="IToolCatalog.AlwaysOffered"/>, as declarations only: nothing here invokes a function. A
 /// decision with tool calls is stored with every call; the calls that may run go to the tools queue in the
@@ -77,7 +83,8 @@ public static class DecideNextHandler
         catch (TurnCannotRunException e)
         {
             // The turn can no longer run as it was asked (the speaker left the room, say): end it.
-            // Any other failure here (a database fault) propagates to the message's retry policy.
+            // Any other failure here propagates: a transient database fault is retried by Wolverine, from the top;
+            // anything else sends the step to the error queue, and the watchdog closes the turn when its lease ends.
             logger.LogWarning("Turn {TurnId} cannot go on: {Reason}", cmd.TurnId, e.Message);
             await using (var q = store.QuerySession())
             {
@@ -124,8 +131,8 @@ public static class DecideNextHandler
         // Every address the prompt shows as coming from a person or from outside: a call's own are checked against it.
         IReadOnlySet<string> seenUrls = new HashSet<string>();
         // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
-        // can't be read) fails the turn with the factory's own sentence; any other failure here (a database
-        // fault) propagates to the message's retry policy, as a failed load does.
+        // can't be read) fails the turn with the factory's own sentence; any other failure here propagates,
+        // as a failed load does.
         IChatClient client;
         try
         {
@@ -138,14 +145,16 @@ public static class DecideNextHandler
             return;
         }
 
-        // The window this call is sized for. Like the provider lookup, a database fault here is the message's to retry;
-        // a provider that can't say is the assumed window, never an error.
+        // The window this call is sized for. Like the provider lookup, a failure here propagates; a provider that can't
+        // say is the assumed window, never an error.
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         long? lastInput;
         await using (var q = store.QuerySession())
             lastInput = (await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct))?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // Set just before the model is called: until then nothing has been bought, and a database blip is Wolverine's to retry.
+        var called = false;
         try
         {
             timeout.CancelAfter(settings.Timeout);
@@ -190,6 +199,7 @@ public static class DecideNextHandler
             if (!compactFirst)
             {
                 UsageDetails? reported;
+                called = true;
                 if (optional)
                 {
                     // The step past the limit ignores any calls: it is the turn's last, so its plain text is the reply.
@@ -231,10 +241,11 @@ public static class DecideNextHandler
                 usage = new TokenUsage(agent.Provider, agent.Model, reported?.InputTokenCount, reported?.OutputTokenCount, reported?.CachedInputTokenCount);
             }
         }
-        catch (Exception e) when (!ct.IsCancellationRequested)
+        catch (Exception e) when (!ct.IsCancellationRequested && (called || !DatabaseFaults.IsTransient(e)))
         {
             // The handler's own token (Wolverine's execution timeout, or shutdown) is not the turn's failure: whatever
-            // it surfaced as, the exception goes on, so the message is retried or delivered again, and nothing is written.
+            // it surfaced as, the exception goes on to Wolverine, and nothing is written. Nor is a database blip while
+            // the prompt is read (the thread, its summary): the whole step runs again, and the model is called once.
             // Timed out is decided by whose token fired, not by the exception's type: an HTTP stack cancelled
             // mid-call may throw a transport error, which on its own would be retried.
             // The provider's errors arrive as ProviderExceptions, already scrubbed of the key; their message is
@@ -293,9 +304,9 @@ public static class DecideNextHandler
             return;
         }
 
-        // The model has answered. The commit below can lose a lock race to another writer of the thread;
-        // that is retried, because the reply cannot be bought twice. It is outside the catch above, so
-        // an error here never reaches TurnFailed until the retries are spent.
+        // The model has answered. The commit below can lose a lock race to another writer of the thread, or meet a
+        // database blip; either is retried, the write alone, because the reply cannot be bought twice. It is outside
+        // the catch above, so an error here never reaches TurnFailed until the retries are spent.
         var now = clock.GetUtcNow();
 
         if (calls.Count > 0)

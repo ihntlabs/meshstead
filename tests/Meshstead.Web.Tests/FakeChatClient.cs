@@ -292,15 +292,19 @@ public sealed class FakeChatClient : IChatClient
 /// <see cref="ScrubbingChatClient"/> as every real client is, so the turn sees the same exceptions it would
 /// see in production. Every other provider goes to the real factory.
 /// </summary>
-public sealed class FakeAwareChatClientFactory(IAgentChatClientFactory inner, FakeChatClient fake) : IAgentChatClientFactory
+public sealed class FakeAwareChatClientFactory(IAgentChatClientFactory inner, FakeChatClient fake, DatabaseBlips? blips = null) : IAgentChatClientFactory
 {
     public const string Provider = "fake";
 
     public async Task<bool> HasProviderAsync(string provider, CancellationToken ct) =>
         provider == Provider || await inner.HasProviderAsync(provider, ct);
 
-    public Task<IChatClient> CreateAsync(AgentDefinition agent, CancellationToken ct) =>
-        agent.Provider == Provider ? Task.FromResult<IChatClient>(new ScrubbingChatClient(fake, null)) : inner.CreateAsync(agent, ct);
+    public Task<IChatClient> CreateAsync(AgentDefinition agent, CancellationToken ct)
+    {
+        if (agent.Provider != Provider) return inner.CreateAsync(agent, ct);
+        blips?.Lookup();
+        return Task.FromResult<IChatClient>(new ScrubbingChatClient(fake, null));
+    }
 
     public Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct) =>
         provider == Provider ? Task.FromResult(new ProviderModels(fake.Models)) : inner.ListModelsAsync(provider, ct);
