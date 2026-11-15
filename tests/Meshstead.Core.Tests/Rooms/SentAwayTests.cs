@@ -61,6 +61,25 @@ public class SentAwayTests
         thread.SentAway(new TurnRecord { Id = Guid.NewGuid(), Agent = "jules", Mode = mode, StartedAt = T0.AddSeconds(startedAtSeconds) }).ShouldBe(stops);
     }
 
+    /// <summary>
+    /// A second Send away moves the time on: jules is sent away (+1m), named (+2m), starts a new listening job (+3m), is sent away
+    /// again (+4m) and named again (+5m). The new job is stopped, because it started before the second Send away.
+    /// </summary>
+    [Fact]
+    public void a_second_send_away_stops_the_job_started_after_the_first()
+    {
+        var thread = Thread(Listening.Dismissed);
+        thread.Apply(new AgentEngaged("jules", Person, Guid.NewGuid(), T0.AddMinutes(2)));
+        var job = new TurnRecord { Id = Guid.NewGuid(), Agent = "jules", Mode = TurnMode.Optional, StartedAt = T0.AddMinutes(3) };
+        thread.SentAway(job).ShouldBeFalse("the premise: started after the first Send away and the re-naming");
+
+        thread.Apply(new AgentDisengaged("jules", DisengageReason.Dismissed, Person, T0.AddMinutes(4)));
+        thread.Apply(new AgentEngaged("jules", Person, Guid.NewGuid(), T0.AddMinutes(5)));
+
+        thread.DismissedAt["jules"].ShouldBe(T0.AddMinutes(4));
+        thread.SentAway(job).ShouldBeTrue();
+    }
+
     /// <summary>A snapshot stored before <see cref="ConversationThread.DismissedAt"/> holds only <see cref="ConversationThread.Dismissed"/>: that alone still stops.</summary>
     [Fact]
     public void a_thread_without_dismissal_times_still_stops_by_dismissed_alone()

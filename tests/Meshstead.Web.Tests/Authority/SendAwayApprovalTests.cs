@@ -356,6 +356,57 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         f.Tools.Danger.Runs.ShouldBe(0);
     }
 
+    /// <summary>F1 at the grant: the agent was named again after the Send away; a yes on the stopped turn's card is still a decline.</summary>
+    [Fact]
+    public async Task a_grant_after_send_away_and_a_re_naming_is_still_a_decline()
+    {
+        var fam = await FamilyAsync();
+        var turn = await ParkedAsync(fam, TurnMode.Optional);
+        await DismissAsync(fam);
+        await AppendAsync(fam.GThread, new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), DateTimeOffset.UtcNow));
+        await using (var q = f.Query())
+            (await q.LoadAsync<ConversationThread>(fam.GThread))!.Dismissed.ShouldNotContain("jules", "the premise: named again");
+        f.Model.Script(new FakeStep(Text: "REPLY-MARKER"));
+
+        var tracked = await TrackAsync(() => f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Post.Url($"/api/threads/{fam.GThread}/approvals/{turn}/c1/grant");
+            s.StatusCodeShouldBe(204);
+        }));
+
+        tracked.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
+        var decided = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        decided.ShouldBe(new ApprovalDecided(turn, 1, "c1", false, null, null, "sent-away", decided.At));
+        f.Tools.Danger.Runs.ShouldBe(0);
+    }
+
+    /// <summary>F1 at ask time: the agent was named again after the Send away; the stopped turn is still put no card.</summary>
+    [Fact]
+    public async Task a_card_asked_after_send_away_and_a_re_naming_is_still_refused()
+    {
+        var fam = await FamilyAsync();
+        var trigger = await f.SeedMessageAsync(fam.GThread, fam.Amanda, "can you tidy up the notes?");
+        var turn = TurnIds.ForTrigger(trigger, "jules").Value;
+        var now = DateTimeOffset.UtcNow;
+        await AppendAsync(fam.GThread,
+            new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), now),
+            new TurnStarted(turn, fam.Amanda, "jules", trigger, TurnMode.Optional, now, Audience: [fam.Jeff, fam.Amanda]),
+            new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, [], now),
+            new AgentDisengaged("jules", DisengageReason.Dismissed, fam.Amanda, now.AddSeconds(1)),
+            new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), now.AddSeconds(2)));
+        f.Model.Script(new FakeStep(Text: "REPLY-MARKER"));
+
+        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
+            new ToolApprovalNeeded(fam.GThread, turn, 1, "c1", "danger_tool can't be undone.", $"person:{fam.Amanda}"));
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<ApprovalRequested>().ShouldBeEmpty();
+        var denied = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        (denied.CallId, denied.Content).ShouldBe(("c1", Approvals.SentAway));
+        tracked.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
+    }
+
     public enum NotApplying { ListeningLapsedNotSentAway, NamedTurnsCard }
 
     /// <summary>

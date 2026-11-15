@@ -553,7 +553,8 @@ public static class ResumeTurnHandler
 /// Declines an approval nobody answered. Scheduled for its expiry ("expired"), or sent at once when its owner leaves
 /// the room ("owner-left"), its room is archived ("room-archived") or its agent is sent away ("sent-away"). It acts only on an
 /// approval that is still pending and still due for that reason (lapsed, the owner really gone, the room still archived, a
-/// listening turn whose agent is still sent away: <see cref="ConversationThread.SentAway"/>); otherwise it does nothing.
+/// listening turn whose agent was sent away while it ran, even if named again since: <see cref="ConversationThread.SentAway"/>);
+/// otherwise it does nothing.
 /// </summary>
 public static class ExpireApprovalHandler
 {

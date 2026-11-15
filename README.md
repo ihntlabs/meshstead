@@ -94,12 +94,14 @@ An agent someone has named keeps working with the group, not only answering it:
   only ends its listening. Work it already did shows in the undo card. A command already running is not killed.
   Sending away an agent that is not listening keeps it out of a lone person's untagged messages until someone names it again;
   it does nothing in a private room.
-- While a listening agent works, later messages from other people do not steer it (each starts its own turn); later words
-  from the person it is working for do.
+- Once a listening agent has a message to work on, later messages from other people are not shown to that job (use Send
+  away to stop it); later words from the person it is working for are. This holds from the message on, so a listener is not
+  told when someone else has since answered it ("Carlos, when's pickup?", then "Amanda, it's at 3": Carlos does not see the
+  answer), and may reply anyway.
 - A listening agent that works and then has nothing to say stays quiet, as long as it has tool steps left, and its undo card
   shows what changed. One that uses all its tool steps without answering, even by choosing to stay quiet, fails visibly ("couldn't answer just now") instead of passing silently. Any
-  failure of a listening agent's turn, this one included, is now shown to everyone who sees its bubble; before, only
-  admins were told. If its listening lapses while it works, it finishes and posts its reply.
+  failure of a listening agent's turn, this one included, is now shown to everyone who sees its bubble (unless the agent was
+  sent away: then it ends silently); before, only admins were told. If its listening lapses while it works, it finishes and posts its reply.
 - **Alone in a shared room with one agent**, an untagged message is a direct request: it works as a named turn, Send away
   does not stop it, and "always allow" rules apply.
 - After 60 minutes idle, or 15 people's messages that don't involve it, an agent stops listening, but a job it has started
