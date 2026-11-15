@@ -305,6 +305,99 @@ public class AddressingTests
         d.Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Required, false)]);
         d.Engage.ShouldBeEmpty();
     }
+
+    private static readonly RoomAgent Bill = new("bill", "Bill");
+    private static readonly RoomAgent Scout = new("scout", "Scout");
+
+    private static Dictionary<string, Engagement> Listening(params string[] ids) =>
+        ids.ToDictionary(id => id, _ => new Engagement { EngagedAt = Now - TimeSpan.FromMinutes(1), LastActivity = Now - TimeSpan.FromMinutes(1) });
+
+    private static AddressingDecision ListenersAmong(string text, string[] people, params RoomAgent[] agents) =>
+        InSharedRoom(text, Listening(agents.Select(a => a.Id).ToArray()), people, agents);
+
+    [Theory]
+    [InlineData("@claude how'd it going")]
+    [InlineData("@Claude how'd it going")]
+    [InlineData("how'd it going @claude?")]
+    [InlineData("Claude, how'd it going")] // the bare name, as before
+    public void naming_a_person_with_or_without_the_at_sign_keeps_listening_agents_out(string text)
+    {
+        ListenersAmong(text, ["Claude"], Bill, Scout).Turns.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("mail jeff@claude.com about it")]
+    [InlineData("see x.io/@claude for that")]
+    public void a_person_name_inside_an_email_or_a_path_does_not_count_so_listeners_still_answer(string text)
+    {
+        ListenersAmong(text, ["Claude"], Bill, Scout).Turns
+            .ShouldBe([new PlannedTurn("bill", TurnMode.Optional, false), new PlannedTurn("scout", TurnMode.Optional, false)]);
+    }
+
+    [Fact]
+    public void at_naming_an_agent_still_addresses_it()
+    {
+        InSharedRoom("@carlos you there?", people: ["Amanda"]).Turns.ShouldBe([new PlannedTurn("carlos", TurnMode.Required, false)]);
+    }
+
+    [Fact]
+    public void naming_a_person_and_an_agent_leaves_only_the_named_agent_to_answer()
+    {
+        var d = ListenersAmong("@claude and @bill, thoughts?", ["Claude"], Bill, Scout);
+        d.Turns.ShouldBe([new PlannedTurn("bill", TurnMode.Required, false)]);
+    }
+
+    [Fact]
+    public void at_the_whole_multi_word_display_name_names_the_person()
+    {
+        // Two Amandas: the first word names neither, so only the whole display name can keep the listener out.
+        ListenersAmong("@Amanda Smith how'd it go", ["Amanda Smith", "Amanda Jones"], Bill).Turns.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void the_first_word_clash_check_ignores_case()
+    {
+        var billBot = new RoomAgent("bill-bot", "bill");
+        InSharedRoom("@Bill how'd it go", Listening("scout"), ["Bill Evans"], [billBot, Scout]).Turns
+            .ShouldBe([new PlannedTurn("scout", TurnMode.Optional, false)]);
+    }
+
+    [Fact]
+    public void a_display_name_with_regex_metacharacters_is_matched_literally()
+    {
+        // Two Anns, so only the whole display name can name either of them.
+        ListenersAmong("@Ann (QA) how'd it go", ["Ann (QA)", "Ann Lee"], Bill).Turns.ShouldBeEmpty();
+        ListenersAmong("@Ann QA how'd it go", ["Ann (QA)", "Ann Lee"], Bill).Turns.ShouldBe([new PlannedTurn("bill", TurnMode.Optional, false)]);
+    }
+
+    [Fact]
+    public void at_the_first_word_of_a_display_name_names_the_person_when_nobody_else_shares_it()
+    {
+        ListenersAmong("@amanda how'd it go", ["Amanda Smith"], Bill).Turns.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void at_a_first_word_two_people_share_names_neither_so_listeners_answer()
+    {
+        ListenersAmong("@amanda how'd it go", ["Amanda Smith", "Amanda Jones"], Bill).Turns
+            .ShouldBe([new PlannedTurn("bill", TurnMode.Optional, false)]);
+        ListenersAmong("@Amanda Jones how'd it go", ["Amanda Smith", "Amanda Jones"], Bill).Turns.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void at_a_first_word_an_agent_shares_does_not_name_the_person()
+    {
+        var billBot = new RoomAgent("bill-bot", "Bill");
+        InSharedRoom("@bill how'd it go", Listening("scout"), ["Bill Evans"], [billBot, Scout]).Turns
+            .ShouldBe([new PlannedTurn("scout", TurnMode.Optional, false)]);
+    }
+
+    [Fact]
+    public void alone_in_the_room_an_at_name_of_nobody_is_unchanged()
+    {
+        InSharedRoom("@claude how'd it going", agents: [Bill, Scout]).Turns
+            .ShouldBe([new PlannedTurn("bill", TurnMode.Optional, false), new PlannedTurn("scout", TurnMode.Optional, false)]);
+    }
 }
 
 public class ConversationThreadTests

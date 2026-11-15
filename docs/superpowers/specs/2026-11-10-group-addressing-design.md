@@ -43,7 +43,10 @@ Applied when a **person** posts in a thread. Agent messages never trigger a turn
 
 "Names" means `@id` or a whole-word display-name match. Several agents named → one turn each, in
 the order their names first appear. A name inside another word doesn't count ("Carloss" is not
-Carlos); a possessive does ("Carlos's" is Carlos).
+Carlos); a possessive does ("Carlos's" is Carlos). A person is named the same way, and also as
+`@Name` (the whole display name, or its first word when no other person or agent in the room shares
+that word; not inside an email address or a path): `@claude` for a person named Claude keeps the
+listening agents out. A mention of a person never starts a turn.
 
 **Modes.** *Required*: the existing streamed reply (typing bubble, reply posted). *Optional*: the
 model receives two tools, `send_message(text)` and `stay_quiet()`. Silence is explicit and text is
