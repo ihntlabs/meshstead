@@ -9,7 +9,7 @@ namespace Meshstead.Web.Tests;
 
 /// <summary>
 /// Test-only authentication: header <c>X-Test-Person: &lt;guid&gt;</c> becomes a principal with
-/// claim <c>meshstead:person</c>. Registered only inside <see cref="MeshsteadFixture"/>.
+/// claim <c>meshstead:person</c> and the name the app's sign-ins carry (the id, "N"). Registered only inside <see cref="MeshsteadFixture"/>.
 /// </summary>
 public sealed class TestAuthHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
@@ -27,7 +27,8 @@ public sealed class TestAuthHandler(
         if (!Guid.TryParse(values.ToString(), out var personId))
             return Task.FromResult(AuthenticateResult.Fail("bad test person header"));
 
-        var identity = new ClaimsIdentity([new Claim(PersonClaim, personId.ToString())], SchemeName);
+        // The name is the person's id ("N"), as the app's own sign-in names are (PasskeyRegister).
+        var identity = new ClaimsIdentity([new Claim(PersonClaim, personId.ToString()), new Claim(ClaimTypes.Name, personId.ToString("N"))], SchemeName);
         var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName);
         return Task.FromResult(AuthenticateResult.Success(ticket));
     }

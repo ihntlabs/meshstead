@@ -70,6 +70,26 @@ public sealed class ShutdownProbe : BaseProcessor<Activity>
 }
 
 /// <summary>
+/// Test-only: a metric reader that records the time limit its meter provider shut it down with (ms; -1 is none), and exports
+/// nothing.
+/// </summary>
+public sealed class ShutdownLimitReader() : BaseExportingMetricReader(new NoExport())
+{
+    public int? ShutdownLimit { get; private set; }
+
+    protected override bool OnShutdown(int timeoutMilliseconds)
+    {
+        ShutdownLimit = timeoutMilliseconds;
+        return base.OnShutdown(timeoutMilliseconds);
+    }
+
+    private sealed class NoExport : BaseExporter<Metric>
+    {
+        public override ExportResult Export(in Batch<Metric> batch) => ExportResult.Success;
+    }
+}
+
+/// <summary>
 /// Test-only: a metric reader in the host's own meter provider. <see cref="Collect"/> reads every instrument the host's
 /// configured meters publish, as an exporter would be handed them, and returns each metric's name and its points' tags.
 /// </summary>

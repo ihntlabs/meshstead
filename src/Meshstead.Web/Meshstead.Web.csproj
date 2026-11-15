@@ -20,6 +20,10 @@
     <InternalsVisibleTo Include="Meshstead.Web.Tests" />
   </ItemGroup>
   <ItemGroup>
+    <!-- No outgoing HTTP call carries a trace context (README, "Observability"), from process start. -->
+    <RuntimeHostConfigurationOption Include="System.Net.Http.EnableActivityPropagation" Value="false" />
+  </ItemGroup>
+  <ItemGroup>
     <Content Include="..\..\templates\souls\*.md" Link="templates\souls\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

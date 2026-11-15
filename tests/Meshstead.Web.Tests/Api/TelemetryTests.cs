@@ -78,9 +78,12 @@ public class TelemetryTests(MeshsteadFixture f) : IAsyncLifetime
         // The person's message is also broadcast to open pages (BroadcastMessage, partitioned by thread, not a thread message).
         string[] expected = [typeof(RunTurn).ToMessageTypeName(), typeof(DecideNext).ToMessageTypeName(), typeof(ToolExecuted).ToMessageTypeName(),
             typeof(Meshstead.Web.Chat.BroadcastMessage).ToMessageTypeName()];
+        // Both DecideNext steps: the reply comes from the second, so its span must be among those scanned.
+        var decide = typeof(DecideNext).ToMessageTypeName();
         var spans = await recording.UntilAsync(
-            s => expected.All(type => s.Any(span => IsAbout(span, fam.PJThread) && MessageType(span) == type)),
-            "the turn's thread messages' and the broadcast's spans, tagged with the thread");
+            s => expected.All(type => s.Any(span => IsAbout(span, fam.PJThread) && MessageType(span) == type))
+                 && s.Count(span => IsAbout(span, fam.PJThread) && MessageType(span) == decide) >= 2,
+            "the turn's thread messages' (both steps) and the broadcast's spans, tagged with the thread");
 
         spans.Where(s => s.Source.Name == "Wolverine").ShouldNotBeEmpty();
         foreach (var span in spans)
@@ -89,7 +92,50 @@ public class TelemetryTests(MeshsteadFixture f) : IAsyncLifetime
                 text.ShouldNotContain(said, Case.Sensitive, $"span {span.DisplayName} carries what the person said");
                 text.ShouldNotContain(toolResult, Case.Sensitive, $"span {span.DisplayName} carries the tool's result");
                 text.ShouldNotContain(reply, Case.Sensitive, $"span {span.DisplayName} carries the model's reply");
+                // Who posted: their sign-in name (the person's id, as the app's user names are, and as the test principal's
+                // name is) and their display name. Wolverine's EnableRelayOfUserName would put the first on request spans.
+                text.ShouldNotContain(fam.Jeff.ToString("N"), Case.Insensitive, $"span {span.DisplayName} carries the poster's user name");
+                text.ShouldNotContain(fam.Jeff.ToString(), Case.Insensitive, $"span {span.DisplayName} carries the poster's id");
+                text.ShouldNotContain("Jeff", Case.Sensitive, $"span {span.DisplayName} carries the poster's display name");
             }
+    }
+
+    /// <summary>
+    /// A request that fails with an unhandled exception (the store refuses the delete's record, a 500): its span is an error,
+    /// with no exception event and none of the exception's message. ASP.NET Core's instrumentation records them only with
+    /// <c>RecordException</c>, which stays off.
+    /// </summary>
+    [Fact]
+    public async Task a_failed_requests_span_carries_no_exception_message()
+    {
+        var fam = await f.FamilyAsync();
+        f.CommitFailure.ArmInsert(o => o is ThreadDeletion);
+        using var recording = f.Spans.Record();
+
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Delete.Url($"/api/threads/{fam.GThread}"); s.StatusCodeShouldBe(500); });
+
+        bool IsTheDelete(Activity span) => span.Kind == ActivityKind.Server && (string?)Tag(span, "http.route") == "/api/threads/{threadId}"
+            && (string?)Tag(span, "http.request.method") == "DELETE";
+        var spans = await recording.UntilAsync(s => s.Any(IsTheDelete), "the failed request's span");
+        var request = spans.Single(IsTheDelete);
+        Tag(request, "http.response.status_code").ShouldBe(500);
+        Tag(request, "error.type").ShouldBe(typeof(InvalidOperationException).FullName);
+        request.Events.Select(e => e.Name).ShouldNotContain("exception");
+        foreach (var span in spans)
+            Everything(span).ShouldAllBe(text => !text.Contains("the store refused"), $"span {span.DisplayName} carries the exception's message");
+    }
+
+    /// <summary>
+    /// The app's process turns HttpClient's trace-context headers off from its start (the csproj's runtime option), so even a
+    /// handler made before the host registers telemetry sends none. A test host runs in the test's process, which does not
+    /// carry the option; <see cref="a_call_out_made_inside_a_span_sends_no_trace_context"/> covers it there.
+    /// </summary>
+    [Fact]
+    public void the_apps_process_starts_with_http_trace_propagation_off()
+    {
+        using var config = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Meshstead.Web.runtimeconfig.json")));
+        config.RootElement.GetProperty("runtimeOptions").GetProperty("configProperties")
+            .GetProperty("System.Net.Http.EnableActivityPropagation").GetBoolean().ShouldBeFalse();
     }
 
     [Fact]

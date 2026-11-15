@@ -36,7 +36,9 @@ public static class Telemetry
     public static IServiceCollection AddMeshsteadTelemetry(this IServiceCollection services, IConfiguration config)
     {
         // With tracing on, model calls and web_fetch run inside a span, and HttpClient would send that span's trace context
-        // (a traceparent header) to the provider or page. Nothing outside reads our traces: send none, to anyone.
+        // (a traceparent header) to the provider or page. Nothing outside reads our traces: send none, to anyone. The app
+        // also turns HttpClient's propagation off from process start (System.Net.Http.EnableActivityPropagation in the
+        // csproj), which holds for a handler built before this runs; this covers a host whose process does not (a test host).
         DistributedContextPropagator.Current = DistributedContextPropagator.CreateNoOutputPropagator();
 
         var exports = Exports(config);
@@ -68,10 +70,11 @@ public static class Telemetry
     /// waits before it kills the container. Registered before Wolverine and Marten, so it stops after them (hosted services
     /// stop in reverse order) and their last spans are in what is sent. Shutting down a second time does nothing.
     /// </summary>
-    private sealed class FlushOnStop(TracerProvider traces, MeterProvider metrics) : IHostedService
+    internal sealed class FlushOnStop(TracerProvider traces, MeterProvider metrics) : IHostedService
     {
         public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
+        // Deliberately blocks the stopping thread, for at most twice FlushLimit, and does not watch the token: the limit is the bound.
         public Task StopAsync(CancellationToken cancellationToken)
         {
             var limit = (int)FlushLimit.TotalMilliseconds;
