@@ -195,7 +195,7 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
         hub.IndexOf("approvalResolved").ShouldBeLessThan(hub.LastIndexOf("turnCompleted"));
     }
 
-    public enum Guard { GuestWorkspaceWrite, SomeoneElsesScope }
+    public enum Guard { GuestWorkspaceWrite, SomeoneElsesScope, DangerCard }
 
     /// <summary>A card, as a person sees what it asks: never its ids or times.</summary>
     private sealed record Card(Guid Owner, string Target, string Tool, string Arguments, string Audience, string? TurnKey, string? StandingKey);
@@ -220,6 +220,7 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
     [Theory]
     [InlineData(Guard.GuestWorkspaceWrite)]
     [InlineData(Guard.SomeoneElsesScope)]
+    [InlineData(Guard.DangerCard)]
     public async Task an_untagged_turn_meets_the_same_guards_as_the_same_message_with_at(Guard row)
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: AgentTools);
@@ -228,7 +229,12 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
             Guard.GuestWorkspaceWrite => (fam.Gus, new FakeCall("c1", "write_file", """{"path":"plan.txt","content":"defaced"}"""),
                 "please write the plan", new Met(ToolOutcome.Failed, "Guests can't use the workspace.", null)),
             // Names nobody: a message naming a person is not a listening turn's at all.
-            _ => (fam.Amanda, new FakeCall("c1", "target_tool", "{}"), "please clear that list", new Met(ToolOutcome.Denied, "This belongs to someone else.", null)),
+            Guard.SomeoneElsesScope => (fam.Amanda, new FakeCall("c1", "target_tool", "{}"), "please clear that list",
+                new Met(ToolOutcome.Denied, "This belongs to someone else.", null)),
+            // Asked, not refused: the card itself is compared, field by field.
+            _ => (fam.Amanda, new FakeCall("c1", "danger_tool", "{}"), "clear out the old notes",
+                new Met(null, null, new Card(fam.Amanda, $"person:{fam.Amanda}", "danger_tool", "{}",
+                    string.Join(",", new[] { fam.Jeff, fam.Amanda }.Order()), "destructive:danger_tool", null))),
         };
         if (row == Guard.GuestWorkspaceWrite) await SetRoomPeopleAsync(fam.G, fam.Jeff, fam.Amanda, fam.Gus);
         else f.Tools.Target.Resolves = Meshstead.Scope.Person(new PersonId(fam.Jeff));
@@ -279,6 +285,47 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
         Fetched(OnC2).ShouldBeFalse();
 
         // Named with @, in another thread: the rule grants it, with no card.
+        var other = await f.StartThreadAsync(fam.Jeff, fam.G);
+        f.Model.Script(new FakeStep(Calls: [Fetch("c1", OnC3)]));
+        await f.PostAndWaitAsync(fam.Amanda, other, "@jules and one more");
+        var named = await f.ThreadEventsAsync(other);
+        Latest(named).Mode.ShouldBe(TurnMode.Required);
+        named.OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.StandingRule);
+        Fetched(OnC3).ShouldBeTrue();
+    }
+
+    /// <summary>
+    /// M5: "always allow" pressed on a listening turn's card makes Amanda's rule, and runs that call; but only turns that name
+    /// jules with @ use the rule. Her next untagged ask still gets a card, and her next @jules ask runs by the rule.
+    /// </summary>
+    [Fact]
+    public async Task always_allow_on_a_listening_card_makes_a_rule_only_named_turns_use()
+    {
+        var fam = await EngagedAsync();
+        TheWebAnswers();
+        f.Model.Script(new FakeStep(Calls: [Fetch("c1", OnC)]));
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "anyone know a link?");
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        Latest(events).Mode.ShouldBe(TurnMode.Optional);
+        var card = events.OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        (card.Owner, card.StandingKey).ShouldBe((fam.Amanda, "composed-urls:host:c.example"));
+
+        (await DecideAsync(fam.Amanda, fam.GThread, card, mode: "always")).ShouldBe(204);
+        Fetched(OnC).ShouldBeTrue();
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.Always);
+
+        // Untagged again, the same tool, target and key: a card, the rule unused.
+        f.Model.Script(new FakeStep(Calls: [Fetch("c1", OnC2)]));
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "anyone know another link?");
+        events = await f.ThreadEventsAsync(fam.GThread);
+        var listening = Latest(events);
+        listening.Mode.ShouldBe(TurnMode.Optional);
+        var again = events.OfType<ApprovalRequested>().Where(a => a.TurnId == listening.TurnId).ShouldHaveSingleItem();
+        (again.Owner, again.Tool, again.Target, again.StandingKey).ShouldBe((card.Owner, card.Tool, card.Target, card.StandingKey));
+        events.OfType<ApprovalDecided>().ShouldNotContain(d => d.TurnId == listening.TurnId);
+        Fetched(OnC2).ShouldBeFalse();
+
+        // Named with @, in another thread: the rule grants it, with no card waiting.
         var other = await f.StartThreadAsync(fam.Jeff, fam.G);
         f.Model.Script(new FakeStep(Calls: [Fetch("c1", OnC3)]));
         await f.PostAndWaitAsync(fam.Amanda, other, "@jules and one more");
