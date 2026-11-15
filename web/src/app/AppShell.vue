@@ -3,12 +3,16 @@ import { onMounted, provide, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useChat } from '@/features/chat/store'
 import { cn } from '@/shared/lib/utils'
+import { useVisualViewportHeight } from '@/shared/lib/useVisualViewportHeight'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/shared/ui/sheet'
 import AppSidebar from './AppSidebar.vue'
 import { openNavKey } from './nav'
 
 /** `sidebarOnly`: on phones, the sidebar is the whole page (the room list). */
 defineProps<{ sidebarOnly?: boolean; answering?: boolean }>()
+
+/** The shell is as tall as what the phone shows, not as tall as the screen the keyboard covers. */
+useVisualViewportHeight()
 
 const chat = useChat()
 const route = useRoute()
@@ -35,7 +39,7 @@ watch(
 </script>
 
 <template>
-  <div class="flex h-dvh overflow-hidden">
+  <div class="flex h-[var(--app-height,100dvh)] overflow-hidden">
     <aside
       :class="cn(
         'flex-col border-r bg-sidebar text-sidebar-foreground',

@@ -16,8 +16,9 @@ const hint = computed(() => {
 </script>
 
 <template>
-  <div v-if="chat.listening.length" class="flex flex-wrap items-center gap-2" aria-live="polite">
-    <div v-for="l in chat.listening" :key="l.agent" class="flex items-center gap-1 rounded-pill bg-secondary py-0.5 pr-0.5 pl-3">
+  <!-- One compact line on a phone (scrolls sideways) so the chips leave room for the message box. -->
+  <div v-if="chat.listening.length" class="flex items-center gap-2 overflow-x-auto lg:flex-wrap lg:overflow-visible" aria-live="polite">
+    <div v-for="l in chat.listening" :key="l.agent" class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-pill lg:shrink lg:whitespace-normal bg-secondary py-0.5 pr-0.5 pl-3">
       <Badge variant="secondary" class="h-auto gap-2 px-0 text-[0.8125rem]">
         <span class="listening-dot" aria-hidden="true" />
         {{ chat.agentName(l.agent) }} is listening

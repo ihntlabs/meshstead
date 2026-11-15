@@ -70,6 +70,13 @@ async function focus() {
 }
 defineExpose({ focus })
 
+/** On a phone the keyboard opens over the page: once it has, make sure the box being typed in is in view. */
+function onFocus(e: FocusEvent) {
+  if (!window.matchMedia?.('(max-width: 1023px)').matches) return
+  const box = e.target as HTMLTextAreaElement
+  requestAnimationFrame(() => box.scrollIntoView({ block: 'end' }))
+}
+
 /** Enter sends; Shift+Enter is a new line; never send mid-composition (IME). */
 function onKeydown(e: KeyboardEvent) {
   const box = e.target as HTMLTextAreaElement | null
@@ -112,6 +119,7 @@ function onKeydown(e: KeyboardEvent) {
         rows="1"
         :aria-expanded="suggestions.length > 0"
         @keydown="onKeydown"
+        @focus="onFocus"
         @input="track"
         @click="track"
         @keyup="track"
