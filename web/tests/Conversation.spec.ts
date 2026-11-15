@@ -102,12 +102,13 @@ describe('Conversation', () => {
   it('pressing_it_sends_the_agent_away', async () => {
     const { calls } = stubApi({ 'POST /api/threads/t1/agents/jules/send-away': { status: 204 } })
     const { pinia, chat } = withStore([{ ...a1, listening: true }])
+    chat.agents = [{ id: 'jules', displayName: 'Jules' }] // its name is not its id, so the call must use the id
     chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', listening: true })
     const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
 
     // The working bubble above the card, and the card: each is the same call, for this thread and this agent.
     const buttons = wrapper.findAll('[data-send-away]')
-    expect(buttons.map((b) => b.text())).toEqual(['Send away', 'Send away jules'])
+    expect(buttons.map((b) => b.text())).toEqual(['Send away', 'Send away Jules'])
     await buttons[0]!.trigger('click')
     await flush()
     await buttons[1]!.trigger('click')
