@@ -506,18 +506,31 @@ OTEL_EXPORTER_OTLP_ENDPOINT=http://collector.lan:4317   # gRPC; for HTTP use por
 # OTEL_SERVICE_NAME=meshstead                              # the default
 ```
 
-**What is sent.** Spans for each request (method, route template such as `/api/threads/{threadId}`, status) and for
-each message Wolverine handles (its type, queue, message and correlation ids, timing, outcome, and for messages about a
-chat the chat's id as `thread.id`). Metrics: Wolverine's handler time (`wolverine-execution-time`), send-to-done time
-(`wolverine-effective-time`; the difference is how long a message waited in its queue), successes, failures and dead
-letters, by message type and queue; ASP.NET Core's request durations by route and status. A chat's id is an opaque
-random id, and it is on spans only, never on a metric.
+**What is sent.** Spans:
+- each request: method, route template such as `/api/threads/{threadId}`, status, scheme, protocol, the server's own
+  address and port (`server.address`, `server.port`), and on failure the exception's type (`error.type`);
+- each SignalR hub call: the hub and method names;
+- each message Wolverine handles: its type, queue, message and correlation ids, payload size, reply address, the
+  handler's class name (`handler.type`, `message.handler`), timing and outcome, and for messages about a chat (and the
+  broadcasts of its messages) the chat's id as `thread.id`.
+
+Metrics:
+- Wolverine: handler time (`wolverine-execution-time`), send-to-done time (`wolverine-effective-time`; the difference is
+  how long a message waited in its queue), successes, failures and dead letters, by message type and queue; and its
+  inbox, outbox and scheduled counts, tagged with the database (and the database server's host and port where a gauge
+  names it);
+- ASP.NET Core: request durations by route and status; Kestrel connections; SignalR connections; sign-in, authentication
+  and authorization counts by result and scheme (no names); the memory pool;
+- Marten: each projection's progress.
+
+A chat's id is an opaque random id, and it is on spans only, never on a metric. Only `OTEL_EXPORTER_OTLP_ENDPOINT`
+turns sending on: the per-signal endpoints (`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and the like) alone send nothing.
 
 **What is not sent.** What anyone wrote, what a model was sent or answered, a tool's arguments or result, file contents,
-names, and the text of an exception: a failed step's span says only the exception's type. Requests' paths, query
-strings and user agents are dropped. Logs are not exported. Outgoing HTTP calls (model providers, `web_fetch`) and
-database commands are not traced, and no call out carries a trace id. Treat the collector as holding operational data: ids and timings, enough to tell
-when someone used Meshstead, though not what they said.
+names, sign-in names, and the text of an exception: a failed step's or request's span says only the exception's type.
+Requests' paths, query strings and user agents are dropped. Logs are not exported. Outgoing HTTP calls (model providers,
+`web_fetch`) and database commands are not traced, and no call out carries a trace id. Treat the collector as holding
+operational data: ids and timings, enough to tell when someone used Meshstead, though not what they said.
 
 ## The sandbox
 
