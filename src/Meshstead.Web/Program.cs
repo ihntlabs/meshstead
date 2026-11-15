@@ -35,6 +35,8 @@ using Wolverine.Marten;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddWolverineHttp();
+// Wolverine's, Marten's and ASP.NET Core's spans and metrics; sent out only when OTEL_EXPORTER_OTLP_ENDPOINT is set.
+builder.Services.AddMeshsteadTelemetry(builder.Configuration);
 
 // Required; the singleton is built when the host starts, so a missing value stops startup with its message.
 builder.Services.AddSingleton(sp => PublicUrl.Read(sp.GetRequiredService<IConfiguration>()));
@@ -260,6 +262,11 @@ builder.Host.UseWolverine(opts =>
     // Wolverine logs every failed attempt, retried or not, at Error by default; a retried blip is not one. A message that
     // runs out of attempts still logs at Error as it goes to the error queue.
     opts.Policies.MessageFailureLogLevel(LogLevel.Warning);
+    // Every thread message's span carries its thread's id (thread.id), so a slow chat's steps can be found and timed. The
+    // id is opaque; nothing else of a message is put on its span.
+    opts.Policies.ForMessagesOfType<IThreadMessage>().Audit(x => x.ThreadId);
+    // A failed attempt's span says the exception's type, not its message, which can hold a tool's result or a model's words.
+    opts.Tracking.RecordExceptionsOnSpans = false;
     opts.MessagePartitioning
         .ByMessage<IThreadMessage>(x => x.ThreadId.ToString())
         .PublishToPartitionedLocalMessaging("turns", 16, topology => topology.MessagesImplementing<IThreadMessage>());
