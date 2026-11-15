@@ -33,4 +33,55 @@ describe('sendAwayWithNotice', () => {
     expect(vi.mocked(toast.error).mock.calls).toEqual([['You are not in this room.']])
     expect(toast.success).not.toHaveBeenCalled()
   })
+
+  describe('when the server answers 409 because a turn holds the lock', () => {
+    const route = 'POST /api/threads/t1/agents/jules/send-away'
+    const respond = (status: number, body?: unknown) =>
+      new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+    const sendAwayWith = async (...statuses: number[]) => {
+      const { calls, fetchMock } = stubApi({ [route]: { status: 204 } })
+      for (const status of statuses) {
+        fetchMock.mockImplementationOnce(async () => {
+          calls.push(route)
+          return status === 204 ? respond(204) : respond(status, { title: `Refused with ${status}.` })
+        })
+      }
+      const chat = useChat()
+      chat.agents = [{ id: 'jules', displayName: 'Jules' }]
+      chat.currentThreadId = 't1'
+      const done = sendAwayWithNotice('jules')
+      await vi.advanceTimersByTimeAsync(1000)
+      await done
+      return calls
+    }
+
+    beforeEach(() => vi.useFakeTimers())
+    afterEach(() => vi.useRealTimers())
+
+    it('tries_once_more_after_a_short_wait_and_reports_the_success', async () => {
+      const calls = await sendAwayWith(409, 204)
+      expect(calls).toEqual([route, route])
+      expect(vi.mocked(toast.success).mock.calls).toEqual([['Jules stopped listening.']])
+      expect(toast.error).not.toHaveBeenCalled()
+    })
+
+    it('gives_the_error_toast_once_when_the_retry_loses_too', async () => {
+      const calls = await sendAwayWith(409, 409)
+      expect(calls).toEqual([route, route])
+      expect(vi.mocked(toast.error).mock.calls).toEqual([['Refused with 409.']])
+      expect(toast.success).not.toHaveBeenCalled()
+    })
+
+    it('does_not_retry_a_403', async () => {
+      const calls = await sendAwayWith(403)
+      expect(calls).toEqual([route])
+      expect(vi.mocked(toast.error).mock.calls).toEqual([['Refused with 403.']])
+    })
+
+    it('does_not_retry_a_204', async () => {
+      const calls = await sendAwayWith(204)
+      expect(calls).toEqual([route])
+      expect(toast.success).toHaveBeenCalledTimes(1)
+    })
+  })
 })
