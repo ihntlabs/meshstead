@@ -81,18 +81,21 @@ one role by the agent it fits). Agents' own messages never start another agent's
 
 An agent someone has named keeps working with the group, not only answering it:
 - An untagged follow-up from anyone gets the agent its full tools, and its approval cards go to whoever wrote that message.
-  The old "mention me with @ to change things" refusal is gone. The agent is told that people also talk among
-  themselves and that it should stay quiet unless a message is for it, but that is guidance to a model, not a
-  guarantee: naming an agent with `@` is how you make sure it acts.
-- **"Always allow" rules apply only when you name the agent with `@`.** A bare name, or no name, gets a card. "Always allow"
+  The old "mention me with @ to change things" refusal is gone. The agent is told to stay quiet unless a message is
+  for it (and, when the last messages were between people, that they may be talking to each other), but that is
+  guidance to a model, not a guarantee: naming an agent with `@` is how you make sure it acts.
+- **"Always allow" rules apply only when you name the agent with `@`.** A bare name, or no name, gets a card (except in a
+  private room, or when you are the only person there and one agent answers: those are named turns). "Always allow"
   pressed on such a card makes a rule that only `@`-named turns use.
-- **Send away** (on the listening chip, on the agent's working bubble, or on its approval card) stops a listening agent at its
-  next step and withdraws its cards. Work it already did shows in the undo card. A command already running is not killed.
+- **Send away** (on the listening chip, on the agent's working bubble, or on its approval card) stops work that an untagged
+  message started, at its next step, and withdraws its cards. A job you named the agent for with `@` finishes; Send away
+  only ends its listening. Work it already did shows in the undo card. A command already running is not killed.
   Sending away an agent that is not listening keeps it out of a lone person's untagged messages until someone names it again;
   it does nothing in a private room.
 - A listening agent that works and then has nothing to say stays quiet, and its undo card shows what changed. One that uses
-  all its tool steps without answering now fails visibly ("couldn't answer just now") instead of passing silently, and that
-  failure is shown to everyone who sees its bubble. If its listening lapses while it works, it finishes and posts its reply.
+  all its tool steps without answering now fails visibly ("couldn't answer just now") instead of passing silently. Any
+  failure of a listening agent's turn, this one included, is now shown to everyone who sees its bubble; before, only
+  admins were told. If its listening lapses while it works, it finishes and posts its reply.
 - **Alone in a shared room with one agent**, an untagged message is a direct request: it works as a named turn, Send away
   does not stop it, and "always allow" rules apply.
 - After 60 minutes idle, or 15 people's messages that don't involve it, an agent stops listening, but a job it has started
@@ -583,7 +586,7 @@ mean running the zip in a fresh helper container with the workspace mounted read
 
 **Approvals:** a card can be answered Approve once, Allow for this reply, or Always allow. "Always" makes a rule that
 belongs to the person who asked, covers only the one thing the card named, and applies only when that person is
-asking; it is listed under "Always allowed" and can be taken back there. Things only an admin may grant, and things
+asking and names the agent with `@` (or is in a private room, or is the only person there and one agent answers); it is listed under "Always allowed" and can be taken back there. Things only an admin may grant, and things
 that are refused outright, never offer it.
 
 **`web_fetch`:** an address carrying a key is always refused; an address the agent wrote itself asks first. Known
