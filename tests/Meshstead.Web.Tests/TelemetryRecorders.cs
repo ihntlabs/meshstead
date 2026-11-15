@@ -56,6 +56,20 @@ public sealed class SpanRecorder : BaseProcessor<Activity>
 }
 
 /// <summary>
+/// Test-only: a processor that records when its tracer provider shut it down, and with what time limit (ms; -1 is none).
+/// </summary>
+public sealed class ShutdownProbe : BaseProcessor<Activity>
+{
+    public int? ShutdownLimit { get; private set; }
+
+    protected override bool OnShutdown(int timeoutMilliseconds)
+    {
+        ShutdownLimit = timeoutMilliseconds;
+        return true;
+    }
+}
+
+/// <summary>
 /// Test-only: a metric reader in the host's own meter provider. <see cref="Collect"/> reads every instrument the host's
 /// configured meters publish, as an exporter would be handed them, and returns each metric's name and its points' tags.
 /// </summary>
@@ -65,7 +79,6 @@ public sealed class MetricRecorder
     public MetricReader Reader { get; }
 
     public MetricRecorder() => Reader = new BaseExportingMetricReader(_exporter);
-
     public IReadOnlyList<(string Meter, string Name, IReadOnlyList<KeyValuePair<string, object?>> Tags)> Collect()
     {
         _exporter.Clear();
@@ -82,7 +95,6 @@ public sealed class MetricRecorder
         { get { lock (_lock) return _taken.ToList(); } }
 
         public void Clear() { lock (_lock) _taken = []; }
-
         public override ExportResult Export(in Batch<Metric> batch)
         {
             lock (_lock)

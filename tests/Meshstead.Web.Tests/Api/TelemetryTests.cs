@@ -214,7 +214,8 @@ public class TelemetryEndpointHostTests(MeshsteadFixture fixture)
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
         var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var connected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Released once per connection: the trace exporter and the metric exporter each open their own.
+        var connected = new SemaphoreSlim(0);
         var held = new List<TcpClient>();
         using var stop = new CancellationTokenSource();
         var accepting = Task.Run(async () =>
@@ -224,7 +225,7 @@ public class TelemetryEndpointHostTests(MeshsteadFixture fixture)
                 while (true)
                 {
                     held.Add(await listener.AcceptTcpClientAsync(stop.Token));
-                    connected.TrySetResult();
+                    connected.Release();
                 }
             }
             catch (OperationCanceledException) { }
@@ -232,6 +233,7 @@ public class TelemetryEndpointHostTests(MeshsteadFixture fixture)
         });
 
         var metrics = new MetricRecorder();
+        var traces = new ShutdownProbe();
         var database = "meshstead_otel_" + Guid.NewGuid().ToString("N")[..12];
         var conn = new NpgsqlConnectionStringBuilder(fixture.ConnectionString) { Database = database }.ConnectionString;
         try
@@ -248,6 +250,7 @@ public class TelemetryEndpointHostTests(MeshsteadFixture fixture)
                     services.DisableAllExternalWolverineTransports();
                     services.RunWolverineInSoloMode();
                     services.ConfigureOpenTelemetryMeterProvider(b => b.AddReader(metrics.Reader));
+                    services.ConfigureOpenTelemetryTracerProvider(b => b.AddProcessor(traces));
                 });
             });
             try
@@ -269,18 +272,29 @@ public class TelemetryEndpointHostTests(MeshsteadFixture fixture)
                 collected.SelectMany(m => m.Tags).Select(t => t.Key)
                     .ShouldNotContain("thread.id", "a thread's id is a span tag, not a metric's: one series per chat");
 
-                // Hand the spans to the exporter, which calls the endpoint (and then waits on it).
-                host.Services.GetRequiredService<TracerProvider>().ForceFlush(500);
-                await connected.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                // Hand the spans and the metrics to their exporters, which call the endpoint and then wait on it: from here
+                // until their 10 s timeouts, both have an export in flight, as with a collector that has stopped answering.
+                host.Services.GetRequiredService<TracerProvider>().ForceFlush(100);
+                host.Services.GetRequiredService<MeterProvider>().ForceFlush(100);
+                for (var i = 0; i < 2; i++)
+                    (await connected.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeTrue("each exporter calls the configured endpoint");
             }
             finally
             {
-                // Stopped, then disposed, as the app's own run ends: the host's services stop (the flush among them), then
-                // its providers are disposed. Measured with a collector that never answers, ~1 s; without the flush, ~10 s.
+                // Stopped, then disposed, as the app's own run ends (RunAsync): the services stop, the flush among them, then
+                // the host disposes its providers. The test host's own dispose does not do both in that order, so the app's host is
+                // stopped and disposed here. With both exports in flight this took 0.1-1.1 s; without the flush, 5-10 s.
                 var stopping = Stopwatch.StartNew();
-                await host.Services.GetRequiredService<IHost>().StopAsync();
+                var app = host.Services.GetRequiredService<IHost>();
+                await app.StopAsync();
+                // Stopping, not disposing, shut the tracer provider down, with a short limit (disposing waits up to 5 s). The
+                // meter provider is shut down the same way; a reader after the OTLP one can be handed no time left and not be
+                // told, so it is held to the time bound below rather than probed.
+                traces.ShutdownLimit.ShouldNotBeNull("the tracer provider is shut down when the host stops");
+                traces.ShutdownLimit.Value.ShouldBeInRange(0, (int)Telemetry.FlushLimit.TotalMilliseconds);
+                await ((IAsyncDisposable)app).DisposeAsync();
                 await host.DisposeAsync();
-                stopping.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5), "a collector that never answers must not hold up shutdown");
+                stopping.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(3), "a collector that never answers must not hold up shutdown");
             }
         }
         finally
