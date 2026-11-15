@@ -48,7 +48,6 @@ describe('a settings page opened directly (no thread opened) is live', () => {
   })
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
     queryClient.clear()
   })
 

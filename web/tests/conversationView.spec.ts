@@ -46,7 +46,6 @@ describe('starterPrompts', () => {
 describe('an empty conversation, and one with messages', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('an_empty_conversation_offers_them', () => {

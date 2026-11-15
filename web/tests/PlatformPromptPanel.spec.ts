@@ -22,7 +22,6 @@ function mountPanel() {
 describe('PlatformPromptPanel', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('asks_for_the_prompt_of_the_agent_it_is_given', async () => {

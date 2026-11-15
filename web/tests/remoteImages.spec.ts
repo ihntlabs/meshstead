@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 import MessageView from '@/features/chat/components/MessageView.vue'
 import type { ChatMessage } from '@/features/chat/types'
@@ -17,10 +17,6 @@ const msg = (text: string): ChatMessage => ({
 })
 
 const remote = '![La Follette weather](https://x.example/p.png?d=secret)'
-
-afterEach(() => {
-  document.body.innerHTML = ''
-})
 
 describe('remote images in markdown', () => {
   it('a_remote_image_is_not_fetched_before_a_tap', () => {

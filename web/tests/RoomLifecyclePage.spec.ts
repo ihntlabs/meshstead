@@ -7,7 +7,7 @@ import { useSession } from '@/features/auth/store'
 import ChatPage from '@/features/chat/pages/ChatPage.vue'
 import { useChat } from '@/features/chat/store'
 import type { Loss, PersonSummary, Room, Thread } from '@/features/chat/types'
-import { queryPlugin, testQueryClient } from './helpers'
+import { openedMenu, queryPlugin, testQueryClient } from './helpers'
 
 // The page opens a hub connection; these specs are about what the person sees, so the hub is a stand-in.
 const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
@@ -98,12 +98,17 @@ async function mountPage(path: string, routes: Record<string, Route>, me = 'p-ow
 }
 
 const settle = async () => { for (let i = 0; i < 5; i++) await flushPromises() }
-const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((e) => e.textContent?.trim() === label)!
+/** The menu the last openMenu opened: items are looked up inside it, never document-wide, so a menu left over from elsewhere cannot answer. */
+let opened: HTMLElement | null = null
+const menuItem = (label: string) => [...opened!.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((e) => e.textContent?.trim() === label)!
 const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
 const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
 async function openMenu(wrapper: VueWrapper, label: string) {
-  await wrapper.get(`button[aria-label="${label}"]`).trigger('click')
-  await settle()
+  const trigger = wrapper.get(`button[aria-label="${label}"]`)
+  opened = await openedMenu(async () => {
+    await trigger.trigger('click')
+    await settle()
+  })
 }
 async function typeName(value: string) {
   const input = dialog()!.querySelector<HTMLInputElement>('input[type="text"]')!

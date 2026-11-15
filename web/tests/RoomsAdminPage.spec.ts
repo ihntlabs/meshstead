@@ -28,8 +28,11 @@ const room = (over: Partial<Room> & Pick<Room, 'id' | 'name' | 'people'>): Room 
 const FIXED_AT = '2026-11-12T12:00:00Z'
 const loss: Loss = { chats: 1, sharedFiles: 2, sharedBytes: 10, workspace: 'hidden', workspaceFiles: null, workspaceBytes: null, backupDays: 30, offBoxCopy: false }
 
-/** Waits for something to be true, instead of guessing how many turns the page needs to get there. */
-const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000 })
+/**
+ * Waits for something to be true, instead of guessing how many turns the page needs to get there. It looks every 5 ms, not at the 50 ms
+ * default: the page is ready after a turn or two, and roughly forty waits at 50 ms each more than doubled the file's run time.
+ */
+const until = (check: () => void) => vi.waitFor(check, { timeout: 10_000, interval: 5 })
 const wrappers: VueWrapper[] = []
 const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
 const findButton = (label: string) => [...(dialog()?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.trim() === label) as HTMLButtonElement | undefined
@@ -115,7 +118,6 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     while (wrappers.length) wrappers.pop()!.unmount()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
-    document.body.innerHTML = ''
   })
 
   it('lists_the_rooms_and_the_create_forms_pick_lists', async () => {

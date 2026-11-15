@@ -26,7 +26,6 @@ async function mountPage(providers: unknown[]) {
 describe('ProvidersPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('shows_the_last_four_and_never_a_key', async () => {

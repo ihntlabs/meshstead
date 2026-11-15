@@ -39,7 +39,6 @@ const rule = (over: Partial<Rule> = {}): Rule => ({
 describe('ApprovalsPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('says_so_when_nothing_is_always_allowed', async () => {

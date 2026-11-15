@@ -73,7 +73,6 @@ describe('ChatPage opened on a link to a room the person is no longer in', () =>
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
-    document.body.innerHTML = ''
   })
 
   it('a_dead_link_raises_one_toast_not_two', async () => {
