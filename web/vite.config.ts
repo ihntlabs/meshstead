@@ -29,7 +29,8 @@ export default defineConfig({
     // Dates read as the viewer's local day (the archived banner says "12 November"); pinned so a spec gives the same answer on any machine.
     env: { TZ: 'UTC' },
     // Not because any spec is slow: with a worker per core and a jsdom per file the workers are CPU-starved under load, and a trivial
-    // spec whose timers fire late has hit the 5 s default (a spec with no wait in it took 15 s in one logged run). A real hang still fails.
+    // spec whose timers fire late has hit the 5 s default (the worst logged run took about 16 s, so this is headroom, not a guarantee).
+    // A real hang still fails.
     testTimeout: 15_000,
     hookTimeout: 15_000,
   },
