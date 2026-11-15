@@ -6,7 +6,7 @@ import ChatMenu from '@/features/chat/components/ChatMenu.vue'
 import ThreadList from '@/features/chat/components/ThreadList.vue'
 import { useChat } from '@/features/chat/store'
 import type { Loss, Thread } from '@/features/chat/types'
-import { queryPlugin, testQueryClient } from './helpers'
+import { openedMenu, queryPlugin, testQueryClient } from './helpers'
 
 const thread = (id: string, over: Partial<Thread> = {}): Thread => ({ id, title: `Chat ${id}`, startedAt: '2026-11-11T19:47:00Z', listening: [], canDelete: false, ...over })
 const loss: Loss = { chats: 1, sharedFiles: 2, sharedBytes: 10, workspace: 'hidden', workspaceFiles: null, workspaceBytes: null, backupDays: 30, offBoxCopy: false }
@@ -60,13 +60,18 @@ const mountList = (threads: Thread[], roomKind: 'Private' | 'Shared' = 'Shared')
 }
 
 const settle = async () => { for (let i = 0; i < 4; i++) await flushPromises() }
+/** The menu the last openMenu opened: items are looked up inside it, never document-wide, so a menu left over from elsewhere cannot answer. */
+let opened: HTMLElement | null = null
 async function openMenu(w: VueWrapper, title: string) {
   const trigger = w.get(`button[aria-label="Actions for ${title}"]`)
-  await trigger.trigger('click')
-  await settle()
+  opened = await openedMenu(async () => {
+    await trigger.trigger('click')
+    await settle()
+  })
 }
-const menuItems = () => [...document.querySelectorAll('[role="menuitem"]')].map((e) => e.textContent?.trim())
-const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((e) => e.textContent?.trim() === label)!
+const itemsOf = () => [...opened!.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+const menuItems = () => itemsOf().map((e) => e.textContent?.trim())
+const menuItem = (label: string) => itemsOf().find((e) => e.textContent?.trim() === label)!
 const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
 const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
 
@@ -79,16 +84,16 @@ afterEach(() => {
 })
 
 describe('ChatMenu', () => {
-  it('anyone_who_may_delete_a_chat_is_offered_hide_as_well_and_everyone_else_only_hide', async () => {
+  it('anyone_who_may_delete_a_chat_is_offered_hide_as_well', async () => {
     stubFetch({})
     const starter = mountMenu(thread('t1', { canDelete: true }))
     await openMenu(starter.w, 'Chat t1')
     // Hide first, Delete after it as the destructive item.
     expect(menuItems()).toEqual(['Hide for me', 'Delete this chat'])
-    starter.w.unmount()
-    wrappers.pop()
-    document.body.innerHTML = ''
+  })
 
+  it('everyone_else_is_offered_only_hide', async () => {
+    stubFetch({})
     const member = mountMenu(thread('t2', { canDelete: false }))
     await openMenu(member.w, 'Chat t2')
     expect(menuItems()).toEqual(['Hide for me'])

@@ -88,3 +88,16 @@ export function fakeHubConnection() {
   }
   return c
 }
+
+/**
+ * Runs `open` (which clicks a menu's trigger and lets it settle) and returns the one menu it added to the document. Specs look their menu
+ * items up inside this, never document-wide, so a menu left mounted by another test cannot answer for the one just opened. (Reka's ids
+ * restart at 0 in every mounted app, so an id or aria-controls cannot tell two menus apart; and aria-controls is empty under jsdom.)
+ */
+export async function openedMenu(open: () => Promise<unknown>): Promise<HTMLElement> {
+  const before = new Set(document.querySelectorAll('[role="menu"]'))
+  await open()
+  const added = [...document.querySelectorAll<HTMLElement>('[role="menu"]')].filter((m) => !before.has(m))
+  if (added.length !== 1) throw new Error(`expected the click to open one menu, but ${added.length} appeared`)
+  return added[0]
+}

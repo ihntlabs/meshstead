@@ -11,7 +11,7 @@ import RoomMenu from '@/features/chat/components/RoomMenu.vue'
 import RoomNotices from '@/features/chat/components/RoomNotices.vue'
 import { useChat } from '@/features/chat/store'
 import type { Loss, PersonSummary, Room, RoomNotice } from '@/features/chat/types'
-import { queryPlugin, testQueryClient } from './helpers'
+import { openedMenu, queryPlugin, testQueryClient } from './helpers'
 
 // Signing in makes the chat store open a hub connection; these specs are about the room's menus, so the hub is a stand-in.
 const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
@@ -105,12 +105,18 @@ async function nameNewRoom(value: string) {
   input.dispatchEvent(new Event('input'))
   await nextTick()
 }
+/** The menu the last openMenu opened: items are looked up inside it, never document-wide, so a menu left over from elsewhere cannot answer. */
+let opened: HTMLElement | null = null
 async function openMenu(w: VueWrapper, name = 'Garden') {
-  await w.get(`button[aria-label="Actions for ${name}"]`).trigger('click')
-  await settle()
+  const trigger = w.get(`button[aria-label="Actions for ${name}"]`)
+  opened = await openedMenu(async () => {
+    await trigger.trigger('click')
+    await settle()
+  })
 }
-const menuItems = () => [...document.querySelectorAll('[role="menuitem"]')].map((e) => e.textContent?.trim())
-const menuItem = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((e) => e.textContent?.trim() === label)!
+const itemsOf = () => [...opened!.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+const menuItems = () => itemsOf().map((e) => e.textContent?.trim())
+const menuItem = (label: string) => itemsOf().find((e) => e.textContent?.trim() === label)!
 const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
 const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
 async function typeName(value: string) {
