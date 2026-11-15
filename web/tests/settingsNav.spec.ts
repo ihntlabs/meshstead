@@ -69,7 +69,6 @@ async function mountSidebar(path: string, role: Role) {
 describe('the settings space', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('is_settings_path_matches_settings_and_admin_only', () => {

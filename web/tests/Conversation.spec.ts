@@ -50,7 +50,6 @@ describe('Conversation', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
-    document.body.innerHTML = ''
   })
 
   it('the_card_buttons_call_the_store_actions', async () => {

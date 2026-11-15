@@ -24,7 +24,6 @@ async function mountPage(view: View) {
 describe('SandboxPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('says_so_when_it_is_not_set_up', async () => {

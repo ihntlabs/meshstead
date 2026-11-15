@@ -1,11 +1,7 @@
 import { mount } from '@vue/test-utils'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
 import ImageViewer from '@/features/chat/components/ImageViewer.vue'
-
-afterEach(() => {
-  document.body.innerHTML = ''
-})
 
 describe('ImageViewer', () => {
   it('the_viewer_without_new_props_is_unchanged', async () => {

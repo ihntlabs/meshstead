@@ -36,7 +36,6 @@ async function mountPage(models: { models: string[] | null; error?: string | nul
 describe('AgentsPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('offers_the_providers_models_and_flags_one_it_does_not_offer', async () => {

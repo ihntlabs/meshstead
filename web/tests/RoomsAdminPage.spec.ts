@@ -115,7 +115,6 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     while (wrappers.length) wrappers.pop()!.unmount()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
-    document.body.innerHTML = ''
   })
 
   it('lists_the_rooms_and_the_create_forms_pick_lists', async () => {

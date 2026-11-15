@@ -27,7 +27,6 @@ async function loaded({ wrapper, ...stub } = mountPicker()) {
 describe('SoulTemplatePicker', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('shows_the_label_and_the_templates_with_their_titles_and_summaries', async () => {

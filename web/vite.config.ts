@@ -25,6 +25,7 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     include: ['tests/**/*.spec.ts'],
+    setupFiles: ['tests/setup.ts'],
     // Dates read as the viewer's local day (the archived banner says "12 November"); pinned so a spec gives the same answer on any machine.
     env: { TZ: 'UTC' },
     // Not because any spec is slow: with a worker per core and a jsdom per file the workers are CPU-starved under load, and a trivial

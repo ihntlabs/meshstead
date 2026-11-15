@@ -33,7 +33,6 @@ const file = (over: Record<string, unknown> = {}): TurnPart => ({
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  document.body.innerHTML = ''
 })
 
 describe('TurnFiles', () => {

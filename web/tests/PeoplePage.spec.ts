@@ -28,7 +28,6 @@ async function mountPage(people: Person[], peopleRoute: Route = { status: 200, b
 describe('PeoplePage', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('lists_everyone_in_the_org_with_their_role', async () => {

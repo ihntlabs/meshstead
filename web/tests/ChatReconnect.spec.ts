@@ -75,7 +75,6 @@ describe('a connection that comes back after the room or chat went while it was 
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
-    document.body.innerHTML = ''
   })
 
   it('a_room_that_went_while_away_sends_you_home_with_one_notice', async () => {

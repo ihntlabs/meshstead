@@ -22,7 +22,6 @@ async function mountPage(rows: unknown) {
 describe('UsagePage', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('shows_each_row_and_a_total', async () => {

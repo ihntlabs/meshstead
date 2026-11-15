@@ -35,7 +35,6 @@ const row = (over: Partial<Row> = {}): Row => ({
 describe('StandingApprovalsPage', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
-    document.body.innerHTML = ''
   })
 
   it('lists_everyones_rules_with_their_owner', async () => {

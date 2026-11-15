@@ -79,7 +79,6 @@ describe('ChatPage leaves a deleted room or chat', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
-    document.body.innerHTML = ''
   })
 
   it('a_deleted_room_that_is_open_sends_you_home', async () => {
