@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -10,7 +11,13 @@ namespace Meshstead.Web.Tests.Architecture;
 /// person in the org, guests included": a route is admin-only because its author added <c>Policies.Admin</c>, and anonymous
 /// because its author added <c>AllowAnonymous</c>. Neither shows in a diff of the route list. Every route is in
 /// <see cref="Audiences"/> exactly once, so a new route, or a route whose audience changes, fails here until that table says so.
-/// <see cref="Api.WireSurfaceTests"/> owns which routes exist; this test owns who may call them.
+/// The metadata facts say what each route declares; <see cref="the_middleware_refuses_as_the_table_says"/> sends requests to prove
+/// the declaration is what the middleware does (that the fallback is still there, and that nothing replaced it).
+/// <para>
+/// <see cref="Api.WireSurfaceTests"/> owns which <c>/api</c> routes exist; this test owns who may call them. A new route therefore
+/// needs a row in both. Outside this table: static files (middleware, served before authentication, holding no data) and the
+/// sandbox service (a separate host with its own token).
+/// </para>
 /// </summary>
 [Collection("meshstead")]
 public class EndpointAuthorizationTests(MeshsteadFixture f)
@@ -24,8 +31,9 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         /// <summary>The fallback policy: any person in the org, guests included. The endpoint answers only for what the caller is in.</summary>
         Member,
         /// <summary>
-        /// The fallback policy as far as metadata goes, but the endpoint's own <c>LoadAsync</c> or <c>Validate</c> decides by the
-        /// caller's role or ownership: a shared room's owner or any admin, or anyone but a guest. Not proved here: its own tests do.
+        /// The fallback policy as far as metadata goes, but the endpoint's gate, in its loader or its body, decides by the caller's
+        /// role or ownership: a shared room's owner or any admin, a request's asker or an admin, or anyone but a guest. Not proved
+        /// here: its own tests do. The row says it has a gate, so a change that drops it is read against this.
         /// </summary>
         InlineGate,
     }
@@ -84,10 +92,17 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["DELETE /api/threads/{threadId}"] = Audience.InlineGate,
         // CreateSharedRoomEndpoint.ValidateAsync: anyone but a guest.
         ["POST /api/rooms"] = Audience.InlineGate,
+        // ApprovalAuthority.For (Meshstead.Core), from ApprovalDecisions: the card's asker, or an admin to deny or for a room or the org.
+        ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/grant"] = Audience.InlineGate,
+        ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/deny"] = Audience.InlineGate,
+        // CheckpointAuthority.CanUndo / CanRedo (Meshstead.Tools), from CheckpointView: the turn's asker or an admin; never a guest.
+        ["POST /api/threads/{threadId}/checkpoints/{turnId}/undo"] = Audience.InlineGate,
+        ["POST /api/threads/{threadId}/checkpoints/{turnId}/redo"] = Audience.InlineGate,
+        // RevokeStandingApprovalEndpoint: only the rule's owner (any other caller is told 404).
+        ["DELETE /api/me/standing-approvals/{ruleId}"] = Audience.InlineGate,
 
         ["GET /api/me"] = Audience.Member,
         ["GET /api/me/standing-approvals"] = Audience.Member,
-        ["DELETE /api/me/standing-approvals/{ruleId}"] = Audience.Member,
         ["GET /api/people"] = Audience.Member,
         ["GET /api/agents"] = Audience.Member,
         ["POST /api/agents/{agentId}/private-room"] = Audience.Member,
@@ -107,10 +122,6 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/messages"] = Audience.Member,
         ["POST /api/threads/{threadId}/messages"] = Audience.Member,
         ["POST /api/threads/{threadId}/agents/{agentId}/send-away"] = Audience.Member,
-        ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/deny"] = Audience.Member,
-        ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/grant"] = Audience.Member,
-        ["POST /api/threads/{threadId}/checkpoints/{turnId}/redo"] = Audience.Member,
-        ["POST /api/threads/{threadId}/checkpoints/{turnId}/undo"] = Audience.Member,
         ["PUT /api/threads/{threadId}/hidden"] = Audience.Member,
         ["DELETE /api/threads/{threadId}/hidden"] = Audience.Member,
         // ChatHub's [Authorize] is the default policy, which is the fallback's; JoinThread checks the room.
@@ -130,15 +141,25 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
 
     /// <summary>
     /// What the authorization middleware does with the endpoint: <see cref="IAllowAnonymous"/> anywhere skips it, the admin policy
-    /// requires an admin, and an endpoint with neither gets the fallback (or the default, which is the same policy).
+    /// requires an admin, and an endpoint with neither gets the fallback (or the default, which is the same policy). A policy
+    /// object in the metadata replaces the fallback, and requirement data adds to it: either is an authorization this test does not
+    /// know, to be classified deliberately.
     /// </summary>
     private static Audience? AudienceOf(Endpoint e)
     {
         if (e.Metadata.GetMetadata<IAllowAnonymous>() is not null) return Audience.Anonymous;
+        if (e.Metadata.GetMetadata<AuthorizationPolicy>() is not null || e.Metadata.GetMetadata<IAuthorizationRequirementData>() is not null) return null;
         var authorize = e.Metadata.GetOrderedMetadata<IAuthorizeData>();
         if (authorize.Any(a => a.Policy == Policies.Admin)) return Audience.AdminPolicy;
         if (authorize.Any(a => a.Policy is not null || a.Roles is not null || a.AuthenticationSchemes is not null)) return null;
         return Audience.Member;
+    }
+
+    /// <summary>"/api/admin" and everything under it, in any case: routing matches paths case-insensitively.</summary>
+    private static bool IsAdminPath(string route)
+    {
+        var path = route.Split(' ')[1];
+        return path.Equals("/api/admin", StringComparison.OrdinalIgnoreCase) || path.StartsWith("/api/admin/", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>What the metadata can tell apart: an inline gate is, to the middleware, a member route.</summary>
@@ -161,17 +182,17 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
     public void every_admin_route_carries_the_admin_policy()
     {
         var mapped = MappedRoutes();
-        var admin = mapped.Where(r => r.Route.Split(' ')[1].StartsWith("/api/admin/", StringComparison.Ordinal)).ToList();
+        var admin = mapped.Where(r => IsAdminPath(r.Route)).ToList();
 
         admin.Count.ShouldBeGreaterThan(0, "control: the /api/admin routes are found");
         admin.Where(r => r.Audience != Audience.AdminPolicy).Select(r => $"{r.Route} reads as {r.Audience?.ToString() ?? "unknown"}")
             .ShouldBeEmpty("every /api/admin route must carry [Authorize(Policy = Policies.Admin)]");
         // The table may not file an /api/admin route anywhere else either.
-        Audiences.Where(a => a.Key.Split(' ')[1].StartsWith("/api/admin/", StringComparison.Ordinal) && a.Value != Audience.AdminPolicy)
+        Audiences.Where(a => IsAdminPath(a.Key) && a.Value != Audience.AdminPolicy)
             .Select(a => a.Key).ShouldBeEmpty("an /api/admin route is classified as other than AdminPolicy");
-        // And every route the table files as admin is admin in the metadata.
-        var actual = mapped.ToDictionary(r => r.Route, r => r.Audience);
-        Audiences.Where(a => a.Value == Audience.AdminPolicy && actual.GetValueOrDefault(a.Key) != Audience.AdminPolicy)
+        // And every route the table files as admin is mapped, and admin in the metadata wherever it is mapped.
+        Audiences.Where(a => a.Value == Audience.AdminPolicy)
+            .Where(a => mapped.Where(r => r.Route == a.Key).Select(r => r.Audience).DefaultIfEmpty(null).Any(x => x != Audience.AdminPolicy))
             .Select(a => a.Key).ShouldBeEmpty("these routes are pinned as admin-only and do not carry the admin policy");
     }
 
@@ -187,9 +208,49 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
             .ShouldBeEmpty("a route is mapped by more than one endpoint");
         mapped.Where(r => Audiences.TryGetValue(r.Route, out var pinned) && AsMetadata(pinned) != r.Audience)
             .Select(r => $"{r.Route} is pinned {Audiences[r.Route]} and reads as {r.Audience?.ToString() ?? "an authorization this test does not know"}")
-            .ShouldBeEmpty();
+            .ShouldBeEmpty("fix the endpoint's attribute; change the row only if the new audience is intended and reviewed");
         // A row for a route that is gone would pin nothing; WireSurfaceTests says which routes exist, this keeps the table honest.
         Audiences.Keys.Except(mapped.Select(r => r.Route)).Order(StringComparer.Ordinal)
             .ShouldBeEmpty("these rows name no route the app maps");
+    }
+
+    /// <summary>
+    /// Requests, not metadata: the middleware answers before a route value is bound or a body read, so any id fills the route and no
+    /// room needs seeding. Every route but the anonymous ones refuses an anonymous caller (401) and a signed-in caller who is no person
+    /// of the org (403: the fallback's <c>OrgPersonRequirement</c>, not only an authenticated user). Every admin route also refuses a
+    /// plain member (403). A route that answers anything else reached its endpoint, and is named.
+    /// </summary>
+    [Fact]
+    public async Task the_middleware_refuses_as_the_table_says()
+    {
+        await f.ResetAsync();
+        var admin = (await f.SetupOrgAsync("Admin display name", "Org display name")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member display name")).PersonId;
+        var stranger = Guid.NewGuid();
+        using var client = f.Host.Server.CreateClient();
+
+        var wrong = new List<string>();
+        var sent = 0;
+        foreach (var (route, audience) in Audiences.Where(a => a.Value != Audience.Anonymous))
+        {
+            var verb = route.Split(' ')[0];
+            var url = Regex.Replace(route.Split(' ')[1], @"\{[^}]+\}", Guid.NewGuid().ToString());
+
+            async Task Expect(string who, Guid? person, int expected)
+            {
+                sent++;
+                using var request = new HttpRequestMessage(new HttpMethod(verb == "*" ? "GET" : verb), url);
+                if (person is { } id) request.Headers.Add(TestAuthHandler.HeaderName, id.ToString());
+                using var response = await client.SendAsync(request);
+                if ((int)response.StatusCode != expected) wrong.Add($"{route}: {who} got {(int)response.StatusCode}, not {expected}");
+            }
+
+            await Expect("anonymous", null, 401);
+            await Expect("a stranger", stranger, 403);
+            if (audience == Audience.AdminPolicy) await Expect("a member", member, 403);
+        }
+
+        sent.ShouldBeGreaterThan(100, "control: the probe sent its requests");
+        wrong.ShouldBeEmpty("these routes reached their endpoint for a caller the table says the middleware refuses");
     }
 }
