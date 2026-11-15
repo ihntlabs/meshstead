@@ -3,6 +3,8 @@ using JasperFx;
 using Meshstead.Rooms;
 using Meshstead.Turns;
 using Npgsql;
+using Wolverine;
+using Wolverine.Runtime.Handlers;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Api;
@@ -126,6 +128,21 @@ public class DatabaseBlipTests(MeshsteadFixture f) : IAsyncLifetime
         await ShouldHaveAnsweredAsync(fam.GThread, "worth keeping");
     }
 
+    [Fact]
+    public void a_blip_that_does_not_clear_is_tried_five_times_in_all_and_then_goes_to_the_error_queue()
+    {
+        // The rule itself, attempt by attempt: what Wolverine does after the n-th failed attempt. No wall time is spent.
+        var rule = f.Host.Services.GetRequiredService<HandlerGraph>().Failures.Single(r => r.Match.Description == "a transient database fault");
+        string After(int attempts)
+        {
+            rule.TryCreateContinuation(DatabaseBlips.Transient(), new Envelope { Attempts = attempts }, out var next).ShouldBeTrue();
+            return next.ToString()!;
+        }
+
+        Enumerable.Range(1, 5).Select(After).ShouldBe(
+            ["Retry Now", "Retry Now", "Schedule Retry in 5 seconds", "Schedule Retry in 30 seconds", "Move to Error Queue"]);
+    }
+
     public static TheoryData<string, Exception, bool> Faults => new()
     {
         { "a command timeout", DatabaseBlips.Transient(), true },
@@ -140,6 +157,10 @@ public class DatabaseBlipTests(MeshsteadFixture f) : IAsyncLifetime
         { "a lost optimistic race", new ConcurrencyException("Test", null), false },
         { "a cancellation", new OperationCanceledException("Test"), false },
         { "a cancellation that surfaced inside Npgsql's error", new NpgsqlException("Test", new OperationCanceledException("Test")), false },
+        // A cancellation is never a blip, even with one inside it: the step's own timeout, or Wolverine's, firing during a read.
+        { "a cancellation with a blip inside it", new OperationCanceledException("Test", DatabaseBlips.Transient()), false },
+        { "a cancellation with a blip inside it, as Marten wraps it",
+            new MartenCommandException(null, new OperationCanceledException("Test", DatabaseBlips.Transient())), false },
         { "a bug", new InvalidOperationException("Test"), false },
     };
 

@@ -11,7 +11,7 @@ namespace Meshstead.Web.Tests.Api;
 /// Two cancellations reach a step's model call, and they mean different things. The provider not answering within
 /// the turn's timeout (the step's own linked token) fails the turn, as "timeout:". The handler's own token being
 /// cancelled (Wolverine's execution timeout, or the host shutting down) says nothing about the turn: the step lets the
-/// cancellation go, so the message is retried or delivered again, and nothing is written.
+/// cancellation go to Wolverine, and nothing is written.
 /// </summary>
 [Collection("meshstead")]
 public class StepCancellationTests(MeshsteadFixture f) : IAsyncLifetime
@@ -60,7 +60,7 @@ public class StepCancellationTests(MeshsteadFixture f) : IAsyncLifetime
 
         (thrown is OperationCanceledException || (asTransportError && thrown is ProviderException or HttpRequestException)).ShouldBeTrue(thrown.ToString());
         f.Model.Calls.Count.ShouldBe(1);
-        (await f.ThreadEventsAsync(thread)).Count.ShouldBe(before, "nothing is written: the message is retried or delivered again");
+        (await f.ThreadEventsAsync(thread)).Count.ShouldBe(before, "nothing is written: the cancellation is let go to Wolverine");
         await using var q = f.Query();
         (await q.LoadAsync<TurnRecord>(turn)).ShouldNotBeNull().Status.ShouldBe(TurnStatus.Started);
     }
