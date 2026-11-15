@@ -62,6 +62,7 @@ public class OptionalTurnTests(MeshsteadFixture f) : IAsyncLifetime
         events.OfType<TurnPassed>().ShouldHaveSingleItem();
         events.OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
         (await f.AgentMessagesAsync(fam.GThread)).Count.ShouldBe(1); // only the earlier @jules reply
+        await HubClient.SentinelAsync(f, fam.GThread, jeff);
         jeff.Received.Select(r => r.Name).ShouldNotContain("turnStarted"); // no typing bubble that ends in nothing
         jeff.Received.Select(r => r.Name).ShouldNotContain("turnDelta");
     }

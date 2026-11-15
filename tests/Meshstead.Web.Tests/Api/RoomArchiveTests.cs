@@ -415,9 +415,12 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
             payload.GetProperty("roomId").GetGuid().ShouldBe(room);
             payload.GetRawText().ShouldNotContain(RoomName);
         }
+        await HubClient.SentinelAsync(f, outsider);
         outsider.Received.Select(r => r.Name).ShouldNotContain("roomChanged");
 
-        // An admin restores it, not its owner: the record names the one who did it.
+        // An admin restores it, not its owner: the record names the one who did it. The archive's notice is cleared first, so
+        // only the restore's own can answer the wait below.
+        owner.Clear();
         await TrackedAsync(org.Admin, room, "restore");
         var restored = (await NoticesAsync(room)).Single(n => n.Kind == RoomEventKind.Restored);
         restored.Actor.ShouldBe(org.Admin);

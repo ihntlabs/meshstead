@@ -82,9 +82,22 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         await Task.Delay(TimeSpan.FromSeconds(1));
         (await Count("sleep 20.03")).ShouldBe(1);   // control
 
+        var clock = Stopwatch.StartNew();
         (await Run(Children + "sleep 60", seconds: 2)).TimedOut.ShouldBeTrue();
 
-        // The timed-out command's group is dead and its grace is over; the sibling is still where it was.
+        // The sibling keeps the container, so removing it cannot be what ends the children: only the group killer can.
+        // Its grace is over when the run returns, so even the child that ignored TERM is gone by then.
+        await GoneWithin("sleep 5.01", TimeSpan.FromSeconds(1));
+        await GoneWithin("sleep 5.02", TimeSpan.FromSeconds(1));
+        // A child that survived would write its marker at 5 s; watch past the timeout (2 s), the grace (2 s) and 5 s more.
+        while (clock.Elapsed < TimeSpan.FromSeconds(2 + 2 + 5))
+        {
+            (await Run("test -e plain.done")).ExitCode.ShouldBe(1);
+            (await Run("test -e stubborn.done")).ExitCode.ShouldBe(1);
+            await Task.Delay(TimeSpan.FromMilliseconds(250));
+        }
+
+        // The sibling is still where it was, holding the container all along.
         (await Count("sleep 20.03")).ShouldBe(1);
         (await Run("pkill -f '^sleep 20.03$'")).ExitCode.ShouldBe(0);
         var result = await sibling;
@@ -108,8 +121,10 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
 
         (await running).TimedOut.ShouldBeTrue();
         await Task.Delay(TimeSpan.FromSeconds(1));
-        // Either the group was killed, or (this being the only command in the workspace) its container was removed.
-        if (await Exists(id)) (await Pids(id)).ShouldBeLessThan(8);
+        // The killer started and killed the group, so the container was kept (removing it is the fallback when the
+        // killer fails, proven by the test below).
+        (await Exists(id)).ShouldBeTrue("the killer failed and the container was removed");
+        (await Pids(id)).ShouldBeLessThan(8);
     }
 
     [Fact]
@@ -351,6 +366,17 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         var result = await Run($"pgrep -f '^{commandLine}$' | wc -l");
         result.ExitCode.ShouldBe(0, result.Stderr);
         return int.Parse(result.Stdout.Trim());
+    }
+
+    /// <summary>Waits, polling, for no process in the container to have this command line; fails at the deadline.</summary>
+    private async Task GoneWithin(string commandLine, TimeSpan within)
+    {
+        var clock = Stopwatch.StartNew();
+        while (await Count(commandLine) > 0)
+        {
+            clock.Elapsed.ShouldBeLessThan(within, $"{commandLine} outlived its group kill");
+            await Task.Delay(TimeSpan.FromMilliseconds(100));
+        }
     }
 
     private sealed class SlowStart(TimeSpan delay) : IRunnerDelays

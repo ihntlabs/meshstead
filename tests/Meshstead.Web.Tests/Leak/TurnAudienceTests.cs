@@ -61,21 +61,22 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task someone_who_joins_mid_turn_is_not_spoken_to_by_it()
     {
         var fam = await FamilyAsync();
-        // Jeff alone: step 1 reads his workspace, and Amanda is added while it runs.
+        // Jeff alone: step 1 reads his workspace, and Amanda is added while it runs. Her page joins the thread at once, so it
+        // is open before step 2's card and every later step are sent.
         var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
         f.Sandbox.OnRun = (_, _) =>
         {
             SetPeopleAsync(fam.Jeff, room, fam.Jeff, fam.Amanda).GetAwaiter().GetResult();
+            amanda.JoinAsync(thread).GetAwaiter().GetResult();
             return new RunResult(0, "the code is 9090", "", RunEnd.Exited, false);
         };
         f.Model.Script(
             new FakeStep(Calls: [new FakeCall("c1", "terminal", Command("cat notes.txt"))]),
             new FakeStep(Calls: [new FakeCall("c2", "room_danger_tool", "{}")]));
         f.Model.Reply = _ => "reply-2424 there friend";
-        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
         await f.PostAndWaitAsync(fam.Jeff, thread, "@jules use the code");
-        await amanda.JoinAsync(thread);
 
         // Step 2's card is for the audience the turn started with.
         var asked = (await f.ThreadEventsAsync(thread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
@@ -93,6 +94,8 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = (await f.AgentMessagesAsync(thread)).Single(m => m.Text == "reply-2424 there friend");
         reply.Scope.ShouldBe($"person:{fam.Jeff}");
         reply.SharedWith.ShouldBeEmpty();
+        // The group's sentinel: she is in the thread, and has had everything sent to her before it.
+        await HubClient.SentinelAsync(f, thread, amanda);
         amanda.Received.Count(e => e.Name == "turnDelta").ShouldBe(0);
         amanda.Received.Count(e => e.Name == "approvalRequested").ShouldBe(0);
         (await f.MessagesAsync(fam.Amanda, thread)).Texts().ShouldNotContain("reply-2424 there friend");
