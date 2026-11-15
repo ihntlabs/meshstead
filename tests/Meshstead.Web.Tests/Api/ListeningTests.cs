@@ -335,6 +335,7 @@ public class ListeningTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_named_turn_whose_agent_is_sent_away_keeps_working()
     {
         var fam = await EngagedAsync();
+        await using var amanda = await JoinedAsync(fam.Amanda, fam.GThread);
         f.Model.Script(Echoes("c1"), Echoes("c2"), new FakeStep("all checked"));
         var (reached, release) = HoldCall(2); // step 2's
 
@@ -356,6 +357,26 @@ public class ListeningTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.AgentMessagesAsync(fam.GThread)).Last().Text.ShouldBe("all checked");
         events.OfType<TurnCompleted>().ShouldContain(c => c.TurnId == started.TurnId);
         events.OfType<TurnPassed>().ShouldBeEmpty();
+        // Its bubble never says listening (trap 8): no Send away is offered on a named job, though its steps sent calls.
+        await amanda.WaitForAsync((n, p) => Is(n, p, "turnCompleted", started.TurnId));
+        amanda.Received.Where(r => Is(r.Name, r.Payload, "turnStarted", started.TurnId))
+            .Select(r => r.Payload.TryGetProperty("listening", out _)).ShouldBe([false]);
+    }
+
+    /// <summary>The acting sentence's own condition: a listener offered only tools that read is not told it can change things.</summary>
+    [Fact]
+    public async Task a_listener_offered_only_tools_that_read_is_not_told_it_can_change_things()
+    {
+        var fam = await EngagedAsync();
+        var first = f.Model.Calls.Count;
+
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "can you check the page?");
+
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
+        f.Model.OfferedTools[first].Select(t => t.Name).ShouldBe(["artifact_read", "echo_tool", "send_message", "stay_quiet"]);
+        var tail = f.Model.Calls[first].TailText();
+        tail.ShouldContain("## Listening", Case.Sensitive);
+        tail.ShouldNotContain("You can change things", Case.Sensitive);
     }
 
     // ---- Send away always lands (plan v5, Task 2) ------------------------------------------------------------------------------

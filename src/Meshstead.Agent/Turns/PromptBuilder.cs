@@ -56,8 +56,9 @@ public static partial class PromptBuilder
         " You were named in it: if it is asking you, answer your part even if another agent has answered theirs.";
 
     /// <summary>
-    /// The listening part of an optional turn in a room with other agents, as the admin's prompt page shows it: the
-    /// listening note, a placeholder for the "On this message" line, and the rule. Without the optional notes.
+    /// The listening part of an optional turn in a room with other agents, as the admin's prompt page shows it: the listening
+    /// note, the acting sentence and the between-people line (each marked with when it is said), a placeholder for the "On this
+    /// message" line, and the quiet rule. Without the own-reply and named notes.
     /// </summary>
     public static string ListeningExample =>
         ListeningNote + ActingNote + " (when it has tools that change things)" +

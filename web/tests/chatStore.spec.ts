@@ -122,6 +122,18 @@ describe('chat store', () => {
     expect(bubbles.map((b) => [b.agent, !!b.listening])).toEqual([['jules', true], ['sage', false], ['ada', false]])
   })
 
+  // The server sends a listening turn's turnStarted at every step that sends calls, and again at a resume: one bubble per turn.
+  it('a_repeated_turn_started_keeps_one_bubble', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', listening: true })
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', listening: true })
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+
+    const bubbles = chat.timeline.filter((i) => i.kind === 'typing')
+    expect(bubbles.map((b) => [b.agent, !!b.listening])).toEqual([['jules', true]])
+  })
+
   it('turn_failed_keeps_the_provider_detail_admins_receive', () => {
     const chat = useChat()
     chat.currentThreadId = 't1'
