@@ -405,14 +405,17 @@ public static class DecideNextHandler
         {
             // Only while the step is still the turn's: a turn already closed as interrupted was failed
             // (and announced) by whoever closed it. A decision that ends in failure is stored with it, so
-            // what the step cost is kept.
+            // what the step cost is kept. A listening turn sent away while it thought says nothing: it passes
+            // (ConversationThread.SentAway, read under the lock, as at the reply write), and no failure is shown.
             bool failed;
+            var sentAway = false;
             try
             {
                 failed = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
                 {
+                    sentAway = w.Stream.Aggregate!.SentAway(w.Record!);
                     if (decided is not null) w.Stream.AppendOne(decided);
-                    w.Stream.AppendOne(new TurnFailed(cmd.TurnId, reason));
+                    w.Stream.AppendOne(sentAway ? new TurnPassed(cmd.TurnId, Approvals.SentAwayReason) : new TurnFailed(cmd.TurnId, reason));
                     return ValueTask.CompletedTask;
                 }, CancellationToken.None);
             }
@@ -424,6 +427,12 @@ public static class DecideNextHandler
             if (!failed)
             {
                 logger.LogWarning("Turn {TurnId} was closed before its failure could be recorded; leaving it closed.", ctx.Turn);
+                return;
+            }
+            if (sentAway)
+            {
+                // As at the reply write: after a tool step this clears the bubble; at the first step there is none.
+                if (cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
                 return;
             }
             await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, TurnNotices.FailureMessage(agent.DisplayName), reason));

@@ -389,6 +389,38 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
         failed.GetProperty("message").GetString().ShouldBe("Jules couldn't answer just now — try again.");
     }
 
+    /// <summary>
+    /// Seat A's M1: sent away while its step past the limit thinks, and then no answer. It was sent away, so it says nothing: it
+    /// passes "sent-away" and nobody is shown a failure.
+    /// </summary>
+    [Fact]
+    public async Task a_listener_sent_away_while_its_last_step_thinks_passes_instead_of_failing()
+    {
+        var fam = await EngagedAsync();
+        Settings.MaxSteps = 1;
+        await using var amanda = await JoinedAsync(fam.Amanda, fam.GThread);
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "echo_tool", """{"text":"x"}""")]));
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.HoldCall(f.Model.Calls.Count + 2, reached, release); // step 2's, past the limit
+
+        await TrackAsync(async () =>
+        {
+            await PostAsync(fam.Amanda, fam.GThread, "can you check the page?");
+            await reached.Task.WaitAsync(HubClient.Wait);
+            await SendAwayAsync(fam.Amanda, fam.GThread, "jules");
+            release.SetResult();
+        });
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        var turn = Latest(events).TurnId;
+        events.OfType<TurnPassed>().ShouldHaveSingleItem().ShouldBe(new TurnPassed(turn, "sent-away"));
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        await amanda.WaitForAsync((n, p) => n == "turnCompleted" && Of(p, turn));
+        await FencedAsync(amanda);
+        HubFor(amanda, turn).ShouldNotContain("turnFailed");
+    }
+
     [Fact]
     public async Task a_listening_turn_that_worked_and_stays_quiet_is_settled_and_clears_its_bubble()
     {
