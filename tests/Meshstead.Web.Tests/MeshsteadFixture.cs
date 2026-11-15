@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
 using Meshstead.Identity;
 using Meshstead.Providers;
+using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Turns;
 using Meshstead.Web.Admin;
@@ -39,6 +40,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public SaveGate<Meshstead.Rooms.Room> RoomGate { get; } = new();
     /// <summary>Fails one matching commit, once (see <see cref="CommitFailure"/>). Disarmed unless a test arms it.</summary>
     public CommitFailure CommitFailure { get; } = new();
+    /// <summary>Fails one provider lookup or prompt read of a turn, as a database blip would. Disarmed unless a test arms it.</summary>
+    public DatabaseBlips Blips { get; } = new();
     /// <summary>Everything the host logs, cleared in <see cref="ResetAsync"/>.</summary>
     public CapturedLogs Logs { get; } = new();
     /// <summary>The HTTP answer every openai-compatible provider gets from the test host's factory.</summary>
@@ -109,7 +112,10 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.DisableAllExternalWolverineTransports();
                 services.AddSingleton<IAgentChatClientFactory>(sp => new FakeAwareChatClientFactory(
                     new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(), new HttpClient(Provider)),
-                    Model));
+                    Model, Blips));
+                services.AddSingleton(Blips);
+                services.AddScoped<MartenConversationReader>();
+                services.AddScoped<IConversationReader, BlippingConversationReader>();
                 services.AddSingleton<ILoggerProvider>(Logs);
                 services.AddLogging(b => b.AddFilter<CapturedLogs>(null, LogLevel.Debug));
                 services.RunWolverineInSoloMode();
@@ -185,6 +191,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         ListGate.Disarm();
         RoomGate.Disarm();
         CommitFailure.Disarm();
+        Blips.Reset();
         Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;
         Host.Services.GetRequiredService<ToolSettings>().MaxArtifactChars = new ToolSettings().MaxArtifactChars;
         var artifacts = Host.Services.GetRequiredService<Meshstead.Artifacts.ArtifactSettings>();
