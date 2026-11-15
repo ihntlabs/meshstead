@@ -178,6 +178,61 @@ public class ListeningTests(MeshsteadFixture f) : IAsyncLifetime
         await amanda.WaitForAsync((n, p) => Is(n, p, "turnCompleted", turn));
     }
 
+    /// <summary>
+    /// F1: after Send away, someone names the agent (the natural reply to a stop that has not visibly stopped yet). Naming brings it
+    /// back for new turns only: the turn it was sent away from still stops at its next step.
+    /// </summary>
+    [Theory]
+    [InlineData("jules stop")]
+    [InlineData("@jules stop")]
+    [InlineData("why is Jules still going?")]
+    public async Task naming_the_agent_after_send_away_does_not_bring_back_the_stopped_turn(string text)
+    {
+        var fam = await EngagedAsync();
+        f.Model.Script(Echoes("c1"), Echoes("c2"));
+        var (reached, release) = HoldCall(2); // step 2's
+        Guid turn = default;
+
+        var tracked = await TrackAsync(async () =>
+        {
+            await PostAsync(fam.Amanda, fam.GThread, "can you check the page?");
+            await reached.Task.WaitAsync(Wait);
+            turn = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().Last().TurnId;
+            await SendAwayAsync(fam.Amanda, fam.GThread, "jules", 204);
+            await PostAsync(fam.Jeff, fam.GThread, text);
+            await using (var q = f.Query())
+                (await q.LoadAsync<ConversationThread>(fam.GThread))!.Dismissed.ShouldNotContain("jules", "the premise: named again");
+            release.SetResult();
+        });
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnStarted>().Single(t => t.TurnId == turn).Mode.ShouldBe(TurnMode.Optional);
+        tracked.Sent.MessagesOf<ExecuteTool>().Where(e => e.TurnId == turn).Select(e => e.Call.CallId).ShouldBe(["c1"]);
+        EndOf(events, turn, 2, "c2").Content.ShouldBe(Approvals.SentAway);
+        events.OfType<TurnPassed>().ShouldContain(new TurnPassed(turn, "sent-away"));
+        events.OfType<MessagePosted>().ShouldNotContain(m => m.TurnId == turn);
+        f.Tools.Echo.Runs.ShouldBe(1);
+    }
+
+    /// <summary>The control for F1: once named again, a listening turn that starts after that runs and posts.</summary>
+    [Fact]
+    public async Task a_listening_turn_started_after_the_agent_is_named_again_runs()
+    {
+        var fam = await EngagedAsync();
+        await SendAwayAsync(fam.Amanda, fam.GThread, "jules", 204);
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules you can come back");
+        f.Model.Script(Echoes("c1"), new FakeStep("checked"));
+
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "can you check the page?");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        var started = events.OfType<TurnStarted>().Last();
+        started.Mode.ShouldBe(TurnMode.Optional);
+        f.Tools.Echo.Runs.ShouldBe(1);
+        (await f.AgentMessagesAsync(fam.GThread)).Last().Text.ShouldBe("checked");
+        events.OfType<TurnPassed>().ShouldNotContain(p => p.TurnId == started.TurnId);
+    }
+
     [Fact]
     public async Task sent_away_while_the_step_waits_for_the_lock_is_seen()
     {

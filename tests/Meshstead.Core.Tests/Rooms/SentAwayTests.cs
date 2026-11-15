@@ -40,6 +40,37 @@ public class SentAwayTests
         thread.SentAway(new TurnRecord { Id = Guid.NewGuid(), Agent = "jules", Mode = mode }).ShouldBe(stops);
     }
 
+    /// <summary>
+    /// F1: jules is sent away at T0+1m and named again at T0+2m. Naming brings it back for turns that start after; a listening turn
+    /// that had started by the Send away stays stopped. A named turn is never stopped.
+    /// </summary>
+    [Theory]
+    [InlineData(TurnMode.Optional, 30, true)]   // running when it was sent away
+    [InlineData(TurnMode.Optional, 60, true)]   // started in the same instant: at or before
+    [InlineData(TurnMode.Optional, 61, false)]  // started after the Send away (an agent sent away gets no turn until it is named again)
+    [InlineData(TurnMode.Optional, 180, false)] // started after it was named again
+    [InlineData(TurnMode.Required, 30, false)]
+    public void naming_the_agent_again_does_not_bring_back_the_turn_it_was_sent_away_from(TurnMode mode, int startedAtSeconds, bool stops)
+    {
+        var thread = Thread(Listening.Dismissed);
+        thread.Apply(new AgentEngaged("jules", Person, Guid.NewGuid(), T0.AddMinutes(2)));
+        // The premise: named again, so no longer in Dismissed, and the Send away's time is kept.
+        thread.Dismissed.ShouldNotContain("jules");
+        thread.DismissedAt["jules"].ShouldBe(T0.AddMinutes(1));
+
+        thread.SentAway(new TurnRecord { Id = Guid.NewGuid(), Agent = "jules", Mode = mode, StartedAt = T0.AddSeconds(startedAtSeconds) }).ShouldBe(stops);
+    }
+
+    /// <summary>A snapshot stored before <see cref="ConversationThread.DismissedAt"/> holds only <see cref="ConversationThread.Dismissed"/>: that alone still stops.</summary>
+    [Fact]
+    public void a_thread_without_dismissal_times_still_stops_by_dismissed_alone()
+    {
+        var thread = new ConversationThread { Id = Guid.NewGuid(), Dismissed = ["jules"] };
+        thread.DismissedAt.ShouldBeEmpty();
+
+        thread.SentAway(new TurnRecord { Id = Guid.NewGuid(), Agent = "jules", Mode = TurnMode.Optional, StartedAt = T0 }).ShouldBeTrue();
+    }
+
     [Fact]
     public void another_agent_sent_away_does_not_stop_this_one()
     {

@@ -326,15 +326,44 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         (denied.CallId, denied.Outcome, denied.Content).ShouldBe(("c2", ToolOutcome.Denied, Approvals.SentAway));
     }
 
-    public enum NotApplying { NamedAgainSince, ListeningLapsedNotSentAway, NamedTurnsCard }
+    /// <summary>
+    /// F1: the agent is named again between the Send away and its withdrawal landing. Naming brings it back for later turns, not for
+    /// the turn it was sent away from: the card is still withdrawn, and the turn stops.
+    /// </summary>
+    [Fact]
+    public async Task a_withdrawal_still_lands_when_the_agent_was_named_again_since()
+    {
+        var fam = await FamilyAsync();
+        var turn = await ParkedAsync(fam, TurnMode.Optional);
+        await DismissAsync(fam);
+        await AppendAsync(fam.GThread, new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), DateTimeOffset.UtcNow));
+        await using (var q = f.Query())
+        {
+            var thread = (await q.LoadAsync<ConversationThread>(fam.GThread))!;
+            thread.Dismissed.ShouldNotContain("jules", "the premise: named again");
+            thread.Engaged.ShouldContainKey("jules", "the premise: named again");
+        }
+        f.Model.Script(new FakeStep(Text: "REPLY-MARKER"));
+
+        var tracked = await TrackAsync(() => f.Host.InvokeMessageAndWaitAsync(new ExpireApproval(fam.GThread, turn, "c1", "sent-away")));
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        var decided = events.OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        decided.ShouldBe(new ApprovalDecided(turn, 1, "c1", false, null, null, "sent-away", decided.At));
+        events.OfType<TurnPassed>().ShouldHaveSingleItem().ShouldBe(new TurnPassed(turn, "sent-away"));
+        tracked.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
+        (await PendingAsync(fam.GThread)).ShouldBeEmpty();
+        f.Tools.Danger.Runs.ShouldBe(0);
+    }
+
+    public enum NotApplying { ListeningLapsedNotSentAway, NamedTurnsCard }
 
     /// <summary>
     /// A withdrawal decides under the lock, on the thread as it is when it lands: it declines only a listening turn's card whose
-    /// agent is sent away now. Its agent named again since, or a listening that lapsed (idle or drift) without a Send away, or a
-    /// named turn's card: it writes and sends nothing, and the card waits.
+    /// agent was sent away while it ran. A listening that lapsed (idle or drift) without a Send away, or a named turn's card: it
+    /// writes and sends nothing, and the card waits.
     /// </summary>
     [Theory]
-    [InlineData(NotApplying.NamedAgainSince)]
     [InlineData(NotApplying.ListeningLapsedNotSentAway)]
     [InlineData(NotApplying.NamedTurnsCard)]
     public async Task a_send_away_withdrawal_that_does_not_apply_writes_nothing(NotApplying row)
@@ -344,10 +373,6 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var now = DateTimeOffset.UtcNow;
         switch (row)
         {
-            case NotApplying.NamedAgainSince:
-                await DismissAsync(fam);
-                await AppendAsync(fam.GThread, new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), now));
-                break;
             case NotApplying.ListeningLapsedNotSentAway:
                 await AppendAsync(fam.GThread, new AgentDisengaged("jules", DisengageReason.Drift, null, now));
                 break;
@@ -359,7 +384,7 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         {
             var thread = (await q.LoadAsync<ConversationThread>(fam.GThread))!;
             thread.Dismissed.Contains("jules").ShouldBe(row == NotApplying.NamedTurnsCard, "the row's premise");
-            thread.Engaged.ContainsKey("jules").ShouldBe(row == NotApplying.NamedAgainSince, "the row's premise");
+            thread.Engaged.ContainsKey("jules").ShouldBeFalse("the row's premise");
         }
         var before = (await f.ThreadEventsAsync(fam.GThread)).Count;
 

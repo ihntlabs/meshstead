@@ -166,6 +166,39 @@ public class AddressingApiTests(MeshsteadFixture f) : IAsyncLifetime
         saved.Engaged.Keys.ShouldBe(["jules"]);
     }
 
+    /// <summary>
+    /// <see cref="ConversationThread.DismissedAt"/> is additive. A snapshot stored before it loads with none, and its Send away still
+    /// counts through <see cref="ConversationThread.Dismissed"/>; a snapshot holding a field this build does not know (one a newer
+    /// build wrote) loads too, as an older build will load this one's.
+    /// </summary>
+    [Fact]
+    public async Task a_thread_saved_before_dismissal_times_loads_with_none_and_one_with_an_unknown_field_loads_too()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
+        await SendAwayAsync(fam.Jeff, fam.GThread, "jules");
+        (await ThreadAsync(fam.GThread)).DismissedAt.Keys.ShouldBe(["jules"]); // it is there before
+        var store = f.Host.DocumentStore();
+        await using (var session = store.LightweightSession())
+        {
+            session.QueueSqlCommand($"update {store.Options.DatabaseSchemaName}.mt_doc_conversationthread " +
+                $"set data = (data - 'DismissedAt') || '{{\"AFieldFromANewerBuild\": {{\"x\": 1}}}}'::jsonb where id = '{fam.GThread}'");
+            await session.SaveChangesAsync();
+        }
+
+        var loaded = await ThreadAsync(fam.GThread);
+        loaded.DismissedAt.ShouldNotBeNull().ShouldBeEmpty();
+        loaded.Dismissed.ShouldBe(["jules"]);
+        loaded.SentAway(new TurnRecord { Id = Guid.NewGuid(), Agent = "jules", Mode = TurnMode.Optional }).ShouldBeTrue();
+        await using (var session = store.LightweightSession())
+            (await session.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread)).Aggregate!.DismissedAt.ShouldBeEmpty();
+
+        // Naming it again and sending it away again is saved as usual.
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules back");
+        await SendAwayAsync(fam.Jeff, fam.GThread, "jules");
+        (await ThreadAsync(fam.GThread)).DismissedAt.Keys.ShouldBe(["jules"]);
+    }
+
     [Fact]
     public async Task an_agent_whose_listening_drifted_out_on_the_only_persons_message_is_listening_again_and_runs()
     {
