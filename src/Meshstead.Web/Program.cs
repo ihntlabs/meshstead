@@ -247,6 +247,19 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.OnException<Marten.Exceptions.StreamLockedException>()
         .RetryWithCooldown(100.Milliseconds(), 250.Milliseconds(), 500.Milliseconds())
         .Then.ScheduleRetry(2.Seconds());
+    // A database blip (a dropped connection, a command or commit timeout, a deadlock) re-runs the whole handler, on a fresh
+    // session, connection and timeout. Every handler a blip can escape is safe to run again from the top: it escapes
+    // before the step's model call or a tool's side effect, after a call that failed and was to be retried anyway, or
+    // after a write that its guard (under the thread lock), ToolRun or a deterministic id makes a no-op the second time. A
+    // blip after a model call that answered does not come here: the turn's own commit retries it (CommitRetry). Anything
+    // not transient (a constraint, a bug) still goes to the error queue at once. The erase and workspace handlers' own
+    // rules come first (Configure(HandlerChain)).
+    opts.Policies.OnException(DatabaseFaults.IsTransient, "a transient database fault")
+        .RetryWithCooldown(250.Milliseconds(), 1.Seconds())
+        .Then.ScheduleRetry(5.Seconds(), 30.Seconds());
+    // Wolverine logs every failed attempt, retried or not, at Error by default; a retried blip is not one. A message that
+    // runs out of attempts still logs at Error as it goes to the error queue.
+    opts.Policies.MessageFailureLogLevel(LogLevel.Warning);
     opts.MessagePartitioning
         .ByMessage<IThreadMessage>(x => x.ThreadId.ToString())
         .PublishToPartitionedLocalMessaging("turns", 16, topology => topology.MessagesImplementing<IThreadMessage>());

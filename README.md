@@ -130,6 +130,13 @@ no room here: the step that sends it records when it must end, and the lease run
 Meshstead__Turns__TimeoutSeconds=120       # one model call that takes longer than this fails the turn
 ```
 
+**A database blip does not fail a turn.** A dropped connection, a timed-out command or a deadlock before a step
+calls the model runs the whole step again (after a quarter of a second, a second, then 5 and 30 seconds). Once the
+model has answered, only the save is tried again (for a little over seven seconds), so a reply is never paid for twice. A
+failure a step does not handle itself and that is not a blip (a broken constraint, a bug) is not retried: the step
+goes to the error queue, and the turn is closed as interrupted when its lease runs out. A retried attempt is logged
+as a warning; a message that reaches the error queue is logged as an error.
+
 **Tools, approvals, model keys and long conversations.**
 
 - *Tools.* An agent uses only the tools ticked for it in Admin → Agents. The first ones are

@@ -31,6 +31,8 @@ namespace Meshstead.Turns;
 /// after <see cref="TurnSettings.RetryDelays"/>), from the same retry budget. Any other failure, or an empty summary,
 /// depends on the path that asked: after an overflow (<see cref="CompactThread.Overflowed"/>) the call cannot succeed
 /// without a summary, so the turn fails; after the size check, the step goes on unsummarised and its own call decides.
+/// A transient database fault (<see cref="DatabaseFaults"/>) is neither: before the summary call it is let go, and Wolverine
+/// runs this message again; after it, only the write can meet one, and <see cref="TurnWriter"/> retries the write alone.
 /// </para>
 /// </summary>
 public static class CompactThreadHandler
@@ -101,6 +103,8 @@ public static class CompactThreadHandler
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         ThreadCompacted compacted;
+        // Set just before the summary is asked for: until then nothing has been bought, and a database blip is Wolverine's to retry.
+        var called = false;
         try
         {
             timeout.CancelAfter(settings.Timeout);
@@ -127,6 +131,7 @@ public static class CompactThreadHandler
 
             var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars);
             var client = await providers.CreateAsync(summarizer, timeout.Token);
+            called = true;
             var response = await client.GetResponseAsync(
                 [new ChatMessage(ChatRole.System, SummaryPrompt.For(budget.SummaryTokens)), new ChatMessage(ChatRole.User, input)],
                 new ChatOptions { MaxOutputTokens = budget.SummaryTokens }, timeout.Token);
@@ -141,9 +146,10 @@ public static class CompactThreadHandler
                 clock.GetUtcNow(),
                 ReadPrivate: CompactionInput.ReadPrivate(woven, upTo, context.Summary?.ReadPrivate == true, ctx));
         }
-        catch (Exception e) when (!ct.IsCancellationRequested)
+        catch (Exception e) when (!ct.IsCancellationRequested && (called || !DatabaseFaults.IsTransient(e)))
         {
-            // As in DecideNext, the handler's own cancellation goes on to the message's retry, whatever it surfaced as.
+            // As in DecideNext, the handler's own cancellation goes on to Wolverine, whatever it surfaced as, and so does a
+            // database blip before the summary call.
             // As in DecideNext: a provider's error is already scrubbed of the key; anything else is named by type.
             var timedOut = timeout.IsCancellationRequested && !ct.IsCancellationRequested;
             var reason = Truncate("summary: " + (timedOut
