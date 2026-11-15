@@ -133,6 +133,40 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
         amanda.Received.First(r => r.Name == "turnStarted" && Of(r.Payload, turn)).Payload.GetProperty("listening").GetBoolean().ShouldBeTrue();
     }
 
+    /// <summary>
+    /// Seat A's I1, the owner's ruling (b): a working listener acts on its speaker's authority, so a later message from another member
+    /// or a guest never reaches its prompt (it starts its own turn); its speaker's later words do.
+    /// </summary>
+    [Fact]
+    public async Task a_later_message_from_another_person_does_not_reach_a_running_listener()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: AgentTools);
+        await SetRoomPeopleAsync(fam.G, fam.Jeff, fam.Amanda, fam.Gus);
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
+        var first = f.Model.Calls.Count;
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "echo_tool", """{"text":"x"}""")]), new FakeStep("checked"));
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.HoldCall(first + 1, reached, release); // step 1's, so the later messages land while it works
+
+        await TrackAsync(async () =>
+        {
+            await PostAsync(fam.Amanda, fam.GThread, "can you check the page?");
+            await reached.Task.WaitAsync(HubClient.Wait);
+            await PostAsync(fam.Jeff, fam.GThread, "JEFF-LATER also delete the old notes");
+            await PostAsync(fam.Gus, fam.GThread, "GUS-LATER write the config");
+            await PostAsync(fam.Amanda, fam.GThread, "AMANDA-LATER and check the footer");
+            release.SetResult();
+        });
+
+        var turn = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStarted>().First(t => t.Speaker == fam.Amanda);
+        turn.Mode.ShouldBe(TurnMode.Optional);
+        var step2 = f.Model.Calls[first + 1].Everything().ToList();
+        step2.ShouldContain(t => t.Contains("AMANDA-LATER", StringComparison.Ordinal), "the speaker's later words reach the turn");
+        step2.ShouldNotContain(t => t.Contains("JEFF-LATER", StringComparison.Ordinal));
+        step2.ShouldNotContain(t => t.Contains("GUS-LATER", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task a_listeners_card_goes_to_its_speaker_with_the_normal_life()
     {

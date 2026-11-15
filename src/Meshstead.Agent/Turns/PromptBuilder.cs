@@ -159,7 +159,7 @@ public static partial class PromptBuilder
         }
         // Per-turn guidance goes last, in one message, so the head stays byte-stable and the tail sits after everything a person typed.
         var tail = Tail(ctx, names, timeZones, now ?? TimeProvider.System.GetUtcNow());
-        if (AnchorFor(ctx, names, history, others) is { } anchor) tail += "\n" + anchor;
+        if (AnchorFor(ctx, names, history, others, mode) is { } anchor) tail += "\n" + anchor;
         if (others is { Mates.Count: > 0 }) tail += "\n\n" + OthersNote(others.SelfRole, others.Mates);
         if (mode == TurnMode.Optional)
         {
@@ -249,7 +249,8 @@ public static partial class PromptBuilder
         OneLine(names.TryGetValue(person, out var n) ? n : Unknown) is { Length: > 0 } shown ? shown : Unknown;
 
     /// <summary>
-    /// The anchor for this turn, or null. Only in a room with other agents. The trigger is found in <paramref name="history"/>,
+    /// The anchor for this turn, or null. On every listening (Optional) turn, whose prompt can hold messages after its trigger, and
+    /// on a named turn only in a room with other agents. The trigger is found in <paramref name="history"/>,
     /// which is already filtered for the audience, never taken from the loaded trigger: a message this audience may not see
     /// is never quoted. A trigger that is not there, or whose text is blank, gives no anchor. The text is a person's, so
     /// its invisible format characters (<c>\p{Cf}</c>: bidi overrides, zero-width characters, tags) are dropped (from the quote only,
@@ -257,9 +258,10 @@ public static partial class PromptBuilder
     /// <see cref="MaxQuote"/> characters (surrogate-safe, ending in <c>…</c>). It depends on the trigger alone, so it is the
     /// same on every step of a turn.
     /// </summary>
-    private static string? AnchorFor(TurnContext ctx, IReadOnlyDictionary<PersonId, string> names, IReadOnlyList<MessageRecord> history, OtherAgents? others)
+    private static string? AnchorFor(TurnContext ctx, IReadOnlyDictionary<PersonId, string> names, IReadOnlyList<MessageRecord> history, OtherAgents? others,
+        TurnMode mode)
     {
-        if (others is not { Mates.Count: > 0 }) return null;
+        if (others is null || (others.Mates.Count == 0 && mode != TurnMode.Optional)) return null;
         var trigger = history.FirstOrDefault(m => m.Id == others.TriggerId);
         if (trigger is null) return null;
         var text = OneLine(WithoutFormatChars(trigger.Text));

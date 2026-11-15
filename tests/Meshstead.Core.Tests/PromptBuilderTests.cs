@@ -886,16 +886,20 @@ public class PromptBuilderTests
     }
 
     [Fact]
-    public void a_room_without_other_agents_gets_no_anchor_and_its_tail_is_unchanged()
+    public void a_room_without_other_agents_anchors_a_listening_turn_and_leaves_a_named_tail_unchanged()
     {
         const string Today = "## This turn\nYou are talking with Jeff. Also here: nobody else.\nIt is Thursday 12 November 2026, 19:05 UTC; Jeff's time zone isn't set.";
         var history = new List<MessageRecord> { TriggerMsg(AnchorQuestion) };
         var noMates = new OtherAgents("Plans the week", [], Trigger, new Dictionary<string, TurnStatus>());
 
-        // A private room or a one-agent room: no mates, so the tail is exactly what it was before the anchor existed.
+        // A private room or a one-agent room, named: no mates, so the tail is exactly what it was before the anchor existed.
         Tail(Anchored(history, TurnMode.Required, noMates)).ShouldBe(Today);
         Tail(PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, history, now: Noon)).ShouldBe(Today);
-        Tail(Anchored(history, TurnMode.Optional, noMates)).ShouldBe(Today + "\n\n" + ListeningNoteOnly);
+        // A listening turn there is told which message it answers: its prompt can hold later messages (F2).
+        Tail(Anchored(history, TurnMode.Optional, noMates)).ShouldBe(Today +
+            "\nThis turn is about Jeff's message that starts: \"What's the latest php release?\" (their words, quoted). " +
+            "A reply from you answers that message. Don't go back to an earlier request, answered or not, unless that message asks for it." +
+            "\n\n" + ListeningNoteOnly);
     }
 
     private const string ListeningNoteOnly =
