@@ -1,0 +1,195 @@
+using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
+
+namespace Meshstead.Web.Tests.Architecture;
+
+/// <summary>
+/// Who may call each route, read from the endpoint metadata the app builds. The fallback policy fails closed, but only to "any
+/// person in the org, guests included": a route is admin-only because its author added <c>Policies.Admin</c>, and anonymous
+/// because its author added <c>AllowAnonymous</c>. Neither shows in a diff of the route list. Every route is in
+/// <see cref="Audiences"/> exactly once, so a new route, or a route whose audience changes, fails here until that table says so.
+/// <see cref="Api.WireSurfaceTests"/> owns which routes exist; this test owns who may call them.
+/// </summary>
+[Collection("meshstead")]
+public class EndpointAuthorizationTests(MeshsteadFixture f)
+{
+    public enum Audience
+    {
+        /// <summary>No sign-in: <c>[AllowAnonymous]</c> or <c>.AllowAnonymous()</c>.</summary>
+        Anonymous,
+        /// <summary><c>[Authorize(Policy = Policies.Admin)]</c>: an admin of the org, refused to everyone else before the endpoint runs.</summary>
+        AdminPolicy,
+        /// <summary>The fallback policy: any person in the org, guests included. The endpoint answers only for what the caller is in.</summary>
+        Member,
+        /// <summary>
+        /// The fallback policy as far as metadata goes, but the endpoint's own <c>LoadAsync</c> or <c>Validate</c> decides by the
+        /// caller's role or ownership: a shared room's owner or any admin, or anyone but a guest. Not proved here: its own tests do.
+        /// </summary>
+        InlineGate,
+    }
+
+    /// <summary>The pattern <c>Program</c> maps the client-side routes with (<c>MapFallbackToFile</c>).</summary>
+    private const string SpaFallback = "{*path:regex(^(?!(api|hubs)(/|$)).*$):nonfile}";
+
+    /// <summary>Every route the app maps, as "VERB pattern" ("*" for an endpoint that answers every verb), and who may call it.</summary>
+    private static readonly Dictionary<string, Audience> Audiences = new(StringComparer.Ordinal)
+    {
+        ["GET /health"] = Audience.Anonymous,
+        ["GET /api/setup/status"] = Audience.Anonymous,
+        ["POST /api/setup"] = Audience.Anonymous,
+        ["POST /api/auth/passkey/register/options"] = Audience.Anonymous,
+        ["POST /api/auth/passkey/register"] = Audience.Anonymous,
+        ["POST /api/auth/passkey/signin/options"] = Audience.Anonymous,
+        ["POST /api/auth/passkey/signin"] = Audience.Anonymous,
+        ["POST /api/auth/signout"] = Audience.Anonymous,
+        // The built web app's client-side routes (index.html); never /api or /hubs.
+        [$"GET {SpaFallback}"] = Audience.Anonymous,
+        [$"HEAD {SpaFallback}"] = Audience.Anonymous,
+
+        ["DELETE /api/admin/providers/{name}"] = Audience.AdminPolicy,
+        ["DELETE /api/admin/standing-approvals/{handle}"] = Audience.AdminPolicy,
+        ["GET /api/admin/provider-settings"] = Audience.AdminPolicy,
+        ["GET /api/admin/providers"] = Audience.AdminPolicy,
+        ["GET /api/admin/providers/{name}/models"] = Audience.AdminPolicy,
+        ["GET /api/admin/room-audit"] = Audience.AdminPolicy,
+        ["GET /api/admin/room-settings"] = Audience.AdminPolicy,
+        ["GET /api/admin/rooms"] = Audience.AdminPolicy,
+        ["GET /api/admin/rooms/{roomId}/threads"] = Audience.AdminPolicy,
+        ["GET /api/admin/sandbox"] = Audience.AdminPolicy,
+        ["GET /api/admin/soul-templates"] = Audience.AdminPolicy,
+        ["GET /api/admin/standing-approvals"] = Audience.AdminPolicy,
+        ["GET /api/admin/thread-deletions"] = Audience.AdminPolicy,
+        ["GET /api/admin/tools"] = Audience.AdminPolicy,
+        ["GET /api/admin/usage"] = Audience.AdminPolicy,
+        ["PUT /api/admin/providers/{name}"] = Audience.AdminPolicy,
+        ["PUT /api/admin/room-settings"] = Audience.AdminPolicy,
+        ["GET /api/agents/{id}/platform-prompt"] = Audience.AdminPolicy,
+        ["POST /api/agents"] = Audience.AdminPolicy,
+        ["PUT /api/agents/{id}"] = Audience.AdminPolicy,
+        ["POST /api/people"] = Audience.AdminPolicy,
+        ["POST /api/people/{id}/invite"] = Audience.AdminPolicy,
+        ["PUT /api/org/tag-rules"] = Audience.AdminPolicy,
+
+        // The managed-room gate (RoomAccess.ManagedAsync / ManagedRoomAsync): the room's owner or any admin of its org.
+        ["PUT /api/rooms/{roomId}/name"] = Audience.InlineGate,
+        ["PUT /api/rooms/{roomId}/agents"] = Audience.InlineGate,
+        ["PUT /api/rooms/{roomId}/owner"] = Audience.InlineGate,
+        ["PUT /api/rooms/{roomId}/people"] = Audience.InlineGate,
+        ["POST /api/rooms/{roomId}/archive"] = Audience.InlineGate,
+        ["POST /api/rooms/{roomId}/restore"] = Audience.InlineGate,
+        ["DELETE /api/rooms/{roomId}"] = Audience.InlineGate,
+        // ThreadDeleteAuthority: the chat's starter, the room's owner, or any admin (who need not be in a shared room).
+        ["DELETE /api/threads/{threadId}"] = Audience.InlineGate,
+        // CreateSharedRoomEndpoint.ValidateAsync: anyone but a guest.
+        ["POST /api/rooms"] = Audience.InlineGate,
+
+        ["GET /api/me"] = Audience.Member,
+        ["GET /api/me/standing-approvals"] = Audience.Member,
+        ["DELETE /api/me/standing-approvals/{ruleId}"] = Audience.Member,
+        ["GET /api/people"] = Audience.Member,
+        ["GET /api/agents"] = Audience.Member,
+        ["POST /api/agents/{agentId}/private-room"] = Audience.Member,
+        ["GET /api/rooms"] = Audience.Member,
+        ["GET /api/rooms/{roomId}/download"] = Audience.Member,
+        ["GET /api/rooms/{roomId}/loss"] = Audience.Member,
+        ["GET /api/rooms/{roomId}/notices"] = Audience.Member,
+        ["GET /api/rooms/{roomId}/threads"] = Audience.Member,
+        ["POST /api/rooms/{roomId}/leave"] = Audience.Member,
+        ["POST /api/rooms/{roomId}/threads"] = Audience.Member,
+        ["GET /api/threads/{threadId}/approvals"] = Audience.Member,
+        ["GET /api/threads/{threadId}/artifacts/{id}"] = Audience.Member,
+        ["GET /api/threads/{threadId}/checkpoints"] = Audience.Member,
+        ["GET /api/threads/{threadId}/download"] = Audience.Member,
+        ["GET /api/threads/{threadId}/files"] = Audience.Member,
+        ["GET /api/threads/{threadId}/loss"] = Audience.Member,
+        ["GET /api/threads/{threadId}/messages"] = Audience.Member,
+        ["POST /api/threads/{threadId}/messages"] = Audience.Member,
+        ["POST /api/threads/{threadId}/agents/{agentId}/send-away"] = Audience.Member,
+        ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/deny"] = Audience.Member,
+        ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/grant"] = Audience.Member,
+        ["POST /api/threads/{threadId}/checkpoints/{turnId}/redo"] = Audience.Member,
+        ["POST /api/threads/{threadId}/checkpoints/{turnId}/undo"] = Audience.Member,
+        ["PUT /api/threads/{threadId}/hidden"] = Audience.Member,
+        ["DELETE /api/threads/{threadId}/hidden"] = Audience.Member,
+        // ChatHub's [Authorize] is the default policy, which is the fallback's; JoinThread checks the room.
+        ["* /hubs/chat"] = Audience.Member,
+        ["* /hubs/chat/negotiate"] = Audience.Member,
+    };
+
+    /// <summary>One route as the app maps it, and the audience its metadata gives it (null for an authorization this test does not know).</summary>
+    private sealed record Mapped(string Route, Audience? Audience);
+
+    private List<Mapped> MappedRoutes() => f.Host.Services.GetServices<EndpointDataSource>()
+        .SelectMany(s => s.Endpoints)
+        .OfType<RouteEndpoint>()
+        .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["*"])
+            .Select(m => new Mapped($"{m} {e.RoutePattern.RawText}", AudienceOf(e))))
+        .ToList();
+
+    /// <summary>
+    /// What the authorization middleware does with the endpoint: <see cref="IAllowAnonymous"/> anywhere skips it, the admin policy
+    /// requires an admin, and an endpoint with neither gets the fallback (or the default, which is the same policy).
+    /// </summary>
+    private static Audience? AudienceOf(Endpoint e)
+    {
+        if (e.Metadata.GetMetadata<IAllowAnonymous>() is not null) return Audience.Anonymous;
+        var authorize = e.Metadata.GetOrderedMetadata<IAuthorizeData>();
+        if (authorize.Any(a => a.Policy == Policies.Admin)) return Audience.AdminPolicy;
+        if (authorize.Any(a => a.Policy is not null || a.Roles is not null || a.AuthenticationSchemes is not null)) return null;
+        return Audience.Member;
+    }
+
+    /// <summary>What the metadata can tell apart: an inline gate is, to the middleware, a member route.</summary>
+    private static Audience AsMetadata(Audience audience) => audience == Audience.InlineGate ? Audience.Member : audience;
+
+    [Fact]
+    public void the_anonymous_routes_are_exactly_these()
+    {
+        var actual = MappedRoutes().Where(r => r.Audience == Audience.Anonymous).Select(r => r.Route).ToHashSet();
+        var pinned = Audiences.Where(a => a.Value == Audience.Anonymous).Select(a => a.Key).ToHashSet();
+
+        actual.ShouldContain("GET /api/setup/status", "control: a route known to be anonymous is read as anonymous");
+        actual.Except(pinned).Order(StringComparer.Ordinal)
+            .ShouldBeEmpty("these routes are reachable without signing in and are not pinned as anonymous");
+        pinned.Except(actual).Order(StringComparer.Ordinal)
+            .ShouldBeEmpty("these routes are pinned as anonymous and no longer are");
+    }
+
+    [Fact]
+    public void every_admin_route_carries_the_admin_policy()
+    {
+        var mapped = MappedRoutes();
+        var admin = mapped.Where(r => r.Route.Split(' ')[1].StartsWith("/api/admin/", StringComparison.Ordinal)).ToList();
+
+        admin.Count.ShouldBeGreaterThan(0, "control: the /api/admin routes are found");
+        admin.Where(r => r.Audience != Audience.AdminPolicy).Select(r => $"{r.Route} reads as {r.Audience?.ToString() ?? "unknown"}")
+            .ShouldBeEmpty("every /api/admin route must carry [Authorize(Policy = Policies.Admin)]");
+        // The table may not file an /api/admin route anywhere else either.
+        Audiences.Where(a => a.Key.Split(' ')[1].StartsWith("/api/admin/", StringComparison.Ordinal) && a.Value != Audience.AdminPolicy)
+            .Select(a => a.Key).ShouldBeEmpty("an /api/admin route is classified as other than AdminPolicy");
+        // And every route the table files as admin is admin in the metadata.
+        var actual = mapped.ToDictionary(r => r.Route, r => r.Audience);
+        Audiences.Where(a => a.Value == Audience.AdminPolicy && actual.GetValueOrDefault(a.Key) != Audience.AdminPolicy)
+            .Select(a => a.Key).ShouldBeEmpty("these routes are pinned as admin-only and do not carry the admin policy");
+    }
+
+    [Fact]
+    public void every_route_is_classified_once_and_its_metadata_agrees()
+    {
+        var mapped = MappedRoutes();
+
+        mapped.Select(r => r.Route).Where(r => !Audiences.ContainsKey(r)).Order(StringComparer.Ordinal)
+            .Select(r => $"classify me: {r}")
+            .ShouldBeEmpty("every route needs a row in Audiences: Anonymous, AdminPolicy, Member or InlineGate");
+        mapped.GroupBy(r => r.Route).Where(g => g.Count() > 1).Select(g => g.Key)
+            .ShouldBeEmpty("a route is mapped by more than one endpoint");
+        mapped.Where(r => Audiences.TryGetValue(r.Route, out var pinned) && AsMetadata(pinned) != r.Audience)
+            .Select(r => $"{r.Route} is pinned {Audiences[r.Route]} and reads as {r.Audience?.ToString() ?? "an authorization this test does not know"}")
+            .ShouldBeEmpty();
+        // A row for a route that is gone would pin nothing; WireSurfaceTests says which routes exist, this keeps the table honest.
+        Audiences.Keys.Except(mapped.Select(r => r.Route)).Order(StringComparer.Ordinal)
+            .ShouldBeEmpty("these rows name no route the app maps");
+    }
+}
