@@ -39,7 +39,9 @@ public static class Addressing
             else if (bare is { } b) named.Add((agent, b, false));
         }
 
-        var personNamed = otherPeopleNames.Any(n => FindWord(text, n) is not null);
+        // Writing "@Name" of a person names that person too (the bare name always did); it never starts an agent turn.
+        var personNamed = otherPeopleNames.Any(n => FindWord(text, n) is not null)
+            || otherPeopleNames.Any(n => PersonAtNames(n, agents, otherPeopleNames).Any(at => FindMention(text, at) is not null));
         bool IsNamed(string id) => named.Any(n => n.Agent.Id == id);
 
         var ended = new List<Ending>();
@@ -80,12 +82,30 @@ public static class Addressing
         return new AddressingDecision(ended, engage, turns);
     }
 
-    /// <summary><c>@id</c> as its own token: not inside a word, an email address or a path.</summary>
+    /// <summary><c>@id</c> (or <c>@Name</c> of a person) as its own token: not inside a word, an email address or a path.</summary>
     private static int? FindMention(string text, string id)
     {
         var m = Regex.Match(text, $@"(?<![\w@./-])@{Regex.Escape(id)}(?![\w-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         return m.Success ? m.Index : null;
     }
+
+    /// <summary>
+    /// What <c>@</c> may be followed by to name this person: the whole display name, and its first word when no other
+    /// person or agent in the room shares that first word.
+    /// </summary>
+    private static IEnumerable<string> PersonAtNames(string displayName, IReadOnlyList<RoomAgent> agents, IReadOnlyCollection<string> people)
+    {
+        var name = displayName.Trim();
+        if (name.Length == 0) yield break;
+        yield return name;
+        var first = FirstWord(name);
+        if (first.Length == name.Length) yield break;
+        bool Same(string other) => string.Equals(other, first, StringComparison.OrdinalIgnoreCase);
+        if (people.Count(p => Same(FirstWord(p))) == 1 && !agents.Any(a => Same(FirstWord(a.DisplayName))))
+            yield return first;
+    }
+
+    private static string FirstWord(string name) => name.Trim().Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
 
     /// <summary>
     /// A name as a whole word, any case; "Carlos's" counts, "Carloss" doesn't. A name that is part of
