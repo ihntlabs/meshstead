@@ -493,6 +493,32 @@ now on are named `meshstead-<date>.dump`; the 14-day cleanup does not touch your
 
 `deploy/traefik-meshstead.yml` is a Traefik file-provider route for the hostname.
 
+## Observability
+
+Meshstead collects OpenTelemetry traces and metrics from Wolverine (its message handling), Marten and ASP.NET Core,
+and sends them over OTLP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Without it nothing leaves the process. To
+send them to your collector, put the standard settings in `deploy/.env` (this repo does not ship a collector):
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://collector.lan:4317   # gRPC; for HTTP use port 4318 and the next line
+# OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+# OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer ...     # if your collector wants a key
+# OTEL_SERVICE_NAME=meshstead                              # the default
+```
+
+**What is sent.** Spans for each request (method, route template such as `/api/threads/{threadId}`, status) and for
+each message Wolverine handles (its type, queue, message and correlation ids, timing, outcome, and for messages about a
+chat the chat's id as `thread.id`). Metrics: Wolverine's handler time (`wolverine-execution-time`), send-to-done time
+(`wolverine-effective-time`; the difference is how long a message waited in its queue), successes, failures and dead
+letters, by message type and queue; ASP.NET Core's request durations by route and status. A chat's id is an opaque
+random id, and it is on spans only, never on a metric.
+
+**What is not sent.** What anyone wrote, what a model was sent or answered, a tool's arguments or result, file contents,
+names, and the text of an exception: a failed step's span says only the exception's type. Requests' paths, query
+strings and user agents are dropped. Logs are not exported. Outgoing HTTP calls (model providers, `web_fetch`) and
+database commands are not traced, and no call out carries a trace id. Treat the collector as holding operational data: ids and timings, enough to tell
+when someone used Meshstead, though not what they said.
+
 ## The sandbox
 
 A third container, `sandbox`, drives a **rootless Podman** owned by an unprivileged host user. Each workspace gets
