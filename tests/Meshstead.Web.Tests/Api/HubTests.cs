@@ -79,6 +79,29 @@ public sealed class HubClient : IAsyncDisposable
 
     public void Clear() => _received.Clear();
 
+    /// <summary>
+    /// A fence for a negative: a sentinel sent to the thread's group after everything else. A connection's events arrive in
+    /// the order they were sent, so once it reaches a client, anything sent to that client before has too, and what the
+    /// client has not had by then it was never sent. Each client must still be in the group, or it never comes.
+    /// </summary>
+    public static Task SentinelAsync(MeshsteadFixture f, Guid thread, params HubClient[] clients) =>
+        FenceAsync(f, clients, (hub, _, mark) => hub.Clients.Group(ChatHub.Group(thread)).SendAsync("sentinel", new { mark }));
+
+    /// <summary>The same fence for clients in no thread's group (an outsider, or someone removed): each gets it on its own connection.</summary>
+    public static Task SentinelAsync(MeshsteadFixture f, params HubClient[] clients) =>
+        FenceAsync(f, clients, async (hub, all, mark) =>
+        {
+            foreach (var c in all) await hub.Clients.Client(c.Connection.ConnectionId!).SendAsync("sentinel", new { mark });
+        });
+
+    private static async Task FenceAsync(MeshsteadFixture f, HubClient[] clients, Func<IHubContext<ChatHub>, HubClient[], string, Task> send)
+    {
+        // Its own mark, so a second sentinel in one test is not answered by the first.
+        var mark = Guid.NewGuid().ToString();
+        await send(f.Host.Services.GetRequiredService<IHubContext<ChatHub>>(), clients, mark);
+        foreach (var c in clients) await c.WaitForAsync((n, p) => n == "sentinel" && p.GetProperty("mark").GetString() == mark);
+    }
+
     public async ValueTask DisposeAsync() => await Connection.DisposeAsync();
 }
 
@@ -230,9 +253,10 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
 
         await Post(fam.Jeff, fam.GThread, "@jules after");
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+        await HubClient.SentinelAsync(f, amanda);
 
         // Nothing of the thread. The one thing she hears is that the room changed (ids only), which is how her page learns she left.
-        amanda.Received.Where(r => r.Name != "roomChanged").ShouldBeEmpty();
+        amanda.Received.Where(r => r.Name is not ("roomChanged" or "sentinel")).ShouldBeEmpty();
         amanda.Received.Where(r => r.Name == "roomChanged").ShouldAllBe(r => r.Payload.GetProperty("roomId").GetGuid() == fam.G);
         await Should.ThrowAsync<HubException>(() => amanda.JoinAsync(fam.GThread));
     }
@@ -259,8 +283,9 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         await SetPeopleDirectlyAsync(fam.G, fam.Jeff); // Amanda's connection is still in the thread's group
         await Post(fam.Jeff, fam.GThread, "@jules after");
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+        await HubClient.SentinelAsync(f, fam.GThread, amanda); // the group's: her connection is still in it
 
-        amanda.Received.ShouldBeEmpty();
+        amanda.Received.Select(r => r.Name).ShouldBe(["sentinel"]);
     }
 
     [Fact]
@@ -279,9 +304,10 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         await SetPeopleDirectlyAsync(fam.G, fam.Jeff, fam.Amanda);
         await Post(fam.Jeff, fam.GThread, "@jules after");
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
+        await HubClient.SentinelAsync(f, amanda);
 
         // Nothing of the thread. The one thing she hears is that the room changed (ids only), which is how her page learns she left.
-        amanda.Received.Where(r => r.Name != "roomChanged").ShouldBeEmpty();
+        amanda.Received.Where(r => r.Name is not ("roomChanged" or "sentinel")).ShouldBeEmpty();
         amanda.Received.Where(r => r.Name == "roomChanged").ShouldAllBe(r => r.Payload.GetProperty("roomId").GetGuid() == fam.G);
     }
 

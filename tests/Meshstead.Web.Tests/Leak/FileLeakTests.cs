@@ -3,9 +3,7 @@ using Marten;
 using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Chat;
 using Meshstead.Web.Tests.Api;
-using Microsoft.AspNetCore.SignalR;
 using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Leak;
@@ -26,18 +24,6 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
     private static string[] PartIds(HubClient client) =>
         [.. client.Received.Where(r => r.Name == "turnPart").Select(r => r.Payload.GetProperty("part").GetProperty("partId").GetString()!)];
 
-    /// <summary>
-    /// A group-wide event sent after the parts: once it reaches a connection, anything sent to it before has too (the
-    /// same device as in <c>tool_activity_reaches_room_members_only</c>), so what it did not receive it was never sent.
-    /// </summary>
-    private async Task SentinelAsync(Guid thread, params HubClient[] clients)
-    {
-        // Its own mark, so a second sentinel in one test is not answered by the first.
-        var mark = Guid.NewGuid().ToString();
-        await f.Host.Services.GetRequiredService<IHubContext<ChatHub>>().Clients.Group(ChatHub.Group(thread)).SendAsync("sentinel", new { mark });
-        foreach (var c in clients) await c.WaitForAsync((n, p) => n == "sentinel" && p.GetProperty("mark").GetString() == mark);
-    }
-
     [Fact]
     public async Task a_turn_part_is_sent_only_to_connections_that_may_see_it()
     {
@@ -54,7 +40,7 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.ReplyWithFilesAsync(fam.GThread, turn, "c1", $"person:{fam.Jeff}", privateRead);
         // Control: a room-scoped file reaches both.
         await f.ReplyWithFilesAsync(fam.GThread, turn, "c2", $"room:{fam.G}", forTheRoom);
-        await SentinelAsync(fam.GThread, owner, member);
+        await HubClient.SentinelAsync(f, fam.GThread, owner, member);
 
         PartIds(owner).ShouldBe([privateRead, forTheRoom]);
         PartIds(member).ShouldBe([forTheRoom]);
@@ -83,7 +69,7 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var id = ArtifactIds.New();
 
         await f.ReplyWithFilesAsync(fam.GThread, turn, "c1", orgScope, id);
-        await SentinelAsync(fam.GThread, owner, member);
+        await HubClient.SentinelAsync(f, fam.GThread, owner, member);
 
         PartIds(owner).ShouldBe([id]); // control: the owner, still in the room, gets it
         PartIds(member).ShouldBeEmpty();
@@ -137,7 +123,7 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Shared in the owner's private chat, from the owner's own workspace.
         await f.ReplyWithFilesAsync(fam.PJThread, turn, "c1", $"person:{fam.Jeff}", id);
-        await SentinelAsync(fam.GThread, owner, member);
+        await HubClient.SentinelAsync(f, fam.GThread, owner, member);
 
         (await FetchStatusAsync(fam.Jeff, fam.PJThread, id)).ShouldBe(200); // control: the private chat serves it
         (await FetchStatusAsync(fam.Jeff, fam.GThread, id)).ShouldBe(404);
@@ -195,7 +181,7 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
         // Room-scoped, as share_file gives a shared room's file: the scope alone lets in everyone in the room, guests included.
         // Only the part's mark that its workspace was written without a guest keeps it from the guest.
         await f.ReplyWithPartsAsync(fam.GThread, turn, "c1", $"room:{fam.G}", ArtifactTestData.FilePartOutput(earlier) with { WrittenWithoutGuest = true });
-        await SentinelAsync(fam.GThread, memberHub, guestHub);
+        await HubClient.SentinelAsync(f, fam.GThread, memberHub, guestHub);
 
         PartIds(memberHub).ShouldBe([earlier]); // control: the member gets it live, fetches it and sees it listed
         (await FetchStatusAsync(member, fam.GThread, earlier)).ShouldBe(200);
@@ -210,7 +196,7 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ListFilesAsync(guest, fam.GThread))!.Select(i => i.PartIdOf()).ShouldBe([earlier]);
         var next = ArtifactIds.New();
         await f.ReplyWithPartsAsync(fam.GThread, turn, "c2", $"room:{fam.G}", ArtifactTestData.FilePartOutput(next) with { WrittenWithoutGuest = true });
-        await SentinelAsync(fam.GThread, memberHub, guestHub);
+        await HubClient.SentinelAsync(f, fam.GThread, memberHub, guestHub);
         PartIds(guestHub).ShouldBe([next]);
     }
 
@@ -277,7 +263,7 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.ReplyWithFilesAsync(fam.GThread, turn, "c1", $"room:{fam.G}", forTheRoom);
         var ownersOwn = await f.SeedFileAsync(fam.GThread, $"person:{fam.Jeff}");
         var work = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", tags: ["work"]);
-        await SentinelAsync(fam.GThread, member);
+        await HubClient.SentinelAsync(f, fam.GThread, member);
 
         (await f.ListFilesAsync(fam.Jeff, fam.GThread))!.Select(i => i.PartIdOf()).ShouldBe([forTheRoom, ownersOwn, work]);
         var memberList = (await f.ListFilesAsync(fam.Amanda, fam.GThread))!;
