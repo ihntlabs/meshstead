@@ -272,6 +272,11 @@ builder.Host.UseWolverine(opts =>
     // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
     // window. Their calls are sent to it by name, in the same outbox (ToolSends); nothing routes to it by type.
     opts.LocalQueue(ToolSends.LongQueue).UseDurableInbox().MaximumParallelMessages(8);
+    // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a default local
+    // queue runs its messages side by side. One queue for every thread, one message at a time: this is one node, and a
+    // broadcast is a few reads and a hub send. Not a thread message, which would put it behind a model step in the partition.
+    opts.PublishMessage<BroadcastMessage>().ToLocalQueue(BroadcastMessageHandler.Queue);
+    opts.LocalQueue(BroadcastMessageHandler.Queue).UseDurableInbox().Sequential();
 
     // Under a test host the entry assembly is the test project; pin discovery to this one.
     opts.ApplicationAssembly = typeof(Program).Assembly;

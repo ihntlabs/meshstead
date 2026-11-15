@@ -25,10 +25,14 @@ public sealed record RoomPeopleChanged(Guid RoomId, List<Guid> Removed);
 
 /// <summary>
 /// Tells the thread's connections about a person's message. The message is loaded by id (<c>MessageId</c>); one that is gone
-/// by the time this runs (its chat deleted) is told to no one.
+/// by the time this runs (its chat deleted) is told to no one. Broadcasts run one at a time, in the order they were sent, on
+/// their own queue (<see cref="Queue"/>, Program.cs), so two quick posts reach a page in the order they were posted.
 /// </summary>
 public static class BroadcastMessageHandler
 {
+    /// <summary>The sequential local queue every <see cref="BroadcastMessage"/> goes to.</summary>
+    public const string Queue = "broadcast";
+
     public static Task Handle(BroadcastMessage m, [Entity("MessageId", Required = false)] MessageRecord? record, ITurnNotifier notifier) =>
         record is null ? Task.CompletedTask : notifier.MessagePosted(record);
 }
