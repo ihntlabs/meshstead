@@ -119,8 +119,8 @@ Meshstead__Engagement__DebounceSeconds=3   # a burst of messages within this win
 cancelled after `Meshstead:Turns:TimeoutSeconds` (default 120), and the turn fails with a `timeout:`
 reason. The limit is per call, not per turn: a turn with several tool steps may run for longer in all.
 Wolverine's own execution timeout for the step handler is set 30 seconds above it, so it never cuts a
-call short first; if it does fire, or the app shuts down mid-call, the step is tried again rather than
-failed (a step that never gets through is closed as interrupted when its lease runs out). The value
+call short first; if it does fire, the step is not retried: its message goes to the error queue, nothing is
+written, and the turn is closed as interrupted when its lease runs out. The value
 must be at least 91: an ordinary tool call may start up to 60 seconds after the step that asked for it
 and run for 90, and it has to end inside the turn's lease (the timeout plus a minute). Meshstead will not
 start with a smaller one. A long call (a command, up to the agent's command time plus 30 seconds) needs
@@ -131,11 +131,14 @@ Meshstead__Turns__TimeoutSeconds=120       # one model call that takes longer th
 ```
 
 **A database blip does not fail a turn.** A dropped connection, a timed-out command or a deadlock before a step
-calls the model runs the whole step again (after a quarter of a second, a second, then 5 and 30 seconds). Once the
-model has answered, only the save is tried again (for a little over seven seconds), so a reply is never paid for twice. A
-failure a step does not handle itself and that is not a blip (a broken constraint, a bug) is not retried: the step
-goes to the error queue, and the turn is closed as interrupted when its lease runs out. A retried attempt is logged
-as a warning; a message that reaches the error queue is logged as an error.
+calls the model runs the whole step again (after a quarter of a second, a second, then 5 and 30 seconds); a step
+still failing after those four retries goes to the error queue, and the turn is closed as interrupted when its lease
+runs out. Once the model has answered, only the save is tried again (for a little over seven seconds), so a reply is
+never paid for twice; a save still failing after that fails the turn ("could not save the reply"). A failure a step
+does not handle itself and that is not a blip (a broken constraint, a bug) is not retried: like a timed-out step, it
+goes to the error queue at once, and the turn is closed as interrupted when its lease runs out. Wolverine logs every
+failed attempt of a message as a warning, whether or not it is retried, and a message that reaches the error queue
+as an error.
 
 **Tools, approvals, model keys and long conversations.**
 
@@ -262,7 +265,7 @@ what is in it first, and leave a room. Once, from the repo root, in this order:
    delete dialogs. Without it the dialogs claim the data is out of backups within N days while your copies keep it. Compose reads `deploy/.env` when it creates the container, so do this before the deploy in the next item (or finish it with `docker compose -f deploy/compose.yaml up -d core`).
 4. **Deploy the sandbox with the core, or before it** (the sandbox protocol is now 2). Against an older sandbox,
    deleting a chat or room cannot remove its workspace: the removal is retried for a day and then goes to the error
-   queue, and the delete dialogs' workspace sizes and the zip download show as unavailable. Once the sandbox is updated,
+   queue (each failed try is logged as a warning, and only the last, as it goes to the error queue, as an error), and the delete dialogs' workspace sizes and the zip download show as unavailable. Once the sandbox is updated,
    deleting the chat or room again starts its erase again (at most once every 24 h 11 min, the length of its retries).
 
 No new volume or database step is needed: the new document types and the chat-closing event are created or read at
