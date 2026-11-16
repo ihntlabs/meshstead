@@ -49,6 +49,29 @@ public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task the_admin_view_says_skills_vary_by_conversation()
+    {
+        var w = await f.SkillWorldAsync();
+        string[] tools = ["skill_view", "skill_manage", "write_file"];
+        await f.CreateAgentAsync(w.Admin, id: "skilled", displayName: "Skilled", tools: tools);
+
+        var blocks = Blocks(await PromptAsync(w.Admin, "skilled"));
+
+        blocks.Select(b => b.Key).ShouldBe(
+            [PlatformPrompt.CoreKey, PlatformPrompt.ToolsKey, PlatformPrompt.WorkspaceKey, PlatformPrompt.ToolResultsKey, PlatformPrompt.SkillsKey]);
+        var skills = blocks[^1];
+        (skills.Key, skills.Title).ShouldBe(("skills", "Skills"));
+        skills.Text.ShouldBe(PlatformPrompt.SkillsPreview(tools));
+        // The block an agent gets, with the sentence in place of the list.
+        skills.Text.ShouldBe(PlatformPrompt.Skills(tools, [])!.Text.Replace("You have no skills here yet.", "Skills available here vary by conversation."));
+        skills.Text.ShouldEndWith("\n\nSkills available here vary by conversation.", Case.Sensitive);
+
+        // Control: an agent without skill_view gets no skills block, even with skill_manage.
+        await f.CreateAgentAsync(w.Admin, id: "manage-only", displayName: "Manage only", tools: ["skill_manage"]);
+        Blocks(await PromptAsync(w.Admin, "manage-only")).Select(b => b.Key).ShouldNotContain(PlatformPrompt.SkillsKey);
+    }
+
+    [Fact]
     public async Task the_examples_are_built_from_what_agents_are_told()
     {
         var family = await f.FamilyAsync();

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Agents;
 using Meshstead.Orgs;
+using Meshstead.Skills;
 using Meshstead.Turns;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
@@ -28,9 +29,13 @@ public static class AgentPlatformPromptEndpoint
         if (agent is null || agent.OrgId != caller.OrgId) return Results.NotFound();
 
         var orgName = (await session.LoadAsync<Organization>(agent.OrgId, ct))?.Name ?? "";
+        IReadOnlyList<PromptBlock> blocks = PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0);
+        // The skills block lists the conversation's skills, so the admin view shows its sentences with a placeholder line.
+        if (agent.Tools.Contains(SkillTools.View))
+            blocks = [.. blocks, new PromptBlock(PlatformPrompt.SkillsKey, "Skills", PlatformPrompt.SkillsPreview(agent.Tools))];
         return Results.Ok(new PlatformPromptView(
             PromptBuilder.NameLine(agent, orgName),
-            PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0),
+            blocks,
             ThisTurnExample + "\n" + PromptBuilder.AnchorExample + "\n\n" + PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]),
             PromptBuilder.ListeningExample));
     }

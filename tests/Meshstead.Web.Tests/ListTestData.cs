@@ -101,6 +101,9 @@ public sealed class SaveGate<T> : IDocumentSessionListener where T : notnull
     /// <summary>How many saves the gate held (2 once it has done its work).</summary>
     public int Held { get { lock (_lock) return _arrivals; } }
 
+    /// <summary>The session of the save that arrived first (it commits first; the second to arrive is the one that loses), or null.</summary>
+    public IDocumentSession? First { get { lock (_lock) return _first; } }
+
     /// <summary>Completes when the first save is being held (so a test can start the second without polling); replaced by <see cref="Arm"/>.</summary>
     public Task FirstHeld { get { lock (_lock) return _firstArrived.Task; } }
 

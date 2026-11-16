@@ -1,5 +1,6 @@
 using Meshstead.Artifacts;
 using Meshstead.Rooms;
+using Meshstead.Skills;
 using Meshstead.Tools;
 
 namespace Meshstead.Web.Tests.Architecture;
@@ -35,6 +36,10 @@ public class ReadPathTests
             "A workspace's taint is read only through Workspaces, which every sandbox tool goes through."),
         new(typeof(WorkspaceCheckpoint), typeof(CheckpointStore), StoreReads.AnyRead,
             "Checkpoint records are read only through CheckpointStore, which decides who may see, undo and redo them."),
+        new(typeof(Skill), typeof(SkillStore), StoreReads.AnyRead,
+            "Skills are read only through SkillStore, which applies SkillReach."),
+        new(typeof(SkillVersion), typeof(SkillStore), StoreReads.AnyRead,
+            "Skills are read only through SkillStore, which applies SkillReach."),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));
@@ -70,6 +75,67 @@ public class ReadPathTests
             ArchitectureModel.Find(rule.AllowedReader);
         }
     }
+
+    public static TheoryData<string> DeclarativelyGuarded() => new(typeof(Skill).Name, typeof(SkillVersion).Name);
+
+    [Theory]
+    [MemberData(nameof(DeclarativelyGuarded))]
+    public void a_guarded_document_is_never_loaded_by_a_wolverine_attribute(string document)
+    {
+        // [Entity], [Aggregate], [ReadAggregate] and their kin load in Wolverine's generated code, which no scan of the compiled
+        // assemblies sees (the generated handlers are built at run time). So the declaration is what is checked: no parameter of
+        // a document that is read only through its store carries a Wolverine persistence attribute.
+        var type = Rules.Single(r => r.Name == document).Document;
+        WolverineLoadedParameters(type).ShouldBeEmpty(
+            $"{type.Name} is read only through its store; never ask Wolverine to load it for a parameter ([Entity], [Aggregate], ...):\n");
+    }
+
+    [Fact]
+    public void the_wolverine_attribute_scan_sees_a_declarative_load()
+    {
+        // The control for the check above: a document that IS loaded this way (DeleteProviderEndpoint's [Entity]) is found,
+        // so an empty answer for the skills means something.
+        WolverineLoadedParameters(typeof(Meshstead.Providers.StoredProvider)).ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public void the_scan_flags_the_persistence_attributes_and_not_not_body()
+    {
+        // [NotBody] marks a parameter a Load supplies (one that called the store), which is the house template, not a load: the
+        // scan must not flag it. Every attribute that makes Wolverine load a document must be flagged.
+        Type[] loads =
+        [
+            typeof(Wolverine.Persistence.EntityAttribute), typeof(Wolverine.Persistence.AllAttribute),
+            typeof(Wolverine.Persistence.FirstOrDefaultAttribute), typeof(Wolverine.Persistence.QueryableAttribute),
+            typeof(Wolverine.Marten.ReadAggregateAttribute), typeof(Wolverine.Marten.WriteAggregateAttribute),
+            typeof(Wolverine.Http.Marten.AggregateAttribute), typeof(Wolverine.Http.Marten.DocumentAttribute),
+        ];
+        loads.Where(t => !LoadsADocument(t)).ShouldBeEmpty();
+        LoadsADocument(typeof(Wolverine.Http.NotBodyAttribute)).ShouldBeFalse();
+    }
+
+    // Wolverine's persistence attributes: those that load a document for a parameter (Entity, All, FirstOrDefault, Queryable, the
+    // aggregate and document ones). Not Wolverine.Http's [NotBody] and the like, which load nothing.
+    private static readonly string[] PersistenceNamespaces = ["Wolverine.Persistence", "Wolverine.Marten", "Wolverine.Http.Marten"];
+
+    private static bool LoadsADocument(Type attribute) =>
+        attribute.Namespace is { } ns && PersistenceNamespaces.Any(p => ns == p || ns.StartsWith(p + ".", StringComparison.Ordinal));
+
+    // The parameters in the product assemblies whose type is, or holds, the document and that carry a Wolverine persistence attribute.
+    private static List<string> WolverineLoadedParameters(Type document) =>
+        ArchitectureModel.Assemblies
+            .SelectMany(a => a.GetTypes())
+            .SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
+            .SelectMany(m => m.GetParameters().Select(p => (Method: m, Parameter: p)))
+            .Where(x => Mentions(x.Parameter.ParameterType, document)
+                && x.Parameter.GetCustomAttributes(inherit: false).Any(a => LoadsADocument(a.GetType())))
+            .Select(x => $"{x.Method.DeclaringType?.FullName}.{x.Method.Name}({x.Parameter.Name})")
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+    private static bool Mentions(Type type, Type document) =>
+        type == document || (type.IsGenericType && type.GetGenericArguments().Any(a => Mentions(a, document))) || (type.HasElementType && Mentions(type.GetElementType()!, document));
 
     [Fact]
     public void every_store_read_names_a_concrete_document_type()

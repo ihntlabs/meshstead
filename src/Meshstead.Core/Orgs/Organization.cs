@@ -16,6 +16,9 @@ public sealed class Organization
     /// the agent itself would not show that workspace to a guest.
     /// </summary>
     public bool GuestsSeeEarlierFiles { get; set; }
+
+    /// <summary>Whether no agent reviews its conversations to improve its skills. Off (reviewing) unless an admin turns it off.</summary>
+    public bool SkillReviewOff { get; set; }
 }
 
 public sealed class TagRuleDoc

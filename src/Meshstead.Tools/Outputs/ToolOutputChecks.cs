@@ -4,6 +4,7 @@ using System.Text.Json;
 using Meshstead.Artifacts;
 using Meshstead.Messages;
 using Meshstead.Rooms;
+using Meshstead.Skills;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -37,7 +38,10 @@ public static class ToolOutputChecks
     /// place among the first <see cref="ArtifactSettings.MaxFilesPerTurn"/> shown on this result. One that passes becomes a
     /// file part, in order. One that fails has its bytes deleted and adds a line to the notes. An id named again on the same
     /// result is the same file: it is skipped, neither counted nor deleted. An id that already names a file (a part shown
-    /// earlier, in any thread) is not shown and not deleted, and the model is told. Never throws, except when cancelled.
+    /// earlier, in any thread) is not shown and not deleted, and the model is told. A <see cref="SkillChangeOutput"/> becomes a
+    /// skill-change part (<see cref="SkillChangePartAsync"/>) only on <c>skill_manage</c>'s result; from any other tool it is an output of
+    /// a kind this server doesn't know (Ruling 20: only skill_manage puts a skill change in a turn). Never throws, except when
+    /// cancelled.
     /// </summary>
     public static async Task<(List<PartOutput> Parts, string Notes)> CheckAsync(IReadOnlyList<ToolOutput> outputs, ExecuteTool cmd,
         ToolDefinition tool, IServiceProvider services, CancellationToken ct)
@@ -59,6 +63,11 @@ public static class ToolOutputChecks
 
         foreach (var output in outputs)
         {
+            if (output is SkillChangeOutput change && tool.Name == SkillTools.Manage)
+            {
+                if (await SkillChangePartAsync(change, services, ct) is { } notice) parts.Add(notice);
+                continue;
+            }
             if (output is not FileOutput file)
             {
                 notes.Add(UnknownKind);
@@ -113,6 +122,17 @@ public static class ToolOutputChecks
         }
 
         return (parts, string.Join("\n", notes));
+    }
+
+    /// <summary>
+    /// The notice for a change <c>skill_manage</c> made: its version, read through <see cref="SkillStore.ChangeAsync"/>, as a part of kind
+    /// <see cref="TurnPartKinds.SkillChange"/> whose summary is the notice sentence. Null when the change is not stored.
+    /// </summary>
+    private static async Task<PartOutput?> SkillChangePartAsync(SkillChangeOutput change, IServiceProvider services, CancellationToken ct)
+    {
+        if (await services.GetRequiredService<SkillStore>().ChangeAsync(change.ChangeId, ct) is not { } version) return null;
+        return new PartOutput("sc-" + version.Id.ToString("N"), TurnPartKinds.SkillChange, TurnPartKinds.SkillChangeVersion,
+            SkillChangePartData.Summary(version.Kind, version.Name), SkillChangePartData.Of(version).ToJson());
     }
 
     /// <summary>

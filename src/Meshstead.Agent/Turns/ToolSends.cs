@@ -42,4 +42,16 @@ public static class ToolSends
 
     /// <summary>Whether the turn has read something narrower than its room: its record's steps, or the step being decided.</summary>
     public static bool ReadPrivate(TurnRecord record, bool step = false) => record.ReadPrivate || step;
+
+    /// <summary>
+    /// Whether the turn has read content from outside (<see cref="ExecuteTool.ReadOutside"/>, skills plan Ruling 25): a
+    /// step of this turn (<paramref name="turn"/>; an earlier turn's never counts) holds a result, of any outcome, of a call to a tool
+    /// whose definition <see cref="Meshstead.Tools.ToolDefinition.BringsOutsideContent"/>. A call still running has no result yet.
+    /// </summary>
+    public static bool ReadOutside(IEnumerable<TurnStepRecord> steps, TurnId turn, Meshstead.Tools.IToolCatalog catalog)
+    {
+        var outside = catalog.All.Where(t => t.BringsOutsideContent).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
+        return steps.Where(s => s.TurnId == turn.Value).SelectMany(s => s.Calls)
+            .Any(c => c.State == StepCallState.Done && outside.Contains(c.Tool));
+    }
 }

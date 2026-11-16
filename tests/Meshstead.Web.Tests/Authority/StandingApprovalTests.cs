@@ -892,15 +892,16 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         {
             var room = (await session.LoadAsync<Room>(fam.G))!;
             room.People = [.. room.People.Where(p => p != fam.Jeff)];
-            room.Name = "Surprise party 7171";
+            // Words no id, time or number in the answer can hold (a digit marker could turn up in a random id).
+            room.Name = "Surprise party for the neighbours";
             session.Store(room);
             await session.SaveChangesAsync();
         }
 
         var mine = await MineAsync(fam.Jeff);
+        mine.GetRawText().ShouldNotContain("Surprise party");
         var rule = mine.GetProperty("active").EnumerateArray().Single();
         (Text(rule, "id"), Text(rule, "where")).ShouldBe((list.ToString(), "A room"));
-        mine.GetRawText().ShouldNotContain("7171");
     }
 
     [Fact]

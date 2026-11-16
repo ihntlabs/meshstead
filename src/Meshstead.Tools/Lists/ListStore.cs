@@ -1,6 +1,4 @@
-using System.Data.Common;
 using System.Text;
-using JasperFx;
 using Marten;
 using Meshstead.Orgs;
 
@@ -231,26 +229,12 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
                 await session.SaveChangesAsync(ct);
                 return change;
             }
-            catch (Exception e) when (IsLostRace(e))
+            // The list's version moved on, or the unique index on (org, scope, name) refused a second list of the same name.
+            catch (Exception e) when (StoreRaces.IsLostRace(e))
             {
                 if (n == WriteAttempts) return ListChange.Of(ListChangeKind.Busy, change.List);
             }
         }
-    }
-
-    /// <summary>
-    /// A write that lost to another: the list's version moved on (optimistic concurrency), or the unique index on
-    /// (org, scope, name) refused a second list of the same name.
-    /// </summary>
-    private static bool IsLostRace(Exception e)
-    {
-        for (Exception? x = e; x is not null; x = x.InnerException)
-        {
-            if (x is ConcurrencyException) return true;
-            if (x is DbException { SqlState: "23505" }) return true;
-            if (x is AggregateException agg && agg.InnerExceptions.Any(IsLostRace)) return true;
-        }
-        return false;
     }
 
     private async Task<(OrgSnapshot Org, IReadOnlyList<SharedList> Lists)> LoadVisibleAsync(TurnContext ctx, CancellationToken ct)

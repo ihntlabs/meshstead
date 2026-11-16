@@ -16,7 +16,8 @@ public static class ToolsServices
     /// one of the secrets it won't send (<see cref="SandboxTokenSecret"/>). And the list tools
     /// (<c>list_read</c>, <c>list_add</c>, <c>list_done</c>, <c>list_clear</c>) with their <see cref="ListStore"/>, scoped,
     /// which needs a Marten session and an <see cref="Meshstead.Orgs.IOrgSnapshotSource"/> from the host. And
-    /// <c>artifact_read</c>, always, with its <see cref="ArtifactStore"/>, scoped, where a result too long for the prompt is kept.
+    /// <c>artifact_read</c>, always, with its <see cref="ArtifactStore"/>, scoped, where a result too long for the prompt is kept. And
+    /// <c>skill_view</c> and <c>skill_manage</c>, always; their <c>SkillStore</c> comes from the host.
     /// Binds <see cref="SandboxOptions"/> from <c>Meshstead:Sandbox</c>. With a <c>Url</c> there, <see cref="ISandboxClient"/>
     /// is a <see cref="SandboxClient"/> and the sandbox tools (<c>terminal</c>, <c>execute_code</c>, <c>read_file</c>, <c>write_file</c>, <c>list_files</c>, <c>share_file</c>) are registered; without one it is a client that says the
     /// sandbox isn't set up, and no sandbox tool exists for an admin to tick.
@@ -49,6 +50,10 @@ public static class ToolsServices
 
         services.AddScoped<ArtifactStore>();
         services.AddSingleton<ITool, ArtifactReadTool>();
+
+        // The skill tools, always (an admin ticks them per agent). Their SkillStore is registered by the host, scoped.
+        services.AddSingleton<ITool, SkillViewTool>();
+        services.AddSingleton<ITool, SkillManageTool>();
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))

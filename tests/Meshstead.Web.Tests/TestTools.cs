@@ -36,10 +36,11 @@ public sealed class TestTools
     public EchoWriteTool EchoWrite { get; } = new();
     public FakeSearchTool FakeSearch { get; } = new();
     public FileTool Files { get; } = new();
+    public SkillChangeTool SkillChange { get; } = new();
 
     public IEnumerable<ITool> All =>
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
-            Long, LongAsk, Held, EchoWrite, FakeSearch, Files];
+            Long, LongAsk, Held, EchoWrite, FakeSearch, Files, SkillChange];
 
     /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
     public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
@@ -76,13 +77,16 @@ public sealed class TestTools
         LongAsk.Gate.Reset();
         Held.Gate.Reset();
         Files.Reset();
+        SkillChange.ChangeId = Guid.Empty;
     }
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
 
-    public abstract class TestTool(string name, ToolEffect effect, string schema = NoArgs, TimeSpan? timeout = null, bool providesAddresses = false) : ITool
+    public abstract class TestTool(string name, ToolEffect effect, string schema = NoArgs, TimeSpan? timeout = null, bool providesAddresses = false,
+        bool bringsOutsideContent = false) : ITool
     {
-        public ToolDefinition Definition { get; } = new(name, $"{name}, for tests.", schema, effect, timeout ?? TimeSpan.FromSeconds(10), providesAddresses);
+        public ToolDefinition Definition { get; } = new(name, $"{name}, for tests.", schema, effect, timeout ?? TimeSpan.FromSeconds(10), providesAddresses,
+            bringsOutsideContent);
 
         public virtual Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
             Task.FromResult<ApprovalNeed?>(null);
@@ -242,12 +246,13 @@ public sealed class TestTools
     }
 
     /// <summary>
-    /// Read, and a source of addresses (<see cref="ToolDefinition.ProvidesAddresses"/>), as a search would be. Takes
+    /// Read, and a source of addresses (<see cref="ToolDefinition.ProvidesAddresses"/>) and of outside content
+    /// (<see cref="ToolDefinition.BringsOutsideContent"/>), as a search would be. Takes
     /// <c>{ "query": string }</c> and returns <see cref="Results"/> whatever its arguments: it never repeats what it was
     /// given, so an address in its result is one the model could not have put there. Counts its runs.
     /// </summary>
     public sealed class FakeSearchTool() : TestTool("fake_search", ToolEffect.Read,
-        """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}""", providesAddresses: true)
+        """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}""", providesAddresses: true, bringsOutsideContent: true)
     {
         // http, not the brief's https: the test host's web (TestWebFetch) is plain HTTP, and could not serve the page.
         public const string Results = "Results: http://a.example/post";
@@ -261,6 +266,18 @@ public sealed class TestTools
             LastArguments = call.ArgumentsJson;
             return Task.FromResult(ToolResult.Ok(Results, Room(ctx)));
         }
+    }
+
+    /// <summary>
+    /// Read. Succeeds, scoped to the room, proposing a <see cref="SkillChangeOutput"/> for <see cref="ChangeId"/>: a tool that is not
+    /// <c>skill_manage</c> claiming to have changed a skill.
+    /// </summary>
+    public sealed class SkillChangeTool() : TestTool("skill_change_tool", ToolEffect.Read)
+    {
+        public Guid ChangeId;
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult(ToolResult.Ok("changed a skill", Room(ctx)) with { Outputs = [new SkillChangeOutput(ChangeId)] });
     }
 
     /// <summary>Write, needing no approval. Returns its <c>text</c> argument, scoped to the room. Counts its runs.</summary>

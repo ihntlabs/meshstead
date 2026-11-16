@@ -10,9 +10,13 @@ public enum ToolOutcome { Succeeded, Failed, Refused, Denied }
 /// <see cref="ProvidesAddresses"/>: the tool brings addresses in from outside (a page it read, a search), so an address in
 /// what it returned counts as one the turn has seen (<c>UrlProvenance</c>). It is the only thing that makes a tool's results
 /// a source: a tool that only repeats what the model gave it never sets it.
+/// <see cref="BringsOutsideContent"/>: what the tool returns comes from outside the household (a web page, a search; later mail, a
+/// calendar, a plugin), so a turn that has read one of its results saves no skill for the rest of the turn (skills plan, Ruling 25).
+/// A tool that sets <see cref="ProvidesAddresses"/> sets this too. A tool whose results come from the agent's own workspace or
+/// commands does not.
 /// </summary>
 public sealed record ToolDefinition(string Name, string Description, string ParametersSchema, ToolEffect Effect, TimeSpan Timeout,
-    bool ProvidesAddresses = false);
+    bool ProvidesAddresses = false, bool BringsOutsideContent = false);
 
 /// <summary>
 /// Where an ordinary tool ends and a long one begins. A long tool (a command, say) is given a budget per call from its
@@ -61,6 +65,12 @@ public abstract record ToolOutput;
 /// not shown it (it can only narrow the result's visibility, never widen it).
 /// </summary>
 public sealed record FileOutput(string ArtifactId, string Title, bool WrittenWithoutGuest = false) : ToolOutput;
+
+/// <summary>
+/// A change to a skill that the call made, by the id of the version it wrote. Only <c>skill_manage</c>'s is shown (as a
+/// <c>skill-change</c> part, the in-turn notice); from any other tool it is an output of a kind this server doesn't know.
+/// </summary>
+public sealed record SkillChangeOutput(Guid ChangeId) : ToolOutput;
 
 /// <summary>
 /// Why a call must be approved before it runs, and what it acts on. <see cref="Target"/> is the scope of

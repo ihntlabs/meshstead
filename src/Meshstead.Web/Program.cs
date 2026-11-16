@@ -9,6 +9,8 @@ using JasperFx;
 using JasperFx.Core;
 using JasperFx.CodeGeneration;
 using Marten;
+using Marten.Schema;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Meshstead.Artifacts;
@@ -19,6 +21,7 @@ using JasperFx.Events;
 using JasperFx.Events.Projections;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Skills;
 using Meshstead.Tools;
 using Meshstead.Turns;
 using Meshstead.Web;
@@ -99,6 +102,9 @@ builder.Services.AddSingleton(backupSettings);
 builder.Services.AddScoped<Meshstead.Web.Lifecycle.ThreadEraser>();
 // The files shared into chats, read only through here (visibility and the thread checked on every read).
 builder.Services.AddScoped<ChatArtifactStore>();
+// Skills, read only through here (SkillReach decides what a conversation may use). No skill ships in the image yet.
+builder.Services.AddScoped<SkillStore>();
+builder.Services.TryAddSingleton<IBundledSkills, NoBundledSkills>();
 // When a long thread is summarised; provider and model default to the agent's own.
 builder.Services.AddSingleton(_ =>
 {
@@ -195,6 +201,13 @@ builder.Services.AddMarten(sp =>
         // an undo stamping the same record must not lose each other's write (CheckpointStore retries the loser).
         opts.Schema.For<WorkspaceCheckpoint>().Index(c => c.ThreadId).Index(c => c.Workspace).UseOptimisticConcurrency(true);
         opts.Schema.For<StoredProvider>();
+        // Skills: a small head found by agent; live names are unique within a reach (LiveKey), under a fixed index name so the
+        // conflict handler can tell this violation from any other. A version is found by skill, thread and reach.
+        opts.Schema.For<Skill>()
+            .Index(s => s.Agent)
+            .UniqueIndex(UniqueIndexType.Computed, SkillStore.LiveKeyIndex, s => s.OrgId, s => s.Agent, s => s.LiveKey)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<SkillVersion>().Index(v => v.SkillId).Index(v => v.ThreadId).Index(v => v.Reach);
         // Lists are found by owner (Scope) and name. One owner never has two lists of one name, which is also what
         // turns two first adds at the same moment into one list; and two writes to one list can't lose an item.
         opts.Schema.For<SharedList>()

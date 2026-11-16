@@ -1,5 +1,6 @@
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Skills;
 using Meshstead.Tools;
 
 namespace Meshstead.Core.Tests;
@@ -68,4 +69,39 @@ public class StoredEnumTests
     [InlineData(VisibilityPreset.PrivateByDefault, 1)]
     [InlineData(VisibilityPreset.Roommates, 2)]
     public void visibility_preset_numbers_never_change(VisibilityPreset value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(SkillAuthor.Agent, 0)] // SkillVersion
+    [InlineData(SkillAuthor.Reviewer, 1)]
+    [InlineData(SkillAuthor.Person, 2)]
+    [InlineData(SkillAuthor.Import, 3)]
+    public void skill_author_numbers_never_change(SkillAuthor value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(SkillChangeKind.Created, 0)] // SkillVersion
+    [InlineData(SkillChangeKind.Patched, 1)]
+    [InlineData(SkillChangeKind.FileWritten, 2)]
+    [InlineData(SkillChangeKind.FileRemoved, 3)]
+    [InlineData(SkillChangeKind.Split, 4)]
+    [InlineData(SkillChangeKind.Deleted, 5)]
+    [InlineData(SkillChangeKind.Forked, 6)]
+    [InlineData(SkillChangeKind.Imported, 7)]
+    [InlineData(SkillChangeKind.Shared, 8)]
+    [InlineData(SkillChangeKind.Restored, 9)]
+    public void skill_change_kind_numbers_never_change(SkillChangeKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(SpecificKind.HomePath, 0)] // Skill, SkillVersion
+    [InlineData(SpecificKind.PersonName, 1)]
+    [InlineData(SpecificKind.Email, 2)]
+    [InlineData(SpecificKind.InternalAddress, 3)]
+    [InlineData(SpecificKind.HostName, 4)]
+    [InlineData(SpecificKind.Id, 5)]
+    public void specific_kind_numbers_never_change(SpecificKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(SkillEvidence.Unstated, 0)] // SkillVersion
+    [InlineData(SkillEvidence.AgentConclusion, 1)]
+    [InlineData(SkillEvidence.PersonCorrection, 2)]
+    public void skill_evidence_numbers_never_change(SkillEvidence value, int stored) => ((int)value).ShouldBe(stored);
 }
