@@ -474,12 +474,12 @@ public static partial class PromptBuilder
     /// <summary>
     /// What the harness says of an approved call, or null when nobody approved it (<see cref="StepCall.ApprovedBy"/> is null,
     /// as on every record stored before approvals were kept). Built only from the stored grant and the org's names, never
-    /// from what a tool returned. The name is shown on one line and cut as a mate's is, and is <see cref="Unknown"/> when blank.
+    /// from what a tool returned. The name is shown without format characters (bidi, zero-width), on one line and cut as a mate's is, and is <see cref="Unknown"/> when blank.
     /// </summary>
-    internal static string? ApprovalLine(StepCall call, Func<PersonId, string> name)
+    private static string? ApprovalLine(StepCall call, Func<PersonId, string> name)
     {
         if (call.ApprovedBy is not { } by) return null;
-        var who = Capped(name(new PersonId(by)), AgentDefinition.MaxNameLength) is { Length: > 0 } shown ? shown : Unknown;
+        var who = Capped(WithoutFormatChars(name(new PersonId(by))), AgentDefinition.MaxNameLength) is { Length: > 0 } shown ? shown : Unknown;
         return call.ApprovedMode switch
         {
             ApprovalModes.Turn => $"Approved by {who} for the rest of this reply.",

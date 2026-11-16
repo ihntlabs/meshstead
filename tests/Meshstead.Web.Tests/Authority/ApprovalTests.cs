@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Marten;
 using Microsoft.Extensions.AI;
 using Meshstead.Orgs;
 using Meshstead.Messages;
@@ -745,6 +746,39 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
 
         Tools.Danger.Runs.ShouldBe(1);
         ResultOf(f.Model.Calls[^1], "c1").ShouldStartWith("Approved by Amanda." + Wrapper);
+    }
+
+    /// <summary>
+    /// A step projected before approvals were kept has neither field in its stored document. It loads with both null, and
+    /// the next prompt shows the call as it always did: no line.
+    /// </summary>
+    [Fact]
+    public async Task a_step_stored_before_approvals_were_kept_reads_with_no_line()
+    {
+        var fam = await FamilyAsync();
+        var asked = await AskAsync(fam.Amanda, fam.GThread, "danger_tool");
+        (await DecideAsync(fam.Amanda, fam.GThread, asked, "grant")).ShouldBe(204);
+        var table = $"{f.Host.DocumentStore().Options.DatabaseSchemaName}.mt_doc_turnsteprecord";
+        var id = TurnStepRecord.IdFor(asked.TurnId, 1);
+        await using (var q = f.Query())
+            (await q.QueryAsync<string>($"select data::text from {table} where id = ?", id)).Single().ShouldContain("approvedby", Case.Insensitive);
+
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            foreach (var key in new[] { "Calls", "calls" })
+                s.QueueSqlCommand(
+                    $"update {table} set data = jsonb_set(data, '{{{key}}}', (select jsonb_agg(c - 'ApprovedBy' - 'approvedBy' - 'ApprovedMode' - 'approvedMode') "
+                    + $"from jsonb_array_elements(data->'{key}') c)) where id = ? and data->'{key}' is not null", id);
+            await s.SaveChangesAsync();
+        }
+
+        await using (var q = f.Query())
+            (await q.QueryAsync<string>($"select data::text from {table} where id = ?", id)).Single().ShouldNotContain("approved", Case.Insensitive);
+        var row = await CallRowAsync(asked.TurnId, "c1");
+        (row.ApprovedBy, row.ApprovedMode).ShouldBe(((Guid?)null, (string?)null));
+        f.Model.Reply = _ => "again";
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@jules once more");
+        ResultOf(f.Model.Calls[^1], "c1").ShouldStartWith("<tool_output untrusted=\"true\">\n");
     }
 
     [Fact]

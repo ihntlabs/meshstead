@@ -1641,6 +1641,15 @@ public class PromptBuilderTests
     }
 
     [Fact]
+    public void an_approvers_name_carries_no_bidi_or_zero_width_characters()
+    {
+        // The line is the harness's own voice outside the wrapper: a name cannot reorder it or hide text in it.
+        var prompt = Stepped(WithApprover("\u202EOwner\u200B\u2066x\u2069"), ApprovedDone("c1", "out-1"));
+
+        ResultText(prompt[3]).ShouldBe("Approved by Ownerx.\n" + Wrapped);
+    }
+
+    [Fact]
     public void an_approvers_long_name_is_cut_as_a_mates_is()
     {
         var overlong = new string('n', AgentDefinition.MaxNameLength + 50);
