@@ -49,7 +49,7 @@ One Marten document, with optimistic concurrency and indexes on `(State, NextRun
 | `Schedule`, `TimeZone` | `Once(at)` or `Cron(expr)`; the zone is the owner's at creation, stored |
 | `Instruction` | What the agent does each run, as confirmed on the card. Null: the job posts the script's output, no model |
 | `Check` | Optional: `{ Fetch: up to 3 URLs, Script: text up to 8,000 characters }`, exactly as in the approved call (§5) |
-| `Approvals`, `YoloSince` | **S2.** `ask` (default) or `yolo`, set only on the Jobs page with a step-up, read live (§7) |
+| `OnCard`; `Approvals`, `YoloSince` | `wait` (default) or `skip` (§7C). **S2:** `ask` or `yolo`, set on the Jobs page with a step-up |
 | `ThreadId` | The owner's "Briefs & alerts" chat with that agent, created on first run |
 | `State` | `on`, `paused` (by whom, why), or `done` (a finished one-shot, deleted after 7 days) |
 | `NextRunAt` | UTC, computed by code only |
@@ -227,12 +227,19 @@ the rules and floors are in `2026-11-16-approval-modes-design.md`. Job-specific 
 - **A floor card stops the job** until answered (§4): the Jobs page shows "waiting for you since 02:10", the card's
   `RequestedAt` from the thread's pending approvals. Built first thing in S2; S1's done-when jobs need no writes.
 
+**(C) "If it needs me and I'm not there": `OnCard` = `wait` (default) or `skip`. Decided (default; Jeff can
+override).** Hermes's unattended default is deny: "`deny` blocks the command (the agent must find another path)".
+With `skip`, a card the job's turn would raise (one yolo doesn't cover) is declined at once, not parked: one more
+refusal at the top of the existing chain, beside `SentAway`, answered with the existing declined result ("Jeff isn't
+here, so this wasn't done; carry on without it and say what you skipped"), and the turn moves on
+(`ToolReplies.MoveOnAsync`). The post lists what was skipped. It only narrows, so it is set on the create/edit card
+with no step-up. S1.
+
 ## 8. UI and API (outline)
 
-**The Jobs page** (per person, agent filter): one row per job with the name, agent, schedule in words, next run,
-last run (time, how late, outcome, link to its post), tokens today against the cap, and a state pill (on, paused,
-failing, waiting for you since 02:10, over budget, done, yolo); actions pause or resume, run now, edit in chat,
-approvals mode, delete.
+**The Jobs page** (per person, agent filter): a row per job with name, agent, schedule in words, next run, last run
+(time, lateness, outcome, link), tokens today, and a state pill (on, paused, failing, waiting for you since 02:10,
+over budget, done, yolo); actions pause/resume, run now, edit in chat, approvals mode, delete.
 
 **The API** (Wolverine.HTTP, one endpoint per file; create and update only through chat and the card): `GET
 /api/jobs` (the rows hold what the page shows, not the script text), `POST /api/jobs/{id}/pause`, `POST
@@ -247,23 +254,19 @@ approvals mode, delete.
    Up to 100,000 tokens a day." Approving creates `Cron("0 8 * * 1")` in his zone. At 13:00 UTC the tick claims it;
    the turn runs as Jeff, alone in the audience, and the summary lands in Briefs & alerts. After daylight saving it
    still runs at 8:00 local. Down from 7:50 to 9:40, it runs once at 9:41, "ran 1 h 41 min late".
-2. **Vendor follow-up in 3 days if no reply** (S4, with connections). `schedule_followup`'s card is the approval; it
-   creates a one-shot job whose `followup` check reads the thread structurally. A reply ends it ("They replied;
-   nothing sent"); otherwise the core sends the approved text, keyed by the job, once ever. Deleting it cancels.
+2. **Vendor follow-up in 3 days if no reply** (S4): `schedule_followup`'s card creates a one-shot job whose
+   `followup` check reads the thread structurally and sends the approved text once, keyed by the job, if no reply.
 3. **A 10-minute check with the cheap gate** (S1, no secrets). `Cron("*/10 7-22 * * *")`; the check fetches a public
    advisory feed or product page, and a short script (shown in full on the card) reduces it to the lines that
    matter; the instruction is "Tell me only what changed and matters". The same hash is nothing new: no post, zero
-   tokens, "nothing new · 09:40". A change wakes the model with the output as a `job_check` step (links unseen); if
-   that run fails, the 09:50 run sees the change again. A site outage is "source down", not a fault.
+   tokens, "nothing new · 09:40". A change wakes the model through `job_check` (links unseen); a failed run leaves
+   it for 09:50; a site outage is "source down".
 4. **A one-shot reminder.** "Remind me to defrost the ham on the 24th at 7am" becomes `Once(2026-11-24T07:00,
    America/New_York)`. At 07:00 the turn posts it and the job is `done`. If the model is down, the instruction is
    posted as written after the ladder; a lost run message is closed by the lease and the next attempt runs. In S1
    Jeff sees it only when he opens the app: **it becomes a real reminder with Telegram in S2.**
-5. **The skills reviewer: the same handler shape, not the same mechanism.** It stays as Task 10 designs it, a
-   durable delayed `ReviewSkills(ThreadId, TurnId)`. Like `RunJob` it checks on arrival, claims one document with a
-   version check, throws nothing after the claim, leaves a visible outcome, and records tokens as
-   `ProviderCallRecord`s. It is a delay relative to an event, with no owner, prompt or post, so not a Job; Task 10
-   needs no change. **Decided (Jeff, 2026-11-16).**
+5. **The skills reviewer: the same handler shape, not the same mechanism. Decided (Jeff, 2026-11-16).** It stays
+   Task 10's durable delayed `ReviewSkills`, checking on arrival and claiming one document; it is not a Job.
 
 ## 10. Milestones
 
@@ -283,17 +286,15 @@ approvals mode, delete.
 - **S3, shared-room targets:** `Target`; audience = room members; the card goes to the owner's private chat
   (connections addition 6); a job message starts a turn for the job's agent only. **S4:** `followup`, `new_mail`.
 - **Deferred:** `Ends`; a per-job model override; a digest batcher; a form editor; cadences under 5 minutes; more
-  than one node; jobs created by jobs; "pause all my jobs"; an admin job list; a per-owner token cap.
+  than one node; jobs created by jobs; "pause all my jobs"; an admin job list; a per-owner token cap; a
+  review-before-post hold for shared-room jobs (Claude Tag's), with S3.
 
 ## 11. What can we delete?
 
-- **Our own agent, timer or overlap guard; per-job Wolverine schedules; self-rescheduling chains; Hermes's
-  hourly-gate trick, lock files, ticker and `deliveries.db`.**
-- **Extra checks, answers and ladders.** `followup` and `new_mail` leave S1, and so does a check's "finish" answer,
-  so a check never acts. The backoff formula and a second retry ladder go too: the cron is the retry.
-- **`MadeInCleanTurn`** (a refusal on the existing `ReadOutside` flag replaces it); **S1-unused fields and
-  outcomes:** `Notify`, `Ends`, `Target`, `late`, `skipped-busy`.
-- **Surfaces:** `GET /api/jobs/{id}`, the admin list and its "by <admin> for <owner>" notices, "pause all my jobs",
-  a run-history table, "always allow" for job changes, and a yolo switch on the job card (the Jobs page sets it).
-- **The stored script hash and its mismatch card; the `job_check` per-provider proof and fallback; "the owner's
-  sandbox" for checks; "a failed fetch is the job's own fault"** (source down reuses the outage rule).
+Our own agent, timer or overlap guard; per-job Wolverine schedules and self-rescheduling chains; Hermes's hourly
+gate, lock files, ticker and `deliveries.db`; `followup`, `new_mail` and a check's "finish" answer from S1; the
+backoff formula and a second retry ladder (the cron is the retry); `MadeInCleanTurn` (a refusal on `ReadOutside`
+replaces it); S1-unused `Notify`, `Ends`, `Target`, `late`, `skipped-busy`; `GET /api/jobs/{id}`, the admin list,
+"pause all my jobs", a run-history table, "always allow" for job changes, a yolo switch on the job card; the stored
+script hash and its mismatch card; the `job_check` per-provider proof; "the owner's sandbox" for checks; and "a
+failed fetch is the job's own fault".
