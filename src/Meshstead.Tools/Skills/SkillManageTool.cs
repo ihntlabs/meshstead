@@ -19,12 +19,15 @@ public sealed class SkillManageTool : ITool
     /// Ruling 32: a call from a turn that has read content from outside (<see cref="ToolCallScope.ReadOutside"/>) waits for its
     /// speaker, on a card that says what it would do (<see cref="SkillCommands.CardReason"/>) and shows its arguments. The card is the
     /// speaker's (only they approve; they or an admin may deny), and it offers no "for this reply" and no "always": a person sees
-    /// every such change before it is kept. A call whose arguments won't do asks nobody and fails with its own sentence.
+    /// every such change before it is kept. Nobody is asked about a call the store refuses whatever a person says: one whose
+    /// arguments won't do, or one from a turn that read something private outside the speaker's own private room (Ruling 1). It
+    /// runs, and fails with the store's own sentence, its result narrowed as any such refusal's is.
     /// </summary>
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var scope = services.GetRequiredService<ToolCallScope>();
-        var reason = scope.ReadOutside ? SkillCommands.CardReason(call.ArgumentsJson) : null;
+        var refusedAnyway = scope.ReadPrivate && SkillUse.Of(ctx).PrivatePerson is null;
+        var reason = scope.ReadOutside && !refusedAnyway ? SkillCommands.CardReason(call.ArgumentsJson) : null;
         return Task.FromResult(reason is null ? null : new ApprovalNeed(reason, Scope.Person(ctx.Speaker)));
     }
 

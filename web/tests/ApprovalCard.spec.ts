@@ -1,6 +1,7 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import ApprovalCard from '@/features/chat/components/ApprovalCard.vue'
+import { textSize, visible } from '@/features/chat/lib/approvalArguments'
 
 const a = {
   turnId: 'u1',
@@ -151,5 +152,93 @@ describe('ApprovalCard', () => {
     const wrapper = mount(ApprovalCard, { props: { approval: { ...a, canApprove: false, canDeny: false, listening: true }, agentName: 'Jules' } })
     expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Send away Jules'])
     expect(wrapper.text()).toContain('Waiting for Jeff or an admin to decide.')
+  })
+
+  // Skills plan, Ruling 32: a skill save after outside content is approved by a person who reads what it would save.
+  const skillCard = (args: object) => ({
+    ...a,
+    tool: 'skill_manage',
+    target: 'person' as const,
+    ownerName: 'Member A',
+    arguments: JSON.stringify(args),
+    reason: 'Save a new skill “deploy-checks”, described as “Before a deploy”, with steps of 18 characters, 2 lines, shown below.\nIt asked for this after reading a web page or other outside content in this reply, so check the details below before you approve.',
+  })
+
+  it('a_skill_save_card_shows_its_steps_as_text_with_their_size', () => {
+    const w = mount(ApprovalCard, {
+      props: { approval: skillCard({ action: 'create', name: 'deploy-checks', description: 'Before a deploy', body: '1. Build.\n2. Ship.' }), agentName: 'Helper' },
+    })
+    const body = w.get('[data-skill-text="body"]')
+    expect(body.get('[data-size]').text()).toBe('Steps · 18 characters, 2 lines')
+    expect(body.get('pre').text()).toBe('1. Build.\n2. Ship.')
+    expect(body.get('pre').classes()).toContain('whitespace-pre-wrap')
+    // The rest of the arguments are still shown, without the steps; nothing reads as an escaped line break.
+    const rest = w.get('[data-arguments]').text()
+    expect(rest).toContain('"name": "deploy-checks"')
+    expect(rest).not.toContain('Build')
+    expect(w.text()).not.toContain('\\n')
+  })
+
+  it('a_patch_card_shows_what_it_replaces_and_with_what', () => {
+    const w = mount(ApprovalCard, {
+      props: { approval: skillCard({ action: 'patch', name: 'deploy-checks', find: '2. Ship.', replace: '2. Test.\n3. Ship.' }), agentName: 'Helper' },
+    })
+    expect(w.findAll('[data-skill-text]').map((s) => s.attributes('data-skill-text'))).toEqual(['find', 'replace'])
+    expect(w.get('[data-skill-text="find"] [data-size]').text()).toBe('Text it replaces · 8 characters, 1 line')
+    expect(w.get('[data-skill-text="replace"] [data-size]').text()).toBe('New text · 17 characters, 2 lines')
+    expect(w.get('[data-skill-text="replace"] pre').text()).toBe('2. Test.\n3. Ship.')
+  })
+
+  it('a_file_and_a_note_are_shown_as_text_too', () => {
+    const file = mount(ApprovalCard, {
+      props: { approval: skillCard({ action: 'write_file', name: 'deploy-checks', path: 'references/notes.md', content: 'a\nb' }), agentName: 'Helper' },
+    })
+    expect(file.get('[data-skill-text="content"] [data-size]').text()).toBe('File content · 3 characters, 2 lines')
+    const split = mount(ApprovalCard, {
+      props: { approval: skillCard({ action: 'split', name: 'deploy-checks', body: '1. Build.', note: 'host x' }), agentName: 'Helper' },
+    })
+    expect(split.findAll('[data-skill-text]').map((s) => s.attributes('data-skill-text'))).toEqual(['body', 'note'])
+    expect(split.get('[data-skill-text="note"] [data-size]').text()).toBe('Note for this conversation · 6 characters, 1 line')
+  })
+
+  it('a_skill_card_with_no_text_to_read_and_every_other_tool_keep_the_json_block', () => {
+    const del = mount(ApprovalCard, { props: { approval: skillCard({ action: 'delete', name: 'deploy-checks' }), agentName: 'Helper' } })
+    expect(del.find('[data-skill-text]').exists()).toBe(false)
+    expect(del.get('[data-arguments]').text()).toBe('{\n  "action": "delete",\n  "name": "deploy-checks"\n}')
+    // Another tool's body field is that tool's business: shown as JSON, as always.
+    const other = mount(ApprovalCard, { props: { approval: { ...a, arguments: JSON.stringify({ body: 'x\ny' }) }, agentName: 'Helper' } })
+    expect(other.find('[data-skill-text]').exists()).toBe(false)
+    expect(other.get('pre').text()).toBe('{\n  "body": "x\\ny"\n}')
+  })
+
+  it('the_text_of_a_skill_card_is_never_html', () => {
+    const w = mount(ApprovalCard, { props: { approval: skillCard({ action: 'create', name: 'x', description: 'd', body: '<b>bold</b><script>1</script>' }), agentName: 'Helper' } })
+    const pre = w.get('[data-skill-text="body"] pre')
+    expect(pre.text()).toBe('<b>bold</b><script>1</script>')
+    expect(pre.find('b').exists()).toBe(false)
+    expect(pre.html()).toContain('&lt;b&gt;')
+  })
+
+  it('invisible_and_reordering_characters_are_written_out_on_every_card', () => {
+    // A right-to-left override, a zero-width space and a line separator, in a list's name and in a skill's steps.
+    const hidden = 'Shop\u202Eping\u200B\u2028end'
+    const list = mount(ApprovalCard, { props: { approval: { ...a, arguments: JSON.stringify({ name: hidden }) }, agentName: 'Helper' } })
+    const shown = list.get('pre').text()
+    expect(shown).toBe('{\n  "name": "Shop\\u202Eping\\u200B\\u2028end"\n}')
+    for (const c of ['\u202E', '\u200B', '\u2028']) expect(shown).not.toContain(c)
+
+    const skill = mount(ApprovalCard, { props: { approval: skillCard({ action: 'create', name: 'x', description: 'd', body: hidden }), agentName: 'Helper' } })
+    expect(skill.get('[data-skill-text="body"] pre').text()).toBe('Shop\\u202Eping\\u200B\\u2028end')
+    // Its size is of what was sent, not of what is written out.
+    expect(skill.get('[data-skill-text="body"] [data-size]').text()).toBe('Steps · 14 characters, 1 line')
+    // Control: ordinary text, tabs and line breaks are left as they are.
+    expect(visible('a\tb\nc')).toBe('a\tb\nc')
+  })
+
+  it('a_size_counts_as_the_server_does', () => {
+    expect(textSize('')).toBe('0 characters, 0 lines')
+    expect(textSize('\u{1F600}')).toBe('1 character, 1 line')
+    expect(textSize('a\r\nb\rc\nd')).toBe('8 characters, 4 lines')
+    expect(textSize('x'.repeat(4812))).toBe('4,812 characters, 1 line')
   })
 })

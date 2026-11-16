@@ -88,10 +88,13 @@ public static class SkillCommands
 
     /// <summary>
     /// What the card of a <c>skill_manage</c> call made after outside content says (Ruling 32): one line built here saying what the
-    /// call would do, then <see cref="SkillCopy.CardWhy"/>. Null when the call's arguments won't do (no action it knows, or a field
-    /// the action needs is missing): such a call asks nobody and fails with its own sentence. The name, description and path are
-    /// the model's text, so each is put on one line, without invisible format characters, and capped: none can make a line of its
-    /// own on the card. The body, a file's content and a note are not repeated here: the card shows the call's arguments as data.
+    /// call would do and how much there is to read, then <see cref="SkillCopy.CardWhy"/>. Null when the call's arguments won't do:
+    /// no action it knows, a field the action needs missing, or any of the store's own argument checks (a name or new name that
+    /// breaks the name rule, a description that is not one line of up to 200 characters, an illegal path, a patch that changes
+    /// nothing or gives "find" and "body" together). Such a call asks nobody and fails with the store's sentence. The name,
+    /// description and path are the model's text, so each goes through <see cref="SkillCopy.CardField"/>: none can make a line, or
+    /// close a quotation, of its own. The body, a file's content, find, replace and a note are only measured here; the card
+    /// shows them below.
     /// </summary>
     public static string? CardReason(string argumentsJson)
     {
@@ -100,16 +103,30 @@ public static class SkillCommands
         if (args is null || action is null || !Needed.TryGetValue(action, out var needed)) return null;
         if (needed.Any(f => args.Text(f) is null)) return null;
 
+        string Given(string field) => args.Text(field)!;
+        var name = Given("name");
+        // The store's own argument checks, as each of its writes makes them (SkillStore.CreateAsync and the rest).
+        var invalid = action switch
+        {
+            "create" => SkillStore.NameRefusal(name) ?? SkillStore.DescriptionRefusal(Given("description")),
+            "patch" => SkillStore.NameRefusal(name) ?? SkillStore.PatchRefusal(args.Text("find"), args.Text("replace"), args.Text("body"),
+                args.Text("description"), args.Text("new_name")),
+            "write_file" or "remove_file" => SkillStore.NameRefusal(name) ?? SkillStore.PathRefusal(Given("path")),
+            _ => SkillStore.NameRefusal(name),
+        };
+        if (invalid is not null) return null;
+
         string? Field(string field, int max) => args.Text(field) is { } text ? SkillCopy.CardField(text, max) : null;
-        var name = Field("name", SkillLimits.MaxNameChars)!;
+        var shown = Field("name", SkillLimits.MaxNameChars)!;
         var what = action switch
         {
-            "create" => SkillCopy.CardCreate(name, Field("description", SkillLimits.MaxDescriptionChars)!),
-            "patch" => SkillCopy.CardPatch(name, Field("new_name", SkillLimits.MaxNameChars), Field("description", SkillLimits.MaxDescriptionChars)),
-            "write_file" => SkillCopy.CardWriteFile(name, Field("path", SkillLimits.MaxPathChars)!),
-            "remove_file" => SkillCopy.CardRemoveFile(name, Field("path", SkillLimits.MaxPathChars)!),
-            "split" => SkillCopy.CardSplit(name),
-            _ => SkillCopy.CardDelete(name),
+            "create" => SkillCopy.CardCreate(shown, Field("description", SkillLimits.MaxDescriptionChars)!, Given("body")),
+            "patch" => SkillCopy.CardPatch(shown, Field("new_name", SkillLimits.MaxNameChars), Field("description", SkillLimits.MaxDescriptionChars),
+                args.Text("body"), args.Text("find"), args.Text("replace")),
+            "write_file" => SkillCopy.CardWriteFile(shown, Field("path", SkillLimits.MaxPathChars)!, Given("content")),
+            "remove_file" => SkillCopy.CardRemoveFile(shown, Field("path", SkillLimits.MaxPathChars)!),
+            "split" => SkillCopy.CardSplit(shown, Given("body"), Given("note")),
+            _ => SkillCopy.CardDelete(shown),
         };
         return what + "\n" + SkillCopy.CardWhy;
     }

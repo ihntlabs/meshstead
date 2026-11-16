@@ -685,7 +685,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
             case "outside":
                 write = write with { ReadOutside = true };
                 json = """{"action":"create","name":"new-steps","description":"d","body":"b"}""";
-                expected = "This turn read content from outside (such as a web page), so it can't save or change a skill. Go on with the task; the person can ask for the skill in a new message.";
+                expected = "This turn read content from outside (such as a web page), so a skill change needs a person's approval first, and this one has none. Nothing was saved; go on with the task.";
                 break;
             case "lone-surrogate":
                 // Valid JSON whose string is not text (half of a pair): the arguments can't be read.

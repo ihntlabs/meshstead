@@ -70,27 +70,38 @@ public static class SkillCopy
     public const string ChangedWhileSaving = "The skill changed while this was being saved. Read it again with skill_view and send the change again.";
 
     /// <summary>
-    /// Ruling 25: a write from a turn that has read content from outside, which nobody approved. Since Ruling 32 the tool asks a
-    /// person instead, so this is the store's backstop: no write path of today's reaches it unapproved.
+    /// Ruling 25, kept by Ruling 32 as the store's defence in depth: a write from a turn that has read content from outside, which
+    /// nobody approved. The tool asks a person first, so no write path of today's reaches it; a direct test pins it.
     /// </summary>
     public const string ReadOutside =
-        "This turn read content from outside (such as a web page), so it can't save or change a skill. Go on with the task; the person can ask for the skill in a new message.";
+        "This turn read content from outside (such as a web page), so a skill change needs a person's approval first, and this one has none. Nothing was saved; go on with the task.";
 
-    // ---- the card of a save after outside content (Ruling 32): what it would do, then why it asks ----
+    // ---- the card of a save after outside content (Ruling 32): what it would do and how much there is to read, then why it asks ----
 
-    public static string CardCreate(string name, string description) => $"Save a new skill “{name}”, described as “{description}”.";
+    public static string CardCreate(string name, string description, string body) =>
+        $"Save a new skill “{name}”, described as “{description}”, with steps of {Size(body)}, shown below.";
 
-    public static string CardPatch(string name, string? newName, string? description) =>
-        $"Change the skill “{name}”"
-        + (newName is null ? "" : $", renaming it “{newName}”")
-        + (description is null ? "" : $", with the description “{description}”")
-        + ".";
+    /// <summary>
+    /// A patch says each thing it changes: the name, the description, and all of the steps or one passage of them (how much is
+    /// replaced, and with how much).
+    /// </summary>
+    public static string CardPatch(string name, string? newName, string? description, string? body, string? find, string? replace)
+    {
+        var parts = new List<string>();
+        if (newName is not null) parts.Add($"rename it “{newName}”");
+        if (description is not null) parts.Add($"change its description to “{description}”");
+        if (body is not null) parts.Add($"replace all of its steps with steps of {Size(body)}, shown below");
+        if (find is not null) parts.Add($"replace a passage of its steps ({Size(find)}) with new text ({Size(replace ?? "")}), both shown below");
+        return $"Change the skill “{name}”: {Joined(parts)}.";
+    }
 
-    public static string CardWriteFile(string name, string path) => $"Add or replace the file “{path}” in the skill “{name}”.";
+    public static string CardWriteFile(string name, string path, string content) =>
+        $"Add or replace the file “{path}” in the skill “{name}”, with content of {Size(content)}, shown below.";
 
     public static string CardRemoveFile(string name, string path) => $"Remove the file “{path}” from the skill “{name}”.";
 
-    public static string CardSplit(string name) => $"Split the skill “{name}” into its general steps and a note for this conversation.";
+    public static string CardSplit(string name, string body, string note) =>
+        $"Split the skill “{name}” into general steps of {Size(body)} and a note for this conversation of {Size(note)}, both shown below.";
 
     public static string CardDelete(string name) => $"Delete the skill “{name}”.";
 
@@ -99,9 +110,23 @@ public static class SkillCopy
         "It asked for this after reading a web page or other outside content in this reply, so check the details below before you approve.";
 
     /// <summary>
+    /// How much there is to read: <c>4,812 characters, 38 lines</c>. Characters are Unicode scalar values; lines are what a line
+    /// break (CR LF, CR or LF) separates, none for empty text. The web card counts the same way.
+    /// </summary>
+    public static string Size(string text)
+    {
+        var chars = text.EnumerateRunes().Count();
+        var lines = text.Length == 0 ? 0 : text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\r', '\n').Length;
+        static string N(int n, string one) =>
+            n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " " + (n == 1 ? one : one + "s");
+        return $"{N(chars, "character")}, {N(lines, "line")}";
+    }
+
+    /// <summary>
     /// The model's text as a card shows it inside quotation marks: line breaks and other control characters become one space,
-    /// invisible format characters (bidi, zero-width) are dropped, and it is cut to <paramref name="max"/> characters, the last
-    /// of them <c>…</c>, never between the halves of a surrogate pair.
+    /// invisible format characters (bidi, zero-width) are dropped, every double quotation mark (straight or curly, of any script)
+    /// becomes <c>'</c> so the text can't close the card's quotation and go on in the card's own voice, and it is cut to
+    /// <paramref name="max"/> characters, the last of them <c>…</c>, never between the halves of a surrogate pair.
     /// </summary>
     public static string CardField(string text, int max)
     {
@@ -111,11 +136,16 @@ public static class SkillCopy
             var category = System.Text.Rune.GetUnicodeCategory(rune);
             if (category == System.Globalization.UnicodeCategory.Format) continue;
             kept.Append(category is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.LineSeparator
-                or System.Globalization.UnicodeCategory.ParagraphSeparator ? " " : rune.ToString());
+                    or System.Globalization.UnicodeCategory.ParagraphSeparator ? " "
+                : rune.IsBmp && DoubleQuotes.Contains((char)rune.Value) ? "'"
+                : rune.ToString());
         }
         var line = string.Join(' ', kept.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
         return line.Length <= max ? line : line[..Meshstead.Tools.TextCuts.End(line, max - 1)] + "…";
     }
+
+    // Every character that reads as a double quotation mark: the card's own “ ” among them.
+    private const string DoubleQuotes = "\"\u201C\u201D\u201E\u201F\u00AB\u00BB\u2039\u203A\uFF02\u301D\u301E\u301F\u2033\u2036";
 
     /// <summary>The act routes' 409 (Ruling 30), when a skill of the name took it first.</summary>
     public const string NameTakenNow = "A skill of that name exists here now. Rename or delete it first.";
