@@ -339,6 +339,32 @@ public class ToolContractTests
     }
 
     [Fact]
+    public void a_second_grant_after_the_call_is_done_changes_nothing()
+    {
+        // The grant case only acts on a call that is waiting: a grant delivered again, after the call ran, must neither
+        // reopen the call nor change who is said to have approved it.
+        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
+        var projection = new TurnStepRecordProjection();
+        var turn = Guid.NewGuid();
+        var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
+        var id = TurnStepRecord.IdFor(turn, 1);
+        TurnStepRecord? record = null;
+        void Apply(object e) => record = projection.Evolve(record, id, new JasperFx.Events.Event<object>(e));
+
+        Apply(new TurnStepDecided(turn, 1, Guid.NewGuid(), "jules", null, [new RequestedCall("c1", "echo_tool", "{}")], null, [], now));
+        Apply(new ApprovalRequested(turn, 1, "c1", "jules", "echo_tool", "{}", first, $"person:{first}", [first], [], "why", now.AddHours(1), now));
+        Apply(new ApprovalDecided(turn, 1, "c1", true, first, null, "granted", now, Mode: ApprovalModes.Once));
+        var call = record!.Calls.Single();
+        (call.State, call.ApprovedBy, call.ApprovedMode).ShouldBe((StepCallState.Running, (Guid?)first, ApprovalModes.Once));
+        Apply(new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", $"person:{first}", [], [], false, false, now));
+        call.State.ShouldBe(StepCallState.Done);
+
+        Apply(new ApprovalDecided(turn, 1, "c1", true, second, null, "granted", now, Mode: ApprovalModes.Always));
+
+        (call.State, call.ApprovedBy, call.ApprovedMode, call.Content).ShouldBe((StepCallState.Done, (Guid?)first, ApprovalModes.Once, "out"));
+    }
+
+    [Fact]
     public void a_list_stored_before_list_taint_reads_as_untagged_and_written_with_a_guest()
     {
         var marten = new Marten.StoreOptions().Serializer();

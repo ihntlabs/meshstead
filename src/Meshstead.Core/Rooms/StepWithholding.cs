@@ -57,6 +57,8 @@ public static class StepWithholding
             GuestVisible = c.GuestVisible,
             Truncated = c.Truncated,
             Withheld = c.Withheld,
+            ApprovedBy = c.ApprovedBy,
+            ApprovedMode = c.ApprovedMode,
         })],
     };
 }
