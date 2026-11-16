@@ -337,6 +337,27 @@ builder.Services.AddHostedService<RoomUpgradeStartup>();
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+// Ruling 30: two writers racing to give a skill the same name end in the skills' live-key unique index (two first Shares of a name;
+// an Undo bringing a skill back while another write takes its name). That one failure is a 409; Wolverine's mapping of lost version
+// checks cannot see it (it is no ConcurrencyException). The filter declines every other exception, a unique violation on any other
+// index included, so nothing else is caught, logged or rethrown here: it reaches the host exactly as with no middleware. The race
+// itself is logged once, at Information. The skill acts commit before they write their response, so it has not started; one that
+// has is left to the host too.
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next(context);
+    }
+    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, SkillStore.LiveKeyIndex))
+    {
+        // One line, no stack trace, and never the name: so an operator can see how often names race.
+        app.Logger.LogInformation("Two writes raced for one skill name; the later one is answered 409 ({Method} {Path})",
+            context.Request.Method, context.Request.Path);
+        context.Response.Clear();
+        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SkillCopy.NameTakenNow).ExecuteAsync(context);
+    }
+});
 
 // The built web app (wwwroot) is public; it holds no data. Served before authentication.
 app.UseDefaultFiles();

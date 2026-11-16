@@ -42,9 +42,12 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
     /// holds: the agent's own; or the room it was written in, which the audience is all in. Share is the only way a skill reaches
     /// other people.
     /// </summary>
-    public static bool Usable(Skill skill, SkillUse use, OrgSnapshot org)
+    public static bool Usable(Skill skill, SkillUse use, OrgSnapshot org) => Usable(skill, use, org, evenIfRemoved: false);
+
+    // The rule above; with evenIfRemoved, as if the skill were live (its tags, guest mark, org, agent and reach still hold).
+    private static bool Usable(Skill skill, SkillUse use, OrgSnapshot org, bool evenIfRemoved)
     {
-        if (!Basics(skill, use, org)) return false;
+        if (!Basics(skill, use, org, evenIfRemoved)) return false;
         if (!TryParse(skill.Reach, out var reach)) return false;
 
         if (reach.Kind == SkillReachKind.Agent) return true;
@@ -58,7 +61,7 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
     /// </summary>
     public static bool NoteUsable(Skill skill, SkillUse use, OrgSnapshot org)
     {
-        if (!Basics(skill, use, org)) return false;
+        if (!Basics(skill, use, org, evenIfRemoved: false)) return false;
         return TryParse(skill.Reach, out var reach)
             && reach.Kind == SkillReachKind.Room
             && InItsRoom(reach, use, org);
@@ -68,13 +71,22 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
     /// Whether <paramref name="viewer"/> may see the skill listed: <see cref="Usable"/> for that one person, in the skill's own
     /// room (any room, for the agent's own).
     /// </summary>
-    public static bool Visible(Skill skill, PersonId viewer, OrgSnapshot org)
+    public static bool Visible(Skill skill, PersonId viewer, OrgSnapshot org) => Visible(skill, viewer, org, evenIfRemoved: false);
+
+    /// <summary>
+    /// <see cref="Visible"/> judged as if the skill were live: a removed skill is seen by no one, but who may still act on it (erase
+    /// it, undo its removal) is whoever would see it, so its tags and guest mark keep hiding it. The same as <see cref="Visible"/> for
+    /// a live skill.
+    /// </summary>
+    public static bool VisibleIfLive(Skill skill, PersonId viewer, OrgSnapshot org) => Visible(skill, viewer, org, evenIfRemoved: true);
+
+    private static bool Visible(Skill skill, PersonId viewer, OrgSnapshot org, bool evenIfRemoved)
     {
         if (!AgentId.TryParse(skill.Agent, out var agent)) return false;
         RoomId? room = TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Room
             ? new RoomId(reach.Room)
             : null;
-        return Usable(skill, new SkillUse(org.Id, agent, room, new HashSet<PersonId> { viewer }), org);
+        return Usable(skill, new SkillUse(org.Id, agent, room, new HashSet<PersonId> { viewer }), org, evenIfRemoved);
     }
 
     /// <summary>
@@ -86,12 +98,12 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
         use.Org == org.Id && use.Audience.Count > 0 && use.Audience.All(org.People.ContainsKey);
 
     // Lines 1 to 3 of the rule.
-    private static bool Basics(Skill skill, SkillUse use, OrgSnapshot org)
+    private static bool Basics(Skill skill, SkillUse use, OrgSnapshot org, bool evenIfRemoved)
     {
         // The empty-audience test is deliberately also made by VisibilityPolicy.UsableFor below (pinned in its own tests): an empty
         // set passes every "everyone" check vacuously, so this rule does not rest on a helper's detail. Dropping either one alone
         // changes no result; dropping both does.
-        if (skill.DeletedAt is not null
+        if ((skill.DeletedAt is not null && !evenIfRemoved)
             || use.Org != org.Id
             || skill.OrgId != org.Id.Value
             || skill.Agent != use.Agent.Value

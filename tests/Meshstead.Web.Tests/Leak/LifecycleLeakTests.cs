@@ -4,7 +4,6 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Meshstead.Web.Chat;
-using Npgsql;
 using Wolverine.Tracking;
 using static Meshstead.Web.Tests.ListTestData;
 
@@ -97,33 +96,6 @@ public class LifecycleLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await ListedAsync(admin, "/api/admin/rooms")).ShouldNotContain(room);
     }
 
-    /// <summary>Rows of every Marten document table, and of the event table, whose JSON holds <paramref name="marker"/>.</summary>
-    private async Task<long> RowsHoldingAsync(string marker)
-    {
-        var schema = f.Host.DocumentStore().Options.DatabaseSchemaName;
-        await using var connection = new NpgsqlConnection(f.ConnectionString);
-        await connection.OpenAsync();
-        var tables = new List<string>();
-        await using (var list = new NpgsqlCommand(
-            "select table_name from information_schema.tables where table_schema = @schema and (table_name like 'mt_doc_%' or table_name = 'mt_events')", connection))
-        {
-            list.Parameters.AddWithValue("schema", schema);
-            await using var reader = await list.ExecuteReaderAsync();
-            while (await reader.ReadAsync()) tables.Add(reader.GetString(0));
-        }
-        tables.ShouldContain("mt_events");
-        tables.Count.ShouldBeGreaterThan(10, "the scan must see the document tables, or it passes by matching nothing");
-
-        long total = 0;
-        foreach (var table in tables)
-        {
-            await using var count = new NpgsqlCommand($"select count(*) from \"{schema}\".\"{table}\" where data::text like @marker", connection);
-            count.Parameters.AddWithValue("marker", $"%{marker}%");
-            total += (long)(await count.ExecuteScalarAsync())!;
-        }
-        return total;
-    }
-
     [Fact]
     public async Task a_deleted_chats_content_is_in_no_table()
     {
@@ -136,12 +108,12 @@ public class LifecycleLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SeedMessageAsync(thread, member, $"the text {marker} here");
 
         // Control: before the delete, the event and its message record hold it.
-        (await RowsHoldingAsync(marker)).ShouldBeGreaterThanOrEqualTo(2);
+        (await f.RowsHoldingAsync(marker)).ShouldBeGreaterThanOrEqualTo(2);
 
         await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
             await f.Host.Scenario(s => { s.AsPerson(member); s.Delete.Url($"/api/threads/{thread}"); s.StatusCodeShouldBe(202); })));
 
-        (await RowsHoldingAsync(marker)).ShouldBe(0);
+        (await f.RowsHoldingAsync(marker)).ShouldBe(0);
     }
 
     [Fact]
@@ -159,12 +131,12 @@ public class LifecycleLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SeedListAsync(await f.OrgOfAsync(admin), $"room:{room}", $"list {marker}", admin, $"item {marker}");
 
         // Control: before the delete, the room, a chat's title, its event and its message record, and the list hold it.
-        (await RowsHoldingAsync(marker)).ShouldBeGreaterThanOrEqualTo(6);
+        (await f.RowsHoldingAsync(marker)).ShouldBeGreaterThanOrEqualTo(6);
 
         await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
             await f.Host.Scenario(s => { s.AsPerson(admin); s.Delete.Url($"/api/rooms/{room}"); s.StatusCodeShouldBe(202); })));
 
-        (await RowsHoldingAsync(marker)).ShouldBe(0);
+        (await f.RowsHoldingAsync(marker)).ShouldBe(0);
     }
 
     [Fact]

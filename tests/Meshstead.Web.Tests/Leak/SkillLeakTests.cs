@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Skills;
 using Meshstead.Tools;
@@ -270,5 +271,55 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var stranger = Use(w.Org, SkillWorld.Agent, w.Shared, Guid.NewGuid());
         Names(await f.SkillIndexAsync(stranger, bundled)).ShouldBeEmpty();
         (await f.ViewSkillAsync(stranger, "bundled-one", bundled)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task nothing_but_share_writes_the_agent_reach()
+    {
+        var w = await f.SkillWorldAsync();
+        Guid[] audience = [w.MemberA, w.MemberB];
+        var thread = Guid.NewGuid();
+        await f.EnsureThreadAsync(thread);
+        var calls = 0;
+        async Task<ToolExecuted> CallAsync(string tool, object args) =>
+            await f.ExecutedListAsync(w.SkillCall(tool, args, w.Shared, audience, thread: thread, callId: $"c{++calls}"));
+
+        // Every action of both tools; the ones that write carry a "reach":"agent" the store must not read.
+        var battery = new List<ToolExecuted>
+        {
+            await CallAsync(SkillTools.Manage, new { action = "create", name = "alpha-steps", description = "Alpha", body = "1. Alpha.", reach = "agent" }),
+            await CallAsync(SkillTools.Manage, new { action = "patch", name = "alpha-steps", body = "1. Alpha, twice.", reach = "agent" }),
+            await CallAsync(SkillTools.Manage, new { action = "write_file", name = "alpha-steps", path = "references/a.md", content = "a", reach = "agent" }),
+            await CallAsync(SkillTools.Manage, new { action = "remove_file", name = "alpha-steps", path = "references/a.md", reach = "agent" }),
+            await CallAsync(SkillTools.Manage, new { action = "split", name = "alpha-steps", body = "1. Alpha, general.", note = "The attic.", reach = "agent" }),
+            await CallAsync(SkillTools.View, new { name = "alpha-steps" }),
+            await CallAsync(SkillTools.Manage, new { action = "create", name = "beta-steps", description = "Beta", body = "1. Beta.", reach = "agent" }),
+            await CallAsync(SkillTools.Manage, new { action = "delete", name = "beta-steps", reach = "agent" }),
+        };
+        // Whatever else came of the battery: nothing it carried wrote the agent's own reach.
+        (await f.AllSkillsAsync()).Count(s => s.Reach == "agent").ShouldBe(0, "a create or a patch that names a reach does not get it");
+        battery.ShouldAllBe(r => r.Outcome == ToolOutcome.Succeeded, "every call of the battery is one that writes (or reads) for real");
+
+        // And three undos by a person of the room: a patch, a file and a removal.
+        var alpha = await f.AllSkillVersionsAsync((await f.AllSkillsAsync()).Single(s => s.Name == "alpha-steps").Id);
+        var beta = await f.AllSkillVersionsAsync((await f.AllSkillsAsync()).Single(s => s.Name == "beta-steps").Id);
+        foreach (var change in new[] { alpha.Single(v => v.Kind == SkillChangeKind.Patched), alpha.Single(v => v.Kind == SkillChangeKind.FileWritten), beta.Single(v => v.Kind == SkillChangeKind.Deleted) })
+            await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Post.Url($"/api/skill-changes/{change.Id}/undo"); s.StatusCodeShouldBe(204); });
+
+        var skills = await f.AllSkillsAsync();
+        skills.Count.ShouldBe(2, "the battery wrote the two skills");
+        skills.Count(s => s.Reach == "agent").ShouldBe(0);
+        (await f.AllSkillVersionsAsync()).Count(v => v.Reach == "agent").ShouldBe(0);
+        (await f.AllSkillVersionsAsync()).Count.ShouldBeGreaterThan(8, "control: the battery and the undos wrote versions");
+
+        // Control: one Share (by the room's owner, shown the current version) makes exactly one.
+        var current = skills.Single(s => s.Name == "alpha-steps");
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Post.Json(new { version = current.Version }).ToUrl($"/api/skills/{current.Id}/share");
+            s.StatusCodeShouldBe(200);
+        });
+        (await f.AllSkillsAsync()).Count(s => s.Reach == "agent").ShouldBe(1);
     }
 }
