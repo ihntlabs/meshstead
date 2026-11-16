@@ -7,7 +7,9 @@ using Meshstead.Web.Lifecycle;
 using Meshstead.Web.Skills;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine.Attributes;
 using Wolverine.Http;
+using Wolverine.Middleware;
 
 namespace Meshstead.Web.Tests.Architecture;
 
@@ -79,8 +81,9 @@ public class NotBodyTests
         .Where(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static).Any(m => m.GetCustomAttributes<WolverineHttpMethodAttribute>().Any()))
         .ToList();
 
-    // Wolverine runs a public static method by these names before the endpoint method, and its values bind like LoadAsync's.
-    private static readonly string[] LoaderNames = ["Load", "LoadAsync", "Before", "BeforeAsync"];
+    // Wolverine runs a public static method by these names before the endpoint method, and its values bind like LoadAsync's:
+    // Wolverine's own before-method names, less the Validate* this rule reads as takers.
+    private static readonly string[] LoaderNames = MiddlewarePolicy.BeforeMethodNames.Where(n => !n.StartsWith("Validate", StringComparison.Ordinal)).ToArray();
 
     /// <summary>The number of endpoints with a loader today. Adding or removing one is a change to this rule's reach: update it.</summary>
     private const int EndpointCount = 20;
@@ -137,24 +140,24 @@ public class NotBodyTests
             "A value LoadAsync supplies must be taken with [NotBody], or a non-GET chain without a body type reads it from the request:\n");
     }
 
-    // Wolverine runs a public static method by these names before the endpoint method.
-    private static readonly string[] BeforeNames = ["Before", "BeforeAsync", "Load", "LoadAsync", "Validate", "ValidateAsync"];
-
     /// <summary>
-    /// Every <see cref="Person"/> parameter of a before-method (<see cref="BeforeNames"/>) or a <c>[Wolverine*]</c> method of
+    /// Every <see cref="Person"/> parameter of a before-method (Wolverine's <see cref="MiddlewarePolicy.BeforeMethodNames"/>, or
+    /// any method marked <see cref="WolverineBeforeAttribute"/>) or a <c>[Wolverine*]</c> method of
     /// <paramref name="types"/>, as "Type.Method(Person name)", and whether it carries <see cref="NotBodyAttribute"/>.
     /// </summary>
     private static List<(string Name, bool Marked)> PersonsTaken(IEnumerable<Type> types) => types
         .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly)
-            .Where(m => BeforeNames.Contains(m.Name) || m.GetCustomAttributes<WolverineHttpMethodAttribute>().Any())
+            .Where(m => MiddlewarePolicy.BeforeMethodNames.Contains(m.Name) || m.GetCustomAttribute<WolverineBeforeAttribute>() is not null
+                || m.GetCustomAttributes<WolverineHttpMethodAttribute>().Any())
             .SelectMany(m => m.GetParameters().Where(p => p.ParameterType == typeof(Person))
                 .Select(p => ($"{t.Name}.{m.Name}(Person {p.Name})", p.GetCustomAttribute<NotBodyAttribute>() is not null))))
         .ToList();
 
-    /// <summary>The shape the rule below must catch: a caller taken without <see cref="NotBodyAttribute"/>, in a loader and in the method.</summary>
+    /// <summary>The shape the rule below must catch: a caller taken without <see cref="NotBodyAttribute"/>, in a loader, a <c>[WolverineBefore]</c> and the method.</summary>
     public static class UnmarkedCallerFixture
     {
         public static ProblemDetails LoadAsync(Person caller) => WolverineContinue.NoProblems;
+        [WolverineBefore] public static void Gate(Person caller) { }
         [WolverinePost("/fixture/unmarked")] public static void Post([NotBody] Person caller, Person other) { }
     }
 
@@ -173,7 +176,8 @@ public class NotBodyTests
 
         // Control: the rule reports a caller taken without [NotBody], in a loader and in the method, and passes one taken with it.
         PersonsTaken([typeof(UnmarkedCallerFixture)]).ShouldBe(
-            [("UnmarkedCallerFixture.LoadAsync(Person caller)", false), ("UnmarkedCallerFixture.Post(Person caller)", true), ("UnmarkedCallerFixture.Post(Person other)", false)],
+            [("UnmarkedCallerFixture.LoadAsync(Person caller)", false), ("UnmarkedCallerFixture.Gate(Person caller)", false),
+             ("UnmarkedCallerFixture.Post(Person caller)", true), ("UnmarkedCallerFixture.Post(Person other)", false)],
             ignoreOrder: true);
 
         taken.Where(t => !t.Marked).Select(t => t.Name).ToList().ShouldBeEmpty(

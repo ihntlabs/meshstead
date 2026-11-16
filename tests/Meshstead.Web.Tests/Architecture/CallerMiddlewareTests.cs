@@ -1,4 +1,6 @@
 using System.Reflection;
+using Alba;
+using JasperFx.CodeGeneration;
 using System.Security.Claims;
 using JasperFx.CodeGeneration.Frames;
 using Marten;
@@ -11,7 +13,10 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Wolverine;
+using Wolverine.Attributes;
 using Wolverine.Http;
+using Wolverine.Middleware;
 
 namespace Meshstead.Web.Tests.Architecture;
 
@@ -84,6 +89,27 @@ public class CallerMiddlewarePredicateTests
         [WolverinePost("/fixture/own-validate")] public void Post([NotBody] Person caller) { }
     }
 
+    /// <summary>A before-method under any name, marked as one (skill wolverine-handlers-middleware, "MiddlewareScoping"): Wolverine runs it.</summary>
+    public class TakesTheCallerInAWolverineBefore
+    {
+        [WolverineBefore] public static string Gate([NotBody] Person caller) => caller.DisplayName;
+        [WolverinePost("/fixture/wolverine-before")] public void Post() { }
+    }
+
+    public class SuppliesItsOwnCallerFromAWolverineBefore
+    {
+        [WolverineBefore] public static Person Who() => throw new NotSupportedException();
+        [WolverinePost("/fixture/own-wolverine-before")] public void Post([NotBody] Person caller) { }
+    }
+
+    /// <summary>Methods Wolverine does not run before an HTTP endpoint, though they carry a before-method's name or mark.</summary>
+    public class TakesTheCallerOnlyWhereWolverineDoesNotRunIt
+    {
+        [WolverineIgnore] public static ProblemDetails LoadAsync(Person caller) => WolverineContinue.NoProblems;
+        [WolverineBefore(MiddlewareScoping.MessageHandlers)] public static void BeforeMessaging(Person caller) { }
+        [WolverinePost("/fixture/not-run")] public void Post() { }
+    }
+
     private static HttpChain Chain<T>(System.Linq.Expressions.Expression<Action<T>> method) => HttpChain.ChainFor(method);
 
     [Fact]
@@ -92,6 +118,18 @@ public class CallerMiddlewarePredicateTests
         CallerMiddleware.AppliesTo(Chain<TakesTheCallerInItsMethod>(x => x.Post(null!))).ShouldBeTrue("the method takes the caller");
         CallerMiddleware.AppliesTo(Chain<TakesTheCallerInItsLoader>(x => x.Post())).ShouldBeTrue("its LoadAsync takes the caller");
         CallerMiddleware.AppliesTo(Chain<TakesTheCallerInItsValidate>(x => x.Get())).ShouldBeTrue("its Validate takes the caller");
+        CallerMiddleware.AppliesTo(Chain<TakesTheCallerInAWolverineBefore>(x => x.Post())).ShouldBeTrue("a [WolverineBefore] method takes the caller");
+    }
+
+    [Fact]
+    public void it_reads_the_before_methods_wolverine_runs_and_no_others()
+    {
+        // [WolverineIgnore] and a before-method scoped to message handlers are not run before an HTTP endpoint: their Person
+        // is nobody's to supply, so they must not pull the read in.
+        var chain = Chain<TakesTheCallerOnlyWhereWolverineDoesNotRunIt>(x => x.Post());
+        chain.Middleware.OfType<MethodCall>().ShouldBeEmpty("control: Wolverine wove none of them into the chain");
+        CallerMiddleware.TakesTheCaller(chain).ShouldBeFalse();
+        CallerMiddleware.AppliesTo(chain).ShouldBeFalse();
     }
 
     [Fact]
@@ -124,13 +162,14 @@ public class CallerMiddlewarePredicateTests
             ("ValueTask<Person> from BeforeAsync", Chain<SuppliesItsOwnCallerInAValueTask>(x => x.Post(null!))),
             ("the eighth element of a long tuple from Validate", Chain<SuppliesItsOwnCallerInALongTuple>(x => x.Post(null!))),
             ("a Person? beside a Validate's answer", Chain<SuppliesItsOwnCallerFromValidate>(x => x.Post(null!))),
+            ("a Person from a [WolverineBefore]", Chain<SuppliesItsOwnCallerFromAWolverineBefore>(x => x.Post(null!))),
         })
         {
             CallerMiddleware.TakesTheCaller(chain).ShouldBeTrue($"control, {name}: the method takes the caller");
-            CallerMiddleware.SuppliesItsOwnCaller(chain.Method.HandlerType).ShouldBeTrue(name);
+            CallerMiddleware.SuppliesItsOwnCaller(chain).ShouldBeTrue(name);
             CallerMiddleware.AppliesTo(chain).ShouldBeFalse(name);
         }
-        CallerMiddleware.SuppliesItsOwnCaller(typeof(TakesTheCallerInItsLoader)).ShouldBeFalse("control: a loader that takes the caller supplies none");
+        CallerMiddleware.SuppliesItsOwnCaller(Chain<TakesTheCallerInItsLoader>(x => x.Post())).ShouldBeFalse("control: a loader that takes the caller supplies none");
     }
 }
 
@@ -138,8 +177,11 @@ public class CallerMiddlewarePredicateTests
 /// The caller middleware in the app's own graph: where it is woven, read against the endpoint metadata the authorization middleware
 /// reads (<see cref="IAllowAnonymous"/>, as <see cref="EndpointAuthorizationTests"/> does), so the predicate's idea of "anonymous"
 /// (the attribute on the method or the class) cannot drift from the routes that really are anonymous: a route made anonymous
-/// by convention would carry the middleware, which throws for a caller who is not signed in. And the middleware itself: it reads
-/// the caller from the principal only, once, as <see cref="CurrentPerson.LoadCallerAsync"/> always has.
+/// by convention would carry the middleware, which throws for a caller who is not signed in. Then the other direction, which fails
+/// silently: a chain that takes a <c>[NotBody] Person</c> nothing supplies compiles, starts and runs with a blank caller
+/// (<c>new Meshstead.Orgs.Person()</c>, empty ids). Wolverine's own view of each chain (the calls it wove, not the predicate's
+/// reflection) must hand every Person taken, no anonymous route may take one, and no generated chain may build one. And the
+/// middleware itself: it reads the caller from the principal only, once, as <see cref="CurrentPerson.LoadCallerAsync"/> always has.
 /// </summary>
 [Collection("meshstead")]
 public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
@@ -149,7 +191,8 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The chains the middleware is on: the files Task 1.3 has converted (their hand <c>LoadCallerAsync</c> gave way to a
-    /// <c>[NotBody] Person</c>). Each folder PR adds its routes here.
+    /// <c>[NotBody] Person</c>). Each folder PR adds its routes here by intent, before it runs this test, never by copying
+    /// what a failure printed.
     /// </summary>
     private static readonly string[] Converted = [];
 
@@ -158,6 +201,25 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         public string Name => $"{string.Join(",", Chain.HttpMethods)} {Chain.RoutePattern!.RawText}";
         public bool HasCaller => Chain.Middleware.OfType<MethodCall>().Any(m => m.HandlerType == typeof(CallerMiddleware));
     }
+
+    /// <summary>The calls Wolverine wove into <paramref name="chain"/> before its method (its class's before-methods as Wolverine found them, and any middleware).</summary>
+    private static IEnumerable<MethodCall> WovenBefore(HttpChain chain) => chain.Middleware.OfType<MethodCall>();
+
+    /// <summary>A woven call or the method itself has a <see cref="Person"/> parameter.</summary>
+    private static bool TakesAPerson(HttpChain chain) =>
+        WovenBefore(chain).Append(chain.Method).Any(m => m.Method.GetParameters().Any(p => p.ParameterType == typeof(Person)));
+
+    /// <summary>A woven call creates a <see cref="Person"/> (the caller middleware's, or a hand loader's, a tuple element included).</summary>
+    private static bool SuppliesAPerson(HttpChain chain) =>
+        WovenBefore(chain).Any(m => m.Creates.Any(v => v.VariableType == typeof(Person)));
+
+    private static IEnumerable<string> AnonymousTakingAPerson(IEnumerable<Mapped> chains) =>
+        chains.Where(c => c.AnonymousByMetadata && TakesAPerson(c.Chain)).Select(c => c.Name);
+
+    private static IEnumerable<string> TakingAPersonNobodySupplies(IEnumerable<Mapped> chains) =>
+        chains.Where(c => TakesAPerson(c.Chain) && !SuppliesAPerson(c.Chain)).Select(c => c.Name);
+
+    private static HttpChain Fixture<T>(System.Linq.Expressions.Expression<Action<T>> method) => HttpChain.ChainFor(method);
 
     private List<Mapped> Chains() => f.Host.Services.GetServices<EndpointDataSource>()
         .SelectMany(s => s.Endpoints)
@@ -190,11 +252,71 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public void no_route_the_metadata_calls_anonymous_takes_a_person()
+    {
+        // Control: the check reports a chain mapped as anonymous that takes a Person, and passes one that takes none.
+        AnonymousTakingAPerson([
+                new(Fixture<CallerMiddlewarePredicateTests.AnonymousMethod>(x => x.Post(null!)), AnonymousByMetadata: true),
+                new(Fixture<CallerMiddlewarePredicateTests.TakesNoCaller>(x => x.Post()), AnonymousByMetadata: true),
+            ]).ShouldBe(["POST /fixture/anonymous"]);
+
+        // Nobody is signed in on an anonymous route, so there is no caller to load: any Person it took would be built blank.
+        AnonymousTakingAPerson(Chains()).ToList().ShouldBeEmpty("these anonymous routes take a Person, which can only be blank:\n");
+    }
+
+    [Fact]
+    public void every_chain_that_takes_a_person_is_handed_one()
+    {
+        var chains = Chains();
+        var archive = chains.Single(c => c.Chain.Method.HandlerType == typeof(ArchiveRoomEndpoint));
+        TakesAPerson(archive.Chain).ShouldBeTrue("control: ArchiveRoom's Post takes the Person its loader hands on");
+        SuppliesAPerson(archive.Chain).ShouldBeTrue("control: its LoadAsync's (IResult, Room?, Person) creates one");
+        chains.Count(c => TakesAPerson(c.Chain)).ShouldBeGreaterThan(10, "control: the chains that take a caller are found");
+
+        // Control: the check reports a Person taken in the method or in a [WolverineBefore] with nothing woven to create it, and
+        // passes one whose loader creates it.
+        TakingAPersonNobodySupplies([
+                new(Fixture<CallerMiddlewarePredicateTests.TakesTheCallerInItsMethod>(x => x.Post(null!)), false),
+                new(Fixture<CallerMiddlewarePredicateTests.TakesTheCallerInAWolverineBefore>(x => x.Post()), false),
+                new(Fixture<CallerMiddlewarePredicateTests.SuppliesItsOwnCallerInATuple>(x => x.Post(null!)), false),
+            ]).ShouldBe(["POST /fixture/method", "POST /fixture/wolverine-before"], ignoreOrder: true);
+
+        TakingAPersonNobodySupplies(chains).ToList().ShouldBeEmpty(
+            "these chains take a Person that neither the caller middleware nor their own loader supplies; Wolverine builds it blank (new Person(), empty ids):\n");
+    }
+
+    /// <summary>
+    /// The generated source, read rather than reasoned about (skill wolverine-observability-command-line-diagnostics,
+    /// "Targeted code generation preview"): what a Person nothing supplies turns into. The shared host generates each chain only
+    /// when it is first called (Dynamic mode), so a private host generates all of them, as <c>codegen preview</c> does.
+    /// </summary>
+    [Fact]
+    public async Task no_generated_chain_builds_a_blank_person()
+    {
+        await using var host = await AlbaHost.For<Program>(x =>
+        {
+            x.UseSetting("ConnectionStrings:Meshstead", f.ConnectionString);
+            x.UseSetting("Meshstead:DataDir", f.DataDir);
+            x.UseSetting("Meshstead:PublicUrl", "https://meshstead.test");
+            x.ConfigureServices(services => services.DisableAllExternalWolverineTransports());
+        });
+        // The service source is what lets the generator resolve the host's own services (the outboxed session factory, say).
+        var code = new DynamicCodeBuilder(host.Services, host.Services.GetServices<ICodeFileCollection>().ToArray())
+        {
+            ServiceVariableSource = new JasperFx.CodeGeneration.Services.ServiceCollectionServerVariableSource(host.Services.GetRequiredService<JasperFx.IServiceContainer>()),
+        }.GenerateAllCode();
+
+        code.ShouldContain("class PUT_api_rooms_roomId_name", Case.Sensitive, "control: the HTTP chains were generated");
+        code.ShouldContain("Meshstead.Web.Lifecycle.ArchiveRoomEndpoint.LoadAsync(", Case.Sensitive, "control: a chain's before-method calls are in it");
+        code.ShouldNotContain("new Meshstead.Orgs.Person()", Case.Sensitive, "a chain takes a Person nothing supplies, and builds it blank");
+    }
+
+    [Fact]
     public void the_rollout_bridge_holds_back_the_chains_that_still_load_their_own_caller()
     {
         var archive = Chains().Single(c => c.Chain.Method.HandlerType == typeof(ArchiveRoomEndpoint));
         CallerMiddleware.TakesTheCaller(archive.Chain).ShouldBeTrue("control: ArchiveRoom's Post takes the Person its loader hands on");
-        CallerMiddleware.SuppliesItsOwnCaller(typeof(ArchiveRoomEndpoint)).ShouldBeTrue("ArchiveRoom's LoadAsync returns (IResult, Room?, Person)");
+        CallerMiddleware.SuppliesItsOwnCaller(archive.Chain).ShouldBeTrue("ArchiveRoom's LoadAsync returns (IResult, Room?, Person)");
         archive.HasCaller.ShouldBeFalse("a second Person local would not compile");
     }
 
@@ -203,7 +325,8 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
     {
         // Every parameter of a middleware method is bound as an endpoint's is: a Guid or a string would come from the route or
         // the query string, so a caller could name someone else. Only the principal (authenticated) says who is acting.
-        string[] conventional = ["Before", "BeforeAsync", "Load", "LoadAsync", "Validate", "ValidateAsync", "After", "AfterAsync", "PostProcess", "PostProcessAsync", "Finally", "FinallyAsync"];
+        string[] conventional = [.. MiddlewarePolicy.BeforeMethodNames, .. MiddlewarePolicy.AfterMethodNames, .. MiddlewarePolicy.AfterCommitMethodNames,
+            .. MiddlewarePolicy.FinallyMethodNames, .. MiddlewarePolicy.OnExceptionMethodNames];
         var methods = typeof(CallerMiddleware).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(m => conventional.Contains(m.Name)).ToList();
         methods.Select(m => $"{m.ReturnType.Name} {m.Name}({string.Join(", ", m.GetParameters().Select(p => p.ParameterType.Name))})")

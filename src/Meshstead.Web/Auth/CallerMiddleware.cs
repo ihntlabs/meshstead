@@ -4,7 +4,9 @@ using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Authorization;
+using Wolverine.Attributes;
 using Wolverine.Http;
+using Wolverine.Middleware;
 
 namespace Meshstead.Web.Auth;
 
@@ -31,8 +33,14 @@ public static class CallerMiddleware
     /// wolverine-handlers-middleware, "By attribute"), needs no reflection but is one more attribute on every endpoint file, and
     /// one forgotten is a hand load nobody sees.
     /// </summary>
+    /// <remarks>
+    /// Leaving a chain out is not a loud failure: a chain that takes a <c>[NotBody] Person</c> that nothing supplies compiles,
+    /// starts and runs with a blank caller (<c>new Meshstead.Orgs.Person()</c>, empty ids). The guard is
+    /// <c>CallerMiddlewareTests</c>: every chain that takes a Person has this middleware or loads its own, no anonymous route
+    /// takes one, and no generated chain builds a blank one.
+    /// </remarks>
     public static bool AppliesTo(HttpChain chain) =>
-        !IsAnonymous(chain) && TakesTheCaller(chain) && !SuppliesItsOwnCaller(chain.Method.HandlerType);
+        !IsAnonymous(chain) && TakesTheCaller(chain) && !SuppliesItsOwnCaller(chain);
 
     /// <summary>
     /// <c>[AllowAnonymous]</c> on the method or its class, which is what <see cref="Wolverine.Configuration.IChain.HasAttribute{T}"/>
@@ -41,27 +49,29 @@ public static class CallerMiddleware
     /// </summary>
     public static bool IsAnonymous(HttpChain chain) => chain.HasAttribute<AllowAnonymousAttribute>();
 
-    // Wolverine runs a public method by these names before the endpoint method, and hands it the chain's values (skill
-    // wolverine-handlers-middleware, "Lifecycle method naming").
-    private static readonly string[] BeforeNames = ["Before", "BeforeAsync", "Load", "LoadAsync", "Validate", "ValidateAsync"];
-
-    private static IEnumerable<MethodInfo> BeforeMethods(Type endpoint) =>
-        endpoint.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance).Where(m => BeforeNames.Contains(m.Name));
+    /// <summary>
+    /// The before-methods Wolverine runs for <paramref name="chain"/> from its own class, found the way Wolverine finds them:
+    /// the conventional names (skill wolverine-handlers-middleware, "Lifecycle method naming") and any
+    /// <c>[WolverineBefore]</c> method, less <c>[WolverineIgnore]</c> and any scoped to message handlers only (same skill,
+    /// "MiddlewareScoping").
+    /// </summary>
+    private static IEnumerable<MethodInfo> BeforeMethods(HttpChain chain) =>
+        MiddlewarePolicy.FilterMethods<WolverineBeforeAttribute>(chain, chain.Method.HandlerType.GetMethods(), MiddlewarePolicy.BeforeMethodNames);
 
     /// <summary>The chain's method, or a before-method of its class, has a <see cref="Person"/> parameter.</summary>
     public static bool TakesTheCaller(HttpChain chain) =>
-        BeforeMethods(chain.Method.HandlerType).Append(chain.Method.Method)
+        BeforeMethods(chain).Append(chain.Method.Method)
             .Any(m => m.GetParameters().Any(p => p.ParameterType == typeof(Person)));
 
     /// <summary>
-    /// The rollout bridge: a before-method of <paramref name="endpoint"/> returns a <see cref="Person"/> (bare, in a
+    /// The rollout bridge: a before-method of <paramref name="chain"/>'s class returns a <see cref="Person"/> (bare, in a
     /// <see cref="Task{T}"/>/<see cref="ValueTask{T}"/>, or as an element of a tuple). Such a class still loads its caller by hand
     /// (<c>RoomAccess.ManagedAsync(user)</c> and its siblings), and two values of one type in one chain are two locals of one name:
     /// the chain does not compile (CS0128). So each file takes the middleware as Task 1.3 converts it, with no change here.
     /// Task 1.4 removes this clause, with an architecture test that no before-method returns a <see cref="Person"/>.
     /// </summary>
-    public static bool SuppliesItsOwnCaller(Type endpoint) =>
-        BeforeMethods(endpoint).Any(m => Elements(Unwrapped(m.ReturnType)).Contains(typeof(Person)));
+    public static bool SuppliesItsOwnCaller(HttpChain chain) =>
+        BeforeMethods(chain).Any(m => Elements(Unwrapped(m.ReturnType)).Contains(typeof(Person)));
 
     private static Type Unwrapped(Type t) =>
         t.IsGenericType && (t.GetGenericTypeDefinition() == typeof(Task<>) || t.GetGenericTypeDefinition() == typeof(ValueTask<>))

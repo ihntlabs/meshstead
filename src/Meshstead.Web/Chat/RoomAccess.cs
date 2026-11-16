@@ -17,11 +17,20 @@ public enum RoomGate { Allowed, Forbidden, NotFound }
 /// exist (404), so room ids don't leak. Changing a shared room goes through <see cref="ManagedRoomAsync"/>, which
 /// never reads its content.
 /// <para>
-/// Most write endpoints' <c>LoadAsync</c> is, or starts with, <see cref="ManagedAsync"/>, <see cref="MemberAsync"/> or
-/// <see cref="MemberOfThreadAsync"/>, which load the caller, ask the gate, and hand Wolverine the refusal (<see cref="Answer"/>),
-/// so the endpoint method runs only for an allowed caller. The two deletes gate in their own loaders, because an earlier
-/// deletion record decides first: the room delete then asks <see cref="ManagedRoomAsync"/> itself, and the chat delete has
-/// rules of its own (<c>ThreadDeleteAuthority</c>).
+/// Each gate a <c>LoadAsync</c> starts with comes in two shapes while the idiom rollout runs (plan 2026-11-16, Tasks 1.3-1.4).
+/// The new one takes the caller the caller middleware loaded and answers with a <see cref="ProblemDetails"/> first:
+/// <see cref="ManagedAsync(IQuerySession, Guid, Person, CancellationToken)"/>,
+/// <see cref="MemberAsync(IQuerySession, Guid, Person, CancellationToken)"/> and
+/// <see cref="MemberOfThreadAsync(IQuerySession, Guid, Person, CancellationToken)"/> (which also hands on the chat), with the
+/// verdict as <see cref="Problem(RoomGate)"/>: <c>WolverineContinue.NoProblems</c>, or a 403/404 problem with the fixed RFC body.
+/// The old one, which converted endpoints leave behind and Task 1.4 deletes, loads the caller from the principal itself and
+/// answers with an <see cref="IResult"/> (<see cref="Answer(RoomGate)"/>, an empty 403/404):
+/// <see cref="ManagedAsync(IQuerySession, Guid, ClaimsPrincipal, CancellationToken)"/>,
+/// <see cref="MemberAsync(IQuerySession, Guid, ClaimsPrincipal, CancellationToken)"/> and
+/// <see cref="MemberOfThreadAsync(IQuerySession, Guid, ClaimsPrincipal, CancellationToken)"/>. Both shapes ask the same three
+/// decisions above, so they cannot disagree; either way the endpoint method runs only for an allowed caller. The two deletes
+/// gate in their own loaders, because an earlier deletion record decides first: the room delete then asks
+/// <see cref="ManagedRoomAsync"/> itself, and the chat delete has rules of its own (<c>ThreadDeleteAuthority</c>).
 /// </para>
 /// </summary>
 internal static class RoomAccess

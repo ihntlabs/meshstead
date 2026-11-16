@@ -33,11 +33,9 @@ public static class ProblemBodies
 /// services, so whatever the host registers for problem answers is in it. A gate's unit test can then pin the bytes its answer
 /// would send without a route that answers it.
 /// </summary>
-public sealed class ProblemWire(WolverineHttpOptions options) : HttpHandler(options)
+public static class ProblemWire
 {
     public sealed record Written(int Status, string? ContentType, string Body);
-
-    public override Task Handle(HttpContext httpContext) => throw new NotSupportedException("a writer only");
 
     public static async Task<Written> WriteAsync(MeshsteadFixture f, ProblemDetails problem)
     {
@@ -45,9 +43,7 @@ public sealed class ProblemWire(WolverineHttpOptions options) : HttpHandler(opti
         var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         using var body = new MemoryStream();
         context.Response.Body = body;
-        await new ProblemWire(f.Host.Services.GetRequiredService<WolverineHttpOptions>()).WriteAsync(problem, context);
+        await HttpHandler.WriteProblems(problem, context);
         return new Written(context.Response.StatusCode, context.Response.ContentType, System.Text.Encoding.UTF8.GetString(body.ToArray()));
     }
-
-    private Task WriteAsync(ProblemDetails problem, HttpContext context) => WriteProblems(problem, context);
 }
