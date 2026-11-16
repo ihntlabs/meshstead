@@ -2,6 +2,9 @@ using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Skills;
+using Meshstead.Web.Skills;
+using Microsoft.Extensions.DependencyInjection;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
@@ -731,5 +734,169 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         reads.StatementsTouching(ChatTable).ShouldBe(1);
         reads.StatementsTouching(MessageTable).ShouldBe(1, "one count for every chat, not one each");
         reads.StatementsTouching(EventsTable).ShouldBe(1, "a starter is read from the stream only for the snapshot that has none");
+    }
+
+    // ---- the skill acts: the loaders of Share, Undo and Delete ----
+
+    private const string SkillTable = "mt_doc_skill";
+    private const string SkillVersionTable = "mt_doc_skillversion";
+
+    /// <summary>The org snapshot's commands: the org, its people, its rooms. Every skill gate that goes past the skill runs them.</summary>
+    private const int SnapshotCommands = 3;
+
+    private static SkillWrite SkillWrittenBy(SkillWorld w, Guid room, Guid person) =>
+        new(SkillTestData.Use(w.Org, SkillWorld.Agent, room, person), SkillAuthor.Agent, new PersonId(person), new ThreadId(Guid.NewGuid()),
+            new TurnId(Guid.NewGuid()), "call_1", [], ReadPrivate: false);
+
+    private async Task<T> WithSkillStoreAsync<T>(Func<SkillStore, Task<T>> act)
+    {
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        return await act(scope.ServiceProvider.GetRequiredService<SkillStore>());
+    }
+
+    private async Task<(IResult Result, SkillActTarget Target, SkillActReads Loaded, Person Caller, QueryCounter Reads)> ShareLoadAsync(Guid skill, Guid person)
+    {
+        var reads = new QueryCounter();
+        await using var q = f.Query();
+        q.Logger = reads;
+        var (result, target, loaded, caller) = await ShareSkillEndpoint.LoadAsync(skill, Principal(person), q, CancellationToken.None);
+        return (result, target, loaded, caller, reads);
+    }
+
+    private async Task<(IResult Result, SkillActTarget Target, SkillActReads Loaded, Person Caller, QueryCounter Reads)> UndoLoadAsync(Guid change, Guid person)
+    {
+        var reads = new QueryCounter();
+        await using var q = f.Query();
+        q.Logger = reads;
+        var (result, target, loaded, caller) = await UndoSkillChangeEndpoint.LoadAsync(change, Principal(person), q, CancellationToken.None);
+        return (result, target, loaded, caller, reads);
+    }
+
+    private async Task<(IResult Result, SkillActTarget Target, QueryCounter Reads)> EraseLoadAsync(Guid skill, Guid person)
+    {
+        var reads = new QueryCounter();
+        await using var q = f.Query();
+        q.Logger = reads;
+        var (result, target) = await DeleteSkillEndpoint.LoadAsync(skill, Principal(person), q, CancellationToken.None);
+        return (result, target, reads);
+    }
+
+    [Fact]
+    public async Task a_refused_share_is_read_nothing_beyond_the_skill_the_org_and_the_room()
+    {
+        var w = await f.SkillWorldAsync();
+        // The room's skill (the shared room is the admin's), and the agent's own skill of that name already there.
+        var source = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, SkillTestData.ReachOf(w.Shared), "deploy-checks", "1. Build.");
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "1. Old.");
+        const string ownKey = "agent|deploy-checks";
+
+        var (member, memberTarget, memberLoaded, memberCaller, memberReads) = await ShareLoadAsync(source.Id, w.MemberA);
+        var (outsider, outsiderTarget, outsiderLoaded, outsiderCaller, outsiderReads) = await ShareLoadAsync(source.Id, w.Guest);
+
+        member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
+        outsider.ShouldBeOfType<NotFound>();
+        foreach (var (who, target, loaded, caller, reads) in new[]
+        {
+            (w.MemberA, memberTarget, memberLoaded, memberCaller, memberReads), (w.Guest, outsiderTarget, outsiderLoaded, outsiderCaller, outsiderReads),
+        })
+        {
+            caller.Id.ShouldBe(who);
+            target.ShouldBe(SkillActTarget.None, "a refusal is handed nothing");
+            loaded.ShouldBe(SkillActReads.None, "a refusal is handed nothing");
+            reads.Touched(SkillTable).ShouldBeTrue("the gate reads the skill");
+            reads.Touched(SkillVersionTable).ShouldBeFalse("a refusal is not read any version");
+            reads.Bound(ownKey).ShouldBeFalse("a refusal is not read the agent's own skill of that name");
+        }
+        memberReads.Commands.ShouldBe(2 + SnapshotCommands + 1, "the caller, the skill, the org's, the room");
+        outsiderReads.Commands.ShouldBe(2 + SnapshotCommands, "the caller, the skill, the org's: a skill that cannot be seen is not read further");
+
+        // Control: the room's owner is let through, and then the current version and the agent's own skill are read.
+        var (owner, ownerTarget, ownerLoaded, _, ownerReads) = await ShareLoadAsync(source.Id, w.Admin);
+        (owner is WolverineContinue).ShouldBeTrue();
+        ownerTarget.Skill.ShouldNotBeNull().Id.ShouldBe(source.Id);
+        ownerTarget.Room.ShouldNotBeNull().Id.ShouldBe(w.Shared);
+        ownerLoaded.Current.ShouldNotBeNull().SkillId.ShouldBe(source.Id);
+        ownerLoaded.Holder.ShouldNotBeNull().Reach.ShouldBe("agent");
+        ownerReads.Bound(ownKey).ShouldBeTrue("once allowed, the agent's own skill of that name is looked up");
+        ownerLoaded.HolderCurrent.ShouldNotBeNull().SkillId.ShouldBe(ownerLoaded.Holder.Id);
+        ownerReads.StatementsTouching(SkillVersionTable).ShouldBe(2, "once allowed, the version the person was shown and the agent's own skill's are read");
+        ownerReads.Commands.ShouldBe(2 + SnapshotCommands + 1 + 3,
+            "the gate's reads, then the version, the agent's own skill and its version (no count: it exists)");
+    }
+
+    [Fact]
+    public async Task a_refused_undo_is_read_the_change_its_skill_the_org_and_the_room_and_no_other_version()
+    {
+        var w = await f.SkillWorldAsync();
+        var write = SkillWrittenBy(w, w.Shared, w.MemberA);
+        // A room's skill renamed once: undoing the rename reads the version before it, and the skill that holds the name it had.
+        var created = (await WithSkillStoreAsync(s => s.CreateAsync(write, "old-name", "Steps", "1. Build.", CancellationToken.None))).Skill!;
+        var rename = (await WithSkillStoreAsync(s => s.PatchAsync(write, "old-name", null, null, null, null, "new-name", CancellationToken.None))).ChangeId!.Value;
+        var oldKey = $"{SkillTestData.ReachOf(w.Shared)}|old-name";
+        // And an agent's own skill, which only an admin or its sharer may undo.
+        var agents = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "shared-steps", "1. Ship.");
+        var agentsChange = (await f.AllSkillVersionsAsync(agents.Id)).Single().Id;
+
+        var (member, memberTarget, memberLoaded, memberCaller, memberReads) = await UndoLoadAsync(agentsChange, w.MemberA);
+        var (outsider, outsiderTarget, outsiderLoaded, outsiderCaller, outsiderReads) = await UndoLoadAsync(rename, w.Guest);
+
+        member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
+        outsider.ShouldBeOfType<NotFound>();
+        foreach (var (who, target, loaded, caller, reads) in new[]
+        {
+            (w.MemberA, memberTarget, memberLoaded, memberCaller, memberReads), (w.Guest, outsiderTarget, outsiderLoaded, outsiderCaller, outsiderReads),
+        })
+        {
+            caller.Id.ShouldBe(who);
+            target.ShouldBe(SkillActTarget.None, "a refusal is handed nothing");
+            loaded.ShouldBe(SkillActReads.None, "a refusal is handed nothing");
+            reads.Touched(SkillTable).ShouldBeTrue("the gate reads the skill");
+            reads.StatementsTouching(SkillVersionTable).ShouldBe(1, "the change itself is the only version a refusal is read");
+            reads.Bound(oldKey).ShouldBeFalse("a refusal is not read the skill that holds the earlier name");
+        }
+        memberReads.Commands.ShouldBe(3 + SnapshotCommands, "the caller, the change, its skill and the org's (the agent's own has no room)");
+        outsiderReads.Commands.ShouldBe(3 + SnapshotCommands, "the caller, the change, its skill and the org's: a skill that cannot be seen is not read further");
+
+        // Control: a person of the room is let through, and then the version before and the holder of the earlier name are read.
+        var (allowed, target2, loaded2, _, reads2) = await UndoLoadAsync(rename, w.MemberA);
+        (allowed is WolverineContinue).ShouldBeTrue();
+        target2.Change.ShouldNotBeNull().Id.ShouldBe(rename);
+        target2.Skill.ShouldNotBeNull().Id.ShouldBe(created.Id);
+        loaded2.Previous.ShouldNotBeNull().Number.ShouldBe(1);
+        loaded2.Holder.ShouldBeNull("nothing holds the earlier name now");
+        reads2.Bound(oldKey).ShouldBeTrue("once allowed, the skill that holds the earlier name is looked up");
+        reads2.StatementsTouching(SkillVersionTable).ShouldBe(2, "the change, then the version before it");
+        reads2.Commands.ShouldBe(3 + SnapshotCommands + 1 + 2, "the gate's reads, then the version before and the holder of the name");
+    }
+
+    [Fact]
+    public async Task a_refused_delete_reads_the_skill_the_org_and_the_room_and_no_version_at_all()
+    {
+        var w = await f.SkillWorldAsync();
+        var roomSkill = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, SkillTestData.ReachOf(w.Shared), "room-steps", "1. Build.");
+        var agents = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "shared-steps", "1. Ship.");
+
+        var (member, memberTarget, memberReads) = await EraseLoadAsync(agents.Id, w.MemberA);
+        var (outsider, outsiderTarget, outsiderReads) = await EraseLoadAsync(roomSkill.Id, w.Guest);
+
+        member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
+        outsider.ShouldBeOfType<NotFound>();
+        foreach (var (target, reads) in new[] { (memberTarget, memberReads), (outsiderTarget, outsiderReads) })
+        {
+            target.ShouldBe(SkillActTarget.None, "a refusal is handed nothing");
+            reads.Touched(SkillTable).ShouldBeTrue("the gate reads the skill");
+        }
+        memberReads.Commands.ShouldBe(2 + SnapshotCommands, "the caller, the skill, the org's (the agent's own has no room)");
+        outsiderReads.Commands.ShouldBe(2 + SnapshotCommands, "the caller, the skill, the org's: a skill that cannot be seen is not read further");
+
+        // Control: an admin may erase the agent's own, a person of the room the room's. Delete reads no version, allowed or not.
+        var (admin, adminTarget, adminReads) = await EraseLoadAsync(agents.Id, w.Admin);
+        var (inRoom, inRoomTarget, inRoomReads) = await EraseLoadAsync(roomSkill.Id, w.MemberA);
+        (admin is WolverineContinue).ShouldBeTrue();
+        (inRoom is WolverineContinue).ShouldBeTrue();
+        adminTarget.Skill.ShouldNotBeNull().Id.ShouldBe(agents.Id);
+        inRoomTarget.Room.ShouldNotBeNull().Id.ShouldBe(w.Shared);
+        foreach (var reads in new[] { memberReads, outsiderReads, adminReads, inRoomReads }) reads.Touched(SkillVersionTable).ShouldBeFalse();
+        inRoomReads.Commands.ShouldBe(2 + SnapshotCommands + 1, "the room's skill reads its room too");
     }
 }

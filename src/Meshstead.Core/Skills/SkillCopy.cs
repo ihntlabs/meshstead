@@ -32,7 +32,8 @@ public static class SkillCopy
     public const string TooManyFiles = "A skill can have at most 50 files. Remove one with \"remove_file\", or put two into one.";
 
     /// <summary>Counts this agent's live skills of this one reach only: it never states another reach's count.</summary>
-    public const string TooManySkills = "This agent already has 200 skills here. Delete one that is no longer needed, or patch an existing skill instead.";
+    public static readonly string TooManySkills =
+        $"This agent already has {SkillLimits.MaxSkills} skills here. Delete one that is no longer needed, or patch an existing skill instead.";
 
     public const string PathRule =
         "A skill file's path starts with references/, scripts/ or templates/ and has no '..'. Send it again with a path such as references/notes.md.";
@@ -73,8 +74,42 @@ public static class SkillCopy
     public const string ReadOutside =
         "This turn read content from outside (such as a web page), so it can't save or change a skill. Go on with the task; the person can ask for the skill in a new message.";
 
-    /// <summary>The act routes' 409 (Ruling 30), when a skill of the name took it first.</summary>
-    public const string NameTakenNow = "A skill of that name exists here now. Rename or delete it first.";
+    /// <summary>
+    /// The act routes' 409 (Ruling 30), when a skill of the name took it first: the undo of a removal or a rename whose name another
+    /// skill holds now, and the loser of two writes that made the name at once (an undo, or a share). A person reads it, and may not be
+    /// able to rename or delete the other skill (the agent's own is an admin's), so it asks only for a fresh look.
+    /// </summary>
+    public const string NameTakenNow = "Another skill has this name now. Look at the skills again before going on.";
+
+    /// <summary>
+    /// The Share route's 409 when the agent's own skills are at <see cref="SkillLimits.MaxSkills"/> (a person's sentence: only an admin
+    /// may delete one, so it says what has to happen, not who does it).
+    /// </summary>
+    public static readonly string TooManyShared =
+        $"The agent already has {SkillLimits.MaxSkills} skills shared with every conversation, the most it can have. One of them has to be deleted before this one can be shared.";
+
+    /// <summary>
+    /// The Undo route's 409 when bringing a removed skill back would give its conversation one skill over the limit. Said in the
+    /// passive, as <see cref="TooManyShared"/>: the skills that count may include some hidden from the reader by a tag rule.
+    /// </summary>
+    public static readonly string TooManyToBringBack =
+        $"This conversation already has {SkillLimits.MaxSkills} skills, the most it can have. One of them has to be deleted before this one can come back.";
+
+    /// <summary>
+    /// The Share route's 409 when the agent's own skill of the name is one the person may not see (the tool path's
+    /// <see cref="NameUnusable"/>, for a person): saying the name is taken tells nothing that a share onto it would not.
+    /// </summary>
+    public const string SharedNameHidden =
+        "A skill of this name is already shared with every conversation, and it isn't one you can see. Rename yours before sharing it.";
+
+    /// <summary>The Share route's 409 when the skill is no longer at the version the person looked at.</summary>
+    public const string ChangedSinceShown = "This skill changed since you looked at it. Look again before sharing.";
+
+    /// <summary>
+    /// The Undo route's 409 when the version before the change is no longer kept (only the newest <see cref="SkillLimits.MaxVersions"/>
+    /// are). Not in the plan's copy list: written for this task, for the owner to read.
+    /// </summary>
+    public const string VersionNotKept = "The version before this change is no longer kept, so the change can't be undone.";
 
     /// <summary>Reviewer only: its write budget is spent.</summary>
     public const string EnoughChanges = "That is enough changes for one review. Stop now: answer without calling a tool.";
