@@ -81,8 +81,9 @@ public class QueryValueTests(MeshsteadFixture f) : IAsyncLifetime
         ShouldBeBadQuery(await AskAsync(fam.Jeff, "GET", "/api/admin/usage?days=x"), "days", "x", "int");
     }
 
+    /// <summary>Only that the route still answers; the window itself is pinned in <c>UsageTests</c> (days=1, 30, 100).</summary>
     [Fact]
-    public async Task days_missing_is_the_default_and_days_valid_is_read()
+    public async Task days_missing_or_valid_still_answers_200()
     {
         var fam = await f.FamilyAsync();
 
@@ -176,8 +177,9 @@ public class QueryValueTests(MeshsteadFixture f) : IAsyncLifetime
         (await IdsAsync(fam.Jeff, $"/api/rooms/{fam.PJ}/threads")).ShouldBe([fam.PJThread]);
     }
 
+    /// <summary>Only that the delete is still accepted (202); what <c>clearWorkspace</c> true and false do is pinned in <c>ChatDeleteTests</c>.</summary>
     [Fact]
-    public async Task clearWorkspace_missing_is_false_and_the_delete_runs()
+    public async Task clearWorkspace_missing_still_accepts_the_delete()
     {
         var fam = await f.FamilyAsync();
 
