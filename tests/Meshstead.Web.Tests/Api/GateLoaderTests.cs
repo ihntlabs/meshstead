@@ -821,31 +821,47 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         return await act(scope.ServiceProvider.GetRequiredService<SkillStore>());
     }
 
-    private async Task<(IResult Result, SkillActTarget Target, SkillActReads Loaded, Person Caller, QueryCounter Reads)> ShareLoadAsync(Guid skill, Guid person)
+    // The loaders take the caller the caller middleware loaded (read here, outside the counted session, as the middleware reads it
+    // before the loader runs), so what is counted is the loader's own reads alone.
+
+    private async Task<(ProblemDetails Result, SkillActTarget Target, SkillActReads Loaded, QueryCounter Reads)> ShareLoadAsync(Guid skill, Guid person)
     {
+        var caller = await PersonAsync(person);
         var reads = new QueryCounter();
         await using var q = f.Query();
         q.Logger = reads;
-        var (result, target, loaded, caller) = await ShareSkillEndpoint.LoadAsync(skill, Principal(person), q, CancellationToken.None);
-        return (result, target, loaded, caller, reads);
+        var (result, target, loaded) = await ShareSkillEndpoint.LoadAsync(skill, caller, q, CancellationToken.None);
+        return (result, target, loaded, reads);
     }
 
-    private async Task<(IResult Result, SkillActTarget Target, SkillActReads Loaded, Person Caller, QueryCounter Reads)> UndoLoadAsync(Guid change, Guid person)
+    private async Task<(ProblemDetails Result, SkillActTarget Target, SkillActReads Loaded, QueryCounter Reads)> UndoLoadAsync(Guid change, Guid person)
     {
+        var caller = await PersonAsync(person);
         var reads = new QueryCounter();
         await using var q = f.Query();
         q.Logger = reads;
-        var (result, target, loaded, caller) = await UndoSkillChangeEndpoint.LoadAsync(change, Principal(person), q, CancellationToken.None);
-        return (result, target, loaded, caller, reads);
+        var (result, target, loaded) = await UndoSkillChangeEndpoint.LoadAsync(change, caller, q, CancellationToken.None);
+        return (result, target, loaded, reads);
     }
 
-    private async Task<(IResult Result, SkillActTarget Target, QueryCounter Reads)> EraseLoadAsync(Guid skill, Guid person)
+    private async Task<(ProblemDetails Result, SkillActTarget Target, QueryCounter Reads)> EraseLoadAsync(Guid skill, Guid person)
     {
+        var caller = await PersonAsync(person);
         var reads = new QueryCounter();
         await using var q = f.Query();
         q.Logger = reads;
-        var (result, target) = await DeleteSkillEndpoint.LoadAsync(skill, Principal(person), q, CancellationToken.None);
+        var (result, target) = await DeleteSkillEndpoint.LoadAsync(skill, caller, q, CancellationToken.None);
         return (result, target, reads);
+    }
+
+    /// <summary>A skill loader's refusal: a new problem (never the shared continue) with the status, and on the wire the fixed body for it.</summary>
+    private async Task ShouldRefuseAsync(ProblemDetails problem, int status, string because)
+    {
+        problem.ShouldNotBeSameAs(WolverineContinue.NoProblems, because);
+        problem.Status.ShouldBe(status, because);
+        var wire = await ProblemWire.WriteAsync(f, problem);
+        (wire.Status, wire.ContentType).ShouldBe((status, ProblemBodies.ContentType), because);
+        wire.Body.ShouldBe(ProblemBodies.For(status), because + ": the fixed RFC body, nothing about the skill");
     }
 
     [Fact]
@@ -857,29 +873,25 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "1. Old.");
         const string ownKey = "agent|deploy-checks";
 
-        var (member, memberTarget, memberLoaded, memberCaller, memberReads) = await ShareLoadAsync(source.Id, w.MemberA);
-        var (outsider, outsiderTarget, outsiderLoaded, outsiderCaller, outsiderReads) = await ShareLoadAsync(source.Id, w.Guest);
+        var (member, memberTarget, memberLoaded, memberReads) = await ShareLoadAsync(source.Id, w.MemberA);
+        var (outsider, outsiderTarget, outsiderLoaded, outsiderReads) = await ShareLoadAsync(source.Id, w.Guest);
 
-        member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
-        outsider.ShouldBeOfType<NotFound>();
-        foreach (var (who, target, loaded, caller, reads) in new[]
+        await ShouldRefuseAsync(member, 403, "a member who may see the room's skill and not share it");
+        await ShouldRefuseAsync(outsider, 404, "a guest the room's skill is hidden from");
+        foreach (var (target, loaded, reads) in new[] { (memberTarget, memberLoaded, memberReads), (outsiderTarget, outsiderLoaded, outsiderReads) })
         {
-            (w.MemberA, memberTarget, memberLoaded, memberCaller, memberReads), (w.Guest, outsiderTarget, outsiderLoaded, outsiderCaller, outsiderReads),
-        })
-        {
-            caller.Id.ShouldBe(who);
             target.ShouldBe(SkillActTarget.None, "a refusal is handed nothing");
             loaded.ShouldBe(SkillActReads.None, "a refusal is handed nothing");
             reads.Touched(SkillTable).ShouldBeTrue("the gate reads the skill");
             reads.Touched(SkillVersionTable).ShouldBeFalse("a refusal is not read any version");
             reads.Bound(ownKey).ShouldBeFalse("a refusal is not read the agent's own skill of that name");
         }
-        memberReads.Commands.ShouldBe(2 + SnapshotCommands + 1, "the caller, the skill, the org's, the room");
-        outsiderReads.Commands.ShouldBe(2 + SnapshotCommands, "the caller, the skill, the org's: a skill that cannot be seen is not read further");
+        memberReads.Commands.ShouldBe(1 + SnapshotCommands + 1, "the skill, the org's, the room (the caller is the middleware's)");
+        outsiderReads.Commands.ShouldBe(1 + SnapshotCommands, "the skill, the org's: a skill that cannot be seen is not read further");
 
         // Control: the room's owner is let through, and then the current version and the agent's own skill are read.
-        var (owner, ownerTarget, ownerLoaded, _, ownerReads) = await ShareLoadAsync(source.Id, w.Admin);
-        (owner is WolverineContinue).ShouldBeTrue();
+        var (owner, ownerTarget, ownerLoaded, ownerReads) = await ShareLoadAsync(source.Id, w.Admin);
+        owner.ShouldBeSameAs(WolverineContinue.NoProblems);
         ownerTarget.Skill.ShouldNotBeNull().Id.ShouldBe(source.Id);
         ownerTarget.Room.ShouldNotBeNull().Id.ShouldBe(w.Shared);
         ownerLoaded.Current.ShouldNotBeNull().SkillId.ShouldBe(source.Id);
@@ -887,7 +899,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         ownerReads.Bound(ownKey).ShouldBeTrue("once allowed, the agent's own skill of that name is looked up");
         ownerLoaded.HolderCurrent.ShouldNotBeNull().SkillId.ShouldBe(ownerLoaded.Holder.Id);
         ownerReads.StatementsTouching(SkillVersionTable).ShouldBe(2, "once allowed, the version the person was shown and the agent's own skill's are read");
-        ownerReads.Commands.ShouldBe(2 + SnapshotCommands + 1 + 3,
+        ownerReads.Commands.ShouldBe(1 + SnapshotCommands + 1 + 3,
             "the gate's reads, then the version, the agent's own skill and its version (no count: it exists)");
     }
 
@@ -904,36 +916,32 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         var agents = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "shared-steps", "1. Ship.");
         var agentsChange = (await f.AllSkillVersionsAsync(agents.Id)).Single().Id;
 
-        var (member, memberTarget, memberLoaded, memberCaller, memberReads) = await UndoLoadAsync(agentsChange, w.MemberA);
-        var (outsider, outsiderTarget, outsiderLoaded, outsiderCaller, outsiderReads) = await UndoLoadAsync(rename, w.Guest);
+        var (member, memberTarget, memberLoaded, memberReads) = await UndoLoadAsync(agentsChange, w.MemberA);
+        var (outsider, outsiderTarget, outsiderLoaded, outsiderReads) = await UndoLoadAsync(rename, w.Guest);
 
-        member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
-        outsider.ShouldBeOfType<NotFound>();
-        foreach (var (who, target, loaded, caller, reads) in new[]
+        await ShouldRefuseAsync(member, 403, "a member who may see the agent's own skill and not undo its change");
+        await ShouldRefuseAsync(outsider, 404, "a guest the room's skill is hidden from");
+        foreach (var (target, loaded, reads) in new[] { (memberTarget, memberLoaded, memberReads), (outsiderTarget, outsiderLoaded, outsiderReads) })
         {
-            (w.MemberA, memberTarget, memberLoaded, memberCaller, memberReads), (w.Guest, outsiderTarget, outsiderLoaded, outsiderCaller, outsiderReads),
-        })
-        {
-            caller.Id.ShouldBe(who);
             target.ShouldBe(SkillActTarget.None, "a refusal is handed nothing");
             loaded.ShouldBe(SkillActReads.None, "a refusal is handed nothing");
             reads.Touched(SkillTable).ShouldBeTrue("the gate reads the skill");
             reads.StatementsTouching(SkillVersionTable).ShouldBe(1, "the change itself is the only version a refusal is read");
             reads.Bound(oldKey).ShouldBeFalse("a refusal is not read the skill that holds the earlier name");
         }
-        memberReads.Commands.ShouldBe(3 + SnapshotCommands, "the caller, the change, its skill and the org's (the agent's own has no room)");
-        outsiderReads.Commands.ShouldBe(3 + SnapshotCommands, "the caller, the change, its skill and the org's: a skill that cannot be seen is not read further");
+        memberReads.Commands.ShouldBe(2 + SnapshotCommands, "the change, its skill and the org's (the agent's own has no room; the caller is the middleware's)");
+        outsiderReads.Commands.ShouldBe(2 + SnapshotCommands, "the change, its skill and the org's: a skill that cannot be seen is not read further");
 
         // Control: a person of the room is let through, and then the version before and the holder of the earlier name are read.
-        var (allowed, target2, loaded2, _, reads2) = await UndoLoadAsync(rename, w.MemberA);
-        (allowed is WolverineContinue).ShouldBeTrue();
+        var (allowed, target2, loaded2, reads2) = await UndoLoadAsync(rename, w.MemberA);
+        allowed.ShouldBeSameAs(WolverineContinue.NoProblems);
         target2.Change.ShouldNotBeNull().Id.ShouldBe(rename);
         target2.Skill.ShouldNotBeNull().Id.ShouldBe(created.Id);
         loaded2.Previous.ShouldNotBeNull().Number.ShouldBe(1);
         loaded2.Holder.ShouldBeNull("nothing holds the earlier name now");
         reads2.Bound(oldKey).ShouldBeTrue("once allowed, the skill that holds the earlier name is looked up");
         reads2.StatementsTouching(SkillVersionTable).ShouldBe(2, "the change, then the version before it");
-        reads2.Commands.ShouldBe(3 + SnapshotCommands + 1 + 2, "the gate's reads, then the version before and the holder of the name");
+        reads2.Commands.ShouldBe(2 + SnapshotCommands + 1 + 2, "the gate's reads, then the version before and the holder of the name");
     }
 
     [Fact]
@@ -946,24 +954,65 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         var (member, memberTarget, memberReads) = await EraseLoadAsync(agents.Id, w.MemberA);
         var (outsider, outsiderTarget, outsiderReads) = await EraseLoadAsync(roomSkill.Id, w.Guest);
 
-        member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
-        outsider.ShouldBeOfType<NotFound>();
+        await ShouldRefuseAsync(member, 403, "a member who may see the agent's own skill and not erase it");
+        await ShouldRefuseAsync(outsider, 404, "a guest the room's skill is hidden from");
         foreach (var (target, reads) in new[] { (memberTarget, memberReads), (outsiderTarget, outsiderReads) })
         {
             target.ShouldBe(SkillActTarget.None, "a refusal is handed nothing");
             reads.Touched(SkillTable).ShouldBeTrue("the gate reads the skill");
         }
-        memberReads.Commands.ShouldBe(2 + SnapshotCommands, "the caller, the skill, the org's (the agent's own has no room)");
-        outsiderReads.Commands.ShouldBe(2 + SnapshotCommands, "the caller, the skill, the org's: a skill that cannot be seen is not read further");
+        memberReads.Commands.ShouldBe(1 + SnapshotCommands, "the skill, the org's (the agent's own has no room; the caller is the middleware's)");
+        outsiderReads.Commands.ShouldBe(1 + SnapshotCommands, "the skill, the org's: a skill that cannot be seen is not read further");
 
         // Control: an admin may erase the agent's own, a person of the room the room's. Delete reads no version, allowed or not.
         var (admin, adminTarget, adminReads) = await EraseLoadAsync(agents.Id, w.Admin);
         var (inRoom, inRoomTarget, inRoomReads) = await EraseLoadAsync(roomSkill.Id, w.MemberA);
-        (admin is WolverineContinue).ShouldBeTrue();
-        (inRoom is WolverineContinue).ShouldBeTrue();
+        admin.ShouldBeSameAs(WolverineContinue.NoProblems);
+        inRoom.ShouldBeSameAs(WolverineContinue.NoProblems);
         adminTarget.Skill.ShouldNotBeNull().Id.ShouldBe(agents.Id);
         inRoomTarget.Room.ShouldNotBeNull().Id.ShouldBe(w.Shared);
         foreach (var reads in new[] { memberReads, outsiderReads, adminReads, inRoomReads }) reads.Touched(SkillVersionTable).ShouldBeFalse();
-        inRoomReads.Commands.ShouldBe(2 + SnapshotCommands + 1, "the room's skill reads its room too");
+        inRoomReads.Commands.ShouldBe(1 + SnapshotCommands + 1, "the room's skill reads its room too");
+    }
+
+    /// <summary>What the old <see cref="IResult"/> answer wrote, with the test host's services: the bytes a skill act sent before.</summary>
+    private async Task<ProblemWire.Written> OldWireAsync(IResult result)
+    {
+        using var scope = f.Host.Services.CreateScope();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        using var body = new MemoryStream();
+        context.Response.Body = body;
+        await result.ExecuteAsync(context);
+        return new ProblemWire.Written(context.Response.StatusCode, context.Response.ContentType, System.Text.Encoding.UTF8.GetString(body.ToArray()));
+    }
+
+    [Fact]
+    public async Task a_skill_verdict_is_the_continue_by_reference_or_a_new_refusal_and_a_conflict_keeps_its_bytes()
+    {
+        SkillGate.Allowed.Problem().ShouldBeSameAs(WolverineContinue.NoProblems);
+        await ShouldRefuseAsync(SkillGate.Forbidden.Problem(), 403, "a gate's Forbidden");
+        await ShouldRefuseAsync(SkillGate.NotFound.Problem(), 404, "a gate's NotFound");
+        // Fail closed: a verdict the switch does not name refuses, as if the skill did not exist.
+        await ShouldRefuseAsync(((SkillGate)99).Problem(), 404, "an unnamed gate verdict");
+
+        SkillActAnswer.Done.Problem().ShouldBeSameAs(WolverineContinue.NoProblems);
+        await ShouldRefuseAsync(SkillActAnswer.NotFound.Problem(), 404, "a decision's nothing to act on");
+        await ShouldRefuseAsync(new SkillActAnswer((SkillActResult)99).Problem(), 404, "an unnamed decision");
+
+        // A new instance each time: the writer fills in Type and Title on the object it is given.
+        SkillGate.Forbidden.Problem().ShouldNotBeSameAs(SkillGate.Forbidden.Problem());
+        SkillActAnswer.NotFound.Problem().ShouldNotBeSameAs(SkillActAnswer.NotFound.Problem());
+
+        // A conflict is the 409 with its sentence, byte for byte what Results.Problem wrote before (an apostrophe and all).
+        foreach (var title in new[] { SkillCopy.ChangedSinceShown, SkillCopy.SharedNameHidden, SkillCopy.TooManyShared, SkillCopy.NameTakenNow,
+                     SkillCopy.VersionNotKept, SkillCopy.TooManyToBringBack })
+        {
+            var conflict = SkillActAnswer.Conflict(title).Problem();
+            conflict.ShouldNotBeSameAs(WolverineContinue.NoProblems);
+            (conflict.Status, conflict.Title).ShouldBe((409, title));
+            var wire = await ProblemWire.WriteAsync(f, conflict);
+            wire.ShouldBe(await OldWireAsync(Results.Problem(statusCode: StatusCodes.Status409Conflict, title: title)), title);
+            (wire.Status, wire.ContentType).ShouldBe((409, ProblemBodies.ContentType));
+        }
     }
 }

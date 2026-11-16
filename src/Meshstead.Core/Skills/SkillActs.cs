@@ -7,7 +7,7 @@ namespace Meshstead.Skills;
 /// <summary>The act a gate is asked about. (Undo has its own gate: <see cref="SkillStore.ChangeTargetAsync"/>.)</summary>
 public enum SkillAct { Share, Erase }
 
-/// <summary>What a gate decided about a person acting on a skill: an empty 404 (they may not see it), an empty 403 (they may see it and not act), or on.</summary>
+/// <summary>What a gate decided about a person acting on a skill: a 404 (they may not see it), a 403 (they may see it and not act), or on.</summary>
 public enum SkillGate { Allowed, Forbidden, NotFound }
 
 /// <summary>
