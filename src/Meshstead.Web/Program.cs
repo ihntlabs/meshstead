@@ -371,7 +371,13 @@ app.MapGet("/health", () => "ok").AllowAnonymous();
 // The Marten overload also covers Marten's StreamLockedException, which is not a ConcurrencyException.
 // Explicit filter: the default (IsTransactional) is evaluated before AutoApplyTransactions marks a chain, so it
 // matched nothing here and the lock conflict stayed a 500.
-app.MapWolverineEndpoints(opts => opts.MapMartenConcurrencyFailuresToConflict(_ => true));
+// A query value that does not parse (?last=abc on an int, ?workspace=x on a bool) is a 400 ProblemDetails naming the parameter, as in MVC
+// and minimal APIs, not the parameter's default (Wolverine's default through 6.x; it flips in 7). ?clearWorkspace=ys must not delete with false.
+app.MapWolverineEndpoints(opts =>
+{
+    opts.MapMartenConcurrencyFailuresToConflict(_ => true);
+    opts.RejectUnparseableQueryValues = true;
+});
 app.MapHub<ChatHub>("/hubs/chat");
 
 // Client-side routes get index.html. Never /api or /hubs (those 404 or 401), and never a missing

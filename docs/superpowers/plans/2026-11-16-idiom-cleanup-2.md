@@ -79,10 +79,17 @@ a redacting `OnException`). A versioned `[MessageIdentity]` on every durable mes
 **Task 1.0: spike the caller middleware (A H1). No main code.** Opus. The exact brief is below. It gates Tasks 1.2-1.4.
 
 **Task 1.1: `RejectUnparseableQueryValues = true` (A M2).** Sonnet. Sampled proofs. It touches `Program.cs:374` and
-adds one test file, and lands **before** Task 1.2 because both edit that lambda. Each malformed query (`?last=abc`,
-`?days=x`, `?hidden=`, `?workspace=`, `?clearWorkspace=`) gets a 400 `ProblemDetails` naming the parameter, plus a
-well-formed control. Mutation: turn it off, and every 400 row goes red. Skill: `wolverine-http-fundamentals`,
-"Unparseable query values bind the default". The 400 for a malformed query is new on the wire.
+adds one test file, and lands **before** Task 1.2 because both edit that lambda. A non-empty value that does not parse
+(`?last=abc`, `?days=x`, `?hidden=maybe`, `?workspace=x`, `?clearWorkspace=yes`) gets a 400 `ProblemDetails` naming the
+parameter, plus a well-formed control. An **empty** value (`?hidden=`, `?workspace=`, `?clearWorkspace=`) is read as
+missing and takes the default (200); only an unparseable non-empty value is a 400. The routes affected are seven:
+`last` (messages), `days` (usage), `hidden` (thread list), `workspace` (room download, thread download, thread loss),
+`clearWorkspace` (thread delete). `RoomLoss` has no query value, `GrantApproval`'s `mode` is a string, and the sandbox
+routes are Minimal API. Observed body: `{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.1","title":"Invalid
+query string value","status":400,"detail":"Query string parameter 'days' has the value 'x' which cannot be parsed to the
+expected type int","parameter":"days"}`. Mutation: turn it off, and every 400 row goes red. Skill:
+`wolverine-http-fundamentals`, "Unparseable query values bind the default". The 400 for a malformed query is new on the
+wire.
 
 **Task 1.2: the shared pieces: caller middleware, one gate, `Refusals`.** Opus. Full proofs. Expand-only: the old
 helpers stay until Task 1.4, so the build and every route keep working.
