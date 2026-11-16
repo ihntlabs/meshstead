@@ -202,8 +202,8 @@ the rules and floors are in `2026-11-16-approval-modes-design.md`. Job-specific 
   connections it can use, and that a run which read untrusted content could be talked into sending or deleting
   on the owner's accounts. `job_manage` has no mode argument. A yolo badge shows on the page and every post.
 - **Read live from the `Job` at each call**, unlike the speaker. A paused or deleted job reads as Ask. An update to
-  the instruction or check returns it to Ask. Tools the agent gains later are covered too; the acknowledgement says
-  so. **Decided (Jeff, 2026-11-16):** jobs keep the step-up.
+  the instruction or check returns it to Ask. **Decided (Jeff, 2026-11-16):** jobs keep the step-up, and tools the
+  agent gains later are covered without asking again ("This includes tools the agent is given later").
 - **A floor card stops the job** until answered (§4); the Jobs page shows "waiting for you since 02:10". Built
   first thing in S2; S1's done-when jobs need no write tools.
 

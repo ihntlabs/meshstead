@@ -43,7 +43,7 @@ replaces a list. Under it:
   - *Sends.* `web_fetch`'s card for an address the turn composed has a `TurnKey` and target `Person(speaker)`.
     Future mail and message send tools must set a `TurnKey` and a reason that names the recipient, to be covered.
   - *Destructive calls on your own things*, such as clearing your own list.
-    **Assumed from Jeff's answer, confirm.**
+    **Decided (Jeff, 2026-11-16).**
 - **Never covered:**
   - **Confirmations.** `job_manage`, whose need has no `TurnKey` and no `StandingKey` (scheduling §3), and the
     skill-save card if the in-flight change makes it one. It must carry no `TurnKey`; **UNVERIFIED**, because I did
@@ -108,7 +108,8 @@ Yolo never covers these:
 
 - **A job** (scheduling §7) sets its mode only on the Jobs page (`PUT /api/jobs/{id}/approval-mode`, with a passkey
   step-up and the acknowledgement). It is read live from the `Job` at each call, and an update to the job's
-  instruction or check returns it to Ask.
+  instruction or check returns it to Ask. **Tools the agent gains later are covered without asking again. Decided
+  (Jeff, 2026-11-16).** The acknowledgement says so: "This includes tools the agent is given later."
 - **The org switch `YoloAllowed`** is admin only and **on by default. Decided (Jeff).**
   - If it can't be read, the answer is Ask. It is read from the fresh org snapshot the handler already loads.
   - Turning it off **ends existing yolos**. The org stores `YoloAllowedSince`, and a chat or job yolo begun before
@@ -134,9 +135,7 @@ pure test, Template note 44).
 
 ## 7. Open, for Jeff
 
-1. Confirm that destructive calls on your own things are covered by yolo (§2, assumed from your answer).
-2. Tools an agent gains after a job's yolo was raised are covered without asking again; the acknowledgement says
-   so. Or should a yolo job return to Ask when its agent's tool list grows?
+None. The two calls left in round 3 were decided on 2026-11-16 (§2 and §5).
 
 ## 8. What can we delete?
 
