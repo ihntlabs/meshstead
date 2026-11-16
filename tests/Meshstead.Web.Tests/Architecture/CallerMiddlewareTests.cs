@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Wolverine;
 using Wolverine.Attributes;
 using Wolverine.Http;
@@ -287,28 +288,78 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The generated source, read rather than reasoned about (skill wolverine-observability-command-line-diagnostics,
-    /// "Targeted code generation preview"): what a Person nothing supplies turns into. The shared host generates each chain only
-    /// when it is first called (Dynamic mode), so a private host generates all of them, as <c>codegen preview</c> does.
+    /// "Targeted code generation preview"): what a Person nothing supplies turns into, through JasperFx's
+    /// <see cref="DynamicCodeBuilder"/>, as <c>codegen preview</c> does. Not on the shared host: generating there skips the chains a
+    /// request already compiled and leaves the others attached to an assembly that is never compiled, so a later first request
+    /// answers 500 ("Failed to resolve the generated handler type"). So a private host, on a database of its own, which this test
+    /// creates and drops: its Wolverine node and its startup services never touch the shared store.
     /// </summary>
     [Fact]
     public async Task no_generated_chain_builds_a_blank_person()
     {
-        await using var host = await AlbaHost.For<Program>(x =>
+        var database = "meshstead_codegen_" + Guid.NewGuid().ToString("N")[..12];
+        var connectionString = new NpgsqlConnectionStringBuilder(f.ConnectionString) { Database = database }.ConnectionString;
+        var dataDir = Directory.CreateTempSubdirectory("meshstead-codegen-").FullName;
+        await AdminAsync($"CREATE DATABASE {database}");
+        try
         {
-            x.UseSetting("ConnectionStrings:Meshstead", f.ConnectionString);
-            x.UseSetting("Meshstead:DataDir", f.DataDir);
-            x.UseSetting("Meshstead:PublicUrl", "https://meshstead.test");
-            x.ConfigureServices(services => services.DisableAllExternalWolverineTransports());
-        });
-        // The service source is what lets the generator resolve the host's own services (the outboxed session factory, say).
-        var code = new DynamicCodeBuilder(host.Services, host.Services.GetServices<ICodeFileCollection>().ToArray())
-        {
-            ServiceVariableSource = new JasperFx.CodeGeneration.Services.ServiceCollectionServerVariableSource(host.Services.GetRequiredService<JasperFx.IServiceContainer>()),
-        }.GenerateAllCode();
+            string app;
+            await using (var host = await AlbaHost.For<Program>(x =>
+            {
+                x.UseSetting("ConnectionStrings:Meshstead", connectionString);
+                x.UseSetting("Meshstead:DataDir", dataDir);
+                x.UseSetting("Meshstead:PublicUrl", "https://meshstead.test");
+                x.ConfigureServices(services => services.DisableAllExternalWolverineTransports());
+            }))
+            {
+                // The service source is what lets the generator resolve the host's own services (the outboxed session factory, say).
+                app = new DynamicCodeBuilder(host.Services, host.Services.GetServices<ICodeFileCollection>().ToArray())
+                {
+                    ServiceVariableSource = new JasperFx.CodeGeneration.Services.ServiceCollectionServerVariableSource(host.Services.GetRequiredService<JasperFx.IServiceContainer>()),
+                }.GenerateAllCode();
+            }
 
-        code.ShouldContain("class PUT_api_rooms_roomId_name", Case.Sensitive, "control: the HTTP chains were generated");
-        code.ShouldContain("Meshstead.Web.Lifecycle.ArchiveRoomEndpoint.LoadAsync(", Case.Sensitive, "control: a chain's before-method calls are in it");
-        code.ShouldNotContain("new Meshstead.Orgs.Person()", Case.Sensitive, "a chain takes a Person nothing supplies, and builds it blank");
+            app.ShouldContain("class PUT_api_rooms_roomId_name", Case.Sensitive, "control: the HTTP chains were generated");
+            app.ShouldContain("Meshstead.Web.Lifecycle.ArchiveRoomEndpoint.LoadAsync(", Case.Sensitive, "control: a chain's before-method calls are in it");
+            BlankPerson.Matches(app).Select(m => m.Value).Distinct().ToList()
+                .ShouldBeEmpty("a chain takes a Person nothing supplies, and builds it blank");
+        }
+        finally
+        {
+            // Only this database's pool: the shared host's are left alone. FORCE ends any session still open on it.
+            using (var pooled = new NpgsqlConnection(connectionString)) NpgsqlConnection.ClearPool(pooled);
+            await AdminAsync($"DROP DATABASE IF EXISTS {database} WITH (FORCE)");
+            Directory.Delete(dataDir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// How generated code builds a Person nothing supplies. Wolverine 6.64.0 writes <c>var person = new Meshstead.Orgs.Person();</c>
+    /// (seen in review 1's probe, and what the reviewer's r2/r11 rows turn this guard red on). The pattern also takes the forms
+    /// another generator version might write (a bare type name, <c>global::</c>), so a formatting change does not leave the
+    /// guard blind. A chain built outside the app's own graph cannot stand in as a control here: the generator refuses its
+    /// unsupplied Person as unresolvable instead of building one.
+    /// </summary>
+    private static readonly System.Text.RegularExpressions.Regex BlankPerson =
+        new(@"new\s+(global::)?(Meshstead\.Orgs\.)?Person\s*\(\s*\)");
+
+    [Fact]
+    public void the_blank_person_pattern_matches_every_way_it_is_written_and_nothing_else()
+    {
+        foreach (var written in new[] { "var person = new Meshstead.Orgs.Person();", "var person = new Person();",
+                     "var person = new global::Meshstead.Orgs.Person();", "new Meshstead.Orgs.Person ( )" })
+            BlankPerson.IsMatch(written).ShouldBeTrue(written);
+        foreach (var other in new[] { "var person = await Meshstead.Web.Auth.CallerMiddleware.LoadAsync(httpContext.User, documentSession, ct);",
+                     "new Meshstead.Orgs.PersonCreated()", "new Meshstead.Orgs.Person(id)", "new Meshstead.Web.Admin.CreatePerson()" })
+            BlankPerson.IsMatch(other).ShouldBeFalse(other);
+    }
+
+    private async Task AdminAsync(string sql)
+    {
+        await using var connection = new NpgsqlConnection(f.ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync();
     }
 
     [Fact]

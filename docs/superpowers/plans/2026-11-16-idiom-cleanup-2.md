@@ -127,8 +127,12 @@ helpers stay until Task 1.4, so the build and every route keep working.
   `CallerMiddlewareTests`, read from Wolverine's own view of each chain rather than the predicate's reflection: no route
   anonymous by endpoint metadata takes a `Person`; every chain whose woven calls or method take a `Person` has a woven call
   that creates one (the middleware, or its own loader); and no generated chain contains `new Meshstead.Orgs.Person()`
-  (generated in a private host with JasperFx's `DynamicCodeBuilder`, since the shared host generates lazily). Each has a
-  fixture control that proves it can fail. The predicate finds before-methods as Wolverine does,
+  (generated with JasperFx's `DynamicCodeBuilder` in a private host on a database the test creates and drops; generating on
+  the shared host breaks it, as later first requests answer 500). The two graph guards each have a fixture control that
+  proves the check can fail. The source guard's controls only show the code was generated: its pattern (which also takes
+  `new Person()` and `global::` forms) has a test of its own, and a chain built outside the app's graph cannot stand in
+  for a blank one (the generator refuses it as unresolvable), so the proof that it catches real output is the review's
+  r2/r6/r11 rows. The predicate finds before-methods as Wolverine does,
   `MiddlewarePolicy.FilterMethods<WolverineBeforeAttribute>(chain, type.GetMethods(), MiddlewarePolicy.BeforeMethodNames)`,
   so `[WolverineBefore]` methods count and `[WolverineIgnore]` or messaging-scoped ones do not.
 - `Refusals.cs`: `NotFound()`, `Forbidden()`, `Conflict(title)`, `BadRequest(title)`. Each returns a **new**
