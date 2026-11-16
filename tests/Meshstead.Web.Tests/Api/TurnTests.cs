@@ -130,15 +130,20 @@ public class TurnTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task two_quick_messages_get_two_ordered_turns()
     {
         var fam = await f.FamilyAsync(provider: "fake");
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        f.Model.BlockNextCall(gate);
+        // Turn 1's model call is held until both messages are in: its call says when it is being made (reached), and the
+        // test lets it go only after the second message was accepted, so turn 2's start waits behind a turn that is working.
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.HoldCall(1, reached, release);
         f.Model.Reply = n => $"reply {n}";
 
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _context =>
         {
             await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Post.Json(new { text = "@jules first" }).ToUrl($"/api/threads/{fam.GThread}/messages"); s.StatusCodeShouldBe(202); });
             await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Post.Json(new { text = "@jules second" }).ToUrl($"/api/threads/{fam.GThread}/messages"); s.StatusCodeShouldBe(202); });
-            _ = Task.Run(async () => { await Task.Delay(300); gate.SetResult(); });
+            // A model call that never comes (no turn started) fails here, not by hanging the session out.
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            release.SetResult();
         }));
 
         var events = await f.ThreadEventsAsync(fam.GThread);

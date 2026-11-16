@@ -1040,6 +1040,30 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         tracked.Sent.MessagesOf<DeleteThread>().ShouldAllBe(d => d.ThreadId == org.Thread);
     }
 
+    /// <summary>
+    /// Ends a tracked session when a <see cref="DeleteThread"/> has been handled and every <see cref="DeleteRoom"/> sent so far has
+    /// been handled too: an erase that told the room would have sent one before it finished, so nothing it sent is still on its way.
+    /// </summary>
+    private sealed class EraseOver : ITrackedCondition
+    {
+        private readonly Lock _lock = new();
+        private readonly HashSet<Guid> _sent = [], _handled = [];
+        private bool _erased;
+        public void Record(EnvelopeRecord record)
+        {
+            lock (_lock)
+            {
+                if (record.Envelope?.Message is DeleteThread && record.MessageEventType == MessageEventType.ExecutionFinished) _erased = true;
+                if (record.Envelope is { Message: DeleteRoom } room)
+                {
+                    if (record.MessageEventType == MessageEventType.Sent) _sent.Add(room.Id);
+                    if (record.MessageEventType == MessageEventType.ExecutionFinished) _handled.Add(room.Id);
+                }
+            }
+        }
+        public bool IsCompleted() { lock (_lock) return _erased && _sent.IsSubsetOf(_handled); }
+    }
+
     /// <summary>Ends a tracked session when a <see cref="DeleteRoom"/> has been handled.</summary>
     private sealed class DeleteRoomHandled : ITrackedCondition
     {
@@ -1065,14 +1089,13 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
 
         // The room is marked and its erase finds the chat closed, its own erase unfinished. That erase will not tell the room.
         var tracked = (await DeleteAsync(org.Owner, org.Room, until: new DeleteRoomHandled())).Tracked;
-        held.Release();
-        var until = DateTime.UtcNow.AddSeconds(30);
-        while ((await ThreadDeletionAsync(org.Thread))?.CompletedAt is null)
-        {
-            DateTime.UtcNow.ShouldBeLessThan(until, "the chat's erase never finished");
-            await Task.Delay(50);
-        }
-        await Task.Delay(1500);
+
+        // The erase is let go inside a session that ends when the erase is over: it has run to the end, and any DeleteRoom it
+        // sent has been handled. "Nothing but the sweep finishes the room" is read after that, not after a guess at how long it takes.
+        // (A session of its own, started now: the erase was sent before it, so it sees the end of it but not its start.)
+        await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().WaitForCondition(new EraseOver())
+            .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ => { held.Release(); return Task.CompletedTask; }));
+        (await ThreadDeletionAsync(org.Thread)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull("the chat's erase finished");
         (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldBeNull("nothing but the sweep is left to finish the room");
         (await RoomAsync(org.Room)).ShouldNotBeNull();
 

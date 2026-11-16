@@ -328,11 +328,24 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
             NullLogger<ExecuteTool>.Instance, CancellationToken.None)!;
     }
 
-    /// <summary>Moves <paramref name="clock"/> to <paramref name="seconds"/> after <paramref name="from"/>, and lets a fired timer land.</summary>
-    private static async Task MoveToAsync(TestClock clock, DateTimeOffset from, int seconds)
-    {
+    /// <summary>
+    /// Moves <paramref name="clock"/> to <paramref name="seconds"/> after <paramref name="from"/>. Its timers that are due fire
+    /// before this returns (<see cref="TestClock"/>), so the call's token is cancelled by then if the budget ran out; there is
+    /// nothing to wait for, and <see cref="StillRunning"/> reads the answer.
+    /// </summary>
+    private static void MoveTo(TestClock clock, DateTimeOffset from, int seconds) =>
         clock.Advance(from + TimeSpan.FromSeconds(seconds) - clock.GetUtcNow());
-        await Task.Delay(200);
+
+    /// <summary>
+    /// The handler has not given up on the one long call it is running. Read from the call's own token, which the budget's timer
+    /// cancels at once, not from <c>handling.IsCompleted</c>: giving up is followed by writes that take a moment, so a handler that
+    /// had wrongly given up would still look unfinished right after the clock moved.
+    /// </summary>
+    private void StillRunning(Task<object> handling)
+    {
+        f.Tools.Long.Gate.Started.ShouldBe(1);
+        f.Tools.Long.Gate.Cancelled.ShouldBe(0, "the handler gave up on the call before its budget");
+        handling.IsCompleted.ShouldBeFalse();
     }
 
     [Fact]
@@ -347,10 +360,11 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
         f.Tools.Long.Gate.Calls.ShouldHaveSingleItem().Budget.ShouldBe(ToolRegistry.DefaultLongBudget);
         ToolRegistry.DefaultLongBudget.ShouldBe(Seconds210);
 
-        await MoveToAsync(clock, start, 209);
-        handling.IsCompleted.ShouldBeFalse();
+        MoveTo(clock, start, 209);
+        StillRunning(handling);
 
-        await MoveToAsync(clock, start, 211);
+        MoveTo(clock, start, 211);
+        f.Tools.Long.Gate.Cancelled.ShouldBe(1, "the budget's timer fired and cancelled the call");
         var reply = (await handling.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeOfType<ToolExecuted>();
         reply.Outcome.ShouldBe(ToolOutcome.Failed);
         reply.Content.ShouldBe("long_tool did not finish within 210 seconds and may still have made its change. Check before trying again.");
@@ -368,14 +382,15 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
         f.Tools.Long.Gate.Calls.ShouldHaveSingleItem().Budget.ShouldBe(TimeSpan.FromSeconds(300));
 
         // Past an ordinary tool's 60 s, and past the old handler limit of 90 s.
-        await MoveToAsync(clock, start, 61);
-        handling.IsCompleted.ShouldBeFalse();
-        await MoveToAsync(clock, start, 91);
-        handling.IsCompleted.ShouldBeFalse();
-        await MoveToAsync(clock, start, 299);
-        handling.IsCompleted.ShouldBeFalse();
+        MoveTo(clock, start, 61);
+        StillRunning(handling);
+        MoveTo(clock, start, 91);
+        StillRunning(handling);
+        MoveTo(clock, start, 299);
+        StillRunning(handling);
 
-        await MoveToAsync(clock, start, 301);
+        MoveTo(clock, start, 301);
+        f.Tools.Long.Gate.Cancelled.ShouldBe(1, "the budget's timer fired and cancelled the call");
         var reply = (await handling.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeOfType<ToolExecuted>();
         reply.Outcome.ShouldBe(ToolOutcome.Failed);
         reply.Content.ShouldBe("long_tool did not finish within 300 seconds and may still have made its change. Check before trying again.");
