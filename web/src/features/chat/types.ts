@@ -30,8 +30,13 @@ export type ThreadDeletedEvent = { roomId: string; threadId: string }
 export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member' | 'Guest' }
 export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; contextWindow?: number | null; commandSeconds?: number | null }
 
-/** `listening`: an untagged turn of an engaged agent, which Send away can stop; absent (an older server) means not. */
-export type TurnStartedEvent = { turnId: string; threadId: string; agent: string; listening?: boolean }
+/** `listening`: an untagged turn of an engaged agent, which Send away can stop; absent (an older server) means not. `startedAt`: when the turn began, on the server's clock; absent from an older server. */
+export type TurnStartedEvent = { turnId: string; threadId: string; agent: string; listening?: boolean; startedAt?: string }
+/**
+ * A turn that is running now, as the server reads it back (what a reload or a reconnect asks for): `agent` is the agent's id, not its
+ * name; `tool` is the latest open call that is not waiting for approval, by name only, and null for a parked turn.
+ */
+export type RunningTurn = { turnId: string; agent: string; listening: boolean; startedAt: string; step: number; tool: string | null }
 export type TurnDeltaEvent = { turnId: string; text: string }
 export type TurnCompletedEvent = { turnId: string }
 /** `detail` is the provider's own error; the server sends it to admins only. */
@@ -58,13 +63,14 @@ export type ApprovalRequestedEvent = Approval & { threadId: string }
 export type ApprovalResolvedEvent = { threadId: string; turnId: string; callId: string; granted: boolean; reason: string; by: string | null; byName: string | null }
 /** Sent to the owner when someone else (an admin) decided their approval. */
 export type ApprovalDecidedForYouEvent = { threadId: string; tool: string; granted: boolean; byName: string }
-export type ToolStartedEvent = { threadId: string; turnId: string; callId: string; tool: string }
+/** `step`: which step of the turn this call belongs to; absent from an older server. */
+export type ToolStartedEvent = { threadId: string; turnId: string; callId: string; tool: string; step?: number }
 export type ToolFinishedEvent = { threadId: string; turnId: string; callId: string; outcome: 'Succeeded' | 'Failed' | 'Refused' | 'Denied' }
 export type TurnResetEvent = { turnId: string }
 
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
-  | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; tool?: string; waiting?: 'you' | 'someone' }
+  | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone' }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }
   | { kind: 'files'; key: string; turnId: string; parts: TurnPart[] }

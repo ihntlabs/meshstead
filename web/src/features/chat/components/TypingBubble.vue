@@ -1,20 +1,30 @@
 <script setup lang="ts">
+import { useIntervalFn, useNow } from '@vueuse/core'
 import { computed, onMounted, ref, type VNode } from 'vue'
+import { elapsedLabel } from '../lib/elapsed'
 import AgentTag from '@/shared/ui/AgentTag.vue'
 import { Button } from '@/shared/ui/button'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 
 /**
  * A turn in progress, drawn as a short timeline: what the agent has said between tool calls
- * (`narration`, oldest first; the last few show, the rest fold), then what it is doing right now.
+ * (`narration`, oldest first; the latest shows, the rest fold), then what it is doing right now, with the step it is on and how long
+ * the turn has run.
  */
-/** `waiting`: the turn is paused on an approval card below — `you` can decide it, or `someone` else must. */
-const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; waiting?: 'you' | 'someone'; listening?: boolean }>(), {
+/**
+ * `waiting`: the turn is paused on an approval card below — `you` can decide it, or `someone` else must.
+ * `startedAt` (milliseconds) is when the turn began; `step` is shown from 2.
+ */
+const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; waiting?: 'you' | 'someone'; listening?: boolean; startedAt?: number; step?: number }>(), {
   narration: () => [],
 })
 defineEmits<{ sendAway: [] }>()
 
-const VISIBLE = 4
+const VISIBLE = 1
+// The clock moves a quarter of a minute at a time: the label changes once a minute at most, so this is a cheap re-render, not a ticking line.
+const now = useNow({ scheduler: (update) => useIntervalFn(update, 15_000) })
+const elapsed = computed(() => (props.startedAt === undefined ? '' : elapsedLabel(now.value.getTime() - props.startedAt)))
+const stepText = computed(() => (props.step !== undefined && props.step > 1 ? `step ${props.step}` : ''))
 const expanded = ref(false)
 const hidden = computed(() => (expanded.value ? 0 : Math.max(0, props.narration.length - VISIBLE)))
 const shown = computed(() => props.narration.slice(hidden.value).map((line, i) => ({ line, index: hidden.value + i })))
@@ -57,13 +67,17 @@ function arrive(vnode: VNode) {
             </li>
             <li v-if="!text && waiting" class="step step-waiting">
               <span>{{ waiting === 'you' ? 'Waiting for your approval' : 'Waiting for approval' }}</span>
+              <span v-if="elapsed" class="clock" aria-hidden="true"> · {{ elapsed }}</span>
             </li>
             <li v-else-if="!text" class="step step-now">
               <span v-if="tool">Using <code class="font-mono text-[0.85em]">{{ tool }}</code>…</span>
-              <span v-else class="flex items-center gap-2">
+              <span v-else class="inline-flex items-center gap-2 align-middle">
                 <span>{{ agentName }} is thinking</span>
                 <span class="dots" aria-hidden="true"><i /><i /><i /></span>
               </span>
+              <!-- The step is announced with the tool; the clock never is (it would speak every quarter minute). -->
+              <template v-if="stepText"><span aria-hidden="true"> ·</span> <span class="nowrap">{{ stepText }}</span></template>
+              <span v-if="elapsed" class="clock" aria-hidden="true"> · {{ elapsed }}</span>
             </li>
           </ol>
         </div>
@@ -124,6 +138,8 @@ function arrive(vnode: VNode) {
   background: color-mix(in oklab, currentColor 18%, transparent);
 }
 .step-now { font-weight: 600; }
+.clock { font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
 .step-now::before {
   left: 0.0625rem;
   top: 0.5rem;

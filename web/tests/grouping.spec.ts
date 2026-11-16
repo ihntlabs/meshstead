@@ -82,7 +82,7 @@ describe('groupTimeline', () => {
 
   it('a_card_between_two_messages_breaks_the_run_without_repeating_the_day', () => {
     const approval = { kind: 'approval', key: 'approval:u1:c1', approval: {} } as unknown as TimelineItem
-    const typing: TimelineItem = { kind: 'typing', key: 'typing:u2', turnId: 'u2', agent: 'jules', agentName: 'Jules', text: '', narration: [] }
+    const typing: TimelineItem = { kind: 'typing', key: 'typing:u2', turnId: 'u2', agent: 'jules', agentName: 'Jules', text: '', narration: [], startedAt: 0 }
     expect(shape([message('jeff', local(2026, 11, 11, 9, 0)), approval, message('jeff', local(2026, 11, 11, 9, 1)), typing])).toEqual([
       'day:Today',
       'message',
