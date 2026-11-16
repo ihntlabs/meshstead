@@ -40,6 +40,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public SaveGate<Meshstead.Tools.SharedList> ListGate { get; } = new();
     /// <summary>Holds two room saves so that they collide. Disarmed unless a test arms it.</summary>
     public SaveGate<Meshstead.Rooms.Room> RoomGate { get; } = new();
+    /// <summary>Holds two skill saves so that they collide. Disarmed unless a test arms it.</summary>
+    public SaveGate<Meshstead.Skills.Skill> SkillGate { get; } = new();
     /// <summary>Fails one matching commit, once (see <see cref="CommitFailure"/>). Disarmed unless a test arms it.</summary>
     public CommitFailure CommitFailure { get; } = new();
     /// <summary>Fails one provider lookup or prompt read of a turn, as a database blip would. Disarmed unless a test arms it.</summary>
@@ -128,7 +130,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 foreach (var tool in Tools.All) services.AddSingleton(tool);
                 services.AddScoped<TestTools.ScopeProbe>();
                 services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(Secrets);
-                services.ConfigureMarten(o => { o.Listeners.Add(ListGate); o.Listeners.Add(RoomGate); o.Listeners.Add(CommitFailure); });
+                services.ConfigureMarten(o => { o.Listeners.Add(ListGate); o.Listeners.Add(RoomGate); o.Listeners.Add(SkillGate); o.Listeners.Add(CommitFailure); });
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
                 services.AddSingleton<ISandboxClient>(Sandbox);
@@ -199,6 +201,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Sandbox.Reset();
         ListGate.Disarm();
         RoomGate.Disarm();
+        SkillGate.Disarm();
         CommitFailure.Disarm();
         Blips.Reset();
         Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;

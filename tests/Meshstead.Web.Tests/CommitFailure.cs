@@ -40,21 +40,27 @@ public sealed class CommitFailure : IDocumentSessionListener
     }
 
     /// <summary>Fails the next commit that stores a <typeparamref name="T"/> document.</summary>
-    public void ArmDocuments<T>() { lock (_lock) { _document = u => u.AllChangedFor<T>().Any() || u.UpdatesFor<T>().Any(); _fired = 0; } }
+    public void ArmDocuments<T>() => ArmDocuments<T>(times: 1);
+
+    /// <summary>Fails the next <paramref name="times"/> commits that store a <typeparamref name="T"/> document, each once.</summary>
+    public void ArmDocuments<T>(int times) { lock (_lock) { _document = u => u.AllChangedFor<T>().Any() || u.UpdatesFor<T>().Any(); _documentShots = times; _fired = 0; } }
+
+    // How many more commits the armed document check fails before it disarms itself.
+    private int _documentShots = 1;
 
     /// <summary>Fails the next commit that deletes a <typeparamref name="T"/> document (by id or by a where clause).</summary>
-    public void ArmDeletions<T>() { lock (_lock) { _document = u => u.DeletionsFor<T>().Any(); _fired = 0; } }
+    public void ArmDeletions<T>() { lock (_lock) { _document = u => u.DeletionsFor<T>().Any(); _documentShots = 1; _fired = 0; } }
 
     /// <summary>
     /// Fails the next commit for which <paramref name="match"/> says so, once: a commit's pending changes are judged by a
     /// predicate of the test's own (one that counts, to fail the second such commit, say).
     /// </summary>
-    public void ArmCommit(Func<IUnitOfWork, bool> match) { lock (_lock) { _document = match; _fired = 0; } }
+    public void ArmCommit(Func<IUnitOfWork, bool> match) { lock (_lock) { _document = match; _documentShots = 1; _fired = 0; } }
 
     public void Disarm()
     {
         CommitHold? held;
-        lock (_lock) { _match = null; _document = null; _fault = null; _fired = 0; _insert = null; _update = null; held = _hold; _hold = null; }
+        lock (_lock) { _match = null; _document = null; _documentShots = 1; _fault = null; _fired = 0; _insert = null; _update = null; held = _hold; _hold = null; }
         held?.Release();
     }
 
@@ -119,7 +125,7 @@ public sealed class CommitFailure : IDocumentSessionListener
             lock (_lock)
             {
                 if (_document != document) return;
-                _document = null;
+                if (--_documentShots <= 0) _document = null;
                 _fired++;
             }
         }

@@ -51,8 +51,9 @@ public static class SkillTestData
     /// </summary>
     public static async Task<Skill> SeedSkillAsync(this MeshsteadFixture f, Guid org, string agent, string reach, string name, string body,
         string description = "A test skill", string note = "", string[]? tags = null, bool writtenWithoutGuest = false, Guid? privateTo = null,
-        bool imported = false, DateTimeOffset? createdAt = null, Guid? id = null)
+        bool imported = false, DateTimeOffset? createdAt = null, Guid? id = null, IReadOnlyList<SkillFile>? files = null)
     {
+        files ??= [];
         var at = createdAt ?? DateTimeOffset.UtcNow;
         var versionId = Guid.NewGuid();
         var skill = new Skill
@@ -67,6 +68,7 @@ public static class SkillTestData
             Version = 1,
             CurrentVersion = versionId,
             BodyBytes = System.Text.Encoding.UTF8.GetByteCount(body),
+            FilesBytes = files.Sum(x => (long)System.Text.Encoding.UTF8.GetByteCount(x.Text)),
             Tags = [.. tags ?? []],
             WrittenWithoutGuest = writtenWithoutGuest,
             PrivateTo = privateTo,
@@ -89,6 +91,7 @@ public static class SkillTestData
             Description = description,
             Body = body,
             Note = note,
+            Files = [.. files],
         };
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Insert(skill);

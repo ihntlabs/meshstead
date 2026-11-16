@@ -84,7 +84,7 @@ public class ReadPathTests
     {
         // [Entity], [Aggregate], [ReadAggregate] and their kin load in Wolverine's generated code, which no scan of the compiled
         // assemblies sees (the generated handlers are built at run time). So the declaration is what is checked: no parameter of
-        // a document that is read only through its store carries a Wolverine attribute.
+        // a document that is read only through its store carries a Wolverine persistence attribute.
         var type = Rules.Single(r => r.Name == document).Document;
         WolverineLoadedParameters(type).ShouldBeEmpty(
             $"{type.Name} is read only through its store; never ask Wolverine to load it for a parameter ([Entity], [Aggregate], ...):\n");
@@ -98,7 +98,30 @@ public class ReadPathTests
         WolverineLoadedParameters(typeof(Meshstead.Providers.StoredProvider)).ShouldNotBeEmpty();
     }
 
-    // The parameters in the product assemblies whose type is, or holds, the document and that carry any Wolverine attribute.
+    [Fact]
+    public void the_scan_flags_the_persistence_attributes_and_not_not_body()
+    {
+        // [NotBody] marks a parameter a Load supplies (one that called the store), which is the house template, not a load: the
+        // scan must not flag it. Every attribute that makes Wolverine load a document must be flagged.
+        Type[] loads =
+        [
+            typeof(Wolverine.Persistence.EntityAttribute), typeof(Wolverine.Persistence.AllAttribute),
+            typeof(Wolverine.Persistence.FirstOrDefaultAttribute), typeof(Wolverine.Persistence.QueryableAttribute),
+            typeof(Wolverine.Marten.ReadAggregateAttribute), typeof(Wolverine.Marten.WriteAggregateAttribute),
+            typeof(Wolverine.Http.Marten.AggregateAttribute), typeof(Wolverine.Http.Marten.DocumentAttribute),
+        ];
+        loads.Where(t => !LoadsADocument(t)).ShouldBeEmpty();
+        LoadsADocument(typeof(Wolverine.Http.NotBodyAttribute)).ShouldBeFalse();
+    }
+
+    // Wolverine's persistence attributes: those that load a document for a parameter (Entity, All, FirstOrDefault, Queryable, the
+    // aggregate and document ones). Not Wolverine.Http's [NotBody] and the like, which load nothing.
+    private static readonly string[] PersistenceNamespaces = ["Wolverine.Persistence", "Wolverine.Marten", "Wolverine.Http.Marten"];
+
+    private static bool LoadsADocument(Type attribute) =>
+        attribute.Namespace is { } ns && PersistenceNamespaces.Any(p => ns == p || ns.StartsWith(p + ".", StringComparison.Ordinal));
+
+    // The parameters in the product assemblies whose type is, or holds, the document and that carry a Wolverine persistence attribute.
     private static List<string> WolverineLoadedParameters(Type document) =>
         ArchitectureModel.Assemblies
             .SelectMany(a => a.GetTypes())
@@ -106,7 +129,7 @@ public class ReadPathTests
                 | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
             .SelectMany(m => m.GetParameters().Select(p => (Method: m, Parameter: p)))
             .Where(x => Mentions(x.Parameter.ParameterType, document)
-                && x.Parameter.GetCustomAttributes(inherit: false).Any(a => a.GetType().Namespace?.StartsWith("Wolverine", StringComparison.Ordinal) == true))
+                && x.Parameter.GetCustomAttributes(inherit: false).Any(a => LoadsADocument(a.GetType())))
             .Select(x => $"{x.Method.DeclaringType?.FullName}.{x.Method.Name}({x.Parameter.Name})")
             .Order(StringComparer.Ordinal)
             .ToList();
