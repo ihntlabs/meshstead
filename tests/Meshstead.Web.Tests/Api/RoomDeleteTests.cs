@@ -1056,7 +1056,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
                 if (record.Envelope?.Message is DeleteThread && record.MessageEventType == MessageEventType.ExecutionFinished) _erased = true;
                 if (record.Envelope is { Message: DeleteRoom } room)
                 {
-                    if (record.MessageEventType == MessageEventType.Sent) _sent.Add(room.Id);
+                    if (record.MessageEventType == MessageEventType.Sent && !record.WasScheduled) _sent.Add(room.Id);
                     if (record.MessageEventType == MessageEventType.ExecutionFinished) _handled.Add(room.Id);
                 }
             }
