@@ -6,7 +6,7 @@ namespace Meshstead.Skills;
 
 /// <summary>
 /// Who may Share, Undo and Erase a skill. Pure: the caller loads the skill, the room and the caller. These ask who is in
-/// the room, never <see cref="SkillReach.Visible"/>, which the household setting widens to every member. Every act also checks
+/// the room, never <see cref="SkillReach.Visible"/> (which an agent's own skill passes for everyone in the org). Every act also checks
 /// that what it was handed belongs together (the caller and the room are of the skill's org, the room is the skill's own, the
 /// change is a version of the skill) and fails closed on a room that is gone (null, or being deleted) or a reach it cannot read.
 /// </summary>

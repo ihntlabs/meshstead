@@ -96,9 +96,9 @@ The rule reuses Meshstead's visibility, not a new scoping system. *Claude's prop
   to that room (**Jeff**, earlier the same day).
 - **Promotion** to the agent's own is an explicit act by the skill's owner (or an admin for a room's),
   which shows the content first (**Jeff**, earlier).
-- **Household setting (Claude's call; Jeff: "All good"):** an org option, **off by default**, lets
-  agent-written skills from members' private chats be used in every member's conversations with that
-  agent. Never by guests. The specifics notes of §5 keep their own visibility even then.
+- **No household setting (Jeff, 2026-11-16: cut).** Share is the only way a skill reaches other people. (An org option to
+  let members' private-chat skills be used in every member's conversations was built in Tasks 1-4 and removed: a write in one
+  member's chat forked another member's skill into it, which then became theirs to Share.)
 
 ## 5. Splitting know-how from specifics
 
@@ -136,7 +136,6 @@ with its content, files, history (diffs) and Undo; Promote; Delete. The daily di
 - `a_patch_from_a_private_source_narrows_the_skill_and_undo_restores_both`.
 - `a_room_skill_is_unseen_by_a_background_job_of_another_room`.
 - `skill_view_of_an_unusable_skill_reads_as_not_found`.
-- `the_household_setting_widens_member_skills_and_never_reaches_a_guest`.
 - `a_split_note_keeps_its_source_visibility_after_promotion`.
 - `the_reviewer_applies_and_the_digest_undo_reverts`.
 - `skill_manage_cannot_touch_anything_but_skills` (the seal suite's spirit: no core path, no other agent's skills).
@@ -208,7 +207,6 @@ one-skill import, with provenance, a content hash, diffs on update and a require
   and checks, then puts a line in the owner's digest: "*{name}* looks safe to share with everyone. [View]
   [Share]". Share shows the content and promotes in one tap. Flagged skills stay where they are, and the
   digest says why.
-- The household setting (§4) is unaffected: it widens by policy, set by an admin, not per skill.
 - Test: `the_reviewer_never_widens_a_skill` (control: Share by the owner does).
 
 ## Open questions

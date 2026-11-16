@@ -39,7 +39,8 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
     /// <summary>
     /// The one rule for where a skill is used: fails closed. True only when the skill is live, of this org and agent, every
     /// person in the (non-empty) audience is on its tag rules, no guest listens to a skill written without one, and its reach
-    /// holds: the agent's own; or the room it was written in, which the audience is all in; or the household setting.
+    /// holds: the agent's own; or the room it was written in, which the audience is all in. Share is the only way a skill reaches
+    /// other people.
     /// </summary>
     public static bool Usable(Skill skill, SkillUse use, OrgSnapshot org)
     {
@@ -48,12 +49,12 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
 
         if (reach.Kind == SkillReachKind.Agent) return true;
 
-        return InItsRoom(reach, use, org) || Household(skill, reach, use, org);
+        return InItsRoom(reach, use, org);
     }
 
     /// <summary>
     /// Whether the skill's note (the specifics it was split from) is usable: the same checks as <see cref="Usable"/> but only
-    /// in the skill's own room with everyone in it. Never the agent's own, never the household case.
+    /// in the skill's own room with everyone in it. Never the agent's own.
     /// </summary>
     public static bool NoteUsable(Skill skill, SkillUse use, OrgSnapshot org)
     {
@@ -65,7 +66,7 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
 
     /// <summary>
     /// Whether <paramref name="viewer"/> may see the skill listed: <see cref="Usable"/> for that one person, in the skill's own
-    /// room (any room, for the agent's own and the household case).
+    /// room (any room, for the agent's own).
     /// </summary>
     public static bool Visible(Skill skill, PersonId viewer, OrgSnapshot org)
     {
@@ -109,21 +110,6 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
         use.Room == new RoomId(reach.Room)
         && org.RoomMembers.TryGetValue(new RoomId(reach.Room), out var members)
         && use.Audience.All(members.Contains);
-
-    // A member's skill from their private chat, used by another member, when an admin has turned the setting on.
-    private static bool Household(Skill skill, SkillReach reach, SkillUse use, OrgSnapshot org)
-    {
-        if (!org.ShareMemberSkills || skill.Imported || skill.PrivateTo is not { } writer) return false;
-
-        // A private room that is gone (being deleted, or erased) is not in the snapshot: its skills are used nowhere.
-        if (!org.RoomMembers.ContainsKey(new RoomId(reach.Room))) return false;
-
-        var author = new PersonId(writer);
-        if (!org.People.TryGetValue(author, out var role) || role == OrgRole.Guest) return false;
-        if (Meshstead.Rooms.Room.PrivateRoomId(author, use.Agent) != reach.Room) return false;
-
-        return !use.Audience.Any(p => IsGuest(p, org));
-    }
 
     private static bool IsGuest(PersonId person, OrgSnapshot org) =>
         org.People.TryGetValue(person, out var role) && role == OrgRole.Guest;

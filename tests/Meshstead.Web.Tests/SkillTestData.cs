@@ -111,16 +111,6 @@ public static class SkillTestData
         await session.SaveChangesAsync();
     }
 
-    /// <summary>Test-only: turns the household setting (members' private-chat skills used in every member's chats) on or off.</summary>
-    public static async Task ShareMemberSkillsAsync(this MeshsteadFixture f, Guid org, bool on)
-    {
-        await using var session = f.Host.DocumentStore().LightweightSession();
-        var organization = (await session.LoadAsync<Organization>(org))!;
-        organization.ShareMemberSkills = on;
-        session.Store(organization);
-        await session.SaveChangesAsync();
-    }
-
     /// <summary>A tag rule through the API: records with <paramref name="tag"/> are visible only to <paramref name="visibleOnlyTo"/>.</summary>
     public static async Task TagRuleAsync(this MeshsteadFixture f, Guid admin, string tag, params Guid[] visibleOnlyTo) =>
         await f.Host.Scenario(s =>

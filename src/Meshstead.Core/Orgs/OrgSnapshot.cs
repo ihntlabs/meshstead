@@ -15,5 +15,4 @@ public sealed record OrgSnapshot(
     IReadOnlyDictionary<PersonId, OrgRole> People,
     IReadOnlyDictionary<RoomId, IReadOnlySet<PersonId>> RoomMembers,
     IReadOnlyList<TagRule> TagRules,
-    bool GuestsSeeEarlierFiles = false,
-    bool ShareMemberSkills = false);
+    bool GuestsSeeEarlierFiles = false);

@@ -125,60 +125,6 @@ public class SkillReachTests
     }
 
     [Fact]
-    public void the_household_setting_widens_member_skills_and_never_reaches_a_guest()
-    {
-        var memberSkill = InRoom(MemberPrivate, privateTo: Member.Value);
-        var off = Snapshot();
-        var on = Snapshot(shareMemberSkills: true);
-
-        // Off: another member does not get it. On: they do, in their own private chat and in a shared room.
-        Usable(memberSkill, Use(OtherMemberPrivate, OtherMember), off).ShouldBeFalse("setting off");
-        Usable(memberSkill, Use(OtherMemberPrivate, OtherMember), on).ShouldBeTrue("setting on, another member's private chat");
-        Usable(memberSkill, Use(Shared, Member, OtherMember), on).ShouldBeTrue("setting on, a members-only shared room");
-        Usable(memberSkill, Use(Shared, OtherMember), on).ShouldBeTrue("setting on, a shared room with one of them");
-
-        // A guest listening: the household case's own guest test refuses (the skill was written with a guest, so line 3 does not).
-        Usable(memberSkill, Use(SharedWithGuest, OtherMember, Guest), on).ShouldBeFalse("a guest listens");
-
-        // The same, for a skill written without a guest: line 3 refuses it too and stays a second wall.
-        var noGuestWhenWritten = InRoom(MemberPrivate, privateTo: Member.Value);
-        noGuestWhenWritten.WrittenWithoutGuest = true;
-        Usable(noGuestWhenWritten, Use(SharedWithGuest, OtherMember, Guest), on).ShouldBeFalse("written without a guest, a guest listens");
-
-        // A guest's own skill, an imported one, and one whose reach is not its writer's private room.
-        var guestSkill = InRoom(GuestPrivate, privateTo: Guest.Value);
-        Usable(guestSkill, Use(OtherMemberPrivate, OtherMember), on).ShouldBeFalse("a guest's own skill");
-
-        var imported = InRoom(MemberPrivate, privateTo: Member.Value);
-        imported.Imported = true;
-        Usable(imported, Use(OtherMemberPrivate, OtherMember), on).ShouldBeFalse("an imported skill");
-
-        var notTheWritersRoom = InRoom(Shared, privateTo: Member.Value);
-        Usable(notTheWritersRoom, Use(OtherMemberPrivate, OtherMember), on).ShouldBeFalse("a shared room's skill is not a private chat's");
-
-        var noWriter = InRoom(MemberPrivate);
-        Usable(noWriter, Use(OtherMemberPrivate, OtherMember), on).ShouldBeFalse("no recorded writer");
-
-        // The writer's private room is gone from the org (deleted): its skills are used nowhere, though the setting is on.
-        var roomGone = Snapshot(shareMemberSkills: true, without: [MemberPrivate]);
-        Usable(memberSkill, Use(OtherMemberPrivate, OtherMember), on).ShouldBeTrue("the control: the writer's private room is there");
-        Usable(memberSkill, Use(OtherMemberPrivate, OtherMember), roomGone).ShouldBeFalse("the writer's private room is gone");
-
-        // A writer who is no longer in the org (their private room still listed).
-        var leftRoom = new RoomId(Meshstead.Rooms.Room.PrivateRoomId(Stranger, Helper));
-        var leaverSkill = InRoom(leftRoom, privateTo: Stranger.Value);
-        Usable(leaverSkill, Use(OtherMemberPrivate, OtherMember), Snapshot(shareMemberSkills: true, extraRooms: [leftRoom]))
-            .ShouldBeFalse("the writer is not in the org");
-
-        // Notes never travel, in any of these.
-        SkillReach.NoteUsable(memberSkill, Use(OtherMemberPrivate, OtherMember), on).ShouldBeFalse("a note, another member's private chat");
-        SkillReach.NoteUsable(memberSkill, Use(Shared, Member, OtherMember), on).ShouldBeFalse("a note, a shared room");
-        SkillReach.NoteUsable(memberSkill, Use(SharedWithGuest, OtherMember, Guest), on).ShouldBeFalse("a note, a guest listens");
-        SkillReach.NoteUsable(guestSkill, Use(OtherMemberPrivate, OtherMember), on).ShouldBeFalse("a note, a guest's own skill");
-        SkillReach.NoteUsable(imported, Use(OtherMemberPrivate, OtherMember), on).ShouldBeFalse("a note, an imported skill");
-    }
-
-    [Fact]
     public void a_note_is_usable_only_in_its_own_room()
     {
         var skill = InRoom(Shared);
@@ -221,9 +167,8 @@ public class SkillReachTests
         SkillReach.Visible(SkillAt("room:x"), Member, Snapshot()).ShouldBeFalse("an unreadable reach");
 
         var memberSkill = InRoom(MemberPrivate, privateTo: Member.Value);
-        SkillReach.Visible(memberSkill, OtherMember, Snapshot()).ShouldBeFalse("household off");
-        SkillReach.Visible(memberSkill, OtherMember, Snapshot(shareMemberSkills: true)).ShouldBeTrue("household on, another room of the same agent");
-        SkillReach.Visible(memberSkill, Guest, Snapshot(shareMemberSkills: true)).ShouldBeFalse("never a guest");
+        SkillReach.Visible(memberSkill, Member, Snapshot()).ShouldBeTrue("the person of the private room");
+        SkillReach.Visible(memberSkill, OtherMember, Snapshot()).ShouldBeFalse("another member: only Share reaches other people");
     }
 
     [Fact]

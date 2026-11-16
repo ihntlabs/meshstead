@@ -17,12 +17,6 @@ public sealed class Organization
     /// </summary>
     public bool GuestsSeeEarlierFiles { get; set; }
 
-    /// <summary>
-    /// Whether a skill an agent learned in one member's private chats can be used in every member's conversations with that
-    /// agent (never with a guest listening, never an imported skill, never its notes). Off unless an admin turns it on.
-    /// </summary>
-    public bool ShareMemberSkills { get; set; }
-
     /// <summary>Whether no agent reviews its conversations to improve its skills. Off (reviewing) unless an admin turns it off.</summary>
     public bool SkillReviewOff { get; set; }
 }

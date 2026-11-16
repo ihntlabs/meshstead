@@ -92,22 +92,6 @@ public class SkillAuthorityTests
     }
 
     [Fact]
-    public void a_housemate_who_may_use_a_skill_cannot_undo_or_erase_it()
-    {
-        var skill = InRoom(MemberPrivate, privateTo: Member.Value);
-        var room = PrivateRoom(MemberPrivate, Member);
-        var change = ChangeBy(skill, Member);
-        var household = Snapshot(shareMemberSkills: true);
-
-        SkillReach.Visible(skill, OtherMember, household).ShouldBeTrue("the setting lets the other member see and use it");
-        SkillAuthority.MayUndo(skill, change, room, OtherMemberPerson).ShouldBeFalse("but not undo it");
-        SkillAuthority.MayErase(skill, room, OtherMemberPerson).ShouldBeFalse("and not erase it");
-
-        SkillAuthority.MayUndo(skill, change, room, MemberPerson).ShouldBeTrue("the control: the person in the room undoes it");
-        SkillAuthority.MayErase(skill, room, MemberPerson).ShouldBeTrue("and erases it");
-    }
-
-    [Fact]
     public void a_room_that_is_gone_authorises_nothing()
     {
         var skill = InRoom(Shared, privateTo: Member.Value);

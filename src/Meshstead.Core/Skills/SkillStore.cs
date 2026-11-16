@@ -25,14 +25,13 @@ public sealed record SkillText(string Name, string Description, string Body, str
 /// "no such skill", and "not usable" and "does not exist" are never told apart. Fails closed: an empty audience, an org that
 /// is gone and a head whose version is missing give nothing. Registered scoped.
 /// <para>
-/// Precedence, for the index and for a name: the skill of the conversation's own room; then another member's private-room
-/// skill (the household setting), the earliest created first and the lowest id on a tie; then the agent's own; then a
-/// bundled one. One line, and one skill, per name.
+/// Precedence, for the index and for a name: the skill of the conversation's own room; then the agent's own; then a bundled
+/// one. One line, and one skill, per name.
 /// </para>
 /// <para>
 /// The one place they are written, too. A write lands only on a skill whose reach is the writing conversation's room; a name
-/// that resolves to anything wider (the agent's own, a housemate's, a bundled one) is forked into the room first, and a wider
-/// skill is never deleted from here. Every change is a new version, made by one version-checked commit of its own, retried when
+/// that resolves to the agent's own is forked into the room first, and the agent's own is never deleted from here. A write
+/// sees no bundled skill: until one ships, a bundled name is not found by a write. Every change is a new version, made by one version-checked commit of its own, retried when
 /// another write got there first.
 /// </para>
 /// </summary>
@@ -96,13 +95,13 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     // The precedence above, for one name, against an org already loaded.
-    private async Task<ResolvedSkill?> ResolveInAsync(SkillUse use, OrgSnapshot org, string name, CancellationToken ct)
+    private async Task<ResolvedSkill?> ResolveInAsync(SkillUse use, OrgSnapshot org, string name, CancellationToken ct, bool bundledToo = true)
     {
         if (!LegalName(name)) return null;
         var winners = Winners(await UsableAsync(session, use, org, name, ct), use);
         if (winners.TryGetValue(name, out var stored)) return new ResolvedSkill(stored, null);
 
-        if (SkillReach.BundledUsable(use, org) && bundled.All.FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.Ordinal)) is { } b)
+        if (bundledToo && SkillReach.BundledUsable(use, org) && bundled.All.FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.Ordinal)) is { } b)
             return new ResolvedSkill(null, b);
         return null;
     }
@@ -220,7 +219,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
             var reach = SkillReach.InRoom(w.Use.Room!.Value);
             var now = _clock.GetUtcNow();
-            var hit = await ResolveInAsync(w.Use, org, name, ct);
+            var hit = await ResolveInAsync(w.Use, org, name, ct, bundledToo: false);
 
             Skill head;
             Draft draft;
@@ -233,7 +232,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             }
             else
             {
-                if (hit is null || await ContentAsync(hit, ct) is not { } content) return NotFound(name);
+                if (hit?.Stored is null || await ContentAsync(hit.Stored, ct) is not { } content) return NotFound(name);
                 if (hit.Stored is { } stored && stored.Reach == reach.ToString())
                 {
                     head = stored;
@@ -245,18 +244,19 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                 }
                 else
                 {
-                    // A wider skill (the agent's own, a housemate's, a bundled one) is never changed from here: this room gets its
+                    // The agent's own skill is never changed from here: this room gets its
                     // own version, with what the source was built from, and never its note.
                     head = NewHead(w, reach, now);
-                    head.ForkedFrom = hit.Stored?.Id;
-                    head.Tags = [.. hit.Stored?.Tags ?? []];
+                    head.ForkedFrom = hit.Stored!.Id;
+                    head.Tags = [.. hit.Stored.Tags];
                     draft = new Draft(content.Name, content.Description, content.Body, "", [.. content.Files]);
                     made = SkillChangeKind.Forked;
                 }
             }
 
             if (apply?.Invoke(draft) is { } refused) return Refused(refused);
-            if (draft.Name != name && await ResolveInAsync(w.Use, org, draft.Name, ct) is not null) return Refused(SkillCopy.Exists(draft.Name));
+            if (draft.Name != name && await ResolveInAsync(w.Use, org, draft.Name, ct, bundledToo: false) is not null)
+                return Refused(SkillCopy.Exists(draft.Name));
             var isNew = head.Version == 0;
             // A name taken in this room by a skill this audience may not use: answered at once, never by losing to the unique index.
             if ((isNew || draft.Name != name) && await LiveKeyTakenAsync(w.Use, reach, draft.Name, ct))
@@ -305,11 +305,9 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         CreatedAt = now,
     };
 
-    // What a resolved skill holds now, or null when a stored head's current version is gone (it reads as no skill).
-    private async Task<Draft?> ContentAsync(ResolvedSkill hit, CancellationToken ct)
+    // What a stored skill holds now, or null when its current version is gone (it reads as no skill).
+    private async Task<Draft?> ContentAsync(Skill head, CancellationToken ct)
     {
-        if (hit.Bundled is { } b) return new Draft(b.Name, b.Description, b.Body, "", [.. b.Files]);
-        var head = hit.Stored!;
         var version = await session.LoadAsync<SkillVersion>(head.CurrentVersion, ct);
         if (version is null || version.SkillId != head.Id) return null;
         return new Draft(head.Name, head.Description, version.Body, version.Note, [.. version.Files], [.. version.Findings]);
@@ -525,22 +523,18 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return [.. (await heads.ToListAsync(ct)).Where(s => SkillReach.Usable(s, use, org))];
     }
 
-    // One skill per name: the lowest rank, then the earliest created, then the lowest id.
+    // One skill per name: the lowest rank (live names are unique within a reach, so there is never a tie).
     private static Dictionary<string, Skill> Winners(IEnumerable<Skill> usable, SkillUse use) =>
         usable
             .GroupBy(s => s.Name, StringComparer.Ordinal)
             .ToDictionary(
                 g => g.Key,
-                g => g.OrderBy(s => Rank(s, use)).ThenBy(s => s.CreatedAt).ThenBy(s => s.Id).First(),
+                g => g.OrderBy(s => Rank(s, use)).First(),
                 StringComparer.Ordinal);
 
-    // 0: the conversation's own room. 1: another room's, which is usable only through the household setting. 2: the agent's own.
-    private static int Rank(Skill skill, SkillUse use)
-    {
-        if (!SkillReach.TryParse(skill.Reach, out var reach)) return int.MaxValue;
-        if (reach.Kind == SkillReachKind.Agent) return 2;
-        return use.Room is { } room && room.Value == reach.Room ? 0 : 1;
-    }
+    // 0: the conversation's own room. 1: the agent's own. (No other reach is usable, so none is ranked.)
+    private static int Rank(Skill skill, SkillUse use) =>
+        SkillReach.TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Agent ? 1 : 0;
 
     /// <summary>
     /// The shape of every stored name: 2 to 64 characters, a lower-case letter, then lower-case letters, digits or dashes

@@ -68,17 +68,18 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_note_is_shown_only_in_its_own_room()
     {
         var w = await f.SkillWorldAsync();
-        await f.ShareMemberSkillsAsync(w.Org, on: true);
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "deploy-checks", "the steps", note: "the specifics", privateTo: w.MemberA);
+        // An agent's own skill is usable in every room, but a note has no room to be shown in there (one stored on it, as a
+        // lowered rule or another path could leave it, is never shown).
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "shared-checks", "the shared steps", note: "the shared specifics");
 
         // Control: in its own room, the note is shown.
         var own = await f.ViewSkillAsync(Use(w.Org, SkillWorld.Agent, w.PrivateA, w.MemberA), "deploy-checks");
         own!.Note.ShouldBe("the specifics");
 
-        // The household setting lets the other member use the skill, but not read its note.
-        var other = await f.ViewSkillAsync(Use(w.Org, SkillWorld.Agent, w.PrivateB, w.MemberB), "deploy-checks");
-        other!.Body.ShouldBe("the steps");
-        other.Note.ShouldBeEmpty();
+        var shared = await f.ViewSkillAsync(Use(w.Org, SkillWorld.Agent, w.PrivateB, w.MemberB), "shared-checks");
+        shared!.Body.ShouldBe("the shared steps");
+        shared.Note.ShouldBeEmpty();
     }
 
     [Fact]

@@ -28,7 +28,6 @@ internal static class SkillTestWorld
     public static readonly RoomId GuestPrivate = new(Room.PrivateRoomId(Guest, Helper));
 
     public static OrgSnapshot Snapshot(
-        bool shareMemberSkills = false,
         IEnumerable<TagRule>? tagRules = null,
         IReadOnlySet<PersonId>? sharedMembers = null,
         OrgId? org = null,
@@ -57,8 +56,7 @@ internal static class SkillTestWorld
                 [Guest] = OrgRole.Guest,
             },
             rooms,
-            (tagRules ?? []).ToList(),
-            ShareMemberSkills: shareMemberSkills);
+            (tagRules ?? []).ToList());
     }
 
     /// <summary>Another org's id, for the rows that mix two orgs up.</summary>

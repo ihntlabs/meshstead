@@ -83,54 +83,6 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_housemates_skill_comes_before_the_agents_own()
-    {
-        var w = await f.SkillWorldAsync();
-        await f.ShareMemberSkillsAsync(w.Org, on: true);
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "deploy-checks", "housemate body", description: "The housemate's", privateTo: w.MemberA);
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "agent body", description: "The agent's");
-
-        var use = Use(w.Org, SkillWorld.Agent, w.PrivateB, w.MemberB);
-        (await f.SkillIndexAsync(use)).ShouldBe([new SkillIndexLine("deploy-checks", "The housemate's")]);
-        (await f.ViewSkillAsync(use, "deploy-checks"))!.Body.ShouldBe("housemate body");
-
-        // Control: with the setting off the housemate's is not usable, and the agent's own is what the name is.
-        await f.ShareMemberSkillsAsync(w.Org, on: false);
-        (await f.ViewSkillAsync(use, "deploy-checks"))!.Body.ShouldBe("agent body");
-    }
-
-    [Fact]
-    public async Task two_housemates_skills_of_one_name_list_the_earlier()
-    {
-        var w = await f.SkillWorldAsync();
-        await f.ShareMemberSkillsAsync(w.Org, on: true);
-        var now = DateTimeOffset.UtcNow;
-        // Seeded later one first, so neither the order they were stored in nor the order of the rooms picks the winner.
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "deploy-checks", "later body", description: "The later one",
-            privateTo: w.MemberA, createdAt: now);
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateB), "deploy-checks", "earlier body", description: "The earlier one",
-            privateTo: w.MemberB, createdAt: now.AddHours(-1));
-
-        var use = Use(w.Org, SkillWorld.Agent, w.PrivateAdmin, w.Admin);
-        (await f.SkillIndexAsync(use)).ShouldBe([new SkillIndexLine("deploy-checks", "The earlier one")]);
-        (await f.ViewSkillAsync(use, "deploy-checks"))!.Body.ShouldBe("earlier body");
-    }
-
-    [Fact]
-    public async Task housemates_skills_made_at_one_moment_go_to_the_lowest_id()
-    {
-        var w = await f.SkillWorldAsync();
-        await f.ShareMemberSkillsAsync(w.Org, on: true);
-        var moment = DateTimeOffset.UtcNow;
-        var low = Guid.Parse("00000000-0000-0000-0000-000000000001");
-        var high = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "deploy-checks", "high body", privateTo: w.MemberA, createdAt: moment, id: high);
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateB), "deploy-checks", "low body", privateTo: w.MemberB, createdAt: moment, id: low);
-
-        (await f.ViewSkillAsync(Use(w.Org, SkillWorld.Agent, w.PrivateAdmin, w.Admin), "deploy-checks"))!.Body.ShouldBe("low body");
-    }
-
-    [Fact]
     public async Task a_deleted_skill_is_in_no_index()
     {
         var w = await f.SkillWorldAsync();
@@ -239,24 +191,4 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "its replacement");
     }
 
-    [Fact]
-    public async Task a_rooms_own_skill_shadows_a_housemates_of_the_same_name()
-    {
-        var w = await f.SkillWorldAsync();
-        await f.ShareMemberSkillsAsync(w.Org, on: true);
-        var now = DateTimeOffset.UtcNow;
-        // The housemate's is the earlier one, so only the rank can put the viewer's own first.
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "deploy-checks", "housemate body", description: "The housemate's",
-            privateTo: w.MemberA, createdAt: now.AddHours(-1));
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateB), "deploy-checks", "own body", description: "The viewer's own",
-            privateTo: w.MemberB, createdAt: now);
-
-        var own = Use(w.Org, SkillWorld.Agent, w.PrivateB, w.MemberB);
-        (await f.SkillIndexAsync(own)).ShouldBe([new SkillIndexLine("deploy-checks", "The viewer's own")]);
-        (await f.ViewSkillAsync(own, "deploy-checks"))!.Body.ShouldBe("own body");
-
-        // Control: where neither is the room's own, the earlier one wins.
-        var third = Use(w.Org, SkillWorld.Agent, w.PrivateAdmin, w.Admin);
-        (await f.ViewSkillAsync(third, "deploy-checks"))!.Body.ShouldBe("housemate body");
-    }
 }
