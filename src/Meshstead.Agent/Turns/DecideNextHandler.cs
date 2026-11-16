@@ -128,6 +128,8 @@ public static class DecideNextHandler
         List<string> sourceTags;
         // Whether this step's prompt holds a record scoped narrower than (or other than) the room: see TurnOutputs.
         bool readPrivate;
+        // Whether this turn's own steps hold a result of a tool that brings in outside content: its calls then save no skill.
+        var readOutside = false;
         // Every address the prompt shows as coming from a person or from outside: a call's own are checked against it.
         IReadOnlySet<string> seenUrls = new HashSet<string>();
         // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
@@ -169,6 +171,7 @@ public static class DecideNextHandler
             // What the step reads includes the summary, so its tags go on the step (and on any approval card it makes).
             sourceTags = SourceTags(history, steps, context.Summary);
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
+            readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, catalog);
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
             seenUrls = UrlProvenance.Sources(history, steps, catalog);
             // The head depends on the agent's tools and on whether the prompt holds tool steps, so it stays byte-identical
@@ -312,7 +315,8 @@ public static class DecideNextHandler
         if (calls.Count > 0)
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags,
-                readPrivate, seenUrls, secrets, org, ToolSends.AudienceHasGuest(ctx, org), now, Live, writer, notifier, settings, logger, ct, FailAsync, optional);
+                readPrivate, readOutside, seenUrls, secrets, org, ToolSends.AudienceHasGuest(ctx, org), now, Live, writer, notifier, settings, logger, ct,
+                FailAsync, optional);
             return;
         }
 
@@ -478,7 +482,7 @@ public static class DecideNextHandler
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage usage,
-        List<string> sourceTags, bool readPrivate, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets, OrgSnapshot org,
+        List<string> sourceTags, bool readPrivate, bool readOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets, OrgSnapshot org,
         bool audienceHasGuest, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional)
     {
@@ -550,7 +554,7 @@ public static class DecideNextHandler
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
                         new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds,
                         SourceTags: read, AudienceHasGuest: audienceHasGuest, ReadPrivate: narrow,
-                        SeenUrls: UrlProvenance.Seen(args, seenUrls)),
+                        SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: readOutside),
                         ToolLimits.IsLong(tools[call.Tool]));
                     open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = stored[i].ArgumentsJson,
                         BudgetSeconds = call.BudgetSeconds });

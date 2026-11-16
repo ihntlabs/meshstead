@@ -1,7 +1,10 @@
+using System.Text.Json;
 using Marten;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Skills;
+using Meshstead.Tools;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests;
@@ -26,13 +29,14 @@ public sealed class TestBundledSkills(params BundledSkill[] skills) : IBundledSk
 /// <summary>Helpers for the skill tests: a world, skills seeded straight into the store, and the store's reads.</summary>
 public static class SkillTestData
 {
-    public static async Task<SkillWorld> SkillWorldAsync(this MeshsteadFixture f)
+    /// <summary><paramref name="provider"/> and <paramref name="tools"/> are the agent's (echo, and no tools, by default).</summary>
+    public static async Task<SkillWorld> SkillWorldAsync(this MeshsteadFixture f, string provider = "echo", string[]? tools = null)
     {
         var setup = await f.SetupOrgAsync("Admin", "Test Org");
         var a = (await f.AddPersonAsync(setup.PersonId, "Member A")).PersonId;
         var b = (await f.AddPersonAsync(setup.PersonId, "Member B")).PersonId;
         var guest = (await f.AddPersonAsync(setup.PersonId, "Guest", OrgRole.Guest)).PersonId;
-        await f.CreateAgentAsync(setup.PersonId, SkillWorld.Agent, displayName: "Helper", soul: "# Helper");
+        await f.CreateAgentAsync(setup.PersonId, SkillWorld.Agent, provider: provider, displayName: "Helper", soul: "# Helper", tools: tools);
         var shared = await f.CreateSharedRoomAsync(setup.PersonId, "Shared", [a, b], [SkillWorld.Agent]);
         var otherShared = await f.CreateSharedRoomAsync(setup.PersonId, "Other shared", [a, b], [SkillWorld.Agent]);
         var privateA = await f.PrivateRoomAsync(a, SkillWorld.Agent);
@@ -119,6 +123,34 @@ public static class SkillTestData
             s.Put.Json(new[] { new { tag, visibleOnlyTo } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
+
+    /// <summary>
+    /// A call of <paramref name="tool"/> by the agent in <paramref name="room"/>, heard by <paramref name="audience"/> (the first is the
+    /// speaker), as the agent module sends it. <paramref name="args"/> is sent as it is when it is a string, else as its JSON.
+    /// </summary>
+    public static ExecuteTool SkillCall(this SkillWorld w, string tool, object args, Guid room, Guid[] audience, Guid? thread = null,
+        Guid? turn = null, string callId = "call_1", bool readPrivate = false, bool readOutside = false, List<string>? sourceTags = null)
+    {
+        var t = turn ?? Guid.NewGuid();
+        var wire = new TurnContextWire(w.Org, room, thread ?? Guid.NewGuid(), audience[0], [.. audience], SkillWorld.Agent, t);
+        return new ExecuteTool(wire.Thread, t, 1, new ToolCall(callId, tool, args as string ?? JsonSerializer.Serialize(args)), wire,
+            DateTimeOffset.UtcNow.AddMinutes(1), SourceTags: sourceTags, ReadPrivate: readPrivate, ReadOutside: readOutside);
+    }
+
+    /// <summary>Every skill head in the store, deleted ones included.</summary>
+    public static async Task<List<Skill>> AllSkillsAsync(this MeshsteadFixture f)
+    {
+        await using var q = f.Query();
+        return [.. await q.Query<Skill>().ToListAsync()];
+    }
+
+    /// <summary>Every skill version in the store (of <paramref name="skill"/> only, when given), by number.</summary>
+    public static async Task<List<SkillVersion>> AllSkillVersionsAsync(this MeshsteadFixture f, Guid? skill = null)
+    {
+        await using var q = f.Query();
+        var all = await q.Query<SkillVersion>().ToListAsync();
+        return [.. all.Where(v => skill is null || v.SkillId == skill).OrderBy(v => v.Number)];
+    }
 
     public static SkillUse Use(Guid org, string agent, Guid room, params Guid[] audience) =>
         new(new OrgId(org), new AgentId(agent), new RoomId(room), audience.Select(p => new PersonId(p)).ToHashSet());

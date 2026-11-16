@@ -98,6 +98,9 @@ public static class ExecuteToolHandler
             // What the turn had read, and whether a guest is listening: a workspace the call changes takes these on.
             call.SourceTags = cmd.SourceTags ?? [];
             call.AudienceHasGuest = cmd.AudienceHasGuest;
+            // Whether it had read anything narrower than its room, or a result from outside: a skill write is refused for either.
+            call.ReadPrivate = cmd.ReadPrivate;
+            call.ReadOutside = cmd.ReadOutside;
             // The addresses the turn had seen, as the agent module listed them: null (an older message) holds none.
             call.SeenUrls = cmd.SeenUrls;
             // The key an approved call was widened under (Task 18): null for one approved once.

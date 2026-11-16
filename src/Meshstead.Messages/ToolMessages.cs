@@ -36,11 +36,13 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// <see cref="ApprovedMode"/> is the grant's mode (<c>ApprovalModes</c>) whenever <see cref="ApprovedKey"/> is set: it says which
 /// of the need's keys the call must still match (the turn key for "turn" and "turn-allowance", the standing key for "always"
 /// and "standing-rule"). A key with no mode, or a mode it doesn't know, is refused.
+/// <see cref="ReadOutside"/>: the turn's own steps hold a result of a tool that <see cref="ToolDefinition.BringsOutsideContent"/>, so
+/// the call saves or changes no skill (skills plan, Ruling 25). A message from before it existed reads it as false: not read.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
     bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false,
-    bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null);
+    bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null, bool ReadOutside = false);
 
 /// <summary>
 /// One part a tool result carries into the chat, as the tools module checked it: <see cref="PartId"/> is its id (a file's

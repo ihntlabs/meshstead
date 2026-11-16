@@ -165,6 +165,28 @@ public class ToolContractTests
     }
 
     [Fact]
+    public void an_execute_tool_written_before_read_outside_reads_as_not_read()
+    {
+        var now = new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero);
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "skill_manage", """{"action":"create"}"""),
+            new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "helper", Guid.NewGuid()),
+            now, SourceTags: ["work"], ReadOutside: true);
+        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
+        json.ShouldContain("\"ReadOutside\"", Case.Insensitive);
+
+        var old = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadOutside")) })
+            .ShouldBeOfType<ExecuteTool>();
+        old.ReadOutside.ShouldBeFalse();
+        old.Call.ShouldBe(message.Call);
+        old.SourceTags.ShouldBe(["work"]);
+
+        // Control: the current shape keeps it.
+        var current = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ExecuteTool>();
+        current.ReadOutside.ShouldBeTrue();
+    }
+
+    [Fact]
     public void an_approval_requested_before_seen_urls_reads_as_null()
     {
         var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);

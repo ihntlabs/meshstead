@@ -219,4 +219,10 @@ public static class TurnPartKinds
 
     /// <summary>The version of <see cref="File"/>'s data.</summary>
     public const int FileVersion = 1;
+
+    /// <summary>A change <c>skill_manage</c> made to a skill (the in-turn notice); its data is <see cref="Meshstead.Skills.SkillChangePartData"/>.</summary>
+    public const string SkillChange = "skill-change";
+
+    /// <summary>The version of <see cref="SkillChange"/>'s data.</summary>
+    public const int SkillChangeVersion = 1;
 }

@@ -20,4 +20,8 @@ public sealed class ToolCallScope
     public IReadOnlyList<string> SourceTags = [];
     /// <summary>Whether the turn's audience holds a guest (Task 12).</summary>
     public bool AudienceHasGuest;
+    /// <summary>Whether the turn has read something narrower than its room (<c>ExecuteTool.ReadPrivate</c>).</summary>
+    public bool ReadPrivate;
+    /// <summary>Whether the turn has read a result of a tool that brings in content from outside (<c>ExecuteTool.ReadOutside</c>).</summary>
+    public bool ReadOutside;
 }

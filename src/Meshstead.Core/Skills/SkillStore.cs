@@ -85,6 +85,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return new SkillText(head.Name, head.Description, version.Body, note, version.Files, head.Tags);
     }
 
+    /// <summary>
+    /// The version a change wrote, by its id, or null. For the in-turn notice only (<c>ToolOutputChecks</c>, for <c>skill_manage</c>'s
+    /// own output): it answers what the change was, never whether anyone may use the skill.
+    /// </summary>
+    public Task<SkillVersion?> ChangeAsync(Guid changeId, CancellationToken ct) => session.LoadAsync<SkillVersion>(changeId, ct);
+
     private async Task<(ResolvedSkill? Resolved, OrgSnapshot? Org)> ResolveWithOrgAsync(SkillUse use, string name, CancellationToken ct)
     {
         // A name the write path could not have stored is no skill: answered before any query, the org's included (a NUL cannot

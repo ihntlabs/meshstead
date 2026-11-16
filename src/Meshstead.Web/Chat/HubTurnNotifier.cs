@@ -5,6 +5,7 @@ using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Skills;
 using Meshstead.Tools;
 using Meshstead.Turns;
 
@@ -58,16 +59,17 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "toolFinished", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, outcome });
 
     /// <summary>
-    /// A part (a shared file) stored after its call's result. Computed per connection at send time: the connection's person must be
-    /// in the room now (<see cref="SendAsync"/>) and pass <see cref="ChatArtifactStore.CanSee(PersonId, Visibility, bool, OrgSnapshot)"/>
-    /// for the part's own visibility (the final visibility of the result that carried it) and its
-    /// <see cref="TurnPartAdded.WrittenWithoutGuest"/>, against the org as it is now: what a fetch and a reload would decide. Only a part the projection accepts
-    /// (<see cref="ChatArtifact.Accepts"/>) is sent. Carries what the chat draws, never the bytes.
+    /// A part (a shared file, or a skill's change) stored after its call's result. Computed per connection at send time: the
+    /// connection's person must be in the room now (<see cref="SendAsync"/>) and pass
+    /// <see cref="ChatArtifactStore.CanSee(PersonId, Visibility, bool, OrgSnapshot)"/> for the part's own visibility (the final
+    /// visibility of the result that carried it) and its <see cref="TurnPartAdded.WrittenWithoutGuest"/>, against the org as it is
+    /// now: what a fetch and a reload would decide. Only a file part the projection accepts (<see cref="ChatArtifact.Accepts"/>) or a
+    /// well-formed skill-change part (<see cref="IsSkillChange"/>) is sent. Carries what the chat draws, never the bytes.
     /// </summary>
     public async Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq)
     {
         // Only what a reload would show too: a part the projection rejects has no file to fetch.
-        if (!ChatArtifact.Accepts(part) || registry.InThread(ctx.Thread.Value).Count == 0) return;
+        if (!(ChatArtifact.Accepts(part) || IsSkillChange(part)) || registry.InThread(ctx.Thread.Value).Count == 0) return;
 
         OrgSnapshot org;
         await using (var q = store.QuerySession())
@@ -77,6 +79,10 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => ChatArtifactStore.CanSee(p, visibility, part.WrittenWithoutGuest, org), "turnPart",
             TurnPartView.From(ctx.Thread.Value, part, seq));
     }
+
+    /// <summary>A skill-change part, version 1, whose data parses (<see cref="SkillChangePartData.TryParse"/>): the in-turn notice of a save.</summary>
+    private static bool IsSkillChange(TurnPartAdded part) =>
+        part is { Kind: TurnPartKinds.SkillChange, KindVersion: TurnPartKinds.SkillChangeVersion } && SkillChangePartData.TryParse(part.DataJson) is not null;
 
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });

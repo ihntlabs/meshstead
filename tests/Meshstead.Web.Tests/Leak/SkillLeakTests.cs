@@ -1,4 +1,7 @@
+using System.Text.Json;
+using Meshstead.Rooms;
 using Meshstead.Skills;
+using Meshstead.Tools;
 using static Meshstead.Web.Tests.SkillTestData;
 
 namespace Meshstead.Web.Tests.Leak;
@@ -34,8 +37,121 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         Names(await f.SkillIndexAsync(Use(w.Org, SkillWorld.OtherAgent, w.Shared, w.MemberA, w.MemberB))).ShouldBe(["other-agents"]);
     }
 
+    // Markers a skill saved in member A's private chat holds in its name, its description and its body.
+    private const string NameMarker = "quokka-ledger";
+    private const string DescriptionMarker = "Marker description: tangerine lighthouse";
+    private const string BodyMarker = "Marker body: 1. Open the walnut vault.";
+
+    private static readonly string[] SkillToolNames = [SkillTools.View, SkillTools.Manage];
+
+    private static FakeCall SaveMarkers(string id) => new(id, SkillTools.Manage,
+        JsonSerializer.Serialize(new { action = "create", name = NameMarker, description = DescriptionMarker, body = BodyMarker }));
+
+    private static FakeCall ViewMarkers(string id) => new(id, SkillTools.View, JsonSerializer.Serialize(new { name = NameMarker }));
+
+    /// <summary>Member A's private chat saves the marked skill through skill_manage, as the agent would.</summary>
+    private async Task SaveFromPrivateChatAsync(SkillWorld w)
+    {
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
+        f.Model.Script(new FakeStep(Calls: [SaveMarkers("c1")]), new FakeStep("Saved."));
+        await f.PostAndWaitAsync(w.MemberA, thread, "Remember how to open the vault.");
+        (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Succeeded);
+    }
+
+    /// <summary>
+    /// A turn by <paramref name="person"/> in <paramref name="room"/> that asks to view the marked skill. Returns its view's result and
+    /// every model call the turn made.
+    /// </summary>
+    private async Task<(ToolCallCompleted View, List<IList<Microsoft.Extensions.AI.ChatMessage>> Calls)> ViewFromAsync(Guid person, Guid room,
+        string text = "@helper how do I open the vault?")
+    {
+        var thread = await f.StartThreadAsync(person, room);
+        var first = f.Model.Calls.Count;
+        f.Model.Script(new FakeStep(Calls: [ViewMarkers("c1")]), new FakeStep("Done."));
+        await f.PostAndWaitAsync(person, thread, text);
+        var view = (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        return (view, [.. f.Model.Calls.Skip(first)]);
+    }
+
+    /// <summary>
+    /// The first call of a turn holds none of the three markers, and no call of it holds the description's or the body's. (The name
+    /// comes back only in the turn's own call, which asked for it by name, and in the not-found sentence that repeats it.)
+    /// </summary>
+    private static void HoldsNoMarker(List<IList<Microsoft.Extensions.AI.ChatMessage>> calls)
+    {
+        calls.Count.ShouldBe(2, "the view's step and the answer's");
+        calls[0].Everything().ShouldNotContain(t => t.Contains(NameMarker) || t.Contains(DescriptionMarker) || t.Contains(BodyMarker));
+        foreach (var call in calls)
+        {
+            call.Everything().ShouldNotContain(t => t.Contains(DescriptionMarker));
+            call.Everything().ShouldNotContain(t => t.Contains(BodyMarker));
+        }
+    }
+
+    [Fact]
+    public async Task a_skill_built_from_a_private_chat_never_reaches_another_persons_turn()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: SkillToolNames);
+        await SaveFromPrivateChatAsync(w);
+
+        var (view, calls) = await ViewFromAsync(w.MemberB, w.PrivateB);
+
+        view.Outcome.ShouldBe(ToolOutcome.Failed);
+        view.Content.ShouldBe(SkillCopy.NotFound(NameMarker));
+        HoldsNoMarker(calls);
+
+        // Control: member A's next chat reads it. (Its name in the head's skills block comes with Task 6.)
+        var (own, _) = await ViewFromAsync(w.MemberA, w.PrivateA);
+        own.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        own.Content.ShouldContain(BodyMarker);
+        own.Content.ShouldContain(DescriptionMarker);
+    }
+
+    [Fact]
+    public async Task a_shared_room_turn_never_sees_a_members_private_skill()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: SkillToolNames);
+        // A shared room member A is alone in (its creator is joined to it): everyone listening could have read A's private chat, and
+        // still the room may not use it.
+        var alone = await f.CreateSharedRoomAsync(w.MemberA, "A's corner", [w.MemberA], [SkillWorld.Agent]);
+        await SaveFromPrivateChatAsync(w);
+
+        var (view, calls) = await ViewFromAsync(w.MemberA, alone);
+        view.Outcome.ShouldBe(ToolOutcome.Failed);
+        view.Content.ShouldBe(SkillCopy.NotFound(NameMarker));
+        HoldsNoMarker(calls);
+
+        var (shared, sharedCalls) = await ViewFromAsync(w.MemberA, w.Shared, "@helper how do I open the vault?");
+        shared.Outcome.ShouldBe(ToolOutcome.Failed);
+        HoldsNoMarker(sharedCalls);
+
+        // Control: A's private chat reads it.
+        (await ViewFromAsync(w.MemberA, w.PrivateA)).View.Content.ShouldContain(BodyMarker);
+    }
+
     [Fact]
     public async Task skill_view_of_an_unusable_skill_reads_as_not_found()
+    {
+        var w = await f.SkillWorldAsync();
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.OtherShared), "other-room", "room body");
+        Guid[] here = [w.MemberA, w.MemberB];
+
+        var unusable = await f.ExecutedListAsync(w.SkillCall(SkillTools.View, new { name = "other-room" }, w.Shared, here, callId: "c1"));
+        var never = await f.ExecutedListAsync(w.SkillCall(SkillTools.View, new { name = "never-existed" }, w.Shared, here, callId: "c2"));
+
+        unusable.Outcome.ShouldBe(ToolOutcome.Failed);
+        never.Outcome.ShouldBe(ToolOutcome.Failed);
+        unusable.Content.Replace("other-room", "never-existed").ShouldBe(never.Content);
+        (unusable.Scope, unusable.Truncated).ShouldBe((never.Scope, never.Truncated));
+        unusable.Tags.ShouldBe(never.Tags);
+        // Control: where it is usable, it is read.
+        var there = await f.ExecutedListAsync(w.SkillCall(SkillTools.View, new { name = "other-room" }, w.OtherShared, here, callId: "c3"));
+        there.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        there.Content.ShouldContain("room body");
+    }
+
+    [Fact]
+    public async Task the_store_reads_an_unusable_skill_as_not_found()
     {
         var w = await f.SkillWorldAsync();
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.OtherShared), "other-room", "room body");

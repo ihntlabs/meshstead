@@ -240,7 +240,9 @@ public static class Approvals
             startBy, Approved: true, ApprovedTarget: approval.Target, BudgetSeconds: budget,
             SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context, org),
             ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
-            ApprovedMode: approvedKey is null ? null : mode), longTool: budget is not null);
+            ApprovedMode: approvedKey is null ? null : mode,
+            // No step records here, so not read: only skill writes look at it, and a skill tool never asks for approval.
+            ReadOutside: false), longTool: budget is not null);
         return decided;
     }
 
