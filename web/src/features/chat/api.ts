@@ -1,5 +1,5 @@
 import { api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, PersonSummary, Room, RoomNotice, Thread, TurnPart } from './types'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, PersonSummary, Room, RoomNotice, RunningTurn, Thread, TurnPart } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -13,6 +13,7 @@ export const sendAway = (threadId: string, agentId: string) =>
 export const postMessage = (threadId: string, text: string) => api<{ messageId: string }>(`/api/threads/${threadId}/messages`, { method: 'POST', body: { text } })
 export const listFiles = (threadId: string) => api<TurnPart[]>(`/api/threads/${threadId}/files`)
 export const artifactUrl = (threadId: string, artifactId: string) => `/api/threads/${threadId}/artifacts/${artifactId}`
+export const listRunningTurns = (threadId: string) => api<RunningTurn[]>(`/api/threads/${threadId}/turns/running`)
 export const listApprovals = (threadId: string) => api<Approval[]>(`/api/threads/${threadId}/approvals`)
 export const grantApproval = (threadId: string, turnId: string, callId: string, mode: ApprovalMode = 'once') =>
   api(`/api/threads/${threadId}/approvals/${turnId}/${encodeURIComponent(callId)}/grant${mode === 'once' ? '' : `?mode=${mode}`}`, { method: 'POST' })

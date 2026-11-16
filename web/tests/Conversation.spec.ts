@@ -124,4 +124,13 @@ describe('Conversation', () => {
     expect(wrapper.find('article[aria-label="jules is answering"]').exists()).toBe(true)
     expect(wrapper.find('[data-send-away]').exists()).toBe(false)
   })
+
+  it('the_conversation_hands_the_bubble_its_start_and_step', () => {
+    const { pinia, chat } = withStore([])
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', startedAt: new Date(Date.now() - 4 * 60_000 - 5_000).toISOString() })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'terminal', step: 3 })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+
+    expect(wrapper.get('.step-now').text()).toBe('Using terminal… · step 3 · 4 min')
+  })
 })

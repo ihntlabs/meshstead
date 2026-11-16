@@ -63,6 +63,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/threads/{threadId}/files",
         "GET /api/threads/{threadId}/loss",
         "GET /api/threads/{threadId}/messages",
+        "GET /api/threads/{threadId}/turns/running",
         "POST /api/agents",
         "POST /api/agents/{agentId}/private-room",
         "POST /api/auth/passkey/register",
@@ -107,7 +108,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(67);
+        Routes.Length.ShouldBe(68);
         actual.ShouldBe(Routes);
     }
 
@@ -143,7 +144,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         PutName, PutAgents, PutOwner, PutPeople, PostArchive, PostRestore, DeleteRoom,
         PostLeave, PostThreads, PostMessages, PostSendAway, PutHidden, DeleteHidden, DeleteThread,
-        PostRooms, PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom,
+        PostRooms, PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns,
     }
 
     public enum Caller { Member, Outsider, OwnerOnPrivateRoom, Guest }
@@ -167,6 +168,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Add(Route.DeleteThread, Caller.Member, 403);
         rows.Add(Route.PostRooms, Caller.Guest, 403);
         rows.Add(Route.PostArchiveWithARoomBody, Caller.Outsider, 404);
+        // A read, in the same table: an empty 404 for someone in the org but not in the room, never the list of running turns.
+        rows.Add(Route.GetRunningTurns, Caller.Outsider, 404);
         return rows;
     }
 
@@ -198,6 +201,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             // told neither. Only this row has an archived room, so it alone catches a loader that checks Archived before membership.
             case Route.PostMessagesToAnArchivedRoom: s.Post.Json(new { text = "" }).ToUrl($"/api/threads/{thread}/messages"); break;
             case Route.PostSendAway: s.Post.Url($"/api/threads/{thread}/agents/jules/send-away"); break;
+            case Route.GetRunningTurns: s.Get.Url($"/api/threads/{thread}/turns/running"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteHidden: s.Delete.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteThread: s.Delete.Url($"/api/threads/{thread}"); break;

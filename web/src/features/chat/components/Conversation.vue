@@ -141,7 +141,7 @@ watch(
                 @deny="chat.deny(row.item.approval)"
                 @send-away="sendAwayWithNotice(row.item.approval.agent)"
               />
-              <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" @send-away="sendAwayWithNotice(row.item.agent)" />
+              <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" :started-at="row.item.startedAt" :step="row.item.step" :neutral="row.item.neutral" @send-away="sendAwayWithNotice(row.item.agent)" />
               <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
               <TurnFiles v-else-if="row.item.kind === 'files'" :thread-id="chat.currentThreadId ?? ''" :parts="row.item.parts" />
             </div>
