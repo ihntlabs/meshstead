@@ -58,8 +58,7 @@ One Marten document, with optimistic concurrency and indexes on `(State, NextRun
 | `FaultStreak`, `Digest` | The job's own faults in a row (§6); the last accepted output hash and when it changed |
 | `TokensToday`, `TokensDay` | Input plus output tokens from this job's `ProviderCallRecord`s, per day in the owner's zone |
 
-There is no run-history table: the chat is the history. "Late" is shown from `DueAt` and `RanAt` ("ran 1 h 42 min
-late"); it is not an outcome.
+No run-history table: the chat is the history. "Late" is shown from `DueAt` and `RanAt`, not stored as an outcome.
 
 ## 3. Who may create, change and delete
 
@@ -149,11 +148,12 @@ an approval tap still links. Spans hold ids only.
 ## 5. The cheap gate: one check, fetch then script
 
 A check is **code that decides whether to wake the model at all**: a field, not a framework.
-- **Fetch.** The core fetches each approved URL through `web_fetch`'s own path: its LAN guard and the admin's
-  `Meshstead:Tools:WebFetch:AllowHosts` (which lets chosen LAN hosts through). The sandbox gets no network and no
-  new concept is added. **Decided (Jeff, 2026-11-16).** The URLs are fixed on the card, so nothing is composed.
+- **Fetch.** Each approved URL is fetched by the existing host-side `web_fetch` catalog tool: any public http(s)
+  address, guarded on every redirect (at most 5), 2 MB cap, a key in the address refused; a LAN host only if an
+  admin added it to `AllowHosts`. **Decided (Jeff, 2026-11-16):** no new concept. The URLs are fixed on the card and
+  count as seen, so no composed-address card. `web_search` is not built (planned M1c-2), so a search check waits.
 - **Script** (optional). The approved text is written into the owner's sandbox with the fetched pages as input
-  files, and run there with no network. Editing the workspace changes nothing, and a chat delete that clears it
+  files, and run there (the sandbox has no network today). Editing the workspace changes nothing, and a chat delete that clears it
   can't remove the script, because the text lives in the job and only `update` (a card) writes it.
 - **No connection secrets in S1.** Mail checks wait for the connections work, where the tool picks the account.
 - **Two answers: nothing new, or text** (up to 16,000 characters). It never calls a model and never acts. A failed

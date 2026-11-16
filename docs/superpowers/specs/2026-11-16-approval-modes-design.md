@@ -78,9 +78,8 @@ Yolo never covers these:
    declined at grant.
 3. **A need with no `TurnKey`** (§2).
 4. **Hardline danger rules: `danger:delete-all`, `danger:pipe-to-shell`, `danger:fork-bomb`. Decided (Jeff, keep).**
-   Fable proposed dropping them because today's sandbox has no network and every turn has an undo point. That is
-   temporary: dev workspaces give the sandbox network (on the roadmap), and an undo point can't reach a remote
-   effect.
+   Fable proposed dropping them because the sandbox has no network today and every turn has an undo point. That may
+   not last: sandbox network is under consideration (dev workspaces), and an undo point can't reach a remote effect.
 5. **Listening turns, a switched-off or unreadable org setting, and `JobsPaused`** for jobs.
 
 ## 4. Chat yolo
