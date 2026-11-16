@@ -24,10 +24,15 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         new(Use(w.Org, Agent, room, audience), SkillAuthor.Agent, new PersonId(audience[0]), new ThreadId(Guid.NewGuid()),
             new TurnId(Guid.NewGuid()), "call_1", [], AudienceHasGuest: false, ReadPrivate: false);
 
-    private async Task<T> WithStoreAsync<T>(Func<SkillStore, Task<T>> act)
+    /// <summary>The host's store, or one built in the same scope with <paramref name="bundled"/> skills (the host ships none yet).</summary>
+    private async Task<T> WithStoreAsync<T>(Func<SkillStore, Task<T>> act, IBundledSkills? bundled = null)
     {
         await using var scope = f.Host.Services.CreateAsyncScope();
-        return await act(scope.ServiceProvider.GetRequiredService<SkillStore>());
+        var store = bundled is null
+            ? scope.ServiceProvider.GetRequiredService<SkillStore>()
+            : new SkillStore(scope.ServiceProvider.GetRequiredService<IDocumentSession>(), scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>(),
+                bundled, TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<SkillStore>.Instance);
+        return await act(store);
     }
 
     private Task<SkillAnswer> ManageAsync(SkillWrite write, string json) =>
@@ -873,6 +878,38 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         renamed.Skill!.LiveKey.ShouldBe($"{ReachOf(w.PrivateA)}|new-steps");
         (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateA, w.MemberA), "new-steps")).ShouldNotBeNull();
         (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateA, w.MemberA), "first-steps")).ShouldBeNull();
+    }
+
+    /// <summary>
+    /// Ruling 31: until a bundled skill ships, a write does not see bundled skills. So a create of a bundled name, and a rename onto
+    /// one, are saved in the writing room and shadow the bundled skill there only (before the cut both answered "already exists").
+    /// The plan that ships the first bundled skill restores the write's bundled branch, and changes these rows.
+    /// </summary>
+    [Fact]
+    public async Task a_create_or_rename_onto_a_bundled_name_is_saved_in_the_room_and_shadows_it_there()
+    {
+        var w = await f.SkillWorldAsync();
+        var bundled = new TestBundledSkills(new BundledSkill("bundled-steps", "A bundled skill", "bundled body", []));
+        var a = Use(w.Org, Agent, w.PrivateA, w.MemberA);
+        var b = Use(w.Org, Agent, w.PrivateB, w.MemberB);
+        // Control: the bundled skill is usable in both rooms before any write.
+        (await WithStoreAsync(s => s.ViewAsync(a, "bundled-steps", CancellationToken.None), bundled))!.Body.ShouldBe("bundled body");
+
+        var created = await WithStoreAsync(s => s.CreateAsync(Write(w, w.PrivateA, w.MemberA), "bundled-steps", "Mine", "my body",
+            CancellationToken.None), bundled);
+
+        created.Result.ShouldBe(SkillResult.Done, created.Message);
+        created.Skill!.ForkedFrom.ShouldBeNull();
+        (await WithStoreAsync(s => s.ViewAsync(a, "bundled-steps", CancellationToken.None), bundled))!.Body.ShouldBe("my body");
+        (await WithStoreAsync(s => s.ViewAsync(b, "bundled-steps", CancellationToken.None), bundled))!.Body.ShouldBe("bundled body", "only that room");
+
+        (await WithStoreAsync(s => s.CreateAsync(Write(w, w.PrivateB, w.MemberB), "other-steps", "Other", "other body",
+            CancellationToken.None), bundled)).Result.ShouldBe(SkillResult.Done);
+        var renamed = await WithStoreAsync(s => s.PatchAsync(Write(w, w.PrivateB, w.MemberB), "other-steps", null, null, null, null, "bundled-steps",
+            CancellationToken.None), bundled);
+
+        renamed.Result.ShouldBe(SkillResult.Done, renamed.Message);
+        (await WithStoreAsync(s => s.ViewAsync(b, "bundled-steps", CancellationToken.None), bundled))!.Body.ShouldBe("other body");
     }
 
     [Fact]
