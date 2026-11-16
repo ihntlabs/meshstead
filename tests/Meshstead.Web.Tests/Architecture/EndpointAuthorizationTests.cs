@@ -120,6 +120,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/files"] = Audience.Member,
         ["GET /api/threads/{threadId}/loss"] = Audience.Member,
         ["GET /api/threads/{threadId}/messages"] = Audience.Member,
+        ["GET /api/threads/{threadId}/turns/running"] = Audience.Member,
         ["POST /api/threads/{threadId}/messages"] = Audience.Member,
         ["POST /api/threads/{threadId}/agents/{agentId}/send-away"] = Audience.Member,
         ["PUT /api/threads/{threadId}/hidden"] = Audience.Member,
