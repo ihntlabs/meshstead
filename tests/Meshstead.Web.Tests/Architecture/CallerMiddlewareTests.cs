@@ -6,6 +6,7 @@ using JasperFx.CodeGeneration.Frames;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Lifecycle;
 using Microsoft.AspNetCore.Authorization;
@@ -195,7 +196,27 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
     /// <c>[NotBody] Person</c>). Each folder PR adds its routes here by intent, before it runs this test, never by copying
     /// what a failure printed.
     /// </summary>
-    private static readonly string[] Converted = [];
+    private static readonly string[] Converted =
+    [
+        // Task 1.3, Lifecycle (every endpoint file in Meshstead.Web/Lifecycle): the files' routes by intent.
+        "DELETE /api/rooms/{roomId}",                // DeleteRoomEndpoint
+        "DELETE /api/threads/{threadId}",            // DeleteThreadEndpoint
+        "DELETE /api/threads/{threadId}/hidden",     // UnhideThreadEndpoint
+        "GET /api/admin/rooms/{roomId}/threads",     // AdminRoomThreadsEndpoint
+        "GET /api/admin/thread-deletions",           // AdminThreadDeletionsEndpoint
+        "GET /api/rooms/{roomId}/download",          // DownloadRoomEndpoint
+        "GET /api/rooms/{roomId}/loss",              // RoomLossEndpoint
+        "GET /api/rooms/{roomId}/notices",           // ListRoomNoticesEndpoint
+        "GET /api/threads/{threadId}/download",      // DownloadThreadEndpoint
+        "GET /api/threads/{threadId}/loss",          // ThreadLossEndpoint
+        "POST /api/rooms/{roomId}/archive",          // ArchiveRoomEndpoint
+        "POST /api/rooms/{roomId}/leave",            // LeaveRoomEndpoint
+        "POST /api/rooms/{roomId}/restore",          // RestoreRoomEndpoint
+        "PUT /api/rooms/{roomId}/agents",            // SetRoomAgentsEndpoint
+        "PUT /api/rooms/{roomId}/name",              // RenameRoomEndpoint
+        "PUT /api/rooms/{roomId}/owner",             // TransferRoomEndpoint
+        "PUT /api/threads/{threadId}/hidden",        // HideThreadEndpoint
+    ];
 
     private sealed record Mapped(HttpChain Chain, bool AnonymousByMetadata)
     {
@@ -269,9 +290,10 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
     public void every_chain_that_takes_a_person_is_handed_one()
     {
         var chains = Chains();
-        var archive = chains.Single(c => c.Chain.Method.HandlerType == typeof(ArchiveRoomEndpoint));
-        TakesAPerson(archive.Chain).ShouldBeTrue("control: ArchiveRoom's Post takes the Person its loader hands on");
-        SuppliesAPerson(archive.Chain).ShouldBeTrue("control: its LoadAsync's (IResult, Room?, Person) creates one");
+        // ArchiveRoom was this control until Task 1.3 converted Lifecycle; CreateSharedRoom (Admin) still loads its caller by hand.
+        var shared = chains.Single(c => c.Chain.Method.HandlerType == typeof(CreateSharedRoomEndpoint));
+        TakesAPerson(shared.Chain).ShouldBeTrue("control: CreateSharedRoom's Post takes the Person its loader hands on");
+        SuppliesAPerson(shared.Chain).ShouldBeTrue("control: its LoadAsync's Task<Person> creates one");
         chains.Count(c => TakesAPerson(c.Chain)).ShouldBeGreaterThan(10, "control: the chains that take a caller are found");
 
         // Control: the check reports a Person taken in the method or in a [WolverineBefore] with nothing woven to create it, and
@@ -320,7 +342,7 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
             }
 
             app.ShouldContain("class PUT_api_rooms_roomId_name", Case.Sensitive, "control: the HTTP chains were generated");
-            app.ShouldContain("Meshstead.Web.Lifecycle.ArchiveRoomEndpoint.LoadAsync(", Case.Sensitive, "control: a chain's before-method calls are in it");
+            app.ShouldContain("Meshstead.Web.Lifecycle.RenameRoomEndpoint.LoadAsync(", Case.Sensitive, "control: a chain's before-method calls are in it");
             BlankPerson.Matches(app).Select(m => m.Value).Distinct().ToList()
                 .ShouldBeEmpty("a chain takes a Person nothing supplies, and builds it blank");
         }
@@ -365,10 +387,11 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public void the_rollout_bridge_holds_back_the_chains_that_still_load_their_own_caller()
     {
-        var archive = Chains().Single(c => c.Chain.Method.HandlerType == typeof(ArchiveRoomEndpoint));
-        CallerMiddleware.TakesTheCaller(archive.Chain).ShouldBeTrue("control: ArchiveRoom's Post takes the Person its loader hands on");
-        CallerMiddleware.SuppliesItsOwnCaller(archive.Chain).ShouldBeTrue("ArchiveRoom's LoadAsync returns (IResult, Room?, Person)");
-        archive.HasCaller.ShouldBeFalse("a second Person local would not compile");
+        // ArchiveRoom was this control until Task 1.3 converted Lifecycle; CreateSharedRoom (Admin) still loads its caller by hand.
+        var shared = Chains().Single(c => c.Chain.Method.HandlerType == typeof(CreateSharedRoomEndpoint));
+        CallerMiddleware.TakesTheCaller(shared.Chain).ShouldBeTrue("control: CreateSharedRoom's Post takes the Person its loader hands on");
+        CallerMiddleware.SuppliesItsOwnCaller(shared.Chain).ShouldBeTrue("CreateSharedRoom's LoadAsync returns the Person it loads");
+        shared.HasCaller.ShouldBeFalse("a second Person local would not compile");
     }
 
     [Fact]

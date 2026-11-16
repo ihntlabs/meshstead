@@ -311,7 +311,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
             var view = JsonSerializer.Deserialize<ThreadDeletionView>(answer.Body, new JsonSerializerOptions(JsonSerializerDefaults.Web)).ShouldNotBeNull();
             view.ShouldBe(new ThreadDeletionView(thread, Now.AddMinutes(-1), null), "the answer is the winner's record, as it stood: unfinished");
         }
-        else answer.Body.ShouldBe("");
+        else answer.Body.ShouldBe(ProblemBodies.NotFound, "the shared refusal bytes, as a Load's 404 writes them");
         tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty("the record is unfinished, and still the delete that waited stored and sent nothing: the winner's erase is the one that runs");
         await using var q = f.Query();
         (await q.Query<ThreadDeletion>().CountAsync()).ShouldBe(1);
@@ -339,7 +339,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         }));
 
         answer.Status.ShouldBe(404);
-        answer.Body.ShouldBe("");
+        answer.Body.ShouldBe(ProblemBodies.NotFound, "the shared refusal bytes, as a Load's 404 writes them");
         tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty();
         await using var q = f.Query();
         (await q.Query<ThreadDeletion>().CountAsync()).ShouldBe(0);

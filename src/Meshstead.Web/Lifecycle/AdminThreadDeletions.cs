@@ -1,6 +1,6 @@
-using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
@@ -23,9 +23,8 @@ public static class AdminThreadDeletionsEndpoint
     /// <summary>The org's deleted chats, newest first, at most 200: ids, times and counts, never a title or text.</summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/thread-deletions")]
-    public static async Task<IReadOnlyList<ThreadDeletionRow>> Get(ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
+    public static async Task<IReadOnlyList<ThreadDeletionRow>> Get([NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var deletions = await session.Query<ThreadDeletion>()
             .Where(d => d.OrgId == caller.OrgId)
             .OrderByDescending(d => d.RequestedAt)

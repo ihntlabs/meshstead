@@ -406,7 +406,7 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         var answer = await DeleteAsync(org.Owner, org.Thread);
 
         answer.Status.ShouldBe(404);
-        answer.Body.ShouldBe("");
+        answer.Body.ShouldBe(ProblemBodies.NotFound);
         (await DeletionAsync(org.Thread)).ShouldBeNull();
         (await f.ThreadEventsAsync(org.Thread)).OfType<ThreadClosed>().ShouldBeEmpty();
         answer.Tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty();

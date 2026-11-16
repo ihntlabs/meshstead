@@ -1,9 +1,9 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Setup;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Lifecycle;
@@ -16,14 +16,15 @@ public static class RenameRoomEndpoint
 
     /// <summary>
     /// The managed-room gate (<see cref="RoomAccess.ManagedAsync"/>): the owner, or any admin of the room's org. Anything but
-    /// a continue stops here, as an empty 403 (another member) or 404 (anyone else, a private room).
+    /// a continue stops here, as a 403 problem (another member) or a 404 problem (anyone else, a private room), each with the
+    /// fixed RFC body (<see cref="Refusals"/>). The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
     /// </summary>
-    public static Task<(IResult, Room?, Person)> LoadAsync(Guid roomId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct) =>
-        session.ManagedAsync(roomId, user, ct);
+    public static Task<(ProblemDetails, Room?)> LoadAsync(Guid roomId, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        session.ManagedAsync(roomId, caller, ct);
 
     /// <summary>After the gate: 400 for a blank name or one over <see cref="Names.MaxLength"/>.</summary>
-    public static IResult Validate(RenameRoom cmd) =>
-        Names.Invalid(cmd.Name) ? Results.Problem(statusCode: 400, title: NameTitle) : WolverineContinue.Result();
+    public static ProblemDetails Validate(RenameRoom cmd) =>
+        Names.Invalid(cmd.Name) ? Refusals.BadRequest(NameTitle) : WolverineContinue.NoProblems;
 
     /// <summary>
     /// Renames a shared room to the trimmed name, audited as <see cref="RoomEventKind.Renamed"/> and announced with

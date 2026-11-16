@@ -86,7 +86,7 @@ public class NotBodyTests
     private static readonly string[] LoaderNames = MiddlewarePolicy.BeforeMethodNames.Where(n => !n.StartsWith("Validate", StringComparison.Ordinal)).ToArray();
 
     /// <summary>The number of endpoints with a loader today. Adding or removing one is a change to this rule's reach: update it.</summary>
-    private const int EndpointCount = 20;
+    private const int EndpointCount = 25;
 
     private static Endpoint Named(Type type) =>
         Endpoints.SingleOrDefault(e => e.Type == type).ShouldNotBeNull($"{type.Name} has a LoadAsync but the rule did not find it");
@@ -109,10 +109,11 @@ public class NotBodyTests
         // Every loader supplies something: an unwrapping that missed a shape would leave its endpoint checking nothing.
         Endpoints.Where(e => e.Loaded.Count == 0).Select(e => e.Type.Name).ToList().ShouldBeEmpty("these loaders supply nothing the rule can see:\n");
 
-        // Known positive: rename's loader supplies the room and the caller, and its PUT takes both.
+        // Known positive: rename's loader supplies the room (the caller is the caller middleware's, checked by the Person rule below),
+        // and its PUT takes it.
         var rename = Named(typeof(RenameRoomEndpoint));
-        rename.Loaded.ShouldBe([typeof(Room), typeof(Person)], ignoreOrder: true);
-        rename.Taken().Select(t => t.ToString()).ShouldBe(["RenameRoomEndpoint.Put(Room room)", "RenameRoomEndpoint.Put(Person caller)"], ignoreOrder: true);
+        rename.Loaded.ShouldBe([typeof(Room)]);
+        rename.Taken().Select(t => t.ToString()).ShouldBe(["RenameRoomEndpoint.Put(Room room)"]);
 
         // A Validate is checked too, and a loader's third and fourth values (a record of later reads) are as well.
         Named(typeof(SetRoomPeopleEndpoint)).Taken().Select(t => t.ToString())

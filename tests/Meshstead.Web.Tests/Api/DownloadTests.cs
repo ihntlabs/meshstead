@@ -578,11 +578,14 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         f.Sandbox.Zips[org.Key] = WorkspaceZip;
         await using var scope = f.Host.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
-        var user = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
-            [new System.Security.Claims.Claim(TestAuthHandler.PersonClaim, org.Member.ToString())], TestAuthHandler.SchemeName));
+        // What the gate (LoadAsync) and the caller middleware hand the endpoint: the caller as a Person, and the room it let them into.
+        var session = services.GetRequiredService<IQuerySession>();
+        var caller = (await session.LoadAsync<Meshstead.Orgs.Person>(org.Member)).ShouldNotBeNull();
+        var (problem, room) = await DownloadRoomEndpoint.LoadAsync(org.Room, caller, session, CancellationToken.None);
+        problem.ShouldBeSameAs(Wolverine.Http.WolverineContinue.NoProblems, "control: the member is in the room");
 
         // The endpoint has answered, and the response it returned has not been written (the request ended first, say).
-        var result = await DownloadRoomEndpoint.Get(org.Room, user, services.GetRequiredService<IQuerySession>(),
+        var result = await DownloadRoomEndpoint.Get(room.ShouldNotBeNull(), caller, session,
             services.GetRequiredService<Meshstead.Artifacts.ChatArtifactStore>(), services.GetRequiredService<IOrgSnapshotSource>(), f.Sandbox,
             services.GetRequiredService<Meshstead.Artifacts.IArtifactFileStore>(), TimeProvider.System,
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, CancellationToken.None);

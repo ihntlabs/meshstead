@@ -125,7 +125,7 @@ public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData(Unlistable.PrivateRoom)]
     [InlineData(Unlistable.RoomOfAnotherOrg)]
     [InlineData(Unlistable.RoomBeingDeleted)]
-    public async Task an_admin_is_answered_an_empty_404_for_a_room_that_has_no_chat_list_for_them(Unlistable which)
+    public async Task an_admin_is_answered_the_fixed_404_for_a_room_that_has_no_chat_list_for_them(Unlistable which)
     {
         var org = await OrgAsync();
         var room = which switch
@@ -147,7 +147,7 @@ public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
         var r = await f.Host.Scenario(s => { s.AsPerson(org.OtherAdmin); s.Get.Url($"/api/admin/rooms/{room}/threads"); s.IgnoreStatusCode(); });
 
         r.Context.Response.StatusCode.ShouldBe(404);
-        (await r.ReadAsTextAsync()).ShouldBe("");
+        (await r.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound);
     }
 
     [Fact]

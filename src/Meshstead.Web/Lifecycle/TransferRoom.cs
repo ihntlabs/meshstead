@@ -1,9 +1,9 @@
 using System.Collections.Frozen;
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Chat;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Lifecycle;
@@ -26,26 +26,27 @@ public static class TransferRoomEndpoint
 
     /// <summary>
     /// The managed-room gate (<see cref="RoomAccess.ManagedAsync"/>): the owner, or any admin of the room's org. Anything but
-    /// a continue stops here, as an empty 403 (another member) or 404 (anyone else, a private room), with an empty
-    /// <see cref="TransferTarget"/>: the target is read only once the gate has allowed the caller.
+    /// a continue stops here, as a 403 problem (another member) or a 404 problem (anyone else, a private room), each with the
+    /// fixed RFC body, with an empty <see cref="TransferTarget"/>: the target is read only once the gate has allowed the caller.
+    /// The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
     /// </summary>
-    public static async Task<(IResult, Room?, Person, TransferTarget)> LoadAsync(Guid roomId, TransferRoom cmd, ClaimsPrincipal user,
+    public static async Task<(ProblemDetails, Room?, TransferTarget)> LoadAsync(Guid roomId, TransferRoom cmd, [NotBody] Person caller,
         IQuerySession session, CancellationToken ct)
     {
-        var (result, room, caller) = await session.ManagedAsync(roomId, user, ct);
-        if (room is null) return (result, null, caller, TransferTarget.None);
+        var (problem, room) = await session.ManagedAsync(roomId, caller, ct);
+        if (room is null) return (problem, null, TransferTarget.None);
 
         var target = await session.LoadAsync<Person>(cmd.PersonId, ct);
-        return (result, room, caller, target is null || target.OrgId != room.OrgId
+        return (problem, room, target is null || target.OrgId != room.OrgId
             ? TransferTarget.None
             : new TransferTarget(new Dictionary<PersonId, OrgRole> { [new PersonId(target.Id)] = target.Role }));
     }
 
     /// <summary>After the gate: 400 unless the person is in the room and is not a guest.</summary>
-    public static IResult Validate(TransferRoom cmd, [NotBody] Room room, [NotBody] TransferTarget target) =>
+    public static ProblemDetails Validate(TransferRoom cmd, [NotBody] Room room, [NotBody] TransferTarget target) =>
         RoomOwnership.CanOwn(room, cmd.PersonId, target.Roles)
-            ? WolverineContinue.Result()
-            : Results.Problem(statusCode: 400, title: CannotOwnTitle);
+            ? WolverineContinue.NoProblems
+            : Refusals.BadRequest(CannotOwnTitle);
 
     /// <summary>
     /// Hands a shared room to someone in it who isn't a guest. Audited and noted as <see cref="RoomEventKind.OwnerChanged"/>,
