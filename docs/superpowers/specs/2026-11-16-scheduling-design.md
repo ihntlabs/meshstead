@@ -3,8 +3,8 @@
 Status: proposal, revised after Fable's review 1 (`2026-11-16-scheduling-design-review-1.md`: 2 Critical, 10
 Important, 9 Minor, all applied). Docs only. Checked against `origin/dev` 3c314fc. Reads with the main design §8,
 roadmap M2, the connections step back (`2026-11-15-connections-simplification.md`) and skills plan Task 10.
-Every call not marked **Jeff** is *Claude's call*. Five calls are left to Jeff, each marked **OWNER CALL (Jeff)**
-with a recommended default.
+Every call not marked **Jeff** is *Claude's call*. Jeff decided four owner calls on 2026-11-16 (marked **Decided**);
+§7 holds the urgency definition he asked for, marked **OWNER CALL (Jeff) — confirm**.
 
 **Why now.** An agent that notices without being asked ("a weekly summary is a nice idea until you remember I
 will never think of it on a Monday"), Jules's cron jobs, mailbox checks and the vendor follow-up all wait on it.
@@ -81,8 +81,8 @@ late"); it is not an outcome.
   offered `job_manage`, so a job can't make or widen jobs.
 - **The Jobs page** pauses, resumes, runs now and deletes. "Edit" opens the private chat with "Change the job
   'Weekly summary': " typed in.
-- **OWNER CALL (Jeff) 2: recommend no admin job list in S1.** A job's name is as private as its instruction. The
-  org switch `JobsPaused` and the existing usage page cover "stop everything" and "who is spending".
+- **No admin job list in S1. Decided (Jeff, 2026-11-16).** A job's name is as private as its instruction; the org
+  switch `JobsPaused` and the existing usage page cover "stop everything" and "who is spending".
 - **Lifecycle is checked on arrival**, not by handlers that don't exist. `RunJob` pauses the job, showing the
   reason, if the owner has left the org or the private room, the agent has left, or the room is archived
   (lifecycle §4). A deleted Briefs & alerts chat is created afresh on the next run.
@@ -161,14 +161,14 @@ framework.
 
 ## 6. Limits, failures and the switch
 
-- **Floor: 5 minutes** between runs (the cron's shortest gap over a week). **OWNER CALL (Jeff) 3:** keep 5 minutes;
-  it covers every enabled Hermes job (the fastest is 10 minutes), and the 1-minute Jibo watcher is off.
+- **Floor: 5 minutes** between runs (the cron's shortest gap over a week). **Decided (Jeff, 2026-11-16).** It covers
+  every enabled Hermes job (the fastest is 10 minutes); the 1-minute Jibo watcher is off.
 - **Budget: a per-job cap**, in config for S1: 100,000 tokens per owner's day, shown as "tokens today". At the cap
   the run is `over-budget`: no model, the digest stays, one notice a day. Each run reads the shared Briefs &
-  alerts history until compaction, so measure before trusting the default. **OWNER CALL (Jeff) 1:** recommend the
-  per-job cap now, and a per-owner cap (or none) after a week of real numbers.
-- **Quiet hours hold notifications, not runs** (main §8); S1 has no push, so nothing to hold.
-  **OWNER CALL (Jeff) 4:** recommend that in S2 an approval card from a night run waits for morning unless urgent.
+  alerts history until compaction, so measure before trusting the default. **Decided (Jeff, 2026-11-16):** the
+  per-job cap only; a per-owner cap waits for a week of real numbers.
+- **Quiet hours hold notifications, not runs** (main §8); S1 has no push, so nothing to hold. What a night run's
+  approval card does is §7.
 - **Missed runs after downtime** run once at the next tick; the next time is strictly after now, and 100 jobs a
   tick bound a restart. **Overlap:** one run of a job at a time (`Run`); a thread's turns already queue.
 - **The cron is the retry.** A failed recurring run just runs at its next time. Only **the job's own faults**
@@ -182,7 +182,34 @@ framework.
 - **The Briefs & alerts stream** grows about two messages a run. No rule yet: compaction bounds the prompt, and
   the event-retention design's per-turn streams apply when they land.
 
-## 7. UI and API (outline)
+## 7. Night cards: urgency, and a job's approval mode
+
+A job's turn that hits an approval card parks, as any turn does (24 hours, then it expires), and the owner may be
+asleep. Two small definitions keep that from stalling jobs or waking people for nothing.
+
+**(A) Urgency is declared, never inferred. OWNER CALL (Jeff) — confirm.** It is the job's `Notify` (`none`,
+`normal` or `urgent`), set by the owner on the create or edit card (S2 adds the field; S1 has no push, so every run
+and card simply waits in the owner's private chat). A card raised by a job's turn inherits that job's `Notify`:
+`urgent` pushes through quiet hours, `normal` waits for morning and is shown in the private chat meanwhile. The
+model can never raise urgency: a tool argument, reply or page can't, or a web page could talk it into waking the
+owner at 3am. Failure notices (§6) are always `normal`: a broken job is not a 3am emergency.
+
+**(B) A job's approval mode, `ask` (default) or `yolo`.** Jeff (2026-11-16) wants yolo per job and per chat, so
+it is an approval mode, not a scheduling feature. Its rules, floors and decision seam are in
+`2026-11-16-approval-modes-design.md`. Only the job-specific parts are here:
+- **Turning it on.** The switch sits on the job's create or edit card. It takes a passkey step-up, because nobody
+  watches a job run, and an acknowledgement that names the job's tools and connections. A yolo badge shows on the
+  Jobs page and on every post.
+- **Job floors.** A script-hash mismatch (§5) always asks. A job turn never has `job_manage`. `JobsPaused` always
+  wins.
+- **When it is built:** first thing in S2. The step-up is new, because `origin/dev` uses passkeys only to sign in,
+  and S1's done-when jobs need no write tools.
+- **Example (M3).** Jeff's 10-minute mail job runs in yolo.
+  - Its `mark_read` call targets `Person(Jeff)`, so it runs and the step reads "Allowed by Jeff's yolo".
+  - A call held back by a floor gets a card. The job is `normal`, so at 02:10 that card waits for 07:00, and later
+    runs leave it alone.
+
+## 8. UI and API (outline)
 
 **The Jobs page** (per person, agent filter): one row per job with the name, agent, schedule in words, next run,
 last run (time, how late, outcome, link to its post), tokens today against the cap, and a state pill (on, paused,
@@ -193,7 +220,7 @@ failing, waiting for you, over budget, done); actions pause or resume, run now, 
 (recomputes from now, no backfill, as Wolverine's own resume), `POST /api/jobs/{id}/run` (`RunId = Hash(job,
 "manual", requestedAt)`, refused while running), `DELETE /api/jobs/{id}`, and `PUT /api/admin/jobs-paused`.
 
-## 8. Acceptance scenarios
+## 9. Acceptance scenarios
 
 1. **Weekly summary, Monday 8:00 in the owner's zone.** In Jeff's private chat the agent offers it, or he asks.
    The card: "Weekly summary: Mondays at 8:00 (America/New_York). Next: Nov 23, Nov 30, Dec 7. Posts in Briefs &
@@ -216,9 +243,9 @@ failing, waiting for you, over budget, done); actions pause or resume, run now, 
    durable delayed `ReviewSkills(ThreadId, TurnId)`. Like `RunJob` it checks on arrival, claims one document with a
    version check, throws nothing after the claim, leaves a visible outcome, and records tokens as
    `ProviderCallRecord`s. It is a delay relative to an event, with no owner, prompt or post, so not a Job; Task 10
-   needs no change. **OWNER CALL (Jeff) 5:** recommend it stays a delayed message.
+   needs no change. **Decided (Jeff, 2026-11-16).**
 
-## 9. Milestones
+## 10. Milestones
 
 - **S1 is a build slice, not M2 (web only):** `Job`, `JobsTick`, `RunJob`, `JobRunEnded` and the §4 touch list;
   `jobs_list` and `job_manage` with the card, private chat only; `Once` and `Cron` with a zone, posting to Briefs &
@@ -226,8 +253,9 @@ failing, waiting for you, over budget, done); actions pause or resume, run now, 
   lease, catch-up-once and failure rules; `JobsPaused` and the Jobs page. **Done when** scenario 1, a one-shot that
   posts and a gated script job with no secrets (Hermes's CVE or price watch) run live for Jeff, and the leak,
   speaker and authority suites cover a job turn.
-- **S2, built next with nothing queued between:** Telegram, quiet hours on `Person` (default 21:00–07:00), a
-  `Notify` field (none, normal, urgent), and one shadowed Hermes script job matching for three days. **S1 + S2
+- **S2, built next with nothing queued between:** a job's yolo mode with its passkey step-up (§7), Telegram,
+  quiet hours on `Person` (default 21:00–07:00), `Notify` (§7), and one shadowed Hermes script job matching for
+  three days. **S1 + S2
   meet roadmap M2** ("a reminder reaches the right person on Telegram, outside quiet hours only, exactly once; and
   one shadowed Hermes job has matched for three days").
 - **S3, shared-room targets:** a `Target` field; audience = the room's members; the card goes to the owner's
@@ -235,9 +263,9 @@ failing, waiting for you, over budget, done); actions pause or resume, run now, 
 - **S4:** `followup` and `new_mail`.
 - **Deferred, one line:** `Ends` (date or count); a per-job model override (make a lighter agent instead); a digest
   batcher; a form editor; cadences under 5 minutes; more than one node (the tick is safe; turn ordering isn't,
-  per the README); jobs created by jobs; "pause all my jobs"; an admin job list (OWNER CALL 2).
+  per the README); jobs created by jobs; "pause all my jobs"; an admin job list; a per-owner token cap.
 
-## 10. What can we delete?
+## 11. What can we delete?
 
 - **Our own agent, timer or overlap guard; per-job Wolverine schedules; self-rescheduling chains.**
 - **Extra checks, answers and ladders.** `followup` and `new_mail` leave S1, and so does a check's "finish" answer,
