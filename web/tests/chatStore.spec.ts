@@ -943,13 +943,113 @@ describe('the status line, rebuilt from the running turns the server lists', () 
     expect(bubbles(chat).map((b) => [b.turnId, b.startedAt])).toEqual([['u1', Date.parse('2026-11-16T09:50:00Z')], ['u2', T0]])
   })
 
-  it('a_tool_started_event_sets_the_step_and_one_without_leaves_it', () => {
+  it('a_tool_started_event_sets_the_step_and_one_without_clears_it', () => {
     const chat = useChat()
     chat.currentThreadId = 't1'
     chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
     chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'terminal', step: 2 })
     expect(bubbles(chat)[0]).toMatchObject({ step: 2 })
-    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c2', tool: 'terminal' }) // an older server
-    expect(bubbles(chat)[0]).toMatchObject({ step: 2 })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c2', tool: 'terminal' }) // a server that sends no step
+    expect(bubbles(chat)[0]!.step).toBeUndefined()
+  })
+
+  it('a_step_from_the_list_does_not_stay_on_the_line_through_later_steps_of_a_server_that_sends_none', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed({ step: 2 })] } })
+    const chat = useChat()
+    await chat.openThread('t1')
+    expect(bubbles(chat)[0]).toMatchObject({ step: 2 }) // control: rebuilt with the server's step
+
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c5', tool: 'web_fetch' }) // the turn has moved on; no step comes with it
+
+    expect(bubbles(chat)[0]!.step).toBeUndefined()
+  })
+
+  it('a_rebuilt_turn_with_no_tool_and_no_card_in_hand_is_neutral_and_with_the_card_it_waits', async () => {
+    const parked = listed({ tool: null })
+    // The viewer who cannot see the card (added mid-turn, say): nothing to say of the turn but that it is working.
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [parked] } })
+    const without = useChat()
+    await without.openThread('t1')
+    expect(bubbles(without)[0]).toMatchObject({ turnId: 'u1', neutral: true, waiting: undefined })
+
+    // The viewer who holds the card: it waits, and is not neutral.
+    setActivePinia(createPinia())
+    const card = { turnId: 'u1', callId: 'c1', agent: 'jules', tool: 'danger_tool', arguments: '{}', canApprove: false }
+    stubApi({ ...base, 'GET /api/threads/t1/approvals': { status: 200, body: [card] }, [RUNNING]: { status: 200, body: [parked] } })
+    const withCard = useChat()
+    await withCard.openThread('t1')
+    expect(bubbles(withCard)[0]).toMatchObject({ waiting: 'someone', neutral: false })
+  })
+
+  it('a_live_bubble_is_never_neutral_and_neither_is_a_rebuilt_one_with_a_tool_or_once_it_hears_a_call', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed({ turnId: 'u1', tool: 'terminal' }), listed({ turnId: 'u2', tool: null }), listed({ turnId: 'u3', tool: null })] } })
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u3', threadId: 't1', agent: 'jules' }) // live (and listed), no tool, no card: thinking, as ever
+    vi.setSystemTime(T0 + 1_000)
+
+    await chat.openThread('t1', true)
+    const neutral = () => Object.fromEntries(bubbles(chat).map((b) => [b.turnId, !!b.neutral]))
+    expect(neutral()).toEqual({ u1: false, u2: true, u3: false })
+
+    chat.onToolStarted({ threadId: 't1', turnId: 'u2', callId: 'c9', tool: 'web_fetch' }) // the rebuilt turn makes a call we hear
+    expect(neutral()).toEqual({ u1: false, u2: false, u3: false })
+  })
+
+  /** Every route answers at once with an empty list, except the running list: each request of it waits for its own release. */
+  function heldLists() {
+    const held: ((body: unknown) => void)[] = []
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://localhost').pathname
+      if (path === '/api/threads/t1/turns/running') return new Promise<Response>((r) => held.push((body) => r(json(body))))
+      return json([])
+    }))
+    return held
+  }
+
+  it('a_slow_list_from_an_earlier_visit_does_not_bring_back_a_finished_turn', async () => {
+    const held = heldLists()
+    const chat = useChat()
+    // Open t1: its list is slow (it says u1 runs, as it did when it was read).
+    const first = chat.openThread('t1')
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    // Away to t2 and back: u1 ends meanwhile (its end went to t2's viewer, never to us); the second visit asks again.
+    vi.setSystemTime(T0 + 1_000)
+    await chat.openThread('t2').catch(() => {})
+    vi.setSystemTime(T0 + 2_000)
+    const second = chat.openThread('t1')
+    await vi.waitFor(() => expect(held).toHaveLength(2))
+    // The first (stale) answer lands after the second visit asked; then the second (fresh) one says nothing runs.
+    vi.setSystemTime(T0 + 3_000)
+    held[0]!([listed()])
+    await first
+    held[1]!([])
+    await second
+
+    expect(bubbles(chat)).toEqual([])
+  })
+
+  it('overlapping_reconnects_keep_the_newest_answer', async () => {
+    const held = heldLists()
+    const chat = useChat()
+    const open = chat.openThread('t1')
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    held[0]!([])
+    await open
+    // Two reconnects in a row; the first one's answer (read while u1 ran) is the slow one.
+    vi.setSystemTime(T0 + 1_000)
+    const r1 = chat.openThread('t1', true)
+    await vi.waitFor(() => expect(held).toHaveLength(2))
+    vi.setSystemTime(T0 + 2_000)
+    const r2 = chat.openThread('t1', true)
+    await vi.waitFor(() => expect(held).toHaveLength(3))
+    held[2]!([])
+    await r2
+    vi.setSystemTime(T0 + 3_000)
+    held[1]!([listed()])
+    await r1
+
+    expect(bubbles(chat)).toEqual([])
   })
 })

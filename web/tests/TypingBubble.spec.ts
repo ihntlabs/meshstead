@@ -71,6 +71,19 @@ describe('TypingBubble', () => {
     expect(text(1)).toBe('Using terminal… · 2 min')
   })
 
+  it('a_neutral_line_says_working_with_no_dots_and_no_clock_and_a_live_one_keeps_its_clock', () => {
+    const startedAt = Date.now() - (3 * 60 + 12) * 60_000
+    const neutral = mount(TypingBubble, { props: { agentName: 'Jules', text: '', neutral: true, step: 3, startedAt } })
+    expect(neutral.get('.step-now').text()).toBe('Jules is working · step 3')
+    expect(neutral.find('.dots').exists()).toBe(false)
+    expect(neutral.text()).not.toContain('thinking')
+    expect(neutral.text()).not.toContain(' h ')
+    // Control: the same turn, live, keeps its dots and its clock.
+    const live = mount(TypingBubble, { props: { agentName: 'Jules', text: '', step: 3, startedAt } })
+    expect(live.get('.step-now').text()).toBe('Jules is thinking · step 3 · 3 h 12 min')
+    expect(live.find('.dots').exists()).toBe(true)
+  })
+
   it('a_bubble_with_no_start_time_shows_no_elapsed_text', () => {
     expect(mount(TypingBubble, { props: { agentName: 'Jules', text: '', tool: 'terminal' } }).get('.step-now').text()).toBe('Using terminal…')
   })
@@ -88,7 +101,8 @@ describe('TypingBubble', () => {
   it('the_elapsed_time_moves_on_every_fifteen_seconds', async () => {
     vi.useFakeTimers()
     try {
-      const wrapper = mount(TypingBubble, { props: { agentName: 'Jules', text: '', tool: 'terminal', startedAt: Date.now() - 45_000 } })
+      // 50 s in: a clock that ticks more often than every 15 s would read "1 min" by 14 s from now, so the control can go red.
+      const wrapper = mount(TypingBubble, { props: { agentName: 'Jules', text: '', tool: 'terminal', startedAt: Date.now() - 50_000 } })
       expect(wrapper.get('.step-now').text()).toBe('Using terminal… · under a minute')
       vi.advanceTimersByTime(14_000)
       await nextTick()

@@ -14,8 +14,9 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 /**
  * `waiting`: the turn is paused on an approval card below — `you` can decide it, or `someone` else must.
  * `startedAt` (milliseconds) is when the turn began; `step` is shown from 2.
+ * `neutral`: a turn rebuilt after a reload that this viewer can say nothing of (no tool, no card): a still "is working" line, no dots, no clock.
  */
-const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; waiting?: 'you' | 'someone'; listening?: boolean; startedAt?: number; step?: number }>(), {
+const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; waiting?: 'you' | 'someone'; listening?: boolean; startedAt?: number; step?: number; neutral?: boolean }>(), {
   narration: () => [],
 })
 defineEmits<{ sendAway: [] }>()
@@ -71,13 +72,14 @@ function arrive(vnode: VNode) {
             </li>
             <li v-else-if="!text" class="step step-now">
               <span v-if="tool">Using <code class="font-mono text-[0.85em]">{{ tool }}</code>…</span>
+              <span v-else-if="neutral">{{ agentName }} is working</span>
               <span v-else class="inline-flex items-center gap-2 align-middle">
                 <span>{{ agentName }} is thinking</span>
                 <span class="dots" aria-hidden="true"><i /><i /><i /></span>
               </span>
               <!-- The step is announced with the tool; the clock never is (it would speak every quarter minute). -->
-              <template v-if="stepText"><span aria-hidden="true"> ·</span> <span class="nowrap">{{ stepText }}</span></template>
-              <span v-if="elapsed" class="clock" aria-hidden="true"> · {{ elapsed }}</span>
+              <span v-if="stepText" class="nowrap"><span aria-hidden="true"> ·</span> {{ stepText }}</span>
+              <span v-if="elapsed && !neutral" class="clock" aria-hidden="true"> · {{ elapsed }}</span>
             </li>
           </ol>
         </div>

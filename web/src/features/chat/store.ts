@@ -42,7 +42,7 @@ import type {
  * the turn began (the server's clock when it said, else when the browser heard of it); `arrivedAt` is when the browser first heard of
  * it, which a reconnect reads to tell a bubble the server's list could not know of from one that has gone.
  */
-type Typing = { turnId: string; agent: string; text: string; narration: string[]; tool?: string; listening?: boolean; startedAt: number; step?: number; arrivedAt: number }
+type Typing = { turnId: string; agent: string; text: string; narration: string[]; tool?: string; listening?: boolean; startedAt: number; step?: number; arrivedAt: number; rebuilt?: boolean }
 /** A time the server sent, as milliseconds; now when it sent none (an older server) or sent something unreadable. */
 const timeOf = (iso?: string | null) => {
   const t = iso ? Date.parse(iso) : Number.NaN
@@ -114,7 +114,10 @@ export const useChat = defineStore('chat', () => {
     const bubble = (t: Typing) => {
       const asks = approvals.value.filter((a) => a.turnId === t.turnId)
       const waiting = asks.length ? (asks.some((a) => a.canApprove) ? ('you' as const) : ('someone' as const)) : undefined
-      return { kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agent: t.agent, agentName: agentName(t.agent), listening: t.listening, text: t.text, narration: t.narration, tool: t.tool, startedAt: t.startedAt, step: t.step, waiting }
+      // A turn the browser rebuilt from the list, with no tool and no card in this viewer's hands (a parked turn whose card they may not see), has
+      // nothing honest to say but that it is working: never "thinking" with a clock that has run for hours.
+      const neutral = !!t.rebuilt && !t.tool && !waiting
+      return { kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agent: t.agent, agentName: agentName(t.agent), listening: t.listening, text: t.text, narration: t.narration, tool: t.tool, startedAt: t.startedAt, step: t.step, waiting, neutral }
     }
     const asking = new Set(approvals.value.map((a) => a.turnId))
     const items: TimelineItem[] = [
@@ -220,7 +223,8 @@ export const useChat = defineStore('chat', () => {
       if (said) bubble.narration.push(said)
       bubble.text = ''
       bubble.tool = e.tool
-      if (e.step !== undefined) bubble.step = e.step
+      // The step the event names, or none: a server that sends no step (before it does) must not leave an older number on the line.
+      bubble.step = e.step
     }
   }
 
@@ -303,7 +307,7 @@ export const useChat = defineStore('chat', () => {
         bubble.listening = l.listening
         if (!bubble.tool && l.tool) bubble.tool = l.tool
       } else {
-        typing.value.push({ turnId: l.turnId, agent: l.agent, text: '', narration: [], listening: l.listening, tool: l.tool ?? undefined, startedAt: timeOf(l.startedAt), step: l.step, arrivedAt: Date.now() })
+        typing.value.push({ turnId: l.turnId, agent: l.agent, text: '', narration: [], listening: l.listening, tool: l.tool ?? undefined, startedAt: timeOf(l.startedAt), step: l.step, arrivedAt: Date.now(), rebuilt: true })
       }
     }
   }
@@ -525,6 +529,8 @@ export const useChat = defineStore('chat', () => {
 
   /** Counts directory reads (and a read that sets the rooms some other way), so a reply that is no longer the latest is thrown away. */
   let directorySeq = 0
+  /** Counts reads of the running turns, so an answer that is no longer the newest is thrown away. */
+  let runningAsks = 0
 
   async function loadDirectory() {
     const seq = ++directorySeq
@@ -591,9 +597,11 @@ export const useChat = defineStore('chat', () => {
       if (pending && currentThreadId.value === threadId) approvals.value = pending
       // What is running now, so a reload or a reconnect shows the status line of a turn it missed the start of, and drops one it
       // missed the end of. Asked after the approvals (a parked turn says what it waits for through them); a failed read changes nothing.
+      // Only the newest ask is answered: a slow list from an earlier visit or reconnect names turns that may have ended since.
+      const asked = ++runningAsks
       const askedAt = Date.now()
       const running = await chatApi.listRunningTurns(threadId).catch(() => null)
-      if (running && currentThreadId.value === threadId) reconcileRunning(running, askedAt)
+      if (running && currentThreadId.value === threadId && asked === runningAsks) reconcileRunning(running, askedAt)
       // The turn's files as they stand now: a part drawn while we were away is here, and an undo is in them.
       const files = await chatApi.listFiles(threadId).catch(() => null)
       // The server's list replaces what is shown, so a part the viewer may no longer see goes. The only live parts kept are
