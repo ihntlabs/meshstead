@@ -172,6 +172,28 @@ public class SkillReachTests
     }
 
     [Fact]
+    public void visible_if_live_is_visible_with_the_removal_set_aside_and_nothing_else()
+    {
+        var skill = InRoom(Shared);
+        skill.Tags = ["work"];
+        var onlyMember = Snapshot(tagRules: [new TagRule("work", Set(Member))]);
+        SkillReach.VisibleIfLive(skill, Member, onlyMember).ShouldBeTrue("a live skill: the same as Visible");
+        SkillReach.Visible(skill, Member, onlyMember).ShouldBeTrue();
+
+        skill.DeletedAt = DateTimeOffset.UtcNow;
+        SkillReach.Visible(skill, Member, onlyMember).ShouldBeFalse("a removed skill is seen by no one");
+        SkillReach.VisibleIfLive(skill, Member, onlyMember).ShouldBeTrue("as if live: the person on the rule, in its room");
+        SkillReach.VisibleIfLive(skill, OtherMember, onlyMember).ShouldBeFalse("its tag rule still holds");
+        SkillReach.VisibleIfLive(skill, Admin, onlyMember).ShouldBeFalse("and its room");
+
+        var guestRoom = InRoom(SharedWithGuest);
+        guestRoom.WrittenWithoutGuest = true;
+        guestRoom.DeletedAt = DateTimeOffset.UtcNow;
+        SkillReach.VisibleIfLive(guestRoom, Guest, Snapshot()).ShouldBeFalse("and its guest mark");
+        SkillReach.VisibleIfLive(guestRoom, Member, Snapshot()).ShouldBeTrue("control: a member of that room");
+    }
+
+    [Fact]
     public void reach_text_round_trips()
     {
         SkillReach.Agent.ToString().ShouldBe("agent");

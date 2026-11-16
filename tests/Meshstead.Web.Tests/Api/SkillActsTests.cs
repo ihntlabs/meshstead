@@ -787,30 +787,148 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task undoing_the_restore_that_brought_a_skill_back_changes_nothing_and_writes_no_version()
+    public async Task undoing_the_restore_that_brought_a_skill_back_removes_it_again()
     {
         var w = await f.SkillWorldAsync();
         var write = Write(w, w.PrivateA, w.MemberA);
+        var chat = Use(w.Org, Agent, w.PrivateA, w.MemberA);
         var id = (await CreateAsync(write, "deploy-checks")).Skill!.Id;
         var removal = Change(await RemoveAsync(write, "deploy-checks"));
         (await UndoAsync(w.MemberA, removal)).Status.ShouldBe(204);
         var restore = (await VersionsAsync(id)).Last();
         restore.Kind.ShouldBe(SkillChangeKind.Restored);
-        var head = await HeadAsync(id);
 
-        // As it was just before the restore is the removal's content: the same as now, so nothing is written.
+        // Just before the restore the skill was removed: as it was then is removed again, a real change with a version of its own.
         (await UndoAsync(w.MemberA, restore.Id)).Status.ShouldBe(204);
 
         var history = await VersionsAsync(id);
-        history.Select(v => v.Kind).ShouldBe([SkillChangeKind.Created, SkillChangeKind.Deleted, SkillChangeKind.Restored]);
-        history[2].UndoneAt.ShouldNotBeNull("the change is marked undone, so it is not offered again");
+        history.Select(v => v.Kind).ShouldBe([SkillChangeKind.Created, SkillChangeKind.Deleted, SkillChangeKind.Restored, SkillChangeKind.Deleted]);
+        (history[3].By, history[3].Person, history[3].Body).ShouldBe((SkillAuthor.Person, w.MemberA, "1. Build.\n2. Ship."));
+        history[2].UndoneAt.ShouldNotBeNull("the restore is marked undone");
         var after = await HeadAsync(id);
-        (after.Version, after.CurrentVersion, after.DeletedAt).ShouldBe((head.Version, head.CurrentVersion, null));
+        (after.Version, after.CurrentVersion, after.LiveKey).ShouldBe((4, history[3].Id, $"{ReachOf(w.PrivateA)}|deploy-checks|{id:N}"));
+        after.DeletedAt.ShouldNotBeNull("the skill is removed again");
+        Names(await f.SkillIndexAsync(chat)).ShouldBeEmpty();
         (await UndoAsync(w.MemberA, restore.Id)).Status.ShouldBe(404, "an undone change is not undone twice");
-        // Control: undoing a change whose earlier version differs does write one.
-        var patch = Change(await PatchAsync(write, "deploy-checks", body: "2. Changed."));
-        (await UndoAsync(w.MemberA, patch)).Status.ShouldBe(204);
-        (await VersionsAsync(id)).Last().Kind.ShouldBe(SkillChangeKind.Restored);
+        // Control: the new removal is a removal like any other, and undoing it brings the skill back.
+        (await UndoAsync(w.MemberA, history[3].Id)).Status.ShouldBe(204);
+        (await f.ViewSkillAsync(chat, "deploy-checks"))!.Body.ShouldBe("1. Build.\n2. Ship.");
+    }
+
+    /// <summary>
+    /// An undo writes a version unless the skill would come out exactly as it is: live, with the same name, description, body, note and
+    /// files. Each row changes one of them, or (a revert) none, because a later change already put it back.
+    /// </summary>
+    [Theory]
+    [InlineData("only the name", true)]
+    [InlineData("only the note", true)]
+    [InlineData("only a file", true)]
+    [InlineData("only the description", true)]
+    [InlineData("whether it is live (the restore that brought it back)", true)]
+    [InlineData("nothing (a later change already reverted it)", false)]
+    public async Task an_undo_writes_a_version_unless_nothing_would_change(string differs, bool writes)
+    {
+        var w = await f.SkillWorldAsync();
+        var write = Write(w, w.PrivateA, w.MemberA);
+        var id = (await CreateAsync(write, "deploy-checks", "1. Build.")).Skill!.Id;
+        Guid change;
+        switch (differs)
+        {
+            case "only the name":
+                change = Change(await WithStoreAsync(s => s.PatchAsync(write, "deploy-checks", null, null, null, null, "ship-checks", CancellationToken.None)));
+                break;
+            case "only the note":
+                change = Change(await WithStoreAsync(s => s.SplitAsync(write, "deploy-checks", "1. Build.", "Ship from the lab bench.", CancellationToken.None)));
+                break;
+            case "only a file":
+                change = Change(await WriteFileAsync(write, "deploy-checks", "references/a.md", "a"));
+                break;
+            case "only the description":
+                change = Change(await PatchAsync(write, "deploy-checks", description: "Another description"));
+                break;
+            case "whether it is live (the restore that brought it back)":
+                (await UndoAsync(w.MemberA, Change(await RemoveAsync(write, "deploy-checks")))).Status.ShouldBe(204);
+                change = (await VersionsAsync(id)).Last().Id;
+                break;
+            default:
+                change = Change(await PatchAsync(write, "deploy-checks", body: "2. Changed."));
+                Change(await PatchAsync(write, "deploy-checks", body: "1. Build."));
+                break;
+        }
+        var before = await VersionsAsync(id);
+        var head = await HeadAsync(id);
+
+        (await UndoAsync(w.MemberA, change)).Status.ShouldBe(204);
+
+        var after = await VersionsAsync(id);
+        after.Single(v => v.Id == change).UndoneAt.ShouldNotBeNull();
+        if (writes)
+        {
+            after.Count.ShouldBe(before.Count + 1);
+            var undoneTo = before.Single(v => v.Number == before.Single(x => x.Id == change).Number - 1);
+            var written = after.Last();
+            (written.Name, written.Description, written.Body, written.Note).ShouldBe((undoneTo.Name, undoneTo.Description, undoneTo.Body, undoneTo.Note));
+            written.Files.ShouldBe(undoneTo.Files);
+        }
+        else
+        {
+            after.Count.ShouldBe(before.Count, "nothing would change, so no version is written");
+            (await HeadAsync(id)).CurrentVersion.ShouldBe(head.CurrentVersion);
+        }
+    }
+
+    /// <summary>
+    /// An act that writes no version still stores the skill it left alone, so its version check runs: a change that lands between
+    /// its read and its commit makes it the loser (a 409), and its mark is not kept.
+    /// </summary>
+    [Theory]
+    [InlineData("a repeated share")]
+    [InlineData("an undo already reverted")]
+    public async Task an_act_that_changes_nothing_still_loses_to_a_change_that_lands_first(string act)
+    {
+        var w = await f.SkillWorldAsync();
+        var write = Write(w, w.PrivateA, w.MemberA);
+        Task<Reply> quiet;
+        Func<Task> unchanged;
+        if (act == "a repeated share")
+        {
+            // The agent's own deploy-checks already holds what A's private skill holds: sharing it again changes nothing but its mark.
+            var holder = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "deploy-checks", "1. Build.");
+            var source = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", "1. Build.", privateTo: w.MemberA);
+            var room = await f.CreateSharedRoomAsync(w.MemberA, "A's room", [w.MemberB], [Agent]);
+            var other = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "deploy-checks", "1. Something else.");
+            var hold = f.CommitFailure.HoldNextCommit(u => u.UpdatesFor<Skill>().Any(s => s.Id == source.Id));
+            quiet = ShareAsync(w.MemberA, source.Id, 1);
+            await hold.Reached;
+            (await ShareAsync(w.MemberA, other.Id, 1)).Status.ShouldBe(200);
+            hold.Release();
+            unchanged = async () =>
+            {
+                (await HeadAsync(source.Id)).SharedVersion.ShouldBeNull("the lost commit kept no mark");
+                (await VersionsAsync(holder.Id)).Select(v => v.Body).ShouldBe(["1. Build.", "1. Something else."]);
+            };
+        }
+        else
+        {
+            var id = (await CreateAsync(write, "deploy-checks", "1. Build.")).Skill!.Id;
+            var reverted = Change(await PatchAsync(write, "deploy-checks", body: "2. Changed."));
+            Change(await PatchAsync(write, "deploy-checks", body: "1. Build."));
+            var hold = f.CommitFailure.HoldNextCommit(u => u.UpdatesFor<SkillVersion>().Any(v => v.Id == reverted));
+            quiet = UndoAsync(w.MemberA, reverted);
+            await hold.Reached;
+            Change(await PatchAsync(write, "deploy-checks", body: "3. Newer."));
+            hold.Release();
+            unchanged = async () =>
+            {
+                (await VersionsAsync(id)).Single(v => v.Id == reverted).UndoneAt.ShouldBeNull("the lost commit kept no mark");
+                (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateA, w.MemberA), "deploy-checks"))!.Body.ShouldBe("3. Newer.");
+            };
+        }
+
+        var reply = await quiet;
+
+        reply.Status.ShouldBe(409, reply.Body);
+        await unchanged();
     }
 
     // ---- Delete ----
@@ -900,6 +1018,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var write = Write(w, w.PrivateA, w.MemberA);
         await CreateAsync(write, "deploy-checks");
         var removal = Change(await RemoveAsync(write, "deploy-checks"));
+        f.Logs.Clear();
 
         // A create of the name is let through to its save first; the undo restoring the old skill reads the name as free, and loses.
         f.SkillGate.Arm();
@@ -913,6 +1032,11 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         undone.Status.ShouldBe(409, undone.Body);
         undone.Title.ShouldBe(SkillCopy.NameTakenNow);
         (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateA, w.MemberA), "deploy-checks"))!.Body.ShouldBe("1. Newer.");
+        // The middleware logs the race once, at Information, without the name, and adds no error of its own: the only errors are
+        // Marten's own record of the failed commands, as there were before it.
+        f.Logs.Entries.Where(e => e.Contains("raced for one skill name")).ShouldHaveSingleItem().ShouldStartWith("Information ");
+        f.Logs.Entries.Where(e => e.StartsWith("Error ") || e.StartsWith("Critical ")).ShouldAllBe(e => e.StartsWith("Error Marten.IDocumentStore"));
+        f.Logs.Entries.Where(e => e.Contains("raced for one skill name")).ShouldAllBe(e => !e.Contains("deploy-checks"));
     }
 
     /// <summary>A unique violation on some other index than the skills' name key: not ours to turn into a 409.</summary>

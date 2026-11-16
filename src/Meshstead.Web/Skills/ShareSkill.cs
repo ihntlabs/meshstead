@@ -48,5 +48,5 @@ public static class ShareSkillEndpoint
     /// </summary>
     [WolverinePost("/api/skills/{skillId}/share")]
     public static (SkillShared, SkillChangeOp) Post(ShareSkill cmd, [NotBody] SkillChange write) =>
-        (new SkillShared((write.Head ?? write.Unchanged)!.Id), new SkillChangeOp(write));
+        (new SkillShared(write.Head!.Id), new SkillChangeOp(write));
 }

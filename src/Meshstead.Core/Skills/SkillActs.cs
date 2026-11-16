@@ -49,7 +49,10 @@ public sealed record SkillActAnswer(SkillActResult Result, string? Title = null)
 /// </summary>
 public sealed class SkillChange
 {
-    /// <summary>The head to write: stored as new when <see cref="IsNew"/>, else an update (version-checked: a stale head is a lost write).</summary>
+    /// <summary>
+    /// The head to write: stored as new when <see cref="IsNew"/>, else an update (version-checked: a stale head is a lost write). An act
+    /// that changes nothing stores it as it was, for that check alone.
+    /// </summary>
     public Skill? Head { get; init; }
     public bool IsNew { get; init; }
     /// <summary>A Share's source skill, marked with the version that was shared.</summary>
@@ -62,8 +65,6 @@ public sealed class SkillChange
     public int? PruneThrough { get; init; }
     /// <summary>A person's Delete: this skill and every version of it are erased.</summary>
     public Guid? Erased { get; init; }
-    /// <summary>The skill an act left as it was, because it would have changed nothing (a repeated Share's agent's own skill). Not written.</summary>
-    public Skill? Unchanged { get; init; }
 
     /// <summary>
     /// Stages the writes in <paramref name="session"/>. The head comes first: when two writers race to make the same name, the

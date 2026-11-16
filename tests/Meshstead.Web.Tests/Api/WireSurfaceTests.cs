@@ -279,7 +279,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>The skill routes a refusal is pinned for.</summary>
-    public enum ActRoute { Share, UndoRoomsSkill, UndoRemovedRoomsSkill, UndoAgentsOwn, UndoRemovedAgentsOwn, DeleteRoomsSkill, DeleteRemovedRoomsSkill, DeleteAgentsOwn }
+    public enum ActRoute { Share, UndoRoomsSkill, UndoRemovedRoomsSkill, UndoAgentsOwn, UndoRemovedAgentsOwn, DeleteRoomsSkill, DeleteRemovedRoomsSkill, DeleteAgentsOwn, DeleteRemovedAgentsOwn }
 
     public static TheoryData<ActRoute, Caller, int> ActRefusals() => new()
     {
@@ -300,6 +300,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         { ActRoute.DeleteRemovedRoomsSkill, Caller.Outsider, 404 },
         { ActRoute.DeleteAgentsOwn, Caller.Member, 403 },
         { ActRoute.DeleteAgentsOwn, Caller.Guest, 403 },
+        // Nor for Delete: a member who may not erase a removed agent's own skill is told it is not there, as for an unknown id.
+        { ActRoute.DeleteRemovedAgentsOwn, Caller.Member, 404 },
     };
 
     /// <summary>
@@ -316,8 +318,10 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         var inRoom = await f.SeedSkillAsync(orgId, "jules", ReachOf(org.Shared), "room-steps", "1. Build.");
         var agents = await f.SeedSkillAsync(orgId, "jules", "agent", "shared-steps", "1. Ship.");
         var person = caller switch { Caller.Member => org.Member, Caller.Outsider => org.Outsider, _ => org.Guest };
-        var skill = route is ActRoute.UndoAgentsOwn or ActRoute.UndoRemovedAgentsOwn or ActRoute.DeleteAgentsOwn ? agents : inRoom;
-        if (route == ActRoute.UndoRemovedAgentsOwn) await f.DeleteSkillAsync(agents);
+        var skill = route is ActRoute.UndoAgentsOwn or ActRoute.UndoRemovedAgentsOwn or ActRoute.DeleteAgentsOwn or ActRoute.DeleteRemovedAgentsOwn
+            ? agents
+            : inRoom;
+        if (route is ActRoute.UndoRemovedAgentsOwn or ActRoute.DeleteRemovedAgentsOwn) await f.DeleteSkillAsync(agents);
         if (route is ActRoute.UndoRemovedRoomsSkill or ActRoute.DeleteRemovedRoomsSkill)
         {
             skill = await f.SeedSkillAsync(orgId, "jules", ReachOf(org.Shared), "removed-steps", "1. Gone.");
