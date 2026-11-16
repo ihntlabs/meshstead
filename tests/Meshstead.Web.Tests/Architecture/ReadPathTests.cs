@@ -1,5 +1,6 @@
 using Meshstead.Artifacts;
 using Meshstead.Rooms;
+using Meshstead.Skills;
 using Meshstead.Tools;
 
 namespace Meshstead.Web.Tests.Architecture;
@@ -35,6 +36,10 @@ public class ReadPathTests
             "A workspace's taint is read only through Workspaces, which every sandbox tool goes through."),
         new(typeof(WorkspaceCheckpoint), typeof(CheckpointStore), StoreReads.AnyRead,
             "Checkpoint records are read only through CheckpointStore, which decides who may see, undo and redo them."),
+        new(typeof(Skill), typeof(SkillStore), StoreReads.AnyRead,
+            "Skills are read only through SkillStore, which applies SkillReach."),
+        new(typeof(SkillVersion), typeof(SkillStore), StoreReads.AnyRead,
+            "Skills are read only through SkillStore, which applies SkillReach."),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));
