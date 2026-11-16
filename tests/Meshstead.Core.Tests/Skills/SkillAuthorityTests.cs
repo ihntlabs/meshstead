@@ -13,7 +13,8 @@ public class SkillAuthorityTests
     private static Person OtherMemberPerson => PersonOf(OtherMember, OrgRole.Member);
     private static Person GuestPerson => PersonOf(Guest, OrgRole.Guest);
 
-    private static SkillVersion ChangeBy(PersonId? person) => new() { Id = Guid.NewGuid(), Person = person?.Value };
+    private static SkillVersion ChangeBy(Skill skill, PersonId? person) =>
+        new() { Id = Guid.NewGuid(), SkillId = skill.Id, Person = person?.Value };
 
     [Fact]
     public void only_the_person_shares_a_private_chats_skill()
@@ -57,12 +58,12 @@ public class SkillAuthorityTests
     public void an_agents_own_skill_is_undone_by_an_admin_or_whoever_shared_it()
     {
         var skill = Own();
-        var sharedByMember = ChangeBy(Member);
+        var sharedByMember = ChangeBy(skill, Member);
 
         SkillAuthority.MayUndo(skill, sharedByMember, null, MemberPerson).ShouldBeTrue("the person who shared it");
         SkillAuthority.MayUndo(skill, sharedByMember, null, AdminPerson).ShouldBeTrue("an admin");
         SkillAuthority.MayUndo(skill, sharedByMember, null, OtherMemberPerson).ShouldBeFalse("another member");
-        SkillAuthority.MayUndo(skill, ChangeBy(null), null, OtherMemberPerson).ShouldBeFalse("a change nobody is recorded for");
+        SkillAuthority.MayUndo(skill, ChangeBy(skill, null), null, OtherMemberPerson).ShouldBeFalse("a change nobody is recorded for");
         SkillAuthority.MayUndo(skill, sharedByMember, null, GuestPerson).ShouldBeFalse("a guest");
     }
 
@@ -71,7 +72,7 @@ public class SkillAuthorityTests
     {
         var skill = InRoom(Shared);
         var room = SharedRoom(Shared, Member.Value, Member, OtherMember);
-        var change = ChangeBy(Member);
+        var change = ChangeBy(skill, Member);
 
         foreach (var inRoom in new[] { MemberPerson, OtherMemberPerson })
         {
@@ -95,7 +96,7 @@ public class SkillAuthorityTests
     {
         var skill = InRoom(MemberPrivate, privateTo: Member.Value);
         var room = PrivateRoom(MemberPrivate, Member);
-        var change = ChangeBy(Member);
+        var change = ChangeBy(skill, Member);
         var household = Snapshot(shareMemberSkills: true);
 
         SkillReach.Visible(skill, OtherMember, household).ShouldBeTrue("the setting lets the other member see and use it");
@@ -110,7 +111,7 @@ public class SkillAuthorityTests
     public void a_room_that_is_gone_authorises_nothing()
     {
         var skill = InRoom(Shared, privateTo: Member.Value);
-        var change = ChangeBy(Member);
+        var change = ChangeBy(skill, Member);
         var live = SharedRoom(Shared, Member.Value, Member, Admin);
         var deleting = SharedRoom(Shared, Member.Value, Member, Admin);
         deleting.DeletingAt = DateTimeOffset.UtcNow;
@@ -138,7 +139,71 @@ public class SkillAuthorityTests
         var room = SharedRoom(Shared, Member.Value, Member, Admin);
 
         SkillAuthority.MayShare(skill, room, AdminPerson).ShouldBeFalse();
-        SkillAuthority.MayUndo(skill, ChangeBy(Admin), room, AdminPerson).ShouldBeFalse();
+        SkillAuthority.MayUndo(skill, ChangeBy(skill, Admin), room, AdminPerson).ShouldBeFalse();
         SkillAuthority.MayErase(skill, room, AdminPerson).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void a_caller_from_another_org_authorises_nothing()
+    {
+        var own = Own();
+        var room = SharedRoom(Shared, Member.Value, Member, OtherMember, Admin);
+        var roomSkill = InRoom(Shared);
+        var outsider = PersonOf(Admin, OrgRole.Admin, OtherOrg);
+
+        SkillAuthority.MayErase(own, null, AdminPerson).ShouldBeTrue("the control: this org's admin erases the agent's own skill");
+        SkillAuthority.MayErase(own, null, outsider).ShouldBeFalse("erase, another org's admin");
+        SkillAuthority.MayUndo(own, ChangeBy(own, Admin), null, outsider).ShouldBeFalse("undo, another org's admin");
+
+        SkillAuthority.MayShare(roomSkill, room, AdminPerson).ShouldBeTrue("the control: this org's admin in the room shares it");
+        SkillAuthority.MayShare(roomSkill, room, outsider).ShouldBeFalse("share, another org's admin listed in the room");
+        SkillAuthority.MayErase(roomSkill, room, outsider).ShouldBeFalse("erase, another org's admin listed in the room");
+    }
+
+    [Fact]
+    public void a_room_that_is_not_the_skills_own_authorises_nothing()
+    {
+        var skill = InRoom(Shared);
+        var change = ChangeBy(skill, Member);
+        var own = SharedRoom(Shared, Member.Value, Member, Admin);
+        var other = SharedRoom(OtherShared, Admin.Value, Member, Admin);
+
+        SkillAuthority.MayShare(skill, own, AdminPerson).ShouldBeTrue("the control: the skill's own room");
+        SkillAuthority.MayUndo(skill, change, own, MemberPerson).ShouldBeTrue();
+        SkillAuthority.MayErase(skill, own, AdminPerson).ShouldBeTrue();
+
+        SkillAuthority.MayShare(skill, other, AdminPerson).ShouldBeFalse("share, another room the admin is in");
+        SkillAuthority.MayUndo(skill, change, other, MemberPerson).ShouldBeFalse("undo, another room the person is in");
+        SkillAuthority.MayErase(skill, other, AdminPerson).ShouldBeFalse("erase, another room the admin is in");
+    }
+
+    [Fact]
+    public void a_room_of_another_org_authorises_nothing()
+    {
+        var skill = InRoom(Shared);
+        var change = ChangeBy(skill, Member);
+        var own = SharedRoom(Shared, Member.Value, Member, Admin);
+        var elsewhere = SharedRoom(Shared, Member.Value, Member, Admin);
+        elsewhere.OrgId = OtherOrg.Value;
+
+        SkillAuthority.MayErase(skill, own, MemberPerson).ShouldBeTrue("the control: the same room of this org");
+        SkillAuthority.MayShare(skill, elsewhere, AdminPerson).ShouldBeFalse();
+        SkillAuthority.MayUndo(skill, change, elsewhere, MemberPerson).ShouldBeFalse();
+        SkillAuthority.MayErase(skill, elsewhere, MemberPerson).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void a_change_of_another_skill_is_not_undone_here()
+    {
+        var roomSkill = InRoom(Shared);
+        var own = Own();
+        var room = SharedRoom(Shared, Member.Value, Member);
+        var someOtherSkillsChange = new SkillVersion { Id = Guid.NewGuid(), SkillId = Guid.NewGuid(), Person = Member.Value };
+
+        SkillAuthority.MayUndo(roomSkill, ChangeBy(roomSkill, Member), room, MemberPerson).ShouldBeTrue("the control: its own change");
+        SkillAuthority.MayUndo(roomSkill, someOtherSkillsChange, room, MemberPerson).ShouldBeFalse("a room skill");
+
+        SkillAuthority.MayUndo(own, ChangeBy(own, Member), null, AdminPerson).ShouldBeTrue("the control: the agent's own skill, its own change");
+        SkillAuthority.MayUndo(own, someOtherSkillsChange, null, AdminPerson).ShouldBeFalse("the agent's own skill");
     }
 }

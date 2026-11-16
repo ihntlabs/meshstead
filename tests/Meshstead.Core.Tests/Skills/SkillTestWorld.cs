@@ -31,8 +31,22 @@ internal static class SkillTestWorld
         bool shareMemberSkills = false,
         IEnumerable<TagRule>? tagRules = null,
         IReadOnlySet<PersonId>? sharedMembers = null,
-        OrgId? org = null)
+        OrgId? org = null,
+        IEnumerable<RoomId>? without = null,
+        IEnumerable<RoomId>? extraRooms = null)
     {
+        var rooms = new Dictionary<RoomId, IReadOnlySet<PersonId>>
+        {
+            [Shared] = sharedMembers ?? Set(Member, OtherMember),
+            [OtherShared] = Set(Member, OtherMember),
+            [SharedWithGuest] = Set(Member, OtherMember, Guest),
+            [MemberPrivate] = Set(Member),
+            [OtherMemberPrivate] = Set(OtherMember),
+            [GuestPrivate] = Set(Guest),
+        };
+        foreach (var room in extraRooms ?? []) rooms[room] = Set();
+        foreach (var room in without ?? []) rooms.Remove(room);
+
         return new OrgSnapshot(
             org ?? Org,
             new Dictionary<PersonId, OrgRole>
@@ -42,18 +56,13 @@ internal static class SkillTestWorld
                 [OtherMember] = OrgRole.Member,
                 [Guest] = OrgRole.Guest,
             },
-            new Dictionary<RoomId, IReadOnlySet<PersonId>>
-            {
-                [Shared] = sharedMembers ?? Set(Member, OtherMember),
-                [OtherShared] = Set(Member, OtherMember),
-                [SharedWithGuest] = Set(Member, OtherMember, Guest),
-                [MemberPrivate] = Set(Member),
-                [OtherMemberPrivate] = Set(OtherMember),
-                [GuestPrivate] = Set(Guest),
-            },
+            rooms,
             (tagRules ?? []).ToList(),
             ShareMemberSkills: shareMemberSkills);
     }
+
+    /// <summary>Another org's id, for the rows that mix two orgs up.</summary>
+    public static readonly OrgId OtherOrg = new(Guid.NewGuid());
 
     public static IReadOnlySet<PersonId> Set(params PersonId[] people) => people.ToHashSet();
 
@@ -75,7 +84,8 @@ internal static class SkillTestWorld
 
     public static Skill Own() => SkillAt(SkillReach.Agent.ToString());
 
-    public static Person PersonOf(PersonId id, OrgRole role) => new() { Id = id.Value, OrgId = Org.Value, Role = role };
+    public static Person PersonOf(PersonId id, OrgRole role, OrgId? org = null) =>
+        new() { Id = id.Value, OrgId = (org ?? Org).Value, Role = role };
 
     public static Room SharedRoom(RoomId id, Guid? owner, params PersonId[] people) => new()
     {

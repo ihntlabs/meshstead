@@ -43,6 +43,15 @@ public class SkillReachTests
     }
 
     [Fact]
+    public void a_use_judged_against_another_orgs_snapshot_is_refused()
+    {
+        var skill = Own();
+        Usable(skill, Use(Shared, Member)).ShouldBeTrue("the control: the use is of this org");
+
+        Usable(skill, new SkillUse(OtherOrg, Helper, Shared, Set(Member))).ShouldBeFalse();
+    }
+
+    [Fact]
     public void a_deleted_skill_is_never_usable()
     {
         var skill = InRoom(Shared);
@@ -93,6 +102,7 @@ public class SkillReachTests
     [InlineData("empty audience")]
     [InlineData("unknown person")]
     [InlineData("missing room")]
+    [InlineData("room gone")]
     [InlineData("")]
     [InlineData("room:x")]
     [InlineData("person:7d9a7c43-33aa-4a2d-9d52-7a1c3e2f9b10")]
@@ -100,17 +110,18 @@ public class SkillReachTests
     public void an_empty_audience_an_unknown_person_a_missing_room_or_an_unreadable_reach_uses_nothing(string what)
     {
         // Each row: the skill and use with the one fault, then the same pair with it mended (the control).
-        var (skill, use, mendedSkill, mendedUse) = what switch
+        var (skill, use, mendedSkill, mendedUse, org) = what switch
         {
-            "empty audience" => (Own(), Use(Shared), Own(), Use(Shared, Member)),
-            "unknown person" => (Own(), Use(Shared, Member, Stranger), Own(), Use(Shared, Member)),
-            "missing room" => (InRoom(Shared), Use(null, Member, OtherMember), InRoom(Shared), Use(Shared, Member, OtherMember)),
-            _ => (SkillAt(what), Use(Shared, Member, OtherMember), SkillAt("agent"), Use(Shared, Member, OtherMember)),
+            "empty audience" => (Own(), Use(Shared), Own(), Use(Shared, Member), Snapshot()),
+            "unknown person" => (Own(), Use(Shared, Member, Stranger), Own(), Use(Shared, Member), Snapshot()),
+            "missing room" => (InRoom(Shared), Use(null, Member, OtherMember), InRoom(Shared), Use(Shared, Member, OtherMember), Snapshot()),
+            "room gone" => (InRoom(Shared), Use(Shared, Member, OtherMember), InRoom(Shared), Use(Shared, Member, OtherMember), Snapshot(without: [Shared])),
+            _ => (SkillAt(what), Use(Shared, Member, OtherMember), SkillAt("agent"), Use(Shared, Member, OtherMember), Snapshot()),
         };
 
         Usable(mendedSkill, mendedUse).ShouldBeTrue("the control: the fault mended");
-        Usable(skill, use).ShouldBeFalse();
-        SkillReach.NoteUsable(skill, use, Snapshot()).ShouldBeFalse();
+        Usable(skill, use, org).ShouldBeFalse();
+        SkillReach.NoteUsable(skill, use, org).ShouldBeFalse();
     }
 
     [Fact]
@@ -147,6 +158,17 @@ public class SkillReachTests
 
         var noWriter = InRoom(MemberPrivate);
         Usable(noWriter, Use(OtherMemberPrivate, OtherMember), on).ShouldBeFalse("no recorded writer");
+
+        // The writer's private room is gone from the org (deleted): its skills are used nowhere, though the setting is on.
+        var roomGone = Snapshot(shareMemberSkills: true, without: [MemberPrivate]);
+        Usable(memberSkill, Use(OtherMemberPrivate, OtherMember), on).ShouldBeTrue("the control: the writer's private room is there");
+        Usable(memberSkill, Use(OtherMemberPrivate, OtherMember), roomGone).ShouldBeFalse("the writer's private room is gone");
+
+        // A writer who is no longer in the org (their private room still listed).
+        var leftRoom = new RoomId(Meshstead.Rooms.Room.PrivateRoomId(Stranger, Helper));
+        var leaverSkill = InRoom(leftRoom, privateTo: Stranger.Value);
+        Usable(leaverSkill, Use(OtherMemberPrivate, OtherMember), Snapshot(shareMemberSkills: true, extraRooms: [leftRoom]))
+            .ShouldBeFalse("the writer is not in the org");
 
         // Notes never travel, in any of these.
         SkillReach.NoteUsable(memberSkill, Use(OtherMemberPrivate, OtherMember), on).ShouldBeFalse("a note, another member's private chat");
@@ -220,7 +242,11 @@ public class SkillReachTests
         parsed.Kind.ShouldBe(SkillReachKind.Room);
         parsed.Room.ShouldBe(id);
 
-        foreach (var bad in new[] { null, "", "room:", "room:x", "Agent", "AGENT", "agent ", "room:" + id.ToString("N"), "person:" + id })
+        foreach (var bad in new[]
+        {
+            null, "", "room:", "room:x", "Agent", "AGENT", "agent ", "room:" + id.ToString("N"), "person:" + id,
+            "room: " + id, "room:" + id + " ", "room:" + id + "\n", "room:" + id.ToString().ToUpperInvariant(),
+        })
         {
             SkillReach.TryParse(bad, out _).ShouldBeFalse($"'{bad}'");
         }

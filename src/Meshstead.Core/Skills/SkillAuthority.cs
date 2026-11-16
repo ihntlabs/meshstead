@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 
@@ -5,8 +6,9 @@ namespace Meshstead.Skills;
 
 /// <summary>
 /// Who may Share, Undo and Erase a skill. Pure: the caller loads the skill, the room and the caller. These ask who is in
-/// the room, never <see cref="SkillReach.Visible"/>, which the household setting widens to every member. A room that is
-/// gone (null, or being deleted) authorises nothing.
+/// the room, never <see cref="SkillReach.Visible"/>, which the household setting widens to every member. Every act also checks
+/// that what it was handed belongs together (the caller and the room are of the skill's org, the room is the skill's own, the
+/// change is a version of the skill) and fails closed on a room that is gone (null, or being deleted) or a reach it cannot read.
 /// </summary>
 public static class SkillAuthority
 {
@@ -16,36 +18,54 @@ public static class SkillAuthority
     /// </summary>
     public static bool MayShare(Skill skill, Room? room, Person caller)
     {
-        if (KindOf(skill) != SkillReachKind.Room || !InRoom(room, caller)) return false;
+        if (!SameOrg(skill, caller) || !InItsRoom(skill, room, caller)) return false;
 
-        return room!.Kind == RoomKind.Private
+        return room.Kind == RoomKind.Private
             ? skill.PrivateTo == caller.Id
             : room.Owner == caller.Id || caller.Role == OrgRole.Admin;
     }
 
     /// <summary>
     /// A room's skill: anyone in the room. The agent's own: an admin, or the person who caused <paramref name="change"/> (for a
-    /// Share, the person who shared it).
+    /// Share, the person who shared it). <paramref name="change"/> must be a version of <paramref name="skill"/>.
     /// </summary>
-    public static bool MayUndo(Skill skill, SkillVersion change, Room? room, Person caller) => KindOf(skill) switch
+    public static bool MayUndo(Skill skill, SkillVersion change, Room? room, Person caller)
     {
-        SkillReachKind.Room => InRoom(room, caller),
-        SkillReachKind.Agent => caller.Role == OrgRole.Admin || change.Person == caller.Id,
-        _ => false,
-    };
+        if (!SameOrg(skill, caller) || change.SkillId != skill.Id) return false;
+
+        return KindOf(skill) switch
+        {
+            SkillReachKind.Room => InItsRoom(skill, room, caller),
+            SkillReachKind.Agent => caller.Role == OrgRole.Admin || change.Person == caller.Id,
+            _ => false,
+        };
+    }
 
     /// <summary>A room's skill: anyone in the room. The agent's own: an admin.</summary>
-    public static bool MayErase(Skill skill, Room? room, Person caller) => KindOf(skill) switch
+    public static bool MayErase(Skill skill, Room? room, Person caller)
     {
-        SkillReachKind.Room => InRoom(room, caller),
-        SkillReachKind.Agent => caller.Role == OrgRole.Admin,
-        _ => false,
-    };
+        if (!SameOrg(skill, caller)) return false;
+
+        return KindOf(skill) switch
+        {
+            SkillReachKind.Room => InItsRoom(skill, room, caller),
+            SkillReachKind.Agent => caller.Role == OrgRole.Admin,
+            _ => false,
+        };
+    }
+
+    private static bool SameOrg(Skill skill, Person caller) => caller.OrgId == skill.OrgId;
 
     // An unreadable reach authorises nothing.
     private static SkillReachKind? KindOf(Skill skill) =>
         SkillReach.TryParse(skill.Reach, out var reach) ? reach.Kind : null;
 
-    private static bool InRoom(Room? room, Person caller) =>
-        room is { Gone: false } && room.People.Contains(caller.Id);
+    // The skill's own room, of its org, still there, with the caller in it.
+    private static bool InItsRoom(Skill skill, [NotNullWhen(true)] Room? room, Person caller) =>
+        SkillReach.TryParse(skill.Reach, out var reach)
+        && reach.Kind == SkillReachKind.Room
+        && room is { Gone: false }
+        && room.Id == reach.Room
+        && room.OrgId == skill.OrgId
+        && room.People.Contains(caller.Id);
 }

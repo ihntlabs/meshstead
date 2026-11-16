@@ -3,6 +3,7 @@ using Meshstead.Rooms;
 
 namespace Meshstead.Skills;
 
+/// <summary>The kinds of reach. Not stored as a number (the stored form is the text of <see cref="SkillReach"/>).</summary>
 public enum SkillReachKind { Room, Agent }
 
 /// <summary>
@@ -23,8 +24,11 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
         reach = default;
         if (text is null) return false;
         if (text == "agent") { reach = Agent; return true; }
+        // The text is stored and compared as text (the LiveKey index, erasing a room's skills), so only the exact form
+        // ToString writes is read: TryParseExact alone would also take surrounding spaces and upper-case hex.
         if (text.StartsWith("room:", StringComparison.Ordinal)
-            && Guid.TryParseExact(text["room:".Length..], "D", out var room))
+            && Guid.TryParseExact(text["room:".Length..], "D", out var room)
+            && text == $"room:{room:D}")
         {
             reach = new SkillReach(SkillReachKind.Room, room);
             return true;
@@ -75,7 +79,11 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
     // Lines 1 to 3 of the rule.
     private static bool Basics(Skill skill, SkillUse use, OrgSnapshot org)
     {
+        // The empty-audience test is deliberately also made by VisibilityPolicy.UsableFor below (pinned in its own tests): an empty
+        // set passes every "everyone" check vacuously, so this rule does not rest on a helper's detail. Dropping either one alone
+        // changes no result; dropping both does.
         if (skill.DeletedAt is not null
+            || use.Org != org.Id
             || skill.OrgId != org.Id.Value
             || skill.Agent != use.Agent.Value
             || use.Audience.Count == 0)
@@ -98,6 +106,9 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
     private static bool Household(Skill skill, SkillReach reach, SkillUse use, OrgSnapshot org)
     {
         if (!org.ShareMemberSkills || skill.Imported || skill.PrivateTo is not { } writer) return false;
+
+        // A private room that is gone (being deleted, or erased) is not in the snapshot: its skills are used nowhere.
+        if (!org.RoomMembers.ContainsKey(new RoomId(reach.Room))) return false;
 
         var author = new PersonId(writer);
         if (!org.People.TryGetValue(author, out var role) || role == OrgRole.Guest) return false;
