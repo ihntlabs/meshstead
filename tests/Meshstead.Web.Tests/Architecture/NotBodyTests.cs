@@ -86,7 +86,7 @@ public class NotBodyTests
     private static readonly string[] LoaderNames = MiddlewarePolicy.BeforeMethodNames.Where(n => !n.StartsWith("Validate", StringComparison.Ordinal)).ToArray();
 
     /// <summary>The number of endpoints with a loader today. Adding or removing one is a change to this rule's reach: update it.</summary>
-    private const int EndpointCount = 25;
+    private const int EndpointCount = 35;
 
     private static Endpoint Named(Type type) =>
         Endpoints.SingleOrDefault(e => e.Type == type).ShouldNotBeNull($"{type.Name} has a LoadAsync but the rule did not find it");
@@ -153,6 +153,52 @@ public class NotBodyTests
             .SelectMany(m => m.GetParameters().Where(p => p.ParameterType == typeof(Person))
                 .Select(p => ($"{t.Name}.{m.Name}(Person {p.Name})", p.GetCustomAttribute<NotBodyAttribute>() is not null))))
         .ToList();
+
+    /// <summary>
+    /// Every parameter of a before-method of <paramref name="types"/> whose type a <c>[Wolverine*]</c> method of the same class has
+    /// Wolverine load for it (a parameter carrying a <see cref="WolverineParameterAttribute"/>: <c>[WriteAggregate]</c>,
+    /// <c>[Entity]</c> and their kin), as "Type.Method(Type name)", and whether it carries <see cref="NotBodyAttribute"/>.
+    /// </summary>
+    private static List<(string Name, bool Marked)> AttributeLoadedTaken(IEnumerable<Type> types) => types
+        .SelectMany(t =>
+        {
+            var methods = t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly);
+            var loaded = methods.Where(m => m.GetCustomAttributes<WolverineHttpMethodAttribute>().Any())
+                .SelectMany(m => m.GetParameters()).Where(p => p.GetCustomAttribute<WolverineParameterAttribute>(inherit: true) is not null)
+                .Select(p => p.ParameterType).ToHashSet();
+            return methods.Where(m => MiddlewarePolicy.BeforeMethodNames.Contains(m.Name) || m.GetCustomAttribute<WolverineBeforeAttribute>() is not null)
+                .SelectMany(m => m.GetParameters().Where(p => loaded.Contains(p.ParameterType))
+                    .Select(p => ($"{t.Name}.{m.Name}({p.ParameterType.Name} {p.Name})", p.GetCustomAttribute<NotBodyAttribute>() is not null)));
+        })
+        .ToList();
+
+    /// <summary>The shape the rule below must catch: an aggregate the method has Wolverine load, taken again by a Validate without <see cref="NotBodyAttribute"/>.</summary>
+    public static class UnmarkedAggregateFixture
+    {
+        public static ProblemDetails Validate(StandingApprovalRule? rule) => WolverineContinue.NoProblems;
+        [WolverineDelete("/fixture/aggregate/{ruleId}")]
+        public static void Delete(Guid ruleId, [Wolverine.Marten.WriteAggregate("ruleId", Required = false)] StandingApprovalRule? rule) { }
+    }
+
+    /// <summary>
+    /// A value the endpoint method has Wolverine load (<c>[WriteAggregate]</c> on the revoke) reaches its <c>Validate</c> as a parameter
+    /// of the same type. In a chain without a body type that parameter could be taken for the body, so it carries
+    /// <see cref="NotBodyAttribute"/>, as a loader's values do (the rule above reads only <c>LoadAsync</c>'s).
+    /// </summary>
+    [Fact]
+    public void every_value_an_attribute_loads_is_taken_with_not_body_by_a_validate()
+    {
+        var taken = AttributeLoadedTaken(HttpTypes);
+        taken.Select(t => t.Name).ShouldContain("RevokeStandingApprovalEndpoint.Validate(StandingApprovalRule rule)", "control: the revoke's Validate was found");
+        AttributeLoadedTaken([typeof(UnmarkedAggregateFixture)]).ShouldBe([("UnmarkedAggregateFixture.Validate(StandingApprovalRule rule)", false)]);
+
+        // Found by this rule when Task 1.3's Chat PR added it, in the Admin folder, which that folder's PR converts (adding [NotBody]
+        // here would change Admin chains in the Chat PR). Both work today: PutProvider's chain has a body type of its own, and the
+        // DELETE's generated code hands Validate the [Entity] load. The list is exact: a new unmarked one, or one of these marked, fails.
+        string[] admin = ["DeleteProviderEndpoint.ValidateAsync(StoredProvider existing)", "PutProviderEndpoint.Validate(StoredProvider existing)"];
+        taken.Where(t => !t.Marked).Select(t => t.Name).Order(StringComparer.Ordinal).ToList().ShouldBe(admin, ignoreOrder: false,
+            customMessage: "A value the endpoint method has Wolverine load must be taken with [NotBody] by a before-method (update the Admin list when that folder is converted):\n");
+    }
 
     /// <summary>The shape the rule below must catch: a caller taken without <see cref="NotBodyAttribute"/>, in a loader, a <c>[WolverineBefore]</c> and the method.</summary>
     public static class UnmarkedCallerFixture
