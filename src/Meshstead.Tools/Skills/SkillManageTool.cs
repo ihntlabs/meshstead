@@ -26,7 +26,7 @@ public sealed class SkillManageTool : ITool
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var scope = services.GetRequiredService<ToolCallScope>();
-        var refusedAnyway = scope.ReadPrivate && SkillUse.Of(ctx).PrivatePerson is null;
+        var refusedAnyway = SkillUse.Of(ctx).RefusesPrivateRead(scope.ReadPrivate);
         var reason = scope.ReadOutside && !refusedAnyway ? SkillCommands.CardReason(call.ArgumentsJson) : null;
         return Task.FromResult(reason is null ? null : new ApprovalNeed(reason, Scope.Person(ctx.Speaker)));
     }

@@ -597,7 +597,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             || !org.RoomMembers.TryGetValue(room, out var members) || !use.Audience.All(members.Contains))
             return NotFound(name);
         // Ruling 1: in the person's own private room, what the turn read is theirs, and only they can use the skill.
-        if (w.ReadPrivate && use.PrivatePerson is null) return Refused(SkillCopy.ReadPrivate);
+        if (use.RefusesPrivateRead(w.ReadPrivate)) return Refused(SkillCopy.ReadPrivate);
         return null;
     }
 
