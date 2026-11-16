@@ -173,6 +173,8 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 GuestVisible = c.GuestVisible,
                 Truncated = c.Truncated,
                 Withheld = withheld,
+                ApprovedBy = c.ApprovedBy,
+                ApprovedMode = c.ApprovedMode,
             };
         })],
     };

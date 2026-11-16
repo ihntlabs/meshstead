@@ -688,4 +688,75 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         Tools.Target.Runs.ShouldBe(0);
         (await f.AgentMessagesAsync(fam.GThread)).ShouldHaveSingleItem().Text.ShouldBe("all done");
     }
+
+    /// <summary>The stored row of one call, as the step record projection left it.</summary>
+    private async Task<StepCall> CallRowAsync(Guid turn, string callId, int step = 1)
+    {
+        await using var q = f.Query();
+        return (await q.LoadAsync<TurnStepRecord>(TurnStepRecord.IdFor(turn, step))).ShouldNotBeNull().Calls.Single(c => c.CallId == callId);
+    }
+
+    private const string Wrapper = "\n<tool_output untrusted=\"true\">\n";
+
+    private static string ResultOf(IList<ChatMessage> call, string callId) =>
+        Results(call).Last(r => r.CallId == callId).Result!.ToString()!;
+
+    [Fact]
+    public async Task the_agent_is_told_who_approved_its_call()
+    {
+        var fam = await FamilyAsync();
+        var asked = await AskAsync(fam.Amanda, fam.GThread, "danger_tool");
+
+        (await DecideAsync(fam.Amanda, fam.GThread, asked, "grant")).ShouldBe(204);
+
+        Tools.Danger.Runs.ShouldBe(1);
+        // The turn's next step reads the stored step: the line comes from the grant and the org's names, before the wrapper.
+        ResultOf(f.Model.Calls[1], "c1").ShouldStartWith("Approved by Amanda." + Wrapper);
+        var row = await CallRowAsync(asked.TurnId, "c1");
+        (row.ApprovedBy, row.ApprovedMode).ShouldBe((fam.Amanda, ApprovalModes.Once));
+    }
+
+    [Fact]
+    public async Task an_admins_approval_names_the_admin()
+    {
+        var fam = await FamilyAsync();
+        var asked = await AskAsync(fam.Amanda, fam.GThread, "room_danger_tool");
+
+        (await DecideAsync(fam.Jeff, fam.GThread, asked, "grant")).ShouldBe(204);
+
+        // The call is Amanda's and runs as hers; the one who approved it is the admin.
+        ResultOf(f.Model.Calls[1], "c1").ShouldStartWith("Approved by Jeff." + Wrapper);
+        (await CallRowAsync(asked.TurnId, "c1")).ApprovedBy.ShouldBe(fam.Jeff);
+    }
+
+    [Fact]
+    public async Task a_listening_turns_approval_is_told_too()
+    {
+        var fam = await FamilyAsync();
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]));
+        f.Model.Reply = _ => "all done";
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "maybe delete it?");
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnStarted>().Last().Mode.ShouldBe(TurnMode.Optional);
+        var asked = events.OfType<ApprovalRequested>().ShouldHaveSingleItem();
+
+        (await DecideAsync(fam.Amanda, fam.GThread, asked, "grant")).ShouldBe(204);
+
+        Tools.Danger.Runs.ShouldBe(1);
+        ResultOf(f.Model.Calls[^1], "c1").ShouldStartWith("Approved by Amanda." + Wrapper);
+    }
+
+    [Fact]
+    public async Task a_declined_call_is_not_marked_approved()
+    {
+        var fam = await FamilyAsync();
+        var asked = await AskAsync(fam.Amanda, fam.GThread, "danger_tool");
+
+        (await DecideAsync(fam.Amanda, fam.GThread, asked, "deny")).ShouldBe(204);
+
+        var row = await CallRowAsync(asked.TurnId, "c1");
+        (row.ApprovedBy, row.ApprovedMode).ShouldBe(((Guid?)null, (string?)null));
+        ResultOf(f.Model.Calls[1], "c1").ShouldNotContain("Approved by");
+    }
 }

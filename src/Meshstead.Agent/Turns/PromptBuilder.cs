@@ -145,7 +145,7 @@ public static partial class PromptBuilder
         {
             if (entry.Step is { } step)
             {
-                AddStep(messages, step, live: Live(step));
+                AddStep(messages, step, live: Live(step), Name);
                 continue;
             }
             var m = entry.Message!;
@@ -438,7 +438,7 @@ public static partial class PromptBuilder
         !string.IsNullOrEmpty(zone) && zone.Length <= 64 && char.IsAsciiLetter(zone[0])
         && zone.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '_' or '+' or '-');
 
-    private static void AddStep(List<ChatMessage> messages, TurnStepRecord step, bool live)
+    private static void AddStep(List<ChatMessage> messages, TurnStepRecord step, bool live, Func<PersonId, string> name)
     {
         var contents = new List<AIContent>(step.Calls.Count + 1);
         if (!string.IsNullOrEmpty(step.Text)) contents.Add(new TextContent(step.Text));
@@ -451,20 +451,44 @@ public static partial class PromptBuilder
 
         // A provider rejects a call with no result, so every call gets exactly one, whatever its state.
         foreach (var call in step.Calls)
-            messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, Result(call))]));
+            messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, Result(call, name))]));
     }
 
     /// <summary>
     /// The result the model sees for a call. Withheld wins over everything, and a finished call with no
-    /// content to show is treated as withheld: when in doubt, the content stays out.
+    /// content to show is treated as withheld: when in doubt, the content stays out. A call a person (or an allowance or a
+    /// standing rule of theirs) approved is led by <see cref="ApprovalLine"/>, outside the untrusted wrapper.
     /// </summary>
-    private static string Result(StepCall call) => call switch
+    private static string Result(StepCall call, Func<PersonId, string> name) => call switch
     {
         _ when IsWithheld(call) => WithheldResult,
-        { State: StepCallState.Done, Content: { } content } => "<tool_output untrusted=\"true\">\n" + Neutralised(content) + "\n</tool_output>",
+        { State: StepCallState.Done, Content: { } content } =>
+            ApprovalLead(call, name) + "<tool_output untrusted=\"true\">\n" + Neutralised(content) + "\n</tool_output>",
         { State: StepCallState.AwaitingApproval } => UnfinishedResult,
-        _ => InterruptedResult,
+        _ => ApprovalLead(call, name) + InterruptedResult,
     };
+
+    /// <summary><see cref="ApprovalLine"/> and its line break, or nothing when nobody approved the call.</summary>
+    private static string ApprovalLead(StepCall call, Func<PersonId, string> name) => ApprovalLine(call, name) is { } line ? line + "\n" : "";
+
+    /// <summary>
+    /// What the harness says of an approved call, or null when nobody approved it (<see cref="StepCall.ApprovedBy"/> is null,
+    /// as on every record stored before approvals were kept). Built only from the stored grant and the org's names, never
+    /// from what a tool returned. The name is shown on one line and cut as a mate's is, and is <see cref="Unknown"/> when blank.
+    /// </summary>
+    internal static string? ApprovalLine(StepCall call, Func<PersonId, string> name)
+    {
+        if (call.ApprovedBy is not { } by) return null;
+        var who = Capped(name(new PersonId(by)), AgentDefinition.MaxNameLength) is { Length: > 0 } shown ? shown : Unknown;
+        return call.ApprovedMode switch
+        {
+            ApprovalModes.Turn => $"Approved by {who} for the rest of this reply.",
+            ApprovalModes.TurnAllowance => $"Allowed by {who} for this reply.",
+            ApprovalModes.Always => $"Approved by {who}, who allows this from now on.",
+            ApprovalModes.StandingRule => $"Allowed by {who}'s standing rule.",
+            _ => $"Approved by {who}.",
+        };
+    }
 
     private static bool IsWithheld(StepCall call) => StepWithholding.IsWithheld(call);
 

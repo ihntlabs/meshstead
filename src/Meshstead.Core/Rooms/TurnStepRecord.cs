@@ -26,6 +26,13 @@ public sealed class StepCall
     public bool Truncated { get; set; }
     /// <summary>The result is kept from a reader who may not see it. Set by whoever withholds it, never by the projection.</summary>
     public bool Withheld { get; set; }
+    /// <summary>
+    /// Who decided the call's grant (<see cref="ApprovalDecided.By"/>): for a turn allowance its giver, for a standing rule its
+    /// owner. Null until the call is granted, on a decline, and on every record projected before it existed.
+    /// </summary>
+    public Guid? ApprovedBy { get; set; }
+    /// <summary>How far the grant reached (<see cref="ApprovalDecided.Mode"/>, <see cref="ApprovalModes"/>); null whenever <see cref="ApprovedBy"/> is.</summary>
+    public string? ApprovedMode { get; set; }
 }
 
 /// <summary>
@@ -108,6 +115,8 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                 break;
             case ApprovalDecided { Granted: true } g when snapshot?.Calls.Find(x => x.CallId == g.CallId) is { State: StepCallState.AwaitingApproval } granted:
                 granted.State = StepCallState.Running;
+                granted.ApprovedBy = g.By;
+                granted.ApprovedMode = g.Mode;
                 break;
         }
 
