@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Plus } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import type { AgentSummary } from '@/features/chat/types'
 import { useChat } from '@/features/chat/store'
@@ -118,6 +118,24 @@ function toggleTool(name: string) {
 // The soul picker's suggested tools: add the given names to the form, keeping it sorted and free of duplicates.
 function addSuggestedTools(names: string[]) {
   form.value.tools = [...new Set([...form.value.tools, ...names])].sort()
+}
+
+// Every installed tool is on, including those that ask first (each use of those still waits for a person).
+const allToolsOn = computed(() => tools.value.length > 0 && tools.value.every((t) => form.value.tools.includes(t.name)))
+const allToolsButtons = ref<HTMLElement | null>(null)
+// A button that has just disabled itself would drop the keyboard focus to the page, so the focus moves to the other one.
+async function focusAllToolsButton(selector: string) {
+  await nextTick()
+  allToolsButtons.value?.querySelector<HTMLButtonElement>(selector)?.focus()
+}
+function turnOnAllTools() {
+  addSuggestedTools(tools.value.map((t) => t.name))
+  void focusAllToolsButton('[data-tools-off-all]')
+}
+// Deliberately enabled while the form holds a name that is not installed: it has no checkbox, and this is the one way to clear it.
+function turnOffAllTools() {
+  form.value.tools = []
+  void focusAllToolsButton('[data-tools-on-all]')
 }
 
 // The soul picker suggests its summary as the role; a role already written is never replaced.
@@ -246,7 +264,11 @@ function save() {
             </div>
             <FieldSet>
               <FieldLegend variant="label">Tools</FieldLegend>
-              <FieldDescription>What this agent may use. A tool marked “asks first” waits for a person to approve each use.</FieldDescription>
+              <FieldDescription>What this agent may use. A tool marked “asks first” waits for a person to approve each use, even when it is turned on.</FieldDescription>
+              <div ref="allToolsButtons" class="flex flex-wrap gap-2" role="group" aria-label="All tools">
+                <Button type="button" size="sm" variant="outline" data-tools-on-all :disabled="loading || !tools.length || allToolsOn" @click="turnOnAllTools">Turn on all</Button>
+                <Button type="button" size="sm" variant="outline" data-tools-off-all :disabled="loading || !tools.length || !form.tools.length" @click="turnOffAllTools">Turn off all</Button>
+              </div>
               <div v-if="loading" class="flex flex-col gap-2" aria-busy="true" aria-label="Loading tools">
                 <Skeleton v-for="n in 3" :key="n" class="h-16 rounded-xl" />
               </div>
