@@ -156,7 +156,7 @@ public class SkillHeadTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Succeeded);
         f.Model.Calls.Count.ShouldBe(first + 2, "the save's step and the answer's");
         // Control: step 1's head was built before the save.
-        f.Model.Calls[first][0].Text.ShouldEndWith(Block([]));
-        f.Model.Calls[first + 1][0].Text.ShouldEndWith(Block([new("dated-backup", "Make a dated tarball")]));
+        f.Model.Calls[first][0].Text.ShouldEndWith(Block([]), Case.Sensitive);
+        f.Model.Calls[first + 1][0].Text.ShouldEndWith(Block([new("dated-backup", "Make a dated tarball")]), Case.Sensitive);
     }
 }

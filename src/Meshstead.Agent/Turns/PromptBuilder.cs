@@ -90,7 +90,8 @@ public static partial class PromptBuilder
     /// is present, the thread, the time or the turn's mode, so it is byte-identical across every conversation of one agent and the
     /// provider's prompt cache can reuse it. With <paramref name="skills"/> (the index of the skills usable in this conversation,
     /// read at every step) and tools offered, the head ends with the skills block (<see cref="PlatformPrompt.Skills"/>), for an
-    /// agent with <c>skill_view</c>: it changes only when a usable skill is added, removed or renamed or its description changes.
+    /// agent with <c>skill_view</c>: it changes only when a usable skill is added, removed or renamed or its description changes, or
+    /// when a change in who is listening changes which skills are usable.
     /// The tail is the last message, a system message built each turn and never stored in history: the "This turn" note
     /// (<see cref="Tail"/>: the speaker, who else is here, the time in the speaker's zone), followed on an optional turn by the
     /// listening note. In a shared room with other agents, <paramref name="others"/> adds the "Other agents here"
