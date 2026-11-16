@@ -455,6 +455,7 @@ public sealed class TestTools
         private readonly Lock _lock = new();
         private TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly List<ToolCallScope> _calls = [];
+        private readonly List<CancellationToken> _tokens = [];
         // Bumped by Reset, so a run that outlives its test does not count itself into the next one's tally.
         private int _epoch;
         private int _finished;
@@ -464,6 +465,12 @@ public sealed class TestTools
         public int Inside { get { lock (_lock) return _calls.Count - _finished; } }
         /// <summary>What each run was told about its call, in the order they started.</summary>
         public IReadOnlyList<ToolCallScope> Calls { get { lock (_lock) return [.. _calls]; } }
+        /// <summary>
+        /// Runs whose token has been cancelled: the handler gave up on them (a budget ran out) or was stopped. A token is
+        /// cancelled the moment its source is, before anything waiting on it resumes, so this is exact where
+        /// <see cref="Inside"/> (which drops when the waiting run resumes) can still lag.
+        /// </summary>
+        public int Cancelled { get { lock (_lock) return _tokens.Count(t => t.IsCancellationRequested); } }
 
         public async Task EnterAsync(IServiceProvider services, CancellationToken ct)
         {
@@ -472,6 +479,7 @@ public sealed class TestTools
             lock (_lock)
             {
                 _calls.Add(services.GetRequiredService<ToolCallScope>());
+                _tokens.Add(ct);
                 release = _release.Task;
                 epoch = _epoch;
             }
@@ -505,6 +513,7 @@ public sealed class TestTools
                 _release.TrySetResult();
                 _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 _calls.Clear();
+                _tokens.Clear();
                 _epoch++;
                 _finished = 0;
             }

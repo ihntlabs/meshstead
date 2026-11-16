@@ -7,7 +7,9 @@ namespace Meshstead.Web.Tests;
 /// <para>
 /// Timers: by default they are the system's, in real time, unmoved by <see cref="Advance"/>: a tool's own timeout inside
 /// the host does not fire because the test jumped the clock. A clock made with <c>jumpTimers: true</c> fires every
-/// timer whose due time the jump passes, as a direct call to a handler with its own clock needs.
+/// timer whose due time the jump passes, as a direct call to a handler with its own clock needs: inside <see cref="Advance"/>, on
+/// the caller's thread, so that when it returns the callbacks of the timers it passed have run (a cancellation token they
+/// cancel is cancelled), and a test reads their effect then without waiting for it.
 /// </para>
 /// </summary>
 public sealed class TestClock(bool jumpTimers = false) : TimeProvider
@@ -26,7 +28,7 @@ public sealed class TestClock(bool jumpTimers = false) : TimeProvider
             _offset += by;
             timers = [.. _timers];
         }
-        foreach (var t in timers) t.Reschedule();
+        foreach (var t in timers) t.Reschedule(fireDueNow: true);
     }
 
     public void Reset() { lock (_lock) _offset = TimeSpan.Zero; }
@@ -47,12 +49,16 @@ public sealed class TestClock(bool jumpTimers = false) : TimeProvider
     {
         private readonly TestClock _clock;
         private readonly ITimer _inner;
+        private readonly TimerCallback _callback;
+        private readonly object? _state;
         private readonly Lock _lock = new();
         private DateTimeOffset? _due;
 
         public JumpTimer(TestClock clock, TimerCallback callback, object? state)
         {
             _clock = clock;
+            _callback = callback;
+            _state = state;
             _inner = System.CreateTimer(_ =>
             {
                 lock (_lock)
@@ -71,14 +77,25 @@ public sealed class TestClock(bool jumpTimers = false) : TimeProvider
             return true;
         }
 
-        public void Reschedule()
+        /// <summary>
+        /// Sets the system timer for what is left. With <paramref name="fireDueNow"/> (a jump), a timer already due is not left
+        /// to the system timer, which would fire it on another thread some time later: its callback runs here, once.
+        /// </summary>
+        public void Reschedule(bool fireDueNow = false)
         {
             lock (_lock)
             {
                 if (_due is not { } due) return;
                 var left = due - _clock.GetUtcNow();
-                _inner.Change(left < TimeSpan.Zero ? TimeSpan.Zero : left, Timeout.InfiniteTimeSpan);
+                if (left > TimeSpan.Zero || !fireDueNow)
+                {
+                    _inner.Change(left < TimeSpan.Zero ? TimeSpan.Zero : left, Timeout.InfiniteTimeSpan);
+                    return;
+                }
+                _due = null;
+                _inner.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
             }
+            _callback(_state);
         }
 
         public void Dispose()

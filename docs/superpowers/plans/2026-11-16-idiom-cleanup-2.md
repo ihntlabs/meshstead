@@ -231,14 +231,28 @@ Task 1.3's Skills PR (same files).
   attribute", "OnMissing"). Mutation: the org check removed.
 
 **2.5 Two index fixes (B L1, L2).** Sonnet or Pi. Sampled proofs. The schema changes at startup, so it gets a deploy
-note.
-`Program.cs:191`'s `Index(c => c.At)` on a `DateTimeOffset` becomes `.Duplicate(c => c.At)` (skill
-`marten-advanced-indexes-and-query-optimization`: "Computed indexes don't work with DateTime / DateTimeOffset fields"),
-and `Schema.For<AgentDefinition>().Index(a => a.OrgId)` is added. Proof: `EXPLAIN` shows each index used.
+note. **Amended after the work (review 1): the time index stays.**
+- `Schema.For<AgentDefinition>().Index(a => a.OrgId)` is added (a computed index on the cast Guid, as `Person.OrgId`; the
+  agents query is planned on it). At startup Marten runs one additive `CREATE INDEX` on a table of a few rows.
+- `Program.cs`'s `Index(c => c.At)` on the `DateTimeOffset` **stays a computed index; it does not become `.Duplicate`.**
+  Evidence: Marten 9.59.0 emits `mt_immutable_timestamptz(data ->> 'At')` for the index, and the LINQ `>=` and `OrderBy` on
+  `At` emit the same expression, so Postgres uses it (an Index Scan at 200k rows for 1, 30 and 200 day windows).
+  `.Duplicate` would add a column, backfill every row of a table that grows with each model call, and drop the index first.
+  The skill's "Computed indexes don't work with DateTime / DateTimeOffset fields" and the Marten docs are stale on this.
+  An `// Idiom deviation:` comment says so in `Program.cs`.
+- Proof: `IndexUsageTests` plans the SQL Marten generates for both queries with seq scans disabled; removing either index
+  turns its test red.
 
 **2.6 `[MessageIdentity]` on `RunTurn` (B L4).** Sonnet. Full proof, because it touches queued-message persistence.
-Pin today's default name exactly (read it with `wolverine-diagnostics` first; the type is
-`Meshstead.Turns.RunTurn`), so a queued message is not stranded. Mutation: change one character, and the test goes red.
+**Amended after the work (review 1).**
+- `[MessageIdentity("alias")]` sets the message **type name only**. It does **not** deduplicate (that is `[Deduplicated]`
+  with a `DeduplicationIdentity`, not asked for here); a duplicate or redelivered `RunTurn` is handled as before, by the
+  turn's deterministic id.
+- The alias is `Meshstead.Turns.RunTurn`, equal to the default name queued messages already carry, so nothing stored is
+  stranded; it is pinned on the type so a rename or a move cannot change it. Generated code is unchanged.
+- A versioned name (`meshstead.turn.run.v1`, like its siblings) would change what a stored `RunTurn` is called, and would
+  need a legacy type forwarding the old name (`IForwardsTo<RunTurn>`). Revisit at the 0.1.0 compatibility floor.
+- Mutation: change one character of the alias, and `MessageNameTests` goes red (three tests).
 
 **2.7 The three fixed sleeps (B M4).** Sonnet. Each replaced wait must still fail on its bug.
 `RoomDeleteTests.cs:1075`, `LongCallTests.cs:335` and `TurnTests.cs:141` wait on a tracked session, a TestClock
