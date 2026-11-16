@@ -3,6 +3,7 @@ using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
@@ -94,6 +95,55 @@ internal static class RoomAccess
         var found = await session.MemberThreadAsync(threadId, caller, ct);
         return ((found is null ? RoomGate.NotFound : RoomGate.Allowed).Answer(), found?.Room, caller);
     }
+
+    // The gates for the caller the caller middleware loaded (Auth/CallerMiddleware): an endpoint's LoadAsync takes
+    // `[NotBody] Person caller` and returns one of these, the ProblemDetails first, so Wolverine stops the request on anything
+    // but WolverineContinue.NoProblems and writes the refusal (skill wolverine-http-return-types, decision table row 1 and
+    // "Verified example"). They read nothing but what the gate needs, the caller never. The ClaimsPrincipal overloads above go
+    // in Task 1.4, once every endpoint has moved to these.
+
+    /// <summary>
+    /// A <c>LoadAsync</c> for an endpoint that changes a shared room (<see cref="ManagedRoomAsync"/>): a continue with the room
+    /// for its owner or any admin of its org, a 403 for another member, a 404 for anyone else; the room is null on a refusal.
+    /// </summary>
+    public static async Task<(ProblemDetails, Room?)> ManagedAsync(this IQuerySession session, Guid roomId, Person caller, CancellationToken ct)
+    {
+        var (gate, room) = await session.ManagedRoomAsync(roomId, caller, ct);
+        return (gate.Problem(), room);
+    }
+
+    /// <summary>
+    /// A <c>LoadAsync</c> for an endpoint that reads or acts in a room the caller is in (<see cref="MemberRoomAsync"/>): a continue
+    /// with the room, or a 404 with none.
+    /// </summary>
+    public static async Task<(ProblemDetails, Room?)> MemberAsync(this IQuerySession session, Guid roomId, Person caller, CancellationToken ct)
+    {
+        var room = await session.MemberRoomAsync(roomId, caller, ct);
+        return ((room is null ? RoomGate.NotFound : RoomGate.Allowed).Problem(), room);
+    }
+
+    /// <summary>
+    /// A <c>LoadAsync</c> for an endpoint that reads or acts in a chat of a room the caller is in (<see cref="MemberThreadAsync"/>):
+    /// a continue with the chat and its own room, so the endpoint need not read the chat again, or a 404 with neither.
+    /// </summary>
+    public static async Task<(ProblemDetails, ConversationThread?, Room?)> MemberOfThreadAsync(this IQuerySession session, Guid threadId, Person caller, CancellationToken ct)
+    {
+        var found = await session.MemberThreadAsync(threadId, caller, ct);
+        return ((found is null ? RoomGate.NotFound : RoomGate.Allowed).Problem(), found?.Thread, found?.Room);
+    }
+
+    /// <summary>
+    /// A gate's verdict as Wolverine reads it: <see cref="WolverineContinue.NoProblems"/> (by reference) for
+    /// <see cref="RoomGate.Allowed"/> alone, a 403 for <see cref="RoomGate.Forbidden"/>, and a 404 for anything else, so a
+    /// verdict nobody named refuses (skill wolverine-handlers-railway-programming, "Excluding the bad states instead of
+    /// requiring the good one").
+    /// </summary>
+    public static ProblemDetails Problem(this RoomGate gate) => gate switch
+    {
+        RoomGate.Allowed => WolverineContinue.NoProblems,
+        RoomGate.Forbidden => Refusals.Forbidden(),
+        _ => Refusals.NotFound(),
+    };
 
     /// <summary>What a loader hands Wolverine for a gate: a continue when allowed, otherwise <see cref="Refusal"/>.</summary>
     public static IResult Answer(this RoomGate gate) => gate == RoomGate.Allowed ? WolverineContinue.Result() : gate.Refusal();
