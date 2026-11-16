@@ -1,0 +1,335 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Meshstead.Skills;
+
+namespace Meshstead.Core.Tests.Skills;
+
+/// <summary>
+/// The specifics check (skills spec §5, plan Task 2): which kinds of specific a skill holds and where, never the text, and a
+/// pattern that cannot finish counts as found. Each theory has rows that are found, and rows next to them that are not.
+/// </summary>
+public class SkillSpecificsTests
+{
+    private static readonly string[] NoNames = [];
+
+    /// <summary>The kinds found in <paramref name="text"/> as a skill body.</summary>
+    private static IReadOnlyList<SpecificKind> KindsInBody(string text, params string[] names) =>
+        SkillSpecifics.Check("", text, "", [], names).Where(f => f.Place == "body").Select(f => f.Kind).ToList();
+
+    private static void ShouldFind(SpecificKind kind, string text, params string[] names) =>
+        KindsInBody(text, names).ShouldContain(kind, $"'{text}' holds {kind}");
+
+    private static void ShouldNotFind(SpecificKind kind, string text, params string[] names) =>
+        KindsInBody(text, names).ShouldNotContain(kind, $"'{text}' does not hold {kind}");
+
+    // ---- one theory per kind ----
+
+    [Theory]
+    [InlineData("cd /home/jeff/projects && make")]
+    [InlineData("the file is at /Users/Jeff/Documents/notes.md")]
+    [InlineData(@"open D:\Users\jeff\AppData\Local")]
+    [InlineData(@"or z:\users\bob")]
+    [InlineData("copy it to /root/.ssh/config")]
+    public void a_home_path_is_found(string text) => ShouldFind(SpecificKind.HomePath, text);
+
+    [Theory]
+    [InlineData("the /home/ folder")]
+    [InlineData("a path such as /home/<name>/projects")]
+    [InlineData("go to ~/projects")]
+    [InlineData("the root directory and example.com")]
+    [InlineData(@"C:\Program Files\Tool")]
+    public void text_that_is_not_a_home_path_is_not_found(string text) => ShouldNotFind(SpecificKind.HomePath, text);
+
+    [Theory]
+    [InlineData("Ask Will about it", "Will")]
+    [InlineData("ask WILL about it", "Will")]
+    [InlineData("Will's laptop", "Will")]
+    [InlineData("thanks (will)", "Will")]
+    [InlineData("Jeff Johnson owns the repo", "Jeff Johnson")]
+    [InlineData("Sam.Lee approved", "Sam.Lee")]
+    public void a_persons_name_is_found(string text, string name) => ShouldFind(SpecificKind.PersonName, text, name);
+
+    [Theory]
+    [InlineData("a willing helper", "Will")]
+    [InlineData("the Willow tree", "Will")]
+    [InlineData("a freewill offering", "Will")]
+    [InlineData("Williams did it", "Will")]
+    [InlineData("SamXLee approved", "Sam.Lee")]
+    [InlineData("nobody is named here", "Will")]
+    public void text_that_only_contains_a_name_inside_a_longer_word_is_not_found(string text, string name) =>
+        ShouldNotFind(SpecificKind.PersonName, text, name);
+
+    [Fact]
+    public void a_name_is_looked_for_from_three_characters_and_blank_names_are_ignored()
+    {
+        ShouldFind(SpecificKind.PersonName, "Bob did it", "Bob");
+        ShouldFind(SpecificKind.PersonName, "Bob did it", "  Bob ");
+        ShouldNotFind(SpecificKind.PersonName, "Al did it", "Al");
+        SkillSpecifics.Check("", "Al did it,   and so did   ", "", [], ["Al", "", "  ", "   ", null!]).ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("mail jeff@example.com about it")]
+    [InlineData("a.b+tag@sub.example.org")]
+    [InlineData("x_y@host.io, then")]
+    public void an_email_address_is_found(string text) => ShouldFind(SpecificKind.Email, text);
+
+    [Theory]
+    [InlineData("follow @jeffcj on the forge")]
+    [InlineData("5 @ 3.50 each")]
+    [InlineData("user@localhost")]
+    [InlineData("v1.2.3 and example.com")]
+    public void text_that_is_not_an_email_address_is_not_found(string text) => ShouldNotFind(SpecificKind.Email, text);
+
+    [Theory]
+    [InlineData("the box is 10.0.0.11")]
+    [InlineData("connect to 192.168.1.20:8080")]
+    [InlineData("172.16.5.4")]
+    [InlineData("172.31.255.255")]
+    [InlineData("100.64.0.1")]
+    [InlineData("tailscale 100.127.1.1")]
+    [InlineData("metadata at 169.254.169.254")]
+    [InlineData("on fd00::1")]
+    [InlineData("on FC00:1234::5")]
+    [InlineData("link-local fe80::1%eth0")]
+    public void an_internal_address_is_found(string text) => ShouldFind(SpecificKind.InternalAddress, text);
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("http://localhost:3000")]
+    [InlineData("8.8.8.8")]
+    [InlineData("11.0.0.1")]
+    [InlineData("172.15.0.1")]
+    [InlineData("172.32.0.1")]
+    [InlineData("100.63.0.1")]
+    [InlineData("100.128.0.1")]
+    [InlineData("192.169.0.1")]
+    [InlineData("169.255.0.1")]
+    [InlineData("10.0.0.256")]
+    [InlineData("version 1.10.0.0.1")]
+    [InlineData("2001:db8::1")]
+    [InlineData("::1")]
+    public void text_that_is_not_an_internal_address_is_not_found(string text) => ShouldNotFind(SpecificKind.InternalAddress, text);
+
+    [Theory]
+    [InlineData("ping nas.local")]
+    [InlineData("build-box.corp is the CI")]
+    [InlineData("printer.home.arpa:631")]
+    [InlineData("git.internal/repo")]
+    [InlineData("http://nas:8080/files")]
+    [InlineData("scp jeff@nas:/srv/backups .")]
+    [InlineData("ssh admin@nas")]
+    [InlineData("ssh -p 2222 admin@nas")]
+    public void a_host_name_is_found(string text) => ShouldFind(SpecificKind.HostName, text);
+
+    [Theory]
+    [InlineData("see example.com")]
+    [InlineData("https://example.com/docs")]
+    [InlineData("http://localhost:3000")]
+    [InlineData("http://127.0.0.1:5000/health")]
+    [InlineData("localhost")]
+    [InlineData("ssh deploy@example.com")]
+    [InlineData("a host such as host.home.example.com")]
+    [InlineData("http://<host>:8080")]
+    [InlineData("the localhost mapping")]
+    public void text_that_is_not_a_host_name_is_not_found(string text) => ShouldNotFind(SpecificKind.HostName, text);
+
+    [Theory]
+    [InlineData("3f2504e0-4f89-11d3-9a0c-0305e82c3301")]
+    [InlineData("id 507f1f77bcf86cd799439011")]
+    [InlineData("account 123456789012")]
+    [InlineData("at 1700000000000 ms")]
+    public void an_id_is_found(string text) => ShouldFind(SpecificKind.Id, text);
+
+    [Theory]
+    [InlineData("v1.2.3")]
+    [InlineData("123456")]
+    [InlineData("12345678901")]
+    [InlineData("507f1f77bcf86cd79943901")]
+    [InlineData("3f2504e0-4f89-11d3")]
+    [InlineData("deadbeef")]
+    public void text_that_is_not_an_id_is_not_found(string text) => ShouldNotFind(SpecificKind.Id, text);
+
+    // ---- where, never what ----
+
+    [Fact]
+    public void a_finding_says_where_and_never_what()
+    {
+        var body = "write to jeffrey.hidden@secret-host.example, ask Morgan, see /home/zed/vault, 192.168.77.5, http://nasbox:81, 987654321098765";
+        var findings = SkillSpecifics.Check("", body, "", [], ["Morgan"]);
+
+        findings.Select(f => f.Kind).ShouldBe(
+            [SpecificKind.HomePath, SpecificKind.PersonName, SpecificKind.Email, SpecificKind.InternalAddress, SpecificKind.HostName, SpecificKind.Id],
+            "the control: all six kinds are found, so the text below has something to leak");
+        findings.ShouldAllBe(f => f.Place == "body");
+
+        var shown = string.Join("\n", findings.Select(f => f.ToString())) + "\n" + JsonSerializer.Serialize(findings);
+        foreach (var leak in new[] { "jeffrey", "hidden", "secret-host", "Morgan", "zed", "vault", "192.168.77.5", "nasbox", "987654321098765" })
+            shown.ShouldNotContain(leak);
+    }
+
+    [Fact]
+    public void a_name_inside_a_file_is_found_in_that_file()
+    {
+        var files = new[]
+        {
+            new SkillFile("references/clean.md", "Nothing but the steps."),
+            new SkillFile("scripts/run.sh", "echo 'hand this to Morgan'"),
+        };
+
+        var findings = SkillSpecifics.Check("A tidy skill", "Run the script.", "", files, ["Morgan"]);
+
+        findings.ShouldBe([new SpecificFinding(SpecificKind.PersonName, "scripts/run.sh")]);
+    }
+
+    [Fact]
+    public void findings_name_their_place_and_come_in_order_by_place_then_kind()
+    {
+        var files = new[]
+        {
+            new SkillFile("references/z.md", "mail a@b.co"),
+            new SkillFile("references/a.md", "nothing here"),
+            new SkillFile("references/m.md", "at 10.1.2.3 and /root/x"),
+        };
+
+        var findings = SkillSpecifics.Check(
+            description: "runs on 10.0.0.1",
+            body: "id 123456789012, Morgan, a@b.co, /root/x",
+            note: "Morgan's laptop",
+            files, ["Morgan"]);
+
+        findings.ShouldBe(
+        [
+            new SpecificFinding(SpecificKind.HomePath, "body"),
+            new SpecificFinding(SpecificKind.PersonName, "body"),
+            new SpecificFinding(SpecificKind.Email, "body"),
+            new SpecificFinding(SpecificKind.Id, "body"),
+            new SpecificFinding(SpecificKind.InternalAddress, "description"),
+            new SpecificFinding(SpecificKind.PersonName, "note"),
+            new SpecificFinding(SpecificKind.HomePath, "references/m.md"),
+            new SpecificFinding(SpecificKind.InternalAddress, "references/m.md"),
+            new SpecificFinding(SpecificKind.Email, "references/z.md"),
+        ]);
+    }
+
+    [Fact]
+    public void many_matches_of_one_kind_in_one_place_are_one_finding()
+    {
+        var files = new[] { new SkillFile("references/a.md", "x@y.com"), new SkillFile("references/b.md", "p@q.org") };
+
+        // Kinds with two patterns (an address in IPv4 and IPv6, a host in three shapes) and kinds with several hits are still one finding.
+        var findings = SkillSpecifics.Check("", "a@b.co, c@d.co, 10.0.0.1, fd00::1, nas.local, http://nas:8080, ssh admin@nas", "", files, NoNames);
+
+        findings.ShouldBe(
+        [
+            new SpecificFinding(SpecificKind.Email, "body"),
+            new SpecificFinding(SpecificKind.InternalAddress, "body"),
+            new SpecificFinding(SpecificKind.HostName, "body"),
+            new SpecificFinding(SpecificKind.Email, "references/a.md"),
+            new SpecificFinding(SpecificKind.Email, "references/b.md"),
+        ]);
+    }
+
+    [Fact]
+    public void a_clean_procedure_has_no_findings()
+    {
+        var steps = new StringBuilder("# Deploy the docs site\n\n");
+        for (var i = 1; i <= 12; i++)
+            steps.AppendLine($"{i}. Run `make step-{i}` and check the output ends with `ok` (build v1.2.{i}).");
+        steps.AppendLine("Read https://example.com/docs/deploy and https://github.com/example/tool/releases/tag/v1.2.3 first.");
+        steps.AppendLine("Public DNS answers on 8.8.8.8 and 1.1.1.1; the local preview is http://localhost:5000 or http://127.0.0.1:5000/health.");
+        steps.AppendLine("Use `ssh <user>@<publish-host>` for the publish host, and a path like /home/<name>/site or ~/site on your own machine.");
+        steps.AppendLine("The release line is 2024.11.3, build 4821, and the checksum prefix is deadbeef.");
+        for (var i = 13; i <= 24; i++)
+            steps.AppendLine($"{i}. Tag the release with `git tag v1.2.{i}`, push it, and wait for CI to finish.");
+        steps.AppendLine("Ask the maintainers if a step fails.");
+        var body = steps.ToString();
+        body.Split('\n').Length.ShouldBeGreaterThan(30, "a deploy checklist of about thirty lines");
+
+        var findings = SkillSpecifics.Check("Deploy the docs site", body, "Worked well on the first try.", [new SkillFile("references/links.md", "See example.org.")],
+            ["Morgan", "Casey", "Jeff Johnson"]);
+
+        findings.ShouldBeEmpty();
+    }
+
+    // ---- time ----
+
+    [Fact]
+    public void ten_thousand_lines_are_checked_inside_five_seconds()
+    {
+        // 10,000 lines of dotted words, plus one 50,000-word dotted chain: the shape a nested quantifier such as
+        // (\w+\.)+(local|lan) cannot finish on. No findings is part of the claim: a pattern that timed out would show as a finding.
+        var lines = Enumerable.Repeat("a.b.c.d.e.f.g", 10_000);
+        var chain = string.Concat(Enumerable.Repeat("w.", 50_000)) + "end";
+        var body = string.Join("\n", lines) + "\n" + chain;
+
+        var clock = Stopwatch.StartNew();
+        var findings = SkillSpecifics.Check("", body, "", [], ["Morgan"]);
+        clock.Stop();
+
+        findings.ShouldBeEmpty("clean text, so a timed-out pattern would show here as a finding");
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public void a_pattern_that_times_out_counts_as_found_and_does_not_throw()
+    {
+        var catastrophic = new Regex("(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(10));
+        var body = new string('a', 50) + "b";
+
+        IReadOnlyList<SpecificFinding> findings = null!;
+        Should.NotThrow(() => findings = SkillSpecifics.Check("", body, "", [], [(SpecificKind.Id, catastrophic)]));
+
+        findings.ShouldBe([new SpecificFinding(SpecificKind.Id, "body")]);
+    }
+
+    [Fact]
+    public void a_pattern_that_times_out_does_not_hide_the_others()
+    {
+        var catastrophic = new Regex("(a+)+$", RegexOptions.None, TimeSpan.FromMilliseconds(10));
+        var email = new Regex("@", RegexOptions.None, TimeSpan.FromSeconds(1));
+        var body = new string('a', 50) + "b@";
+
+        var findings = SkillSpecifics.Check("", body, "", [], [(SpecificKind.Id, catastrophic), (SpecificKind.Email, email), (SpecificKind.HostName, new Regex("zzz"))]);
+
+        findings.ShouldBe([new SpecificFinding(SpecificKind.Email, "body"), new SpecificFinding(SpecificKind.Id, "body")]);
+    }
+
+    [Fact]
+    public void every_pattern_of_the_check_has_a_short_match_timeout()
+    {
+        var table = SkillSpecifics.Patterns(["Morgan", "Jeff Johnson"]);
+
+        table.Select(p => p.Kind).Distinct().Order().ToList().ShouldBe(Enum.GetValues<SpecificKind>().ToList(), "every kind has a pattern");
+        table.Count(p => p.Kind == SpecificKind.PersonName).ShouldBe(2);
+        SkillSpecifics.Patterns(["Morgan", "MORGAN", " Morgan "]).Count(p => p.Kind == SpecificKind.PersonName).ShouldBe(1, "one name, however it is spelled");
+        foreach (var (kind, pattern) in table)
+        {
+            pattern.MatchTimeout.ShouldNotBe(Regex.InfiniteMatchTimeout, $"a {kind} pattern with no timeout");
+            pattern.MatchTimeout.ShouldBeLessThanOrEqualTo(TimeSpan.FromSeconds(1), $"a {kind} pattern with a long timeout");
+        }
+    }
+
+    // ---- words ----
+
+    [Theory]
+    [InlineData(SpecificKind.HomePath, "a home path")]
+    [InlineData(SpecificKind.PersonName, "a person's name")]
+    [InlineData(SpecificKind.Email, "an email address")]
+    [InlineData(SpecificKind.InternalAddress, "an internal address")]
+    [InlineData(SpecificKind.HostName, "a host name")]
+    [InlineData(SpecificKind.Id, "an id")]
+    public void each_kind_has_its_words(SpecificKind kind, string words) => SkillSpecifics.Words([kind]).ShouldBe(words);
+
+    [Fact]
+    public void the_words_read_as_a_sentence()
+    {
+        SkillSpecifics.Words([SpecificKind.HomePath, SpecificKind.Email, SpecificKind.Id]).ShouldBe("a home path, an email address and an id");
+        SkillSpecifics.Words([SpecificKind.PersonName, SpecificKind.HostName]).ShouldBe("a person's name and a host name");
+        SkillSpecifics.Words([SpecificKind.Id, SpecificKind.Id]).ShouldBe("an id");
+        SkillSpecifics.Words([]).ShouldBe("");
+        SkillSpecifics.Words([(SpecificKind)99]).ShouldBe("a specific detail", "a kind added later without words still reads as a phrase");
+    }
+}
