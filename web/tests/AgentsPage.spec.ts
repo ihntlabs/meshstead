@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AgentsPage from '@/features/admin/pages/AgentsPage.vue'
 import { useChat } from '@/features/chat/store'
-import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
+import { flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 const carlos = { id: 'carlos', displayName: 'Carlos', role: 'Finds things out.', soul: '', provider: 'deepseek', model: 'deepseek-v4.1-flash', tools: ['web_fetch'], contextWindow: 64000, commandSeconds: 45 }
 
@@ -31,6 +31,44 @@ async function mountPage(models: { models: string[] | null; error?: string | nul
   const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, ...stub }
+}
+
+const installedTools = [
+  { name: 'web_fetch', description: 'Read a web page.', effect: 'Read' },
+  { name: 'list_clear', description: 'Delete a list.', effect: 'Destructive' },
+  { name: 'calendar_read', description: 'Read the calendar.', effect: 'Read' },
+]
+
+/** The page with a chosen tool catalog and agent, and a starter soul that suggests two of the tools. `deferProviders` holds the provider list back (the app shell also reads the agent list, so that one cannot be held). */
+async function mountToolsPage(options: { tools?: typeof installedTools; agentTools?: string[]; deferProviders?: boolean } = {}) {
+  const { tools = installedTools, agentTools = ['web_fetch'], deferProviders = false } = options
+  const routes = {
+    'GET /api/agents': { status: 200, body: [{ ...carlos, tools: agentTools }] },
+    'GET /api/admin/providers': { status: 200, body: ['deepseek'] },
+    'GET /api/admin/providers/deepseek/models': { status: 200, body: { models: null } },
+    'GET /api/admin/tools': { status: 200, body: tools },
+    'PUT /api/agents/carlos': { status: 204 },
+    'GET /api/admin/soul-templates': { status: 200, body: [{ id: 'coder', title: 'Coder', summary: 'Writes and runs code.', suggestedTools: ['list_clear', 'calendar_read'], soul: 'You write careful code.' }] },
+    'GET /api/agents/carlos/platform-prompt': { status: 200, body: { nameLine: 'You are Carlos.', blocks: [], tailExample: '', listeningExample: '' } },
+    'GET /api/rooms': { status: 200, body: [] },
+    'GET /api/people': { status: 200, body: [] },
+  }
+  const stub = deferProviders ? stubApiDeferred(routes, 'GET /api/admin/providers') : { ...stubApi(routes), release: () => {} }
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+  for (let i = 0; i < 4; i++) await flush()
+  const turnOnAll = () => wrapper.get('[data-tools-on-all]')
+  const turnOffAll = () => wrapper.get('[data-tools-off-all]')
+  const disabled = (button: ReturnType<typeof turnOnAll>) => (button.element as HTMLButtonElement).disabled
+  const checked = () => installedTools.filter((t) => (wrapper.find(`input#agent-tool-${t.name}`).element as HTMLInputElement | undefined)?.checked).map((t) => t.name)
+  const savedTools = async () => {
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    const puts = stub.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')
+    return { count: puts.length, tools: puts.length ? (JSON.parse(puts.at(-1)![1]!.body as string).tools as string[]) : null }
+  }
+  return { wrapper, ...stub, turnOnAll, turnOffAll, disabled, checked, savedTools }
 }
 
 describe('AgentsPage', () => {
@@ -84,6 +122,130 @@ describe('AgentsPage', () => {
     expect(body.tools).toEqual(['list_clear', 'web_fetch'])
     expect(body.contextWindow).toBe(64000)
     expect(wrapper.text()).toContain('asks first')
+  })
+
+  it('turn_on_all_turns_on_every_tool_including_ones_that_ask_first_and_saving_sends_them_sorted', async () => {
+    const { wrapper, turnOnAll, checked, savedTools } = await mountToolsPage()
+    expect(checked()).toEqual(['web_fetch'])
+
+    await turnOnAll().trigger('click')
+    await flush()
+
+    expect(checked()).toEqual(['web_fetch', 'list_clear', 'calendar_read'])
+    expect(wrapper.text()).toContain('asks first') // turned on, yet still marked as waiting for a person
+    const saved = await savedTools()
+    expect(saved.count).toBe(1) // the click only turned tools on; it did not submit the form
+    expect(saved.tools).toEqual(['calendar_read', 'list_clear', 'web_fetch'])
+  })
+
+  it('turn_off_all_clears_every_tool_and_saving_sends_none', async () => {
+    const { turnOffAll, checked, savedTools } = await mountToolsPage({ agentTools: ['web_fetch', 'list_clear'] })
+    expect(checked()).toEqual(['web_fetch', 'list_clear'])
+
+    await turnOffAll().trigger('click')
+    await flush()
+
+    expect(checked()).toEqual([])
+    const saved = await savedTools()
+    expect(saved.count).toBe(1)
+    expect(saved.tools).toEqual([])
+  })
+
+  it('both_buttons_are_named_and_can_be_reached_by_keyboard', async () => {
+    const { wrapper, turnOnAll, turnOffAll } = await mountToolsPage()
+    const group = wrapper.get('[role=group][aria-label="All tools"]')
+
+    expect(group.findAll('button').map((b) => b.text())).toEqual(['Turn on all', 'Turn off all'])
+    for (const button of [turnOnAll(), turnOffAll()]) {
+      expect(button.attributes('type')).toBe('button')
+      expect(button.attributes('tabindex')).toBeUndefined() // a native button, so Tab and Enter work as they do everywhere else
+    }
+  })
+
+  it('the_buttons_wait_while_the_page_is_still_loading', async () => {
+    // The tools have arrived, but the provider list has not: the tool list is still a skeleton.
+    const { wrapper, turnOnAll, turnOffAll, disabled, checked, release } = await mountToolsPage({ deferProviders: true })
+    expect(wrapper.find('[aria-label="Loading tools"]').exists()).toBe(true)
+    expect(disabled(turnOnAll())).toBe(true)
+    expect(disabled(turnOffAll())).toBe(true)
+
+    release({ status: 200, body: ['deepseek'] })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(checked()).toEqual(['web_fetch'])
+    expect(disabled(turnOnAll())).toBe(false)
+    expect(disabled(turnOffAll())).toBe(false)
+  })
+
+  it('the_buttons_are_disabled_when_no_tools_are_installed', async () => {
+    // The agent still lists a tool by name, but nothing is installed to turn on or off.
+    const { wrapper, turnOnAll, turnOffAll, disabled } = await mountToolsPage({ tools: [], agentTools: ['web_fetch'] })
+
+    expect(wrapper.text()).toContain('No tools are installed.')
+    expect(disabled(turnOnAll())).toBe(true)
+    expect(disabled(turnOffAll())).toBe(true)
+  })
+
+  it('turn_on_all_is_disabled_when_all_are_on_and_turn_off_all_when_none_are', async () => {
+    const { turnOnAll, turnOffAll, disabled } = await mountToolsPage()
+
+    // Some on: both work.
+    expect(disabled(turnOnAll())).toBe(false)
+    expect(disabled(turnOffAll())).toBe(false)
+
+    await turnOnAll().trigger('click')
+    await flush()
+    expect(disabled(turnOnAll())).toBe(true)
+    expect(disabled(turnOffAll())).toBe(false)
+
+    await turnOffAll().trigger('click')
+    await flush()
+    expect(disabled(turnOnAll())).toBe(false)
+    expect(disabled(turnOffAll())).toBe(true)
+  })
+
+  it('the_soul_pickers_turn_on_and_the_manual_toggles_still_work_after_turning_all_off_and_on', async () => {
+    const { wrapper, turnOnAll, turnOffAll, disabled, checked, savedTools } = await mountToolsPage()
+    const toggle = async (name: string) => {
+      await wrapper.get(`input#agent-tool-${name}`).trigger('change')
+      await flush()
+    }
+
+    await turnOffAll().trigger('click')
+    await flush()
+    // The soul's suggested tools go on next to nothing, in the picker's own way.
+    await wrapper.get('[data-use-soul]').trigger('click')
+    await flush()
+    await wrapper.get('[data-turn-on]').trigger('click')
+    await flush()
+    expect(checked()).toEqual(['list_clear', 'calendar_read'])
+    // Two of three are on: turning on all is still possible, and so is turning off.
+    expect(disabled(turnOnAll())).toBe(false)
+    expect(disabled(turnOffAll())).toBe(false)
+
+    // A manual toggle completes the set, and the buttons follow.
+    await toggle('web_fetch')
+    expect(checked()).toEqual(['web_fetch', 'list_clear', 'calendar_read'])
+    expect(disabled(turnOnAll())).toBe(true)
+    expect(wrapper.find('[data-turn-on]').exists()).toBe(false) // nothing left for the picker to suggest
+
+    // Toggling one off brings 'Turn on all' back; using it adds the one tool without doubling the rest.
+    await toggle('list_clear')
+    expect(checked()).toEqual(['web_fetch', 'calendar_read'])
+    expect(disabled(turnOnAll())).toBe(false)
+    await turnOnAll().trigger('click')
+    await flush()
+    expect(checked()).toEqual(['web_fetch', 'list_clear', 'calendar_read'])
+
+    // Toggling off after 'Turn on all' removes exactly that tool, and the picker offers it again.
+    await toggle('calendar_read')
+    expect(checked()).toEqual(['web_fetch', 'list_clear'])
+    expect(wrapper.find('[data-turn-on]').exists()).toBe(true)
+    await wrapper.get('[data-turn-on]').trigger('click')
+    await flush()
+
+    const saved = await savedTools()
+    expect(saved.tools).toEqual(['calendar_read', 'list_clear', 'web_fetch'])
   })
 
   it('an_empty_context_window_is_sent_as_null', async () => {
