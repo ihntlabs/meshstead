@@ -1,180 +1,280 @@
-# IResult Cleanup Plan
+# Wolverine Idiom Cleanup, Tier 1 and 2
 
-> **Status: plan only, not started.** Written 2026-11-16 from `origin/dev` `e38c398`. The owner's house rule (2026-11-16):
-> Wolverine.HTTP endpoints, `Validate`/`Before`/`Load` methods and gates do not return `IResult`, except for genuinely
-> dynamic responses that are not a resource. The evidence is the skill `~/.claude/skills/wolverine-http-return-types`.
-> Every wire fact below was compiled and run against WolverineFx.Http 6.64.0 in a throwaway Alba host.
+> **Status: plan only, not started.** Written 2026-11-16 from `origin/dev` `e38c398`. `src` is unchanged at `983ff8e`,
+> which only adds the PR template. Sources: the owner's return-type house rule (2026-11-16) and its evidence skill
+> `~/.claude/skills/wolverine-http-return-types`, compiled and run against WolverineFx.Http 6.64.0; the two idiom audits of
+> `origin/dev` (A, the HTTP layer and Program.cs; B, handlers, Marten and tests; findings cited as "A H1", "B H4"); and
+> the idiom gate `/home/jeff/source/porchlight/.superpowers/briefs/idiom-gate.md`.
 
-> **For agentic workers:** use superpowers:subagent-driven-development. One task per Sonnet implementer, each from a
-> fresh `origin/dev` worktree. Read the skill `wolverine-http-return-types` before writing code.
+> **For agentic workers:** use superpowers:subagent-driven-development. Use one implementer per task, each in a fresh
+> worktree from a freshly fetched `origin/dev`, with one PR to `dev` per task (or per folder in the Tier 1 rollout).
 
-## Why, honestly
+## Rules every task carries
 
-`IResult` is formally supported and documented. The docs never call it discouraged. The docs' own mappings point the
-other way: return the value; `[Entity]` for a 404; `CreationResponse`/`AcceptResponse`; `204` or `n` as `int`;
-`ProblemDetails` from `Validate`. `IResult` comes last, as "Need full control? IResult works too". The local skill
-`wolverine-http-fundamentals` already says "Do **not** start with `IResult`". A refusal whose status a verdict picks
-(403, 404 or 409) is exactly the `ProblemDetails`-from-`Validate`/`Load` case. The MVC table's "`NotFound()` -> use
-`[Entity]` (auto 404)" is the same idea as our loaders.
+- **Idiom gate.** Paste Block 1 of `idiom-gate.md` into the implementer brief and Block 2 into the review prompt. The
+  implementer reads the skills the task names, cites a skill and section for every Wolverine/Marten shape used, and
+  marks each departure `// Idiom deviation: <why>`. The reviewer gives an **Idiom verdict**. The PR fills in the
+  template's "Wolverine idiom review" section (`.github/pull_request_template.md`). No merge until someone other than
+  the author has filled it in. A skill outranks this plan: where they differ, amend the plan.
+- **Mutation proofs sized to risk.** The gates and the caller/room middleware get full proofs: every named mutation is
+  run, and each RED names the test that caught it. Persistence and concurrency get full proofs plus an Opus review. The
+  rest are sampled: one named mutation per file changed.
+- **Return types: the three decided defaults** (owner, 2026-11-16).
+  1. An empty 403/404 refusal becomes the fixed RFC problem body, e.g.
+     `{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.5","title":"Not Found","status":404}`. It is the same for
+     every request with that status, so it leaks nothing an empty body did not. ASP.NET authorization-policy 403s stay
+     empty, because they are not ours.
+  2. A verdict decided inside a locked write keeps `IResult`, with a `// Idiom deviation:` comment, and uses the shared
+     refusal bytes.
+  3. A 201/202 becomes `CreationResponse`/`AcceptResponse`. These add a `url` field to the body; the field is additive,
+     and the web client ignores it.
+  Everywhere else: a refusal is `ProblemDetails` from `Validate`/`Load`; a fixed success is the record, `void`,
+  `[EmptyResponse]` or `CreationResponse`/`AcceptResponse`; a status chosen after the write is `int` /
+  `(int, OutgoingMessages)`. `IResult` stays only for a file or stream, raw non-resource content, or default 2.
+- **Verified traps** (from the skill): a `ProblemDetails` returned from the **main** method answers 200 and still sends
+  its cascades. `int` from `Validate` is silently ignored (fail-open). A `null` `ProblemDetails` throws (500). A
+  `ProblemDetails` with no `Status` answers 500. Continuing is `WolverineContinue.NoProblems`, by reference.
 
-## Verified facts the tasks rely on
+## Showcase (already exemplary; point readers here)
 
-1. `(ProblemDetails, Room?, Person)` from `LoadAsync` short-circuits on anything but `WolverineContinue.NoProblems` (by
-   reference), and passes `Room`/`Person` to the method on the success track. Cascades are sent only on that track.
-   `(ProblemDetails, T?)` from `Validate` works the same way, which covers skills Task 7's `(IResult, SkillChange?)`.
-2. **A `ProblemDetails` body is never empty.** `new ProblemDetails { Status = 404 }` writes exactly
-   `{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.5","title":"Not Found","status":404}` (403: `section-15.5.4`,
-   `"Forbidden"`), as `application/problem+json`. With `Status` unset the answer is a 500.
-3. `null` from a `ProblemDetails` method throws (500, fail-closed). `int` from `Validate` is **silently ignored** (fail-open).
-4. `ProblemDetails` returned from the **main** method is serialized as a 200 resource, and its tuple's cascades are sent.
-5. `int` and `(int, OutgoingMessages)` from the main method set the status with an empty body. `void` and `[EmptyResponse]` give 204.
-6. Empty-bodied typed results (`StatusCodeHttpResult?`, `NotFound?`) work from `Validate`/`LoadAsync`, but they are still
-   `IResult` implementations.
-7. No analyzer or codegen warning fires for any of these shapes. Porchlight serves no OpenAPI document.
+Pure endpoints returning side effects: the room-lifecycle endpoints return `RoomChange : IMartenOp` with `OutgoingMessages`
+under `[EmptyResponse]`, alongside `Storage.*`, `MartenOps.StartStream` and `SkillChangeOp`. `Validate`, `ProblemDetails`
+and `[Entity]` together: CreateAgent, PutProvider, DeleteProvider, CreatePerson, Setup. Projections: the
+self-aggregating `ConversationThread`, and the stream-segmenting `TurnRecordProjection`. `ThreadCloser.Close`, a pure
+decision tested with `StubEventStream`. Handlers that cascade: `DeleteThreadHandler` (`OutgoingMessages`, `DelayedFor`,
+a redacting `OnException`). A versioned `[MessageIdentity]` on every durable message, and deterministic ids.
+`CritterStackDefaults` with Static codegen, and authorization that fails closed. Tests on real Postgres with
+`TrackActivity` and no mocking library, plus architecture tests.
 
-## Owner decisions (defaults in bold; the plan assumes them)
+## Inventory (`origin/dev`, `git grep` on `src`)
 
-- **D1. Refusal bodies.** **Default: empty 403/404 refusals become the fixed problem body of fact 2.** That body is the
-  same for every request with that status, so it leaks nothing an empty body did not. It is one type everywhere, and the
-  rule stays clean. The alternative keeps empty bodies with `StatusCodeHttpResult?`, which is still an `IResult`. ASP.NET
-  authorization-policy 403s (`AdminRoomListsTests.cs:118,150`) stay empty either way: they are not ours.
-- **D2. Verdicts reached inside a locked write** (see class D2 below). **Default: they keep `IResult`, with a comment
-  saying why, and use the shared refusal bytes.** Restructuring them to decide before the lock would move a check out from
-  under the lock that makes it true.
-- **D3. 201/202 bodies.** **Default: `CreationResponse`/`AcceptResponse`.** These add a `url` field to the body. The field
-  is additive, and the web client ignores unknown fields. The alternative is `TypedResults.Created` (an `IResult` again).
+- **`IResult` in 43 files.** They fall into four classes.
+  - **A, constant-status success:** SignOut (`void`); PasskeySignIn and RevokeStandingApproval (`int`);
+    AdminRevokeStandingApproval and the `Post` of SendAway (`(int, OutgoingMessages)`); the `Post` of
+    CreateSharedRoom and StartThread (`CreationResponse`, default 3).
+  - **B, gate/verdict tuples, the `(IResult, …)` loaders in 21 files:** RoomAccess and its 14 callers; the
+    DeleteRoom/DeleteThread loaders; the four skill acts (`Validate` becomes `(ProblemDetails, SkillChange?)`, verified);
+    and `ValidateAsync` in CreateSharedRoom.
+  - **C, refusals pinned as an empty body (default 1).** Test pins: `WireSurfaceTests.cs:275,350,393`,
+    `RunningTurnsTests.cs:289,291`, `ChatDeleteTests.cs:409`, `ThreadCloseTests.cs:314,342`. Unit tests coupled to the
+    `IResult` types: `GateLoaderTests`, `RoomEndpointDecisionTests`, `ThreadEndpointDecisionTests`, `DecisionTestData`.
+    `NotBodyTests.cs:46-63,134` must exclude `ProblemDetails` the way it excludes `IResult`. Web client: only
+    `web/src/shared/api/client.ts:22-30` reads a body (`detail || title || statusText`), and status-only checks are
+    unaffected. Error lines that show `e.message` for a 403/404 now read "Forbidden"/"Not Found".
+  - **D, keeps `IResult`:** FetchArtifact and Download{Room,Thread,Zip} (streams); PasskeyRegisterOptions,
+    PasskeySignInOptions, PasskeyRegister and Invites (raw WebAuthn content); default 2: ApprovalDecisions with
+    Grant/Deny, CheckpointView with Undo/Redo, the `Post` of PostMessage, the `Delete` of DeleteRoom/DeleteThread. Out
+    of scope because they are not Wolverine.HTTP: `Meshstead.Sandbox/SandboxApi.cs` (Minimal API) and `Program.cs:346-360`
+    (replaced by Task 2.3).
+- **`LoadCallerAsync(user, ct)` by hand at 43 call sites in 41 files (A H1).** `OrgPersonHandler`
+  (`Auth/OrgAuthorization.cs:24`) has already read the same `Person`. Seven Wolverine routes are `[AllowAnonymous]`:
+  `POST /api/auth/signout`, `/api/auth/passkey/{register,register/options,signin,signin/options}`, `/api/setup`, and
+  `GET /api/setup/status`.
+- **Room/chat gates (A H2):** 34 endpoints. 21 writes gate in `LoadAsync`; 13 reads gate inline in the body:
+  ReadMessages, ListApprovals, ListCheckpoints, ListFiles, ListThreads, FetchArtifact, CheckpointView, ApprovalDecisions,
+  RoomLoss, ThreadLoss, DownloadRoom, DownloadThread, ListRoomNotices.
 
-## Inventory (`git grep IResult -- src` on `e38c398`, 43 files)
+## Tier 1: the shapes every new endpoint inherits (do these first, in this order)
 
-**A: constant-status success becomes a typed resource or an `int`. No wire change unless noted.**
-`Auth/SignOut.cs` (always 204: `void`). `Auth/PasskeySignIn.cs` (204/401: `int`). `Chat/RevokeStandingApproval.cs`
-(404/204 after the write: `int`). `Admin/AdminRevokeStandingApproval.cs` and `Chat/SendAway.cs` Post
-(`(int, OutgoingMessages)`). `Admin/AgentPlatformPrompt.cs` (`PlatformPromptView?`: null gives an empty 404, as today).
-`Admin/CreateSharedRoom.cs` Post and `Chat/StartThread.cs` Post (`Results.Created`: a `CreationResponse` subclass, D3).
+**Task 1.0: spike the caller middleware (A H1). No main code.** Opus. The exact brief is below. It gates Tasks 1.2-1.4.
 
-**B: gate/verdict tuple becomes a `ProblemDetails` tuple.** `Chat/RoomAccess.cs` (shared: `ManagedAsync`, `MemberAsync`,
-`MemberOfThreadAsync`, `Answer`, `Refusal`, `ArchivedRefusal`). Its callers' `LoadAsync` (and `Validate`, where present):
-`Chat/ListRunningTurns`, `PostMessage`, `SendAway`, `StartThread`; `Lifecycle/AdminRoomThreads`, `ArchiveRoom`,
-`HideThread`, `UnhideThread`, `LeaveRoom`, `RenameRoom`, `RestoreRoom`, `SetRoomAgents`, `TransferRoom`;
-`Admin/SetRoomPeople`. Hand-written loaders: `Lifecycle/DeleteRoomEndpoint`, `DeleteThreadEndpoint` (`(…, Ask)`).
-Skills: `Skills/SkillActAnswers`, `DeleteSkill`, `ShareSkill`, `UndoSkillChange` (the Validate `(IResult, SkillChange?)`
-becomes `(ProblemDetails, SkillChange?)`). `Admin/CreateSharedRoom.ValidateAsync` (`Task<ProblemDetails>`).
-`Admin/UpdateAgent.cs` (the 404 moves to a `LoadAsync`; `Put` becomes `void`).
+**Task 1.1: `RejectUnparseableQueryValues = true` (A M2).** Sonnet. Sampled proofs. It touches `Program.cs:374` and
+adds one test file, and lands **before** Task 1.2 because both edit that lambda. Each malformed query (`?last=abc`,
+`?days=x`, `?hidden=`, `?workspace=`, `?clearWorkspace=`) gets a 400 `ProblemDetails` naming the parameter, plus a
+well-formed control. Mutation: turn it off, and every 400 row goes red. Skill: `wolverine-http-fundamentals`,
+"Unparseable query values bind the default". The 400 for a malformed query is new on the wire.
 
-**C: refusals pinned as an EMPTY body. These change the wire under D1.** Server: `RoomAccess.Refusal` (403/404),
-`SkillActAnswers` (403/404), `CreateSharedRoom` (guest 403), `LeaveRoom.Validate` (private room 404), the two delete
-loaders (404/403), `UpdateAgent` (404). Tests that pin `""`:
-`WireSurfaceTests.cs:275` (`refusals_keep_their_status_and_empty_body`), `:350` (`a_refused_act_keeps_its_status_and_empty_body`),
-`:393` (the gate-from-query rows); `RunningTurnsTests.cs:289,291`; `ChatDeleteTests.cs:409`; `ThreadCloseTests.cs:314,342`.
-Unit tests coupled to the `IResult` types: `GateLoaderTests` (about 40 `ShouldBeOfType<NotFound>`/`StatusCodeHttpResult`/
-`is WolverineContinue`), `RoomEndpointDecisionTests`, `ThreadEndpointDecisionTests`, `DecisionTestData.Title`, and
-`NotBodyTests.cs:46-63,134` (it excludes `IResult` from the loaded values: it must exclude `ProblemDetails` too).
-Web client: only `web/src/shared/api/client.ts:22-30` reads a body, setting `message = detail || title || statusText`.
-Status-only checks are unaffected: `RoomChats.vue:48`, `RoomMenu.vue:151`, `RoomNotices.vue:23`, `chat/store.ts:502`,
-`auth/messages.ts:7`, `auth/store.ts:24`, `chat/lib/sendAway.ts:17`, `SetupPage.vue:29-30`. Visible change: an error line
-showing `e.message` for a 403/404 (for example `RoomChats.vue:75`) now reads "Forbidden"/"Not Found".
+**Task 1.2: the shared pieces: caller middleware, one gate, `Refusals`.** Opus. Full proofs. Expand-only: the old
+helpers stay until Task 1.4, so the build and every route keep working.
+- `Auth/CallerMiddleware.cs`, registered once in `MapWolverineEndpoints` as the spike recorded.
+- `Refusals.cs`: `NotFound()`, `Forbidden()`, `Conflict(title)`, `BadRequest(title)`. Each returns a **new**
+  `ProblemDetails` with `Status` set.
+- In `RoomAccess`, new gates that take the middleware's `Person` and return `ProblemDetails` first:
+  `ManagedAsync → (ProblemDetails, Room?)`, `MemberAsync → (ProblemDetails, Room?)`,
+  `MemberOfThreadAsync → (ProblemDetails, ConversationThread?, Room?)`. These cover reads and writes. The thread is
+  returned, so `ListRunningTurns.cs:58` stops re-reading it.
+- A test constant per status for the exact problem body; unit tests use `ShouldBeSameAs(WolverineContinue.NoProblems)`.
+- Skills: `wolverine-handlers-middleware` (passing data, the HTTP `AddMiddleware` predicate), `wolverine-http-fundamentals`,
+  `wolverine-http-return-types`, `wolverine-handlers-railway-programming`.
+- Mutations: (m1) the middleware applied to an anonymous route; (m2) an anonymous predicate that lets every route
+  through; (m3) the gate answers `NoProblems` for a member who may not; (m4) 403 and 404 swapped; (m5) `Allowed` returns
+  `new ProblemDetails()` rather than `NoProblems`; (m6) a refusal given `Title = room.Name`, which the exact-body pin
+  must catch; (m7) the middleware reads the person from a query value rather than the claim.
 
-**D: legitimate, so it stays `IResult`, with a one-line comment saying which reason applies.**
-- D1, a file or stream: `Chat/FetchArtifact.cs` (streamed artifact), `Lifecycle/DownloadRoom.cs`, `DownloadThread.cs`,
-  `DownloadZip.cs` (a zip `IResult` of its own).
-- Raw non-resource content: `Auth/PasskeyRegisterOptions.cs`, `PasskeySignInOptions.cs` (WebAuthn JSON the library
-  already serialized); `Auth/Invites.cs` (their shared 403); `Auth/PasskeyRegister.cs` (verdicts after the WebAuthn verify).
-- D2, a verdict reached inside a locked write: `Chat/ApprovalDecisions.cs` with `GrantApproval`/`DenyApproval`,
-  `Chat/CheckpointView.cs` with `UndoCheckpoint`/`RedoCheckpoint`, the `Post` of `PostMessage` (202, or 404 under the
-  stream lock), and the `Delete` of `DeleteRoomEndpoint`/`DeleteThreadEndpoint` (202 view, 400 or 404 after the race).
-- Not Wolverine.HTTP: `Meshstead.Sandbox/SandboxApi.cs` (Minimal API `MapGet`/`MapPost`, a separate service);
-  `Program.cs:358` (an ASP.NET middleware writing the name-race 409).
+**Task 1.3: folder rollout.** One PR per folder, **in this order**: Lifecycle, Chat, Skills, Admin, Auth/Setup. Sonnet,
+and Opus for Chat (the D2 files). Full proofs for each gate row. Each file is touched once and gets three changes:
+(a) its hand `LoadCallerAsync` gives way to `[NotBody] Person caller`; (b) its inline gate moves into a `LoadAsync`
+that uses the Task 1.2 gate; (c) its `IResult` becomes the defaulted shape (classes A/B/C above). The D files get
+their comment and the shared refusal bytes.
+- Rewrite the folder's C pins to the exact-body constants, and add a refusal row for every read moved into `LoadAsync`.
+  Keep `LoadAsync` declared before `Validate` (template note 18).
+- Skills: as for Task 1.2, plus `wolverine-http-marten-integration` for the stream endpoints. Mutations per folder:
+  m3/m4/m6 on one write and one read; `Validate` before `LoadAsync`; a moved read's gate removed (its row goes red).
+- The folders run **one after another**, not in parallel: `WireSurfaceTests`, `GateLoaderTests` and `NotBodyTests` are
+  shared, and every folder edits them. UpdateAgent, AgentPlatformPrompt, ReissueInvite and PrivateRoom get only change
+  (a) here. Their loading and refusals are Task 2.4.
 
-## Shared pieces (Task 1 creates them)
+**Task 1.4: contract.** Sonnet. Sampled proofs.
+- Delete the old `(IResult, Room?, Person)` helpers and `CurrentPerson.LoadCallerAsync` (or keep it for the middleware
+  alone).
+- Add `Architecture/ReturnTypeTests.cs`: no `[Wolverine*]`, `Validate*`, `Before*` or `Load*` in `Meshstead.Web`
+  returns `IResult` or a tuple holding one, outside an allowlist of the class D files; and no `ClaimsPrincipal`
+  parameter outside `CallerMiddleware` and the anonymous routes. Mutation: put `IResult` on `RenameRoom.Validate`, and
+  the test goes red.
+- Then amend `2026-11-13-wolverine-idiom-cleanup.md` (below).
 
-- `Meshstead.Web/Refusals.cs`: `NotFound()`, `Forbidden()`, `Conflict(title)`, `BadRequest(title)`. Each returns a **new**
-  `ProblemDetails` with `Status` set. Never a shared instance (the writer mutates it), never `null`.
-- A test constant per status for the exact body of fact 2, used by every rewritten `""` pin.
-- Unit-test idiom: `x.ShouldBeSameAs(WolverineContinue.NoProblems)`; a refusal is `x.Status.ShouldBe(403)` plus
-  `x.Title`/`x.Detail` null for the gate refusals.
+## Tier 2: mechanical cleanups (one task each; can run in parallel once Tier 1 is merged)
 
-## Tasks (in order; each is one PR to `dev`)
+**2.1 Expected outcomes instead of exceptions (B H2).** Sonnet. Sampled proofs.
+- `TurnLoader.LoadAsync` returns `Missing | CannotRun(reason) | Loaded(…)`, not a `TurnCannotRunException`, at four
+  catch sites: `DecideNextHandler.cs:81-101`, `ApprovalHandlers.cs:336-344,496-504`, `CompactThreadHandler.cs:58-69`.
+- `TurnContextBuilder.TryBuild` returns `(TurnContext?, string? refusal)`, removing three `InvalidOperationException`
+  catches: `RunTurnHandler.cs:58-67`, `TurnLoader.cs:67-75`, `ApprovalHandlers.cs:300-308`.
+- Skill: `wolverine-handlers-railway-programming`, "Throwing exceptions for validation failures". No behaviour change.
+  Mutation: one per catch site, swapping the reason.
 
-**Task 1: the shared RoomAccess gate and its room/thread callers (B + C; security gate, full mutation proofs).**
-`RoomAccess` loaders return `(ProblemDetails, Room?, Person)`; `Answer`/`Refusal`/`ArchivedRefusal` return
-`ProblemDetails`. Every class B caller listed under `RoomAccess` changes its `LoadAsync` type, and its `Validate` to
-`ProblemDetails` (same 400/409 bytes: `Results.Problem(statusCode: n, title: t)` and `new ProblemDetails { Status = n,
-Title = t }` are byte-identical, as verified). Keep `LoadAsync` declared first. Rewrite the C pins for these routes.
-Update `NotBodyTests`, `GateLoaderTests`, the decision tests and `DecisionTestData`.
-Mutations, each named in the report with the test that goes red: (m1) `Answer` returns `NoProblems` for `Forbidden`;
-(m2) 403 and 404 swapped; (m3) `Allowed` returns `new ProblemDetails()` rather than `NoProblems` (the allowed rows must go
-red, which proves the by-reference continue); (m4) a gate refusal given `Title = room.Name` (the exact-body pin must go
-red); (m5) `Validate` declared before `LoadAsync` (template note 18's row).
+**2.2 One retry helper, a fresh session per attempt (B H4).** Opus. Full proofs. Opus review (persistence and
+concurrency).
+- `StoreRetry.RunAsync(IDocumentStore, Func<IDocumentSession, Task<T>>, …)` generalises the CheckpointStore/TurnWriter
+  pattern, with **one** conflict predicate in place of four (`Workspaces.IsConflict`, `CheckpointStore.IsConflict`,
+  `StoreRaces.IsLostRace`, the `CommitRetry` filter).
+- Move `SkillStore.cs:714-761` and `ListStore.cs:218-235` onto it, so `EjectAllPendingChanges` is gone. Fold in the six
+  near-duplicate loops (`CheckpointStore.cs:88-130,152-170,196-230,530-545`, `Workspaces.cs:124-152`, `CommitRetry`).
+- SkillStore's HTTP path, which decides purely and returns a `SkillChange`, stays as it is. The session-ownership
+  question for an endpoint that calls the store is decided in the task's first step.
+- `DeleteRoomEndpoint.cs:119-125` is removed by Tier 3's DeleteRoom rewrite. It adopts the helper only if that rewrite
+  slips.
+- Skill: `critterstack-troubleshooting-concurrency`. Mutations: the shared session restored (a SaveGate collision test goes red); the predicate widened to any exception;
+  the attempt count set to 1.
 
-**Task 2: the two delete loaders (B + C; persistence and concurrency, full proofs for the gate).** `DeleteRoomEndpoint`/
-`DeleteThreadEndpoint` `LoadAsync` return `(ProblemDetails, …Ask)`. Their `Delete` methods stay `IResult` (D2), but
-their 403/404 use `TypedResults.Problem(Refusals.NotFound())`, so every 404 on the wire has the same bytes. Rewrite
-`ChatDeleteTests.cs:409` and `ThreadCloseTests.cs:314,342`. Mutations: m1/m2 on each loader; the asked-again path
-answering a stranger `NoProblems`. Race and retry tests run unchanged and stay green.
+**2.3 The skill-name race as Wolverine `OnException` (A H4).** Sonnet, after a short spike. Sampled proofs. Run it after
+Task 1.3's Skills PR (same files).
+- Spike: `codegen-preview` on `POST /api/skills/{skillId}/share` shows the commit inside the generated try; check the
+  catch order against `MapMartenConcurrencyFailuresToConflict`; read `OnException` in `wolverine-handlers-middleware`.
+- Then a static `SkillNameRace` with `OnException(MartenCommandException, …) → ProblemDetails` (rethrowing anything not
+  on `SkillStore.LiveKeyIndex`), attached to ShareSkill and UndoSkillChange only; delete `Program.cs:346-360`. The 409
+  `SkillCopy.NameTakenNow` keeps its bytes (pin the body) and is logged once.
+- Mutations: the filter widened (another unique violation becomes a 409); the middleware detached (the race test goes red).
 
-**Task 3: skills (B + C; privacy gate, full proofs).** `SkillActAnswers`, `DeleteSkill`, `ShareSkill`, `UndoSkillChange`:
-loaders return `ProblemDetails` first, and `Validate` returns `(ProblemDetails, SkillChange?)`. Rewrite
-`WireSurfaceTests.cs:350`. Mutations: m1/m2 per act; `Validate` handing a `SkillChange` on a refusal (the method must not run).
+**2.4 `[Entity]` for single-entity loads (A M1).** Sonnet. Full proofs on the privacy rows.
+- UpdateAgent, AgentPlatformPrompt, ReissueInvite, PrivateRoom: `[Entity(Required = true, OnMissing = …)]` plus a
+  `Validate` for the other-org case.
+- The missing entity and the other-org entity must give **byte-identical** answers (status, content type, body).
+  Otherwise an id in another org can be told apart from a missing one. **Unverified:** whether `[Entity]`'s
+  `ProblemDetailsWith404` body matches `Refusals.NotFound()`. Its first step pins both bytes in one test; if they differ,
+  use `Required = false` and refuse both cases in `Validate`.
+- `UpdateAgent.Put` returns `Storage.Update(agent)`. Skill: `wolverine-handlers-declarative-persistence` ("The `[Entity]`
+  attribute", "OnMissing"). Mutation: the org check removed.
 
-**Task 4: admin refusals (B + C; low risk, sampled proofs).** `CreateSharedRoom.ValidateAsync` becomes
-`Task<ProblemDetails>`. `UpdateAgent` gets a `LoadAsync` that returns `(ProblemDetails, AgentDefinition?)`, and `Put`
-becomes `void`. One mutation each (guest let through; other-org agent let through).
+**2.5 Two index fixes (B L1, L2).** Sonnet or Pi. Sampled proofs. The schema changes at startup, so it gets a deploy
+note.
+`Program.cs:191`'s `Index(c => c.At)` on a `DateTimeOffset` becomes `.Duplicate(c => c.At)` (skill
+`marten-advanced-indexes-and-query-optimization`: "Computed indexes don't work with DateTime / DateTimeOffset fields"),
+and `Schema.For<AgentDefinition>().Index(a => a.OrgId)` is added. Proof: `EXPLAIN` shows each index used.
 
-**Task 5: the no-wire-change conversions (A; low risk, sampled proofs).** `SignOut` (`void`), `PasskeySignIn` (`int`),
-`RevokeStandingApproval` (`int`), `AdminRevokeStandingApproval`, and `SendAway.Post` (`(int, OutgoingMessages)`).
-`AgentPlatformPrompt` returns `PlatformPromptView?`. The existing status tests must pass unchanged. That is the proof:
-run them before and after, and name one mutation per file (the wrong `int`).
+**2.6 `[MessageIdentity]` on `RunTurn` (B L4).** Sonnet. Full proof, because it touches queued-message persistence.
+Pin today's default name exactly (read it with `wolverine-diagnostics` first; the type is
+`Meshstead.Turns.RunTurn`), so a queued message is not stranded. Mutation: change one character, and the test goes red.
 
-**Task 6: 201/202 as resources (A, D3; low risk).** `CreateSharedRoom.Post` and `StartThread.Post` return a
-`CreationResponse` subclass plus their side effect. Pin the new body (old fields plus `url`) and the unchanged `Location`.
-`PostMessage.Post` stays (D2).
+**2.7 The three fixed sleeps (B M4).** Sonnet. Each replaced wait must still fail on its bug.
+`RoomDeleteTests.cs:1075`, `LongCallTests.cs:335` and `TurnTests.cs:141` wait on a tracked session, a TestClock
+"timer fired" signal, or a gate released from a tracked step (`wolverine-testing-integration`, "Never sleep to wait").
+Mutation: one per test, breaking the behaviour it names.
 
-**Task 7: the kept files and a guard (D; low risk).** Each class D file gets its one-line "why `IResult`" comment, and its
-403/404 use the shared refusal bytes (`ApprovalDecisions`, `CheckpointView`: wire change under D1). Then add
-`tests/.../Architecture/ReturnTypeTests.cs`: no `[Wolverine*]` method, `Validate*`, `Before*` or `Load*` in
-`Meshstead.Web` returns `IResult` or a tuple containing one, except an allowlist of the class D files. Mutation: add
-`IResult` to `RenameRoom.Validate`, and the test goes red.
+**Parallel worktrees.** 2.1, 2.5, 2.6 and 2.7 touch disjoint files and can run at once. 2.2 shares `SkillStore` with 2.3,
+so run 2.3 first, then 2.2. 2.4 goes after Task 1.3's Admin and Chat PRs. Within Tier 1 nothing runs in parallel except
+1.1 beside the spike.
 
-## In-flight work adopts the rule now
+**Implementers.** Opus: 1.0, 1.2, 1.3's Chat PR, 2.2. Sonnet: 1.1, the other 1.3 folders, 1.4, 2.1, 2.3, 2.4, 2.6,
+2.7. Sonnet or Pi: 2.5. Every review is Opus, with the idiom verdict.
 
-Skills Task 8 and later, scheduling, approval modes (which touch `ApprovalDecisions`: new branches use `Refusals`), and
-sandbox egress (only its Wolverine endpoints in `Meshstead.Web`; the Sandbox's Minimal API is out of scope). One line for
-their briefs:
+## Tier 3: design (one paragraph each; not tasks yet)
 
-> Wolverine.HTTP endpoints, `Validate`/`Before`/`Load` and gates do not return `IResult`. A refusal is a `ProblemDetails`
-> from `Refusals` (never `null`, never from the main method), returned from `Validate` or first in the `Load` tuple. A fixed
-> success is the record, `void`/`[EmptyResponse]` or `CreationResponse`/`AcceptResponse`. A status chosen after the write
-> is `int`/`(int, OutgoingMessages)`. `IResult` only for a file/stream, raw content or a verdict inside a locked write,
-> with a comment saying which (skill `wolverine-http-return-types`).
+- **The turn engine's own unit of work (B H1).** Nine handlers write through `TurnWriter`/`CommitRetry` with hand-made
+  sessions, outside `AutoApplyTransactions`, and carry two retry layers. The design target: the six handlers with no
+  outside call become `[WriteAggregate(LoadStyle = Exclusive)]` aggregate-handler workflows, retried by the existing
+  Program.cs policies, with the hand-on to the next turn as one pure function. DecideNext and CompactThread split the
+  paid model call from the write: the reply cascades as a durable command, so only the write retries. A spike on
+  CheckTurn comes first. It needs an Opus implementer and a T3 deep review.
+- **Service location in tools (B H3, with M3).** Tools take `IServiceProvider`. The design target is an explicit,
+  immutable tool-call context record, constructor dependencies for the singleton tools, and a session per operation from
+  `IDocumentStore`. `SettleCheckpoint` is cascaded by `ExecuteToolHandler`, not published through a looked-up bus. This
+  comes after the turn-engine design, because ExecuteTool's shape moves.
+- **DeleteRoomEndpoint (A H3), decided by the owner's default.** Two simultaneous deletes answer the same way, serialized
+  before they write, so the loser reads the winner's `RoomDeletion` and answers "asked again". It takes the DeleteThread
+  shape: returned `RoomChange`/`Insert<RoomDeletion>`/`OutgoingMessages`, with no manual commit, no eject and no bus.
+  Fall back to a 409 for the loser through the standard concurrency mapping **only if** the idiom cannot serialize them.
+  That fallback changes `two_deletes_at_the_same_moment_answer_the_same`, and has to say so.
+- **DecideNext as a pure `StepDecision` with batched reads (B M1, M2).** The rules come out of the 400-line method into
+  `StepDecision.Decide(...)`, which returns events and messages and is tested with `StubEventStream`.
+  `TurnLoader`/`MartenOrgSnapshotSource` drop from about 12 round trips to a dependent chain plus one batch, pinned with
+  `QueryCounter`. This lands with the turn-engine split.
+- **Grant/deny and undo/redo delegators (A H5).** Their gates move into `LoadAsync` (Task 1.3). Later: the hub announce
+  becomes a message in the write's outbox (this needs the TurnWriter design), `mode` binds as `ApprovalMode?` and is
+  refused in `Validate`, and the helpers take `ILogger<T>`.
+- **Last: the compatibility floor (B M5), a decided default with its own deploy.** About 55 branches serve data stored
+  before a field existed. Before 0.1.0: take a backup, rebuild the inline projections once, drain the queues, then delete
+  the fallbacks in one sweep. Nullable event and message fields stay, as the upcasting skill prescribes.
 
-## House rules paragraph for `2026-11-13-wolverine-idiom-cleanup.md`
+## Amending `2026-11-13-wolverine-idiom-cleanup.md` (Task 1.4)
 
-Add this under its Template notes as note 28:
+Add as Template note 28:
 
-> **28. Return types (owner, 2026-11-16; supersedes the `IResult` template).** Gates, loaders and `Validate` return
-> `ProblemDetails` (`WolverineContinue.NoProblems` to go on, by reference; a refusal from `Refusals`, never `null`). Their
-> tuples are `(ProblemDetails, Room?, Person)` and `(ProblemDetails, <decision record>)`. Refusals carry the fixed RFC
-> problem body, not an empty one. `IResult` remains only in the class D files of `2026-11-16-iresult-cleanup.md`.
+> **28. Return types and the caller (owner, 2026-11-16; supersedes the `IResult` template).** Gates, loaders and
+> `Validate` return `ProblemDetails` (`WolverineContinue.NoProblems` to go on, by reference; refusals from `Refusals`,
+> never `null`). The caller is the middleware's `[NotBody] Person`. Refusals carry the fixed RFC problem body. `IResult`
+> remains only under the three defaults of `2026-11-16-idiom-cleanup-2.md`.
 
-The sentences it supersedes in that plan:
-- line 10: "It runs from each endpoint's `LoadAsync`, in the documented `(IResult, Room?, Person)` shape."
-- line 15: "Endpoints whose success status never varies drop `IResult` for `[EmptyResponse]`." (It is widened, not reversed.)
-- line 187: "That includes which answers are empty." (Under D1.)
-- lines 192-194: "`LoadAsync` returns an `IResult` first, in one of three shapes" and the two `(IResult, …)` shapes.
-- line 197: "`Validate` (where it exists) returns `IResult`: `WolverineContinue.Result()` or today's exact refusal."
-- line 200: "A loader or `Validate` never returns a `null` `IResult`. … so a `null` *continues*." The `ProblemDetails`
-  rule is the reverse: a `null` throws (500).
-- line 206: "Return a record or the `IResult` instead." Read "or the `ProblemDetails`".
-- line 94, row 5a: "Bodies that must not change keep `IResult`. `CreationResponse` would add `url` …" and "Skill conflict,
-  noted: … avoid `IResult` *for OpenAPI*, and this app has no OpenAPI."
-- line 95, row 5b: "Optional; changes the wire (Task 16)". It is done by Tasks 1-3 and 7 of this plan.
-- line 316: "an empty 403 for a member who may not, and an empty 404 …". Under D1 these become the fixed problem bodies.
-- Template note 18's "checks the `IResult`s in declaration order" and note 23's "pins an empty 404": read as
-  `ProblemDetails` and as the problem-body 404.
-Row 2's grounds stay true: the docs do show an `IResult` in a `Load` tuple. The house rule picks `ProblemDetails` anyway.
+It supersedes, in that plan: line 10 "in the documented `(IResult, Room?, Person)` shape"; line 15 "drop `IResult` for
+`[EmptyResponse]`" (widened, not reversed); line 187 "That includes which answers are empty."; lines 192-194 "`LoadAsync`
+returns an `IResult` first" and its two `(IResult, …)` shapes; line 197 "`Validate` … returns `IResult`"; line 200 "never
+returns a `null` `IResult` … a `null` *continues*" (a `null` `ProblemDetails` throws instead); line 206 "or the `IResult`";
+rows 5a/5b (lines 94-95) "Bodies that must not change keep `IResult`", the OpenAPI "Skill conflict", and Task 16 being
+optional; line 316 "an empty 403 … an empty 404"; note 18's "the `IResult`s" and note 23's "an empty 404".
 
-## Not verified
+## Task 1.0 brief (the spike)
 
-- Whether `AddProblemDetails()` would add `traceId` to the bodies. It is not registered today, and a test that pins the
-  exact body would catch it.
-- Whether a lone `Room?` from `Load` gets Wolverine's empty 404. That was not tried, so the plan does not rely on it.
+> **Goal.** Prove on WolverineFx.Http 6.64.0, before any rollout, that one HTTP middleware can load the caller once and
+> hand it to every authenticated endpoint. Audit A H1 found 43 hand calls to `session.LoadCallerAsync(user, ct)` in 41
+> files, plus a second read of the same `Person` after `OrgPersonHandler`.
+> **Where.** An **uncommitted** spike: a worktree from a freshly fetched `origin/dev`
+> (`git worktree add /home/jeff/source/porchlight-wt/spike-caller -b spike/caller-middleware origin/dev`). Never push it,
+> never PR it. Delete it after recording. Record the evidence in
+> `/home/jeff/source/porchlight/.superpowers/sdd/2026-11-16-idiom-cleanup-2/spike-caller-middleware.md`.
+> **Read first** and cite: `wolverine-handlers-middleware` ("Passing data from middleware to handlers", the HTTP
+> `AddMiddleware(type, chain => …)` predicate), `wolverine-http-fundamentals` ("Don't duplicate ... ceremony", the
+> `codegen-preview` box), `wolverine-observability-command-line-diagnostics`, `wolverine-http-return-types`. Also the
+> idiom gate's Block 1.
+> **Build** `Auth/CallerMiddleware.cs`:
+> `public static Task<Person> LoadAsync(ClaimsPrincipal user, IQuerySession session, CancellationToken ct) => session.LoadCallerAsync(user, ct);`
+> Register it in `Program.cs:374` next to the existing mapping:
+> `opts.AddMiddleware(typeof(CallerMiddleware), chain => !<allows anonymous>)`.
+> Convert three endpoints:
+> - `POST /api/agents` (CreateAgent): no loader; takes `[NotBody] Person caller`.
+> - `PUT /api/rooms/{roomId}/name` (RenameRoom): its `LoadAsync` takes the `Person` and returns
+>   `(ProblemDetails, Room?)`; `Validate` stays.
+> - `GET /api/threads/{threadId}/messages` (ReadMessages): its inline gate moves into a `LoadAsync`.
+> Leave `POST /api/rooms/{roomId}/archive` (ArchiveRoom) **untouched**. Its own loader still returns a `Person`.
+> **Answer each question with evidence**: quoted generated code from
+> `dotnet run --project src/Meshstead.Web -- wolverine-diagnostics codegen-preview --route "<VERB /route>"`, test output
+> or `QueryCounter` counts.
+> - **Q1, order.** The middleware's `LoadAsync` runs before the class's own `LoadAsync` and `Validate`, and only after
+>   authorization has passed.
+> - **Q2, one read.** The `Person` reaches the class's `LoadAsync`, its `Validate` and the method as one variable: one
+>   `Person` read in the chain, beside the authorization handler's.
+> - **Q3, anonymous routes.** The predicate keeps the middleware off all seven `[AllowAnonymous]` routes (quote the
+>   generated code for `POST /api/auth/signout` and `GET /api/setup/status`). Say where the predicate reads the attribute
+>   from: the method, the class, or the endpoint metadata.
+> - **Q4, coexistence.** With the middleware on, ArchiveRoom's own loader still returns a `Person`. Does the chain
+>   compile? Which `Person` does the method get? Or does codegen fail? The answer decides whether Task 1.2 can switch
+>   the middleware on before the rollout.
+> - **Q5, `[NotBody]`.** Is `[NotBody]` needed on a middleware-supplied `Person` in a chain with a body and in a
+>   bodyless one? Check by removing it and re-reading the codegen.
+> - **Q6, missing person.** For a signed-in principal whose `Person` is gone, give the status and body today and with
+>   the middleware. They must match.
+> - **Q7, whole app.** `dotnet run -- codegen test` passes with the middleware on, and the Static pre-generated mode
+>   still starts (`codegen write`, then `AssertAllPreGeneratedTypesExist`).
+> - **Q8, unit tests.** A gate unit test can call RenameRoom's new `LoadAsync(Person, …)` directly.
+> **Report.** For each question: PASS or FAIL with its evidence. Give the exact registration and predicate to use,
+> go/no-go for Task 1.2, any `// Idiom deviation` needed, and an Idiom section (skills read, shapes with skill and
+> section). Commit nothing to any branch that will be pushed.
