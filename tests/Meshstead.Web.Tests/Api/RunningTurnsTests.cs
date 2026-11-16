@@ -62,17 +62,19 @@ public class RunningTurnsTests(MeshsteadFixture f) : IAsyncLifetime
     public void a_listening_turn_is_not_running_before_its_first_call()
     {
         var listening = Running(mode: TurnMode.Optional);
-        RunningTurnView.For(listening, Settings, Now).ShouldNotBeNull("control: one call id and it is listed");
+        RunningTurnView.For(listening, Settings, Now).ShouldNotBeNull("control: one call id and it is listed").Listening.ShouldBeTrue();
+
+        // Between its calls (the first has finished, the next model call is running) a listening turn still runs: it has asked for a call.
+        listening.OpenCalls = [];
+        RunningTurnView.For(listening, Settings, Now).ShouldNotBeNull("a listening turn between its calls is still running");
 
         listening.CallIds = [];
-        listening.OpenCalls = [];
-
         RunningTurnView.For(listening, Settings, Now).ShouldBeNull();
         // The rule is for a listening turn only: a named turn is running before its first call.
         var named = Running();
         named.CallIds = [];
         named.OpenCalls = [];
-        RunningTurnView.For(named, Settings, Now).ShouldNotBeNull();
+        RunningTurnView.For(named, Settings, Now).ShouldNotBeNull().Listening.ShouldBeFalse();
     }
 
     [Theory]
@@ -230,9 +232,37 @@ public class RunningTurnsTests(MeshsteadFixture f) : IAsyncLifetime
 
         var running = await RunningAsync(fam.Jeff, fam.GThread);
 
-        // The chat names the running turn first and the parked one after it: the list is by start, not by where it was found.
+        // The chat's candidates come active-first (the held turn, then the parked one); the list is by start, so the parked (older) turn comes first.
         running.Select(r => r.TurnId).ShouldBe([parked, held]);
         running[0].StartedAt.ShouldBeLessThan(running[1].StartedAt);
+    }
+
+    [Fact]
+    public async Task a_chat_closed_since_the_gate_answers_as_one_that_is_gone()
+    {
+        var fam = await FamilyAsync();
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "held_tool", "{}")]));
+        f.Model.Reply = _ => "all done";
+        await PostAsync(fam.Jeff, fam.GThread, "@jules run it");
+        await f.Tools.Held.Gate.WaitForStartsAsync(1);
+
+        async Task<IReadOnlyList<RunningTurnView>?> GetAsync()
+        {
+            await using var q = f.Query();
+            return await ListRunningTurnsEndpoint.Get(fam.GThread, q, f.Host.Services.GetRequiredService<TurnSettings>(), f.Clock, CancellationToken.None);
+        }
+
+        (await GetAsync()).ShouldNotBeNull().ShouldHaveSingleItem("control: the open chat lists its turn");
+
+        // Closing a chat does not clear the turn that holds it, so only the closed check keeps its line off a deleted chat.
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var stream = await s.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
+            ThreadCloser.Close(stream, fam.Jeff, DateTimeOffset.UtcNow).ShouldBeTrue();
+            await s.SaveChangesAsync();
+        }
+
+        (await GetAsync()).ShouldBeNull();
     }
 
     [Fact]

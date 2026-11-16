@@ -29,12 +29,8 @@ public sealed record RunningTurnView(Guid TurnId, string Agent, bool Listening, 
         var listening = r.Mode == TurnMode.Optional;
         if (listening && r.CallIds.Count == 0) return null;
 
-        var tool = r.OpenCalls
-            .Select((call, position) => (call, position))
-            .Where(c => !c.call.AwaitingApproval)
-            .OrderBy(c => c.call.Step).ThenBy(c => c.position)
-            .Select(c => c.call.Tool)
-            .LastOrDefault();
+        // Open calls are kept in the order they were decided (by step, then position), so the latest is the last.
+        var tool = r.OpenCalls.LastOrDefault(c => !c.AwaitingApproval)?.Tool;
         return new RunningTurnView(r.Id, r.Agent, listening, startedAt, r.Step, tool);
     }
 
