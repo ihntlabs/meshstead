@@ -236,6 +236,12 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/threads/{threadId}/checkpoints/{turnId}/redo",           // RedoCheckpointEndpoint
         "POST /api/threads/{threadId}/checkpoints/{turnId}/undo",           // UndoCheckpointEndpoint
         "POST /api/threads/{threadId}/messages",                            // PostMessageEndpoint
+
+        // Task 1.3, Skills (every endpoint file in Meshstead.Web/Skills; SkillActAnswers and SkillChangeOp are helpers, not routes): the
+        // files' routes by intent.
+        "DELETE /api/skills/{skillId}",              // DeleteSkillEndpoint
+        "POST /api/skill-changes/{changeId}/undo",   // UndoSkillChangeEndpoint
+        "POST /api/skills/{skillId}/share",          // ShareSkillEndpoint
     ];
 
     private sealed record Mapped(HttpChain Chain, bool AnonymousByMetadata)
