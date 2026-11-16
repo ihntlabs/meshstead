@@ -1,9 +1,9 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
-using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Mvc;
+using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
 
@@ -52,18 +52,25 @@ internal static class CheckpointAnswers
         (await session.Query<Person>().Where(p => p.OrgId == org).ToListAsync(ct)).ToDictionary(p => p.Id, p => p.DisplayName);
 
     /// <summary>
-    /// Undo or redo, for a caller in the thread's room (404 otherwise). Which turns are still going (started, or waiting for
-    /// an approval) is read here, from their turn records, which the store may not read; the store asks once it holds the
-    /// workspace.
+    /// The refusal both endpoints answer after their gate, before anything is read for the undo: undo and redo change the
+    /// workspace, a write, and an archived room takes none (409, restore it first).
     /// </summary>
-    public static async Task<IResult> AnswerAsync(Guid threadId, Guid turnId, ClaimsPrincipal user, IQuerySession session,
+    public static ProblemDetails Writable(Room room) =>
+        room.Archived ? Refusals.Conflict(RoomAccess.ArchivedTitle) : WolverineContinue.NoProblems;
+
+    /// <summary>
+    /// Undo or redo, for a caller the endpoint's <c>LoadAsync</c> let in (in the thread's room) in a room <see cref="Writable"/> let
+    /// through. Which turns are still going (started, or waiting for an approval) is read here, from their turn records, which the
+    /// store may not read; the store asks once it holds the workspace. The 403 and 404 with no words of their own carry the fixed RFC
+    /// problem body, the same bytes as the gate's.
+    /// </summary>
+    // Idiom deviation: the verdict is decided inside the write (CheckpointStore, holding the workspace), so it cannot be a
+    // Validate/Load ProblemDetails, and from the endpoint method a ProblemDetails would answer 200 (skill wolverine-http-return-types,
+    // "Traps"). Default 2 of plan 2026-11-16-idiom-cleanup-2: keep IResult, with the shared refusal bytes for the bare 403/404
+    // (Refusals through TypedResults.Problem). The titled answers keep their bytes. The rest of this helper is audit A H5 (Tier 3).
+    public static async Task<IResult> AnswerAsync(Guid threadId, Guid turnId, Person caller, ConversationThread thread, IQuerySession session,
         CheckpointStore checkpoints, bool redo, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
-        if (await session.MemberThreadAsync(threadId, caller, ct) is not var (thread, room)) return Results.NotFound();
-        // Undo and redo change the workspace: a write, and an archived room takes none (restore it first).
-        if (room.Archived) return RoomAccess.ArchivedRefusal();
-
         RunningTurns running = async (turns, token) => turns.Count == 0
             ? new HashSet<Guid>()
             : (await session.LoadManyAsync<TurnRecord>(token, turns))
@@ -83,11 +90,11 @@ internal static class CheckpointAnswers
                 Problem(StatusCodes.Status403Forbidden, InTheWay(people, await NamesAsync(session, thread.OrgId, ct))),
             UndoOutcome.NotAllowed => answer.Message is { } why
                 ? Problem(StatusCodes.Status403Forbidden, why)
-                : Results.StatusCode(StatusCodes.Status403Forbidden),
+                : TypedResults.Problem(Refusals.Forbidden()),
             UndoOutcome.Busy => Problem(StatusCodes.Status409Conflict, await BusyTitleAsync(answer.Blocker, session, thread.OrgId, ct)),
             UndoOutcome.Gone => Problem(StatusCodes.Status410Gone, answer.Message ?? Gone),
             UndoOutcome.Unavailable => Problem(StatusCodes.Status503ServiceUnavailable, answer.Message ?? SandboxClient.CantBeReached),
-            _ => Results.NotFound(),
+            _ => TypedResults.Problem(Refusals.NotFound()),
         };
     }
 

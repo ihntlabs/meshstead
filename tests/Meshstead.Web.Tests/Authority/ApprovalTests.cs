@@ -58,6 +58,18 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         return r.Context.Response.StatusCode;
     }
 
+    /// <summary>As <see cref="DecideAsync"/>, with the answer's body: a refusal's bytes are pinned, not only its status.</summary>
+    private async Task<(int Status, string Body)> DecideWithBodyAsync(Guid person, Guid thread, ApprovalRequested a, string verb)
+    {
+        (int, string) answer = (0, "");
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+        {
+            var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Post.Url(Url(thread, a, verb)); s.IgnoreStatusCode(); });
+            answer = (r.Context.Response.StatusCode, await r.ReadAsTextAsync());
+        }));
+        return answer;
+    }
+
     private async Task<(int Status, List<JsonElement> Cards)> ListAsync(Guid person, Guid thread)
     {
         var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Get.Url($"/api/threads/{thread}/approvals"); s.IgnoreStatusCode(); });
@@ -172,7 +184,8 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         jeffs.GetProperty("canDeny").GetBoolean().ShouldBeTrue();
         jeffs.GetProperty("target").GetString().ShouldBe("person");
 
-        (await DecideAsync(fam.Jeff, fam.GThread, asked, "grant")).ShouldBe(403);
+        // Decided under the thread's lock: the shared refusal bytes, the same as a Load's 403.
+        (await DecideWithBodyAsync(fam.Jeff, fam.GThread, asked, "grant")).ShouldBe((403, ProblemBodies.Forbidden));
         Tools.Danger.Runs.ShouldBe(0);
         (await PendingAsync(fam.GThread)).ShouldHaveSingleItem();
 
@@ -201,13 +214,16 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
 
         // An admin who is not in the room never sees it.
         (await ListAsync(dee, fam.GThread)).Status.ShouldBe(404);
-        (await DecideAsync(dee, fam.GThread, asked, "deny")).ShouldBe(404);
+        // Refused at the gate, before the lock: the fixed RFC body.
+        (await DecideWithBodyAsync(dee, fam.GThread, asked, "deny")).ShouldBe((404, ProblemBodies.NotFound));
 
         // Then the rule: health notes are Amanda's alone. The card quotes them, so Jeff can no longer see it.
         await HealthWallAsync(fam.Jeff, fam.Amanda);
 
         (await ListAsync(fam.Jeff, fam.GThread)).ShouldSatisfyAllConditions(r => r.Status.ShouldBe(200), r => r.Cards.ShouldBeEmpty());
-        (await DecideAsync(fam.Jeff, fam.GThread, asked, "deny")).ShouldBe(404);
+        // Jeff is in the room, so the gate lets him in: the card he may not see is refused under the lock, with the same bytes as the
+        // gate's 404 (nothing tells a card he may not see from one that is not there).
+        (await DecideWithBodyAsync(fam.Jeff, fam.GThread, asked, "deny")).ShouldBe((404, ProblemBodies.NotFound));
         (await DecideAsync(fam.Jeff, fam.GThread, asked, "grant")).ShouldBe(404);
         (await PendingAsync(fam.GThread)).ShouldHaveSingleItem();
         (await ListAsync(fam.Amanda, fam.GThread)).Cards.ShouldHaveSingleItem().GetProperty("canApprove").GetBoolean().ShouldBeTrue();
