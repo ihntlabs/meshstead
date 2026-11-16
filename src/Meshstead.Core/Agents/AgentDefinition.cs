@@ -32,6 +32,9 @@ public sealed class AgentDefinition
     /// </summary>
     public string Role { get; set; } = "";
 
+    /// <summary>Whether this agent does not review its conversations to improve its skills. Off (reviewing) unless an admin turns it off.</summary>
+    public bool SkillReviewOff { get; set; }
+
     public const int MaxRoleLength = 160;
     /// <summary>The longest a display name may be: an agent's, and (as <c>Names.MaxLength</c> in the web project) a room's, a person's or an org's.</summary>
     public const int MaxNameLength = 100;
