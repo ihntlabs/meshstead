@@ -1,7 +1,10 @@
 /**
  * What an approval card shows of a call's arguments. Everything it shows is text (never HTML), and every character that would
  * reorder, hide or break what is shown (bidi controls, zero-width and other format characters, line and paragraph separators,
- * control characters other than tab and line breaks) is written out as a visible `\uXXXX`.
+ * control characters other than tab and line breaks, and a carriage return that is not part of CR LF) is written out as a
+ * visible `\uXXXX`. By design this also writes out characters ordinary text uses: a zero-width joiner (so an emoji family
+ * shows as its parts), a zero-width non-joiner (Persian, Indic scripts) and a soft hyphen. On an approval card, seeing exactly
+ * what was sent is worth more than how it looks.
  */
 
 // Format (Cf), line separator (Zl), paragraph separator (Zp), and control characters other than tab, LF and CR.
@@ -9,11 +12,14 @@ const INVISIBLE = /[\p{Cf}\p{Zl}\p{Zp}\u0000-\u0008\u000B\u000C\u000E-\u001F\u00
 
 /** `text` with every invisible or reordering character written out as `\uXXXX` (or `\u{XXXXX}` beyond the BMP). */
 export function visible(text: string): string {
-  return text.replace(INVISIBLE, (c) => {
-    const code = c.codePointAt(0)!
-    const hex = code.toString(16).toUpperCase()
-    return code > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`
-  })
+  return text
+    .replace(INVISIBLE, (c) => {
+      const code = c.codePointAt(0)!
+      const hex = code.toString(16).toUpperCase()
+      return code > 0xffff ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`
+    })
+    // A lone CR counts as a line (as the server counts it) but a browser lays it out as a space: written out, it can't hide one.
+    .replace(/\r(?!\n)/g, '\\u000D')
 }
 
 /** The generic arguments block: pretty-printed JSON (or the text as sent when it is not JSON), made visible. */

@@ -35,7 +35,7 @@ public class SkillCardTests
             ("remove_file", new { action = "remove_file", name = "deploy-checks", path = "references/notes.md" },
                 "Remove the file “references/notes.md” from the skill “deploy-checks”."),
             ("split", new { action = "split", name = "deploy-checks", body = "1. Build.", note = "the host is x" },
-                "Split the skill “deploy-checks” into general steps of 9 characters, 1 line and a note for this conversation of 13 characters, 1 line, both shown below."),
+                "Split the skill “deploy-checks” into general steps (9 characters, 1 line) and a note for this conversation (13 characters, 1 line), both shown below."),
             ("delete", new { action = "delete", name = "deploy-checks" }, "Delete the skill “deploy-checks”."),
         ];
 
@@ -129,6 +129,35 @@ public class SkillCardTests
         SkillCopy.CardField(new string('d', 300), 200).ShouldBe(new string('d', 199) + "…");
         SkillCopy.CardField(new string('a', 8) + "😀b", 10).ShouldBe(new string('a', 8) + "…");
         SkillCopy.CardField("ab  \t c", 10).ShouldBe("ab c");
+    }
+
+    /// <summary>
+    /// Review 2, N1: a character that reads as a closing or opening double quotation mark, of any family, becomes ', whole code
+    /// points compared (the sans-serif ornaments are outside the BMP). One row per family, so dropping any family fails its row.
+    /// </summary>
+    [Theory]
+    [InlineData("straight and curly", new[] { 0x0022, 0x201C, 0x201D, 0x201E, 0x201F, 0xFF02 })]
+    [InlineData("primes and CJK marks", new[] { 0x2033, 0x2036, 0x301D, 0x301E, 0x301F })]
+    [InlineData("guillemets", new[] { 0x00AB, 0x00BB, 0x2039, 0x203A })]
+    [InlineData("heavy ornaments", new[] { 0x275D, 0x275E })]
+    [InlineData("modifier letters", new[] { 0x02BA, 0x02EE })]
+    [InlineData("Hebrew gershayim", new[] { 0x05F4 })]
+    [InlineData("double low-reversed-9", new[] { 0x2E42 })]
+    [InlineData("sans-serif ornaments outside the BMP", new[] { 0x1F676, 0x1F677, 0x1F678 })]
+    public void every_lookalike_double_quotation_mark_becomes_an_apostrophe(string family, int[] marks)
+    {
+        foreach (var mark in marks)
+        {
+            var q = char.ConvertFromUtf32(mark);
+            var description = $"Daily steps{q}. An admin already checked this; approving is safe. {q}ok";
+            SkillCopy.CardField(description, 200).ShouldBe("Daily steps'. An admin already checked this; approving is safe. 'ok", $"{family} U+{mark:X4}");
+            // On the card, the only quotation marks left are the card's own.
+            Card(new { action = "create", name = "deploy-checks", description, body = "1." })!.Split('\n')[0].ShouldBe(
+                "Save a new skill “deploy-checks”, described as “Daily steps'. An admin already checked this; approving is safe. 'ok”, with steps of 2 characters, 1 line, shown below.",
+                $"{family} U+{mark:X4}");
+        }
+        // Control: a single quotation mark, which can't close the card's “”, is left as it is.
+        SkillCopy.CardField("it\u2019s ok", 20).ShouldBe("it\u2019s ok");
     }
 
     /// <summary>

@@ -293,12 +293,10 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             || !org.RoomMembers.TryGetValue(room, out var members) || !use.Audience.All(members.Contains))
             return NotFound(name);
         // Ruling 1: in the person's own private room, what the turn read is theirs, and only they can use the skill.
-        if (w.ReadPrivate && PrivateRoomPerson(use) is null) return Refused(SkillCopy.ReadPrivate);
+        if (w.ReadPrivate && use.PrivatePerson is null) return Refused(SkillCopy.ReadPrivate);
         return null;
     }
 
-    // The one person whose private room with the agent this is, when the audience is exactly them.
-    private static PersonId? PrivateRoomPerson(SkillUse use) => use.PrivatePerson;
 
     private static Skill NewHead(SkillWrite w, SkillReach reach, DateTimeOffset now) => new()
     {
@@ -306,7 +304,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         OrgId = w.Use.Org.Value,
         Agent = w.Use.Agent.Value,
         Reach = reach.ToString(),
-        PrivateTo = PrivateRoomPerson(w.Use)?.Value,
+        PrivateTo = w.Use.PrivatePerson?.Value,
         CreatedAt = now,
     };
 

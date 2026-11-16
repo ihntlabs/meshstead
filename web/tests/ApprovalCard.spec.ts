@@ -235,6 +235,16 @@ describe('ApprovalCard', () => {
     expect(visible('a\tb\nc')).toBe('a\tb\nc')
   })
 
+  it('a_lone_carriage_return_is_written_out_and_still_counted_as_a_line', () => {
+    // Laid out as a space by the browser, it would show two steps as one line while the size says two.
+    expect(visible('1. Build.\r2. Ship.')).toBe('1. Build.\\u000D2. Ship.')
+    expect(textSize('1. Build.\r2. Ship.')).toBe('18 characters, 2 lines')
+    const w = mount(ApprovalCard, { props: { approval: skillCard({ action: 'create', name: 'x', description: 'd', body: '1. Build.\r2. Ship.' }), agentName: 'Helper' } })
+    expect(w.get('[data-skill-text="body"] pre').text()).toBe('1. Build.\\u000D2. Ship.')
+    // Control: CR LF is one line break, kept as it is.
+    expect(visible('a\r\nb')).toBe('a\r\nb')
+  })
+
   it('a_size_counts_as_the_server_does', () => {
     expect(textSize('')).toBe('0 characters, 0 lines')
     expect(textSize('\u{1F600}')).toBe('1 character, 1 line')
