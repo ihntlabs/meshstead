@@ -532,7 +532,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         "find-many", "read-private", "shared-elsewhere", "action-missing", "action-unknown", "not-json", "needs-create", "needs-write-file",
         "needs-remove-file", "needs-split", "needs-name", "patch-needs", "find-needs-replace", "not-both", "replace-needs-find",
         "no-such-file", "view-no-such-file", "view-not-found", "changed", "outside", "lone-surrogate", "view-lone-surrogate", "note",
-        "note-text", "patch-no-change", "name-unusable");
+        "note-text", "patch-no-change", "name-unusable", "raw-lone-surrogate", "view-raw-lone-surrogate", "null-arguments", "view-null-arguments");
 
     [Theory]
     [MemberData(nameof(Refusals))]
@@ -547,6 +547,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         var view = Use(w.Org, Agent, w.PrivateA, w.MemberA);
         string? json = null;
         string? viewJson = null;
+        var viewNull = false;
         string expected;
         switch (row)
         {
@@ -686,6 +687,23 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
                 json = """{"action":"create","name":"new-steps","description":"d","body":"x\ud800y"}""";
                 expected = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
                 break;
+            case "raw-lone-surrogate":
+                // Not the escape but the character itself: half of a pair in the .NET string, which can't be read as UTF-8.
+                json = "{\"action\":\"create\",\"name\":\"new-steps\",\"description\":\"d\",\"body\":\"x\uD800y\"}";
+                expected = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
+                break;
+            case "view-raw-lone-surrogate":
+                viewJson = "{\"name\":\"x\uD800\"}";
+                expected = "There is no skill named '' here. The skills you can use are listed under \"Skills\"; to save a new one, call skill_manage with \"create\".";
+                break;
+            case "null-arguments":
+                json = null;
+                expected = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
+                break;
+            case "view-null-arguments":
+                viewNull = true;
+                expected = "There is no skill named '' here. The skills you can use are listed under \"Skills\"; to save a new one, call skill_manage with \"create\".";
+                break;
             case "view-lone-surrogate":
                 viewJson = """{"name":"x\ud800"}""";
                 expected = "There is no skill named '' here. The skills you can use are listed under \"Skills\"; to save a new one, call skill_manage with \"create\".";
@@ -714,7 +732,9 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         }
         var before = (await VersionsAsync()).Count;
 
-        var answer = viewJson is not null ? await ViewAsync(view, viewJson) : await ManageAsync(write, json!);
+        var answer = viewNull ? await ViewAsync(view, null!)
+            : viewJson is not null ? await ViewAsync(view, viewJson)
+            : await ManageAsync(write, json!);
 
         answer.Ok.ShouldBeFalse();
         answer.Text.ShouldBe(expected);
@@ -950,6 +970,31 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         versions.Last().Kind.ShouldBe(SkillChangeKind.Deleted);
         versions.Last().Findings.ShouldBe(versions[0].Findings);
         (await HeadAsync(emailed.Id)).FindingKinds.ShouldBe([SpecificKind.Email]);
+
+        // A person's name is found only with the org's names, which a delete does not read: so its findings must be the copy.
+        var named = (await CreateAsync(write, "ask-first", body: "Ask Member A before you start.")).Skill!;
+        named.FindingKinds.ShouldBe([SpecificKind.PersonName]);
+        await WithStoreAsync(s => s.DeleteAsync(write, "ask-first", CancellationToken.None));
+        var namedVersions = await VersionsAsync(named.Id);
+        namedVersions.Last().Findings.ShouldBe([new SpecificFinding(SpecificKind.PersonName, "body")]);
+        (await HeadAsync(named.Id)).FindingKinds.ShouldBe([SpecificKind.PersonName]);
+    }
+
+    [Fact]
+    public async Task a_failed_write_leaves_nothing_for_a_later_save_of_the_same_session()
+    {
+        var w = await f.SkillWorldAsync();
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<SkillStore>();
+        var session = scope.ServiceProvider.GetRequiredService<IDocumentSession>();
+        f.CommitFailure.ArmInsert(d => d is Skill);
+        await Should.ThrowAsync<Exception>(() => store.CreateAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks", "d", "b", CancellationToken.None));
+        f.CommitFailure.Disarm();
+
+        // The same scope's session saved again (as a handler or middleware may) writes nothing the failed write staged.
+        await session.SaveChangesAsync();
+        (await SkillsAsync()).ShouldBeEmpty();
+        (await VersionsAsync()).ShouldBeEmpty();
     }
 
     [Fact]
