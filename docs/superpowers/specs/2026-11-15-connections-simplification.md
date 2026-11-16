@@ -6,6 +6,14 @@ there a step back we need to take?" **Yes.** This proposal replaces the permissi
 `2026-11-15-connections-and-secrets-design.md`, `…-member-grants-design.md` and `…-agent-mailbox-design.md`.
 Owner rulings stand: one person owns a connection; the model never holds a secret; the human is accountable.
 
+
+## Decisions (Jeff, 2026-11-15)
+
+- **Adopted.** This document is the direction; the three earlier specs are archived reference.
+- **Fastmail first.** Release 1 is mail on Fastmail with an app password (IMAP/SMTP, or JMAP if simpler to build and test; decide in the release-1 plan). Gmail with OAuth (using the owner's own Google project) and Calendar follow in release 2 or later.
+- **Six floors agreed** (section 4). A card tap approves a follow-up (`schedule_followup`); no passkey step-up in v1.
+- The Google spike S1 is not urgent while Fastmail comes first; start it when release 2 is planned.
+
 ## 1. The answer: the approval card we already have is the permission model
 
 Checked against `origin/dev` a22fd57. Meshstead already ships the mechanism.

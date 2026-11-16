@@ -1,5 +1,7 @@
 # Meshstead: per-person connections and secrets (design)
 
+> **ARCHIVED REFERENCE (2026-11-15).** Superseded by `2026-11-15-connections-simplification.md`, which Jeff adopted: the existing approval card is the v1 permission model and only six floors are non-negotiable. This document is kept for its threat analysis and review history; do not plan from it.
+
 Status: revision 7, 2026-11-15 (owner's second round: task send authorizations, §5b): the **core spec** (milestones C0–C4, plus the C6–C7 credentialed runs it
 gates), after design reviews 1–3 (`.superpowers/design-review-{1,2,3}.md`). Review 3 cleared C0–C2 for
 planning once R3-I1 was fixed (it is, §12). Two parts that are not ready moved to their own specs, each
