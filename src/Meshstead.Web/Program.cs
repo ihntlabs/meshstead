@@ -13,6 +13,7 @@ using Marten.Schema;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.AspNetCore.Identity;
 using Npgsql;
+using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.Identity;
 using Meshstead.Orgs;
@@ -188,7 +189,13 @@ builder.Services.AddMarten(sp =>
         // A deleted room's record: ids, times and counts only, never a name. Kept; a retry finds what is left of the room by it.
         // Two closing steps at once must not write over each other's counts: the loser rolls back and finds it complete.
         opts.Schema.For<RoomDeletion>().Index(d => d.OrgId).UseOptimisticConcurrency(true);
+        // Idiom deviation: marten-advanced-indexes-and-query-optimization says a computed index does not work on a DateTimeOffset
+        // and to use .Duplicate(). On Marten 9.59.0 it does: this is a computed index on mt_immutable_timestamptz(data ->> 'At'),
+        // and the usage report's `c.At >= since` is generated against that same expression, so Postgres plans it on the index
+        // (IndexUsageTests pins it). .Duplicate() would add a column and rewrite every row to backfill it, for nothing.
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
+        // Read on every turn step (the org's agents by name); a computed index, as for Person.OrgId above.
+        opts.Schema.For<AgentDefinition>().Index(a => a.OrgId);
         opts.Schema.For<ThreadSummaryRecord>().Index(s => s.ThreadId);
         opts.Schema.For<ToolRun>();
         // A file shared into a chat: loaded by id, listed by thread, counted by turn. Read only through ChatArtifactStore.

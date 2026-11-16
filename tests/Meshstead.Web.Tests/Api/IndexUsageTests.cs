@@ -1,0 +1,57 @@
+using Marten;
+using Meshstead.Agents;
+using Meshstead.Rooms;
+using Npgsql;
+
+namespace Meshstead.Web.Tests.Api;
+
+/// <summary>
+/// The two indexes Program.cs declares for queries that run often: the usage report's time window over provider calls, and an
+/// org's agents (read on every turn step). Each test takes the SQL Marten really generates for the query and has Postgres
+/// plan it with sequential scans disabled, so a plan that does not use the index is the index being unusable for that SQL
+/// (a table this small would otherwise always be scanned, whatever indexes exist).
+/// </summary>
+[Collection("meshstead")]
+public class IndexUsageTests(MeshsteadFixture f)
+{
+    [Fact]
+    public async Task the_usage_reports_time_window_over_provider_calls_is_planned_on_the_time_index()
+    {
+        await using var q = f.Host.DocumentStore().QuerySession();
+        var since = DateTimeOffset.UtcNow.AddDays(-30);
+
+        // The query of AdminUsageEndpoint.Get.
+        var plan = await PlanAsync(q.Query<ProviderCallRecord>().Where(c => c.At >= since).ToCommand());
+
+        plan.ShouldMatch(IndexScanOn("mt_doc_providercallrecord_idx_at"), plan);
+    }
+
+    [Fact]
+    public async Task an_orgs_agents_are_planned_on_the_org_index()
+    {
+        await using var q = f.Host.DocumentStore().QuerySession();
+        var org = Guid.NewGuid();
+
+        // The query TurnLoader, RunTurnHandler and CheckTurnHandler run every step.
+        var plan = await PlanAsync(q.Query<AgentDefinition>().Where(a => a.OrgId == org).ToCommand());
+
+        plan.ShouldMatch(IndexScanOn("mt_doc_agentdefinition_idx_org_id"), plan);
+    }
+
+    /// <summary>An index scan or a bitmap index scan on the index (<c>Index Scan using x on t</c>, <c>Bitmap Index Scan on x</c>).</summary>
+    private static string IndexScanOn(string index) => $@"Index Scan (using|on) {index}\b";
+
+    private async Task<string> PlanAsync(NpgsqlCommand query)
+    {
+        await using var connection = new NpgsqlConnection(f.ConnectionString);
+        await connection.OpenAsync();
+        await using (var off = new NpgsqlCommand("set enable_seqscan = off", connection)) await off.ExecuteNonQueryAsync();
+        query.Connection = connection;
+        query.CommandText = "explain " + query.CommandText;
+        var lines = new List<string>();
+        await using var reader = await query.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) lines.Add(reader.GetString(0));
+        lines.ShouldNotBeEmpty("EXPLAIN returned no plan, so a missing index could not show");
+        return string.Join('\n', lines);
+    }
+}
