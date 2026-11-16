@@ -104,7 +104,7 @@ helpers stay until Task 1.4, so the build and every route keep working.
   public static bool AppliesTo(HttpChain chain) =>
       !IsAnonymous(chain)                                   // chain.HasAttribute<AllowAnonymousAttribute>(): method or class
       && TakesTheCaller(chain)                              // the method, or a Before*/Load*/Validate* of its class, has a Person parameter
-      && !SuppliesItsOwnCaller(chain.Method.HandlerType);   // rollout bridge: no Before*/Load*/Validate* returns a Person (bare, Task/ValueTask, tuple)
+      && !SuppliesItsOwnCaller(chain);                      // rollout bridge: no before-method of its class returns a Person (bare, Task/ValueTask, tuple)
   ```
   With the bridge, Task 1.2 changes **no** generated chain (all 95 files byte-identical before and after; the middleware is
   on none), and each file picks the middleware up when Task 1.3 converts it, with no edit to `Program.cs`.
@@ -120,6 +120,17 @@ helpers stay until Task 1.4, so the build and every route keep working.
   what the class's own loaders return, so they gain a rule: every `Person` an HTTP endpoint takes carries `[NotBody]`
   (with a fixture that proves the rule reports a missing one). Its `Loaded` now drops `ProblemDetails` as it drops
   `IResult`.
+- **`[NotBody]` does not fail closed** (review 1 of Task 1.2). A chain that takes a `[NotBody] Person` that nothing
+  supplies (the predicate left it out, or the route is anonymous) compiles, passes `codegen test`, starts and **runs with a
+  blank caller**: Wolverine generates `var person = new Meshstead.Orgs.Person();` (empty `Id` and `OrgId`, role Member).
+  What stands between a converted endpoint and that blank caller is the predicate and three guards in
+  `CallerMiddlewareTests`, read from Wolverine's own view of each chain rather than the predicate's reflection: no route
+  anonymous by endpoint metadata takes a `Person`; every chain whose woven calls or method take a `Person` has a woven call
+  that creates one (the middleware, or its own loader); and no generated chain contains `new Meshstead.Orgs.Person()`
+  (generated in a private host with JasperFx's `DynamicCodeBuilder`, since the shared host generates lazily). Each has a
+  fixture control that proves it can fail. The predicate finds before-methods as Wolverine does,
+  `MiddlewarePolicy.FilterMethods<WolverineBeforeAttribute>(chain, type.GetMethods(), MiddlewarePolicy.BeforeMethodNames)`,
+  so `[WolverineBefore]` methods count and `[WolverineIgnore]` or messaging-scoped ones do not.
 - `Refusals.cs`: `NotFound()`, `Forbidden()`, `Conflict(title)`, `BadRequest(title)`. Each returns a **new**
   `ProblemDetails` with `Status` set.
 - In `RoomAccess`, new gates that take the middleware's `Person` and return `ProblemDetails` first:
@@ -148,6 +159,11 @@ and Opus for Chat (the D2 files). Full proofs for each gate row. Each file is to
 (a) its hand `LoadCallerAsync` gives way to `[NotBody] Person caller`; (b) its inline gate moves into a `LoadAsync`
 that uses the Task 1.2 gate; (c) its `IResult` becomes the defaulted shape (classes A/B/C above). The D files get
 their comment and the shared refusal bytes.
+- **Before running the tests**, add each converted route to `CallerMiddlewareTests.Converted` by intent (from the files
+  the PR converts), never by copying what a failure printed: the list is the record of the PR's reach. Each folder PR also
+  adds **one request-level test** that shows the caller arrives on a converted route (for example, the owner's rename
+  passes and a member's answers 403 with `ProblemBodies.Forbidden`): until then nothing proves the registration line in
+  `Program.cs` at request level (deleting it survives every Task 1.2 test, because no chain carries the middleware yet).
 - Rewrite the folder's C pins to the exact-body constants, and add a refusal row for every read moved into `LoadAsync`.
   Keep `LoadAsync` declared before `Validate` (template note 18).
 - Skills: as for Task 1.2, plus `wolverine-http-marten-integration` for the stream endpoints. Mutations per folder:
