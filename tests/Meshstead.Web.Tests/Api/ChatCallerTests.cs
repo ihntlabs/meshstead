@@ -166,20 +166,24 @@ public class ChatCallerTests(MeshsteadFixture f) : IAsyncLifetime
     };
 
     /// <summary>
-    /// The four writes whose verdict is decided under a lock gate in their <c>LoadAsync</c> now: someone outside the room gets the
-    /// fixed 404 from the gate, and someone in it who names no card or checkpoint gets the same bytes from inside the write.
+    /// The four writes whose verdict is decided under a lock answer every 404 with the same bytes: someone outside the room, and someone
+    /// in it who names no card or checkpoint (refused inside the write). This pins the bytes, not where the refusal comes from: with the
+    /// gate removed, an outsider would reach the write, name nothing there, and get the same 404. That the gate itself refuses is proved
+    /// by <see cref="an_outsider_is_refused_a_grant_or_deny_without_waiting_for_the_chats_lock"/> (grant, deny: no lock is asked for) and
+    /// <see cref="in_an_archived_room_an_undo_is_refused_to_an_outsider_as_not_there_and_to_a_member_as_archived"/> (undo, redo: the gate
+    /// answers before the archive check).
     /// </summary>
     [Theory]
     [InlineData(Act.Grant)]
     [InlineData(Act.Deny)]
     [InlineData(Act.Undo)]
     [InlineData(Act.Redo)]
-    public async Task a_write_decided_under_a_lock_refuses_an_outsider_at_its_gate_and_a_member_inside_it_with_the_same_404(Act act)
+    public async Task a_write_decided_under_a_lock_refuses_an_outsider_and_a_member_naming_nothing_with_the_same_404(Act act)
     {
         var org = await OrgAsync();
 
-        await ShouldBeTheFixedRefusalAsync(await PostAsync(org.Outsider, Url(act, org.Fam.GThread)), 404, "someone outside the room, at the gate");
-        await ShouldBeTheFixedRefusalAsync(await PostAsync(org.OtherAdmin, Url(act, org.Fam.GThread)), 404, "an admin outside the room, at the gate");
+        await ShouldBeTheFixedRefusalAsync(await PostAsync(org.Outsider, Url(act, org.Fam.GThread)), 404, "someone outside the room");
+        await ShouldBeTheFixedRefusalAsync(await PostAsync(org.OtherAdmin, Url(act, org.Fam.GThread)), 404, "an admin outside the room");
         await ShouldBeTheFixedRefusalAsync(await PostAsync(org.Fam.Amanda, Url(act, org.Fam.GThread)), 404, "a member naming nothing, inside the write");
     }
 

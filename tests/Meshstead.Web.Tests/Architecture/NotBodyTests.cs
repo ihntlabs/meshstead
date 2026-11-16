@@ -157,7 +157,9 @@ public class NotBodyTests
     /// <summary>
     /// Every parameter of a before-method of <paramref name="types"/> whose type a <c>[Wolverine*]</c> method of the same class has
     /// Wolverine load for it (a parameter carrying a <see cref="WolverineParameterAttribute"/>: <c>[WriteAggregate]</c>,
-    /// <c>[Entity]</c> and their kin), as "Type.Method(Type name)", and whether it carries <see cref="NotBodyAttribute"/>.
+    /// <c>[Entity]</c> and their kin), as "Type.Method(Type name)", and whether it carries <see cref="NotBodyAttribute"/>. A parameter that
+    /// carries a <see cref="WolverineParameterAttribute"/> of its own (an <c>[Entity]</c> on the Validate's own parameter, as PutProvider
+    /// and DeleteProvider have) names its own binding source, so it cannot be taken for the body and is not listed.
     /// </summary>
     private static List<(string Name, bool Marked)> AttributeLoadedTaken(IEnumerable<Type> types) => types
         .SelectMany(t =>
@@ -167,15 +169,20 @@ public class NotBodyTests
                 .SelectMany(m => m.GetParameters()).Where(p => p.GetCustomAttribute<WolverineParameterAttribute>(inherit: true) is not null)
                 .Select(p => p.ParameterType).ToHashSet();
             return methods.Where(m => MiddlewarePolicy.BeforeMethodNames.Contains(m.Name) || m.GetCustomAttribute<WolverineBeforeAttribute>() is not null)
-                .SelectMany(m => m.GetParameters().Where(p => loaded.Contains(p.ParameterType))
+                .SelectMany(m => m.GetParameters()
+                    .Where(p => loaded.Contains(p.ParameterType) && p.GetCustomAttribute<WolverineParameterAttribute>(inherit: true) is null)
                     .Select(p => ($"{t.Name}.{m.Name}({p.ParameterType.Name} {p.Name})", p.GetCustomAttribute<NotBodyAttribute>() is not null)));
         })
         .ToList();
 
-    /// <summary>The shape the rule below must catch: an aggregate the method has Wolverine load, taken again by a Validate without <see cref="NotBodyAttribute"/>.</summary>
+    /// <summary>
+    /// The shape the rule below must catch: an aggregate the method has Wolverine load, taken again by a Validate without
+    /// <see cref="NotBodyAttribute"/>; and the shape it must pass: a before-method whose own parameter names its source.
+    /// </summary>
     public static class UnmarkedAggregateFixture
     {
         public static ProblemDetails Validate(StandingApprovalRule? rule) => WolverineContinue.NoProblems;
+        [WolverineBefore] public static void Check([Wolverine.Marten.WriteAggregate("ruleId", Required = false)] StandingApprovalRule? rule) { }
         [WolverineDelete("/fixture/aggregate/{ruleId}")]
         public static void Delete(Guid ruleId, [Wolverine.Marten.WriteAggregate("ruleId", Required = false)] StandingApprovalRule? rule) { }
     }
@@ -190,14 +197,18 @@ public class NotBodyTests
     {
         var taken = AttributeLoadedTaken(HttpTypes);
         taken.Select(t => t.Name).ShouldContain("RevokeStandingApprovalEndpoint.Validate(StandingApprovalRule rule)", "control: the revoke's Validate was found");
+        // Control, both ways: the fixture's unmarked Validate is reported, and its Check, whose parameter names its own source, is not.
         AttributeLoadedTaken([typeof(UnmarkedAggregateFixture)]).ShouldBe([("UnmarkedAggregateFixture.Validate(StandingApprovalRule rule)", false)]);
 
-        // Found by this rule when Task 1.3's Chat PR added it, in the Admin folder, which that folder's PR converts (adding [NotBody]
-        // here would change Admin chains in the Chat PR). Both work today: PutProvider's chain has a body type of its own, and the
-        // DELETE's generated code hands Validate the [Entity] load. The list is exact: a new unmarked one, or one of these marked, fails.
-        string[] admin = ["DeleteProviderEndpoint.ValidateAsync(StoredProvider existing)", "PutProviderEndpoint.Validate(StoredProvider existing)"];
-        taken.Where(t => !t.Marked).Select(t => t.Name).Order(StringComparer.Ordinal).ToList().ShouldBe(admin, ignoreOrder: false,
-            customMessage: "A value the endpoint method has Wolverine load must be taken with [NotBody] by a before-method (update the Admin list when that folder is converted):\n");
+        // PutProvider's and DeleteProvider's Validate take the [Entity] value with an [Entity] of their own: a binding source, not listed.
+        foreach (var validate in new[] { typeof(PutProviderEndpoint).GetMethod("Validate")!, typeof(DeleteProviderEndpoint).GetMethod("ValidateAsync")! })
+            validate.GetParameters().Single(p => p.ParameterType == typeof(Meshstead.Providers.StoredProvider))
+                .GetCustomAttribute<WolverineParameterAttribute>(inherit: true).ShouldNotBeNull($"control: {validate.DeclaringType!.Name}.{validate.Name} names its own source");
+        taken.Select(t => t.Name).ShouldNotContain(n => n.StartsWith("PutProviderEndpoint.", StringComparison.Ordinal) || n.StartsWith("DeleteProviderEndpoint.", StringComparison.Ordinal),
+            "a parameter that names its own source is not the rule's");
+
+        taken.Where(t => !t.Marked).Select(t => t.Name).ToList().ShouldBeEmpty(
+            "A value the endpoint method has Wolverine load must be taken with [NotBody] by a before-method, or name its own source:\n");
     }
 
     /// <summary>The shape the rule below must catch: a caller taken without <see cref="NotBodyAttribute"/>, in a loader, a <c>[WolverineBefore]</c> and the method.</summary>

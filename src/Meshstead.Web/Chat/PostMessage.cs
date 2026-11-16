@@ -43,10 +43,12 @@ public static class PostMessageEndpoint
     /// the lock. 202 with <see cref="MessageAccepted"/> and the chat's messages as its <c>Location</c>.
     /// </summary>
     // Idiom deviation: the verdict is decided inside the write, under the chat's lock: whether the chat is still open is only known
-    // once the lock is held and the stream read, so the 404 cannot be a Validate/Load ProblemDetails (from this method it would answer
-    // 200 and send the cascade, skill wolverine-http-return-types "Traps"), and the status is not a constant, so not an AcceptResponse.
-    // Default 2 of plan 2026-11-16-idiom-cleanup-2: keep IResult, with the shared refusal bytes (Refusals.NotFound through
-    // TypedResults.Problem, byte-identical to the gate's 404). The 202 is the concrete TypedResults.Accepted it always was.
+    // once the lock is held and the stream read. Under default 2 of plan 2026-11-16-idiom-cleanup-2 that 404 stays in this method
+    // rather than in a Validate/Load ProblemDetails (a later before-method that took the exclusive lock could return one; today the lock
+    // is taken here, after the gate). From this method a ProblemDetails would answer 200 and send the cascade (skill
+    // wolverine-http-return-types "Traps"), and the status is not a constant, so not an AcceptResponse: keep IResult, with the shared
+    // refusal bytes (Refusals.NotFound through TypedResults.Problem, byte-identical to the gate's 404). The 202 is the concrete
+    // TypedResults.Accepted it always was.
     [WolverinePost("/api/threads/{threadId}/messages")]
     public static async Task<(IResult, OutgoingMessages)> Post(Guid threadId, PostMessage cmd, [NotBody] Room room, [NotBody] Person caller,
         IDocumentSession session, TimeProvider clock, EngagementSettings engagement, CancellationToken ct)

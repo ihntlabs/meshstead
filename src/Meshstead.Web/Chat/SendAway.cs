@@ -28,10 +28,12 @@ public static class SendAwayEndpoint
     /// send-aways, or a send-away and a card being asked, cannot both act on the same state.
     /// </summary>
     // Idiom deviation: the verdict is decided inside the write, under the chat's lock: a chat closed (deleted) between the gate and the
-    // lock answers 404, which is only known once the lock is held. As (int, OutgoingMessages) (the plan's inventory, class A) that 404
-    // would be empty while the gate's 404 for the same closed chat carries the fixed RFC body; from this method a ProblemDetails would
-    // answer 200 and cascade (skill wolverine-http-return-types, "Traps"). Default 2 of plan 2026-11-16-idiom-cleanup-2: keep IResult,
-    // with the shared refusal bytes (Refusals.NotFound through TypedResults.Problem, byte-identical to the gate's).
+    // lock answers 404, which is only known once the lock is held. Under default 2 of plan 2026-11-16-idiom-cleanup-2 that 404 stays in
+    // this method rather than in a Validate/Load ProblemDetails (a later before-method that took the exclusive lock could return one;
+    // today the lock is taken here, after the gate). As (int, OutgoingMessages) that 404 would be empty while the gate's 404 for the
+    // same closed chat carries the fixed RFC body; from this method a ProblemDetails would answer 200 and cascade (skill
+    // wolverine-http-return-types, "Traps"). So keep IResult, with the shared refusal bytes (Refusals.NotFound through
+    // TypedResults.Problem, byte-identical to the gate's).
     [WolverinePost("/api/threads/{threadId}/agents/{agentId}/send-away")]
     public static async Task<(IResult, OutgoingMessages)> Post(Guid threadId, string agentId, [NotBody] Room room, [NotBody] Person caller,
         IDocumentSession session, TimeProvider clock, CancellationToken ct)

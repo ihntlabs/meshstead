@@ -225,6 +225,34 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.RedoAsync(fam.Jeff, fam.PJThread, w)).Status.ShouldBe(404);
     }
 
+    /// <summary>
+    /// The route's gate and its archive check look at the chat in the path, but a checkpoint is named by its turn alone, so the store
+    /// must also hold it to that chat: a turn of another chat, named through this chat's route by someone who may undo it in its own
+    /// chat, is not there (the fixed 404), and nothing is restored. Without that, every check on the route would be made against the
+    /// wrong room: an admin in both rooms could undo a turn of an archived room through a live room's URL. (Adopted from review 1 of
+    /// Task 1.3's Chat PR, probe P2.)
+    /// </summary>
+    [Fact]
+    public async Task a_checkpoint_of_another_chat_is_not_undone_or_redone_through_this_chats_route()
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var work = await f.CreateSharedRoomAsync(fam.Jeff, "Work", [fam.Jeff, fam.Amanda], ["jules"]);
+        var workThread = await f.StartThreadAsync(fam.Jeff, work);
+        var turn = await f.WriteAsync(workThread, fam.Jeff, [fam.Jeff, fam.Amanda], "w.txt", "work");
+
+        var through = await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Post.Url($"/api/threads/{fam.GThread}/checkpoints/{turn}/undo"); s.IgnoreStatusCode(); });
+        through.Context.Response.StatusCode.ShouldBe(404, "another chat's turn, through G's chat");
+        (await through.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound);
+        Sandbox.Restores.ShouldBeEmpty();
+        (await f.CheckpointAsync(turn))!.UndoneAt.ShouldBeNull();
+
+        // Control: in its own chat it is undone, and then not redone through G's.
+        (await f.UndoAsync(fam.Jeff, workThread, turn)).Status.ShouldBe(204);
+        (await f.RedoAsync(fam.Jeff, fam.GThread, turn)).Status.ShouldBe(404, "another chat's undone turn, through G's chat");
+        Sandbox.Restores.Count.ShouldBe(1);
+        (await f.RedoAsync(fam.Jeff, workThread, turn)).Status.ShouldBe(204);
+    }
+
     [Fact]
     public async Task a_pruned_checkpoint_is_gone()
     {
