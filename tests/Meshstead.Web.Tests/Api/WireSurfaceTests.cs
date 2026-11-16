@@ -331,13 +331,14 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     };
 
     /// <summary>
-    /// The skill acts keep a refusal's status and its empty body, and change nothing. A refused caller who also sends a share body
-    /// for a version that is long gone is told the refusal, not the 409 for the stale version (Template note 2: the gate is the
-    /// loader's, and runs first).
+    /// The skill acts keep a refusal's status, answer the fixed RFC problem body for it (owner's default 1: the same bytes for every
+    /// request with that status, nothing about the skill), and change nothing. A refused caller who also sends a share body for a
+    /// version that is long gone is told the refusal, not the 409 for the stale version (Template note 2: the gate is the loader's,
+    /// and runs first).
     /// </summary>
     [Theory]
     [MemberData(nameof(ActRefusals))]
-    public async Task a_refused_act_keeps_its_status_and_empty_body(ActRoute route, Caller caller, int expected)
+    public async Task a_refused_act_keeps_its_status_and_answers_the_fixed_body(ActRoute route, Caller caller, int expected)
     {
         var org = await OrgAsync();
         var orgId = await f.OrgOfAsync(org.Admin);
@@ -373,7 +374,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             })));
 
         result!.Context.Response.StatusCode.ShouldBe(expected);
-        (await result.ReadAsTextAsync()).ShouldBe("");
+        (await result.ReadAsTextAsync()).ShouldBe(ProblemBodies.For(expected), "the fixed RFC body: the same for every request with this status, nothing about the skill");
+        result.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
         (await WorldOfSkillsAsync()).ShouldBe(before);
         tracked.Sent.AllMessages().ShouldBeEmpty();
     }

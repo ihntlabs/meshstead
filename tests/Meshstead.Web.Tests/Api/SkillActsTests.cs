@@ -204,7 +204,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         }
         else
         {
-            reply.Body.ShouldBeEmpty("a refusal says nothing");
+            reply.Body.ShouldBe(ProblemBodies.For(expected), "a refusal says nothing but its status: the fixed RFC body");
             (await AgentSkillsAsync()).ShouldBeEmpty();
             (await HeadAsync(source.Id)).SharedVersion.ShouldBeNull();
         }
@@ -340,7 +340,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ViewSkillAsync(bChat, "deploy-checks")).ShouldBeNull("content written under a tag rule never reaches someone off the rule");
         (await HeadAsync(shared.Id)).Tags.ShouldBe(["secret"]);
         var byB = await UndoAsync(w.MemberB, versions[0].Id);
-        (byB.Status, byB.Body).ShouldBe((404, ""), "B is off the rule: the agent's own skill is not there for B");
+        (byB.Status, byB.Body).ShouldBe((404, ProblemBodies.NotFound), "B is off the rule: the agent's own skill is not there for B");
         (await VersionsAsync(shared.Id)).Count.ShouldBe(3);
     }
 
@@ -594,7 +594,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
         reply.Status.ShouldBe(expected, reply.Body);
         (await VersionsAsync(target.Id)).Count.ShouldBe(expected == 204 ? versions + 1 : versions);
-        if (expected != 204) reply.Body.ShouldBeEmpty("a refusal says nothing");
+        if (expected != 204) reply.Body.ShouldBe(ProblemBodies.For(expected), "a refusal says nothing but its status: the fixed RFC body");
     }
 
     /// <summary>
@@ -645,7 +645,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         reply.Status.ShouldBe(expected, reply.Body);
         if (hidden)
         {
-            reply.Body.ShouldBeEmpty("a refusal says nothing");
+            reply.Body.ShouldBe(ProblemBodies.NotFound, "a refusal says nothing but its status: the fixed RFC body");
             (await WorldAsync()).ShouldBe(before);
         }
         else if (act.StartsWith("delete", StringComparison.Ordinal))
@@ -676,7 +676,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         // Undoing the removal would share it again with nobody looking: a share is the only way, so it is refused.
         var back = await UndoAsync(w.MemberA, removal.Id);
 
-        back.Status.ShouldBe(404);
+        (back.Status, back.Body).ShouldBe((404, ProblemBodies.NotFound), "the decision's nothing to act on: the fixed RFC body");
         (await HeadAsync(shared.Id)).DeletedAt.ShouldNotBeNull();
         Names(await f.SkillIndexAsync(otherChat)).ShouldBeEmpty();
         // Control: a share does.
@@ -718,7 +718,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await UndoAsync(w.MemberA, change);
 
         reply.Status.ShouldBe(404);
-        reply.Body.ShouldBeEmpty();
+        reply.Body.ShouldBe(ProblemBodies.NotFound, "the decision's nothing to undo: the fixed RFC body, the same as the gate's");
         JsonSerializer.Serialize(new { head = await HeadAsync(id), versions = await VersionsAsync(id) }).ShouldBe(before);
     }
 
@@ -970,7 +970,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
         another.Status.ShouldBe(403);
         sharer.Status.ShouldBe(403, "the person who shared it is not an admin");
-        (another.Body + sharer.Body).ShouldBeEmpty();
+        (another.Body, sharer.Body).ShouldBe((ProblemBodies.Forbidden, ProblemBodies.Forbidden), "the fixed RFC body, nothing about the skill");
         (await AgentSkillsAsync()).ShouldHaveSingleItem();
         (await VersionsAsync(shared.Id)).ShouldHaveSingleItem();
 

@@ -1,8 +1,7 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Skills;
-using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Skills;
@@ -17,28 +16,30 @@ public static class ShareSkillEndpoint
 {
     /// <summary>
     /// The gate (<see cref="SkillStore.ActTargetAsync"/>): the skill, the org and the room, and nothing else. A skill the caller may not
-    /// see is an empty 404, one they may see and not share an empty 403. Only an allowed caller has the skill's current version, the
-    /// agent's own skill of that name and the count read (<see cref="SkillStore.ShareReadsAsync"/>).
+    /// see is a 404 problem, one they may see and not share a 403 problem, each with the fixed RFC body
+    /// (<see cref="SkillActAnswers.Problem(SkillGate)"/>). Only an allowed caller has the skill's current version, the agent's own skill of
+    /// that name and the count read (<see cref="SkillStore.ShareReadsAsync"/>); a refused one is handed <see cref="SkillActTarget.None"/>
+    /// and <see cref="SkillActReads.None"/>. The caller is the caller middleware's (<c>[NotBody] Person caller</c>). The skill is read
+    /// through the store's gate, never with <c>[Entity]</c>: a guarded skill document is read only through <see cref="SkillStore"/>.
     /// </summary>
-    public static async Task<(IResult, SkillActTarget, SkillActReads, Person)> LoadAsync(Guid skillId, ClaimsPrincipal user, IQuerySession session,
-        CancellationToken ct)
+    public static async Task<(ProblemDetails, SkillActTarget, SkillActReads)> LoadAsync(Guid skillId, [NotBody] Person caller,
+        IQuerySession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var (gate, target) = await SkillStore.ActTargetAsync(session, skillId, caller, SkillAct.Share, ct);
         var reads = gate == SkillGate.Allowed ? await SkillStore.ShareReadsAsync(session, target, ct) : SkillActReads.None;
-        return (gate.Answer(), target, reads, caller);
+        return (gate.Problem(), target, reads);
     }
 
     /// <summary>
     /// After the gate, the one decision (<see cref="SkillStore.Share"/>): 409 when the skill is no longer at the version shown, the
     /// agent's own skill of the name is hidden from the caller, or the agent has its 200 skills of its own; else what to write (nothing
-    /// new, for a share that would change nothing), for the method.
+    /// new, for a share that would change nothing), for the method (<see cref="SkillActAnswers.Problem(SkillActAnswer)"/>).
     /// </summary>
-    public static (IResult, SkillChange?) Validate(ShareSkill cmd, [NotBody] SkillActTarget target, [NotBody] SkillActReads reads,
+    public static (ProblemDetails, SkillChange?) Validate(ShareSkill cmd, [NotBody] SkillActTarget target, [NotBody] SkillActReads reads,
         [NotBody] Person caller, TimeProvider clock)
     {
         var (answer, write) = SkillStore.Share(target, reads, cmd.Version, caller, clock.GetUtcNow());
-        return (answer.Answer(), write);
+        return (answer.Problem(), write);
     }
 
     /// <summary>
