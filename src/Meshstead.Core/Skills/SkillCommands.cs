@@ -113,7 +113,8 @@ public static class SkillCommands
                     if (p.Value.ValueKind == JsonValueKind.String) values[p.Name] = p.Value.GetString()!;
                 return new Arguments(values);
             }
-            catch (JsonException)
+            // Not JSON, or a string that is not text (a lone surrogate, which GetString refuses).
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
             {
                 return null;
             }

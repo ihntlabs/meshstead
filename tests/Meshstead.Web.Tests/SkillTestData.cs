@@ -154,5 +154,6 @@ public static class SkillTestData
     }
 
     private static SkillStore StoreFor(IDocumentSession session, IBundledSkills? bundled) =>
-        new(session, new MartenOrgSnapshotSource(session), bundled ?? new NoBundledSkills(), TimeProvider.System);
+        new(session, new MartenOrgSnapshotSource(session), bundled ?? new NoBundledSkills(), TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SkillStore>.Instance);
 }

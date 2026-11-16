@@ -1,5 +1,7 @@
+using System.Data.Common;
 using System.Text;
 using Marten;
+using Microsoft.Extensions.Logging;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 
@@ -34,7 +36,8 @@ public sealed record SkillText(string Name, string Description, string Body, str
 /// another write got there first.
 /// </para>
 /// </summary>
-public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snapshots, IBundledSkills bundled, TimeProvider clock)
+public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snapshots, IBundledSkills bundled, TimeProvider clock,
+    ILogger<SkillStore> logger)
 {
     /// <summary>The name of the unique index on a skill's (org, agent, live key). A conflict handler tells this violation from any other by it.</summary>
     public const string LiveKeyIndex = "skill_live_key";
@@ -126,6 +129,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         string? newName, CancellationToken ct) =>
         ChangeAsync(w, name, NameRefusal(name) ?? PatchRefusal(find, replace, body, description, newName), SkillChangeKind.Patched, d =>
         {
+            var before = (d.Name, d.Description, d.Body);
             if (find is not null)
             {
                 var places = Places(d.Body, find);
@@ -137,7 +141,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             if (body is not null) d.Body = body;
             if (description is not null) d.Description = description.Trim();
             if (newName is not null) d.Name = newName;
-            return null;
+            // A patch that leaves everything as it was writes no version (nothing to notice, nothing to undo).
+            return (d.Name, d.Description, d.Body) == before ? SkillCopy.PatchNeeds : null;
         }, ct);
 
     /// <summary>Adds a file to a skill, or replaces the one at <paramref name="path"/>.</summary>
@@ -177,16 +182,21 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var agentId = agent.Value;
         var reachText = reach.ToString();
         var cutoff = now - TimeSpan.FromDays(SkillLimits.DeletedDays);
-        var removed = await session.Query<Skill>().Where(s => s.Agent == agentId && s.Reach == reachText && s.DeletedAt != null).ToListAsync(ct);
-        var gone = removed.Where(s => s.DeletedAt < cutoff).Select(s => s.Id).ToArray();
+        var gone = (await session.Query<Skill>()
+            .Where(s => s.Agent == agentId && s.Reach == reachText && s.DeletedAt != null && s.DeletedAt < cutoff)
+            .Select(s => s.Id)
+            .ToListAsync(ct)).ToArray();
         if (gone.Length == 0) return;
         session.DeleteWhere<SkillVersion>(v => gone.Contains(v.SkillId));
         foreach (var id in gone) session.Delete<Skill>(id);
     }
 
     // A skill's content while a change is made to it.
-    private sealed class Draft(string name, string description, string body, string note, List<SkillFile> files)
+    private sealed class Draft(string name, string description, string body, string note, List<SkillFile> files,
+        List<SpecificFinding>? findings = null)
     {
+        /// <summary>What the specifics check found in the version this content came from (copied onto a delete's version).</summary>
+        public List<SpecificFinding> Findings { get; } = findings ?? [];
         public string Name { get; set; } = name;
         public string Description { get; set; } = description;
         public string Body { get; set; } = body;
@@ -202,7 +212,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// </summary>
     private Task<SkillOutcome> ChangeAsync(SkillWrite w, string name, string? invalid, SkillChangeKind kind, Func<Draft, string?>? apply,
         CancellationToken ct) =>
-        WriteAsync(async () =>
+        WriteAsync(w, async () =>
         {
             var org = await snapshots.GetAsync(w.Use.Org, ct);
             if (Gate(w, org, name) is { } closed) return closed;
@@ -240,7 +250,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                     head = NewHead(w, reach, now);
                     head.ForkedFrom = hit.Stored?.Id;
                     head.Tags = [.. hit.Stored?.Tags ?? []];
-                    head.WrittenWithoutGuest = hit.Stored?.WrittenWithoutGuest ?? false;
                     draft = new Draft(content.Name, content.Description, content.Body, "", [.. content.Files]);
                     made = SkillChangeKind.Forked;
                 }
@@ -248,14 +257,23 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
             if (apply?.Invoke(draft) is { } refused) return Refused(refused);
             if (draft.Name != name && await ResolveInAsync(w.Use, org, draft.Name, ct) is not null) return Refused(SkillCopy.Exists(draft.Name));
-            if (Totals(draft) is { } over) return Refused(over);
             var isNew = head.Version == 0;
+            // A name taken in this room by a skill this audience may not use: answered at once, never by losing to the unique index.
+            if ((isNew || draft.Name != name) && await LiveKeyTakenAsync(w.Use, reach, draft.Name, ct))
+                return Refused(SkillCopy.NameUnusable(draft.Name));
+            // A delete leaves the content as it was, so it is never refused for it (a limit may have been lowered since).
+            if (kind != SkillChangeKind.Deleted && Totals(draft) is { } over) return Refused(over);
             if (isNew && await LiveCountAsync(w.Use, reach, ct) >= SkillLimits.MaxSkills) return Refused(SkillCopy.TooManySkills);
 
-            var orgId = w.Use.Org.Value;
-            var people = await session.Query<Person>().Where(p => p.OrgId == orgId).Select(p => p.DisplayName).ToListAsync(ct);
+            IReadOnlyCollection<string> people = [];
+            if (kind != SkillChangeKind.Deleted)
+            {
+                var orgId = w.Use.Org.Value;
+                people = await session.Query<Person>().Where(p => p.OrgId == orgId).Select(p => p.DisplayName).ToListAsync(ct);
+            }
             await PurgeRemovedAsync(session, w.Use.Agent, reach, now, ct);
-            return Stage(w, head, isNew, made, draft, people, now);
+            var noGuest = !w.Use.Audience.Any(p => org.People.TryGetValue(p, out var role) && role == OrgRole.Guest);
+            return Stage(w, head, isNew, made, draft, people, noGuest, now);
         }, ct);
 
     // Rules 1, 2 and 2b: a room that is here with everyone in it, and a turn that read nothing it may not keep here.
@@ -294,7 +312,16 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var head = hit.Stored!;
         var version = await session.LoadAsync<SkillVersion>(head.CurrentVersion, ct);
         if (version is null || version.SkillId != head.Id) return null;
-        return new Draft(head.Name, head.Description, version.Body, version.Note, [.. version.Files]);
+        return new Draft(head.Name, head.Description, version.Body, version.Note, [.. version.Files], [.. version.Findings]);
+    }
+
+    // Whether any live skill of this agent holds the name in this reach, whoever may use it (the unique index's own key).
+    private async Task<bool> LiveKeyTakenAsync(SkillUse use, SkillReach reach, string name, CancellationToken ct)
+    {
+        var orgId = use.Org.Value;
+        var agent = use.Agent.Value;
+        var key = $"{reach}|{name}";
+        return await session.Query<Skill>().AnyAsync(s => s.OrgId == orgId && s.Agent == agent && s.LiveKey == key, ct);
     }
 
     // Rule 7: this agent's live skills of this one reach.
@@ -307,10 +334,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     // Rule 8 (and 9 for a delete): the marks, the check, the new version, and the oldest versions beyond the newest fifty.
+    // The guest mark comes from who is listening, as the org snapshot has them, not from a flag the caller sets.
     private SkillOutcome Stage(SkillWrite w, Skill head, bool isNew, SkillChangeKind kind, Draft d, IReadOnlyCollection<string> people,
-        DateTimeOffset now)
+        bool noGuest, DateTimeOffset now)
     {
-        var findings = SkillSpecifics.Check(d.Description, d.Body, d.Note, d.Files, people, name: d.Name);
+        // A delete keeps the content, so it keeps the findings of the version before it.
+        var findings = kind == SkillChangeKind.Deleted ? d.Findings : SkillSpecifics.Check(d.Description, d.Body, d.Note, d.Files, people, name: d.Name);
         var change = Guid.NewGuid();
 
         head.Name = d.Name;
@@ -320,7 +349,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         head.BodyBytes = Encoding.UTF8.GetByteCount(d.Body);
         head.FilesBytes = FilesBytes(d.Files);
         head.Tags = [.. head.Tags.Concat(w.SourceTags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-        head.WrittenWithoutGuest |= !w.AudienceHasGuest;
+        head.WrittenWithoutGuest |= noGuest;
         head.FindingKinds = [.. findings.Select(f => f.Kind).Distinct().Order()];
         head.Version++;
         head.CurrentVersion = change;
@@ -370,9 +399,33 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// <summary>
     /// Runs one read-and-write and saves what it staged. When another write got there first (the head's version moved on, or the
     /// unique index refused a second live skill of the name) it reads again from the start and tries again, up to
-    /// <see cref="WriteAttempts"/> times; then it is refused with <see cref="SkillCopy.ChangedWhileSaving"/>, never thrown.
+    /// <see cref="WriteAttempts"/> times; then it is refused with <see cref="SkillCopy.ChangedWhileSaving"/>, never thrown. Any other
+    /// failure is logged (its type and SQL state, and ids: never its message, which can hold the skill's name), what it staged is
+    /// dropped, and it is thrown.
     /// </summary>
-    private async Task<SkillOutcome> WriteAsync(Func<Task<SkillOutcome>> attempt, CancellationToken ct)
+    private async Task<SkillOutcome> WriteAsync(SkillWrite w, Func<Task<SkillOutcome>> attempt, CancellationToken ct)
+    {
+        try
+        {
+            return await TryWriteAsync(attempt, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            session.EjectAllPendingChanges();
+            logger.LogWarning("A skill write failed: {ExceptionType}, SQL state {SqlState}, org {OrgId}, agent {AgentId}, room {RoomId}, turn {TurnId}",
+                e.GetType().Name, SqlState(e), w.Use.Org.Value, w.Use.Agent.Value, w.Use.Room?.Value, w.Turn?.Value);
+            throw;
+        }
+    }
+
+    private static string? SqlState(Exception e)
+    {
+        for (Exception? x = e; x is not null; x = x.InnerException)
+            if (x is DbException { SqlState: { } state }) return state;
+        return null;
+    }
+
+    private async Task<SkillOutcome> TryWriteAsync(Func<Task<SkillOutcome>> attempt, CancellationToken ct)
     {
         for (var n = 1; ; n++)
         {
@@ -443,6 +496,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     {
         if (d.Body.Contains('\0') || d.Note.Contains('\0') || d.Files.Any(f => f.Text.Contains('\0'))) return SkillCopy.FileIsText;
         if (Encoding.UTF8.GetByteCount(d.Body) > SkillLimits.MaxBodyBytes) return SkillCopy.BodyTooLong;
+        if (Encoding.UTF8.GetByteCount(d.Note) > SkillLimits.MaxNoteBytes) return SkillCopy.NoteTooLong;
         if (d.Files.Count > SkillLimits.MaxFiles) return SkillCopy.TooManyFiles;
         if (FilesBytes(d.Files) > SkillLimits.MaxFilesBytes) return SkillCopy.FilesTooLarge;
         return null;

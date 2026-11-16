@@ -19,7 +19,15 @@ public static class SkillCopy
 
     public const string BodyTooLong = "SKILL.md can be at most 100 KB. Move detail into a file under references/ with \"write_file\".";
 
+    public const string NoteTooLong = "A note can be at most 8 KB. Keep only this conversation's specifics in it; the steps belong in \"body\".";
+
     public const string FilesTooLarge = "A skill's files can be at most 2 MB in all. Remove a file with \"remove_file\", or shorten one.";
+
+    /// <summary>
+    /// The name is held in this room by a skill the people here may not use (for a create, "not usable" and "does not exist" cannot
+    /// give the same answer: names are unique per reach). Says no more than that the name can't be used.
+    /// </summary>
+    public static string NameUnusable(string name) => $"The name '{name}' can't be used here. Send the call again with another name.";
 
     public const string TooManyFiles = "A skill can have at most 50 files. Remove one with \"remove_file\", or put two into one.";
 

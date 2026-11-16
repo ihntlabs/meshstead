@@ -207,6 +207,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("files-bytes")]
     [InlineData("files-count")]
     [InlineData("skills")]
+    [InlineData("note")]
     public async Task a_skill_over_the_limits_is_refused_with_the_reason(string limit)
     {
         var w = await f.SkillWorldAsync();
@@ -240,6 +241,13 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
                 // Only live skills count: one removed here makes room for one.
                 (await WithStoreAsync(s => s.DeleteAsync(inA, "seeded-000", CancellationToken.None))).Result.ShouldBe(SkillResult.Done);
                 (await CreateAsync(inA, "one-more")).Result.ShouldBe(SkillResult.Done);
+                break;
+            case "note":
+                await CreateAsync(inA, "noted-steps");
+                Task<SkillOutcome> Split(int bytes) =>
+                    WithStoreAsync(s => s.SplitAsync(inA, "noted-steps", "General steps.", new string('n', bytes), CancellationToken.None));
+                (await Split(SkillLimits.MaxNoteBytes + 1)).Message.ShouldBe(SkillCopy.NoteTooLong);
+                (await Split(SkillLimits.MaxNoteBytes)).Result.ShouldBe(SkillResult.Done, "control: at the limit it is kept");
                 break;
         }
     }
@@ -523,7 +531,8 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         "not-found", "exists", "name", "description", "body", "files-bytes", "files-count", "skills", "path", "text", "find-none",
         "find-many", "read-private", "shared-elsewhere", "action-missing", "action-unknown", "not-json", "needs-create", "needs-write-file",
         "needs-remove-file", "needs-split", "needs-name", "patch-needs", "find-needs-replace", "not-both", "replace-needs-find",
-        "no-such-file", "view-no-such-file", "view-not-found", "changed", "outside");
+        "no-such-file", "view-no-such-file", "view-not-found", "changed", "outside", "lone-surrogate", "view-lone-surrogate", "note",
+        "note-text", "patch-no-change", "name-unusable");
 
     [Theory]
     [MemberData(nameof(Refusals))]
@@ -672,6 +681,34 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
                 json = """{"action":"create","name":"new-steps","description":"d","body":"b"}""";
                 expected = "This turn read content from outside (such as a web page), so it can't save or change a skill. Go on with the task; the person can ask for the skill in a new message.";
                 break;
+            case "lone-surrogate":
+                // Valid JSON whose string is not text (half of a pair): the arguments can't be read.
+                json = """{"action":"create","name":"new-steps","description":"d","body":"x\ud800y"}""";
+                expected = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
+                break;
+            case "view-lone-surrogate":
+                viewJson = """{"name":"x\ud800"}""";
+                expected = "There is no skill named '' here. The skills you can use are listed under \"Skills\"; to save a new one, call skill_manage with \"create\".";
+                break;
+            case "note":
+                json = $$"""{"action":"split","name":"deploy-checks","body":"b","note":"{{new string('n', SkillLimits.MaxNoteBytes + 1)}}"}""";
+                expected = "A note can be at most 8 KB. Keep only this conversation's specifics in it; the steps belong in \"body\".";
+                break;
+            case "note-text":
+                json = """{"action":"split","name":"deploy-checks","body":"b","note":"a\u0000b"}""";
+                expected = "A skill file is text. Send its content as text; a binary file can't be kept in a skill.";
+                break;
+            case "patch-no-change":
+                json = """{"action":"patch","name":"deploy-checks","body":"Run the step. Run the step."}""";
+                expected = "\"patch\" needs body, find and replace, description or new_name.";
+                break;
+            case "name-unusable":
+                var withGuest = await f.CreateSharedRoomAsync(w.Admin, "With a guest", [w.MemberA, w.Guest], [Agent]);
+                await f.SeedSkillAsync(w.Org, Agent, ReachOf(withGuest), "members-only", "b", writtenWithoutGuest: true);
+                write = Write(w, withGuest, w.MemberA, w.Guest);
+                json = """{"action":"create","name":"members-only","description":"d","body":"b"}""";
+                expected = "The name 'members-only' can't be used here. Send the call again with another name.";
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(row), row, null);
         }
@@ -718,6 +755,12 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         answer.Ok.ShouldBeFalse();
         answer.Text.ShouldBe(SkillCopy.ChangedWhileSaving);
         (await SkillsAsync()).ShouldBeEmpty();
+        // The operator is told: the failure's type and ids, never its message or the skill's name.
+        var logged = f.Logs.Entries.Where(e => e.Contains("Meshstead.Skills.SkillStore", StringComparison.Ordinal)).ToList();
+        logged.ShouldHaveSingleItem().ShouldStartWith("Warning Meshstead.Skills.SkillStore: A skill write failed: InvalidOperationException");
+        logged[0].ShouldContain(w.PrivateA.ToString());
+        logged[0].ShouldNotContain("deploy-checks");
+        logged[0].ShouldNotContain("Test: the store refused this insert.");
     }
 
     [Fact]
@@ -844,6 +887,90 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         (version.Body, version.Note).ShouldBe(("Copy to the backup box.", "The backup box is 10.0.0.9."));
         version.Findings.ShouldBe([new SpecificFinding(SpecificKind.InternalAddress, "note")]);
         (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateA, w.MemberA), "deploy-checks"))!.Note.ShouldBe("The backup box is 10.0.0.9.");
+    }
+
+    [Fact]
+    public async Task a_name_held_by_a_skill_this_audience_cannot_use_is_answered_at_once()
+    {
+        var w = await f.SkillWorldAsync();
+        var withGuest = await f.CreateSharedRoomAsync(w.Admin, "With a guest", [w.MemberA, w.Guest], [Agent]);
+        // Written with no guest listening, so it is not usable while the guest is: its name is taken in the room all the same.
+        var hidden = await f.SeedSkillAsync(w.Org, Agent, ReachOf(withGuest), "members-only", "b", writtenWithoutGuest: true);
+        // The same name as the agent's own too, which does resolve here: a write to it would fork onto the hidden one's name.
+        var forkedHidden = await f.SeedSkillAsync(w.Org, Agent, ReachOf(withGuest), "members-forked", "b", writtenWithoutGuest: true);
+        await f.SeedSkillAsync(w.Org, Agent, "agent", "members-forked", "the agent's own");
+        var heard = Write(w, withGuest, w.MemberA, w.Guest);
+        await CreateAsync(heard, "guest-steps");
+        f.CommitFailure.ArmDocuments<Skill>(SkillStore.WriteAttempts);
+
+        // A create, a fork of the agent's own and a rename onto a hidden name: each refused before any commit.
+        (await CreateAsync(heard, "members-only")).Message.ShouldBe(SkillCopy.NameUnusable("members-only"));
+        (await PatchBodyAsync(heard, "members-forked", "changed")).Message.ShouldBe(SkillCopy.NameUnusable("members-forked"));
+        (await WithStoreAsync(s => s.PatchAsync(heard, "guest-steps", null, null, null, null, "members-only", CancellationToken.None)))
+            .Message.ShouldBe(SkillCopy.NameUnusable("members-only"));
+        f.CommitFailure.Fired.ShouldBe(0, "no write was tried, so none lost to the unique index");
+        (await HeadAsync(hidden.Id)).Version.ShouldBe(1);
+        (await HeadAsync(forkedHidden.Id)).Version.ShouldBe(1);
+        (await SkillsAsync()).Count.ShouldBe(4, "no variant was made");
+
+        // Control: the same create with the members alone is the ordinary already-exists answer.
+        f.CommitFailure.Disarm();
+        (await CreateAsync(Write(w, withGuest, w.MemberA), "members-only")).Message.ShouldBe(SkillCopy.Exists("members-only"));
+    }
+
+    [Fact]
+    public async Task the_guest_mark_comes_from_who_is_listening_not_from_the_caller()
+    {
+        var w = await f.SkillWorldAsync();
+        var withGuest = await f.CreateSharedRoomAsync(w.Admin, "With a guest", [w.MemberA, w.Guest], [Agent]);
+
+        // The caller's flag says a guest is listening; nobody is but a member: the write is marked.
+        var alone = await CreateAsync(Write(w, withGuest, w.MemberA) with { AudienceHasGuest = true }, "members-steps");
+        alone.Skill!.WrittenWithoutGuest.ShouldBeTrue();
+
+        // Control: the flag says no guest, but one is listening: not marked, so the guest may go on using it.
+        var heard = await CreateAsync(Write(w, withGuest, w.MemberA, w.Guest) with { AudienceHasGuest = false }, "shared-steps");
+        heard.Skill!.WrittenWithoutGuest.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task a_delete_keeps_the_content_and_its_findings_and_is_never_refused_for_a_limit()
+    {
+        var w = await f.SkillWorldAsync();
+        var write = Write(w, w.PrivateA, w.MemberA);
+        // Over today's file limit (stored straight in the store, as a lowered limit would leave it).
+        var over = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "many-files", "body", files: Files(SkillLimits.MaxFiles + 1));
+        var deleted = await WithStoreAsync(s => s.DeleteAsync(write, "many-files", CancellationToken.None));
+        deleted.Result.ShouldBe(SkillResult.Done, deleted.Message);
+        (await VersionsAsync(over.Id)).Last().Files.Count.ShouldBe(SkillLimits.MaxFiles + 1);
+
+        var emailed = (await CreateAsync(write, "send-report", body: "Send it to ops@example.com.")).Skill!;
+        await WithStoreAsync(s => s.DeleteAsync(write, "send-report", CancellationToken.None));
+        var versions = await VersionsAsync(emailed.Id);
+        versions.Last().Kind.ShouldBe(SkillChangeKind.Deleted);
+        versions.Last().Findings.ShouldBe(versions[0].Findings);
+        (await HeadAsync(emailed.Id)).FindingKinds.ShouldBe([SpecificKind.Email]);
+    }
+
+    [Fact]
+    public async Task two_forks_of_one_skill_into_one_room_at_once_make_one_variant()
+    {
+        var w = await f.SkillWorldAsync();
+        var shared = await f.SeedSkillAsync(w.Org, Agent, "agent", "deploy-checks", "1. Build.");
+        f.SkillGate.Arm();
+        var one = WriteFileAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks", "references/a.md", "A");
+        await f.SkillGate.FirstHeld.WaitAsync(TimeSpan.FromSeconds(10));
+        var other = WriteFileAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks", "references/b.md", "B");
+        var (a, b) = (await one, await other);
+
+        f.SkillGate.Held.ShouldBe(2);
+        a.Result.ShouldBe(SkillResult.Done, a.Message);
+        b.Result.ShouldBe(SkillResult.Done, b.Message);
+        var variant = (await SkillsAsync()).Where(s => s.Reach == ReachOf(w.PrivateA)).ShouldHaveSingleItem();
+        var versions = await VersionsAsync(variant.Id);
+        versions.Select(v => v.Kind).ShouldBe([SkillChangeKind.Forked, SkillChangeKind.FileWritten]);
+        versions.Last().Files.Select(x => x.Path).Order(StringComparer.Ordinal).ShouldBe(["references/a.md", "references/b.md"]);
+        (await HeadAsync(shared.Id)).Version.ShouldBe(1);
     }
 
     [Fact]
