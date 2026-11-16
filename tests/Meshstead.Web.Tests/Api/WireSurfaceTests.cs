@@ -161,6 +161,16 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     private static readonly Route[] MemberWrites =
         [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
 
+    /// <summary>
+    /// The routes Task 1.3's Lifecycle PR converted: their gate refuses with a problem, the fixed RFC body for the status (owner's
+    /// default 1), where every other row still answers an empty body until its folder's PR.
+    /// </summary>
+    private static readonly Route[] LifecycleRoutes =
+    [
+        Route.PutName, Route.PutAgents, Route.PutOwner, Route.PostArchive, Route.PostRestore, Route.DeleteRoom, Route.PostLeave,
+        Route.PutHidden, Route.DeleteHidden, Route.DeleteThread, Route.PostArchiveWithARoomBody,
+    ];
+
     public static TheoryData<Route, Caller, int> Refusals()
     {
         var rows = new TheoryData<Route, Caller, int>();
@@ -171,6 +181,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             rows.Add(route, Caller.OwnerOnPrivateRoom, 404);
         }
         foreach (var route in MemberWrites) rows.Add(route, Caller.Outsider, 404);
+        // Leave's own refusal, from its Validate (after the member gate): a private room is not left, even by its only person.
+        rows.Add(Route.PostLeave, Caller.OwnerOnPrivateRoom, 404);
         rows.Add(Route.DeleteThread, Caller.Member, 403);
         rows.Add(Route.PostRooms, Caller.Guest, 403);
         rows.Add(Route.PostArchiveWithARoomBody, Caller.Outsider, 404);
@@ -238,7 +250,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
 
     [Theory]
     [MemberData(nameof(Refusals))]
-    public async Task refusals_keep_their_status_and_empty_body(Route route, Caller caller, int expected)
+    public async Task refusals_keep_their_status_and_their_body(Route route, Caller caller, int expected)
     {
         var org = await OrgAsync();
         var person = caller switch
@@ -272,7 +284,12 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             })));
 
         result!.Context.Response.StatusCode.ShouldBe(expected);
-        (await result.ReadAsTextAsync()).ShouldBe("");
+        if (LifecycleRoutes.Contains(route))
+        {
+            (await result.ReadAsTextAsync()).ShouldBe(ProblemBodies.For(expected), "the fixed RFC body: the same for every request with this status, nothing about the room");
+            result.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
+        }
+        else (await result.ReadAsTextAsync()).ShouldBe("");
         (await WorldAsync(room)).ShouldBe(before);
         // A refusal cascades nothing: no notice, no people change, nothing published before a commit that never came.
         tracked.Sent.AllMessages().ShouldBeEmpty();
@@ -390,7 +407,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
                 });
 
                 result.Context.Response.StatusCode.ShouldBe(expected);
-                (await result.ReadAsTextAsync()).ShouldBe("");
+                (await result.ReadAsTextAsync()).ShouldBe(ProblemBodies.For(expected));
             }
         }));
 

@@ -199,14 +199,20 @@ public class ThreadEndpointDecisionTests
             _ => new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin },
         };
 
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(caller, asked, null), null!, null!, new FixedClock(), CancellationToken.None);
+        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, null), caller, null!, null!, new FixedClock(), CancellationToken.None);
 
         if (status == 202)
         {
             var accepted = answer.ShouldBeOfType<Accepted<ThreadDeletionView>>();
             accepted.Value.ShouldBe(new ThreadDeletionView(asked.Id, asked.RequestedAt, asked.CompletedAt), "the record as it stands");
         }
-        else answer.ShouldBeOfType<NotFound>();
+        else
+        {
+            // The shared refusal bytes: the same fixed problem a Load's 404 writes (Refusals.NotFound), not an empty body.
+            var refused = answer.ShouldBeOfType<ProblemHttpResult>();
+            refused.StatusCode.ShouldBe(404);
+            refused.ProblemDetails.Title.ShouldBe("Not Found", "nothing but the RFC defaults, the same for every request (the wire bytes are pinned in ThreadCloseTests)");
+        }
         if (sendsTheEraseAgain)
         {
             sent.ShouldHaveSingleItem().ShouldBe(new DeleteThread(asked.Id));
@@ -241,7 +247,7 @@ public class ThreadEndpointDecisionTests
         var asker = MemberOf(Owner());
         var asked = Deletion(asker, null, requestedAt, resentAt);
 
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asker, asked, null), null!, null!, new FixedClock(), CancellationToken.None);
+        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, null), asker, null!, null!, new FixedClock(), CancellationToken.None);
 
         answer.ShouldBeOfType<Accepted<ThreadDeletionView>>().Value.ShouldBe(new ThreadDeletionView(asked.Id, requestedAt, null), when);
         if (sendsTheEraseAgain)
@@ -258,18 +264,22 @@ public class ThreadEndpointDecisionTests
     }
 
     [Fact]
-    public async Task asking_to_clear_the_workspace_of_a_chat_in_a_shared_room_is_a_400_before_the_lock_is_asked_for()
+    public void asking_to_clear_the_workspace_of_a_chat_in_a_shared_room_is_a_400_before_the_lock_is_asked_for()
     {
         var owner = Owner();
-        var room = SharedRoom(owner, owner.Id);
+        var shared = SharedRoom(owner, owner.Id);
+        var mine = new Room { Id = Guid.NewGuid(), OrgId = owner.OrgId, Kind = RoomKind.Private, People = [owner.Id] };
 
-        // The session, the reader and the clock are never touched on the way to this refusal (the lock would be the session's).
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(Guid.NewGuid(), new ThreadDeleteAsk(owner, null, room), null!, null!, new FixedClock(), CancellationToken.None,
-            clearWorkspace: true);
+        // A Validate, after the gate and before the method: the session, the reader and the clock are never in reach of this refusal.
+        var refused = DeleteThreadEndpoint.Validate(new ThreadDeleteAsk(null, shared), clearWorkspace: true);
+        refused.ShouldNotBeSameAs(WolverineContinue.NoProblems);
+        refused.Status.ShouldBe(400);
+        refused.Title.ShouldBe(DeleteThreadEndpoint.WorkspaceGoesWithRoomTitle);
 
-        answer.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
-        Title(answer).ShouldBe(DeleteThreadEndpoint.WorkspaceGoesWithRoomTitle);
-        sent.ShouldBeEmpty();
-        resent.ShouldBeNull();
+        // Controls: not asked, a private room (the one place a chat's delete clears the workspace), and a delete asked for again (answered
+        // as it was, never refused here).
+        DeleteThreadEndpoint.Validate(new ThreadDeleteAsk(null, shared), clearWorkspace: false).ShouldBeSameAs(WolverineContinue.NoProblems);
+        DeleteThreadEndpoint.Validate(new ThreadDeleteAsk(null, mine), clearWorkspace: true).ShouldBeSameAs(WolverineContinue.NoProblems);
+        DeleteThreadEndpoint.Validate(new ThreadDeleteAsk(Deletion(owner, null), null), clearWorkspace: true).ShouldBeSameAs(WolverineContinue.NoProblems);
     }
 }

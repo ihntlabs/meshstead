@@ -46,10 +46,11 @@ public class RoomEndpointDecisionTests
     [MemberData(nameof(TooLong))]
     public void a_blank_or_long_name_is_a_400(string name)
     {
-        var problem = RenameRoomEndpoint.Validate(new RenameRoom(name)).ShouldBeOfType<ProblemHttpResult>();
+        var problem = RenameRoomEndpoint.Validate(new RenameRoom(name));
 
-        problem.StatusCode.ShouldBe(400);
-        problem.ProblemDetails.Title.ShouldBe(RenameRoomEndpoint.NameTitle);
+        problem.ShouldNotBeSameAs(WolverineContinue.NoProblems);
+        problem.Status.ShouldBe(400);
+        problem.Title.ShouldBe(RenameRoomEndpoint.NameTitle);
     }
 
     public static TheoryData<string> GoodNames() =>
@@ -59,7 +60,7 @@ public class RoomEndpointDecisionTests
     [Theory]
     [MemberData(nameof(GoodNames))]
     public void a_good_name_continues(string name) =>
-        (RenameRoomEndpoint.Validate(new RenameRoom(name)) is WolverineContinue).ShouldBeTrue();
+        RenameRoomEndpoint.Validate(new RenameRoom(name)).ShouldBeSameAs(WolverineContinue.NoProblems);
 
     [Fact]
     public void renaming_trims_notes_and_tells_the_room()
@@ -233,16 +234,17 @@ public class RoomEndpointDecisionTests
         var room = SharedRoom(owner, owner.Id, member, guest);
 
         void Refused(Guid person, TransferTarget target) =>
-            TransferRoomEndpoint.Validate(new TransferRoom(person), room, target).ShouldBeOfType<ProblemHttpResult>().ProblemDetails
-                .ShouldSatisfyAllConditions(p => p.Status.ShouldBe(400), p => p.Title.ShouldBe(TransferRoomEndpoint.CannotOwnTitle));
+            TransferRoomEndpoint.Validate(new TransferRoom(person), room, target)
+                .ShouldSatisfyAllConditions(p => p.ShouldNotBeSameAs(WolverineContinue.NoProblems), p => p.Status.ShouldBe(400),
+                    p => p.Title.ShouldBe(TransferRoomEndpoint.CannotOwnTitle));
 
         Refused(guest, Roles((guest, OrgRole.Guest)));           // in the room, but a guest
         Refused(outsider, Roles((outsider, OrgRole.Member)));    // an owner-grade role, but not in the room
         Refused(member, Roles());                                // in the room, but no role was found (missing, or in another org)
 
         // Control: in the room and not a guest.
-        (TransferRoomEndpoint.Validate(new TransferRoom(member), room, Roles((member, OrgRole.Member))) is WolverineContinue).ShouldBeTrue();
-        (TransferRoomEndpoint.Validate(new TransferRoom(member), room, Roles((member, OrgRole.Admin))) is WolverineContinue).ShouldBeTrue();
+        TransferRoomEndpoint.Validate(new TransferRoom(member), room, Roles((member, OrgRole.Member))).ShouldBeSameAs(WolverineContinue.NoProblems);
+        TransferRoomEndpoint.Validate(new TransferRoom(member), room, Roles((member, OrgRole.Admin))).ShouldBeSameAs(WolverineContinue.NoProblems);
     }
 
     [Fact]
@@ -509,19 +511,21 @@ public class RoomEndpointDecisionTests
         var member = Someone(OrgRole.Member, owner.OrgId);
 
         var privateRoom = new Room { Id = Guid.NewGuid(), OrgId = owner.OrgId, Kind = RoomKind.Private, People = [owner.Id] };
-        LeaveRoomEndpoint.Validate(privateRoom, owner).ShouldBeOfType<NotFound>("a private room is not left, even by its only person");
+        var notFound = LeaveRoomEndpoint.Validate(privateRoom, owner);
+        notFound.Status.ShouldBe(404, "a private room is not left, even by its only person");
+        notFound.Title.ShouldBeNull("the fixed RFC body (the writer fills in the default): nothing about the room");
 
         var alone = SharedRoom(owner, owner.Id);
         var last = LeaveRoomEndpoint.Validate(alone, owner);
-        last.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
-        Title(last).ShouldBe(LeaveRoomEndpoint.LastPersonTitle);
+        last.Status.ShouldBe(409);
+        last.Title.ShouldBe(LeaveRoomEndpoint.LastPersonTitle);
 
         var shared = SharedRoom(owner, owner.Id, member.Id);
         var handOn = LeaveRoomEndpoint.Validate(shared, owner);
-        handOn.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
-        Title(handOn).ShouldBe(SetRoomPeopleEndpoint.HandOnFirstTitle);
+        handOn.Status.ShouldBe(409);
+        handOn.Title.ShouldBe(SetRoomPeopleEndpoint.HandOnFirstTitle);
 
-        (LeaveRoomEndpoint.Validate(shared, member) is WolverineContinue).ShouldBeTrue("control: a member who is neither");
+        LeaveRoomEndpoint.Validate(shared, member).ShouldBeSameAs(WolverineContinue.NoProblems, "control: a member who is neither");
     }
 
     private static CreateSharedRoom Create(string name = "Room", List<Guid>? people = null, List<string>? agents = null) => new(name, people, agents);

@@ -1,9 +1,9 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Chat;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
 
@@ -13,20 +13,23 @@ public static class LeaveRoomEndpoint
 {
     public const string LastPersonTitle = "You're the last person here. Delete the room instead.";
 
-    /// <summary>The member gate (<see cref="RoomAccess.MemberAsync"/>): a continue for someone in the room, otherwise an empty 404.</summary>
-    public static Task<(IResult, Room?, Person)> LoadAsync(Guid roomId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct) =>
-        session.MemberAsync(roomId, user, ct);
+    /// <summary>
+    /// The member gate (<see cref="RoomAccess.MemberAsync"/>): a continue for someone in the room, otherwise a 404 problem with the
+    /// fixed RFC body. The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
+    /// </summary>
+    public static Task<(ProblemDetails, Room?)> LoadAsync(Guid roomId, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        session.MemberAsync(roomId, caller, ct);
 
     /// <summary>
-    /// After the gate, in this order: 404 for a private room (it belongs to the pair); 409 for the last person (they delete
+    /// After the gate, in this order: 404 problem for a private room (it belongs to the pair); 409 for the last person (they delete
     /// it instead: an owner alone in the room has no one to hand it to); 409 for the owner (they hand it on first).
     /// </summary>
-    public static IResult Validate([NotBody] Room room, [NotBody] Person caller)
+    public static ProblemDetails Validate([NotBody] Room room, [NotBody] Person caller)
     {
-        if (room.Kind != RoomKind.Shared) return Results.NotFound();
-        if (room.People.Count == 1) return Results.Problem(statusCode: 409, title: LastPersonTitle);
-        if (room.Owner == caller.Id) return Results.Problem(statusCode: 409, title: SetRoomPeopleEndpoint.HandOnFirstTitle);
-        return WolverineContinue.Result();
+        if (room.Kind != RoomKind.Shared) return Refusals.NotFound();
+        if (room.People.Count == 1) return Refusals.Conflict(LastPersonTitle);
+        if (room.Owner == caller.Id) return Refusals.Conflict(SetRoomPeopleEndpoint.HandOnFirstTitle);
+        return WolverineContinue.NoProblems;
     }
 
     /// <summary>

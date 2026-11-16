@@ -1,10 +1,10 @@
-using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Lifecycle;
@@ -17,11 +17,12 @@ public static class AdminRoomThreadsEndpoint
     /// <summary>
     /// The managed-room gate (<see cref="RoomAccess.ManagedAsync"/>): a shared room of the caller's org that is not being
     /// deleted. The caller is an admin (the policy on <see cref="Get"/>), and an admin is allowed in whether or not they are in
-    /// the room, so the only answer that is ever given here is an empty 404, for a private room, one in another org, one being
-    /// deleted or one that does not exist (the gate's 403 is for a member who is no admin, and the policy refuses them first).
+    /// the room, so the only answer that is ever given here is a 404 problem (the fixed RFC body), for a private room, one in another
+    /// org, one being deleted or one that does not exist (the gate's 403 is for a member who is no admin, and the policy refuses them
+    /// first). The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
     /// </summary>
-    public static Task<(IResult, Room?, Person)> LoadAsync(Guid roomId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct) =>
-        session.ManagedAsync(roomId, user, ct);
+    public static Task<(ProblemDetails, Room?)> LoadAsync(Guid roomId, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        session.ManagedAsync(roomId, caller, ct);
 
     /// <summary>
     /// A shared room's open chats, newest first, for an admin of its org whether or not they are in it. No title: an admin

@@ -1,9 +1,10 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
 using Wolverine.Runtime;
@@ -17,31 +18,32 @@ public sealed record RoomDeletionView(Guid RoomId, DateTimeOffset RequestedAt, D
 }
 
 /// <summary>
-/// What <see cref="DeleteRoomEndpoint.LoadAsync"/> decided, for the endpoint method to act on: the caller; an earlier
-/// <see cref="RoomDeletion"/> when there is one (the room is then not read); otherwise the room, and the chats counted.
+/// What <see cref="DeleteRoomEndpoint.LoadAsync"/> decided, for the endpoint method to act on: an earlier
+/// <see cref="RoomDeletion"/> when there is one (the room is then not read); otherwise the room, and the chats counted. The caller is
+/// not in it: the endpoint method takes the caller middleware's <c>[NotBody] Person caller</c>.
 /// </summary>
-public sealed record RoomDeleteAsk(Person Caller, RoomDeletion? Asked, Room? Room, int Chats);
+public sealed record RoomDeleteAsk(RoomDeletion? Asked, Room? Room, int Chats);
 
 public static class DeleteRoomEndpoint
 {
     /// <summary>
-    /// The gate, in this order: the caller; then an earlier <see cref="RoomDeletion"/>. If there is one, whoever may hear it
-    /// (<see cref="DeletionAnswer.MayHear"/>) continues and anyone else is answered 404, with the room gate not consulted.
-    /// Otherwise <see cref="RoomAccess.ManagedRoomAsync"/> decides (the owner or any admin; an empty 403 for another member, 404
-    /// for anyone else and for a private room), and only an allowed caller has the room's chats counted. A refusal reads nothing
-    /// more: its <see cref="RoomDeleteAsk"/> has no room and no chats.
+    /// The gate, in this order: an earlier <see cref="RoomDeletion"/> first. If there is one, whoever may hear it
+    /// (<see cref="DeletionAnswer.MayHear"/>) continues and anyone else is answered with a 404 problem, with the room gate not
+    /// consulted. Otherwise <see cref="RoomAccess.ManagedRoomAsync"/> decides (the owner or any admin; a 403 problem for another
+    /// member, a 404 problem for anyone else and for a private room, each with the fixed RFC body), and only an allowed caller has
+    /// the room's chats counted. A refusal reads nothing more: its <see cref="RoomDeleteAsk"/> has no room and no chats. The caller is
+    /// the caller middleware's (<c>[NotBody] Person caller</c>).
     /// </summary>
-    public static async Task<(IResult, RoomDeleteAsk)> LoadAsync(Guid roomId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
+    public static async Task<(ProblemDetails, RoomDeleteAsk)> LoadAsync(Guid roomId, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         if (await session.LoadAsync<RoomDeletion>(roomId, ct) is { } asked)
-            return (DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? WolverineContinue.Result() : Results.NotFound(),
-                new RoomDeleteAsk(caller, asked, null, 0));
+            return (DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? WolverineContinue.NoProblems : Refusals.NotFound(),
+                new RoomDeleteAsk(asked, null, 0));
 
         var (gate, room) = await session.ManagedRoomAsync(roomId, caller, ct);
-        if (room is null) return (gate.Answer(), new RoomDeleteAsk(caller, null, null, 0));
+        if (room is null) return (gate.Problem(), new RoomDeleteAsk(null, null, 0));
         var chats = await session.Query<ConversationThread>().CountAsync(t => t.RoomId == room.Id, ct);
-        return (WolverineContinue.Result(), new RoomDeleteAsk(caller, null, room, chats));
+        return (WolverineContinue.NoProblems, new RoomDeleteAsk(null, room, chats));
     }
 
     /// <summary>
@@ -60,8 +62,15 @@ public static class DeleteRoomEndpoint
     /// generated chain then writes the 202 before the outbox flush, as it always has. The cast on the lost-race path always holds:
     /// Wolverine hands the chain's own <see cref="MessageContext"/>, the one the session's outbox and the flush use.
     /// </remarks>
+    // Idiom deviation: the verdict is decided inside the write. A delete that loses the commit race answers 202 as the winner did
+    // (or 404 to someone who may not hear the winner's record), and that is only known after SaveChangesAsync fails, so it cannot be a
+    // Validate/Load ProblemDetails (a ProblemDetails from this method would answer 200, skill wolverine-http-return-types "Traps") and
+    // the status is not a constant. Default 2 of plan 2026-11-16-idiom-cleanup-2: keep IResult, with the shared refusal bytes
+    // (Refusals.NotFound through TypedResults.Problem, byte-identical to a Load's problem: pinned by the race tests in
+    // RoomDeleteTests / ThreadCloseTests). The manual commit and the eject are audit A H3,
+    // Tier 3's DeleteRoom rewrite, not this task's.
     [WolverineDelete("/api/rooms/{roomId}")]
-    public static async Task<IResult> Delete([NotBody] RoomDeleteAsk ask, IDocumentSession session, IDocumentStore store, IMessageBus bus,
+    public static async Task<IResult> Delete([NotBody] RoomDeleteAsk ask, [NotBody] Person caller, IDocumentSession session, IDocumentStore store, IMessageBus bus,
         TimeProvider clock, CancellationToken ct)
     {
         IResult answer;
@@ -92,12 +101,12 @@ public static class DeleteRoomEndpoint
             roomId = room.Id;
             room.DeletingAt = now;
             // Run here, not returned: this endpoint makes its own commit, below, and a returned RoomChange would run after it.
-            RoomChange.Of(room).Noted(RoomEventKind.Deleted, ask.Caller.Id, null, now).Execute(session);
+            RoomChange.Of(room).Noted(RoomEventKind.Deleted, caller.Id, null, now).Execute(session);
             var deletion = new RoomDeletion
             {
                 Id = room.Id,
                 OrgId = room.OrgId,
-                RequestedBy = ask.Caller.Id,
+                RequestedBy = caller.Id,
                 RequestedAt = now,
                 Chats = ask.Chats,
             };
@@ -124,7 +133,7 @@ public static class DeleteRoomEndpoint
             if (await AskedAsync(store, roomId, ct) is not { } won) throw;
             session.EjectAllPendingChanges();
             if (bus is MessageContext context) await context.ClearAllAsync();
-            return Again(won, ask.Caller);
+            return Again(won, caller);
         }
     }
 
@@ -136,7 +145,12 @@ public static class DeleteRoomEndpoint
 
     /// <summary>A delete already asked for: as it answered, to whoever asked or an admin of its org; 404 to anyone else.</summary>
     private static IResult Again(RoomDeletion asked, Person caller) =>
-        DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? Accepted(asked) : Results.NotFound();
+        DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? Accepted(asked) : TypedResults.Problem(Refusals.NotFound());
 
-    private static IResult Accepted(RoomDeletion d) => Results.Accepted((string?)null, RoomDeletionView.Of(d));
+    /// <summary>
+    /// 202 with the record and no <c>Location</c>: a concrete <c>TypedResults.Accepted</c>, as the skill wolverine-http-fundamentals
+    /// prescribes ("a 202 that should carry no Location is a TypedResults.Accepted((string?)null) case, not an IResult one", under
+    /// "Return type conventions"); <c>AcceptResponse</c> would stamp a <c>Location</c> and add a <c>url</c> to this answer.
+    /// </summary>
+    private static Accepted<RoomDeletionView> Accepted(RoomDeletion d) => TypedResults.Accepted((string?)null, RoomDeletionView.Of(d));
 }
