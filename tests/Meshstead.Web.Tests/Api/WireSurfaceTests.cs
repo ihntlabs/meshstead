@@ -279,7 +279,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>The skill routes a refusal is pinned for.</summary>
-    public enum ActRoute { Share, UndoRoomsSkill, UndoAgentsOwn, DeleteRoomsSkill, DeleteAgentsOwn }
+    public enum ActRoute { Share, UndoRoomsSkill, UndoRemovedRoomsSkill, UndoAgentsOwn, DeleteRoomsSkill, DeleteAgentsOwn }
 
     public static TheoryData<ActRoute, Caller, int> ActRefusals() => new()
     {
@@ -288,6 +288,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         { ActRoute.Share, Caller.Guest, 404 },
         { ActRoute.UndoRoomsSkill, Caller.Outsider, 404 },
         { ActRoute.UndoRoomsSkill, Caller.Guest, 404 },
+        // A removed skill is seen by no one, so its gate asks only who may undo: anyone else is still told it is not there.
+        { ActRoute.UndoRemovedRoomsSkill, Caller.Outsider, 404 },
         { ActRoute.UndoAgentsOwn, Caller.Member, 403 },
         { ActRoute.UndoAgentsOwn, Caller.Guest, 403 },
         { ActRoute.DeleteRoomsSkill, Caller.Outsider, 404 },
@@ -311,6 +313,11 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         var agents = await f.SeedSkillAsync(orgId, "jules", "agent", "shared-steps", "1. Ship.");
         var person = caller switch { Caller.Member => org.Member, Caller.Outsider => org.Outsider, _ => org.Guest };
         var skill = route is ActRoute.UndoAgentsOwn or ActRoute.DeleteAgentsOwn ? agents : inRoom;
+        if (route == ActRoute.UndoRemovedRoomsSkill)
+        {
+            skill = await f.SeedSkillAsync(orgId, "jules", ReachOf(org.Shared), "removed-steps", "1. Gone.");
+            await f.DeleteSkillAsync(skill);
+        }
         var change = (await f.AllSkillVersionsAsync(skill.Id)).Single().Id;
         async Task<string> WorldOfSkillsAsync() =>
             JsonSerializer.Serialize(new { skills = (await f.AllSkillsAsync()).OrderBy(x => x.Id), versions = (await f.AllSkillVersionsAsync()).OrderBy(x => x.Id) });
@@ -324,7 +331,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
                 switch (route)
                 {
                     case ActRoute.Share: s.Post.Json(new { version = 99 }).ToUrl($"/api/skills/{skill.Id}/share"); break;
-                    case ActRoute.UndoRoomsSkill or ActRoute.UndoAgentsOwn: s.Post.Url($"/api/skill-changes/{change}/undo"); break;
+                    case ActRoute.UndoRoomsSkill or ActRoute.UndoRemovedRoomsSkill or ActRoute.UndoAgentsOwn: s.Post.Url($"/api/skill-changes/{change}/undo"); break;
                     default: s.Delete.Url($"/api/skills/{skill.Id}"); break;
                 }
                 s.IgnoreStatusCode();

@@ -22,7 +22,8 @@ public sealed record SkillActTarget(Skill? Skill, SkillVersion? Change, Room? Ro
 /// <summary>
 /// What only an allowed act needs, read after the gate let the caller through: the skill's current version (what a person was
 /// shown), the version before the change (an Undo), the live skill now holding the name the act would write under, and how many
-/// skills of the agent's own the agent has (a Share that makes a new one). On a refusal nothing is read (<see cref="None"/>).
+/// live skills of the reach the act would add one to (a Share that makes a new skill of the agent's own, an Undo that brings a removed
+/// room's skill back). On a refusal nothing is read (<see cref="None"/>).
 /// </summary>
 public sealed record SkillActReads(SkillVersion? Current, SkillVersion? Previous, Skill? Holder, int Count)
 {
@@ -43,8 +44,8 @@ public sealed record SkillActAnswer(SkillActResult Result, string? Title = null)
 /// <summary>
 /// What an act writes, all of it in one commit (the endpoint returns it and the framework commits it): the skill's head, the
 /// version it adds, the change an Undo marks undone, the source of a Share (marked with the version shared), and the oldest versions
-/// beyond the newest fifty. Or, for a person's Delete, the skill and every version of it, erased. Built by
-/// <see cref="SkillStore"/>'s decisions from copies of what was loaded, so deciding twice changes nothing loaded.
+/// beyond the newest fifty. Or, for a person's Delete, the skill and every version of it, erased. Built once per request, by
+/// <see cref="SkillStore"/>'s decisions, from the documents the endpoint loaded.
 /// </summary>
 public sealed class SkillChange
 {

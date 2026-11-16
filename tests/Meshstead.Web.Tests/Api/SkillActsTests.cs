@@ -111,6 +111,31 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static IEnumerable<string> Names(IEnumerable<SkillIndexLine> index) => index.Select(l => l.Name);
 
+    /// <summary>
+    /// Test-only: gives a seeded skill the versions <paramref name="first"/> to <paramref name="last"/> (bodies <c>body {n}</c>) in place of
+    /// its own, with the last one current, as if the ones before <paramref name="first"/> had been pruned.
+    /// </summary>
+    private async Task HistoryAsync(Skill head, int first, int last)
+    {
+        await using (var clear = f.Host.DocumentStore().LightweightSession())
+        {
+            clear.DeleteWhere<SkillVersion>(v => v.SkillId == head.Id);
+            await clear.SaveChangesAsync();
+        }
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        var kept = Enumerable.Range(first, last - first + 1).Select(n => new SkillVersion
+        {
+            Id = Guid.NewGuid(), SkillId = head.Id, OrgId = head.OrgId, Agent = Agent, Reach = head.Reach, Number = n, Kind = SkillChangeKind.Patched,
+            By = SkillAuthor.Agent, At = DateTimeOffset.UtcNow, Name = head.Name, Description = "A test skill", Body = $"body {n}",
+        }).ToArray();
+        session.Insert(kept);
+        var stored = (await session.LoadAsync<Skill>(head.Id))!;
+        stored.Version = last;
+        stored.CurrentVersion = kept.Last().Id;
+        session.Update(stored);
+        await session.SaveChangesAsync();
+    }
+
     // ---- Share ----
 
     [Fact]
@@ -279,12 +304,56 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var refused = await ShareAsync(w.MemberA, brandNew.Id, 1);
 
         refused.Status.ShouldBe(409);
-        refused.Title.ShouldBe(SkillCopy.TooManySkills);
+        refused.Title.ShouldBe(SkillCopy.TooManyShared);
         (await AgentSkillsAsync()).Count.ShouldBe(200);
         // Control: a name that is already shared is updated, which makes no new skill.
         (await ShareAsync(w.MemberA, existing.Id, 1)).Status.ShouldBe(200);
         (await AgentSkillsAsync()).Count.ShouldBe(200);
         (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateB, w.MemberB), "deploy-checks"))!.Body.ShouldBe("1. New.");
+    }
+
+    [Fact]
+    public async Task sharing_onto_a_tagged_name_keeps_its_tags_so_undo_never_widens()
+    {
+        var w = await f.SkillWorldAsync();
+        // "secret" is shown only to member A and the admin. A's room holds a tagged skill, and A shares it.
+        await f.TagRuleAsync(w.Admin, "secret", w.MemberA, w.Admin);
+        var roomA = await f.CreateSharedRoomAsync(w.MemberA, "A's room", [w.MemberB], [Agent]);
+        var tagged = await f.SeedSkillAsync(w.Org, Agent, ReachOf(roomA), "deploy-checks", "SECRET-PROBE-BODY", tags: ["secret"]);
+        (await ShareAsync(w.MemberA, tagged.Id, 1)).Status.ShouldBe(200);
+        var bChat = Use(w.Org, Agent, w.OtherShared, w.MemberB);
+        var aChat = Use(w.Org, Agent, w.OtherShared, w.MemberA);
+        (await f.ViewSkillAsync(bChat, "deploy-checks")).ShouldBeNull("control: B is off the rule, so the tagged share is hidden from B");
+
+        // B shares B's own untagged skill of the same name: it lands on the same agent's own skill, as version 2.
+        var bOwn = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateB), "deploy-checks", "B body", privateTo: w.MemberB);
+        (await ShareAsync(w.MemberB, bOwn.Id, 1)).Status.ShouldBe(200);
+        var shared = (await AgentSkillsAsync()).ShouldHaveSingleItem();
+        var versions = await VersionsAsync(shared.Id);
+        versions.Count.ShouldBe(2);
+        shared.Tags.ShouldBe(["secret"], "version 1, written under the tag, is still in its history: the tags only grow");
+
+        // Undoing version 2 brings version 1's content back, still under its tag: B never reads it.
+        (await UndoAsync(w.Admin, versions[1].Id)).Status.ShouldBe(204);
+        (await f.ViewSkillAsync(aChat, "deploy-checks"))!.Body.ShouldBe("SECRET-PROBE-BODY", "control: the undo did bring version 1 back");
+        (await f.ViewSkillAsync(bChat, "deploy-checks")).ShouldBeNull("content written under a tag rule never reaches someone off the rule");
+        (await HeadAsync(shared.Id)).Tags.ShouldBe(["secret"]);
+    }
+
+    [Fact]
+    public async Task a_share_onto_a_skill_with_fifty_versions_keeps_the_newest_fifty()
+    {
+        var w = await f.SkillWorldAsync();
+        var holder = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "deploy-checks", "body");
+        await HistoryAsync(holder, 1, SkillLimits.MaxVersions);
+        var source = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", "1. New.", privateTo: w.MemberA);
+
+        (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
+
+        var history = await VersionsAsync(holder.Id);
+        history.Count.ShouldBe(SkillLimits.MaxVersions, "the oldest goes when the fifty-first is written");
+        (history.First().Number, history.Last().Number, history.Last().Body).ShouldBe((2, 51, "1. New."));
+        (await HeadAsync(holder.Id)).Version.ShouldBe(51);
     }
 
     // ---- Undo ----
@@ -393,6 +462,8 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     [Theory]
     [InlineData("a room's skill", "a member", 204)]
     [InlineData("a room's skill", "an outsider", 404)]
+    [InlineData("a room's removed skill", "a member", 204)]
+    [InlineData("a room's removed skill", "an outsider", 404)]
     [InlineData("the agent's own", "an admin", 204)]
     [InlineData("the agent's own", "the sharer", 204)]
     [InlineData("the agent's own", "another member", 403)]
@@ -408,6 +479,12 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         if (skill == "a room's skill")
         {
             change = Change(await PatchAsync(write, "deploy-checks", body: "body two"));
+            target = source;
+        }
+        else if (skill == "a room's removed skill")
+        {
+            // A removed skill is seen by no one, so who may undo its removal is the room's alone: an outsider is told it is not there.
+            change = Change(await RemoveAsync(write, "deploy-checks"));
             target = source;
         }
         else
@@ -432,6 +509,50 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         reply.Status.ShouldBe(expected, reply.Body);
         (await VersionsAsync(target.Id)).Count.ShouldBe(expected == 204 ? versions + 1 : versions);
         if (expected != 204) reply.Body.ShouldBeEmpty("a refusal says nothing");
+    }
+
+    /// <summary>
+    /// The acts' gates ask whether the caller may see the skill as well as whether they may act: someone in the room whom a tag rule
+    /// (or, for a guest, a skill written with no guest) hides it from is told it is not there, by Delete, Undo and Share alike.
+    /// </summary>
+    [Theory]
+    [InlineData("delete", "a member off the rule", 404)]
+    [InlineData("delete", "a member on the rule", 204)]
+    [InlineData("undo", "a member off the rule", 404)]
+    [InlineData("undo", "a member on the rule", 204)]
+    [InlineData("share", "the room's owner off the rule", 404)]
+    [InlineData("share", "the room's owner on the rule", 200)]
+    [InlineData("delete", "a guest, of a skill written with no guest", 404)]
+    [InlineData("delete", "a guest, of a skill written with one", 204)]
+    public async Task someone_in_the_room_the_skill_is_hidden_from_is_told_it_is_not_there(string act, string caller, int expected)
+    {
+        var w = await f.SkillWorldAsync();
+        // Member A's room, with member B, the admin and the guest in it.
+        var room = await f.CreateSharedRoomAsync(w.MemberA, "A's room", [w.MemberB, w.Admin, w.Guest], [Agent]);
+        var guest = caller.StartsWith("a guest", StringComparison.Ordinal);
+        var person = guest ? w.Guest : act == "share" ? w.MemberA : w.MemberB;
+        var hidden = expected == 404;
+        // A rule shows "secret" to the admin, and to the caller only on the rows where they are on it. The guest's rows tag nothing.
+        if (!guest) await f.TagRuleAsync(w.Admin, "secret", hidden ? [w.Admin] : [w.Admin, person]);
+        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "deploy-checks", "1. Hidden.", tags: guest ? null : ["secret"],
+            writtenWithoutGuest: guest && hidden);
+        var change = (await VersionsAsync(skill.Id)).Single().Id;
+        async Task<string> WorldAsync() => JsonSerializer.Serialize(new { skills = await SkillsAsync(), versions = await f.AllSkillVersionsAsync() });
+        var before = await WorldAsync();
+
+        var reply = act switch
+        {
+            "delete" => await EraseAsync(person, skill.Id),
+            "undo" => await UndoAsync(person, change),
+            _ => await ShareAsync(person, skill.Id, 1),
+        };
+
+        reply.Status.ShouldBe(expected, reply.Body);
+        if (hidden)
+        {
+            reply.Body.ShouldBeEmpty("a refusal says nothing");
+            (await WorldAsync()).ShouldBe(before);
+        }
     }
 
     [Fact]
@@ -507,25 +628,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync();
         // A skill at version 60 whose oldest kept version is 55 (the rest were pruned).
         var head = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", "body", privateTo: w.MemberA);
-        await using (var clear = f.Host.DocumentStore().LightweightSession())
-        {
-            clear.DeleteWhere<SkillVersion>(v => v.SkillId == head.Id);
-            await clear.SaveChangesAsync();
-        }
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            var kept = Enumerable.Range(55, 6).Select(n => new SkillVersion
-            {
-                Id = Guid.NewGuid(), SkillId = head.Id, OrgId = head.OrgId, Agent = Agent, Reach = head.Reach, Number = n, Kind = SkillChangeKind.Patched,
-                By = SkillAuthor.Agent, At = DateTimeOffset.UtcNow, Name = "deploy-checks", Description = "A test skill", Body = $"body {n}",
-            }).ToArray();
-            session.Insert(kept);
-            var stored = (await session.LoadAsync<Skill>(head.Id))!;
-            stored.Version = 60;
-            stored.CurrentVersion = kept.Last().Id;
-            session.Update(stored);
-            await session.SaveChangesAsync();
-        }
+        await HistoryAsync(head, 55, 60);
         var oldest = (await VersionsAsync(head.Id)).First();
         oldest.Number.ShouldBe(55);
 
@@ -539,6 +642,45 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var after = await HeadAsync(head.Id);
         after.Version.ShouldBe(61);
         (await VersionsAsync(head.Id)).Last().Body.ShouldBe("body 55");
+    }
+
+    [Fact]
+    public async Task an_undo_on_a_skill_with_fifty_versions_keeps_the_newest_fifty()
+    {
+        var w = await f.SkillWorldAsync();
+        var head = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", "body", privateTo: w.MemberA);
+        await HistoryAsync(head, 1, SkillLimits.MaxVersions);
+        var newest = (await VersionsAsync(head.Id)).Last();
+
+        (await UndoAsync(w.MemberA, newest.Id)).Status.ShouldBe(204);
+
+        var history = await VersionsAsync(head.Id);
+        history.Count.ShouldBe(SkillLimits.MaxVersions, "the oldest goes when the fifty-first is written");
+        (history.First().Number, history.Last().Number, history.Last().Kind, history.Last().Body).ShouldBe((2, 51, SkillChangeKind.Restored, "body 49"));
+        (await HeadAsync(head.Id)).Version.ShouldBe(51);
+    }
+
+    [Fact]
+    public async Task bringing_a_removed_skill_back_never_makes_the_rooms_201st()
+    {
+        var w = await f.SkillWorldAsync();
+        var write = Write(w, w.PrivateA, w.MemberA);
+        await f.SeedManyAsync(w.Org, Agent, ReachOf(w.PrivateA), 199);
+        Change(await CreateAsync(write, "deploy-checks"));
+        var removal = Change(await RemoveAsync(write, "deploy-checks"));
+        Change(await CreateAsync(write, "other-checks"));
+        async Task<int> LiveAsync() => (await SkillsAsync()).Count(s => s.Reach == ReachOf(w.PrivateA) && s.DeletedAt == null);
+        (await LiveAsync()).ShouldBe(200);
+
+        var refused = await UndoAsync(w.MemberA, removal);
+
+        refused.Status.ShouldBe(409);
+        refused.Title.ShouldBe(SkillCopy.TooManyToBringBack);
+        (await LiveAsync()).ShouldBe(200);
+        // Control: with one removed, it comes back.
+        Change(await RemoveAsync(write, "other-checks"));
+        (await UndoAsync(w.MemberA, removal)).Status.ShouldBe(204);
+        (await LiveAsync()).ShouldBe(200);
     }
 
     // ---- Delete ----

@@ -23,12 +23,18 @@ public static class UndoSkillChangeEndpoint
         return (gate.Answer(), target, reads, caller);
     }
 
-    /// <summary>After the gate: 404 for nothing to undo, 409 for a name taken since or a version no longer kept.</summary>
-    public static IResult Validate([NotBody] SkillActTarget target, [NotBody] SkillActReads reads, [NotBody] Person caller, TimeProvider clock) =>
-        SkillStore.Undo(target, reads, caller, clock.GetUtcNow()).Answer.Answer();
+    /// <summary>
+    /// After the gate, the one decision (<see cref="SkillStore.Undo"/>): 404 for nothing to undo, 409 for a name taken since, a version
+    /// no longer kept or a conversation that has its 200 skills again; else what to write, for the method.
+    /// </summary>
+    public static (IResult, SkillChange?) Validate([NotBody] SkillActTarget target, [NotBody] SkillActReads reads, [NotBody] Person caller,
+        TimeProvider clock)
+    {
+        var (answer, write) = SkillStore.Undo(target, reads, caller, clock.GetUtcNow());
+        return (answer.Answer(), write);
+    }
 
-    /// <summary>Undoes the change (<see cref="SkillStore.Undo"/>), in the endpoint's one commit. 204.</summary>
+    /// <summary>Writes what the decision made, in the endpoint's one commit. 204.</summary>
     [WolverinePost("/api/skill-changes/{changeId}/undo"), EmptyResponse]
-    public static SkillChangeOp Post([NotBody] SkillActTarget target, [NotBody] SkillActReads reads, [NotBody] Person caller, TimeProvider clock) =>
-        new(SkillStore.Undo(target, reads, caller, clock.GetUtcNow()).Write!);
+    public static SkillChangeOp Post([NotBody] SkillChange write) => new(write);
 }

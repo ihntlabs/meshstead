@@ -22,5 +22,5 @@ public static class DeleteSkillEndpoint
 
     /// <summary>Erases the skill and every version of it (<see cref="SkillStore.Erase"/>), in the endpoint's one commit. 204.</summary>
     [WolverineDelete("/api/skills/{skillId}"), EmptyResponse]
-    public static SkillChangeOp Delete([NotBody] SkillActTarget target) => new(SkillStore.Erase(target).Write!);
+    public static SkillChangeOp Delete([NotBody] SkillActTarget target) => new(SkillStore.Erase(target));
 }

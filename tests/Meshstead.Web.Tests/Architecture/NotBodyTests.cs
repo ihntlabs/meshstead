@@ -4,14 +4,16 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Lifecycle;
+using Meshstead.Web.Skills;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Tests.Architecture;
 
 /// <summary>
-/// Every value an endpoint's <c>LoadAsync</c> supplies carries <see cref="NotBodyAttribute"/> wherever the endpoint takes it
-/// again: in each <c>Validate*</c> method and in the <c>[Wolverine*]</c> method. Without it, Wolverine takes the first concrete,
+/// Every value an endpoint's <c>LoadAsync</c> (or its <c>Validate*</c>, which hands the skill acts' decision on) supplies carries
+/// <see cref="NotBodyAttribute"/> wherever the endpoint takes it again: in each <c>Validate*</c> method and in the <c>[Wolverine*]</c> method. Without it, Wolverine takes the first concrete,
 /// non-service parameter of a non-GET chain as the JSON body, and the loaded room or caller is then read from the request.
 /// In a chain that has a body the generated code is the same with or without it, so no request can prove it is there: this
 /// rule is its only guard there.
@@ -36,8 +38,17 @@ public class NotBodyTests
         .Where(t => t.Name.EndsWith("Endpoint", StringComparison.Ordinal))
         .Select(t => (Type: t, Load: t.GetMethod("LoadAsync", BindingFlags.Public | BindingFlags.Static)))
         .Where(x => x.Load is not null)
-        .Select(x => new Endpoint(x.Type, Loaded(x.Load!.ReturnType), Takers(x.Type)))
+        .Select(x => new Endpoint(x.Type, [.. Loaded(x.Load!.ReturnType), .. Validated(x.Type)], Takers(x.Type)))
         .ToList();
+
+    /// <summary>
+    /// What a <c>Validate*</c> supplies beside its answer (Wolverine hands a before-method's returned values on as it does the
+    /// loader's): the elements of a tuple it returns, less the <see cref="IResult"/> or <see cref="ProblemDetails"/> that decides.
+    /// </summary>
+    private static IEnumerable<Type> Validated(Type endpoint) =>
+        Takers(endpoint).Where(m => m.Name.StartsWith("Validate", StringComparison.Ordinal))
+            .SelectMany(m => Loaded(m.ReturnType))
+            .Where(t => t != typeof(void) && t != typeof(Task) && t != typeof(ProblemDetails));
 
     /// <summary>
     /// What a loader supplies: the elements of the tuple it returns, or the one value it returns (<c>CreateSharedRoom</c>'s
@@ -114,6 +125,10 @@ public class NotBodyTests
         people.Takers.Select(m => m.Name).ShouldBe(["Validate", "Put"], ignoreOrder: true);
         people.Loaded.ShouldNotContain(typeof(RoomPeople));
         people.Taken().ShouldNotContain(t => t.Parameter.ParameterType == typeof(RoomPeople));
+
+        // A Validate's own values are checked too: Undo's and Share's Validate hand their one decision to the method.
+        Named(typeof(UndoSkillChangeEndpoint)).Taken().Select(t => t.ToString()).ShouldContain("UndoSkillChangeEndpoint.Post(SkillChange write)");
+        Named(typeof(ShareSkillEndpoint)).Taken().Select(t => t.ToString()).ShouldContain("ShareSkillEndpoint.Post(SkillChange write)");
 
         // The IResult decides whether the chain goes on; it is never taken again.
         Endpoints.ShouldAllBe(e => !e.Loaded.Contains(typeof(IResult)));

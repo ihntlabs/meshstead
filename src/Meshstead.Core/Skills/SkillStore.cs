@@ -198,10 +198,11 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
     // ---- what a person does from the Skills page: Undo, Share, Delete ----
     //
-    // The gates and reads are static (an endpoint's loader calls them with its session); the decisions are pure. A decision works on
-    // copies of what was loaded and returns what to write as a SkillChange, so an endpoint can decide twice (once to refuse, once to
-    // write) with the loaded documents unchanged. Share (below) is the only code that builds a skill or version of the agent's own
-    // reach; Undo only ever writes the reach the skill already has, and refuses to bring a shared skill back.
+    // The gates and reads are static (an endpoint's loader calls them with its session); the decisions are pure but for the documents
+    // they were handed. An endpoint decides once (in its Validate): a refusal changes nothing, and an act changes the loaded documents
+    // and returns them to be written as a SkillChange. Share (below) is the only code that makes a skill of the agent's own reach, or
+    // writes one from a room's; Undo writes versions of the agent's own too (a restore, a removal), but only ever the reach the skill
+    // already has, and refuses to bring a removed shared skill back.
 
     /// <summary>
     /// The gate of Share and Delete: reads the skill, the org as it is now and, for a room's skill, the room, and nothing else. A skill
@@ -259,18 +260,16 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var count = 0;
         if (holder is null)
         {
-            var orgId = skill.OrgId;
-            var agent = skill.Agent;
-            var reach = SkillReach.Agent.ToString();
-            count = await q.Query<Skill>().CountAsync(s => s.OrgId == orgId && s.Agent == agent && s.Reach == reach && s.DeletedAt == null, ct);
+            count = await LiveCountInAsync(q, skill, SkillReach.Agent.ToString(), ct);
         }
         return new SkillActReads(current, null, holder, count);
     }
 
     /// <summary>
     /// What an allowed Undo needs: for the first version of a live skill, its current version (the content its removal keeps); for
-    /// any other change but a removal, the version before it; and the live skill that holds the name the undo would write under (a
-    /// removal's own name, or the earlier name of a rename), when it is not the skill itself.
+    /// any other change but a removal, the version before it; the live skill that holds the name the undo would write under (a
+    /// removal's own name, or the earlier name of a rename), when it is not the skill itself; and, for the removal of a removed room's
+    /// skill, how many live skills that room has (bringing it back must not make the 201st).
     /// </summary>
     public static async Task<SkillActReads> UndoReadsAsync(IQuerySession q, SkillActTarget t, CancellationToken ct)
     {
@@ -292,15 +291,17 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
         var name = removal ? change.Name : previous?.Name;
         var holder = name is not null && (removal || name != skill.Name) ? await LiveHolderAsync(q, skill, skill.Reach, name, ct) : null;
-        return new SkillActReads(current, previous, holder, 0);
+        var count = removal && skill.DeletedAt is not null && !IsAgentsOwn(skill) ? await LiveCountInAsync(q, skill, skill.Reach, ct) : 0;
+        return new SkillActReads(current, previous, holder, count);
     }
 
     /// <summary>
     /// Undo: puts the skill back as it was just before <see cref="SkillActTarget.Change"/>, as a new version of kind
     /// <see cref="SkillChangeKind.Restored"/> by the person; later changes stay in the history and tags never shrink. The first
     /// version (a create, a fork, an import, the first share) removes the skill, as the agent's delete does. A removal is brought
-    /// back as it was, unless a live skill took the name meanwhile (a conflict), and unless the skill is the agent's own: that is shared
-    /// again only by Share. Nothing to undo (already undone, a removed skill's earlier change, a removal already undone) is not found.
+    /// back as it was, unless a live skill took the name meanwhile or the room has its 200 skills again (a conflict each), and unless the
+    /// skill is the agent's own: that is shared again only by Share. Nothing to undo (already undone, a removed skill's earlier change, a
+    /// removal already undone) is not found. A refusal changes nothing; an act changes the loaded skill and change and returns them.
     /// </summary>
     public static (SkillActAnswer Answer, SkillChange? Write) Undo(SkillActTarget t, SkillActReads r, Person by, DateTimeOffset now)
     {
@@ -315,19 +316,18 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         {
             if (IsAgentsOwn(skill)) return (SkillActAnswer.NotFound, null);
             if (r.Holder is not null) return (SkillActAnswer.Conflict(SkillCopy.NameTakenNow), null);
+            if (r.Count >= SkillLimits.MaxSkills) return (SkillActAnswer.Conflict(SkillCopy.TooManyToBringBack), null);
             return Restored(skill, change, change, by, now);
         }
 
         if (change.Number == 1)
         {
             if (r.Current is not { } kept || kept.SkillId != skill.Id) return (SkillActAnswer.NotFound, null);
-            var head = skill.Copy();
-            var removal = Built(head, SkillChangeKind.Deleted, kept, kept.Note, kept.Findings, by, now);
-            Stamp(head, removal, removed: true, now);
-            var undone = change.Copy();
-            undone.UndoneAt = now;
+            var removal = Built(skill, SkillChangeKind.Deleted, kept, kept.Note, kept.Findings, by, now);
+            Stamp(skill, removal, removed: true, now);
+            change.UndoneAt = now;
             // No pruning: a removed skill is erased after thirty days, and the change marked undone may be the oldest.
-            return (SkillActAnswer.Done, new SkillChange { Head = head, Version = removal, Undone = undone });
+            return (SkillActAnswer.Done, new SkillChange { Head = skill, Version = removal, Undone = change });
         }
 
         if (r.Previous is not { } before) return (SkillActAnswer.Conflict(SkillCopy.VersionNotKept), null);
@@ -335,24 +335,25 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return Restored(skill, before, change, by, now);
     }
 
-    // A new Restored version holding `content`, on a copy of the head, with `undone` marked undone.
-    private static (SkillActAnswer, SkillChange?) Restored(Skill skill, SkillVersion content, SkillVersion undone, Person by, DateTimeOffset now)
+    // A new Restored version holding `content` on the head, with `undone` marked undone (the version is built before the mark: the
+    // two are the same version when a removal is undone).
+    private static (SkillActAnswer, SkillChange?) Restored(Skill head, SkillVersion content, SkillVersion undone, Person by, DateTimeOffset now)
     {
-        var head = skill.Copy();
         var version = Built(head, SkillChangeKind.Restored, content, content.Note, content.Findings, by, now);
         Stamp(head, version, removed: false, now);
-        var marked = undone.Copy();
-        marked.UndoneAt = now;
-        return (SkillActAnswer.Done, new SkillChange { Head = head, Version = version, Undone = marked, PruneThrough = Oldest(version) });
+        undone.UndoneAt = now;
+        return (SkillActAnswer.Done, new SkillChange { Head = head, Version = version, Undone = undone, PruneThrough = Oldest(version) });
     }
 
     /// <summary>
     /// Share: writes what the person was shown (the shown name, description, body and files, never the note) as a new version of kind
     /// <see cref="SkillChangeKind.Shared"/> on the agent's own skill of that name, making it when there is none (at most
-    /// <see cref="SkillLimits.MaxSkills"/>), and marks the source with the version shared. The agent's own skill takes the source's tags,
-    /// is not marked as written without a guest, imported or private, and belongs to no thread or turn: the person did it. The shown
-    /// version must still be the skill's, else it is a conflict and nothing is written. This is the only code that builds a skill or
-    /// version of the agent's own reach.
+    /// <see cref="SkillLimits.MaxSkills"/>), and marks the source with the version shared. The agent's own skill adds the source's tags
+    /// to its own (tags only grow: content shared under a tag earlier is still in its history, and an Undo can bring it back), is not
+    /// marked as written without a guest, and belongs to no thread or turn: the person did it. The shown version must still be the
+    /// skill's, else it is a conflict and nothing is written. This is the only code that makes a skill of the agent's own reach, or
+    /// writes one from a room's. A refusal changes nothing; an act changes the loaded source (and the agent's own skill, when there is
+    /// one) and returns them.
     /// </summary>
     public static (SkillActAnswer Answer, SkillChange? Write) Share(SkillActTarget t, SkillActReads r, int shownVersion, Person by,
         DateTimeOffset now)
@@ -362,37 +363,25 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (r.Current is not { } shown || shown.SkillId != source.Id) return (SkillActAnswer.NotFound, null);
 
         var isNew = r.Holder is null;
-        Skill head;
-        if (isNew)
-        {
-            if (r.Count >= SkillLimits.MaxSkills) return (SkillActAnswer.Conflict(SkillCopy.TooManySkills), null);
-            head = new Skill { Id = Guid.NewGuid(), OrgId = source.OrgId, Agent = source.Agent, Reach = SkillReach.Agent.ToString(), CreatedAt = now };
-        }
-        else
-        {
-            head = r.Holder!.Copy();
-        }
+        if (isNew && r.Count >= SkillLimits.MaxSkills) return (SkillActAnswer.Conflict(SkillCopy.TooManyShared), null);
+        // Only Share and Undo write the agent's own skills, so one never holds a private, imported or dropped mark to clear.
+        var head = r.Holder ?? new Skill { Id = Guid.NewGuid(), OrgId = source.OrgId, Agent = source.Agent, Reach = SkillReach.Agent.ToString(), CreatedAt = now };
 
         // What was shown, minus the note: a finding in the note is a finding of the note.
         var findings = shown.Findings.Where(f => f.Place != "note").ToList();
         var version = Built(head, SkillChangeKind.Shared, shown, "", findings, by, now);
         Stamp(head, version, removed: false, now);
-        head.Tags = [.. source.Tags];
+        head.Tags = [.. head.Tags.Concat(source.Tags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
         head.WrittenWithoutGuest = false;
-        head.Imported = false;
-        head.Dropped = [];
-        head.PrivateTo = null;
 
-        var marked = source.Copy();
-        marked.SharedVersion = source.Version;
-        return (SkillActAnswer.Done, new SkillChange { Head = head, IsNew = isNew, Source = marked, Version = version, PruneThrough = Oldest(version) });
+        source.SharedVersion = source.Version;
+        return (SkillActAnswer.Done, new SkillChange { Head = head, IsNew = isNew, Source = source, Version = version, PruneThrough = Oldest(version) });
     }
 
     /// <summary>
-    /// Delete, by a person: erases the skill and every version of it, for good. (Whether the caller may is the gate's.)
+    /// Delete, by a person: erases the skill and every version of it, for good. (Whether the caller may is the gate's: it never refuses.)
     /// </summary>
-    public static (SkillActAnswer Answer, SkillChange? Write) Erase(SkillActTarget t) =>
-        (SkillActAnswer.Done, new SkillChange { Erased = t.Skill!.Id });
+    public static SkillChange Erase(SkillActTarget t) => new() { Erased = t.Skill!.Id };
 
     // A version of `head`'s skill, the next number, by a person, holding `content` (with the given note and findings).
     private static SkillVersion Built(Skill head, SkillChangeKind kind, SkillVersion content, string note, IEnumerable<SpecificFinding> findings,
@@ -444,6 +433,14 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     {
         var version = await q.LoadAsync<SkillVersion>(skill.CurrentVersion, ct);
         return version is not null && version.SkillId == skill.Id ? version : null;
+    }
+
+    // How many live skills of `reach` the agent of `skill` has (the 200 limit).
+    private static Task<int> LiveCountInAsync(IQuerySession q, Skill skill, string reach, CancellationToken ct)
+    {
+        var orgId = skill.OrgId;
+        var agent = skill.Agent;
+        return q.Query<Skill>().CountAsync(s => s.OrgId == orgId && s.Agent == agent && s.Reach == reach && s.DeletedAt == null, ct);
     }
 
     // The live skill of this agent holding `name` in `reach` (the unique index's own key), other than `skill` itself.

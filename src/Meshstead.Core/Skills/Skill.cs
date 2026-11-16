@@ -62,20 +62,6 @@ public sealed class Skill
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }
     public DateTimeOffset? ReviewedAt { get; set; }
-
-    /// <summary>
-    /// A copy to change without touching this one: a person's act is decided twice (once to refuse it, once to make it) from the
-    /// document that was loaded, and the loaded one must come out of the first unchanged. Stored in the session that loaded the
-    /// original, a copy keeps the loaded version, so a stale save still fails.
-    /// </summary>
-    public Skill Copy()
-    {
-        var copy = (Skill)MemberwiseClone();
-        copy.Tags = [.. Tags];
-        copy.Dropped = [.. Dropped];
-        copy.FindingKinds = [.. FindingKinds];
-        return copy;
-    }
 }
 
 /// <summary>A file that belongs to a skill: a path under <c>references/</c>, <c>scripts/</c> or <c>templates/</c>, and its text.</summary>
@@ -114,14 +100,4 @@ public sealed class SkillVersion
     public SkillEvidence Evidence { get; set; }
     /// <summary>Ids of the messages of this version's thread that the change cites; erased with the thread.</summary>
     public List<Guid> EvidenceMessages { get; set; } = [];
-
-    /// <summary>A copy to change without touching this one (see <see cref="Skill.Copy"/>).</summary>
-    public SkillVersion Copy()
-    {
-        var copy = (SkillVersion)MemberwiseClone();
-        copy.Files = [.. Files];
-        copy.Findings = [.. Findings];
-        copy.EvidenceMessages = [.. EvidenceMessages];
-        return copy;
-    }
 }

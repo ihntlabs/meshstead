@@ -29,20 +29,22 @@ public static class ShareSkillEndpoint
         return (gate.Answer(), target, reads, caller);
     }
 
-    /// <summary>After the gate: 409 when the skill is no longer at the version shown, or the agent has its 200 skills of its own.</summary>
-    public static IResult Validate(ShareSkill cmd, [NotBody] SkillActTarget target, [NotBody] SkillActReads reads, [NotBody] Person caller,
-        TimeProvider clock) =>
-        SkillStore.Share(target, reads, cmd.Version, caller, clock.GetUtcNow()).Answer.Answer();
-
     /// <summary>
-    /// Shares what the person was shown (<see cref="SkillStore.Share"/>) as the agent's own skill of that name, and marks the source,
-    /// in the endpoint's one commit. 200 with the agent's own skill.
+    /// After the gate, the one decision (<see cref="SkillStore.Share"/>): 409 when the skill is no longer at the version shown, or the
+    /// agent has its 200 skills of its own; else what to write, for the method.
     /// </summary>
-    [WolverinePost("/api/skills/{skillId}/share")]
-    public static (SkillShared, SkillChangeOp) Post(ShareSkill cmd, [NotBody] SkillActTarget target, [NotBody] SkillActReads reads,
+    public static (IResult, SkillChange?) Validate(ShareSkill cmd, [NotBody] SkillActTarget target, [NotBody] SkillActReads reads,
         [NotBody] Person caller, TimeProvider clock)
     {
-        var write = SkillStore.Share(target, reads, cmd.Version, caller, clock.GetUtcNow()).Write!;
-        return (new SkillShared(write.Head!.Id), new SkillChangeOp(write));
+        var (answer, write) = SkillStore.Share(target, reads, cmd.Version, caller, clock.GetUtcNow());
+        return (answer.Answer(), write);
     }
+
+    /// <summary>
+    /// Writes what the decision made (what the person was shown, as the agent's own skill of that name, and the source's mark), in the
+    /// endpoint's one commit. 200 with the agent's own skill. <paramref name="cmd"/> is taken only so the chain reads its body first.
+    /// </summary>
+    [WolverinePost("/api/skills/{skillId}/share")]
+    public static (SkillShared, SkillChangeOp) Post(ShareSkill cmd, [NotBody] SkillChange write) =>
+        (new SkillShared(write.Head!.Id), new SkillChangeOp(write));
 }

@@ -55,7 +55,7 @@ public sealed class CommitFailure : IDocumentSessionListener
     /// Fails the next commit for which <paramref name="match"/> says so, once: a commit's pending changes are judged by a
     /// predicate of the test's own (one that counts, to fail the second such commit, say).
     /// </summary>
-    public void ArmCommit(Func<IUnitOfWork, bool> match) { lock (_lock) { _document = match; _documentShots = 1; _fired = 0; } }
+    public void ArmCommit(Func<IUnitOfWork, bool> match) { lock (_lock) { _document = match; _documentShots = 1; _fired = 0; _fault = null; } }
 
     /// <summary>
     /// As <see cref="ArmCommit(Func{IUnitOfWork, bool})"/>, but the commit fails with <paramref name="fault"/> (a database error, say)

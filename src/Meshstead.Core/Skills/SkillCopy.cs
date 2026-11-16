@@ -73,8 +73,23 @@ public static class SkillCopy
     public const string ReadOutside =
         "This turn read content from outside (such as a web page), so it can't save or change a skill. Go on with the task; the person can ask for the skill in a new message.";
 
-    /// <summary>The act routes' 409 (Ruling 30), when a skill of the name took it first.</summary>
-    public const string NameTakenNow = "A skill of that name exists here now. Rename or delete it first.";
+    /// <summary>
+    /// The act routes' 409 (Ruling 30), when a skill of the name took it first: the undo of a removal or a rename whose name another
+    /// skill holds now, and the loser of two writes that made the name at once (an undo, or a share). A person reads it, and may not be
+    /// able to rename or delete the other skill (the agent's own is an admin's), so it asks only for a fresh look.
+    /// </summary>
+    public const string NameTakenNow = "Another skill has this name now. Look at the skills again before going on.";
+
+    /// <summary>
+    /// The Share route's 409 when the agent's own skills are at <see cref="SkillLimits.MaxSkills"/> (a person's sentence: only an admin
+    /// may delete one, so it says what has to happen, not who does it).
+    /// </summary>
+    public const string TooManyShared =
+        "The agent already has 200 skills shared with every conversation, the most it can have. One of them has to be deleted before this one can be shared.";
+
+    /// <summary>The Undo route's 409 when bringing a removed skill back would give its conversation a 201st skill.</summary>
+    public const string TooManyToBringBack =
+        "This conversation already has 200 skills, the most it can have. Delete one that is no longer needed, then undo this again.";
 
     /// <summary>The Share route's 409 when the skill is no longer at the version the person looked at.</summary>
     public const string ChangedSinceShown = "This skill changed since you looked at it. Look again before sharing.";
