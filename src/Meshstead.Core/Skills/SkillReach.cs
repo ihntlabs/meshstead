@@ -76,6 +76,14 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
         return Usable(skill, new SkillUse(org.Id, agent, room, new HashSet<PersonId> { viewer }), org);
     }
 
+    /// <summary>
+    /// Whether a bundled skill (reach <see cref="Agent"/>, no owner) may be used: the use is of this org, the audience is not
+    /// empty and everyone in it is in the org. Guests may use it, as they use the agent's own. The one "may use" rule that has
+    /// no stored skill to look at.
+    /// </summary>
+    public static bool BundledUsable(SkillUse use, OrgSnapshot org) =>
+        use.Org == org.Id && use.Audience.Count > 0 && use.Audience.All(org.People.ContainsKey);
+
     // Lines 1 to 3 of the rule.
     private static bool Basics(Skill skill, SkillUse use, OrgSnapshot org)
     {

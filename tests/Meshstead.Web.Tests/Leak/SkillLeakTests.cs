@@ -58,6 +58,10 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ViewSkillAsync(here, "removed")).ShouldBeNull("a deleted one");
         (await f.ViewSkillAsync(Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA, w.MemberB), "tagged")).ShouldBeNull("a tag rule the audience fails");
         (await f.ViewSkillAsync(here, "never-existed")).ShouldBeNull("a name that never existed");
+        // A name the database cannot hold, or none could have been saved under, is just as unknown: it never reaches a query.
+        (await f.ViewSkillAsync(here, "a\0b")).ShouldBeNull("a name with a NUL character");
+        (await f.ViewSkillAsync(here, new string('a', 10_000))).ShouldBeNull("a name of 10,000 characters");
+        (await f.ResolveSkillAsync(here, "a\0b")).ShouldBeNull("resolving the NUL name");
     }
 
     [Fact]

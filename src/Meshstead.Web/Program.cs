@@ -205,7 +205,7 @@ builder.Services.AddMarten(sp =>
         // conflict handler can tell this violation from any other. A version is found by skill, thread and reach.
         opts.Schema.For<Skill>()
             .Index(s => s.Agent)
-            .UniqueIndex(UniqueIndexType.Computed, "skill_live_key", s => s.OrgId, s => s.Agent, s => s.LiveKey)
+            .UniqueIndex(UniqueIndexType.Computed, SkillStore.LiveKeyIndex, s => s.OrgId, s => s.Agent, s => s.LiveKey)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<SkillVersion>().Index(v => v.SkillId).Index(v => v.ThreadId).Index(v => v.Reach);
         // Lists are found by owner (Scope) and name. One owner never has two lists of one name, which is also what

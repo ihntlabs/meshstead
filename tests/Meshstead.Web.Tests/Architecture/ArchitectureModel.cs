@@ -11,17 +11,19 @@ internal static class ArchitectureModel
 {
     // Meshstead.Sandbox (the sandbox executable) is not loaded: Web.Tests does not reference it, and
     // LayoutTests pins its csproj free of Marten, Npgsql, Wolverine and EF Core, so it cannot query a document.
-    private static readonly Lazy<ArchModel> Loaded = new(() => new ArchLoader()
-        .LoadAssemblies(
-            typeof(Meshstead.PersonId).Assembly,
-            typeof(Meshstead.Identity.IdentityDb).Assembly,
-            typeof(Meshstead.Messages.ExecuteTool).Assembly,
-            typeof(Meshstead.Sandbox.Protocol.WorkspaceKey).Assembly,
-            typeof(Meshstead.Rooms.MartenConversationReader).Assembly,
-            typeof(Meshstead.Tools.ListStore).Assembly,
-            typeof(Meshstead.Turns.RunTurnHandler).Assembly,
-            typeof(Program).Assembly)
-        .Build());
+    public static readonly System.Reflection.Assembly[] Assemblies =
+    [
+        typeof(Meshstead.PersonId).Assembly,
+        typeof(Meshstead.Identity.IdentityDb).Assembly,
+        typeof(Meshstead.Messages.ExecuteTool).Assembly,
+        typeof(Meshstead.Sandbox.Protocol.WorkspaceKey).Assembly,
+        typeof(Meshstead.Rooms.MartenConversationReader).Assembly,
+        typeof(Meshstead.Tools.ListStore).Assembly,
+        typeof(Meshstead.Turns.RunTurnHandler).Assembly,
+        typeof(Program).Assembly,
+    ];
+
+    private static readonly Lazy<ArchModel> Loaded = new(() => new ArchLoader().LoadAssemblies(Assemblies).Build());
 
     public static ArchModel Source => Loaded.Value;
 

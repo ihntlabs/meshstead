@@ -76,6 +76,44 @@ public class ReadPathTests
         }
     }
 
+    public static TheoryData<string> DeclarativelyGuarded() => new(typeof(Skill).Name, typeof(SkillVersion).Name);
+
+    [Theory]
+    [MemberData(nameof(DeclarativelyGuarded))]
+    public void a_guarded_document_is_never_loaded_by_a_wolverine_attribute(string document)
+    {
+        // [Entity], [Aggregate], [ReadAggregate] and their kin load in Wolverine's generated code, which no scan of the compiled
+        // assemblies sees (the generated handlers are built at run time). So the declaration is what is checked: no parameter of
+        // a document that is read only through its store carries a Wolverine attribute.
+        var type = Rules.Single(r => r.Name == document).Document;
+        WolverineLoadedParameters(type).ShouldBeEmpty(
+            $"{type.Name} is read only through its store; never ask Wolverine to load it for a parameter ([Entity], [Aggregate], ...):\n");
+    }
+
+    [Fact]
+    public void the_wolverine_attribute_scan_sees_a_declarative_load()
+    {
+        // The control for the check above: a document that IS loaded this way (DeleteProviderEndpoint's [Entity]) is found,
+        // so an empty answer for the skills means something.
+        WolverineLoadedParameters(typeof(Meshstead.Providers.StoredProvider)).ShouldNotBeEmpty();
+    }
+
+    // The parameters in the product assemblies whose type is, or holds, the document and that carry any Wolverine attribute.
+    private static List<string> WolverineLoadedParameters(Type document) =>
+        ArchitectureModel.Assemblies
+            .SelectMany(a => a.GetTypes())
+            .SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
+                | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
+            .SelectMany(m => m.GetParameters().Select(p => (Method: m, Parameter: p)))
+            .Where(x => Mentions(x.Parameter.ParameterType, document)
+                && x.Parameter.GetCustomAttributes(inherit: false).Any(a => a.GetType().Namespace?.StartsWith("Wolverine", StringComparison.Ordinal) == true))
+            .Select(x => $"{x.Method.DeclaringType?.FullName}.{x.Method.Name}({x.Parameter.Name})")
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+    private static bool Mentions(Type type, Type document) =>
+        type == document || (type.IsGenericType && type.GetGenericArguments().Any(a => Mentions(a, document))) || (type.HasElementType && Mentions(type.GetElementType()!, document));
+
     [Fact]
     public void every_store_read_names_a_concrete_document_type()
     {

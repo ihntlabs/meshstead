@@ -28,6 +28,9 @@ public sealed record SkillText(string Name, string Description, string Body, str
 /// </summary>
 public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snapshots, IBundledSkills bundled, TimeProvider clock)
 {
+    /// <summary>The name of the unique index on a skill's (org, agent, live key). A conflict handler tells this violation from any other by it.</summary>
+    public const string LiveKeyIndex = "skill_live_key";
+
     // Held for the writes (a later task); the reads below take no time.
     private readonly TimeProvider _clock = clock;
 
@@ -40,10 +43,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     {
         var winners = Winners(await UsableAsync(query, use, org, name: null, ct), use);
         var lines = winners.Values.Select(s => new SkillIndexLine(s.Name, s.Description)).ToList();
-        if (BundledUsable(use, org))
+        if (SkillReach.BundledUsable(use, org))
         {
+            // A name already listed (a stored skill's, or an earlier bundled one) keeps its line.
+            var listed = lines.Select(l => l.Name).ToHashSet(StringComparer.Ordinal);
             foreach (var b in bundled.All)
-                if (!winners.ContainsKey(b.Name) && lines.All(l => l.Name != b.Name))
+                if (listed.Add(b.Name))
                     lines.Add(new SkillIndexLine(b.Name, b.Description));
         }
         return [.. lines.OrderBy(l => l.Name, StringComparer.Ordinal)];
@@ -74,10 +79,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     private async Task<(ResolvedSkill? Resolved, OrgSnapshot Org)> ResolveWithOrgAsync(SkillUse use, string name, CancellationToken ct)
     {
         var org = await snapshots.GetAsync(use.Org, ct);
+        // A name the write path could not have stored is no skill: answered before any query (a NUL cannot even be sent to the database).
+        if (!LegalName(name)) return (null, org);
         var winners = Winners(await UsableAsync(session, use, org, name, ct), use);
         if (winners.TryGetValue(name, out var stored)) return (new ResolvedSkill(stored, null), org);
 
-        if (BundledUsable(use, org) && bundled.All.FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.Ordinal)) is { } b)
+        if (SkillReach.BundledUsable(use, org) && bundled.All.FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.Ordinal)) is { } b)
             return (new ResolvedSkill(null, b), org);
         return (null, org);
     }
@@ -110,7 +117,11 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return use.Room is { } room && room.Value == reach.Room ? 0 : 1;
     }
 
-    // A bundled skill is the agent's own with no owner: it still fails closed on an empty audience and on people outside the org.
-    private static bool BundledUsable(SkillUse use, OrgSnapshot org) =>
-        use.Org == org.Id && use.Audience.Count > 0 && use.Audience.All(org.People.ContainsKey);
+    // The shape of every stored name: 2 to 64 characters, a lower-case letter, then lower-case letters, digits or dashes.
+    private static bool LegalName(string? name)
+    {
+        if (name is null || name.Length < SkillLimits.MinNameChars || name.Length > SkillLimits.MaxNameChars) return false;
+        if (name[0] is < 'a' or > 'z') return false;
+        return name.All(c => c is >= 'a' and <= 'z' or >= '0' and <= '9' or '-');
+    }
 }

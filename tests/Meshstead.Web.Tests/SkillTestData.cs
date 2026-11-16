@@ -130,10 +130,6 @@ public static class SkillTestData
     public static SkillUse Use(Guid org, string agent, Guid room, params Guid[] audience) =>
         new(new OrgId(org), new AgentId(agent), new RoomId(room), audience.Select(p => new PersonId(p)).ToHashSet());
 
-    /// <summary>The same, with no room (a job that belongs to none).</summary>
-    public static SkillUse UseWithoutRoom(Guid org, string agent, params Guid[] audience) =>
-        new(new OrgId(org), new AgentId(agent), null, audience.Select(p => new PersonId(p)).ToHashSet());
-
     /// <summary>The index as a conversation sees it: a query session and the org as it is now, as the prompt build reads them.</summary>
     public static async Task<IReadOnlyList<SkillIndexLine>> SkillIndexAsync(this MeshsteadFixture f, SkillUse use, IBundledSkills? bundled = null)
     {

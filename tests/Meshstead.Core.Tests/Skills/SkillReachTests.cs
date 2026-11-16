@@ -265,4 +265,18 @@ public class SkillReachTests
         use.Room.ShouldBe(Shared);
         use.Audience.ShouldBe(ctx.Audience);
     }
+
+    [Fact]
+    public void a_bundled_skill_is_usable_by_people_of_the_org_and_by_nobody_else()
+    {
+        var org = Snapshot();
+
+        SkillReach.BundledUsable(Use(Shared, Member, OtherMember), org).ShouldBeTrue("the control: people of the org");
+        SkillReach.BundledUsable(Use(SharedWithGuest, Member, Guest), org).ShouldBeTrue("a guest uses it as the agent's own");
+        SkillReach.BundledUsable(Use(null, Member), org).ShouldBeTrue("a job with no room");
+
+        SkillReach.BundledUsable(Use(Shared), org).ShouldBeFalse("nobody listening");
+        SkillReach.BundledUsable(Use(Shared, Member, Stranger), org).ShouldBeFalse("someone who is not in the org");
+        SkillReach.BundledUsable(Use(Shared, Member, OtherMember), Snapshot(org: OtherOrg)).ShouldBeFalse("an org that is not the use's");
+    }
 }

@@ -198,9 +198,13 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public void the_host_reads_skills_through_a_scoped_store_with_no_bundled_skills_yet()
     {
-        using var scope = f.Host.Services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<SkillStore>().ShouldNotBeNull();
-        scope.ServiceProvider.GetRequiredService<IBundledSkills>().ShouldBeOfType<NoBundledSkills>().All.ShouldBeEmpty();
+        using var first = f.Host.Services.CreateScope();
+        var store = first.ServiceProvider.GetRequiredService<SkillStore>();
+        first.ServiceProvider.GetRequiredService<SkillStore>().ShouldBeSameAs(store, "one store for the whole scope (one session)");
+        first.ServiceProvider.GetRequiredService<IBundledSkills>().ShouldBeOfType<NoBundledSkills>().All.ShouldBeEmpty();
+
+        using var second = f.Host.Services.CreateScope();
+        second.ServiceProvider.GetRequiredService<SkillStore>().ShouldNotBeSameAs(store, "another scope, another store");
     }
 
     [Fact]
@@ -215,6 +219,44 @@ public class SkillStoreTests(MeshsteadFixture f) : IAsyncLifetime
         while (inner is not PostgresException && inner.InnerException is { } next) inner = next;
         var violation = inner.ShouldBeOfType<PostgresException>($"a duplicate live name is a unique violation: {duplicate.Message}");
         violation.SqlState.ShouldBe(PostgresErrorCodes.UniqueViolation);
-        violation.ConstraintName.ShouldNotBeNull().ShouldContain("skill_live_key");
+        violation.ConstraintName.ShouldBe(SkillStore.LiveKeyIndex);
+    }
+
+    [Fact]
+    public async Task one_name_can_be_live_in_another_org_agent_room_and_again_after_a_delete()
+    {
+        var w = await f.SkillWorldAsync();
+        var first = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "body");
+
+        // The unique index is on (org, agent, live key): none of these meets it. Each would, were a column left out.
+        await f.SeedSkillAsync(Guid.NewGuid(), SkillWorld.Agent, "agent", "deploy-checks", "another org's");
+        await f.SeedSkillAsync(w.Org, SkillWorld.OtherAgent, "agent", "deploy-checks", "another agent's own");
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "deploy-checks", "a room's");
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.OtherShared), "deploy-checks", "another room's");
+
+        // And once the first is deleted, its reach can hold the name again.
+        await f.DeleteSkillAsync(first);
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "deploy-checks", "its replacement");
+    }
+
+    [Fact]
+    public async Task a_rooms_own_skill_shadows_a_housemates_of_the_same_name()
+    {
+        var w = await f.SkillWorldAsync();
+        await f.ShareMemberSkillsAsync(w.Org, on: true);
+        var now = DateTimeOffset.UtcNow;
+        // The housemate's is the earlier one, so only the rank can put the viewer's own first.
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "deploy-checks", "housemate body", description: "The housemate's",
+            privateTo: w.MemberA, createdAt: now.AddHours(-1));
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateB), "deploy-checks", "own body", description: "The viewer's own",
+            privateTo: w.MemberB, createdAt: now);
+
+        var own = Use(w.Org, SkillWorld.Agent, w.PrivateB, w.MemberB);
+        (await f.SkillIndexAsync(own)).ShouldBe([new SkillIndexLine("deploy-checks", "The viewer's own")]);
+        (await f.ViewSkillAsync(own, "deploy-checks"))!.Body.ShouldBe("own body");
+
+        // Control: where neither is the room's own, the earlier one wins.
+        var third = Use(w.Org, SkillWorld.Agent, w.PrivateAdmin, w.Admin);
+        (await f.ViewSkillAsync(third, "deploy-checks"))!.Body.ShouldBe("housemate body");
     }
 }
