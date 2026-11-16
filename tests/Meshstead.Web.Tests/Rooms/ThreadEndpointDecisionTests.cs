@@ -28,16 +28,16 @@ public class ThreadEndpointDecisionTests
         var caller = MemberOf(owner);
         var room = SharedRoom(owner, owner.Id, caller.Id);
 
-        var (response, start) = StartThreadEndpoint.Post(new StartThread(asked), room, caller);
+        var (created, start) = StartThreadEndpoint.Post(new StartThread(asked), room, caller);
 
-        var created = response.ShouldBeOfType<Created<ThreadCreated>>();
-        created.Location.ShouldBe($"/api/threads/{created.Value!.ThreadId}");
-        created.Value.ThreadId.ShouldNotBe(Guid.Empty);
-        start.StreamId.ShouldBe(created.Value.ThreadId, "the response names the chat that is started");
+        // A CreationResponse: Wolverine answers 201 and writes its Url as the Location.
+        created.Url.ShouldBe($"/api/threads/{created.ThreadId}");
+        created.ThreadId.ShouldNotBe(Guid.Empty);
+        start.StreamId.ShouldBe(created.ThreadId, "the response names the chat that is started");
         var started = start.Events.ShouldHaveSingleItem().ShouldBeOfType<ThreadStarted>();
         // Started by the caller, who is not the room's owner.
         (started.ThreadId, started.RoomId, started.OrgId, started.Title, started.StartedBy)
-            .ShouldBe((created.Value.ThreadId, room.Id, room.OrgId, expected, caller.Id));
+            .ShouldBe((created.ThreadId, room.Id, room.OrgId, expected, caller.Id));
         started.StartedBy.ShouldNotBe(owner.Id);
     }
 
@@ -63,17 +63,17 @@ public class ThreadEndpointDecisionTests
         var tooLong = new StartThread(new string('t', Meshstead.Web.Chat.Messages.MaxTitleLength + 1));
 
         var refusedLong = StartThreadEndpoint.Validate(tooLong, live);
-        refusedLong.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
-        Title(refusedLong).ShouldBe(StartThreadEndpoint.TitleLengthTitle);
+        refusedLong.Status.ShouldBe(400);
+        refusedLong.Title.ShouldBe(StartThreadEndpoint.TitleLengthTitle);
 
         // Both faults: the archived 409 comes first.
         var both = StartThreadEndpoint.Validate(tooLong, archived);
-        both.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
-        Title(both).ShouldBe(RoomAccess.ArchivedTitle);
+        both.Status.ShouldBe(409);
+        both.Title.ShouldBe(RoomAccess.ArchivedTitle);
 
         // The archived room alone is refused too, and a good title in a live room is not.
-        StartThreadEndpoint.Validate(new StartThread("Fine"), archived).ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
-        (StartThreadEndpoint.Validate(new StartThread("Fine"), live) is WolverineContinue).ShouldBeTrue();
+        StartThreadEndpoint.Validate(new StartThread("Fine"), archived).Status.ShouldBe(409);
+        StartThreadEndpoint.Validate(new StartThread("Fine"), live).ShouldBeSameAs(WolverineContinue.NoProblems);
     }
 
     public static TheoryData<string> GoodTitles() =>
@@ -87,7 +87,7 @@ public class ThreadEndpointDecisionTests
     [Theory]
     [MemberData(nameof(GoodTitles))]
     public void a_title_within_the_limit_continues(string title) =>
-        (StartThreadEndpoint.Validate(new StartThread(title), SharedRoom(Owner())) is WolverineContinue).ShouldBeTrue();
+        StartThreadEndpoint.Validate(new StartThread(title), SharedRoom(Owner())).ShouldBeSameAs(WolverineContinue.NoProblems);
 
     [Fact]
     public void hiding_stores_the_persons_record_for_that_thread()
@@ -132,16 +132,16 @@ public class ThreadEndpointDecisionTests
         foreach (var text in new string?[] { "", null, new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1), "Fine" })
         {
             var refused = PostMessageEndpoint.Validate(new PostMessage(text), archived);
-            refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
-            Title(refused).ShouldBe(RoomAccess.ArchivedTitle);
+            refused.Status.ShouldBe(409);
+            refused.Title.ShouldBe(RoomAccess.ArchivedTitle);
         }
 
         // In a live room it is the text that is refused, with the 400.
         foreach (var text in new string?[] { "", null, new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1) })
         {
             var refused = PostMessageEndpoint.Validate(new PostMessage(text), live);
-            refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
-            Title(refused).ShouldBe(PostMessageEndpoint.TextTitle);
+            refused.Status.ShouldBe(400);
+            refused.Title.ShouldBe(PostMessageEndpoint.TextTitle);
         }
     }
 
@@ -150,16 +150,15 @@ public class ThreadEndpointDecisionTests
     [InlineData(" ")] // blank is still text: only empty is refused
     [InlineData("hello there")]
     public void a_short_or_blank_message_continues(string text) =>
-        (PostMessageEndpoint.Validate(new PostMessage(text), SharedRoom(Owner())) is WolverineContinue).ShouldBeTrue();
+        PostMessageEndpoint.Validate(new PostMessage(text), SharedRoom(Owner())).ShouldBeSameAs(WolverineContinue.NoProblems);
 
     [Fact]
     public void a_message_of_exactly_the_longest_length_continues_and_one_more_is_a_400()
     {
         var room = SharedRoom(Owner());
 
-        (PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength)), room) is WolverineContinue).ShouldBeTrue();
-        PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1)), room)
-            .ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
+        PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength)), room).ShouldBeSameAs(WolverineContinue.NoProblems);
+        PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1)), room).Status.ShouldBe(400);
     }
 
     /// <summary>A minute past the erase's retry budget, as the clock reads now.</summary>
