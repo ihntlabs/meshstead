@@ -21,7 +21,7 @@ public sealed class SkillManageTool : ITool
     {
         var scope = services.GetRequiredService<ToolCallScope>();
         var write = new SkillWrite(SkillUse.Of(ctx), SkillAuthor.Agent, ctx.Speaker, ctx.Thread, ctx.Turn, call.CallId, scope.SourceTags,
-            scope.AudienceHasGuest, scope.ReadPrivate, scope.ReadOutside);
+            scope.ReadPrivate, scope.ReadOutside);
         var answer = await SkillCommands.ManageAsync(services.GetRequiredService<SkillStore>(), write, call.ArgumentsJson, ct);
         var result = SkillResults.Of(answer, ctx);
         return answer is { Ok: true, ChangeId: { } change } ? result with { Outputs = [new SkillChangeOutput(change)] } : result;

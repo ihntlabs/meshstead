@@ -22,7 +22,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>A write by the agent in <paramref name="room"/>, heard by <paramref name="audience"/> (the first is the speaker).</summary>
     private static SkillWrite Write(SkillWorld w, Guid room, params Guid[] audience) =>
         new(Use(w.Org, Agent, room, audience), SkillAuthor.Agent, new PersonId(audience[0]), new ThreadId(Guid.NewGuid()),
-            new TurnId(Guid.NewGuid()), "call_1", [], AudienceHasGuest: false, ReadPrivate: false);
+            new TurnId(Guid.NewGuid()), "call_1", [], ReadPrivate: false);
 
     /// <summary>The host's store, or one built in the same scope with <paramref name="bundled"/> skills (the host ships none yet).</summary>
     private async Task<T> WithStoreAsync<T>(Func<SkillStore, Task<T>> act, IBundledSkills? bundled = null)
@@ -294,7 +294,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         var created = await CreateAsync(first, "deploy-checks", body: "1. Build.");
 
         var second = new SkillWrite(Use(w.Org, Agent, w.Shared, w.MemberA, w.MemberB), SkillAuthor.Reviewer, new PersonId(w.MemberB),
-            new ThreadId(Guid.NewGuid()), new TurnId(Guid.NewGuid()), "call_2", [], AudienceHasGuest: false, ReadPrivate: false);
+            new ThreadId(Guid.NewGuid()), new TurnId(Guid.NewGuid()), "call_2", [], ReadPrivate: false);
         await PatchBodyAsync(second, "deploy-checks", "1. Build.\n2. Test.");
 
         var versions = await VersionsAsync(created.Skill!.Id);
@@ -319,7 +319,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync();
         var withGuest = await f.CreateSharedRoomAsync(w.Admin, "With a guest", [w.MemberA, w.Guest], [Agent]);
         SkillWrite Heard(string[] tags, params Guid[] audience) =>
-            Write(w, withGuest, audience) with { SourceTags = tags, AudienceHasGuest = audience.Contains(w.Guest) };
+            Write(w, withGuest, audience) with { SourceTags = tags };
 
         var created = await CreateAsync(Heard(["first"], w.MemberA, w.Guest), "deploy-checks");
         created.Skill!.Tags.ShouldBe(["first"]);
@@ -976,17 +976,17 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_guest_mark_comes_from_who_is_listening_not_from_the_caller()
+    public async Task the_guest_mark_comes_from_who_is_listening()
     {
         var w = await f.SkillWorldAsync();
         var withGuest = await f.CreateSharedRoomAsync(w.Admin, "With a guest", [w.MemberA, w.Guest], [Agent]);
 
-        // The caller's flag says a guest is listening; nobody is but a member: the write is marked.
-        var alone = await CreateAsync(Write(w, withGuest, w.MemberA) with { AudienceHasGuest = true }, "members-steps");
+        // Nobody is listening but a member: the write is marked.
+        var alone = await CreateAsync(Write(w, withGuest, w.MemberA), "members-steps");
         alone.Skill!.WrittenWithoutGuest.ShouldBeTrue();
 
-        // Control: the flag says no guest, but one is listening: not marked, so the guest may go on using it.
-        var heard = await CreateAsync(Write(w, withGuest, w.MemberA, w.Guest) with { AudienceHasGuest = false }, "shared-steps");
+        // Control: a guest is listening: not marked, so the guest may go on using it.
+        var heard = await CreateAsync(Write(w, withGuest, w.MemberA, w.Guest), "shared-steps");
         heard.Skill!.WrittenWithoutGuest.ShouldBeFalse();
     }
 

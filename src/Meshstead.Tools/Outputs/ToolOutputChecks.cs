@@ -40,8 +40,8 @@ public static class ToolOutputChecks
     /// result is the same file: it is skipped, neither counted nor deleted. An id that already names a file (a part shown
     /// earlier, in any thread) is not shown and not deleted, and the model is told. A <see cref="SkillChangeOutput"/> becomes a
     /// skill-change part (<see cref="SkillChangePartAsync"/>) only on <c>skill_manage</c>'s result; from any other tool it is an output of
-    /// a kind this server doesn't know (Ruling 20: only skill_manage puts a skill change in a turn). It is not a file, and is not
-    /// counted among them. Never throws, except when cancelled.
+    /// a kind this server doesn't know (Ruling 20: only skill_manage puts a skill change in a turn). Never throws, except when
+    /// cancelled.
     /// </summary>
     public static async Task<(List<PartOutput> Parts, string Notes)> CheckAsync(IReadOnlyList<ToolOutput> outputs, ExecuteTool cmd,
         ToolDefinition tool, IServiceProvider services, CancellationToken ct)
@@ -65,7 +65,7 @@ public static class ToolOutputChecks
         {
             if (output is SkillChangeOutput change && tool.Name == SkillTools.Manage)
             {
-                if (await SkillChangePartAsync(change, services, ct) is { } notice && parts.All(p => p.PartId != notice.PartId)) parts.Add(notice);
+                if (await SkillChangePartAsync(change, services, ct) is { } notice) parts.Add(notice);
                 continue;
             }
             if (output is not FileOutput file)
@@ -98,7 +98,7 @@ public static class ToolOutputChecks
                 notes.Add($"The file '{title}' was not shown: {AlreadyUsed}.");
                 continue;
             }
-            else if (parts.Count(p => p.Kind == TurnPartKinds.File) >= settings.MaxFilesPerTurn)
+            else if (parts.Count >= settings.MaxFilesPerTurn)
             {
                 reason = $"this result already shows {settings.MaxFilesPerTurn} files, the most one result may show";
             }

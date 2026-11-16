@@ -15,8 +15,6 @@ public sealed record SkillChangePartData(Guid ChangeId, Guid SkillId, string Nam
     public const string Removed = "removed";
     public const string Updated = "updated";
 
-    private static readonly string[] Actions = [Saved, Forked, Removed, Updated];
-
     private static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -43,20 +41,15 @@ public sealed record SkillChangePartData(Guid ChangeId, Guid SkillId, string Nam
     public string ToJson() => JsonSerializer.Serialize(this, Options);
 
     /// <summary>
-    /// Reads a part's <c>DataJson</c>. Null for anything that is not a well-formed version 1 skill-change part (text that is not
-    /// JSON, a missing field, an empty id, a name the write path could not have stored, an action that is not one of the four).
-    /// It never throws.
+    /// Reads a part's <c>DataJson</c>. Null for text that is not JSON or misses a field. It never throws. (One reader, the tests,
+    /// so far: Task 8's notices route is the second, and adds what it needs to check.)
     /// </summary>
     public static SkillChangePartData? TryParse(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
         try
         {
-            var data = JsonSerializer.Deserialize<SkillChangePartData>(json, Options);
-            return data is not null && data.ChangeId != Guid.Empty && data.SkillId != Guid.Empty && SkillStore.LegalName(data.Name)
-                   && Actions.Contains(data.Action, StringComparer.Ordinal)
-                ? data
-                : null;
+            return JsonSerializer.Deserialize<SkillChangePartData>(json, Options);
         }
         catch (Exception e) when (e is JsonException or NotSupportedException or ArgumentException)
         {

@@ -5,7 +5,6 @@ using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Skills;
 using Meshstead.Tools;
 using Meshstead.Turns;
 
@@ -64,7 +63,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     /// <see cref="ChatArtifactStore.CanSee(PersonId, Visibility, bool, OrgSnapshot)"/> for the part's own visibility (the final
     /// visibility of the result that carried it) and its <see cref="TurnPartAdded.WrittenWithoutGuest"/>, against the org as it is
     /// now: what a fetch and a reload would decide. Only a file part the projection accepts (<see cref="ChatArtifact.Accepts"/>) or a
-    /// well-formed skill-change part (<see cref="IsSkillChange"/>) is sent. Carries what the chat draws, never the bytes.
+    /// skill-change part of version 1 (<see cref="IsSkillChange"/>) is sent. Carries what the chat draws, never the bytes.
     /// </summary>
     public async Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq)
     {
@@ -80,9 +79,9 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             TurnPartView.From(ctx.Thread.Value, part, seq));
     }
 
-    /// <summary>A skill-change part, version 1, whose data parses (<see cref="SkillChangePartData.TryParse"/>): the in-turn notice of a save.</summary>
+    /// <summary>A skill-change part, version 1: the in-turn notice of a save (only skill_manage's result makes one, from its stored version).</summary>
     private static bool IsSkillChange(TurnPartAdded part) =>
-        part is { Kind: TurnPartKinds.SkillChange, KindVersion: TurnPartKinds.SkillChangeVersion } && SkillChangePartData.TryParse(part.DataJson) is not null;
+        part is { Kind: TurnPartKinds.SkillChange, KindVersion: TurnPartKinds.SkillChangeVersion };
 
     public Task TurnCompleted(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });
