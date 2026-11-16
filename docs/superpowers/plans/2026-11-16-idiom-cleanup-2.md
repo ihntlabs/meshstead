@@ -94,6 +94,32 @@ wire.
 **Task 1.2: the shared pieces: caller middleware, one gate, `Refusals`.** Opus. Full proofs. Expand-only: the old
 helpers stay until Task 1.4, so the build and every route keep working.
 - `Auth/CallerMiddleware.cs`, registered once in `MapWolverineEndpoints` as the spike recorded.
+  **Amended from the Task 1.0 spike (2026-11-16, `.superpowers/sdd/2026-11-16-idiom-cleanup-2/spike-caller-middleware.md`).**
+  The predicate written above, `chain => !<allows anonymous>`, does **not** compile: 17 chains on `origin/dev` have a
+  before-method that returns a `Person` (the 13 `RoomAccess.{Managed,Member,MemberOfThread}Async(user)` callers,
+  TransferRoom, SetRoomPeople, Share/UndoSkillChange, CreateSharedRoom), and a second `Person` is a second local named
+  `person` (CS0128 in `codegen test`). The registration is predicate B:
+  ```csharp
+  opts.AddMiddleware(typeof(CallerMiddleware), CallerMiddleware.AppliesTo);
+  public static bool AppliesTo(HttpChain chain) =>
+      !IsAnonymous(chain)                                   // chain.HasAttribute<AllowAnonymousAttribute>(): method or class
+      && TakesTheCaller(chain)                              // the method, or a Before*/Load*/Validate* of its class, has a Person parameter
+      && !SuppliesItsOwnCaller(chain.Method.HandlerType);   // rollout bridge: no Before*/Load*/Validate* returns a Person (bare, Task/ValueTask, tuple)
+  ```
+  With the bridge, Task 1.2 changes **no** generated chain (all 95 files byte-identical before and after; the middleware is
+  on none), and each file picks the middleware up when Task 1.3 converts it, with no edit to `Program.cs`.
+  `TakesTheCaller` also keeps the read off the eight authenticated routes that never need a caller. `HasAttribute` reads
+  the method and the class, not endpoint metadata, so a graph test (`CallerMiddlewareTests`) holds the predicate's idea of
+  anonymous to the `IAllowAnonymous` metadata the authorization middleware reads, and pins the chains that carry the
+  middleware (`Converted`, empty here; each Task 1.3 PR adds its routes). The predicate itself is tested on chains built
+  with `HttpChain.ChainFor` from fixture classes (anonymous method and class, a caller taken in the method, `LoadAsync` or
+  `Validate`, and each bridge shape).
+- **`[NotBody]` on every middleware-supplied `Person`**, in `LoadAsync`, `Validate` and the method. It matters only on a
+  bodyless POST/PUT, where its absence stops the host at startup ("It's not currently legal in Wolverine to return ...
+  the request type for an HTTP chain from middleware"); elsewhere nothing shows it is missing. `NotBodyTests` read only
+  what the class's own loaders return, so they gain a rule: every `Person` an HTTP endpoint takes carries `[NotBody]`
+  (with a fixture that proves the rule reports a missing one). Its `Loaded` now drops `ProblemDetails` as it drops
+  `IResult`.
 - `Refusals.cs`: `NotFound()`, `Forbidden()`, `Conflict(title)`, `BadRequest(title)`. Each returns a **new**
   `ProblemDetails` with `Status` set.
 - In `RoomAccess`, new gates that take the middleware's `Person` and return `ProblemDetails` first:
@@ -101,12 +127,21 @@ helpers stay until Task 1.4, so the build and every route keep working.
   `MemberOfThreadAsync → (ProblemDetails, ConversationThread?, Room?)`. These cover reads and writes. The thread is
   returned, so `ListRunningTurns.cs:58` stops re-reading it.
 - A test constant per status for the exact problem body; unit tests use `ShouldBeSameAs(WolverineContinue.NoProblems)`.
+  Done as `ProblemBodies.{Forbidden,NotFound,For(status)}`, checked against the bytes Wolverine's own `WriteProblems` writes
+  with the test host's services (`ProblemWire`), since no route answers a bare 403/404 problem before Task 1.3.
+- What the spike also found, for Task 1.3: the middleware runs first in the delegate, before the body read and the
+  route parse, so a malformed body or a non-Guid id now costs one `Person` read before its 400/404; an endpoint whose
+  hand load sat after `Validate` (CreateAgent) now reads the caller even when `Validate` refuses (1 read becomes 2). A
+  `ProblemDetails` loader before an `IResult` `Validate` works, so a file may mix them while it converts.
 - Skills: `wolverine-handlers-middleware` (passing data, the HTTP `AddMiddleware` predicate), `wolverine-http-fundamentals`,
   `wolverine-http-return-types`, `wolverine-handlers-railway-programming`.
 - Mutations: (m1) the middleware applied to an anonymous route; (m2) an anonymous predicate that lets every route
   through; (m3) the gate answers `NoProblems` for a member who may not; (m4) 403 and 404 swapped; (m5) `Allowed` returns
   `new ProblemDetails()` rather than `NoProblems`; (m6) a refusal given `Title = room.Name`, which the exact-body pin
-  must catch; (m7) the middleware reads the person from a query value rather than the claim.
+  must catch; (m7) the middleware reads the person from a query value rather than the claim. Added: (m8) a route made
+  anonymous by convention (`ConfigureEndpoints(... AllowAnonymous())`), which the metadata graph test must catch; (m9)
+  the bridge clause removed; (m10) a shared 404 instance; (m11) the chat not handed on; (m12) before-methods ignored by
+  `TakesTheCaller`; (m13) tuples not unwrapped by `SuppliesItsOwnCaller`; (m14) `[NotBody]` dropped from a `Person`.
 
 **Task 1.3: folder rollout.** One PR per folder, **in this order**: Lifecycle, Chat, Skills, Admin, Auth/Setup. Sonnet,
 and Opus for Chat (the D2 files). Full proofs for each gate row. Each file is touched once and gets three changes:
@@ -124,6 +159,8 @@ their comment and the shared refusal bytes.
 **Task 1.4: contract.** Sonnet. Sampled proofs.
 - Delete the old `(IResult, Room?, Person)` helpers and `CurrentPerson.LoadCallerAsync` (or keep it for the middleware
   alone).
+- Remove the predicate's rollout bridge (`SuppliesItsOwnCaller`), with an architecture test that no `Before*`, `Load*` or
+  `Validate*` in `Meshstead.Web` returns a `Person` (bare, in a `Task`/`ValueTask`, or in a tuple).
 - Add `Architecture/ReturnTypeTests.cs`: no `[Wolverine*]`, `Validate*`, `Before*` or `Load*` in `Meshstead.Web`
   returns `IResult` or a tuple holding one, outside an allowlist of the class D files; and no `ClaimsPrincipal`
   parameter outside `CallerMiddleware` and the anonymous routes. Mutation: put `IResult` on `RenameRoom.Validate`, and
