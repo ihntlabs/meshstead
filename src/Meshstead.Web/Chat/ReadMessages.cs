@@ -1,22 +1,29 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
 
 public static class ReadMessagesEndpoint
 {
-    /// <summary>History as the caller may see it: audience = {caller}, through the single read path.</summary>
+    /// <summary>
+    /// The member gate (<see cref="RoomAccess.MemberOfThreadAsync(IQuerySession, Guid, Person, CancellationToken)"/>): a continue for
+    /// someone in the chat's room, otherwise a 404 problem with the fixed RFC body. The caller is the caller middleware's
+    /// (<c>[NotBody] Person caller</c>).
+    /// </summary>
+    public static Task<(ProblemDetails, ConversationThread?, Room?)> LoadAsync(Guid threadId, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        session.MemberOfThreadAsync(threadId, caller, ct);
+
+    /// <summary>
+    /// History as the caller may see it: audience = {caller}, through the single read path. A 404 problem (from
+    /// <see cref="LoadAsync"/>) unless the caller is in the chat's room now.
+    /// </summary>
     [WolverineGet("/api/threads/{threadId}/messages")]
-    public static async Task<IReadOnlyList<MessageView>?> Get(Guid threadId, ClaimsPrincipal user, IQuerySession session,
+    public static async Task<IReadOnlyList<MessageView>> Get(Guid threadId, [NotBody] Person caller, IQuerySession session,
         IConversationReader reader, IOrgSnapshotSource snapshots, CancellationToken ct, int last = 100)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
-        if (await session.MemberThreadAsync(threadId, caller, ct) is null) return null;
-
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var records = await reader.ReadAsync(new ThreadId(threadId), new HashSet<PersonId> { new(caller.Id) }, org, last, ct);
         var names = await AuthorNames.LoadAsync(session, caller.OrgId, ct);

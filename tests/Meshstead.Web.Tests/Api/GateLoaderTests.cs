@@ -471,38 +471,97 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The running-turns read is gated by the chat member gate and reads nothing of its own in its loader: its turns are read by
-    /// the endpoint, after a continue. A caller who is refused costs the caller, the chat and the room, and no turn.
+    /// the endpoint, after a continue, from the chat the gate hands on (it is not read again). A caller who is refused costs the chat
+    /// and the room, and no turn; the caller is the caller middleware's, so no person is read here.
     /// </summary>
     [Fact]
     public async Task a_refused_running_turns_read_touches_no_turn()
     {
         var org = await OrgAsync();
 
-        async Task<(IResult Result, Room? Room, Person Caller, QueryCounter Reads)> LoadAsync(Guid person)
+        async Task<(ProblemDetails Result, ConversationThread? Thread, Room? Room, QueryCounter Reads)> LoadAsync(Guid person)
         {
+            var caller = await PersonAsync(person);
             var reads = new QueryCounter();
             await using var q = f.Query();
             q.Logger = reads;
-            var (result, room, caller) = await ListRunningTurnsEndpoint.LoadAsync(org.OwnerThread, Principal(person), q, CancellationToken.None);
-            return (result, room, caller, reads);
+            var (result, thread, room) = await ListRunningTurnsEndpoint.LoadAsync(org.OwnerThread, caller, q, CancellationToken.None);
+            return (result, thread, room, reads);
         }
 
-        var (outsider, outsiderRoom, outsiderCaller, outsiderReads) = await LoadAsync(org.Outsider);
-        var (member, memberRoom, memberCaller, memberReads) = await LoadAsync(org.Member);
+        var (outsider, outsiderThread, outsiderRoom, outsiderReads) = await LoadAsync(org.Outsider);
+        var (member, memberThread, memberRoom, memberReads) = await LoadAsync(org.Member);
 
-        outsider.ShouldBeOfType<NotFound>("an empty 404, never a 403");
+        outsider.Status.ShouldBe(404, "a 404, never a 403");
+        (await ProblemWire.WriteAsync(f, outsider)).Body.ShouldBe(ProblemBodies.NotFound);
+        outsiderThread.ShouldBeNull("a refusal is not handed the chat");
         outsiderRoom.ShouldBeNull("a refusal is not handed the room");
-        outsiderCaller.Id.ShouldBe(org.Outsider);
-        outsiderReads.Commands.ShouldBe(ThreadGateCommands, "the caller, the chat and its room: nothing else");
+        outsiderReads.Commands.ShouldBe(ThreadGateCommands - 1, "the chat and its room: nothing else (the caller came in as a Person)");
+        outsiderReads.StatementsTouching(PersonTable).ShouldBe(0);
         outsiderReads.Touched(ChatTable).ShouldBeTrue("the gate reads the chat");
         outsiderReads.Touched(TurnTable).ShouldBeFalse("a refused outsider is not read the chat's turns");
-        // Allowed: the same gate, handed the chat's own room (the turns follow in the endpoint, which the host tests cover).
-        (member is WolverineContinue).ShouldBeTrue();
+        // Allowed: the same gate, handed the chat and its own room (the turns follow in the endpoint, which the host tests cover).
+        member.ShouldBeSameAs(WolverineContinue.NoProblems);
+        memberThread.ShouldNotBeNull().Id.ShouldBe(org.OwnerThread);
         memberRoom.ShouldNotBeNull().Id.ShouldBe(org.Room);
-        memberCaller.Id.ShouldBe(org.Member);
-        memberReads.Commands.ShouldBe(ThreadGateCommands);
+        memberReads.Commands.ShouldBe(ThreadGateCommands - 1);
         memberReads.Touched(TurnTable).ShouldBeFalse("the loader reads no turn: the endpoint does, once the gate has let it in");
     }
+
+    /// <summary>
+    /// The file fetch's loader asks the member gate first, and only then the file store. The store checks the room too, so on the wire a
+    /// caller the route's own gate let through by mistake would still be told 404: what shows the route's gate is its own is that a
+    /// refused caller costs the chat and the room, and nothing of the org or the file. A closed chat costs the chat alone.
+    /// </summary>
+    [Fact]
+    public async Task a_refused_file_fetch_reads_neither_the_org_nor_the_file()
+    {
+        var org = await OrgAsync();
+        var file = await f.SeedFileAsync(org.OwnerThread, $"room:{org.Room}");
+        var closed = await f.StartThreadAsync(org.Owner, org.Room, "Closed chat");
+        var closedFile = await f.SeedFileAsync(closed, $"room:{org.Room}");
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var stream = await s.Events.FetchForExclusiveWriting<ConversationThread>(closed);
+            ThreadCloser.Close(stream, org.Owner, DateTimeOffset.UtcNow).ShouldBeTrue();
+            await s.SaveChangesAsync();
+        }
+
+        async Task<(ProblemDetails Result, Meshstead.Artifacts.ChatArtifact? File, QueryCounter Reads)> LoadAsync(Guid thread, string id, Guid person)
+        {
+            var caller = await PersonAsync(person);
+            var reads = new QueryCounter();
+            await using var q = f.Query();
+            q.Logger = reads;
+            var (result, artifact) = await FetchArtifactEndpoint.LoadAsync(thread, id, caller, q, new Meshstead.Artifacts.ChatArtifactStore(q),
+                new MartenOrgSnapshotSource(q), CancellationToken.None);
+            return (result, artifact, reads);
+        }
+
+        foreach (var (name, thread, id, person, commands) in new[]
+                 {
+                     ("someone in the org, not in the room", org.OwnerThread, file, org.Outsider, ThreadGateCommands - 1),
+                     ("an admin, not in the room", org.OwnerThread, file, org.Admin, ThreadGateCommands - 1),
+                     ("a member, of a closed chat", closed, closedFile, org.Member, 1),
+                 })
+        {
+            var (result, artifact, reads) = await LoadAsync(thread, id, person);
+            result.Status.ShouldBe(404, name);
+            artifact.ShouldBeNull(name);
+            reads.Commands.ShouldBe(commands, $"{name}: the gate's reads, and nothing of the org or the file");
+            reads.Touched(ArtifactTable).ShouldBeFalse($"{name}: the file is not looked up");
+            reads.StatementsTouching(PersonTable).ShouldBe(0, $"{name}: the org's people are not read");
+        }
+
+        // Control: a member of an open chat is let in with the file, and the store's reads follow the gate's.
+        var (allowed, served, allowedReads) = await LoadAsync(org.OwnerThread, file, org.Member);
+        allowed.ShouldBeSameAs(WolverineContinue.NoProblems);
+        served.ShouldNotBeNull().Id.ShouldBe(file);
+        allowedReads.Touched(ArtifactTable).ShouldBeTrue("control: the file is looked up once the gate allows");
+        allowedReads.Commands.ShouldBeGreaterThan(ThreadGateCommands - 1);
+    }
+
+    private const string ArtifactTable = "mt_doc_chatartifact";
 
     /// <summary>The chat delete loader's answer for <paramref name="person"/> asking to delete <paramref name="thread"/>, and every command it ran.</summary>
     private async Task<(ProblemDetails Result, ThreadDeleteAsk Ask, QueryCounter Reads)> ThreadDeleteLoadAsync(Guid thread, Guid person)

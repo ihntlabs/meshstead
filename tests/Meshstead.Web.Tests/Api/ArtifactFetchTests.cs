@@ -87,7 +87,8 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
             s.IgnoreStatusCode();
         });
 
-        // Only GET is routed, so HEAD matches no endpoint: the same bare 404 as every refusal, with nothing about the file.
+        // Only GET is routed, so HEAD matches no endpoint: ASP.NET's bare 404 (not a refusal of ours, so not the problem body one
+        // carries), with nothing about the file.
         r.Status().ShouldBe(404);
         (await r.ReadAsTextAsync()).ShouldBeEmpty();
         r.Context.Response.Headers.Keys.Where(k => k != "Date").ShouldBeEmpty();
@@ -198,7 +199,16 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
         var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
 
         r.Status().ShouldBe(404);
-        (await r.ReadAsTextAsync()).ShouldBeEmpty();
+        // The same answer as every other refusal of a file (the loader's): the fixed RFC body, nothing about the file. Decided in the
+        // method once the bytes are opened, it is written by TypedResults.Problem, and must not differ from the gate's in a byte or a header.
+        (await r.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound);
+        r.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
+        static async Task<string> ShapeAsync(IScenarioResult x) =>
+            string.Join(";", x.Context.Response.Headers.Where(h => h.Key != "Date").OrderBy(h => h.Key, StringComparer.Ordinal).Select(h => $"{h.Key}: {h.Value}"))
+            + "|" + await x.ReadAsTextAsync();
+        var refusedAtTheGate = await f.FetchAsync(fam.Gus, fam.GThread, id); // the guest is not in the shared room
+        refusedAtTheGate.Status().ShouldBe(404);
+        (await ShapeAsync(r)).ShouldBe(await ShapeAsync(refusedAtTheGate));
         var logs = f.Logs.Entries;
         logs.ShouldContain(e => e.Contains(id) && e.Contains(fam.GThread.ToString()));
         logs.ShouldNotContain(e => e.Contains(title) || e.Contains("the hidden words") || e.Contains("secret-plans"));

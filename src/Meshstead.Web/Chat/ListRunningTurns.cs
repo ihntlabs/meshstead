@@ -1,8 +1,8 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
@@ -41,22 +41,24 @@ public sealed record RunningTurnView(Guid TurnId, string Agent, bool Listening, 
 
 public static class ListRunningTurnsEndpoint
 {
-    /// <summary>The member gate (<see cref="RoomAccess.MemberOfThreadAsync"/>): a continue for someone in the chat's room, otherwise an empty 404. It reads no turn.</summary>
-    public static Task<(IResult, Room?, Person)> LoadAsync(Guid threadId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct) =>
-        session.MemberOfThreadAsync(threadId, user, ct);
+    /// <summary>
+    /// The member gate (<see cref="RoomAccess.MemberOfThreadAsync(IQuerySession, Guid, Person, CancellationToken)"/>): a continue with
+    /// the chat (open: a closed one is refused as gone) for someone in its room, otherwise a 404 problem with the fixed RFC body. It
+    /// reads no turn. The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
+    /// </summary>
+    public static Task<(ProblemDetails, ConversationThread?, Room?)> LoadAsync(Guid threadId, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        session.MemberOfThreadAsync(threadId, caller, ct);
 
     /// <summary>
     /// The chat's running turns, oldest first, for anyone in its room now: the turn holding the chat and the turns parked on a
     /// card, each read from its <see cref="TurnRecord"/> and judged by <see cref="RunningTurnView.For"/>. Never arguments (the
-    /// cards carry those, for the people who may see a card), never words. 404 unless the caller is in the room.
+    /// cards carry those, for the people who may see a card), never words. A 404 problem (from <see cref="LoadAsync"/>) unless the
+    /// caller is in the room. The chat is the gate's own read (plan 2026-11-16-idiom-cleanup-2, Task 1.2): it is not read again.
     /// </summary>
     [WolverineGet("/api/threads/{threadId}/turns/running")]
-    public static async Task<IReadOnlyList<RunningTurnView>?> Get(Guid threadId, IQuerySession session, TurnSettings settings,
+    public static async Task<IReadOnlyList<RunningTurnView>> Get([NotBody] ConversationThread thread, IQuerySession session, TurnSettings settings,
         TimeProvider clock, CancellationToken ct)
     {
-        // The gate decided on the chat a moment ago; one that was closed since answers as one that is gone.
-        if (await session.LoadAsync<ConversationThread>(threadId, ct) is not { Closed: false } thread) return null;
-
         var ids = (thread.ActiveTurn is { } active ? new[] { active } : []).Concat(thread.PendingApprovals.Values.Select(a => a.TurnId)).Distinct().ToList();
         if (ids.Count == 0) return [];
         var now = clock.GetUtcNow();

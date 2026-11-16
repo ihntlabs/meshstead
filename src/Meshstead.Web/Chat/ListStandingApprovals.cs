@@ -1,8 +1,6 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Auth;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
@@ -12,11 +10,13 @@ public static class ListStandingApprovalsEndpoint
     /// <summary>How long a rule someone else took back is still listed, so its owner learns of it.</summary>
     public static readonly TimeSpan TakenBackFor = TimeSpan.FromDays(30);
 
-    /// <summary>The caller's own standing rules, and nobody else's (<see cref="MyStandingApprovals"/>).</summary>
+    /// <summary>
+    /// The caller's own standing rules, and nobody else's (<see cref="MyStandingApprovals"/>). The caller is the caller middleware's
+    /// (<c>[NotBody] Person caller</c>).
+    /// </summary>
     [WolverineGet("/api/me/standing-approvals")]
-    public static async Task<MyStandingApprovals> Get(ClaimsPrincipal user, IQuerySession session, TimeProvider clock, CancellationToken ct)
+    public static async Task<MyStandingApprovals> Get([NotBody] Person caller, IQuerySession session, TimeProvider clock, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var since = clock.GetUtcNow() - TakenBackFor;
         var mine = await session.Query<StandingApprovalRule>()
             .Where(r => r.Owner == caller.Id && r.OrgId == caller.OrgId)

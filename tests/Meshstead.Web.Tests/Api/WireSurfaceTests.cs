@@ -171,6 +171,15 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         Route.PutHidden, Route.DeleteHidden, Route.DeleteThread, Route.PostArchiveWithARoomBody,
     ];
 
+    /// <summary>The routes Task 1.3's Chat PR converted, likewise: the start, the post and the send-away (writes) and the running turns (a read).</summary>
+    private static readonly Route[] ChatRoutes =
+    [
+        Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway,
+        Route.GetRunningTurns,
+    ];
+
+    private static readonly Route[] ConvertedRoutes = [.. LifecycleRoutes, .. ChatRoutes];
+
     public static TheoryData<Route, Caller, int> Refusals()
     {
         var rows = new TheoryData<Route, Caller, int>();
@@ -186,7 +195,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Add(Route.DeleteThread, Caller.Member, 403);
         rows.Add(Route.PostRooms, Caller.Guest, 403);
         rows.Add(Route.PostArchiveWithARoomBody, Caller.Outsider, 404);
-        // A read, in the same table: an empty 404 for someone in the org but not in the room, never the list of running turns.
+        // A read, in the same table: a 404 for someone in the org but not in the room, never the list of running turns.
         rows.Add(Route.GetRunningTurns, Caller.Outsider, 404);
         return rows;
     }
@@ -284,7 +293,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             })));
 
         result!.Context.Response.StatusCode.ShouldBe(expected);
-        if (LifecycleRoutes.Contains(route))
+        if (ConvertedRoutes.Contains(route))
         {
             (await result.ReadAsTextAsync()).ShouldBe(ProblemBodies.For(expected), "the fixed RFC body: the same for every request with this status, nothing about the room");
             result.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
@@ -383,6 +392,12 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
 
         var id = (await result.ReadAsJsonAsync<ThreadCreated>())!.ThreadId;
         result.Context.Response.Headers.Location.ToString().ShouldBe($"/api/threads/{id}");
+        // A CreationResponse (owner's default 3): the body is the id and the same location as a url, and nothing else.
+        using (var body = JsonDocument.Parse(await result.ReadAsTextAsync()))
+        {
+            body.RootElement.EnumerateObject().Select(p => p.Name).ShouldBe(["threadId", "url"], ignoreOrder: true);
+            body.RootElement.GetProperty("url").GetString().ShouldBe($"/api/threads/{id}");
+        }
         var started = (await f.ThreadEventsAsync(id)).ShouldHaveSingleItem().ShouldBeOfType<ThreadStarted>();
         (started.Title, started.StartedBy, started.RoomId).ShouldBe(("Plan", org.Member, org.Shared));
     }

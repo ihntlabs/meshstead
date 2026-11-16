@@ -49,9 +49,12 @@ a redacting `OnException`). A versioned `[MessageIdentity]` on every durable mes
 ## Inventory (`origin/dev`, `git grep` on `src`)
 
 - **`IResult` in 43 files.** They fall into four classes.
-  - **A, constant-status success:** SignOut (`void`); PasskeySignIn and RevokeStandingApproval (`int`);
-    AdminRevokeStandingApproval and the `Post` of SendAway (`(int, OutgoingMessages)`); the `Post` of
-    CreateSharedRoom and StartThread (`CreationResponse`, default 3).
+  - **A, constant-status success:** SignOut (`void`); PasskeySignIn (`int`); AdminRevokeStandingApproval
+    (`(int, OutgoingMessages)`); the `Post` of CreateSharedRoom and StartThread (`CreationResponse`, default 3).
+    **Amended by Task 1.3's Chat PR (review 1, 2026-11-16):** RevokeStandingApproval is not `int`: an `int` 404 is empty,
+    against default 1. It became the aggregate handler workflow (`[WriteAggregate("ruleId", Required = false)]`, a
+    `Validate` that answers the fixed 404, and the method returning the `StandingApprovalRevoked` event under
+    `[EmptyResponse]`; skill marten-aggregate-handler-workflow). The `Post` of SendAway moved to class D (below).
   - **B, gate/verdict tuples, the `(IResult, …)` loaders in 21 files:** RoomAccess and its 14 callers; the
     DeleteRoom/DeleteThread loaders; the four skill acts (`Validate` becomes `(ProblemDetails, SkillChange?)`, verified);
     and `ValidateAsync` in CreateSharedRoom.
@@ -63,7 +66,9 @@ a redacting `OnException`). A versioned `[MessageIdentity]` on every durable mes
     unaffected. Error lines that show `e.message` for a 403/404 now read "Forbidden"/"Not Found".
   - **D, keeps `IResult`:** FetchArtifact and Download{Room,Thread,Zip} (streams); PasskeyRegisterOptions,
     PasskeySignInOptions, PasskeyRegister and Invites (raw WebAuthn content); default 2: ApprovalDecisions with
-    Grant/Deny, CheckpointView with Undo/Redo, the `Post` of PostMessage, the `Delete` of DeleteRoom/DeleteThread. Out
+    Grant/Deny, CheckpointView with Undo/Redo, the `Post` of PostMessage and of SendAway (amended by Task 1.3's Chat PR:
+    its 404 for a chat closed while it waited for the lock is decided inside the lock, and as `(int, OutgoingMessages)`
+    it would be empty while the gate's 404 for the same chat carries the fixed body), the `Delete` of DeleteRoom/DeleteThread. Out
     of scope because they are not Wolverine.HTTP: `Meshstead.Sandbox/SandboxApi.cs` (Minimal API) and `Program.cs:346-360`
     (replaced by Task 2.3).
 - **`LoadCallerAsync(user, ct)` by hand at 43 call sites in 41 files (A H1).** `OrgPersonHandler`
@@ -169,7 +174,11 @@ their comment and the shared refusal bytes.
   passes and a member's answers 403 with `ProblemBodies.Forbidden`): until then nothing proves the registration line in
   `Program.cs` at request level (deleting it survives every Task 1.2 test, because no chain carries the middleware yet).
 - Rewrite the folder's C pins to the exact-body constants, and add a refusal row for every read moved into `LoadAsync`.
-  Keep `LoadAsync` declared before `Validate` (template note 18).
+  Keep `LoadAsync` declared before `Validate` (template note 18). **Exception (amended by Task 1.3's Chat PR, review 1):**
+  a `Validate` that takes only request values (route, query, body), never a loaded one, may be declared before
+  `LoadAsync` when the old behaviour was a 400 before the gate, so the order stays exact. Wolverine runs a class's
+  before-methods in declaration order. Say so at the code, and pin the order with a test (GrantApproval's `mode`:
+  `ChatCallerTests.an_unknown_grant_mode_is_a_400_before_the_gate`).
 - Skills: as for Task 1.2, plus `wolverine-http-marten-integration` for the stream endpoints. Mutations per folder:
   m3/m4/m6 on one write and one read; `Validate` before `LoadAsync`; a moved read's gate removed (its row goes red).
 - The folders run **one after another**, not in parallel: `WireSurfaceTests`, `GateLoaderTests` and `NotBodyTests` are

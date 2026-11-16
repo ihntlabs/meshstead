@@ -216,6 +216,26 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "PUT /api/rooms/{roomId}/name",              // RenameRoomEndpoint
         "PUT /api/rooms/{roomId}/owner",             // TransferRoomEndpoint
         "PUT /api/threads/{threadId}/hidden",        // HideThreadEndpoint
+
+        // Task 1.3, Chat (every endpoint file in Meshstead.Web/Chat; ChatHub is SignalR, not a Wolverine route): the files' routes by intent.
+        "DELETE /api/me/standing-approvals/{ruleId}",                       // RevokeStandingApprovalEndpoint
+        "GET /api/me/standing-approvals",                                   // ListStandingApprovalsEndpoint
+        "GET /api/rooms",                                                   // ListRoomsEndpoint
+        "GET /api/rooms/{roomId}/threads",                                  // ListThreadsEndpoint
+        "GET /api/threads/{threadId}/approvals",                            // ListApprovalsEndpoint
+        "GET /api/threads/{threadId}/artifacts/{id}",                       // FetchArtifactEndpoint
+        "GET /api/threads/{threadId}/checkpoints",                          // ListCheckpointsEndpoint
+        "GET /api/threads/{threadId}/files",                                // ListFilesEndpoint
+        "GET /api/threads/{threadId}/messages",                             // ReadMessagesEndpoint
+        "GET /api/threads/{threadId}/turns/running",                        // ListRunningTurnsEndpoint
+        "POST /api/agents/{agentId}/private-room",                          // PrivateRoomEndpoint
+        "POST /api/rooms/{roomId}/threads",                                 // StartThreadEndpoint
+        "POST /api/threads/{threadId}/agents/{agentId}/send-away",          // SendAwayEndpoint
+        "POST /api/threads/{threadId}/approvals/{turnId}/{callId}/deny",    // DenyApprovalEndpoint
+        "POST /api/threads/{threadId}/approvals/{turnId}/{callId}/grant",   // GrantApprovalEndpoint
+        "POST /api/threads/{threadId}/checkpoints/{turnId}/redo",           // RedoCheckpointEndpoint
+        "POST /api/threads/{threadId}/checkpoints/{turnId}/undo",           // UndoCheckpointEndpoint
+        "POST /api/threads/{threadId}/messages",                            // PostMessageEndpoint
     ];
 
     private sealed record Mapped(HttpChain Chain, bool AnonymousByMetadata)

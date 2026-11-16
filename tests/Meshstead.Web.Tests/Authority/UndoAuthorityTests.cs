@@ -48,8 +48,11 @@ public class UndoAuthorityTests(MeshsteadFixture f) : IAsyncLifetime
         var shown = (await f.ListCheckpointsAsync(fam.Amanda, fam.GThread)).Checkpoints.ShouldHaveSingleItem();
         shown.CanUndo.ShouldBeFalse();
         shown.WhyNot.ShouldBeNull();
-        var (status, _) = await f.UndoAsync(fam.Amanda, fam.GThread, jeffs);
-        status.ShouldBe(403);
+        // Not hers to undo, with nobody's later changes to name: decided by the store holding the workspace, with the shared refusal
+        // bytes, the same as a Load's 403.
+        var refused = await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Post.Url($"/api/threads/{fam.GThread}/checkpoints/{jeffs}/undo"); s.IgnoreStatusCode(); });
+        refused.Context.Response.StatusCode.ShouldBe(403);
+        (await refused.ReadAsTextAsync()).ShouldBe(ProblemBodies.Forbidden);
         Sandbox.Restores.ShouldBeEmpty();
         (await f.CheckpointAsync(jeffs))!.UndoneAt.ShouldBeNull();
 

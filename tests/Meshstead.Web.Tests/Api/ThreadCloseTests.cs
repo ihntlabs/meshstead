@@ -40,7 +40,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         await session.SaveChangesAsync();
     }
 
-    private async Task PostAsync(Guid person, Guid thread, string text, int expect) =>
+    private async Task<Alba.IScenarioResult> PostAsync(Guid person, Guid thread, string text, int expect) =>
         await f.Host.Scenario(s => { s.AsPerson(person); s.Post.Json(new { text }).ToUrl($"/api/threads/{thread}/messages"); s.StatusCodeShouldBe(expect); });
 
     private async Task<TurnRecord> RecordAsync(Guid turn)
@@ -86,7 +86,8 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
         var other = await f.StartThreadAsync(fam.Jeff, fam.G, "Beside it");
         await CloseAsync(fam.GThread, fam.Jeff);
 
-        await PostAsync(fam.Jeff, fam.GThread, "hello", expect: 404);
+        // Refused by the gate (a closed chat answers as one that is gone), with the fixed RFC body.
+        (await (await PostAsync(fam.Jeff, fam.GThread, "hello", expect: 404)).ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound);
         (await f.ThreadEventsAsync(fam.GThread)).OfType<MessagePosted>().ShouldBeEmpty();
 
         // Control: the thread beside it, in the same room, takes the post.
@@ -107,7 +108,8 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
 
         ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
         await holder.SaveChangesAsync();
-        await post;
+        // Refused under the lock, not by the gate: the shared refusal bytes, as a Load's 404 writes them.
+        (await (await post).ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound, "the lost race answers the gate's own 404 bytes");
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<MessagePosted>().ShouldBeEmpty();
     }
@@ -147,7 +149,10 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
 
         ThreadCloser.Close(stream, fam.Jeff, Now).ShouldBeTrue();
         await holder.SaveChangesAsync();
-        await sendAway;
+        // Refused under the lock, not by the gate: the shared refusal bytes, as a Load's 404 writes them.
+        var refused = await sendAway;
+        (await refused.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound, "the lost race answers the gate's own 404 bytes");
+        refused.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
 
         (await f.ThreadEventsAsync(fam.GThread)).OfType<AgentDisengaged>().ShouldBeEmpty();
     }
