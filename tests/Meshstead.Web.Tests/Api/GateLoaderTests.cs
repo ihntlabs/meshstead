@@ -455,6 +455,41 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         thereRoom.ShouldNotBeNull().Id.ShouldBe(other);
     }
 
+    /// <summary>
+    /// The running-turns read is gated by the chat member gate and reads nothing of its own in its loader: its turns are read by
+    /// the endpoint, after a continue. A caller who is refused costs the caller, the chat and the room, and no turn.
+    /// </summary>
+    [Fact]
+    public async Task a_refused_running_turns_read_touches_no_turn()
+    {
+        var org = await OrgAsync();
+
+        async Task<(IResult Result, Room? Room, Person Caller, QueryCounter Reads)> LoadAsync(Guid person)
+        {
+            var reads = new QueryCounter();
+            await using var q = f.Query();
+            q.Logger = reads;
+            var (result, room, caller) = await ListRunningTurnsEndpoint.LoadAsync(org.OwnerThread, Principal(person), q, CancellationToken.None);
+            return (result, room, caller, reads);
+        }
+
+        var (outsider, outsiderRoom, outsiderCaller, outsiderReads) = await LoadAsync(org.Outsider);
+        var (member, memberRoom, memberCaller, memberReads) = await LoadAsync(org.Member);
+
+        outsider.ShouldBeOfType<NotFound>("an empty 404, never a 403");
+        outsiderRoom.ShouldBeNull("a refusal is not handed the room");
+        outsiderCaller.Id.ShouldBe(org.Outsider);
+        outsiderReads.Commands.ShouldBe(ThreadGateCommands, "the caller, the chat and its room: nothing else");
+        outsiderReads.Touched(ChatTable).ShouldBeTrue("the gate reads the chat");
+        outsiderReads.Touched(TurnTable).ShouldBeFalse("a refused outsider is not read the chat's turns");
+        // Allowed: the same gate, handed the chat's own room (the turns follow in the endpoint, which the host tests cover).
+        (member is WolverineContinue).ShouldBeTrue();
+        memberRoom.ShouldNotBeNull().Id.ShouldBe(org.Room);
+        memberCaller.Id.ShouldBe(org.Member);
+        memberReads.Commands.ShouldBe(ThreadGateCommands);
+        memberReads.Touched(TurnTable).ShouldBeFalse("the loader reads no turn: the endpoint does, once the gate has let it in");
+    }
+
     /// <summary>The chat delete loader's answer for <paramref name="person"/> asking to delete <paramref name="thread"/>, and every command it ran.</summary>
     private async Task<(IResult Result, ThreadDeleteAsk Ask, QueryCounter Reads)> ThreadDeleteLoadAsync(Guid thread, Guid person)
     {

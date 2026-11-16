@@ -32,6 +32,7 @@ async function openChat(holdDirectory = false) {
     'GET /api/threads/t1/approvals': { status: 200, body: [] },
     'GET /api/threads/t1/files': { status: 200, body: [] },
     'GET /api/threads/t1/checkpoints': { status: 200, body: [] },
+    'GET /api/threads/t1/turns/running': { status: 200, body: [] },
   }
   // With the directory held, its one read (the reconnect's: the shell that would read it first is stubbed) waits for `releaseDirectory`.
   const held = holdDirectory ? stubApiDeferred(routes, 'GET /api/rooms') : (stubApi(routes), null)
@@ -176,6 +177,29 @@ describe('a connection that comes back after the room or chat went while it was 
       expect(watching.seen).toEqual([])
     } finally {
       watching.stop()
+    }
+  })
+
+  it('a_bubble_whose_turn_ended_while_the_link_was_down_goes_on_reconnect_and_a_turn_we_never_heard_of_appears', async () => {
+    const { chat, routes, reconnected } = await openChat()
+    const typing = () => chat.timeline.filter((i) => i.kind === 'typing').map((i) => i.turnId)
+    try {
+      // Only the clock is faked: the bubble must be older than the moment the reconnect asks what is running.
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(Date.parse('2026-11-16T10:00:00Z'))
+      chat.onTurnStarted({ turnId: 'gone', threadId: 't1', agent: 'a1' }) // its turnCompleted was sent while we were away
+      expect(typing()).toEqual(['gone']) // control: it is on the page
+      vi.setSystemTime(Date.parse('2026-11-16T10:05:00Z'))
+      routes['GET /api/threads/t1/turns/running'] = {
+        status: 200,
+        body: [{ turnId: 'new', agent: 'a1', listening: false, startedAt: '2026-11-16T10:01:00Z', step: 2, tool: 'terminal' }],
+      }
+
+      reconnected()
+
+      await vi.waitFor(() => expect(typing()).toEqual(['new']))
+    } finally {
+      vi.useRealTimers()
     }
   })
 })

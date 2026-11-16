@@ -23,6 +23,7 @@ import type {
   Room,
   RoomChangedEvent,
   RoomDeletedEvent,
+  RunningTurn,
   Thread,
   ThreadDeletedEvent,
   TimelineItem,
@@ -36,8 +37,17 @@ import type {
   TurnStartedEvent,
 } from './types'
 
-/** A turn in progress: `narration` is what the agent said between tool calls, oldest first; `text` is streaming now. */
-type Typing = { turnId: string; agent: string; text: string; narration: string[]; tool?: string; listening?: boolean }
+/**
+ * A turn in progress: `narration` is what the agent said between tool calls, oldest first; `text` is streaming now. `startedAt` is when
+ * the turn began (the server's clock when it said, else when the browser heard of it); `arrivedAt` is when the browser first heard of
+ * it, which a reconnect reads to tell a bubble the server's list could not know of from one that has gone.
+ */
+type Typing = { turnId: string; agent: string; text: string; narration: string[]; tool?: string; listening?: boolean; startedAt: number; step?: number; arrivedAt: number; rebuilt?: boolean }
+/** A time the server sent, as milliseconds; now when it sent none (an older server) or sent something unreadable. */
+const timeOf = (iso?: string | null) => {
+  const t = iso ? Date.parse(iso) : Number.NaN
+  return Number.isNaN(t) ? Date.now() : t
+}
 type Failure = { turnId: string; message: string; detail?: string }
 
 /** HTTP reason phrases: an error whose whole message is one of these says nothing a person can act on. */
@@ -76,6 +86,8 @@ export const useChat = defineStore('chat', () => {
   // Tool events can arrive out of order: started and finished call ids per turn, so a late start can't stick a line.
   const startedCalls = new Map<string, Set<string>>()
   const finishedCalls = new Map<string, Set<string>>()
+  // Turns this client has heard end (completed, failed or answered) in the open thread: a running-turns list read before the end must not bring one back.
+  const endedTurns = new Set<string>()
   const sending = ref(false)
   const loadingThread = ref(false)
   // A decision in flight, keyed `${turnId}:${callId}`: the card's buttons go quiet while it runs.
@@ -102,7 +114,10 @@ export const useChat = defineStore('chat', () => {
     const bubble = (t: Typing) => {
       const asks = approvals.value.filter((a) => a.turnId === t.turnId)
       const waiting = asks.length ? (asks.some((a) => a.canApprove) ? ('you' as const) : ('someone' as const)) : undefined
-      return { kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agent: t.agent, agentName: agentName(t.agent), listening: t.listening, text: t.text, narration: t.narration, tool: t.tool, waiting }
+      // A turn the browser rebuilt from the list, with no tool and no card in this viewer's hands (a parked turn whose card they may not see), has
+      // nothing honest to say but that it is working: never "thinking" with a clock that has run for hours.
+      const neutral = !!t.rebuilt && !t.tool && !waiting
+      return { kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agent: t.agent, agentName: agentName(t.agent), listening: t.listening, text: t.text, narration: t.narration, tool: t.tool, startedAt: t.startedAt, step: t.step, waiting, neutral }
     }
     const asking = new Set(approvals.value.map((a) => a.turnId))
     const items: TimelineItem[] = [
@@ -158,13 +173,16 @@ export const useChat = defineStore('chat', () => {
 
   function onMessagePosted(m: ChatMessage) {
     if (m.threadId !== currentThreadId.value) return
-    if (m.turnId) typing.value = typing.value.filter((t) => t.turnId !== m.turnId)
+    if (m.turnId) {
+      endedTurns.add(m.turnId)
+      typing.value = typing.value.filter((t) => t.turnId !== m.turnId)
+    }
     addMessage(m)
   }
 
   function onTurnStarted(e: TurnStartedEvent) {
     if (e.threadId !== currentThreadId.value) return
-    if (!typing.value.some((t) => t.turnId === e.turnId)) typing.value.push({ turnId: e.turnId, agent: e.agent, text: '', narration: [], listening: e.listening })
+    if (!typing.value.some((t) => t.turnId === e.turnId)) typing.value.push({ turnId: e.turnId, agent: e.agent, text: '', narration: [], listening: e.listening, startedAt: timeOf(e.startedAt), arrivedAt: Date.now() })
   }
 
   function onTurnDelta(e: TurnDeltaEvent) {
@@ -173,6 +191,7 @@ export const useChat = defineStore('chat', () => {
   }
 
   function onTurnCompleted(e: TurnCompletedEvent) {
+    endedTurns.add(e.turnId)
     typing.value = typing.value.filter((t) => t.turnId !== e.turnId)
     startedCalls.delete(e.turnId)
     finishedCalls.delete(e.turnId)
@@ -180,6 +199,7 @@ export const useChat = defineStore('chat', () => {
   }
 
   function onTurnFailed(e: TurnFailedEvent) {
+    endedTurns.add(e.turnId)
     // Forgive the turn even without a bubble: a reset turn may run the same calls again.
     startedCalls.delete(e.turnId)
     finishedCalls.delete(e.turnId)
@@ -203,6 +223,10 @@ export const useChat = defineStore('chat', () => {
       if (said) bubble.narration.push(said)
       bubble.text = ''
       bubble.tool = e.tool
+      // This client has now heard the turn work live: it is no longer one the browser knows nothing of.
+      bubble.rebuilt = false
+      // The step the event names, or none: a server that sends no step (before it does) must not leave an older number on the line.
+      bubble.step = e.step
     }
   }
 
@@ -248,6 +272,9 @@ export const useChat = defineStore('chat', () => {
 
   function onApprovalResolved(e: ApprovalResolvedEvent) {
     approvals.value = approvals.value.filter((x) => !(x.turnId === e.turnId && x.callId === e.callId))
+    // A card that was held and is now decided: the turn was heard live, so it is not neutral once the card is gone.
+    const bubble = typing.value.find((t) => t.turnId === e.turnId)
+    if (bubble) bubble.rebuilt = false
   }
 
   function onApprovalDecidedForYou(e: ApprovalDecidedForYouEvent) {
@@ -261,6 +288,33 @@ export const useChat = defineStore('chat', () => {
   async function reloadApprovals(threadId: string) {
     const fresh = await chatApi.listApprovals(threadId).catch(() => null)
     if (fresh && currentThreadId.value === threadId) approvals.value = fresh
+  }
+
+  /**
+   * Sets the bubbles right by the turns the server says are running, read in answer to a request sent at `askedAt`. A listed turn
+   * takes the server's start, step and kind (and its tool, when the bubble has none of its own); one with no bubble gets one, unless
+   * this client has heard it end since. A bubble the list does not name has ended while we were away, unless it came up after the
+   * request was sent: the list could not have known of it.
+   */
+  function reconcileRunning(listed: RunningTurn[], askedAt: number) {
+    const named = new Set(listed.map((l) => l.turnId))
+    for (const gone of typing.value.filter((t) => !named.has(t.turnId) && t.arrivedAt < askedAt)) {
+      startedCalls.delete(gone.turnId)
+      finishedCalls.delete(gone.turnId)
+    }
+    typing.value = typing.value.filter((t) => named.has(t.turnId) || t.arrivedAt >= askedAt)
+    for (const l of listed) {
+      if (endedTurns.has(l.turnId)) continue
+      const bubble = typing.value.find((t) => t.turnId === l.turnId)
+      if (bubble) {
+        bubble.startedAt = timeOf(l.startedAt)
+        bubble.step = Math.max(bubble.step ?? 0, l.step)
+        bubble.listening = l.listening
+        if (!bubble.tool && l.tool) bubble.tool = l.tool
+      } else {
+        typing.value.push({ turnId: l.turnId, agent: l.agent, text: '', narration: [], listening: l.listening, tool: l.tool ?? undefined, startedAt: timeOf(l.startedAt), step: l.step, arrivedAt: Date.now(), rebuilt: true })
+      }
+    }
   }
 
   /** Re-reads the thread's checkpoints; a late answer never lands in a thread we've moved on from. */
@@ -480,6 +534,8 @@ export const useChat = defineStore('chat', () => {
 
   /** Counts directory reads (and a read that sets the rooms some other way), so a reply that is no longer the latest is thrown away. */
   let directorySeq = 0
+  /** Counts reads of the running turns, so an answer that is no longer the newest is thrown away. */
+  let runningAsks = 0
 
   async function loadDirectory() {
     const seq = ++directorySeq
@@ -512,6 +568,8 @@ export const useChat = defineStore('chat', () => {
 
   async function openThread(threadId: string | null, reload = false) {
     if (threadId === currentThreadId.value && !reload) return
+    // Asked first: a reload that fails before it reads the list still stands in the way of an older list on its way.
+    const asked = ++runningAsks
     const previous = currentThreadId.value
     currentThreadId.value = threadId
     if (!reload) {
@@ -524,6 +582,7 @@ export const useChat = defineStore('chat', () => {
       parts.value = {}
       startedCalls.clear()
       finishedCalls.clear()
+      endedTurns.clear()
     }
     if (previous && previous !== threadId) void hub.value?.leave(previous).catch(() => {})
     if (!threadId) return
@@ -543,6 +602,12 @@ export const useChat = defineStore('chat', () => {
       // A failed load keeps what we already show: the next push or reload corrects it.
       const pending = await chatApi.listApprovals(threadId).catch(() => null)
       if (pending && currentThreadId.value === threadId) approvals.value = pending
+      // What is running now, so a reload or a reconnect shows the status line of a turn it missed the start of, and drops one it
+      // missed the end of. Asked after the approvals (a parked turn says what it waits for through them); a failed read changes nothing.
+      // Only the newest ask is answered: a slow list from an earlier visit or reconnect names turns that may have ended since.
+      const askedAt = Date.now()
+      const running = await chatApi.listRunningTurns(threadId).catch(() => null)
+      if (running && currentThreadId.value === threadId && asked === runningAsks) reconcileRunning(running, askedAt)
       // The turn's files as they stand now: a part drawn while we were away is here, and an undo is in them.
       const files = await chatApi.listFiles(threadId).catch(() => null)
       // The server's list replaces what is shown, so a part the viewer may no longer see goes. The only live parts kept are
@@ -651,6 +716,7 @@ export const useChat = defineStore('chat', () => {
     failures.value = []
     startedCalls.clear()
     finishedCalls.clear()
+    endedTurns.clear()
     pendingApprovals.value.clear()
     listeningByThread.value = {}
   }

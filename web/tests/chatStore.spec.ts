@@ -1,5 +1,5 @@
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChat } from '@/features/chat/store'
 import type { Listening, Room, Thread } from '@/features/chat/types'
 import { queryClient } from '@/shared/query/client'
@@ -735,5 +735,354 @@ describe('opening a private room and the directory reads on their way', () => {
 
     expect(chat.rooms.map((r) => r.id)).toEqual(['priv'])
     expect(chat.people.map((p) => p.id)).toEqual(['p1'])
+  })
+})
+
+describe('the status line, rebuilt from the running turns the server lists', () => {
+  const RUNNING = 'GET /api/threads/t1/turns/running'
+  const T0 = Date.parse('2026-11-16T10:00:00Z')
+  const base = {
+    'GET /api/threads/t1/messages': { status: 200, body: [] },
+    'GET /api/threads/t1/approvals': { status: 200, body: [] },
+    'GET /api/threads/t1/files': { status: 200, body: [] },
+    'GET /api/threads/t1/checkpoints': { status: 200, body: [] },
+  }
+  const listed = (over: Partial<Record<string, unknown>> = {}) => ({
+    turnId: 'u1',
+    agent: 'jules',
+    listening: false,
+    startedAt: '2026-11-16T09:55:00Z',
+    step: 3,
+    tool: 'terminal',
+    ...over,
+  })
+  const bubbles = (chat: ReturnType<typeof useChat>) => chat.timeline.filter((i) => i.kind === 'typing')
+  const jules = { id: 'jules', displayName: 'Jules' }
+
+  // Only the clock is faked: a bubble must be able to arrive before, or after, the moment a list was asked for.
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('a_reload_mid_turn_shows_the_running_turn', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed()] } })
+    const chat = useChat()
+    chat.agents = [jules]
+
+    await chat.openThread('t1')
+
+    // The agent is the id the server sends, drawn as the name the client already knows.
+    expect(bubbles(chat)).toEqual([
+      expect.objectContaining({ turnId: 'u1', agent: 'jules', agentName: 'Jules', tool: 'terminal', step: 3, startedAt: Date.parse('2026-11-16T09:55:00Z'), text: '', narration: [] }),
+    ])
+    expect(chat.answering).toBe(true)
+  })
+
+  it('a_reload_with_nothing_running_shows_no_bubble', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [] } })
+    const chat = useChat()
+    await chat.openThread('t1')
+    expect(bubbles(chat)).toEqual([])
+  })
+
+  it('a_list_that_cannot_be_read_leaves_the_live_bubbles_alone', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 500 } })
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    vi.setSystemTime(T0 + 5_000)
+
+    await chat.openThread('t1', true)
+
+    expect(bubbles(chat).map((b) => b.turnId)).toEqual(['u1'])
+  })
+
+  it('a_reconnect_drops_a_bubble_whose_turn_ended_while_away', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed({ turnId: 'u2' })] } })
+    const chat = useChat()
+    chat.agents = [jules]
+    chat.currentThreadId = 't1'
+    // Two bubbles on the page; u1's turn ended while the link was down and its completion was never heard, u2's is still going.
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onTurnStarted({ turnId: 'u2', threadId: 't1', agent: 'jules' })
+    vi.setSystemTime(T0 + 60_000)
+
+    await chat.openThread('t1', true)
+
+    expect(bubbles(chat).map((b) => b.turnId)).toEqual(['u2'])
+  })
+
+  it('a_turn_that_started_while_the_list_was_on_its_way_is_kept', async () => {
+    const stub = stubApiDeferred({ ...base, [RUNNING]: { status: 200, body: [] } }, RUNNING)
+    const chat = useChat()
+
+    const opening = chat.openThread('t1')
+    await vi.waitFor(() => expect(stub.calls).toContain(RUNNING)) // the list is asked for, not yet answered
+    vi.setSystemTime(T0 + 2_000)
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' }) // the server answered without it: it began after
+    stub.release({ status: 200, body: [] })
+    await opening
+
+    expect(bubbles(chat).map((b) => b.turnId)).toEqual(['u1'])
+  })
+
+  it.each([
+    ['completed', (chat: ReturnType<typeof useChat>) => chat.onTurnCompleted({ turnId: 'u1' })],
+    ['failed', (chat: ReturnType<typeof useChat>) => chat.onTurnFailed({ turnId: 'u1', message: 'It stopped.' })],
+    ['answered', (chat: ReturnType<typeof useChat>) => chat.onMessagePosted(posted({ turnId: 'u1' }))],
+  ])('a_turn_that_ended_while_the_list_was_on_its_way_does_not_come_back_%s', async (_how, end) => {
+    const stub = stubApiDeferred({ ...base, [RUNNING]: { status: 200, body: [] } }, RUNNING)
+    const chat = useChat()
+
+    const opening = chat.openThread('t1')
+    await vi.waitFor(() => expect(stub.calls).toContain(RUNNING))
+    end(chat) // the turn ends; the list was read before it did, so it still names the turn
+    stub.release({ status: 200, body: [listed(), listed({ turnId: 'u2' })] })
+    await opening
+
+    // Control: the other turn in the same answer is still running, so the list was used.
+    expect(bubbles(chat).map((b) => b.turnId)).toEqual(['u2'])
+  })
+
+  it('a_list_that_comes_back_after_the_person_moved_to_another_chat_is_dropped', async () => {
+    const stub = stubApiDeferred({ ...base, [RUNNING]: { status: 200, body: [] } }, RUNNING)
+    const chat = useChat()
+
+    const opening = chat.openThread('t1')
+    await vi.waitFor(() => expect(stub.calls).toContain(RUNNING))
+    chat.currentThreadId = 't2' // the person has gone on to another chat
+    stub.release({ status: 200, body: [listed()] })
+    await opening
+
+    expect(bubbles(chat)).toEqual([])
+  })
+
+  it('a_failure_after_a_reload_is_shown', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed()] } })
+    const chat = useChat()
+    await chat.openThread('t1')
+    expect(bubbles(chat)).toHaveLength(1) // control: rebuilt
+
+    chat.onTurnFailed({ turnId: 'u1', message: "Jules couldn't answer just now — try again." })
+
+    expect(bubbles(chat)).toHaveLength(0)
+    expect(chat.timeline.filter((i) => i.kind === 'failed')).toEqual([expect.objectContaining({ turnId: 'u1', message: "Jules couldn't answer just now — try again." })])
+  })
+
+  it('a_listening_bubble_rebuilt_after_a_reload_offers_send_away', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed({ listening: true }), listed({ turnId: 'u2', listening: false })] } })
+    const chat = useChat()
+
+    await chat.openThread('t1')
+
+    expect(bubbles(chat).map((b) => [b.turnId, !!b.listening])).toEqual([['u1', true], ['u2', false]])
+  })
+
+  it('a_parked_turn_rebuilt_after_a_reload_waits_on_the_card_the_client_holds', async () => {
+    const card = { turnId: 'u1', callId: 'c1', agent: 'jules', tool: 'danger_tool', arguments: '{}', canApprove: true }
+    stubApi({ ...base, 'GET /api/threads/t1/approvals': { status: 200, body: [card] }, [RUNNING]: { status: 200, body: [listed({ tool: null })] } })
+    const chat = useChat()
+
+    await chat.openThread('t1')
+
+    // No tool, hours on the clock: what it is waiting for comes from the approvals, not from the turn.
+    expect(bubbles(chat)).toEqual([expect.objectContaining({ turnId: 'u1', tool: undefined, waiting: 'you' })])
+  })
+
+  it('a_live_bubble_takes_the_servers_start_step_and_kind_and_keeps_its_own_tool_and_words', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed({ step: 4, tool: 'terminal', listening: true })] } })
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' }) // receipt time, no step
+    chat.onTurnDelta({ turnId: 'u1', text: 'Looking' })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'web_fetch' })
+    chat.onTurnDelta({ turnId: 'u1', text: 'Reading' })
+    vi.setSystemTime(T0 + 1_000)
+
+    await chat.openThread('t1', true)
+
+    expect(bubbles(chat)).toEqual([
+      expect.objectContaining({ turnId: 'u1', startedAt: Date.parse('2026-11-16T09:55:00Z'), step: 4, listening: true, tool: 'web_fetch', text: 'Reading', narration: ['Looking'] }),
+    ])
+  })
+
+  it('a_step_already_heard_live_is_not_wound_back_by_an_older_answer', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed({ step: 4 })] } })
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'terminal', step: 5 })
+    vi.setSystemTime(T0 + 1_000)
+
+    await chat.openThread('t1', true)
+
+    expect(bubbles(chat)[0]).toMatchObject({ step: 5 })
+  })
+
+  it('the_servers_tool_fills_a_bubble_that_has_none', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed({ tool: 'terminal' })] } })
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    vi.setSystemTime(T0 + 1_000)
+
+    await chat.openThread('t1', true)
+
+    expect(bubbles(chat)[0]).toMatchObject({ tool: 'terminal' })
+  })
+
+  it('a_turn_started_event_with_a_start_time_uses_it_and_one_without_uses_the_clock', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules', startedAt: '2026-11-16T09:50:00Z' })
+    chat.onTurnStarted({ turnId: 'u2', threadId: 't1', agent: 'jules' })
+
+    expect(bubbles(chat).map((b) => [b.turnId, b.startedAt])).toEqual([['u1', Date.parse('2026-11-16T09:50:00Z')], ['u2', T0]])
+  })
+
+  it('a_tool_started_event_sets_the_step_and_one_without_clears_it', () => {
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c1', tool: 'terminal', step: 2 })
+    expect(bubbles(chat)[0]).toMatchObject({ step: 2 })
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c2', tool: 'terminal' }) // a server that sends no step
+    expect(bubbles(chat)[0]!.step).toBeUndefined()
+  })
+
+  it('a_step_from_the_list_does_not_stay_on_the_line_through_later_steps_of_a_server_that_sends_none', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed({ step: 2 })] } })
+    const chat = useChat()
+    await chat.openThread('t1')
+    expect(bubbles(chat)[0]).toMatchObject({ step: 2 }) // control: rebuilt with the server's step
+
+    chat.onToolStarted({ threadId: 't1', turnId: 'u1', callId: 'c5', tool: 'web_fetch' }) // the turn has moved on; no step comes with it
+
+    expect(bubbles(chat)[0]!.step).toBeUndefined()
+  })
+
+  it('a_rebuilt_turn_with_no_tool_and_no_card_in_hand_is_neutral_and_with_the_card_it_waits', async () => {
+    const parked = listed({ tool: null })
+    // The viewer who cannot see the card (added mid-turn, say): nothing to say of the turn but that it is working.
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [parked] } })
+    const without = useChat()
+    await without.openThread('t1')
+    expect(bubbles(without)[0]).toMatchObject({ turnId: 'u1', neutral: true, waiting: undefined })
+
+    // The viewer who holds the card: it waits, and is not neutral.
+    setActivePinia(createPinia())
+    const card = { turnId: 'u1', callId: 'c1', agent: 'jules', tool: 'danger_tool', arguments: '{}', canApprove: false }
+    stubApi({ ...base, 'GET /api/threads/t1/approvals': { status: 200, body: [card] }, [RUNNING]: { status: 200, body: [parked] } })
+    const withCard = useChat()
+    await withCard.openThread('t1')
+    expect(bubbles(withCard)[0]).toMatchObject({ waiting: 'someone', neutral: false })
+  })
+
+  it('a_live_bubble_is_never_neutral_and_neither_is_a_rebuilt_one_with_a_tool_or_once_it_hears_a_call', async () => {
+    stubApi({ ...base, [RUNNING]: { status: 200, body: [listed({ turnId: 'u1', tool: 'terminal' }), listed({ turnId: 'u2', tool: null }), listed({ turnId: 'u3', tool: null })] } })
+    const chat = useChat()
+    chat.currentThreadId = 't1'
+    chat.onTurnStarted({ turnId: 'u3', threadId: 't1', agent: 'jules' }) // live (and listed), no tool, no card: thinking, as ever
+    vi.setSystemTime(T0 + 1_000)
+
+    await chat.openThread('t1', true)
+    const neutral = () => Object.fromEntries(bubbles(chat).map((b) => [b.turnId, !!b.neutral]))
+    expect(neutral()).toEqual({ u1: false, u2: true, u3: false })
+
+    chat.onToolStarted({ threadId: 't1', turnId: 'u2', callId: 'c9', tool: 'web_fetch' }) // the rebuilt turn makes a call we hear
+    expect(neutral()).toEqual({ u1: false, u2: false, u3: false })
+    // The call ends and nothing is open between calls: this client heard the turn work, so it reads as it does for anyone who never reloaded.
+    chat.onToolFinished({ threadId: 't1', turnId: 'u2', callId: 'c9', outcome: 'Succeeded' })
+    expect(bubbles(chat).find((b) => b.turnId === 'u2')).toMatchObject({ tool: undefined, neutral: false })
+  })
+
+  it('a_rebuilt_turn_stays_waiting_and_is_not_neutral_when_its_card_is_decided', async () => {
+    const card = { turnId: 'u1', callId: 'c1', agent: 'jules', tool: 'danger_tool', arguments: '{}', canApprove: true }
+    stubApi({ ...base, 'GET /api/threads/t1/approvals': { status: 200, body: [card] }, [RUNNING]: { status: 200, body: [listed({ tool: null })] } })
+    const chat = useChat()
+    await chat.openThread('t1')
+    expect(bubbles(chat)[0]).toMatchObject({ waiting: 'you', neutral: false }) // control: the card is in hand
+
+    chat.onApprovalResolved({ threadId: 't1', turnId: 'u1', callId: 'c1', granted: true, reason: '', by: null, byName: null })
+
+    // The card is gone and the turn goes on (a model call, say): the same line a viewer who never reloaded has.
+    expect(bubbles(chat)[0]).toMatchObject({ waiting: undefined, neutral: false })
+  })
+
+  /** Every route answers at once with an empty list, except the running list: each request of it waits for its own release. */
+  function heldLists() {
+    const held: ((body: unknown) => void)[] = []
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), 'http://localhost').pathname
+      if (path === '/api/threads/t1/turns/running') return new Promise<Response>((r) => held.push((body) => r(json(body))))
+      return json([])
+    }))
+    return held
+  }
+
+  it('a_slow_list_from_an_earlier_visit_does_not_bring_back_a_finished_turn', async () => {
+    const held = heldLists()
+    const chat = useChat()
+    // Open t1: its list is slow (it says u1 runs, as it did when it was read).
+    const first = chat.openThread('t1')
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    // Away to t2 and back: u1 ends meanwhile (its end went to t2's viewer, never to us); the second visit asks again.
+    vi.setSystemTime(T0 + 1_000)
+    await chat.openThread('t2').catch(() => {})
+    vi.setSystemTime(T0 + 2_000)
+    const second = chat.openThread('t1')
+    await vi.waitFor(() => expect(held).toHaveLength(2))
+    // The first (stale) answer lands after the second visit asked; then the second (fresh) one says nothing runs.
+    vi.setSystemTime(T0 + 3_000)
+    held[0]!([listed()])
+    await first
+    held[1]!([])
+    await second
+
+    expect(bubbles(chat)).toEqual([])
+  })
+
+  it('a_reload_that_fails_before_it_asks_still_supersedes_an_older_list_on_its_way', async () => {
+    const held = heldLists()
+    const chat = useChat()
+    const first = chat.openThread('t1')
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    // The link is down for the reconnect: its first read throws, before it ever asks for the running turns.
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline') }))
+    vi.setSystemTime(T0 + 1_000)
+    await chat.openThread('t1', true).catch(() => {})
+    vi.setSystemTime(T0 + 2_000)
+    held[0]!([listed()]) // the older answer, read before the link went
+    await first
+
+    expect(held).toHaveLength(1) // control: the failing reload never asked
+    expect(bubbles(chat)).toEqual([])
+  })
+
+  it('overlapping_reconnects_keep_the_newest_answer', async () => {
+    const held = heldLists()
+    const chat = useChat()
+    const open = chat.openThread('t1')
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    held[0]!([])
+    await open
+    // Two reconnects in a row; the first one's answer (read while u1 ran) is the slow one.
+    vi.setSystemTime(T0 + 1_000)
+    const r1 = chat.openThread('t1', true)
+    await vi.waitFor(() => expect(held).toHaveLength(2))
+    vi.setSystemTime(T0 + 2_000)
+    const r2 = chat.openThread('t1', true)
+    await vi.waitFor(() => expect(held).toHaveLength(3))
+    held[2]!([])
+    await r2
+    vi.setSystemTime(T0 + 3_000)
+    held[1]!([listed()])
+    await r1
+
+    expect(bubbles(chat)).toEqual([])
   })
 })

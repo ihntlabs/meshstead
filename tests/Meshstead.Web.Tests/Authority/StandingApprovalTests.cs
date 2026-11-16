@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Marten;
+using Microsoft.Extensions.AI;
 using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Rooms;
@@ -47,6 +48,11 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         Net.Web.Page("c.example", "/other?d=2", "text/plain", "two");
         Net.Web.Page("d.example", "/collect?d=3", "text/plain", "three");
     }
+
+    /// <summary>What the model was last told for call <paramref name="callId"/> (the newest such call: an earlier turn may have used the id): its newest prompt holds every result so far.</summary>
+    private string ResultOf(string callId) =>
+        f.Model.Calls[^1].Where(m => m.Role == ChatRole.Tool).SelectMany(m => m.Contents).OfType<FunctionResultContent>()
+            .Last(r => r.CallId == callId).Result!.ToString()!;
 
     private int Fetches(string url)
     {
@@ -208,6 +214,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         (decided.AllowTool, decided.AllowKey).ShouldBe((null, null), "always does not allow for the turn");
         Fetches(OnC).ShouldBe(1);
         (await RuleAsync(id)).ShouldNotBeNull().Active.ShouldBeTrue();
+        ResultOf("c1").ShouldStartWith("Approved by Jeff, who allows this from now on.\n<tool_output");
     }
 
     [Fact]
@@ -231,6 +238,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         turn.OfType<TurnParked>().ShouldBeEmpty();
         turn.OfType<TurnCompleted>().ShouldHaveSingleItem();
         Fetches(OnC2).ShouldBe(1);
+        ResultOf("c1").ShouldStartWith("Allowed by Jeff's standing rule.\n<tool_output");
         (await PendingAsync(fam.PJThread)).ShouldBeEmpty();
         (await RuleEventsAsync(rule)).ShouldHaveSingleItem("using a rule writes nothing to it");
         (await RuleAsync(rule))!.CreatedAt.ShouldBe(made);

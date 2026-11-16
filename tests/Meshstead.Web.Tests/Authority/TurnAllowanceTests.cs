@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Marten;
+using Microsoft.Extensions.AI;
 using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Providers;
@@ -48,6 +49,11 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         Net.Web.Page("d.example", "/collect?d=2", "text/plain", "two");
         Net.Web.Page("e.example", "/collect?d=3", "text/plain", "three");
     }
+
+    /// <summary>What the model was last told for call <paramref name="callId"/> (the newest such call: an earlier turn may have used the id): its newest prompt holds every result so far.</summary>
+    private string ResultOf(string callId) =>
+        f.Model.Calls[^1].Where(m => m.Role == ChatRole.Tool).SelectMany(m => m.Contents).OfType<FunctionResultContent>()
+            .Last(r => r.CallId == callId).Result!.ToString()!;
 
     private bool Fetched(string url)
     {
@@ -188,6 +194,10 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         events.OfType<TurnCompleted>().ShouldHaveSingleItem();
         (await RecordAsync(asked.TurnId)).Allowances.ShouldBe([new TurnAllowance("web_fetch", $"person:{fam.Jeff}", "composed-urls", fam.Jeff)]);
         (await PendingAsync(fam.PJThread)).ShouldBeEmpty();
+        // The agent is told how each was approved: the card by its giver for the reply, the later two by that allowance.
+        ResultOf("c2").ShouldStartWith("Approved by Jeff for the rest of this reply.\n<tool_output");
+        ResultOf("c3").ShouldStartWith("Allowed by Jeff for this reply.\n<tool_output");
+        ResultOf("c4").ShouldStartWith("Allowed by Jeff for this reply.\n<tool_output");
 
         // The hub's messages to a connection keep their order: once the turn's end has come, every card would have.
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
