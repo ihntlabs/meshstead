@@ -22,6 +22,9 @@ public static class ShareSkillEndpoint
     /// and <see cref="SkillActReads.None"/>. The caller is the caller middleware's (<c>[NotBody] Person caller</c>). The skill is read
     /// through the store's gate, never with <c>[Entity]</c>: a guarded skill document is read only through <see cref="SkillStore"/>.
     /// </summary>
+    // Idiom deviation: the skill is not loaded with [Entity] (skill wolverine-handlers-declarative-persistence, "use [Entity]
+    // aggressively"): a Skill or SkillVersion is read only through SkillStore, which applies SkillReach (house rule, ReadPathTests), so
+    // the store's gate inside LoadAsync is the shape, its verdict the ProblemDetails first.
     public static async Task<(ProblemDetails, SkillActTarget, SkillActReads)> LoadAsync(Guid skillId, [NotBody] Person caller,
         IQuerySession session, CancellationToken ct)
     {

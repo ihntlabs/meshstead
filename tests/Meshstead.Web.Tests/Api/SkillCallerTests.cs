@@ -10,7 +10,8 @@ namespace Meshstead.Web.Tests.Api;
 /// that takes one builds it blank (<c>new Person()</c>, empty ids), and a blank caller is in no org: every skill reads to it as not
 /// there, so the member who may see the skill being told 403, and the one who may act passing, are what show the middleware ran. The
 /// store's gate still decides, in the endpoint's <c>LoadAsync</c>: a skill the caller may not see is the fixed RFC 404 body and one they
-/// may see and not act on the fixed RFC 403 body (owner's default 1), and a refusal changes nothing.
+/// may see and not act on the fixed RFC 403 body (owner's default 1), and a refusal changes nothing. That holds for another org's skill
+/// (even for this org's admin) and for a member's private-room skill (for the admin and another member), on all three routes.
 /// </summary>
 [Collection("meshstead")]
 public class SkillCallerTests(MeshsteadFixture f) : IAsyncLifetime
@@ -84,5 +85,66 @@ public class SkillCallerTests(MeshsteadFixture f) : IAsyncLifetime
                 skills.ShouldNotContain(s => s.Id == agentsOwn.Id, "erased for good");
                 break;
         }
+    }
+
+    /// <summary>
+    /// A skill of another org (of an agent with the same name as this org's, the agent's own and a room's) is not there for this org's
+    /// admin, who may share, undo and erase the agent's own skills here: the fixed 404 on every act, never a 403 that would say the id
+    /// exists; nor is a change id that does not exist. Two checks refuse another org's skill (the gate's own org clause, and
+    /// <see cref="SkillReach"/>'s basics underneath it); this is the route-level pin that holds when both are gone. Control: this org's
+    /// skill of the same name is the admin's to act on.
+    /// </summary>
+    [Theory]
+    [InlineData(Act.Share)]
+    [InlineData(Act.Undo)]
+    [InlineData(Act.Delete)]
+    public async Task a_skill_of_another_org_is_not_there_for_this_orgs_admin(Act act)
+    {
+        var w = await f.SkillWorldAsync();
+        var foreign = await f.SeedSkillAsync(Guid.NewGuid(), SkillWorld.Agent, "agent", "foreign-steps", "1. Elsewhere.");
+        var foreignRoom = await f.SeedSkillAsync(Guid.NewGuid(), SkillWorld.Agent, ReachOf(w.Shared), "foreign-room-steps", "1. Elsewhere.");
+        var before = await WorldAsync();
+
+        foreach (var skill in new[] { foreign, foreignRoom })
+        {
+            var change = (await f.AllSkillVersionsAsync(skill.Id)).Single().Id;
+            var reply = await SendAsync(act, w.Admin, skill, change);
+            (reply.Status, reply.Body).ShouldBe((404, ProblemBodies.NotFound), $"{skill.Name}: another org's skill is not there");
+        }
+        if (act == Act.Undo)
+        {
+            var unknown = await SendAsync(act, w.Admin, foreign, Guid.NewGuid());
+            (unknown.Status, unknown.Body).ShouldBe((404, ProblemBodies.NotFound), "a change that does not exist");
+        }
+        (await WorldAsync()).ShouldBe(before, "a refusal changes nothing");
+
+        // Control: this org's skill of the same name (the shared room's for a Share, which the admin owns; the agent's own otherwise).
+        var own = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, act == Act.Share ? ReachOf(w.Shared) : "agent", "foreign-steps", "1. Here.");
+        var ownChange = (await f.AllSkillVersionsAsync(own.Id)).Single().Id;
+        (await SendAsync(act, w.Admin, own, ownChange)).Status.ShouldBe(act == Act.Share ? 200 : 204);
+    }
+
+    /// <summary>
+    /// Member A's private-room skill is not there for the org's admin, who is not in A's private room, nor for member B: the fixed 404
+    /// on every act, never a 403. Being an admin does not show anyone a room they are not in. Control: A may act on it.
+    /// </summary>
+    [Theory]
+    [InlineData(Act.Share)]
+    [InlineData(Act.Undo)]
+    [InlineData(Act.Delete)]
+    public async Task a_private_rooms_skill_is_not_there_for_the_admin_or_another_member(Act act)
+    {
+        var w = await f.SkillWorldAsync();
+        var mine = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "my-steps", "1. Mine.", privateTo: w.MemberA);
+        var change = (await f.AllSkillVersionsAsync(mine.Id)).Single().Id;
+        var before = await WorldAsync();
+
+        var admin = await SendAsync(act, w.Admin, mine, change);
+        (admin.Status, admin.Body).ShouldBe((404, ProblemBodies.NotFound), "the admin is not in A's private room");
+        var other = await SendAsync(act, w.MemberB, mine, change);
+        (other.Status, other.Body).ShouldBe((404, ProblemBodies.NotFound), "B is not in A's private room");
+        (await WorldAsync()).ShouldBe(before, "a refusal changes nothing");
+
+        (await SendAsync(act, w.MemberA, mine, change)).Status.ShouldBe(act == Act.Share ? 200 : 204, "control: A may");
     }
 }

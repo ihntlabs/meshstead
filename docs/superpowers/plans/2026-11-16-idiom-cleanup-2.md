@@ -181,6 +181,10 @@ their comment and the shared refusal bytes.
   `ChatCallerTests.an_unknown_grant_mode_is_a_400_before_the_gate`).
 - Skills: as for Task 1.2, plus `wolverine-http-marten-integration` for the stream endpoints. Mutations per folder:
   m3/m4/m6 on one write and one read; `Validate` before `LoadAsync`; a moved read's gate removed (its row goes red).
+- **Amended by Task 1.3's Skills PR (review 1, 2026-11-16):** the skill delete (`DELETE /api/skills/{skillId}`) stays 204 under
+  `[EmptyResponse]`, returning its `SkillChangeOp`. The `TypedResults.Accepted((string?)null, view)` precedent is the room delete's
+  202 (Lifecycle), not a rule for every delete. The skill acts gate through `SkillStore`'s own gate inside `LoadAsync`, never `[Entity]`
+  (`ReadPathTests`; an explained departure from wolverine-handlers-declarative-persistence's "use `[Entity]` aggressively").
 - The folders run **one after another**, not in parallel: `WireSurfaceTests`, `GateLoaderTests` and `NotBodyTests` are
   shared, and every folder edits them. UpdateAgent, AgentPlatformPrompt, ReissueInvite and PrivateRoom get only change
   (a) here. Their loading and refusals are Task 2.4.
