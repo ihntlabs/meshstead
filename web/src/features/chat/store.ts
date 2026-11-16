@@ -223,6 +223,8 @@ export const useChat = defineStore('chat', () => {
       if (said) bubble.narration.push(said)
       bubble.text = ''
       bubble.tool = e.tool
+      // This client has now heard the turn work live: it is no longer one the browser knows nothing of.
+      bubble.rebuilt = false
       // The step the event names, or none: a server that sends no step (before it does) must not leave an older number on the line.
       bubble.step = e.step
     }
@@ -270,6 +272,9 @@ export const useChat = defineStore('chat', () => {
 
   function onApprovalResolved(e: ApprovalResolvedEvent) {
     approvals.value = approvals.value.filter((x) => !(x.turnId === e.turnId && x.callId === e.callId))
+    // A card that was held and is now decided: the turn was heard live, so it is not neutral once the card is gone.
+    const bubble = typing.value.find((t) => t.turnId === e.turnId)
+    if (bubble) bubble.rebuilt = false
   }
 
   function onApprovalDecidedForYou(e: ApprovalDecidedForYouEvent) {
@@ -563,6 +568,8 @@ export const useChat = defineStore('chat', () => {
 
   async function openThread(threadId: string | null, reload = false) {
     if (threadId === currentThreadId.value && !reload) return
+    // Asked first: a reload that fails before it reads the list still stands in the way of an older list on its way.
+    const asked = ++runningAsks
     const previous = currentThreadId.value
     currentThreadId.value = threadId
     if (!reload) {
@@ -598,7 +605,6 @@ export const useChat = defineStore('chat', () => {
       // What is running now, so a reload or a reconnect shows the status line of a turn it missed the start of, and drops one it
       // missed the end of. Asked after the approvals (a parked turn says what it waits for through them); a failed read changes nothing.
       // Only the newest ask is answered: a slow list from an earlier visit or reconnect names turns that may have ended since.
-      const asked = ++runningAsks
       const askedAt = Date.now()
       const running = await chatApi.listRunningTurns(threadId).catch(() => null)
       if (running && currentThreadId.value === threadId && asked === runningAsks) reconcileRunning(running, askedAt)

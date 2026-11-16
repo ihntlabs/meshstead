@@ -994,6 +994,22 @@ describe('the status line, rebuilt from the running turns the server lists', () 
 
     chat.onToolStarted({ threadId: 't1', turnId: 'u2', callId: 'c9', tool: 'web_fetch' }) // the rebuilt turn makes a call we hear
     expect(neutral()).toEqual({ u1: false, u2: false, u3: false })
+    // The call ends and nothing is open between calls: this client heard the turn work, so it reads as it does for anyone who never reloaded.
+    chat.onToolFinished({ threadId: 't1', turnId: 'u2', callId: 'c9', outcome: 'Succeeded' })
+    expect(bubbles(chat).find((b) => b.turnId === 'u2')).toMatchObject({ tool: undefined, neutral: false })
+  })
+
+  it('a_rebuilt_turn_stays_waiting_and_is_not_neutral_when_its_card_is_decided', async () => {
+    const card = { turnId: 'u1', callId: 'c1', agent: 'jules', tool: 'danger_tool', arguments: '{}', canApprove: true }
+    stubApi({ ...base, 'GET /api/threads/t1/approvals': { status: 200, body: [card] }, [RUNNING]: { status: 200, body: [listed({ tool: null })] } })
+    const chat = useChat()
+    await chat.openThread('t1')
+    expect(bubbles(chat)[0]).toMatchObject({ waiting: 'you', neutral: false }) // control: the card is in hand
+
+    chat.onApprovalResolved({ threadId: 't1', turnId: 'u1', callId: 'c1', granted: true, reason: '', by: null, byName: null })
+
+    // The card is gone and the turn goes on (a model call, say): the same line a viewer who never reloaded has.
+    expect(bubbles(chat)[0]).toMatchObject({ waiting: undefined, neutral: false })
   })
 
   /** Every route answers at once with an empty list, except the running list: each request of it waits for its own release. */
@@ -1027,6 +1043,23 @@ describe('the status line, rebuilt from the running turns the server lists', () 
     held[1]!([])
     await second
 
+    expect(bubbles(chat)).toEqual([])
+  })
+
+  it('a_reload_that_fails_before_it_asks_still_supersedes_an_older_list_on_its_way', async () => {
+    const held = heldLists()
+    const chat = useChat()
+    const first = chat.openThread('t1')
+    await vi.waitFor(() => expect(held).toHaveLength(1))
+    // The link is down for the reconnect: its first read throws, before it ever asks for the running turns.
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('offline') }))
+    vi.setSystemTime(T0 + 1_000)
+    await chat.openThread('t1', true).catch(() => {})
+    vi.setSystemTime(T0 + 2_000)
+    held[0]!([listed()]) // the older answer, read before the link went
+    await first
+
+    expect(held).toHaveLength(1) // control: the failing reload never asked
     expect(bubbles(chat)).toEqual([])
   })
 
