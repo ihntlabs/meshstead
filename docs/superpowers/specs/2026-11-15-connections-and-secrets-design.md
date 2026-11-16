@@ -912,6 +912,14 @@ Each: the ruling, why, and the cost if wrong.
 
 ## Questions for Jeff (core: needed before C0–C4 planning)
 
+**Answered by Jeff, 2026-11-15: all six recommendations accepted as written** ("1. Sending from own mailbox: I think that's
+fine. 2. Okay. 3. Agree. 4. Agree. 5. Agree. 6. That works."). They are now rulings: D1 default L0 with L1–L3 offered behind
+step-up and acknowledgement; personal connection reads in shared rooms are private-chat-only in v1; D2 per action by default
+with an optional 5-minute window for a person's own connections; D3 ask on a shape-only match, exact match of a held secret
+never sent; the paste-back flow on `.lan`/`.local` installs pending S1; app passwords offered as the quick start behind an
+admin switch that defaults on. The acknowledgement at the end of this section is still open (Jeff has not addressed it).
+The text below is kept as asked.
+
 1. **The send dial D1 for a person's own mailbox: default and highest level.** Recommendation: default L0
    (every send asks, jobs included: a job drafts and tells the owner); offer L1 (own address), L2 (named
    addresses) and L3 (allow for this reply, clean turns only) behind step-up and acknowledgement, with the
