@@ -1,250 +1,249 @@
 # Meshstead: scheduled jobs (M2 design)
 
-Status: proposal, 2026-11-16, for Jeff. Docs only. Checked against `origin/dev` 3c314fc. Reads with the main
-design §8 ("Where job output lands", "Jobs are visible and editable"), roadmap M2, the connections step back
-(`2026-11-15-connections-simplification.md`) and skills plan Task 10. Every call not marked **Jeff** is
-*Claude's call*.
+Status: proposal, revised after Fable's review 1 (`2026-11-16-scheduling-design-review-1.md`: 2 Critical, 10
+Important, 9 Minor, all applied). Docs only. Checked against `origin/dev` 3c314fc. Reads with the main design §8,
+roadmap M2, the connections step back (`2026-11-15-connections-simplification.md`) and skills plan Task 10.
+Every call not marked **Jeff** is *Claude's call*. Five calls are left to Jeff, each marked **OWNER CALL (Jeff)**
+with a recommended default.
 
-**Why now.** A lot is waiting on it: an agent that notices things without being asked ("a weekly summary is a
-nice idea until you remember I will never think of it on a Monday"), Jules's cron jobs, mailbox checks, the
-vendor follow-up, connection token refresh. The Hermes VM has 23 jobs in `~/.hermes/cron/jobs.json` (19 on;
-read for shape only). 20 are cron, 3 are intervals, 1 is one-shot. 10 run a script with no model. 6 are gated by
-a monitor script that keeps an output hash. 7 override the model. 2 are morning jobs that run every hour and
-use a gate to hit 7am Eastern, a workaround for missing time zones.
+**Why now.** An agent that notices without being asked ("a weekly summary is a nice idea until you remember I
+will never think of it on a Monday"), Jules's cron jobs, mailbox checks and the vendor follow-up all wait on it.
+The Hermes VM's `~/.hermes/cron/jobs.json` (read for shape only) has 23 jobs, 19 on: 20 cron, 3 interval, 1
+one-shot; 10 are scripts with no model, 6 are gated by an output hash, 2 run hourly with a gate to hit 7am Eastern.
 
-## 1. One primitive, grounded in Wolverine's docs
+## 1. One primitive, and it is the framework's own machinery
 
-Wolverine gives two ways to run something later. Each fits one job here, and neither fits both.
-- **Recurring schedules are static.** They are registered at startup (`opts.Schedules.ScheduleRecurring`), and
-  "schedule *definitions* stay code-first". Runtime control covers only pause, resume and trigger
-  (wolverinefx.net/guide/messaging/recurring). A schedule belongs to the service, not to a tenant or a record.
-  So a per-person job created in chat can't have one.
-- **A handler that schedules its own successor is the pattern the docs warn against for a cadence.** It "dies
-  permanently the first time its envelope is discarded". The `wolverine-messaging-recurring-schedules` skill
-  says the same: "one lost link ends the chain, silently and permanently". A dead-lettered `RunJob` after a
-  long database outage is that lost link. "Silent" is exactly what a job must never be.
-- **What fits:** one static schedule, `JobsTick`, once a minute, reading `Job` documents that hold their own
-  `NextRunAt`. The next time lives in the document, not in a message, so a lost tick costs one minute and never
-  ends a job. The occurrence dedup id `{name}:{occurrenceUtc}` makes one tick one handling. A cadence under 15
-  minutes runs on a timer agent, which under `DurabilityMode.Solo` (ours) the node starts itself and which fires
-  on time. Missed ticks are skipped, which is harmless because the documents remember.
-- **The agent-mailbox design already made this choice** (`SweepMailboxes`, every minute, R3-I15). Connection
-  refresh should too: the daily `CheckConnection` chain becomes a once-a-day sweep, so no chain anywhere can
-  silently stop.
-- **Delays tied to an event stay durable delayed messages, as today:** approval expiry, the turn lease, retries,
-  the erase sweeps and the skills reviewer's 30 quiet minutes. The docs' table puts "one message, once, after a
-  delay" there. Each such handler checks on arrival whether it still applies, and jobs copy that handler shape.
-- **What adopting it changes.** The first static schedule provisions `wolverine_recurring_messages` and sets the
-  dedup mode to `CompareByHash`: a schema change the plan must name. Per-job cron times come from Cronos 0.11,
-  which Wolverine already depends on. `GetNextOccurrence(from, zone)` handles daylight saving.
+**Why a sweep.** Wolverine's recurring schedules are static ("schedule *definitions* stay code-first"; runtime
+control is only pause, resume and trigger: wolverinefx.net/guide/messaging/recurring, 6.64.0 XML docs), so a job
+made in chat can't have one. A handler that schedules its own successor "dies permanently the first time its
+envelope is discarded", silently. So one static schedule, `JobsTick`, once a minute, sweeps `Job` documents that
+hold their own `NextRunAt`. A lost tick costs a minute and never ends a job.
 
-## 2. The Job record
+**This is Wolverine's agent machinery; we write no agent.** A one-minute `ScheduleRecurring` runs on the timer
+agent `wolverine-recurring-timer:///JobsTick` (`RecurringTimerAgentFamily`), on one node at a time; under `Solo`
+(ours, `Program.cs:252`) the single node starts it. It is registered with `.SkipWhileRunning()` (a throwaway
+compile against 6.64.0 showed `OverlapPolicy = SkipWhileRunning`, `ExecutionPath = Timer`): the agent invokes each
+occurrence inline and skips any that come due meanwhile, with no inbox row and no dead letter (a failed tick is
+logged and the next one runs). Catch-up-once lives in our sweep, because the framework "never back-fills".
+Operators get pause, resume and trigger free (`IRecurringScheduleControl`). The `Job` version check covers the
+brief double run while the agent moves between nodes.
 
-One Marten document, `Job`, with optimistic concurrency and an index on `(Enabled, NextRunAt)`:
+**Not chosen.** A custom `SingularAgent` loop re-writes the timer, dedup id, span and controls. A per-job
+`IAgentFamily` turns chat-made records into live agents, and the next run must still live in the document for
+catch-up. Exclusive-node listeners "are not supported for local queues" (`NotSupportedException`), and `jobs` is one.
+
+**Delays tied to an event stay durable delayed messages**, as today: approval expiry, the turn lease, retries,
+erase sweeps, the skills reviewer's 30 quiet minutes. Each checks on arrival; jobs copy that handler shape.
+
+**Schema change for the plan to name:** the first static schedule provisions `wolverine_recurring_messages` and
+turns on `CompareByHash` dedup, which provisions `wolverine_deduplication_hashed`. **Cron times** come from Cronos
+0.11, already a Wolverine dependency (`GetNextOccurrence(from, zone)` handles daylight saving). **Note:** a future
+Google token refresh should be a sweep like this (hourly, over "untouched for 24 hours"), not a daily chain;
+there is no such code yet.
+
+## 2. The Job record (S1)
+
+One Marten document, with optimistic concurrency and indexes on `(State, NextRunAt)` and `Run.ClaimedAt`:
 
 | Field | Meaning |
 |---|---|
-| `Id`, `OrgId`, `Owner` (person), `Agent` | A job belongs to one person and one agent (main §8) |
-| `Name` | Shown on the Jobs page and on each run's post: "Weekly summary" |
-| `Schedule` | Either `Once(at)` or `Cron(expr)`, plus `TimeZone` (the owner's zone at creation, stored) and an optional `Ends` (a date or a run count; Hermes's "18 times") |
-| `Instruction` | What the agent is asked to do each run, as the owner confirmed it. Null means the job posts its check's output without a model (Hermes's no-agent jobs) |
-| `Check` | Optional `{ Name, Args }`: the cheap gate (§5) |
-| `Target` | Where output lands: `null` means the owner's "Briefs & alerts" chat with that agent (created on first run). A thread id in the owner's private room, or a shared room's thread (slice 3) |
-| `Notify` | `none`, `normal` or `urgent` (slice 2, with channels): log, digest and interrupt from main §8, without a digest batcher |
-| `Enabled`, `State` | `on`, `paused` (by whom, why), `done` (a finished one-shot, deleted after 7 days) |
-| `NextRunAt` | UTC. Computed by code only, never by the model |
-| `Run` | The current run: `{ RunId, DueAt, StartedAt, TurnId }` or null. This is the overlap lock |
-| `Last` | `{ DueAt, RanAt, Outcome, MessageId?, Error? }`. `Outcome` is one of `posted`, `nothing-new`, `failed`, `skipped-busy`, `over-budget`, `late`. `Error` is a fixed sentence from code, never model or tool text |
-| `FailureStreak`, `CheckState` | Consecutive failed occurrences; the check's last digest and when it changed |
-| `TokensToday`, `TokensDay` | Summed from `ProviderCallRecord`s of this job's turns. The budget (§6) reads these |
-| `MadeInCleanTurn` | Connections N-1: a job made in a turn that is not clean is shown that way on its card and page |
+| `Id`, `OrgId`, `Owner`, `Agent` | One person (a member or admin, never a guest) and one agent |
+| `Name` | Free text; copied into every post, so old posts keep it |
+| `Schedule`, `TimeZone` | `Once(at)` or `Cron(expr)`; the zone is the owner's at creation, stored |
+| `Instruction` | What the agent does each run, as confirmed on the card. Null: the job posts the script's output, no model |
+| `Script` | Optional: the approved script **text** (up to 16 KB) and its SHA-256, copied into the job at approval (§5) |
+| `ThreadId` | The owner's "Briefs & alerts" chat with that agent, created on first run |
+| `State` | `on`, `paused` (by whom, why), or `done` (a finished one-shot, deleted after 7 days) |
+| `NextRunAt` | UTC, computed by code only |
+| `Run` | `{ RunId, DueAt, ClaimedAt, TurnId? }` or null: the overlap lock and the run lease |
+| `Last` | `{ DueAt, RanAt, Outcome, MessageId?, Error? }`. Outcome is one of `posted`, `nothing-new`, `failed` or `over-budget`. Error is a fixed sentence from code |
+| `FaultStreak`, `Digest` | The job's own faults in a row (§6); the last accepted output hash and when it changed |
+| `TokensToday`, `TokensDay` | Input plus output tokens from this job's `ProviderCallRecord`s, per day in the owner's zone |
 
-No run-history table: the history is the chat the job posts in, and `Last` is enough for the page.
+There is no run-history table: the chat is the history. "Late" is shown from `DueAt` and `RanAt` ("ran 1 h 42 min
+late"); it is not an outcome.
 
 ## 3. Who may create, change and delete
 
-- **The owner, in plain language in chat.** The agent proposes the definition and the person confirms it on
-  the existing approval card. Two tools mirror `skill_view`/`skill_manage`: `jobs_list` (the speaker's jobs with
-  this agent) and `job_manage` (`create`, `update`, `pause`, `resume`, `delete`).
-- **The card is the confirmation.** `job_manage`'s `ApprovalNeed` has Target `Person(speaker)`. The server
-  writes its Reason from the parsed definition: name, when in words ("Mondays at 8:00, Eastern"), the next
-  three run times, what it does, where output lands, and the token budget. There is **no "always allow"**:
-  every create, change, resume or delete asks. **Pause asks nothing:** it narrows, so the agent pauses and tells
-  the owner. A schedule that doesn't parse, or is below the floor (§6), is refused before any card, with a
-  sentence the agent can act on.
-- **The agent may propose a job unprompted** ("Want this every Monday?"), the "notices without being asked"
-  case; it's still a card. **A job turn is not offered `job_manage`**, so a job can't make or widen jobs.
-- **Admins see every job** on an admin list (owner, agent, name, schedule, state, tokens), but not its
-  instruction or output. They may pause or delete any job ("by <admin> for <owner>", and the owner is told),
-  and they hold the org kill switch `JobsPaused`.
+- **The owner only, and in S1 only in their private chat with the agent.** Two tools mirror
+  `skill_view`/`skill_manage`: `jobs_list`, and `job_manage` (create, update, pause, resume, delete). Elsewhere
+  they answer "ask me in our private chat", so no list or card shows one person's jobs to a room.
+- **The card is the confirmation.** `job_manage`'s `ApprovalNeed` has Target `Person(speaker)`. The server writes
+  its Reason from the parsed definition: the name; the schedule in words ("Mondays at 8:00, Eastern") with the
+  next three runs; the instruction; the script's text (or its first 40 lines), size and SHA-256; and the budget.
+  - Every create, update, resume and delete asks, with no "always allow". An update shows what changed.
+  - Pause asks nothing: it narrows.
+  - A schedule that doesn't parse, or is below the floor, is refused before any card.
+- **Refused after outside content.** `create` and `update` are refused when the turn's existing `ReadOutside` flag
+  is set, worded as `SkillCopy.ReadOutside` is ("…ask for it in a new message"). A stored instruction replays
+  unattended, so one proposed after reading a web page or mail would be a lasting injection.
+- **The agent may propose a job unprompted** ("Want this every Monday?"). It is still a card. A job turn is not
+  offered `job_manage`, so a job can't make or widen jobs.
 - **The Jobs page** pauses, resumes, runs now and deletes. "Edit" opens the private chat with "Change the job
-  'Weekly summary': " typed in; no form editor in v1.
-- **Lifecycle follows the existing rules.** An owner who leaves the org takes their jobs with them (deleted). A
-  deleted room deletes the jobs that target it, and an archived room pauses them (lifecycle §4). A deleted
-  Briefs & alerts chat is created afresh on the next run.
+  'Weekly summary': " typed in.
+- **OWNER CALL (Jeff) 2: recommend no admin job list in S1.** A job's name is as private as its instruction. The
+  org switch `JobsPaused` and the existing usage page cover "stop everything" and "who is spending".
+- **Lifecycle is checked on arrival**, not by handlers that don't exist. `RunJob` pauses the job, showing the
+  reason, if the owner has left the org or the private room, the agent has left, or the room is archived
+  (lifecycle §4). A deleted Briefs & alerts chat is created afresh on the next run.
 
 ## 4. How a job runs
 
-1. **Tick** (`JobsTick`, every minute; at most 100 due jobs a tick, oldest `NextRunAt` first; skipped while
-   `JobsPaused` is on). For each due job, one commit with a version check sets
-   `Run = { RunId = Hash(job, dueAt), DueAt }`, sets `NextRunAt` to the next occurrence **strictly after now**
-   (null for a one-shot), and publishes `RunJob(JobId, RunId)` through the outbox to a durable `jobs` queue.
-   A lost version check means another tick took the job. If `Run` is still set when the job comes due again,
-   the tick reads that turn's record: running or waiting for approval makes the occurrence `skipped-busy` (no
-   second card piles up); settled but never closed is closed now; no turn at all (a lost `RunJob`) is a failed
-   occurrence, so even a lost message shows.
-2. **`RunJob` decides on arrival.** It drops the message when the job is gone, off, or has a different
-   `Run.RunId` (an edit or pause since). It pauses the job, recording why, when the owner or agent is not in the
-   target room or the room is archived. Otherwise it checks the budget (§6), then runs the check if there is
-   one (§5), outside any transaction. "Nothing new" is recorded and closes the run, at zero tokens. Otherwise
-   it posts a **trigger message** in the target thread under the thread's lock (the one write path): id
-   `Hash(RunId)`, author the new `AuthorKind.Job` (author id = job id), text the job's name and instruction, with
-   the check's output attached as untrusted data (like a tool result, scoped to the owner). Then it sends
-   `RunTurn` for it. With no instruction, it posts the check's output and the run ends there.
-3. **The turn is an ordinary turn.**
-   - `Speaker` = the owner. `InitiatedBy = [Job(jobId)]`, whose root resolves to the owner, so the connections
-     rule "a job P owns" holds. Audience = the target room's people now: the owner alone by default, the
-     members for a shared-room job. Tools = the agent's tools minus `job_manage`.
-   - Visibility, outside-content, clean-turn (a job turn is never clean, N-1) and skill rules are unchanged. A
-     job in the owner's private room sees that room's skills and the agent's own. A shared-room job sees that
-     room's. That is skills §4's "never a room's unless the job belongs to that room", and the moved test
-     `a_room_skill_is_unseen_by_a_background_job_of_another_room` lands here.
-   - Approvals use the existing card in the owner's private chat. The owner's standing rules apply because the
-     speaker is the owner. An exact `[SILENT]` reply posts nothing.
-4. **The end.** When `TurnWriter` settles a job's turn (beside where Task 10 schedules `ReviewSkills`), it
-   publishes `JobRunEnded(JobId, RunId, outcome)` in the same outbox. That handler fills `Last`, clears `Run`,
-   updates the failure streak (§6) and adds the run's tokens.
+1. **The tick** (skipped while `JobsPaused`) takes up to 100 jobs, oldest first: `on`, no `Run`, `NextRunAt`
+   passed, **or** `Run.ClaimedAt` older than the 15-minute run lease.
+   - **A due job:** one version-checked commit sets `Run = { RunId = Hash(job, dueAt), DueAt, ClaimedAt = now }`
+     and `NextRunAt` to the next occurrence **strictly after now** (null for a one-shot), and publishes
+     `RunJob(JobId, RunId)` to the durable local `jobs` queue through the outbox.
+   - **An expired lease:** with a turn, the turn's record decides (running or waiting for approval: `ClaimedAt`
+     moves on a lease, so no second card piles up; settled: closed with its outcome). With no turn (a lost
+     `RunJob`), the run is closed as `failed` and a one-shot is set due again (§6). This doesn't depend on the
+     schedule, so a lost one-shot or weekly run shows within 15 minutes.
+2. **`RunJob` decides on arrival.** It drops the message if `JobsPaused` is on, the job is gone or not `on`, or
+   `Run.RunId` differs; applies §3's lifecycle checks and the budget (§6); and runs the script, if any (§5, hard
+   2-minute timeout, well inside the lease). Nothing new sets `Last` to `nothing-new` and closes the run at zero
+   tokens. Otherwise, **in one commit under the thread's lock**, it re-reads the job and compares `RunId` (a stale
+   run loses here), posts the **trigger message** (id `Hash(RunId)`, author the new `AuthorKind.Job` with the job
+   id, text the job's name and instruction) and cascades `RunTurn`, as `PostMessage` does.
+   - The script's output is stored as an artifact scoped to the owner, and the turn's **first step is a synthetic
+     `job_check` tool result** holding it, with `BringsOutsideContent` on and `ProvidesAddresses` off. The existing
+     rules then apply with no new path: `ReadOutside` (no skill saved), source tags, and its links stay unseen.
+   - **The instruction's links count as seen** (`UrlProvenance`): the owner confirmed them on the card, so "check
+     https://status.example.com each morning" doesn't ask every day.
+   - With no instruction, the output is posted as a job message, with no model and no turn.
+3. **The turn is an ordinary turn.** `Speaker` = the owner and `InitiatedBy = [Job(jobId)]`, both **stored on
+   `TurnRecord` when it starts and read from there**, never re-derived from a `Job` that may have changed since.
+   The audience is the owner alone; tools are the agent's minus `job_manage`. Visibility and skill rules are
+   unchanged: the job sees its private room's skills and the agent's own (skills §4; the moved test
+   `a_room_skill_is_unseen_by_a_background_job_of_another_room` lands here). Approvals use the existing card in
+   this chat, the owner's private chat, under the owner's standing rules. An exact `[SILENT]` reply posts nothing.
+4. **The end.** When `TurnWriter` settles a job's turn (beside Task 10's `ReviewSkills` hook), it publishes
+   `JobRunEnded(JobId, RunId, outcome)` in the same outbox. It is ignored unless its `RunId` is current; it fills
+   `Last`, clears `Run`, updates `FaultStreak` and adds tokens. **`Digest` advances only here, and only when the
+   run ended `posted` or deliberately `[SILENT]`**: a failed, over-budget or interrupted run keeps the old digest,
+   so the next run sees the change again.
 
-**Idempotency across restart and redelivery** comes from deterministic ids all the way down: run id, trigger
-message id, turn id (`TurnIds.ForTrigger`), and the existing `ToolRun` for writes. A redelivered `RunJob` finds
-its trigger message and posts nothing twice. A tick delivered twice loses its version check.
+**Pause and edit never clear `Run`**: the run in flight finishes or is stopped, and the lock goes when it ends.
+"Run now" answers "already running" while `Run` is set. **Idempotent** by deterministic ids all the way down
+(run, trigger message, turn via `TurnIds.ForTrigger`, `ToolRun` for writes): a redelivered `RunJob` finds its
+trigger and the turn started in the same commit; a doubled tick loses its version check. **Traceable:** `RunJob`,
+`JobRunEnded` and a job-started turn's spans carry `job.id` (`Audit(x => x.JobId)`), so a resume hours later from
+an approval tap still links. Spans hold ids only.
 
-**Traceable.** `RunJob` and `JobRunEnded` spans carry `job.id` (`Audit(x => x.JobId)`, as `thread.id` is today).
-The turn's spans carry `thread.id`, and the tick has Wolverine's `wolverine.recurring.occurrence` span. Spans
-hold ids only, never names or instructions.
+**What must become real** (today only people start turns; each site gets a test with a job-authored message):
+- `TurnContextBuilder.cs:16-17` refuses non-person triggers and gains a job branch; `:35` hard-codes
+  `InitiatedBy = Person`, as do `TurnLoader.cs:124` (`NoticeContextAsync`) and `ApprovalHandlers.cs:279`.
+- `TurnContextWire` (`ToolMessages.cs:8-15`) has no `InitiatedBy`; it gains one, so the tools side (where the
+  future connection resolver runs) sees the job root.
+- `AuthorKind.Job` branches: `PromptBuilder.cs:163-168` (shown as the owner's scheduled instruction, not
+  `[<id>] text`) and `:302` (breaks a window like any non-person message); `UrlProvenance` (above);
+  `Compaction.cs:126`, `CompactThreadHandler.cs:201`, `PromptHistory.cs:33`, `ConversationThread.cs:146` (drift
+  counts), `AuthorNames.cs:22`, `HubTurnNotifier.cs:135/152`; a "Scheduled · <name>" chip in the web; and a
+  `(job)` mark in Task 10's reviewer transcript that never counts as a person's correction.
+- `TurnRecord.Speaker`'s doc ("the person whose message the turn answers") becomes "the person the turn acts for".
 
-**What must become real** (today only people start turns). `TurnContextBuilder.Build` refuses any non-person
-trigger; it gains the job branch (speaker = `job.Owner`, checked to be in the room). `InitiatedBy` is rebuilt as
-`Person` in three places (`TurnLoader.cs:124`, `ApprovalHandlers.cs:279`, `ToolMessages.cs:14`); it must be
-stored on `TurnRecord` and read back. `AuthorKind` gains `Job`, rendered as a "Scheduled · <name>" chip.
-`ConnectionResolver` honours a job root. Usage counts a job's turns per job.
+## 5. The cheap gate: one check, `script`
 
-## 5. The cheap gate: a named check
+A check is **code that decides whether to wake the model at all**. S1 has exactly one, `script`: a field, not a
+framework.
+- **It runs the approved text, not a workspace file.** The text is written into the owner's sandbox and run
+  there, so editing the workspace changes nothing and a chat delete that clears it can't remove the script.
+  Before each run `RunJob` compares the stored text's SHA-256 with the approved hash; on a mismatch (an edit that
+  bypassed the card) the job doesn't run and waits for the owner with a card showing the change. A real change
+  comes only through `update`, which asks.
+- **No connection secrets reach a script in S1.** Mail checks wait for a code-level check where the tool picks
+  the account.
+- **Two answers: nothing new, or text** (up to 16,000 characters). It never calls a model and never acts. A
+  nonzero exit or the timeout is the job's own fault (§6). Output whose SHA-256 equals `Digest`, or exactly
+  `[SILENT]`, is nothing new: Hermes's monitor gate (`last_output_hash`).
+- **Deferred:** `followup` (the vendor follow-up, designed with connections: its send keyed by the **job**, one
+  authorization, one send, ever, with the intent recorded before sending so a crash means "may have sent; not
+  retried") and `new_mail` (M3).
 
-A check is **code that decides whether to wake the model at all**: one small concept, not a plugin framework.
-A job references one by name (`Check = { Name, Args }`); the names live in one dictionary in code.
-- **A check gives one of three answers:** *nothing new* (zero tokens, no post); *wake* with text, up to 16,000
-  characters, which the model reads as untrusted data; or *finish* with a sentence (the job ends and the owner
-  is told).
-- **It never calls a model.** It runs as the owner (their sandbox, connections, per-run secrets).
-- **The digest rule is shared.** The check's output is hashed with SHA-256. The same hash as `CheckState`
-  counts as nothing new, and so does an output of exactly `[SILENT]`. This is Hermes's monitor gate
-  (`last_output_hash`).
-- **The checks:** `script` (slice 1) runs a script from the owner's workspace in the owner's sandbox, and a
-  nonzero exit is a failure; it ports Hermes's six monitor scripts and ten script jobs as they are. `followup`
-  (with connections release 1's `schedule_followup`) is the vendor follow-up's whole job (scenario 2).
-  `new_mail` (M3, with mail connections) returns new headers since its cursor.
-- **The one kind of act a check does** is finish what a person approved on a card (the follow-up's send).
+## 6. Limits, failures and the switch
 
-## 6. Limits, failures and the switches
-
-- **Floor.** A recurring job runs at most every 5 minutes (the cron's shortest gap over a week, as Wolverine
-  measures `TimerThreshold`).
-- **Budget.** The defaults are 100,000 tokens a day per job and 400,000 a day per owner across their jobs. An
-  admin sets the org defaults, and the card shows the job's budget. At the cap the run is `over-budget`: the
-  check still runs but the model isn't called, and the owner gets one notice a day ("Weekly summary is over its
-  daily budget").
-- **Quiet hours hold notifications, not runs** (main §8: delivery enforces them). A run happens on time and its
-  post sits in the chat. A Telegram push (slice 2) waits for the owner's quiet hours to end, unless
-  `Notify = urgent`. In slice 1 there is no push, so quiet hours have nothing to hold. A job that shouldn't run
-  at night says so in its cron (`*/10 7-22 * * *`).
-- **Missed runs after downtime catch up once and never storm.** A job whose `NextRunAt` passed while the server
-  was down runs once at the next tick, marked `late` ("due 08:00, ran 09:42"). Its next time is computed
-  strictly after now, and the 100-jobs-a-tick limit bounds a restart.
-- **Overlap.** One run of a job at a time (`Run` is the lock, §4); a thread's turns already queue (the claim).
-- **Backoff.** A failed occurrence raises `FailureStreak`. The next run is the later of the cron's next time and
-  `now + 5 min × 2^(streak−1)`, capped at 6 hours. A one-shot retries 3 times (5 min, 30 min, 2 h). A reminder
-  whose turn still fails posts its instruction as written: "I couldn't reach the model; here is your reminder
-  as you set it."
-- **A visible failure.** The owner hears about a failure episode at most three times, so nobody learns to
-  ignore it: on the **first** failure (what failed, when it tries again), **"working again"** on recovery, and
-  **"paused after 5 failures"**. Each is a line from the job in Briefs & alerts, not a turn. The Jobs page
-  shows the state the whole time.
-- **Switches.** Each job can be paused; an owner can "pause all my jobs"; and the org has `JobsPaused` (admin
-  only), which stops the tick from claiming anything. A run already in flight finishes its current step, as an
-  archived room's turn does.
+- **Floor: 5 minutes** between runs (the cron's shortest gap over a week). **OWNER CALL (Jeff) 3:** keep 5 minutes;
+  it covers every enabled Hermes job (the fastest is 10 minutes), and the 1-minute Jibo watcher is off.
+- **Budget: a per-job cap**, in config for S1: 100,000 tokens per owner's day, shown as "tokens today". At the cap
+  the run is `over-budget`: no model, the digest stays, one notice a day. Each run reads the shared Briefs &
+  alerts history until compaction, so measure before trusting the default. **OWNER CALL (Jeff) 1:** recommend the
+  per-job cap now, and a per-owner cap (or none) after a week of real numbers.
+- **Quiet hours hold notifications, not runs** (main §8); S1 has no push, so nothing to hold.
+  **OWNER CALL (Jeff) 4:** recommend that in S2 an approval card from a night run waits for morning unless urgent.
+- **Missed runs after downtime** run once at the next tick; the next time is strictly after now, and 100 jobs a
+  tick bound a restart. **Overlap:** one run of a job at a time (`Run`); a thread's turns already queue.
+- **The cron is the retry.** A failed recurring run just runs at its next time. Only **the job's own faults**
+  (script exit or timeout, a missing target, an owner who has gone) raise `FaultStreak`; five in a row pause it.
+  Provider and database faults don't count. A one-shot has one ladder (5 min, 30 min, 2 h); then a reminder posts
+  its instruction as written ("I couldn't reach the model; here is your reminder as you set it").
+- **One notice per owner per outage**, not per job ("3 jobs couldn't run: the model was unreachable"), then one
+  "working again". The Jobs page shows the state throughout.
+- **The switch.** Per job, pause. The org's `JobsPaused` (admin only) is checked by the tick, `RunJob` and "run
+  now"; a running turn finishes its current step, as an archived room's turn does.
+- **The Briefs & alerts stream** grows about two messages a run. No rule yet: compaction bounds the prompt, and
+  the event-retention design's per-turn streams apply when they land.
 
 ## 7. UI and API (outline)
 
-- **Jobs page**, per person, with an agent filter. Each row shows the name, the agent, the schedule in words,
-  the next run in the owner's zone, the last run (time, outcome, linked to its post), and tokens today against
-  the budget. The state pill is one of: on, paused, failing, waiting for you, over budget, done. Row actions
-  are pause or resume, run now, edit in chat, and delete. The admin view adds an owner column and the org
-  switch.
-- **API** (Wolverine.HTTP, one endpoint per file; create and update happen only through chat and the card):
-  `GET /api/jobs` (mine), `GET /api/admin/jobs` (all, without instructions), `GET /api/jobs/{id}`,
-  `POST /api/jobs/{id}/pause`, `POST /api/jobs/{id}/resume` (recomputes `NextRunAt` from now and never
-  backfills, as Wolverine's own resume doesn't), `POST /api/jobs/{id}/run` (a manual run,
-  `RunId = Hash(job, "manual", requestedAt)`, within the budget), `DELETE /api/jobs/{id}`, and
-  `PUT /api/admin/jobs-paused` (the org kill switch).
+**The Jobs page** (per person, agent filter): one row per job with the name, agent, schedule in words, next run,
+last run (time, how late, outcome, link to its post), tokens today against the cap, and a state pill (on, paused,
+failing, waiting for you, over budget, done); actions pause or resume, run now, edit in chat, delete.
+
+**The API** (Wolverine.HTTP, one endpoint per file; create and update only through chat and the card):
+`GET /api/jobs` (the rows hold everything the page shows), `POST /api/jobs/{id}/pause`, `POST /api/jobs/{id}/resume`
+(recomputes from now, no backfill, as Wolverine's own resume), `POST /api/jobs/{id}/run` (`RunId = Hash(job,
+"manual", requestedAt)`, refused while running), `DELETE /api/jobs/{id}`, and `PUT /api/admin/jobs-paused`.
 
 ## 8. Acceptance scenarios
 
-1. **Weekly summary, Monday 8:00 in the owner's zone.** The agent offers it, or Jeff asks. The card reads
-   "Weekly summary: Mondays at 8:00 (America/New_York). Next: Nov 23, Nov 30, Dec 7. Posts in Briefs & alerts.
-   Up to 100,000 tokens a day." Approving creates `Cron("0 8 * * 1")` in his zone. At 13:00 UTC the tick claims
-   it and `RunJob` posts the trigger; the turn runs as Jeff, alone in the audience, and the summary lands in
-   Briefs & alerts. After daylight saving it still runs at 8:00 local (Cronos). If the server is down from 7:50
-   to 9:40, it runs once at 9:41, marked late.
-2. **The vendor follow-up in 3 days if no reply.** Jeff: "follow up with them in 3 days if they don't reply".
-   `schedule_followup` shows its card (recipient, thread, exact text, condition). Approving it creates a
-   one-shot job with `Check = followup(authorization)` and no instruction, shown on Jobs as "Follow up with
-   support@vendor: Nov 19, 10:00". At the deadline the check reads the thread structurally (connections §5b),
-   with no model: if they replied it finishes ("They replied; nothing sent"), otherwise it sends the approved
-   text once (the send record keyed by `RunId`) and finishes ("Sent"). Deleting the job first cancels it.
-3. **A 10-minute mailbox check with the cheap gate.** `Cron("*/10 7-22 * * *")`, `Check =
-   script("mail-digest.sh")` (Hermes's monitor script, with Jeff's mail connection minted for the run), and the
-   instruction "Triage these; tell me only what needs me". The same hash as last time is nothing new: no post,
-   zero tokens, "nothing new · 09:40" on the page. New mail wakes the model with the headers as untrusted data;
-   `[SILENT]` posts nothing; a needed send raises a card, and if the 09:50 run finds it still waiting, that run
-   is `skipped-busy`, so no second card appears.
+1. **Weekly summary, Monday 8:00 in the owner's zone.** In Jeff's private chat the agent offers it, or he asks.
+   The card: "Weekly summary: Mondays at 8:00 (America/New_York). Next: Nov 23, Nov 30, Dec 7. Posts in Briefs &
+   alerts. Up to 100,000 tokens a day." Approving creates `Cron("0 8 * * 1")` in his zone. At 13:00 UTC the tick
+   claims it; the turn runs as Jeff, alone in the audience, and the summary lands in Briefs & alerts. After
+   daylight saving it still runs at 8:00 local. Down from 7:50 to 9:40, it runs once at 9:41, "ran 1 h 41 min late".
+2. **Vendor follow-up in 3 days if no reply** (S4, with connections). `schedule_followup`'s card is the approval;
+   it creates a one-shot job whose `followup` check reads the thread structurally. A reply ends it ("They replied;
+   nothing sent"); otherwise the core sends the approved text, keyed by the job, once ever. Deleting it cancels.
+3. **A 10-minute check with the cheap gate** (S1, no secrets). `Cron("*/10 7-22 * * *")`, Hermes's CVE or
+   price-watch monitor script shown on the card, instruction "Tell me only what changed and matters". The same
+   hash is nothing new: no post, zero tokens, "nothing new · 09:40". A change wakes the model with the output as a
+   `job_check` step (no skill saved, links unseen); if that run fails, the 09:50 run sees the change again. Mail
+   triage takes this path once `new_mail` exists.
 4. **A one-shot reminder.** "Remind me to defrost the ham on the 24th at 7am" becomes
-   `Once(2026-11-24T07:00, America/New_York)` with the instruction "Remind Jeff to defrost the ham". At 07:00
-   the turn posts the reminder and the job is `done`. If the model is down, the instruction is posted as
-   written after the retries (§6).
-5. **The skills reviewer on the same mechanism.** It stays as Task 10 designs it: a durable delayed
-   `ReviewSkills(ThreadId, TurnId)`, 30 quiet minutes after a turn, deciding on arrival. That is `RunJob`'s
-   handler shape (check on arrival, claim one document with a version check, nothing after the claim throws, a
-   visible outcome on `SkillReview`), and its tokens are `ProviderCallRecord`s, as a job's are. It is **not a
-   Job**: no owner, no prompt, no post, and its time is relative to an event, which is §1's delayed-message
-   case. Task 10 needs no change; the two settle hooks sit side by side in `TurnWriter`.
+   `Once(2026-11-24T07:00, America/New_York)`. At 07:00 the turn posts it and the job is `done`. If the model is
+   down, the instruction is posted as written after the ladder; a lost run message is closed by the lease and set
+   due again. In S1 Jeff sees it only when he opens the app: **it becomes a real reminder with Telegram in S2.**
+5. **The skills reviewer: the same handler shape, not the same mechanism.** It stays as Task 10 designs it, a
+   durable delayed `ReviewSkills(ThreadId, TurnId)`. Like `RunJob` it checks on arrival, claims one document with a
+   version check, throws nothing after the claim, leaves a visible outcome, and records tokens as
+   `ProviderCallRecord`s. It is a delay relative to an event, with no owner, prompt or post, so not a Job; Task 10
+   needs no change. **OWNER CALL (Jeff) 5:** recommend it stays a delayed message.
 
 ## 9. Milestones
 
-- **S1, the first usable slice (web only):** `Job`, `JobsTick`, `RunJob` and `JobRunEnded`; real `InitiatedBy`
-  and `AuthorKind.Job`; `jobs_list` and `job_manage` with the card; `Once` and `Cron` with a time zone; output in
-  Briefs & alerts with the owner as the only audience; the `script` check and no-model posting; budgets, the
-  floor, overlap, catch-up-once, backoff and the three notices; the switches, the Jobs page and the admin list.
-  **Done when** scenarios 1, 3 and 4 run live for Jeff, and the leak, speaker and authority suites cover a job
-  turn: another person's or another room's records never reach it.
-- **S2, delivery.** Telegram, `Notify`, and quiet hours on `Person` (default 21:00–07:00): roadmap M2's "a
-  reminder reaches the right person on Telegram, outside quiet hours only, exactly once".
-- **S3, shared-room targets.** Audience = the room's members; the card goes to the owner's private chat
-  (connections addition 6).
-- **S4, follow-ups and mail.** The `followup` check (with connections release 1), `new_mail` (M3), and shadow
-  mode for Hermes jobs (cutover after three clean days).
-- **Deferred, one line each:**
-  - A per-job model override: make a lighter agent instead.
-  - A digest batcher, a form editor, cadences under 5 minutes, and jobs created by jobs.
-  - More than one node: the tick is cluster-safe, but turns' ordering isn't (README).
+- **S1 is a build slice, not M2 (web only):** `Job`, `JobsTick`, `RunJob`, `JobRunEnded` and the §4 touch list;
+  `jobs_list` and `job_manage` with the card, private chat only; `Once` and `Cron` with a zone, posting to Briefs &
+  alerts; the `script` check with approved text and hash, and no-model posting; the per-job cap, floor, run
+  lease, catch-up-once and failure rules; `JobsPaused` and the Jobs page. **Done when** scenario 1, a one-shot that
+  posts and a gated script job with no secrets (Hermes's CVE or price watch) run live for Jeff, and the leak,
+  speaker and authority suites cover a job turn.
+- **S2, built next with nothing queued between:** Telegram, quiet hours on `Person` (default 21:00–07:00), a
+  `Notify` field (none, normal, urgent), and one shadowed Hermes script job matching for three days. **S1 + S2
+  meet roadmap M2** ("a reminder reaches the right person on Telegram, outside quiet hours only, exactly once; and
+  one shadowed Hermes job has matched for three days").
+- **S3, shared-room targets:** a `Target` field; audience = the room's members; the card goes to the owner's
+  private chat (connections addition 6); a job message starts a turn for the job's agent only.
+- **S4:** `followup` and `new_mail`.
+- **Deferred, one line:** `Ends` (date or count); a per-job model override (make a lighter agent instead); a digest
+  batcher; a form editor; cadences under 5 minutes; more than one node (the tick is safe; turn ordering isn't,
+  per the README); jobs created by jobs; "pause all my jobs"; an admin job list (OWNER CALL 2).
 
 ## 10. What can we delete?
 
-- **A run-history table.** The chat is the history, and `Last` is the page.
-- **Per-job Wolverine schedules and self-rescheduling chains**, including the daily `CheckConnection` chain,
-  which becomes a sweep like the mailbox's.
-- **Hermes's hourly-gate trick, lock files, ticker and `deliveries.db`.** Time-zone cron and one tick do it.
-- **The digest tier's batching.** `Notify` keeps the three levels without it.
-- **A separate scheduler for the reviewer.** It keeps the delayed message every other wait already uses.
-- **"Always allow" for job changes.** Every create, change, resume or delete is one card.
-- **A plugin API for checks.** It stays a dictionary of named checks until a fourth one is needed.
+- **Our own agent, timer or overlap guard; per-job Wolverine schedules; self-rescheduling chains.**
+- **Extra checks, answers and ladders.** `followup` and `new_mail` leave S1, and so does a check's "finish" answer,
+  so a check never acts. The backoff formula and a second retry ladder go too: the cron is the retry.
+- **`MadeInCleanTurn` and any clean-turn machinery.** The existing `ReadOutside` refusal replaces them.
+- **Fields and outcomes S1 has no use for:** `Notify`, `Ends`, `Target`, `late` and `skipped-busy`.
+- **Surfaces:** `GET /api/jobs/{id}`, the admin list and its "by <admin> for <owner>" notices, "pause all my jobs",
+  a run-history table, and "always allow" for job changes.
+- **Hermes's hourly-gate trick, lock files, ticker and `deliveries.db`.**
