@@ -279,7 +279,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>The skill routes a refusal is pinned for.</summary>
-    public enum ActRoute { Share, UndoRoomsSkill, UndoRemovedRoomsSkill, UndoAgentsOwn, DeleteRoomsSkill, DeleteAgentsOwn }
+    public enum ActRoute { Share, UndoRoomsSkill, UndoRemovedRoomsSkill, UndoAgentsOwn, UndoRemovedAgentsOwn, DeleteRoomsSkill, DeleteRemovedRoomsSkill, DeleteAgentsOwn }
 
     public static TheoryData<ActRoute, Caller, int> ActRefusals() => new()
     {
@@ -292,8 +292,12 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         { ActRoute.UndoRemovedRoomsSkill, Caller.Outsider, 404 },
         { ActRoute.UndoAgentsOwn, Caller.Member, 403 },
         { ActRoute.UndoAgentsOwn, Caller.Guest, 403 },
+        // A removed skill is never "forbidden": a member who may see the agent's own skill and may not undo its removal is told it is not there.
+        { ActRoute.UndoRemovedAgentsOwn, Caller.Member, 404 },
         { ActRoute.DeleteRoomsSkill, Caller.Outsider, 404 },
         { ActRoute.DeleteRoomsSkill, Caller.Guest, 404 },
+        // A person may erase a skill the agent already removed, but only whoever could see it live: anyone else is told it is not there.
+        { ActRoute.DeleteRemovedRoomsSkill, Caller.Outsider, 404 },
         { ActRoute.DeleteAgentsOwn, Caller.Member, 403 },
         { ActRoute.DeleteAgentsOwn, Caller.Guest, 403 },
     };
@@ -312,8 +316,9 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         var inRoom = await f.SeedSkillAsync(orgId, "jules", ReachOf(org.Shared), "room-steps", "1. Build.");
         var agents = await f.SeedSkillAsync(orgId, "jules", "agent", "shared-steps", "1. Ship.");
         var person = caller switch { Caller.Member => org.Member, Caller.Outsider => org.Outsider, _ => org.Guest };
-        var skill = route is ActRoute.UndoAgentsOwn or ActRoute.DeleteAgentsOwn ? agents : inRoom;
-        if (route == ActRoute.UndoRemovedRoomsSkill)
+        var skill = route is ActRoute.UndoAgentsOwn or ActRoute.UndoRemovedAgentsOwn or ActRoute.DeleteAgentsOwn ? agents : inRoom;
+        if (route == ActRoute.UndoRemovedAgentsOwn) await f.DeleteSkillAsync(agents);
+        if (route is ActRoute.UndoRemovedRoomsSkill or ActRoute.DeleteRemovedRoomsSkill)
         {
             skill = await f.SeedSkillAsync(orgId, "jules", ReachOf(org.Shared), "removed-steps", "1. Gone.");
             await f.DeleteSkillAsync(skill);
@@ -331,7 +336,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
                 switch (route)
                 {
                     case ActRoute.Share: s.Post.Json(new { version = 99 }).ToUrl($"/api/skills/{skill.Id}/share"); break;
-                    case ActRoute.UndoRoomsSkill or ActRoute.UndoRemovedRoomsSkill or ActRoute.UndoAgentsOwn: s.Post.Url($"/api/skill-changes/{change}/undo"); break;
+                    case ActRoute.UndoRoomsSkill or ActRoute.UndoRemovedRoomsSkill or ActRoute.UndoAgentsOwn or ActRoute.UndoRemovedAgentsOwn: s.Post.Url($"/api/skill-changes/{change}/undo"); break;
                     default: s.Delete.Url($"/api/skills/{skill.Id}"); break;
                 }
                 s.IgnoreStatusCode();

@@ -11,7 +11,8 @@ public static class DeleteSkillEndpoint
 {
     /// <summary>
     /// The gate (<see cref="SkillStore.ActTargetAsync"/>): the skill, the org and the room, and nothing else, and nothing after it: a
-    /// skill the caller may not see is an empty 404, one they may see and not erase an empty 403.
+    /// skill the caller may not see is an empty 404, one they may see and not erase an empty 403. A skill the agent already removed is
+    /// judged as if it were live, so a person may still erase it for good.
     /// </summary>
     public static async Task<(IResult, SkillActTarget)> LoadAsync(Guid skillId, ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
     {

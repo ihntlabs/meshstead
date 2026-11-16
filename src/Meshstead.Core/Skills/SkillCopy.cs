@@ -32,7 +32,8 @@ public static class SkillCopy
     public const string TooManyFiles = "A skill can have at most 50 files. Remove one with \"remove_file\", or put two into one.";
 
     /// <summary>Counts this agent's live skills of this one reach only: it never states another reach's count.</summary>
-    public const string TooManySkills = "This agent already has 200 skills here. Delete one that is no longer needed, or patch an existing skill instead.";
+    public static readonly string TooManySkills =
+        $"This agent already has {SkillLimits.MaxSkills} skills here. Delete one that is no longer needed, or patch an existing skill instead.";
 
     public const string PathRule =
         "A skill file's path starts with references/, scripts/ or templates/ and has no '..'. Send it again with a path such as references/notes.md.";
@@ -84,12 +85,22 @@ public static class SkillCopy
     /// The Share route's 409 when the agent's own skills are at <see cref="SkillLimits.MaxSkills"/> (a person's sentence: only an admin
     /// may delete one, so it says what has to happen, not who does it).
     /// </summary>
-    public const string TooManyShared =
-        "The agent already has 200 skills shared with every conversation, the most it can have. One of them has to be deleted before this one can be shared.";
+    public static readonly string TooManyShared =
+        $"The agent already has {SkillLimits.MaxSkills} skills shared with every conversation, the most it can have. One of them has to be deleted before this one can be shared.";
 
-    /// <summary>The Undo route's 409 when bringing a removed skill back would give its conversation a 201st skill.</summary>
-    public const string TooManyToBringBack =
-        "This conversation already has 200 skills, the most it can have. Delete one that is no longer needed, then undo this again.";
+    /// <summary>
+    /// The Undo route's 409 when bringing a removed skill back would give its conversation one skill over the limit. Said in the
+    /// passive, as <see cref="TooManyShared"/>: the skills that count may include some hidden from the reader by a tag rule.
+    /// </summary>
+    public static readonly string TooManyToBringBack =
+        $"This conversation already has {SkillLimits.MaxSkills} skills, the most it can have. One of them has to be deleted before this one can come back.";
+
+    /// <summary>
+    /// The Share route's 409 when the agent's own skill of the name is one the person may not see (the tool path's
+    /// <see cref="NameUnusable"/>, for a person): saying the name is taken tells nothing that a share onto it would not.
+    /// </summary>
+    public const string SharedNameHidden =
+        "A skill of this name is already shared with every conversation, and it isn't one you can see. Rename yours before sharing it.";
 
     /// <summary>The Share route's 409 when the skill is no longer at the version the person looked at.</summary>
     public const string ChangedSinceShown = "This skill changed since you looked at it. Look again before sharing.";

@@ -43,13 +43,13 @@ public sealed class CommitFailure : IDocumentSessionListener
     public void ArmDocuments<T>() => ArmDocuments<T>(times: 1);
 
     /// <summary>Fails the next <paramref name="times"/> commits that store a <typeparamref name="T"/> document, each once.</summary>
-    public void ArmDocuments<T>(int times) { lock (_lock) { _document = u => u.AllChangedFor<T>().Any() || u.UpdatesFor<T>().Any(); _documentShots = times; _fired = 0; } }
+    public void ArmDocuments<T>(int times) { lock (_lock) { _document = u => u.AllChangedFor<T>().Any() || u.UpdatesFor<T>().Any(); _documentShots = times; _fired = 0; _fault = null; } }
 
     // How many more commits the armed document check fails before it disarms itself.
     private int _documentShots = 1;
 
     /// <summary>Fails the next commit that deletes a <typeparamref name="T"/> document (by id or by a where clause).</summary>
-    public void ArmDeletions<T>() { lock (_lock) { _document = u => u.DeletionsFor<T>().Any(); _documentShots = 1; _fired = 0; } }
+    public void ArmDeletions<T>() { lock (_lock) { _document = u => u.DeletionsFor<T>().Any(); _documentShots = 1; _fired = 0; _fault = null; } }
 
     /// <summary>
     /// Fails the next commit for which <paramref name="match"/> says so, once: a commit's pending changes are judged by a

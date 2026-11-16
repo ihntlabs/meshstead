@@ -25,7 +25,8 @@ public static class UndoSkillChangeEndpoint
 
     /// <summary>
     /// After the gate, the one decision (<see cref="SkillStore.Undo"/>): 404 for nothing to undo, 409 for a name taken since, a version
-    /// no longer kept or a conversation that has its 200 skills again; else what to write, for the method.
+    /// no longer kept or a conversation that has its 200 skills again; else what to write (only the change's mark, for an undo that would
+    /// change nothing), for the method.
     /// </summary>
     public static (IResult, SkillChange?) Validate([NotBody] SkillActTarget target, [NotBody] SkillActReads reads, [NotBody] Person caller,
         TimeProvider clock)

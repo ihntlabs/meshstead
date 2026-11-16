@@ -21,13 +21,13 @@ public sealed record SkillActTarget(Skill? Skill, SkillVersion? Change, Room? Ro
 
 /// <summary>
 /// What only an allowed act needs, read after the gate let the caller through: the skill's current version (what a person was
-/// shown), the version before the change (an Undo), the live skill now holding the name the act would write under, and how many
-/// live skills of the reach the act would add one to (a Share that makes a new skill of the agent's own, an Undo that brings a removed
-/// room's skill back). On a refusal nothing is read (<see cref="None"/>).
+/// shown, or an Undo's skill as it is now), the version before the change (an Undo), the live skill now holding the name the act would
+/// write under and its current version (a Share), and how many live skills of the reach the act would add one to (a Share that makes a
+/// new skill of the agent's own, an Undo that brings a removed room's skill back). On a refusal nothing is read (<see cref="None"/>).
 /// </summary>
-public sealed record SkillActReads(SkillVersion? Current, SkillVersion? Previous, Skill? Holder, int Count)
+public sealed record SkillActReads(SkillVersion? Current, SkillVersion? Previous, Skill? Holder, SkillVersion? HolderCurrent, int Count)
 {
-    public static SkillActReads None { get; } = new(null, null, null, 0);
+    public static SkillActReads None { get; } = new(null, null, null, null, 0);
 }
 
 /// <summary>How an act that was asked for ends, before anything is written: it goes on, finds nothing to act on, or is a conflict.</summary>
@@ -62,6 +62,8 @@ public sealed class SkillChange
     public int? PruneThrough { get; init; }
     /// <summary>A person's Delete: this skill and every version of it are erased.</summary>
     public Guid? Erased { get; init; }
+    /// <summary>The skill an act left as it was, because it would have changed nothing (a repeated Share's agent's own skill). Not written.</summary>
+    public Skill? Unchanged { get; init; }
 
     /// <summary>
     /// Stages the writes in <paramref name="session"/>. The head comes first: when two writers race to make the same name, the

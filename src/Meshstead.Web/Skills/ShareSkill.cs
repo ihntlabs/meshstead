@@ -30,8 +30,9 @@ public static class ShareSkillEndpoint
     }
 
     /// <summary>
-    /// After the gate, the one decision (<see cref="SkillStore.Share"/>): 409 when the skill is no longer at the version shown, or the
-    /// agent has its 200 skills of its own; else what to write, for the method.
+    /// After the gate, the one decision (<see cref="SkillStore.Share"/>): 409 when the skill is no longer at the version shown, the
+    /// agent's own skill of the name is hidden from the caller, or the agent has its 200 skills of its own; else what to write (nothing
+    /// new, for a share that would change nothing), for the method.
     /// </summary>
     public static (IResult, SkillChange?) Validate(ShareSkill cmd, [NotBody] SkillActTarget target, [NotBody] SkillActReads reads,
         [NotBody] Person caller, TimeProvider clock)
@@ -42,9 +43,10 @@ public static class ShareSkillEndpoint
 
     /// <summary>
     /// Writes what the decision made (what the person was shown, as the agent's own skill of that name, and the source's mark), in the
-    /// endpoint's one commit. 200 with the agent's own skill. <paramref name="cmd"/> is taken only so the chain reads its body first.
+    /// endpoint's one commit. 200 with the agent's own skill, also when the share changed nothing. <paramref name="cmd"/> is taken only
+    /// so the chain reads its body first.
     /// </summary>
     [WolverinePost("/api/skills/{skillId}/share")]
     public static (SkillShared, SkillChangeOp) Post(ShareSkill cmd, [NotBody] SkillChange write) =>
-        (new SkillShared(write.Head!.Id), new SkillChangeOp(write));
+        (new SkillShared((write.Head ?? write.Unchanged)!.Id), new SkillChangeOp(write));
 }

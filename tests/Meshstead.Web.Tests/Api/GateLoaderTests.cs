@@ -818,8 +818,10 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         ownerLoaded.Current.ShouldNotBeNull().SkillId.ShouldBe(source.Id);
         ownerLoaded.Holder.ShouldNotBeNull().Reach.ShouldBe("agent");
         ownerReads.Bound(ownKey).ShouldBeTrue("once allowed, the agent's own skill of that name is looked up");
-        ownerReads.StatementsTouching(SkillVersionTable).ShouldBe(1, "once allowed, the version the person was shown is read");
-        ownerReads.Commands.ShouldBe(2 + SnapshotCommands + 1 + 2, "the gate's reads, then the version and the agent's own skill (no count: it exists)");
+        ownerLoaded.HolderCurrent.ShouldNotBeNull().SkillId.ShouldBe(ownerLoaded.Holder.Id);
+        ownerReads.StatementsTouching(SkillVersionTable).ShouldBe(2, "once allowed, the version the person was shown and the agent's own skill's are read");
+        ownerReads.Commands.ShouldBe(2 + SnapshotCommands + 1 + 3,
+            "the gate's reads, then the version, the agent's own skill and its version (no count: it exists)");
     }
 
     [Fact]
