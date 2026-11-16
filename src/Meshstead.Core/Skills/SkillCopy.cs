@@ -70,9 +70,93 @@ public static class SkillCopy
     /// <summary>A version check lost five times.</summary>
     public const string ChangedWhileSaving = "The skill changed while this was being saved. Read it again with skill_view and send the change again.";
 
-    /// <summary>Ruling 25: a turn that has read content from outside the household.</summary>
+    /// <summary>
+    /// Ruling 25, kept by Ruling 32 as the store's defence in depth: a write from a turn that has read content from outside, which
+    /// nobody approved. The tool asks a person first, so no write path of today's reaches it; a direct test pins it.
+    /// </summary>
     public const string ReadOutside =
-        "This turn read content from outside (such as a web page), so it can't save or change a skill. Go on with the task; the person can ask for the skill in a new message.";
+        "This turn read content from outside (such as a web page), so a skill change needs a person's approval first, and this one has none. Nothing was saved; go on with the task.";
+
+    // ---- the card of a save after outside content (Ruling 32): what it would do and how much there is to read, then why it asks ----
+
+    public static string CardCreate(string name, string description, string body) =>
+        $"Save a new skill “{name}”, described as “{description}”, with steps of {Size(body)}, shown below.";
+
+    /// <summary>
+    /// A patch says each thing it changes: the name, the description, and all of the steps or one passage of them (how much is
+    /// replaced, and with how much).
+    /// </summary>
+    public static string CardPatch(string name, string? newName, string? description, string? body, string? find, string? replace)
+    {
+        var parts = new List<string>();
+        if (newName is not null) parts.Add($"rename it “{newName}”");
+        if (description is not null) parts.Add($"change its description to “{description}”");
+        if (body is not null) parts.Add($"replace all of its steps with steps of {Size(body)}, shown below");
+        if (find is not null) parts.Add($"replace a passage of its steps ({Size(find)}) with new text ({Size(replace ?? "")}), both shown below");
+        return $"Change the skill “{name}”: {Joined(parts)}.";
+    }
+
+    public static string CardWriteFile(string name, string path, string content) =>
+        $"Add or replace the file “{path}” in the skill “{name}”, with content of {Size(content)}, shown below.";
+
+    public static string CardRemoveFile(string name, string path) => $"Remove the file “{path}” from the skill “{name}”.";
+
+    public static string CardSplit(string name, string body, string note) =>
+        $"Split the skill “{name}” into general steps ({Size(body)}) and a note for this conversation ({Size(note)}), both shown below.";
+
+    public static string CardDelete(string name) => $"Delete the skill “{name}”.";
+
+    /// <summary>The card's second line, after the one saying what the call would do.</summary>
+    public const string CardWhy =
+        "It asked for this after reading a web page or other outside content in this reply, so check the details below before you approve.";
+
+    /// <summary>
+    /// How much there is to read: <c>4,812 characters, 38 lines</c>. Characters are Unicode scalar values; lines are what a line
+    /// break (CR LF, CR or LF) separates, none for empty text. The web card counts the same way.
+    /// </summary>
+    public static string Size(string text)
+    {
+        var chars = text.EnumerateRunes().Count();
+        var lines = text.Length == 0 ? 0 : text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\r', '\n').Length;
+        static string N(int n, string one) =>
+            n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " " + (n == 1 ? one : one + "s");
+        return $"{N(chars, "character")}, {N(lines, "line")}";
+    }
+
+    /// <summary>
+    /// The model's text as a card shows it inside quotation marks: line breaks and other control characters become one space,
+    /// invisible format characters (bidi, zero-width) are dropped, every double quotation mark (straight, curly, ornamental, of any script)
+    /// becomes <c>'</c> so the text can't close the card's quotation and go on in the card's own voice, and it is cut to
+    /// <paramref name="max"/> characters, the last of them <c>…</c>, never between the halves of a surrogate pair.
+    /// </summary>
+    public static string CardField(string text, int max)
+    {
+        var kept = new System.Text.StringBuilder(text.Length);
+        foreach (var rune in text.EnumerateRunes())
+        {
+            var category = System.Text.Rune.GetUnicodeCategory(rune);
+            if (category == System.Globalization.UnicodeCategory.Format) continue;
+            kept.Append(category is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.LineSeparator
+                    or System.Globalization.UnicodeCategory.ParagraphSeparator ? " "
+                : DoubleQuotes.Contains(rune.Value) ? "'"
+                : rune.ToString());
+        }
+        var line = string.Join(' ', kept.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        return line.Length <= max ? line : line[..Meshstead.Tools.TextCuts.End(line, max - 1)] + "…";
+    }
+
+    // Every character that reads as a double quotation mark, the card's own “ ” among them, compared as whole code points (some
+    // are outside the BMP). One family per line.
+    private static readonly HashSet<int> DoubleQuotes =
+    [
+        0x0022, 0xFF02, 0x201C, 0x201D, 0x201E, 0x201F, 0x2033, 0x2036, 0x301D, 0x301E, 0x301F, // marks and primes
+        0x00AB, 0x00BB, 0x2039, 0x203A, // guillemets
+        0x275D, 0x275E, // heavy ornaments
+        0x02BA, 0x02EE, // modifier letters
+        0x05F4, // Hebrew gershayim
+        0x2E42, // double low-reversed-9
+        0x1F676, 0x1F677, 0x1F678, // sans-serif ornaments, outside the BMP
+    ];
 
     /// <summary>
     /// The act routes' 409 (Ruling 30), when a skill of the name took it first: the undo of a removal or a rename whose name another

@@ -241,8 +241,12 @@ public static class Approvals
             SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context, org),
             ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
             ApprovedMode: approvedKey is null ? null : mode,
-            // No step records here, so not read: only skill writes look at it, and a skill tool never asks for approval.
-            ReadOutside: false), longTool: budget is not null);
+            // No step records here, so the reading that fails closed: read. Only skill_manage looks at it, and it asks for approval only
+            // when its turn has read content from outside (skills plan, Ruling 32), so its grant must find that need again to run.
+            // Idiom deviation: a constant, not the turn's fact, because a grant has no step records to read it from and carrying it on
+            // the card would change a stored event's schema for one reader. If a second tool ever reads ReadOutside, carry the fact on
+            // the card the way SeenUrls is carried and drop this constant.
+            ReadOutside: true), longTool: budget is not null);
         return decided;
     }
 

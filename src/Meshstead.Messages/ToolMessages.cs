@@ -37,7 +37,8 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// of the need's keys the call must still match (the turn key for "turn" and "turn-allowance", the standing key for "always"
 /// and "standing-rule"). A key with no mode, or a mode it doesn't know, is refused.
 /// <see cref="ReadOutside"/>: the turn's own steps hold a result of a tool that <see cref="ToolDefinition.BringsOutsideContent"/>, so
-/// the call saves or changes no skill (skills plan, Ruling 25). A message from before it existed reads it as false: not read.
+/// a skill write asks its speaker first (skills plan, Rulings 25 and 32). An approved call's send has no step records and always
+/// says true, the reading that fails closed. A message from before it existed reads it as false: not read.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,

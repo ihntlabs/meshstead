@@ -2,19 +2,21 @@
 import { Clock, ShieldCheck } from '@lucide/vue'
 import { computed } from 'vue'
 import type { Approval } from '../types'
+import { prettyArguments, skillArguments } from '../lib/approvalArguments'
 import { Alert } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 
 const props = defineProps<{ approval: Approval; agentName: string; busy?: boolean }>()
 defineEmits<{ approve: []; approveTurn: []; approveAlways: []; deny: []; sendAway: [] }>()
 
-const pretty = computed(() => {
-  try {
-    return JSON.stringify(JSON.parse(props.approval.arguments), null, 2)
-  } catch {
-    return props.approval.arguments
-  }
-})
+/** Every card's arguments, as pretty JSON with invisible and reordering characters written out. */
+const pretty = computed(() => prettyArguments(props.approval.arguments))
+
+/**
+ * A skill save's card (skills plan, Ruling 32): the steps, a file's content, a patch's find and replace and a note are what a
+ * person must read before they approve, so each is shown as text with its size, its lines kept, instead of one JSON string.
+ */
+const skill = computed(() => (props.approval.tool === 'skill_manage' ? skillArguments(props.approval.arguments) : null))
 
 /** What "Always allow" sets up, in the server's words when it sent them; never an empty "Always allow: ." */
 const alwaysLine = computed(() =>
@@ -52,7 +54,14 @@ const waiting = computed(() =>
         <p data-reason class="text-[0.9375rem] leading-relaxed whitespace-pre-wrap break-words text-notice-foreground/85">{{ approval.reason }}</p>
       </div>
     </div>
-    <pre class="max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ pretty }}</pre>
+    <template v-if="skill">
+      <pre v-if="skill.rest" data-arguments class="max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ skill.rest }}</pre>
+      <section v-for="t in skill.texts" :key="t.field" :data-skill-text="t.field" class="flex flex-col gap-1">
+        <p data-size class="text-sm font-medium break-words text-notice-foreground/85">{{ t.label }} · {{ t.size }}</p>
+        <pre class="max-h-80 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ t.text }}</pre>
+      </section>
+    </template>
+    <pre v-else data-arguments class="max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ pretty }}</pre>
     <!-- Stacked full width on a phone, a row from sm up. Only "Approve once" is solid; the wider grants are quieter. -->
     <div v-if="approval.canApprove || approval.canDeny || approval.listening" class="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:justify-end">
       <Button v-if="approval.canApprove" data-approve type="button" size="lg" class="w-full sm:w-auto" :disabled="busy" @click="$emit('approve')">Approve once</Button>

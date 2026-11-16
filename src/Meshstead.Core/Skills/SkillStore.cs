@@ -514,7 +514,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     /// <summary>
-    /// The rules every write follows, in order: the room (1), what the turn read (2, 2b), the arguments (3), the name here (4),
+    /// The rules every write follows, in order: the room (1), what the turn read privately (2), the arguments (3), what it read from
+    /// outside without a person's approval (2b, after the arguments so that a call refused for them hears why: Ruling 32), the name here (4),
     /// in place or forked (5), the change (6), the limits (7), then the marks, the check, the version and the clean-up (8, 9).
     /// <paramref name="invalid"/> is the argument check's sentence, or null. <paramref name="apply"/> makes the change on the
     /// content and answers a refusal, or null.
@@ -526,6 +527,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             var org = await snapshots.GetAsync(w.Use.Org, ct);
             if (Gate(w, org, name) is { } closed) return closed;
             if (invalid is not null) return Refused(invalid);
+            // Defence in depth (Ruling 32): skill_manage asks a person first, so no write of today's reaches this unapproved.
+            if (w.ReadOutside) return Refused(SkillCopy.ReadOutside);
 
             var reach = SkillReach.InRoom(w.Use.Room!.Value);
             var now = _clock.GetUtcNow();
@@ -586,7 +589,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             return Stage(w, head, isNew, made, draft, people, noGuest, now);
         }, ct);
 
-    // Rules 1, 2 and 2b: a room that is here with everyone in it, and a turn that read nothing it may not keep here.
+    // Rules 1 and 2: a room that is here with everyone in it, and a turn that read nothing private it may not keep here.
     private static SkillOutcome? Gate(SkillWrite w, OrgSnapshot org, string name)
     {
         var use = w.Use;
@@ -594,16 +597,10 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             || !org.RoomMembers.TryGetValue(room, out var members) || !use.Audience.All(members.Contains))
             return NotFound(name);
         // Ruling 1: in the person's own private room, what the turn read is theirs, and only they can use the skill.
-        if (w.ReadPrivate && PrivateRoomPerson(use) is null) return Refused(SkillCopy.ReadPrivate);
-        if (w.ReadOutside) return Refused(SkillCopy.ReadOutside);
+        if (use.RefusesPrivateRead(w.ReadPrivate)) return Refused(SkillCopy.ReadPrivate);
         return null;
     }
 
-    // The one person whose private room with the agent this is, when the audience is exactly them.
-    private static PersonId? PrivateRoomPerson(SkillUse use) =>
-        use.Audience.Count == 1 && use.Room is { } room && Room.PrivateRoomId(use.Audience.Single(), use.Agent) == room.Value
-            ? use.Audience.Single()
-            : null;
 
     private static Skill NewHead(SkillWrite w, SkillReach reach, DateTimeOffset now) => new()
     {
@@ -611,7 +608,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         OrgId = w.Use.Org.Value,
         Agent = w.Use.Agent.Value,
         Reach = reach.ToString(),
-        PrivateTo = PrivateRoomPerson(w.Use)?.Value,
+        PrivateTo = w.Use.PrivatePerson?.Value,
         CreatedAt = now,
     };
 
@@ -764,10 +761,10 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
     private static SkillOutcome NotFound(string name) => new(SkillResult.NotFound, SkillCopy.NotFound(name));
 
-    private static string? NameRefusal(string name) => LegalName(name) ? null : SkillCopy.NameRule;
+    internal static string? NameRefusal(string name) => LegalName(name) ? null : SkillCopy.NameRule;
 
     // One line (no control character, nor a line or paragraph separator), 1 to 200 characters once trimmed.
-    private static string? DescriptionRefusal(string description)
+    internal static string? DescriptionRefusal(string description)
     {
         var d = description.Trim();
         var oneLine = d.Length is >= 1 and <= SkillLimits.MaxDescriptionChars && !d.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029');
@@ -775,7 +772,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     // Rule 6, the parts that need no skill: what a patch was given.
-    private static string? PatchRefusal(string? find, string? replace, string? body, string? description, string? newName)
+    internal static string? PatchRefusal(string? find, string? replace, string? body, string? description, string? newName)
     {
         if (body is not null && find is not null) return SkillCopy.NotBoth;
         if (replace is not null && find is null) return SkillCopy.ReplaceNeedsFind;
@@ -789,7 +786,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     private static readonly string[] FolderPrefixes = ["references/", "scripts/", "templates/"];
 
     /// <summary>A file's path: under references/, scripts/ or templates/, at most 200 characters, no backslash, no control character, no empty, '.' or '..' segment.</summary>
-    private static string? PathRefusal(string path)
+    internal static string? PathRefusal(string path)
     {
         var legal = path.Length <= SkillLimits.MaxPathChars
             && !path.Contains('\\')

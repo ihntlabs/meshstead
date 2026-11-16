@@ -131,4 +131,16 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
 public sealed record SkillUse(OrgId Org, AgentId Agent, RoomId? Room, IReadOnlySet<PersonId> Audience)
 {
     public static SkillUse Of(TurnContext ctx) => new(ctx.Org, ctx.Agent, ctx.Room, ctx.Audience);
+
+    /// <summary>The one person whose private room with the agent this is, when the audience is exactly them; null anywhere else.</summary>
+    public PersonId? PrivatePerson =>
+        Audience.Count == 1 && Room is { } room && Rooms.Room.PrivateRoomId(Audience.Single(), Agent) == room.Value
+            ? Audience.Single()
+            : null;
+
+    /// <summary>
+    /// Ruling 1: a turn that read something narrower than its room may keep a skill only in the speaker's own private room. The one
+    /// rule the store refuses by and <c>skill_manage</c> asks no card for (Ruling 32), so the two cannot drift.
+    /// </summary>
+    public bool RefusesPrivateRead(bool readPrivate) => readPrivate && PrivatePerson is null;
 }
