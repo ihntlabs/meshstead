@@ -155,6 +155,13 @@ outside task must **not** run with the keeper as speaker.
 - Cc'd people, a new thread, a forward, or an attachment from elsewhere: a keeper request. **No reply-all**
   (ruling: Cc'd addresses aren't authenticated, so the alternative has no safe form in v1).
 
+**Person-owned versus agent-owned mailboxes (owner ruling, core spec ruling 19).** From a person's mailbox,
+a third party's reply never triggers an automatic reply (core §5b, task send authorizations). From an agent's
+own mailbox the agent **may** hold a conversation with an outside party; the keeper's reply dial and this
+spec's floors govern it (authenticated sender, rate limits, loop and auto-reply protection, sent log, kill
+switch). Loop protection and rate limits are floors in both. A core task send authorization is never made on
+an agent mailbox; its follow-ups are the reply dial's business.
+
 **Ruling: the dial exists for agent mailboxes; a person's mailbox has its own send dial in the core spec.** An
 agent mailbox speaks as the agent and an outside task reaches only its own conversation and mailbox grants, so
 an injected reply leaks at most what that sender's own conversation holds, back to that authenticated sender.

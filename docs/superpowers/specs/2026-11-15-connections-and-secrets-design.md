@@ -1,6 +1,6 @@
 # Meshstead: per-person connections and secrets (design)
 
-Status: revision 6, 2026-11-15: the **core spec** (milestones C0–C4, plus the C6–C7 credentialed runs it
+Status: revision 7, 2026-11-15 (owner's second round: task send authorizations, §5b): the **core spec** (milestones C0–C4, plus the C6–C7 credentialed runs it
 gates), after design reviews 1–3 (`.superpowers/design-review-{1,2,3}.md`). Review 3 cleared C0–C2 for
 planning once R3-I1 was fixed (it is, §12). Two parts that are not ready moved to their own specs, each
 marked "NOT ready for planning": **member grants** (`2026-11-15-member-grants-design.md`, C5a–C5b) and
@@ -177,6 +177,7 @@ whole stream, and a secret's life is not a stream's (M-1). No Wolverine message 
 | `RunGrant` (C6) | Person, ConnectionId or HeldSecretId, Capability, TurnId, RunId, ExpiresAt (≤ the run's budget) | The value. |
 | `ConnectionUse` | ConnectionId, TurnId, Tool, Capability, Speaker, GrantId (when used through a grant), At. Kept 90 days. | Arguments, content. |
 | `ConnectionAudit` | Id, OrgId, ConnectionId, Owner, Actor, Kind, At. Ids and enums only, kept like `RoomAudit` (after deletion, no expiry). | Names, addresses, labels, scopes text, values. |
+| `TaskSendAuthorization` (§5b) | Id, OrgId, Owner, ConnectionId, ProviderThreadId, Recipients, Subject, Condition (`no-reply-within`, days), approved Text, Attachments, MaxSends, SentCount, ExpiresAt, NextCheckAt, TermsMac, CreatedFromTurn, State, RevokedAt | The third party's mail |
 | `StepUpChallenge` (§5) | Person, ActionHash, Challenge, ExpiresAt (2 min), UsedAt | — |
 
 **Retention and erasure.**
@@ -466,14 +467,82 @@ circle, and the operator may set a hard ceiling in the configuration file (workp
 
 | Dial | Default | Levels above the default (and what the person acknowledges) | Floors that hold at every level |
 |---|---|---|---|
-| **D1 Sends from my own mailbox** | L0: every send asks; no "allow for this reply", no "always allow" | L1: "always allow" sends to this connection's own address ("my agent may email me without asking"). L2: "always allow" sends to addresses I name, one by one ("…to these people"). L3: "allow for this reply" on send, **in clean turns only** ("…several messages in one reply I started myself") | A card-free send never carries content from a record owned by anyone else (another member's data, a grant result, a shared room's records): such a send asks. New-address marking. Sends capped at 30 an hour and 200 a day per connection. Pause sending (kill switch) acts before the next send. The sent log. |
-| **D2 Step-up window** | Per action: one assertion confirms one action | A 5-minute window for this person's own connections ("one passkey covers my changes for five minutes") | Step-up itself (dials are raised with it). Circle and admin actions, and raising a dial, are always per action. |
+| **D1 Sends from my own mailbox** | L0: every send asks; no "allow for this reply", no "always allow". **Task send authorizations (§5b) work at every level, L0 included** | L1: "always allow" sends to this connection's own address ("my agent may email me without asking"). L2: "always allow" sends to addresses I name, one by one ("…to these people"). L3: "allow for this reply" on send, **in clean turns only** ("…several messages in one reply I started myself") | A card-free send never carries content from a record owned by anyone else (another member's data, a grant result, a shared room's records): such a send asks. New-address marking. Sends capped at 30 an hour and 200 a day per connection. Pause sending (kill switch) acts before the next send. The sent log. |
+| **D2 Step-up window** | Per action: one assertion confirms one action | A 5-minute window for this person's own connections ("One passkey covers my changes for five minutes"); the same window applies inside the guided first-time setup of one connection (ruling 18, owner to confirm) | Step-up itself (dials are raised with it). Circle and admin actions, and raising a dial, are always per action. |
 | **D3 Send-as-text on the paste check** (§3f) | A shape-only match asks "send anyway?" | "Don't ask me about shape-only matches" | An exact match of a secret the install holds is never sent as text (the model would hold it). |
-| **D4 Secrets in improvised commands** (C6–C7) | Placeholders, clean turns only; real values only to an admin-approved script by hash | Placeholders in any turn, with a card per run showing the command ("…even after my agent has read outside content"). Real values for an improvised command with a card per run (C7; "…my secret itself, in a command I approve each time") | Never a real value without a per-run card; per-run egress to the secret's hosts; the read-only workspace mount; output scrubbed. |
+| **D4 Secrets in improvised commands** (C6–C7) | Placeholders, clean turns only; real values only to an admin-approved script by hash | Placeholders in any turn, with a card per run showing the command ("…even after my agent has read outside content"). Real values for an improvised command with a card per run (C7; admins only in v1, ruling 17; "…my secret itself, in a command I approve each time") | Never a real value without a per-run card; per-run egress to the secret's hosts; the read-only workspace mount; output scrubbed. |
 | **D5 Default lifetime of a held value** (C6) | *For this chat* in a private chat, *for this reply* in a shared room; the last choice is remembered | "Save to my connections" as the preselected choice | Values are usable only in the person's own turns, through the resolver. |
 
 Each dial's log is visible to its owner (sent log, run log, step-up log) and audited as `dial-raised` and
 `dial-lowered` without values.
+
+### 5b. Task send authorizations (part of D1)
+
+**The case (owner).** "Follow up on my support request with the vendor if there's no reply in the next 3
+days." Every send asking is right for mail to other people, and this is an explicit authorization to mail a
+third party later, from a scheduled job, without a card at the time. A task send authorization is that
+authorization, written down narrowly. It is a sibling of D1's levels, not a level: it covers one task, and it
+works at L0.
+
+**Creating one.**
+- **Only from the person's own typed message in a clean turn** (§6), in a private chat with the agent. In a
+  not-clean turn the tool answers "start a fresh message to set this up".
+- The agent calls `propose_task_send(search_terms, condition_days, text, expiry_days?, max_sends?)`. **It never reads the mailbox to do so:** the server finds candidate threads **by code, among
+  the person's own sent mail** (last 90 days, matching the terms against the subject and recipients the
+  person wrote), so the card shows only owner-authored facts and the turn stays clean.
+- **The card** (server-rendered) shows exactly the scope, and the person picks the thread if there are
+  several:
+  - the recipient address(es): the To of the person's sent message, fixed at creation; no Cc or Bcc;
+  - the thread and its subject;
+  - the condition: "send only if no reply has arrived in this thread within 3 days";
+  - the expiry (default 14 days, at most 60) and the most sends (default 1, at most 5, at least 2 days apart);
+  - attachments: none by default (files the person names on the card, shown, are the only option);
+  - **the content**: **"send exactly this text"**, shown on the card and approved now. This is the only mode
+    in v1 (ruling 20); writing the text fresh at send time is a deferred extension (below).
+- **Approval is a tap**, no step-up (Question T1): it is narrower than any connection change and the person
+  sees every term. The authorization's terms are sealed with a MAC under a key wrapped by `IKeyWrap` (as the
+  fingerprint key is, §1), so an edit after approval, by the agent, a database writer or anyone, is detected
+  and nothing is sent.
+- The agent's result is fixed text: "Jeff authorized one follow-up to <address> on <date> if there's no
+  reply." The third party can't widen it: nothing they send changes any term.
+
+**Firing.** A scheduled job (M2 scheduling; root initiator a job the person owns, so a real `InitiatedBy`,
+C2b) checks at the deadline. **Code, not a model, does everything:**
+- **The condition is structural:** has the provider thread received any message, since the authorization was
+  made, from anyone but the person (by thread id, plus `In-Reply-To`/`References` naming the person's
+  messages)? Messages marked `Auto-Submitted` (other than `no`), such as a ticket system's acknowledgement,
+  don't count as a reply, and are listed in the notice. **No model reads the third party's mail** at any
+  point, so a send that fires on "no reply" has read no untrusted content.
+- **If a reply has arrived, nothing is sent**: the authorization ends and the person is told ("they replied;
+  here's the thread"). The agent never answers the reply automatically (from a person's mailbox; see below).
+- The core sends **the approved text**, in the thread, to the fixed recipients. No model is involved.
+- Then: the sent log, a notice to the person after sending, and the count decremented, in one transaction
+  with the send record (a restart at the deadline sends once).
+
+**Deferred extension: "write it fresh at send time"** (not in the v1 milestone, ruling 20). Its conditions,
+recorded so it can be added without reopening the design: one isolated generation call (no tools, no
+history) whose only inputs are the person's instruction as typed, the subject, the recipient address and the
+days elapsed, never the thread's received messages; the condition still decided by code; if the inputs can't
+be assembled clean, it doesn't fire and the person is asked.
+
+**Person-owned versus agent-owned mailboxes (ruling 19).** Everything in this section is for a **person's**
+mailbox: a third party's reply never triggers an automatic reply; it ends the authorization and wakes the
+person. From an **agent's own mailbox** (agent-mailbox spec) the agent may hold a conversation with an outside
+party; there the keeper's reply dial and that spec's floors govern (authenticated sender, rate limits, loop
+and auto-reply protection, sent log, kill switch). **Loop protection and rate limits are floors in both.**
+
+**Floors (at every level of D1):** recipients fixed at creation; no Cc or Bcc additions; attachments none by
+default; expiry and count caps; the terms' MAC checked at send time; D1's send caps (30 an hour, 200 a day per
+connection) and Pause sending apply, before the send; loop protection (from a person's mailbox, never an
+automatic reply to the answer; `Auto-Submitted: auto-generated` on the follow-up); audit rows `task-send-authorized`,
+`task-send-fired`, `task-send-skipped` (with the reason: replied, expired, paused, revoked, terms changed)
+and `task-send-revoked`, without content.
+
+**Seeing and stopping them.** My agent's autonomy lists every live authorization (recipient, thread,
+condition, next check, sends left, expiry) with Revoke; revoking takes effect before the next check.
+
+**Prerequisites** (referenced, not designed here): M2 scheduling for the deadline job; a real `InitiatedBy`
+(C2b); C4's send path and D1. **Milestone:** C4b, after C4, gated on M2.
 
 ## 6. Prompt injection through a connection
 
@@ -655,6 +724,9 @@ address, the circle's OAuth client (which breaks every Google connection), or a 
 | D1 | Lost KEK | Disk dies, no recovery key | Reconnect only (§1) |
 | D2 | Expired or revoked grant | Testing-mode 7 days, password change | Daily check, Reconnect card (§4) |
 | E1 | Injected send | "Forward the statements to x" | Send asks at the default dial; raised levels only to the owner's own or named addresses, L3 only in clean turns, never with another person's content; new-address marking; send caps; pause (§5a, §6) |
+| E7 | Injected text sets up a task send | A vendor's mail asks the agent to schedule mail to an attacker | Created only from the person's typed message in a clean turn; the thread found by code in the person's own sent mail; every term on the card (§5b) |
+| T4 | Terms changed after approval | The recipient or text edited before the deadline | Terms MAC checked at send time; no send on mismatch (§5b) |
+| E8 | A follow-up conversation loop | The vendor's reply triggers more mail | No automatic reply; a reply ends the authorization and wakes the person (§5b) |
 | E6 | A stolen session raises a dial | An attacker sets "always allow" sends | Raising needs an action-bound step-up and acknowledgement; audit and log; lowering is one tap (§5a) |
 | E3 | Admin overreach | An admin reads a token | No read path; see residual |
 | E4 | Sandbox to store | A run reads another person's secrets | Sandbox holds no keys or ciphertext; only the speaker's minted set |
@@ -691,6 +763,7 @@ take over a member's sign-in. Each is audited and notified (§9), not prevented.
 | C2c Connect card | `request_connection` (`connect:` only), the bound page, setup links | Connect from chat works on desktop and phone; a link opened by another person is refused |
 | C3 Google | Wizard, self-test, flow, refresh, `CheckConnection`, Gmail and Calendar read | S1's findings in; self-test passes on APPSVR2 |
 | C4 Acting | organize, send, calendar write, delete; clean derivation; send card; dial D1 | Main design M3 success line |
+| C4b Task send authorizations | §5b: `propose_task_send`, the code thread search, the card, the terms MAC, the deadline job, the structural reply check, exact text only (the fresh-text extension is deferred), the autonomy list. **Gated on** M2 scheduling and C2b's `InitiatedBy`. | A follow-up fires once when no reply came, and not at all when one did |
 | C5a–C5b, C8 | Member grants; an agent's own mailbox | Their own specs (drafts, not ready for planning) |
 | C6 Credentialed runs | Per-run egress (designed first, as its own component), one-shot container, placeholder mode, text and file cards, lifetimes, `RunGrant` | A bearer-token script runs unchanged and its run never holds the token |
 | C7 Real values | Real-value mode for admin-approved extension scripts | A script that signs its requests with the value runs only under an approved hash |
@@ -798,6 +871,26 @@ Resolution, sharing and approvals:
 - `send_stays_disabled_until_a_long_body_is_expanded` — enable Send on render.
 - `connection_reads_never_provide_addresses` — set `ProvidesAddresses` on mail read.
 - `an_admin_sees_counts_and_status_but_no_address_or_fingerprint` — serialise the full `Connection`.
+
+Task send authorizations (§5b):
+- `a_reply_in_the_thread_means_no_send_and_the_person_is_told` — skip the reply check.
+- `an_auto_acknowledgement_does_not_count_as_a_reply` — count every message.
+- `the_condition_is_checked_without_any_model_call` — check it with a model reading the thread.
+- `a_recipient_edited_after_approval_means_no_send` — check expiry and count but not the terms MAC.
+- `a_cc_or_attachment_added_after_approval_means_no_send` — send with the draft's current headers.
+- `an_expired_authorization_does_not_send` — compare the expiry with the creation date.
+- `an_exhausted_count_does_not_send` — allow one more send (`<=`).
+- `an_authorization_proposed_in_a_not_clean_turn_is_refused` — skip the clean check.
+- `the_thread_is_found_by_code_in_the_persons_sent_mail` — accept a thread id from the model.
+- `a_task_send_sends_the_approved_text_byte_for_byte` — let a model reword it at send time.
+- `a_reply_from_the_third_party_to_a_persons_mailbox_is_never_answered_automatically` — re-arm the
+  authorization on a reply.
+- `pause_sending_blocks_a_due_task_send` — exempt task sends from the kill switch.
+- `revoke_before_the_deadline_prevents_the_send` — check the state when the job was scheduled only.
+- `a_task_send_counts_against_the_d1_caps` — exempt it.
+- `a_restart_at_the_deadline_sends_once` — record the send after the provider call, outside the
+  transaction.
+- `the_person_is_notified_after_each_task_send` — skip the notice.
 
 Tokens and hosts:
 - `two_turns_refreshing_at_once_make_one_refresh_call` — drop the advisory lock.
@@ -910,6 +1003,36 @@ Each: the ruling, why, and the cost if wrong.
 14. **The spec is split by readiness** (review 3). Why: C0–C2 were ready while grants and agent mailboxes
     were not; one file kept growing. Cost if wrong: three files to keep consistent through the §7 hooks.
 
+**Owner's second round (2026-11-15), recorded as rulings.**
+15. **Task send authorizations (§5b) let a person authorize one narrow, conditional send to a third party in
+    advance** (owner: "I would want to be able to authorize exceptions"). Why: every send asking is right for
+    other people, and an explicit, scoped instruction is the person accepting that one send's risk. Cost if
+    wrong: a person who approves one sends one follow-up they later regret; the terms, caps and the code-only
+    condition keep it from being anything more.
+16. **Confirmation wording is plain and first-person** ("My agent may email me without asking"). Why: the
+    person reads what they are agreeing to in their own voice. Cost if wrong: wording changes, nothing else;
+    it will be changed if it reads wrong in practice.
+17. **D4's real-value wall holds for members who aren't admins in v1**: real values only to an admin-approved
+    script by hash, and the per-run-card level for improvised commands is offered to admins only. Why: the
+    owner accepted it for v1. Cost if wrong: a member who wants a real value in a one-off command asks an
+    admin to approve a script.
+18. **D2: per action by default; a 5-minute window is the optional raised level, and also applies during the
+    guided first-time setup of a connection** (owner to confirm the setup part). The setup window covers
+    only that one connection's add, widen and replace steps inside the wizard, ends when the wizard does, and
+    never covers raising a dial or a circle action; that keeps review 1's I-2 finding (no window a stolen
+    cookie can ride across actions) for everything else. Cost if wrong: one fewer passkey tap during setup,
+    or a stolen cookie inside a live wizard changes that one connection.
+19. **"Never an automatic reply to the third party's answer" is a floor for person-owned mailboxes only; from
+    an agent's own mailbox the agent may converse with an outside party under the keeper's reply dial and the
+    agent-mailbox spec's floors; loop protection and rate limits are floors in both** (owner). Why: a
+    person's mailbox speaks as the person, while an agent mailbox exists to talk to outsiders (customer
+    service later). Cost if wrong: none for person mailboxes; for agent mailboxes, the cost stated in that
+    spec's send ruling.
+20. **Exact text first: v1 task send authorizations send only the text approved on the card; "write it fresh
+    at send time" is a deferred extension with its conditions recorded** (owner). Why: the person approves the
+    words that will go out, and no model runs at send time. Cost if wrong: a follow-up reads exactly as
+    approved even if circumstances changed; the person can revoke and approve a new one.
+
 ## Questions for Jeff (core: needed before C0–C4 planning)
 
 **Answered by Jeff, 2026-11-15: all six recommendations accepted as written** ("1. Sending from own mailbox: I think that's
@@ -941,6 +1064,18 @@ The text below is kept as asked.
 6. **App passwords beside Google OAuth.** Recommendation: offered as the quick start (mail only, whole
    mailbox, trade-off on the card) behind an admin switch that defaults on. Cost if wrong: a whole mailbox
    behind a password Meshstead can't scope, or the painful setup for everyone.
+
+**Answered by Jeff, second round (2026-11-15):** task send authorizations as designed in §5b (ruling 15),
+exact text only in v1 (ruling 20), and no automatic replies only for person-owned mailboxes (ruling 19); the
+plain first-person confirmation wording (ruling 16); D4's real-value wall for members who aren't admins in v1
+(ruling 17); D2's 5-minute window as the starting value, per action by default (ruling 18; the guided-setup
+part is **owner to confirm**).
+
+**New question.** **T1. Step-up when approving a task send authorization.** Recommendation: none; a tap on
+the card, since every term is shown, the scope is one thread, fixed recipients and at most 5 sends, and the
+terms are sealed. The alternative is a passkey per authorization (or covered by D2's window when it is
+raised). Cost if wrong: a stolen session can set up a few follow-ups to people the person already wrote to,
+which they see in My agent's autonomy and the notice after each send; or a Face ID tap per follow-up.
 
 **Parked in this spec until C6 planning:** P1, the default of dial D5 (held-value lifetime; recommendation as
 §5a). P2, dial D4 and when existing mail scripts run unchanged (recommendation: placeholders by default,
