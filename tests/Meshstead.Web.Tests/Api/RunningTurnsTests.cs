@@ -237,8 +237,13 @@ public class RunningTurnsTests(MeshsteadFixture f) : IAsyncLifetime
         running[0].StartedAt.ShouldBeLessThan(running[1].StartedAt);
     }
 
+    /// <summary>
+    /// Closing a chat does not clear the turn that holds it, so only the gate's closed check keeps its line off a deleted chat. The
+    /// endpoint lists from the chat the gate read (plan 2026-11-16-idiom-cleanup-2, Task 1.2: it is not read a second time), so the
+    /// check is the gate's, and a closed chat is refused there with the fixed 404 to someone who is still in its room.
+    /// </summary>
     [Fact]
-    public async Task a_chat_closed_since_the_gate_answers_as_one_that_is_gone()
+    public async Task a_closed_chat_answers_as_one_that_is_gone()
     {
         var fam = await FamilyAsync();
         f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "held_tool", "{}")]));
@@ -246,15 +251,8 @@ public class RunningTurnsTests(MeshsteadFixture f) : IAsyncLifetime
         await PostAsync(fam.Jeff, fam.GThread, "@jules run it");
         await f.Tools.Held.Gate.WaitForStartsAsync(1);
 
-        async Task<IReadOnlyList<RunningTurnView>?> GetAsync()
-        {
-            await using var q = f.Query();
-            return await ListRunningTurnsEndpoint.Get(fam.GThread, q, f.Host.Services.GetRequiredService<TurnSettings>(), f.Clock, CancellationToken.None);
-        }
+        (await RunningAsync(fam.Jeff, fam.GThread)).ShouldHaveSingleItem("control: the open chat lists its turn");
 
-        (await GetAsync()).ShouldNotBeNull().ShouldHaveSingleItem("control: the open chat lists its turn");
-
-        // Closing a chat does not clear the turn that holds it, so only the closed check keeps its line off a deleted chat.
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
             var stream = await s.Events.FetchForExclusiveWriting<ConversationThread>(fam.GThread);
@@ -262,7 +260,7 @@ public class RunningTurnsTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
 
-        (await GetAsync()).ShouldBeNull();
+        (await ReadTextAsync(fam.Jeff, fam.GThread, status: 404)).ShouldBe(ProblemBodies.NotFound);
     }
 
     [Fact]
@@ -286,8 +284,8 @@ public class RunningTurnsTests(MeshsteadFixture f) : IAsyncLifetime
             .ShouldBe(["turnId", "agent", "listening", "startedAt", "step", "tool"], ignoreOrder: true);
 
         // A person in the org but not in the room is told nothing, not even that the chat exists.
-        (await ReadTextAsync(fam.Gus, fam.GThread, status: 404)).ShouldBe("");
+        (await ReadTextAsync(fam.Gus, fam.GThread, status: 404)).ShouldBe(ProblemBodies.NotFound);
         // A chat that does not exist answers the same.
-        (await ReadTextAsync(fam.Jeff, Guid.NewGuid(), status: 404)).ShouldBe("");
+        (await ReadTextAsync(fam.Jeff, Guid.NewGuid(), status: 404)).ShouldBe(ProblemBodies.NotFound);
     }
 }

@@ -1,8 +1,7 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Artifacts;
 using Meshstead.Orgs;
-using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Net.Http.Headers;
 using Wolverine.Http;
 
@@ -14,29 +13,45 @@ public static class FetchArtifactEndpoint
     private static readonly HashSet<string> Pictures = new(StringComparer.Ordinal) { "image/png", "image/jpeg", "image/gif", "image/webp" };
 
     /// <summary>
-    /// A shared file's bytes. 404, always the same empty answer, unless the caller is in the thread's room now, the file is
-    /// in this thread, its visibility lets them see it against the org as it is now, and its bytes are there: the id is not
-    /// a capability. A picture is shown inline; anything else is an attachment, as plain text or as bytes. Every answer is
-    /// sandboxed, never sniffed and never cached. <see cref="IResult"/> because the body is streamed.
+    /// The gate, in this order, stopping at the first refusal: the member gate
+    /// (<see cref="RoomAccess.MemberOfThreadAsync(IQuerySession, Guid, Person, CancellationToken)"/>: the caller is in the thread's room
+    /// now; the store checks the room too, this is the route's own check, so neither relies on the other), then the file, in this
+    /// thread, with a visibility that lets the caller see it against the org as it is now. Either refusal is the same 404 problem
+    /// with the fixed RFC body, so the id is not a capability. The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
+    /// </summary>
+    public static async Task<(ProblemDetails, ChatArtifact?)> LoadAsync(Guid threadId, string id, [NotBody] Person caller, IQuerySession session,
+        ChatArtifactStore artifacts, IOrgSnapshotSource snapshots, CancellationToken ct)
+    {
+        var (member, _, _) = await session.MemberOfThreadAsync(threadId, caller, ct);
+        if (!ReferenceEquals(member, WolverineContinue.NoProblems)) return (member, null);
+
+        var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
+        return await artifacts.ForViewerAsync(threadId, id, new PersonId(caller.Id), org, ct) is { } artifact
+            ? (WolverineContinue.NoProblems, artifact)
+            : (Refusals.NotFound(), null);
+    }
+
+    /// <summary>
+    /// A shared file's bytes, behind <see cref="LoadAsync"/>. 404, always the same answer (the fixed RFC problem body), unless the
+    /// caller is in the thread's room now, the file is in this thread, its visibility lets them see it, and its bytes are there. A
+    /// picture is shown inline; anything else is an attachment, as plain text or as bytes. Every answer is sandboxed, never sniffed
+    /// and never cached.
     /// <para>A request with no signed-in person is answered 401 by the authorization policy before any of this runs, so it
     /// looks nothing up and says nothing about the thread or the file.</para>
     /// </summary>
+    // Idiom deviation: the answer is the file's bytes streamed to the response (TypedResults.Stream), not a resource Wolverine can
+    // serialize, so this stays IResult (skill wolverine-http-return-types, decision table last row: "a redirect, file/stream/zip"). Its
+    // one refusal left here, bytes that are missing, is only known once the store is opened for reading; it answers with the shared
+    // refusal bytes (Refusals.NotFound through TypedResults.Problem), byte-identical to the loader's 404.
     [WolverineGet("/api/threads/{threadId}/artifacts/{id}")]
-    public static async Task<IResult> Get(Guid threadId, string id, ClaimsPrincipal user, IQuerySession session, ChatArtifactStore artifacts,
-        IArtifactFileStore files, IOrgSnapshotSource snapshots, HttpContext http, ILogger logger, CancellationToken ct)
+    public static async Task<IResult> Get(Guid threadId, [NotBody] ChatArtifact artifact, IArtifactFileStore files, HttpContext http, ILogger logger,
+        CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
-        // The store checks the room too; this is the routes' own check, so neither relies on the other.
-        if (await session.MemberThreadAsync(threadId, caller, ct) is null) return TypedResults.NotFound();
-
-        var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
-        if (await artifacts.ForViewerAsync(threadId, id, new PersonId(caller.Id), org, ct) is not { } artifact) return TypedResults.NotFound();
-
         var bytes = await files.OpenReadAsync(threadId, artifact.Id, ct);
         if (bytes is null)
         {
             logger.LogWarning("Shared file {ArtifactId} in thread {ThreadId} has no bytes", artifact.Id, threadId);
-            return TypedResults.NotFound();
+            return TypedResults.Problem(Refusals.NotFound());
         }
 
         var picture = Pictures.Contains(artifact.MediaType);

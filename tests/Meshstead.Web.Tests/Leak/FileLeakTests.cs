@@ -236,19 +236,31 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
             ("hidden", await f.FetchAsync(fam.Amanda, fam.GThread, hidden)),
             ("malformed id", await f.FetchAsync(fam.Amanda, fam.GThread, "NOT-AN-ID")),
             ("no such thread", await f.FetchAsync(fam.Amanda, Guid.NewGuid(), roomFile)),
-            ("malformed thread id", await f.FetchUrlAsync(fam.Amanda, $"/api/threads/not-a-guid/artifacts/{roomFile}")),
         };
+
+        async Task<string> ShapeAsync(Alba.IScenarioResult r)
+        {
+            var headers = r.Context.Response.Headers.Where(h => h.Key != "Date")
+                .OrderBy(h => h.Key, StringComparer.Ordinal).Select(h => $"{h.Key}: {h.Value}");
+            return $"{r.Status()}|{string.Join(";", headers)}|{await r.ReadAsTextAsync()}";
+        }
 
         var shapes = new List<string>();
         foreach (var (why, r) in refusals)
         {
             r.Status().ShouldBe(404, why);
-            var headers = r.Context.Response.Headers.Where(h => h.Key != "Date")
-                .OrderBy(h => h.Key, StringComparer.Ordinal).Select(h => $"{h.Key}: {h.Value}");
-            shapes.Add($"{r.Status()}|{string.Join(";", headers)}|{await r.ReadAsTextAsync()}");
+            shapes.Add(await ShapeAsync(r));
         }
         shapes.Distinct().Count().ShouldBe(1, string.Join("\n", refusals.Select((x, i) => $"{x.Why}: {shapes[i]}")));
-        shapes[0].ShouldBe("404||"); // nothing at all: no body, no header that says why
+        // The fixed RFC problem body (owner's default 1, 2026-11-16): the same bytes for every refusal, so nothing in it says why.
+        refusals[0].Result.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
+        shapes[0].ShouldEndWith("|" + ProblemBodies.NotFound);
+        shapes[0].ShouldNotContain(roomFile);
+
+        // A thread id that is not a Guid never reaches the endpoint: Wolverine's route parse answers it, with ASP.NET's bare 404. It
+        // differs from the refusals above, and says only what the caller sent: that the path holds no thread id.
+        var malformed = await f.FetchUrlAsync(fam.Amanda, $"/api/threads/not-a-guid/artifacts/{roomFile}");
+        (await ShapeAsync(malformed)).ShouldBe("404||"); // nothing at all: no body, no header that says why
     }
 
     [Fact]

@@ -1,22 +1,31 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Addressing;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Auth;
 using Meshstead.Web.Lifecycle;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
 
 public static class ListThreadsEndpoint
 {
-    /// <summary>The room's open chats, newest first. The caller's hidden chats are left out; <c>?hidden=true</c> answers only those.</summary>
+    /// <summary>
+    /// The member gate (<see cref="RoomAccess.MemberAsync(IQuerySession, Guid, Person, CancellationToken)"/>): a continue with the room
+    /// for someone in it, otherwise a 404 problem with the fixed RFC body. The caller is the caller middleware's
+    /// (<c>[NotBody] Person caller</c>).
+    /// </summary>
+    public static Task<(ProblemDetails, Room?)> LoadAsync(Guid roomId, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
+        session.MemberAsync(roomId, caller, ct);
+
+    /// <summary>
+    /// The room's open chats, newest first. The caller's hidden chats are left out; <c>?hidden=true</c> answers only those. A 404
+    /// problem (from <see cref="LoadAsync"/>) unless the caller is in the room.
+    /// </summary>
     [WolverineGet("/api/rooms/{roomId}/threads")]
-    public static async Task<IReadOnlyList<ThreadView>?> Get(Guid roomId, ClaimsPrincipal user, IQuerySession session, EngagementSettings engagement,
-        TimeProvider clock, CancellationToken ct, bool hidden = false)
+    public static async Task<IReadOnlyList<ThreadView>> Get(Guid roomId, [NotBody] Room room, [NotBody] Person caller, IQuerySession session,
+        EngagementSettings engagement, TimeProvider clock, CancellationToken ct, bool hidden = false)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
-        if (await session.MemberRoomAsync(roomId, caller, ct) is not { } room) return null;
         var now = clock.GetUtcNow();
         // A closed chat is being deleted: it is gone to everyone.
         var threads = await session.Query<ConversationThread>()
