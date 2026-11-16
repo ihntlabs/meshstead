@@ -181,6 +181,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             rows.Add(route, Caller.OwnerOnPrivateRoom, 404);
         }
         foreach (var route in MemberWrites) rows.Add(route, Caller.Outsider, 404);
+        // Leave's own refusal, from its Validate (after the member gate): a private room is not left, even by its only person.
+        rows.Add(Route.PostLeave, Caller.OwnerOnPrivateRoom, 404);
         rows.Add(Route.DeleteThread, Caller.Member, 403);
         rows.Add(Route.PostRooms, Caller.Guest, 403);
         rows.Add(Route.PostArchiveWithARoomBody, Caller.Outsider, 404);

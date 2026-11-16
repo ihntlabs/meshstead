@@ -3,6 +3,7 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
@@ -65,7 +66,8 @@ public static class DeleteRoomEndpoint
     // (or 404 to someone who may not hear the winner's record), and that is only known after SaveChangesAsync fails, so it cannot be a
     // Validate/Load ProblemDetails (a ProblemDetails from this method would answer 200, skill wolverine-http-return-types "Traps") and
     // the status is not a constant. Default 2 of plan 2026-11-16-idiom-cleanup-2: keep IResult, with the shared refusal bytes
-    // (Refusals.NotFound through Results.Problem, byte-identical to a Load's problem). The manual commit and the eject are audit A H3,
+    // (Refusals.NotFound through TypedResults.Problem, byte-identical to a Load's problem: pinned by the race tests in
+    // RoomDeleteTests / ThreadCloseTests). The manual commit and the eject are audit A H3,
     // Tier 3's DeleteRoom rewrite, not this task's.
     [WolverineDelete("/api/rooms/{roomId}")]
     public static async Task<IResult> Delete([NotBody] RoomDeleteAsk ask, [NotBody] Person caller, IDocumentSession session, IDocumentStore store, IMessageBus bus,
@@ -143,7 +145,12 @@ public static class DeleteRoomEndpoint
 
     /// <summary>A delete already asked for: as it answered, to whoever asked or an admin of its org; 404 to anyone else.</summary>
     private static IResult Again(RoomDeletion asked, Person caller) =>
-        DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? Accepted(asked) : Results.Problem(Refusals.NotFound());
+        DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? Accepted(asked) : TypedResults.Problem(Refusals.NotFound());
 
-    private static IResult Accepted(RoomDeletion d) => Results.Accepted((string?)null, RoomDeletionView.Of(d));
+    /// <summary>
+    /// 202 with the record and no <c>Location</c>: a concrete <c>TypedResults.Accepted</c>, as the skill wolverine-http-fundamentals
+    /// prescribes ("a 202 that should carry no Location is a TypedResults.Accepted((string?)null) case, not an IResult one", under
+    /// "Return type conventions"); <c>AcceptResponse</c> would stamp a <c>Location</c> and add a <c>url</c> to this answer.
+    /// </summary>
+    private static Accepted<RoomDeletionView> Accepted(RoomDeletion d) => TypedResults.Accepted((string?)null, RoomDeletionView.Of(d));
 }

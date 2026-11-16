@@ -1209,6 +1209,36 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await RoomAsync(org.Room)).ShouldBeNull();
     }
 
+    /// <summary>
+    /// The chat delete's sibling (<c>ThreadCloseTests</c>, "...answers as that delete did"): the owner, who is no admin, passes the gate and
+    /// is held between its read and its commit; an admin's delete wins. The loser reads the winner's record, and is not someone who may
+    /// hear it (neither the asker nor an admin), so it is answered 404 with the fixed problem body, the bytes a Load's 404 writes
+    /// (<see cref="Refusals.NotFound"/>), and the same content type: not an empty body, and not the winner's 202.
+    /// </summary>
+    [Fact]
+    public async Task a_delete_that_loses_the_race_to_an_admins_and_may_not_hear_the_winners_record_is_answered_the_fixed_404()
+    {
+        var org = await OrgAsync();
+        var held = f.CommitFailure.HoldNextCommit(u => u.AllChangedFor<RoomDeletion>().Any());
+        var owners = f.Host.Scenario(s => { s.AsPerson(org.Owner); s.Delete.Url($"/api/rooms/{org.Room}"); s.IgnoreStatusCode(); });
+        await held.Reached;
+
+        // The admin's delete gets in while the owner's is between its read and its commit, and wins.
+        f.Clock.Advance(TimeSpan.FromSeconds(30));
+        var winner = await DeleteAsync(org.OtherAdmin, org.Room);
+        winner.Status.ShouldBe(202);
+        held.Release();
+        var lost = await owners;
+
+        lost.Context.Response.StatusCode.ShouldBe(404);
+        (await lost.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound, "the shared refusal bytes, as a Load's 404 writes them");
+        lost.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
+        await using var q = f.Query();
+        (await q.Query<RoomDeletion>().CountAsync()).ShouldBe(1, "only the winner's record");
+        (await q.LoadAsync<RoomDeletion>(org.Room))!.RequestedBy.ShouldBe(org.OtherAdmin);
+        (await AuditAsync(org.Room)).Count(a => a.Kind == RoomEventKind.Deleted).ShouldBe(1);
+    }
+
     [Fact]
     public async Task the_delete_that_loses_the_race_sends_no_message_of_its_own()
     {

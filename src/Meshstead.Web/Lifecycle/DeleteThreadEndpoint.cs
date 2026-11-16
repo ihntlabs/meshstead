@@ -3,6 +3,7 @@ using Marten.Patching;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
@@ -86,7 +87,8 @@ public static class DeleteThreadEndpoint
     // did (202) or finds the chat already closed (404) is only known once the lock is held and the stream read, so it cannot be a
     // Validate/Load ProblemDetails (from this method it would answer 200 and cascade, skill wolverine-http-return-types "Traps"), and
     // the status is not a constant. Default 2 of plan 2026-11-16-idiom-cleanup-2: keep IResult, with the shared refusal bytes
-    // (Refusals.NotFound through Results.Problem, byte-identical to a Load's problem). The pre-write 400 moved to Validate.
+    // (Refusals.NotFound through TypedResults.Problem, byte-identical to a Load's problem: pinned by the race tests in
+    // RoomDeleteTests / ThreadCloseTests). The pre-write 400 moved to Validate.
     [WolverineDelete("/api/threads/{threadId}")]
     public static async Task<(IResult, OutgoingMessages, ThreadEraseResent?)> Delete(Guid threadId, [NotBody] ThreadDeleteAsk ask, [NotBody] Person caller,
         IDocumentSession session, IConversationReader reader, TimeProvider clock, CancellationToken ct, bool clearWorkspace = false)
@@ -112,7 +114,7 @@ public static class DeleteThreadEndpoint
         // Another delete may have closed it while this one waited for the lock: it committed its record with the close.
         if (await session.LoadAsync<ThreadDeletion>(threadId, ct) is { } raced) return (Again(raced, caller), [], null);
         var now = clock.GetUtcNow();
-        if (!ThreadCloser.Close(stream, caller.Id, now)) return (Results.Problem(Refusals.NotFound()), [], null);
+        if (!ThreadCloser.Close(stream, caller.Id, now)) return (TypedResults.Problem(Refusals.NotFound()), [], null);
 
         var deletion = await ThreadDeletions.NewAsync(session, reader, threadId, room.OrgId, room.Id, caller.Id, now, clearWorkspace, ct);
         session.Insert(deletion);
@@ -132,7 +134,12 @@ public static class DeleteThreadEndpoint
 
     /// <summary>A delete already asked for: as it answered, to whoever asked or an admin of its org; 404 to anyone else.</summary>
     private static IResult Again(ThreadDeletion asked, Person caller) =>
-        DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? Accepted(asked) : Results.Problem(Refusals.NotFound());
+        DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? Accepted(asked) : TypedResults.Problem(Refusals.NotFound());
 
-    private static IResult Accepted(ThreadDeletion d) => Results.Accepted((string?)null, ThreadDeletionView.Of(d));
+    /// <summary>
+    /// 202 with the record and no <c>Location</c>: a concrete <c>TypedResults.Accepted</c>, as the skill wolverine-http-fundamentals
+    /// prescribes ("a 202 that should carry no Location is a TypedResults.Accepted((string?)null) case, not an IResult one", under
+    /// "Return type conventions"); <c>AcceptResponse</c> would stamp a <c>Location</c> and add a <c>url</c> to this answer.
+    /// </summary>
+    private static Accepted<ThreadDeletionView> Accepted(ThreadDeletion d) => TypedResults.Accepted((string?)null, ThreadDeletionView.Of(d));
 }

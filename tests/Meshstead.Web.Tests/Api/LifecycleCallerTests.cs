@@ -1,4 +1,5 @@
 using Marten;
+using Wolverine.Tracking;
 using Meshstead.Rooms;
 using Meshstead.Web.Lifecycle;
 
@@ -112,6 +113,30 @@ public class LifecycleCallerTests(MeshsteadFixture f) : IAsyncLifetime
         var refused = await f.Host.Scenario(s => { s.AsPerson(org.Admin); s.Get.Url($"/api/admin/rooms/{mine}/threads"); s.IgnoreStatusCode(); });
         refused.Context.Response.StatusCode.ShouldBe(404);
         (await refused.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound);
+    }
+
+    /// <summary>
+    /// The deletes answer 202 with the record and no <c>Location</c> header (a <c>TypedResults.Accepted((string?)null, view)</c>, not an
+    /// <c>AcceptResponse</c>, which would stamp a Location and add a <c>url</c> to the body).
+    /// </summary>
+    [Fact]
+    public async Task the_deletes_answer_202_with_the_record_and_no_location()
+    {
+        var org = await OrgAsync();
+
+        // Tracked: the erase each delete sets going runs to its end inside the test, not into the next one.
+        Alba.IScenarioResult? chat = null, room = null;
+        await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+            chat = await f.Host.Scenario(s => { s.AsPerson(org.Owner); s.Delete.Url($"/api/threads/{org.Thread}"); s.StatusCodeShouldBe(202); })));
+        chat!.Context.Response.Headers.ContainsKey("Location").ShouldBeFalse();
+        (await chat.ReadAsJsonAsync<ThreadDeletionView>()).ShouldNotBeNull().ThreadId.ShouldBe(org.Thread);
+        (await chat.ReadAsTextAsync()).ShouldNotContain("\"url\"");
+
+        await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+            room = await f.Host.Scenario(s => { s.AsPerson(org.Owner); s.Delete.Url($"/api/rooms/{org.Room}"); s.StatusCodeShouldBe(202); })));
+        room!.Context.Response.Headers.ContainsKey("Location").ShouldBeFalse();
+        (await room.ReadAsJsonAsync<RoomDeletionView>()).ShouldNotBeNull().RoomId.ShouldBe(org.Room);
+        (await room.ReadAsTextAsync()).ShouldNotContain("\"url\"");
     }
 
     [Fact]
