@@ -68,8 +68,8 @@ public static partial class SkillSpecifics
     [GeneratedRegex(@"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._-]+@(?!localhost(?![A-Za-z0-9-]))[A-Za-z0-9][A-Za-z0-9-]*:", Cs, TimeoutMilliseconds)]
     private static partial Regex UserAtHostColonPattern();
 
-    /// <summary><c>ssh [options] user@host</c> with a single-label host.</summary>
-    [GeneratedRegex(@"\bssh\s+(?:[^\s@]+\s+){0,20}?[A-Za-z0-9._-]+@(?!localhost(?![A-Za-z0-9-]))[A-Za-z0-9][A-Za-z0-9-]*(?![A-Za-z0-9_@-]|\.[A-Za-z0-9])", Ci, TimeoutMilliseconds)]
+    /// <summary><c>ssh [options] user@host</c> with a single-label host. An option may hold an <c>@</c> (<c>-J jump@localhost</c>), so the real host behind it is still found.</summary>
+    [GeneratedRegex(@"\bssh\s+(?:\S+\s+){0,20}?[A-Za-z0-9._-]+@(?!localhost(?![A-Za-z0-9-]))[A-Za-z0-9][A-Za-z0-9-]*(?![A-Za-z0-9_@-]|\.[A-Za-z0-9])", Ci, TimeoutMilliseconds)]
     private static partial Regex SshUserAtHostPattern();
 
     /// <summary>A GUID; a run of 24 or more hex digits; a run of 12 or more decimal digits.</summary>
