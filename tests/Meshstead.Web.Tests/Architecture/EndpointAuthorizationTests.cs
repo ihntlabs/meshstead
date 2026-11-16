@@ -101,6 +101,12 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // RevokeStandingApprovalEndpoint: only the rule's owner (any other caller is told 404).
         ["DELETE /api/me/standing-approvals/{ruleId}"] = Audience.InlineGate,
 
+        // The skill acts: the fallback policy, and the loader's gate answers (SkillAuthority, behind SkillStore.ActTargetAsync /
+        // ChangeTargetAsync): a skill the caller may not see is a 404, one they may see and not act on a 403.
+        ["POST /api/skill-changes/{changeId}/undo"] = Audience.Member,
+        ["POST /api/skills/{skillId}/share"] = Audience.Member,
+        ["DELETE /api/skills/{skillId}"] = Audience.Member,
+
         ["GET /api/me"] = Audience.Member,
         ["GET /api/me/standing-approvals"] = Audience.Member,
         ["GET /api/people"] = Audience.Member,

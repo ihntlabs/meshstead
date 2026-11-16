@@ -72,7 +72,7 @@ public class NotBodyTests
     private static readonly string[] LoaderNames = ["Load", "LoadAsync", "Before", "BeforeAsync"];
 
     /// <summary>The number of endpoints with a loader today. Adding or removing one is a change to this rule's reach: update it.</summary>
-    private const int EndpointCount = 17;
+    private const int EndpointCount = 20;
 
     private static Endpoint Named(Type type) =>
         Endpoints.SingleOrDefault(e => e.Type == type).ShouldNotBeNull($"{type.Name} has a LoadAsync but the rule did not find it");

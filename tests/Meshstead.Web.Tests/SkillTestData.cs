@@ -104,6 +104,29 @@ public static class SkillTestData
         return skill;
     }
 
+    /// <summary>Test-only: <paramref name="count"/> live skills of one agent and reach in one save, straight into the store (the 200 limit).</summary>
+    public static async Task SeedManyAsync(this MeshsteadFixture f, Guid org, string agent, string reach, int count, string prefix = "seeded")
+    {
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        for (var i = 0; i < count; i++)
+        {
+            var version = Guid.NewGuid();
+            var name = $"{prefix}-{i:000}";
+            var skill = new Skill
+            {
+                Id = Guid.NewGuid(), OrgId = org, Agent = agent, Reach = reach, Name = name, LiveKey = $"{reach}|{name}", Description = "Seeded",
+                Version = 1, CurrentVersion = version, CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow,
+            };
+            session.Insert(skill);
+            session.Insert(new SkillVersion
+            {
+                Id = version, SkillId = skill.Id, OrgId = org, Agent = agent, Reach = reach, Number = 1, Name = name,
+                Description = "Seeded", Body = "body", At = DateTimeOffset.UtcNow,
+            });
+        }
+        await session.SaveChangesAsync();
+    }
+
     /// <summary>Test-only: marks a seeded skill deleted the way the store will (the live key gains the id, so the name is free again).</summary>
     public static async Task DeleteSkillAsync(this MeshsteadFixture f, Skill skill)
     {

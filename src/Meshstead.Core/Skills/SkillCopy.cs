@@ -76,6 +76,15 @@ public static class SkillCopy
     /// <summary>The act routes' 409 (Ruling 30), when a skill of the name took it first.</summary>
     public const string NameTakenNow = "A skill of that name exists here now. Rename or delete it first.";
 
+    /// <summary>The Share route's 409 when the skill is no longer at the version the person looked at.</summary>
+    public const string ChangedSinceShown = "This skill changed since you looked at it. Look again before sharing.";
+
+    /// <summary>
+    /// The Undo route's 409 when the version before the change is no longer kept (only the newest <see cref="SkillLimits.MaxVersions"/>
+    /// are). Not in the plan's copy list: written for this task, for the owner to read.
+    /// </summary>
+    public const string VersionNotKept = "The version before this change is no longer kept, so the change can't be undone.";
+
     /// <summary>Reviewer only: its write budget is spent.</summary>
     public const string EnoughChanges = "That is enough changes for one review. Stop now: answer without calling a tool.";
 

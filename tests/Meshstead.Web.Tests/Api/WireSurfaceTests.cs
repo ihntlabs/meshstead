@@ -2,12 +2,15 @@ using System.Text.Json;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Skills;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Meshstead.Web.Lifecycle;
 using Wolverine;
 using Wolverine.Tracking;
+
+using static Meshstead.Web.Tests.SkillTestData;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -30,6 +33,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "DELETE /api/admin/standing-approvals/{handle}",
         "DELETE /api/me/standing-approvals/{ruleId}",
         "DELETE /api/rooms/{roomId}",
+        "DELETE /api/skills/{skillId}",
         "DELETE /api/threads/{threadId}",
         "DELETE /api/threads/{threadId}/hidden",
         "GET /api/admin/provider-settings",
@@ -79,6 +83,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/rooms/{roomId}/restore",
         "POST /api/rooms/{roomId}/threads",
         "POST /api/setup",
+        "POST /api/skill-changes/{changeId}/undo",
+        "POST /api/skills/{skillId}/share",
         "POST /api/threads/{threadId}/agents/{agentId}/send-away",
         "POST /api/threads/{threadId}/approvals/{turnId}/{callId}/deny",
         "POST /api/threads/{threadId}/approvals/{turnId}/{callId}/grant",
@@ -108,7 +114,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(68);
+        Routes.Length.ShouldBe(71);
         actual.ShouldBe(Routes);
     }
 
@@ -269,6 +275,64 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         (await result.ReadAsTextAsync()).ShouldBe("");
         (await WorldAsync(room)).ShouldBe(before);
         // A refusal cascades nothing: no notice, no people change, nothing published before a commit that never came.
+        tracked.Sent.AllMessages().ShouldBeEmpty();
+    }
+
+    /// <summary>The skill routes a refusal is pinned for.</summary>
+    public enum ActRoute { Share, UndoRoomsSkill, UndoAgentsOwn, DeleteRoomsSkill, DeleteAgentsOwn }
+
+    public static TheoryData<ActRoute, Caller, int> ActRefusals() => new()
+    {
+        { ActRoute.Share, Caller.Member, 403 },
+        { ActRoute.Share, Caller.Outsider, 404 },
+        { ActRoute.Share, Caller.Guest, 404 },
+        { ActRoute.UndoRoomsSkill, Caller.Outsider, 404 },
+        { ActRoute.UndoRoomsSkill, Caller.Guest, 404 },
+        { ActRoute.UndoAgentsOwn, Caller.Member, 403 },
+        { ActRoute.UndoAgentsOwn, Caller.Guest, 403 },
+        { ActRoute.DeleteRoomsSkill, Caller.Outsider, 404 },
+        { ActRoute.DeleteRoomsSkill, Caller.Guest, 404 },
+        { ActRoute.DeleteAgentsOwn, Caller.Member, 403 },
+        { ActRoute.DeleteAgentsOwn, Caller.Guest, 403 },
+    };
+
+    /// <summary>
+    /// The skill acts keep a refusal's status and its empty body, and change nothing. A refused caller who also sends a share body
+    /// for a version that is long gone is told the refusal, not the 409 for the stale version (Template note 2: the gate is the
+    /// loader's, and runs first).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ActRefusals))]
+    public async Task a_refused_act_keeps_its_status_and_empty_body(ActRoute route, Caller caller, int expected)
+    {
+        var org = await OrgAsync();
+        var orgId = await f.OrgOfAsync(org.Admin);
+        var inRoom = await f.SeedSkillAsync(orgId, "jules", ReachOf(org.Shared), "room-steps", "1. Build.");
+        var agents = await f.SeedSkillAsync(orgId, "jules", "agent", "shared-steps", "1. Ship.");
+        var person = caller switch { Caller.Member => org.Member, Caller.Outsider => org.Outsider, _ => org.Guest };
+        var skill = route is ActRoute.UndoAgentsOwn or ActRoute.DeleteAgentsOwn ? agents : inRoom;
+        var change = (await f.AllSkillVersionsAsync(skill.Id)).Single().Id;
+        async Task<string> WorldOfSkillsAsync() =>
+            JsonSerializer.Serialize(new { skills = (await f.AllSkillsAsync()).OrderBy(x => x.Id), versions = (await f.AllSkillVersionsAsync()).OrderBy(x => x.Id) });
+        var before = await WorldOfSkillsAsync();
+
+        IScenarioResult? result = null;
+        var tracked = await f.Host.TrackActivity().Timeout(Wait).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            result = await f.Host.Scenario(s =>
+            {
+                s.AsPerson(person);
+                switch (route)
+                {
+                    case ActRoute.Share: s.Post.Json(new { version = 99 }).ToUrl($"/api/skills/{skill.Id}/share"); break;
+                    case ActRoute.UndoRoomsSkill or ActRoute.UndoAgentsOwn: s.Post.Url($"/api/skill-changes/{change}/undo"); break;
+                    default: s.Delete.Url($"/api/skills/{skill.Id}"); break;
+                }
+                s.IgnoreStatusCode();
+            })));
+
+        result!.Context.Response.StatusCode.ShouldBe(expected);
+        (await result.ReadAsTextAsync()).ShouldBe("");
+        (await WorldOfSkillsAsync()).ShouldBe(before);
         tracked.Sent.AllMessages().ShouldBeEmpty();
     }
 

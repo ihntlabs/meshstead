@@ -57,6 +57,15 @@ public sealed class CommitFailure : IDocumentSessionListener
     /// </summary>
     public void ArmCommit(Func<IUnitOfWork, bool> match) { lock (_lock) { _document = match; _documentShots = 1; _fired = 0; } }
 
+    /// <summary>
+    /// As <see cref="ArmCommit(Func{IUnitOfWork, bool})"/>, but the commit fails with <paramref name="fault"/> (a database error, say)
+    /// instead of a lost race, still before anything is written.
+    /// </summary>
+    public void ArmCommit(Func<IUnitOfWork, bool> match, Func<Exception> fault)
+    {
+        lock (_lock) { _document = match; _documentShots = 1; _fired = 0; _fault = fault; }
+    }
+
     public void Disarm()
     {
         CommitHold? held;

@@ -1,5 +1,6 @@
 using System.Data.Common;
 using JasperFx;
+using Npgsql;
 
 namespace Meshstead;
 
@@ -17,6 +18,20 @@ public static class StoreRaces
             if (x is ConcurrencyException) return true;
             if (x is DbException { SqlState: "23505" }) return true;
             if (x is AggregateException agg && agg.InnerExceptions.Any(IsLostRace)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a unique index named <paramref name="constraint"/> refused a write: a <see cref="PostgresException"/> with SQL state 23505 and
+    /// that constraint name, anywhere in the inner chain (Marten wraps it). A unique violation on any other index is not.
+    /// </summary>
+    public static bool IsUniqueViolationOn(Exception e, string constraint)
+    {
+        for (Exception? x = e; x is not null; x = x.InnerException)
+        {
+            if (x is PostgresException { SqlState: "23505" } pg && pg.ConstraintName == constraint) return true;
+            if (x is AggregateException agg && agg.InnerExceptions.Any(inner => IsUniqueViolationOn(inner, constraint))) return true;
         }
         return false;
     }

@@ -196,6 +196,266 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         foreach (var id in gone) session.Delete<Skill>(id);
     }
 
+    // ---- what a person does from the Skills page: Undo, Share, Delete ----
+    //
+    // The gates and reads are static (an endpoint's loader calls them with its session); the decisions are pure. A decision works on
+    // copies of what was loaded and returns what to write as a SkillChange, so an endpoint can decide twice (once to refuse, once to
+    // write) with the loaded documents unchanged. Share (below) is the only code that builds a skill or version of the agent's own
+    // reach; Undo only ever writes the reach the skill already has, and refuses to bring a shared skill back.
+
+    /// <summary>
+    /// The gate of Share and Delete: reads the skill, the org as it is now and, for a room's skill, the room, and nothing else. A skill
+    /// the caller may not see (<see cref="SkillReach.Visible"/>: not in its room, off a tag rule, deleted, another org's) is
+    /// <see cref="SkillGate.NotFound"/>; one they may see and may not <paramref name="act"/> on is <see cref="SkillGate.Forbidden"/>.
+    /// Anything but Allowed returns <see cref="SkillActTarget.None"/>.
+    /// </summary>
+    public static async Task<(SkillGate Gate, SkillActTarget Target)> ActTargetAsync(IQuerySession q, Guid skillId, Person caller, SkillAct act,
+        CancellationToken ct)
+    {
+        var skill = await q.LoadAsync<Skill>(skillId, ct);
+        if (skill is null || skill.OrgId != caller.OrgId) return (SkillGate.NotFound, SkillActTarget.None);
+
+        var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(caller.OrgId), ct);
+        if (!SkillReach.Visible(skill, new PersonId(caller.Id), org)) return (SkillGate.NotFound, SkillActTarget.None);
+
+        var room = await RoomOfAsync(q, skill, ct);
+        var may = act == SkillAct.Share ? SkillAuthority.MayShare(skill, room, caller) : SkillAuthority.MayErase(skill, room, caller);
+        return may ? (SkillGate.Allowed, new SkillActTarget(skill, null, room, org)) : (SkillGate.Forbidden, SkillActTarget.None);
+    }
+
+    /// <summary>
+    /// The gate of Undo: reads the change, its skill, the org and the room. A live skill the caller may not see is
+    /// <see cref="SkillGate.NotFound"/>, and one they may see and not undo is <see cref="SkillGate.Forbidden"/>. A removed skill is
+    /// not <see cref="SkillReach.Visible"/> to anyone, so undoing its removal is decided by <see cref="SkillAuthority.MayUndo"/> alone
+    /// (the room's people, or an admin, or whoever shared it): anyone else reads it as not there. <c>MayUndo</c> is handed the loaded
+    /// change, which must be a version of the skill.
+    /// </summary>
+    public static async Task<(SkillGate Gate, SkillActTarget Target)> ChangeTargetAsync(IQuerySession q, Guid changeId, Person caller,
+        CancellationToken ct)
+    {
+        var change = await q.LoadAsync<SkillVersion>(changeId, ct);
+        if (change is null) return (SkillGate.NotFound, SkillActTarget.None);
+        var skill = await q.LoadAsync<Skill>(change.SkillId, ct);
+        if (skill is null || skill.OrgId != caller.OrgId) return (SkillGate.NotFound, SkillActTarget.None);
+
+        var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(caller.OrgId), ct);
+        var live = skill.DeletedAt is null;
+        if (live && !SkillReach.Visible(skill, new PersonId(caller.Id), org)) return (SkillGate.NotFound, SkillActTarget.None);
+
+        var room = await RoomOfAsync(q, skill, ct);
+        if (SkillAuthority.MayUndo(skill, change, room, caller)) return (SkillGate.Allowed, new SkillActTarget(skill, change, room, org));
+        return (live ? SkillGate.Forbidden : SkillGate.NotFound, SkillActTarget.None);
+    }
+
+    /// <summary>
+    /// What an allowed Share needs: the skill's current version (what the person was shown), the agent's own skill already holding the
+    /// name, and, only when there is none, how many skills of the agent's own the agent has.
+    /// </summary>
+    public static async Task<SkillActReads> ShareReadsAsync(IQuerySession q, SkillActTarget t, CancellationToken ct)
+    {
+        var skill = t.Skill!;
+        var current = await CurrentOfAsync(q, skill, ct);
+        var holder = await LiveHolderAsync(q, skill, SkillReach.Agent.ToString(), skill.Name, ct);
+        var count = 0;
+        if (holder is null)
+        {
+            var orgId = skill.OrgId;
+            var agent = skill.Agent;
+            var reach = SkillReach.Agent.ToString();
+            count = await q.Query<Skill>().CountAsync(s => s.OrgId == orgId && s.Agent == agent && s.Reach == reach && s.DeletedAt == null, ct);
+        }
+        return new SkillActReads(current, null, holder, count);
+    }
+
+    /// <summary>
+    /// What an allowed Undo needs: for the first version of a live skill, its current version (the content its removal keeps); for
+    /// any other change but a removal, the version before it; and the live skill that holds the name the undo would write under (a
+    /// removal's own name, or the earlier name of a rename), when it is not the skill itself.
+    /// </summary>
+    public static async Task<SkillActReads> UndoReadsAsync(IQuerySession q, SkillActTarget t, CancellationToken ct)
+    {
+        var skill = t.Skill!;
+        var change = t.Change!;
+        var removal = change.Kind == SkillChangeKind.Deleted;
+        SkillVersion? current = null;
+        SkillVersion? previous = null;
+        if (!removal && change.Number == 1)
+        {
+            if (skill.DeletedAt is null) current = await CurrentOfAsync(q, skill, ct);
+        }
+        else if (!removal)
+        {
+            var id = skill.Id;
+            var before = change.Number - 1;
+            previous = await q.Query<SkillVersion>().FirstOrDefaultAsync(v => v.SkillId == id && v.Number == before, ct);
+        }
+
+        var name = removal ? change.Name : previous?.Name;
+        var holder = name is not null && (removal || name != skill.Name) ? await LiveHolderAsync(q, skill, skill.Reach, name, ct) : null;
+        return new SkillActReads(current, previous, holder, 0);
+    }
+
+    /// <summary>
+    /// Undo: puts the skill back as it was just before <see cref="SkillActTarget.Change"/>, as a new version of kind
+    /// <see cref="SkillChangeKind.Restored"/> by the person; later changes stay in the history and tags never shrink. The first
+    /// version (a create, a fork, an import, the first share) removes the skill, as the agent's delete does. A removal is brought
+    /// back as it was, unless a live skill took the name meanwhile (a conflict), and unless the skill is the agent's own: that is shared
+    /// again only by Share. Nothing to undo (already undone, a removed skill's earlier change, a removal already undone) is not found.
+    /// </summary>
+    public static (SkillActAnswer Answer, SkillChange? Write) Undo(SkillActTarget t, SkillActReads r, Person by, DateTimeOffset now)
+    {
+        var skill = t.Skill!;
+        var change = t.Change!;
+        var removed = skill.DeletedAt is not null;
+        var standingRemoval = removed && change.Kind == SkillChangeKind.Deleted && change.Id == skill.CurrentVersion;
+        if (change.UndoneAt is not null || (removed ? !standingRemoval : change.Kind == SkillChangeKind.Deleted))
+            return (SkillActAnswer.NotFound, null);
+
+        if (standingRemoval)
+        {
+            if (IsAgentsOwn(skill)) return (SkillActAnswer.NotFound, null);
+            if (r.Holder is not null) return (SkillActAnswer.Conflict(SkillCopy.NameTakenNow), null);
+            return Restored(skill, change, change, by, now);
+        }
+
+        if (change.Number == 1)
+        {
+            if (r.Current is not { } kept || kept.SkillId != skill.Id) return (SkillActAnswer.NotFound, null);
+            var head = skill.Copy();
+            var removal = Built(head, SkillChangeKind.Deleted, kept, kept.Note, kept.Findings, by, now);
+            Stamp(head, removal, removed: true, now);
+            var undone = change.Copy();
+            undone.UndoneAt = now;
+            // No pruning: a removed skill is erased after thirty days, and the change marked undone may be the oldest.
+            return (SkillActAnswer.Done, new SkillChange { Head = head, Version = removal, Undone = undone });
+        }
+
+        if (r.Previous is not { } before) return (SkillActAnswer.Conflict(SkillCopy.VersionNotKept), null);
+        if (r.Holder is not null) return (SkillActAnswer.Conflict(SkillCopy.NameTakenNow), null);
+        return Restored(skill, before, change, by, now);
+    }
+
+    // A new Restored version holding `content`, on a copy of the head, with `undone` marked undone.
+    private static (SkillActAnswer, SkillChange?) Restored(Skill skill, SkillVersion content, SkillVersion undone, Person by, DateTimeOffset now)
+    {
+        var head = skill.Copy();
+        var version = Built(head, SkillChangeKind.Restored, content, content.Note, content.Findings, by, now);
+        Stamp(head, version, removed: false, now);
+        var marked = undone.Copy();
+        marked.UndoneAt = now;
+        return (SkillActAnswer.Done, new SkillChange { Head = head, Version = version, Undone = marked, PruneThrough = Oldest(version) });
+    }
+
+    /// <summary>
+    /// Share: writes what the person was shown (the shown name, description, body and files, never the note) as a new version of kind
+    /// <see cref="SkillChangeKind.Shared"/> on the agent's own skill of that name, making it when there is none (at most
+    /// <see cref="SkillLimits.MaxSkills"/>), and marks the source with the version shared. The agent's own skill takes the source's tags,
+    /// is not marked as written without a guest, imported or private, and belongs to no thread or turn: the person did it. The shown
+    /// version must still be the skill's, else it is a conflict and nothing is written. This is the only code that builds a skill or
+    /// version of the agent's own reach.
+    /// </summary>
+    public static (SkillActAnswer Answer, SkillChange? Write) Share(SkillActTarget t, SkillActReads r, int shownVersion, Person by,
+        DateTimeOffset now)
+    {
+        var source = t.Skill!;
+        if (shownVersion != source.Version) return (SkillActAnswer.Conflict(SkillCopy.ChangedSinceShown), null);
+        if (r.Current is not { } shown || shown.SkillId != source.Id) return (SkillActAnswer.NotFound, null);
+
+        var isNew = r.Holder is null;
+        Skill head;
+        if (isNew)
+        {
+            if (r.Count >= SkillLimits.MaxSkills) return (SkillActAnswer.Conflict(SkillCopy.TooManySkills), null);
+            head = new Skill { Id = Guid.NewGuid(), OrgId = source.OrgId, Agent = source.Agent, Reach = SkillReach.Agent.ToString(), CreatedAt = now };
+        }
+        else
+        {
+            head = r.Holder!.Copy();
+        }
+
+        // What was shown, minus the note: a finding in the note is a finding of the note.
+        var findings = shown.Findings.Where(f => f.Place != "note").ToList();
+        var version = Built(head, SkillChangeKind.Shared, shown, "", findings, by, now);
+        Stamp(head, version, removed: false, now);
+        head.Tags = [.. source.Tags];
+        head.WrittenWithoutGuest = false;
+        head.Imported = false;
+        head.Dropped = [];
+        head.PrivateTo = null;
+
+        var marked = source.Copy();
+        marked.SharedVersion = source.Version;
+        return (SkillActAnswer.Done, new SkillChange { Head = head, IsNew = isNew, Source = marked, Version = version, PruneThrough = Oldest(version) });
+    }
+
+    /// <summary>
+    /// Delete, by a person: erases the skill and every version of it, for good. (Whether the caller may is the gate's.)
+    /// </summary>
+    public static (SkillActAnswer Answer, SkillChange? Write) Erase(SkillActTarget t) =>
+        (SkillActAnswer.Done, new SkillChange { Erased = t.Skill!.Id });
+
+    // A version of `head`'s skill, the next number, by a person, holding `content` (with the given note and findings).
+    private static SkillVersion Built(Skill head, SkillChangeKind kind, SkillVersion content, string note, IEnumerable<SpecificFinding> findings,
+        Person by, DateTimeOffset now) => new()
+    {
+        Id = Guid.NewGuid(),
+        SkillId = head.Id,
+        OrgId = head.OrgId,
+        Agent = head.Agent,
+        Reach = head.Reach,
+        Number = head.Version + 1,
+        Kind = kind,
+        By = SkillAuthor.Person,
+        Person = by.Id,
+        At = now,
+        Name = content.Name,
+        Description = content.Description,
+        Body = content.Body,
+        Note = note,
+        Files = [.. content.Files],
+        Findings = [.. findings],
+    };
+
+    // The head after `v` is its current version: removed or live, with the content, the marks and the live key that go with it.
+    private static void Stamp(Skill head, SkillVersion v, bool removed, DateTimeOffset now)
+    {
+        head.Name = v.Name;
+        head.Description = v.Description;
+        head.DeletedAt = removed ? now : null;
+        head.LiveKey = removed ? $"{head.Reach}|{head.Name}|{head.Id:N}" : $"{head.Reach}|{head.Name}";
+        head.BodyBytes = Encoding.UTF8.GetByteCount(v.Body);
+        head.FilesBytes = FilesBytes(v.Files);
+        head.FindingKinds = [.. v.Findings.Select(f => f.Kind).Distinct().Order()];
+        head.Version = v.Number;
+        head.CurrentVersion = v.Id;
+        head.UpdatedAt = now;
+    }
+
+    // The versions beyond the newest fifty go (never the one just written).
+    private static int? Oldest(SkillVersion added) => added.Number > SkillLimits.MaxVersions ? added.Number - SkillLimits.MaxVersions : null;
+
+    private static bool IsAgentsOwn(Skill skill) => SkillReach.TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Agent;
+
+    private static async Task<Room?> RoomOfAsync(IQuerySession q, Skill skill, CancellationToken ct) =>
+        SkillReach.TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Room ? await q.LoadAsync<Room>(reach.Room, ct) : null;
+
+    // The skill's current version, or null when it is gone or another skill's (the skill then reads as nothing).
+    private static async Task<SkillVersion?> CurrentOfAsync(IQuerySession q, Skill skill, CancellationToken ct)
+    {
+        var version = await q.LoadAsync<SkillVersion>(skill.CurrentVersion, ct);
+        return version is not null && version.SkillId == skill.Id ? version : null;
+    }
+
+    // The live skill of this agent holding `name` in `reach` (the unique index's own key), other than `skill` itself.
+    private static Task<Skill?> LiveHolderAsync(IQuerySession q, Skill skill, string reach, string name, CancellationToken ct)
+    {
+        var orgId = skill.OrgId;
+        var agent = skill.Agent;
+        var key = $"{reach}|{name}";
+        var self = skill.Id;
+        return q.Query<Skill>().FirstOrDefaultAsync(s => s.OrgId == orgId && s.Agent == agent && s.LiveKey == key && s.Id != self, ct);
+    }
+
     // A skill's content while a change is made to it.
     private sealed class Draft(string name, string description, string body, string note, List<SkillFile> files,
         List<SpecificFinding>? findings = null)

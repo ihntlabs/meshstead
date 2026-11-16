@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
 using Microsoft.AspNetCore.DataProtection.Repositories;
@@ -105,6 +106,9 @@ builder.Services.AddScoped<ChatArtifactStore>();
 // Skills, read only through here (SkillReach decides what a conversation may use). No skill ships in the image yet.
 builder.Services.AddScoped<SkillStore>();
 builder.Services.TryAddSingleton<IBundledSkills, NoBundledSkills>();
+// Two writers racing to name a skill the same end in the live-key unique index; this makes that a 409 (Ruling 30) and declines
+// every other failure.
+builder.Services.AddExceptionHandler<SkillNameConflictHandler>();
 // When a long thread is summarised; provider and model default to the agent's own.
 builder.Services.AddSingleton(_ =>
 {
@@ -337,6 +341,13 @@ builder.Services.AddHostedService<RoomUpgradeStartup>();
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+// Only SkillNameConflictHandler answers an exception. For every other one the middleware calls this fallback, which throws: the
+// middleware then rethrows the original exception, unchanged, to the host, as if it were not there (a fallback that wrote a response
+// would turn every other route's 500 into ours). Ruling 30.
+app.UseExceptionHandler(new ExceptionHandlerOptions
+{
+    ExceptionHandler = _ => throw new InvalidOperationException("Not handled here: the exception goes on to the host.")
+});
 
 // The built web app (wwwroot) is public; it holds no data. Served before authentication.
 app.UseDefaultFiles();
