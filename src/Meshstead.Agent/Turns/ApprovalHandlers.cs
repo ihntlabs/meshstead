@@ -241,8 +241,9 @@ public static class Approvals
             SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context, org),
             ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
             ApprovedMode: approvedKey is null ? null : mode,
-            // No step records here, so not read: only skill writes look at it, and a skill tool never asks for approval.
-            ReadOutside: false), longTool: budget is not null);
+            // No step records here, so the reading that fails closed: read. Only skill_manage looks at it, and it asks for approval only
+            // when its turn has read content from outside (skills plan, Ruling 32), so its grant must find that need again to run.
+            ReadOutside: true), longTool: budget is not null);
         return decided;
     }
 

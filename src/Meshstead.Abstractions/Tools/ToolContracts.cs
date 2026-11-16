@@ -10,8 +10,9 @@ public enum ToolOutcome { Succeeded, Failed, Refused, Denied }
 /// <see cref="ProvidesAddresses"/>: the tool brings addresses in from outside (a page it read, a search), so an address in
 /// what it returned counts as one the turn has seen (<c>UrlProvenance</c>). It is the only thing that makes a tool's results
 /// a source: a tool that only repeats what the model gave it never sets it.
-/// <see cref="BringsOutsideContent"/>: what the tool returns comes from outside the household (a web page, a search; later mail, a
-/// calendar, a plugin), so a turn that has read one of its results saves no skill for the rest of the turn (skills plan, Ruling 25).
+/// <see cref="BringsOutsideContent"/>: what the tool returns comes from outside the org (a web page, a search; later mail, a
+/// calendar, a plugin), so in a turn that has read one of its results, every later skill save of that turn asks its speaker first, on
+/// a card (skills plan, Rulings 25 and 32).
 /// A tool that sets <see cref="ProvidesAddresses"/> sets this too. A tool whose results come from the agent's own workspace or
 /// commands does not.
 /// </summary>

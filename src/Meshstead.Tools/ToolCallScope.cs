@@ -12,6 +12,11 @@ public sealed class ToolCallScope
     public string CallId = "";
     /// <summary>How long this call may run: the shorter of the tool's timeout and the call's stored budget.</summary>
     public TimeSpan Budget;
+    /// <summary>
+    /// Whether a person approved this call on its card (<c>ExecuteTool.Approved</c>). Set only once the handler has found the same
+    /// need again, just before the tool runs; a tool's <c>ApprovalNeededAsync</c> never sees it set.
+    /// </summary>
+    public bool Approved;
     /// <summary>The key the call was approved under (Task 18).</summary>
     public string? ApprovedKey;
     /// <summary>The addresses the turn has seen (Task 17).</summary>
@@ -22,6 +27,9 @@ public sealed class ToolCallScope
     public bool AudienceHasGuest;
     /// <summary>Whether the turn has read something narrower than its room (<c>ExecuteTool.ReadPrivate</c>).</summary>
     public bool ReadPrivate;
-    /// <summary>Whether the turn has read a result of a tool that brings in content from outside (<c>ExecuteTool.ReadOutside</c>).</summary>
+    /// <summary>
+    /// Whether the turn has read a result of a tool that brings in content from outside (<c>ExecuteTool.ReadOutside</c>): a skill
+    /// write then asks its speaker first (skills plan, Ruling 32).
+    /// </summary>
     public bool ReadOutside;
 }

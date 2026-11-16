@@ -98,7 +98,8 @@ public static class ExecuteToolHandler
             // What the turn had read, and whether a guest is listening: a workspace the call changes takes these on.
             call.SourceTags = cmd.SourceTags ?? [];
             call.AudienceHasGuest = cmd.AudienceHasGuest;
-            // Whether it had read anything narrower than its room, or a result from outside: a skill write is refused for either.
+            // Whether it had read anything narrower than its room (a skill write is refused for it), or a result from outside (a skill
+            // write then asks first).
             call.ReadPrivate = cmd.ReadPrivate;
             call.ReadOutside = cmd.ReadOutside;
             // The addresses the turn had seen, as the agent module listed them: null (an older message) holds none.
@@ -145,6 +146,9 @@ public static class ExecuteToolHandler
                 // An approval widened to a key covers only a call the tool still finds under that key, for its own mode.
                 return Reply(cmd, ToolOutcome.Refused, "What this would change is no longer what was approved. Ask again.", room);
             }
+
+            // Only here, with the need found again for exactly what was approved, does the tool learn that a person approved it.
+            call.Approved = cmd.Approved;
 
             if (claimed && clock.GetUtcNow() > cmd.StartBy)
                 return Reply(cmd, ToolOutcome.Failed, $"{def.Name} waited too long to start and was not run.", room);

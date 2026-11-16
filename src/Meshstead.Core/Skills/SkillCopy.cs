@@ -69,9 +69,53 @@ public static class SkillCopy
     /// <summary>A version check lost five times.</summary>
     public const string ChangedWhileSaving = "The skill changed while this was being saved. Read it again with skill_view and send the change again.";
 
-    /// <summary>Ruling 25: a turn that has read content from outside the household.</summary>
+    /// <summary>
+    /// Ruling 25: a write from a turn that has read content from outside, which nobody approved. Since Ruling 32 the tool asks a
+    /// person instead, so this is the store's backstop: no write path of today's reaches it unapproved.
+    /// </summary>
     public const string ReadOutside =
         "This turn read content from outside (such as a web page), so it can't save or change a skill. Go on with the task; the person can ask for the skill in a new message.";
+
+    // ---- the card of a save after outside content (Ruling 32): what it would do, then why it asks ----
+
+    public static string CardCreate(string name, string description) => $"Save a new skill “{name}”, described as “{description}”.";
+
+    public static string CardPatch(string name, string? newName, string? description) =>
+        $"Change the skill “{name}”"
+        + (newName is null ? "" : $", renaming it “{newName}”")
+        + (description is null ? "" : $", with the description “{description}”")
+        + ".";
+
+    public static string CardWriteFile(string name, string path) => $"Add or replace the file “{path}” in the skill “{name}”.";
+
+    public static string CardRemoveFile(string name, string path) => $"Remove the file “{path}” from the skill “{name}”.";
+
+    public static string CardSplit(string name) => $"Split the skill “{name}” into its general steps and a note for this conversation.";
+
+    public static string CardDelete(string name) => $"Delete the skill “{name}”.";
+
+    /// <summary>The card's second line, after the one saying what the call would do.</summary>
+    public const string CardWhy =
+        "It asked for this after reading a web page or other outside content in this reply, so check the details below before you approve.";
+
+    /// <summary>
+    /// The model's text as a card shows it inside quotation marks: line breaks and other control characters become one space,
+    /// invisible format characters (bidi, zero-width) are dropped, and it is cut to <paramref name="max"/> characters, the last
+    /// of them <c>…</c>, never between the halves of a surrogate pair.
+    /// </summary>
+    public static string CardField(string text, int max)
+    {
+        var kept = new System.Text.StringBuilder(text.Length);
+        foreach (var rune in text.EnumerateRunes())
+        {
+            var category = System.Text.Rune.GetUnicodeCategory(rune);
+            if (category == System.Globalization.UnicodeCategory.Format) continue;
+            kept.Append(category is System.Globalization.UnicodeCategory.Control or System.Globalization.UnicodeCategory.LineSeparator
+                or System.Globalization.UnicodeCategory.ParagraphSeparator ? " " : rune.ToString());
+        }
+        var line = string.Join(' ', kept.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        return line.Length <= max ? line : line[..Meshstead.Tools.TextCuts.End(line, max - 1)] + "…";
+    }
 
     /// <summary>The act routes' 409 (Ruling 30), when a skill of the name took it first.</summary>
     public const string NameTakenNow = "A skill of that name exists here now. Rename or delete it first.";

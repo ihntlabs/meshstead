@@ -86,6 +86,34 @@ public static class SkillCommands
         }
     }
 
+    /// <summary>
+    /// What the card of a <c>skill_manage</c> call made after outside content says (Ruling 32): one line built here saying what the
+    /// call would do, then <see cref="SkillCopy.CardWhy"/>. Null when the call's arguments won't do (no action it knows, or a field
+    /// the action needs is missing): such a call asks nobody and fails with its own sentence. The name, description and path are
+    /// the model's text, so each is put on one line, without invisible format characters, and capped: none can make a line of its
+    /// own on the card. The body, a file's content and a note are not repeated here: the card shows the call's arguments as data.
+    /// </summary>
+    public static string? CardReason(string argumentsJson)
+    {
+        var args = Arguments.Parse(argumentsJson);
+        var action = args?.Text("action");
+        if (args is null || action is null || !Needed.TryGetValue(action, out var needed)) return null;
+        if (needed.Any(f => args.Text(f) is null)) return null;
+
+        string? Field(string field, int max) => args.Text(field) is { } text ? SkillCopy.CardField(text, max) : null;
+        var name = Field("name", SkillLimits.MaxNameChars)!;
+        var what = action switch
+        {
+            "create" => SkillCopy.CardCreate(name, Field("description", SkillLimits.MaxDescriptionChars)!),
+            "patch" => SkillCopy.CardPatch(name, Field("new_name", SkillLimits.MaxNameChars), Field("description", SkillLimits.MaxDescriptionChars)),
+            "write_file" => SkillCopy.CardWriteFile(name, Field("path", SkillLimits.MaxPathChars)!),
+            "remove_file" => SkillCopy.CardRemoveFile(name, Field("path", SkillLimits.MaxPathChars)!),
+            "split" => SkillCopy.CardSplit(name),
+            _ => SkillCopy.CardDelete(name),
+        };
+        return what + "\n" + SkillCopy.CardWhy;
+    }
+
     // The arguments each action cannot do without, in the order the copy names them.
     private static readonly Dictionary<string, string[]> Needed = new(StringComparer.Ordinal)
     {
