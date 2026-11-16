@@ -1,5 +1,7 @@
 # Meshstead: an agent's own mailbox (design)
 
+> **ARCHIVED REFERENCE (2026-11-15).** Superseded by `2026-11-15-connections-simplification.md`, which Jeff adopted: the existing approval card is the v1 permission model and only six floors are non-negotiable. This document is kept for its threat analysis and review history; do not plan from it.
+
 **Status: draft, NOT ready for planning.** Split out of `2026-11-15-connections-and-secrets-design.md` (the
 core spec, C0–C4) after design review 3 (`.superpowers/design-review-3.md`). It builds on the core's store,
 connections, mail clients, send card, clean rule and resolver, and on the hooks the core exposes (core §7:
