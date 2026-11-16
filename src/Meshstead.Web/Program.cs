@@ -373,10 +373,13 @@ app.MapGet("/health", () => "ok").AllowAnonymous();
 // matched nothing here and the lock conflict stayed a 500.
 // A query value that does not parse (?last=abc on an int, ?workspace=x on a bool) is a 400 ProblemDetails naming the parameter, as in MVC
 // and minimal APIs, not the parameter's default (Wolverine's default through 6.x; it flips in 7). ?clearWorkspace=ys must not delete with false.
+// The caller, loaded once from the principal, for every signed-in route that takes a Person and does not load one itself
+// (CallerMiddleware.AppliesTo).
 app.MapWolverineEndpoints(opts =>
 {
     opts.MapMartenConcurrencyFailuresToConflict(_ => true);
     opts.RejectUnparseableQueryValues = true;
+    opts.AddMiddleware(typeof(CallerMiddleware), CallerMiddleware.AppliesTo);
 });
 app.MapHub<ChatHub>("/hubs/chat");
 
