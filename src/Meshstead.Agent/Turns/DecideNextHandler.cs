@@ -8,6 +8,7 @@ using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
+using Meshstead.Skills;
 using Meshstead.Tools;
 using Wolverine;
 
@@ -67,6 +68,7 @@ public static class DecideNextHandler
         CompactionSettings compaction,
         ContextWindows windows,
         IEnumerable<IKnownSecrets> secrets,
+        IBundledSkills bundled,
         TimeProvider clock,
         ILogger<DecideNext> logger,
         CancellationToken ct)
@@ -174,11 +176,19 @@ public static class DecideNextHandler
             readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, catalog);
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
             seenUrls = UrlProvenance.Sources(history, steps, catalog);
+            // The skills this conversation may use, read at every step (Ruling 8), so a skill saved at one step is in the next
+            // step's head. Like the context read above, an index that can't be read fails the step: never an empty index.
+            IReadOnlyList<SkillIndexLine>? skills = null;
+            if (agent.Tools.Contains(SkillTools.View))
+            {
+                await using var q = store.QuerySession();
+                skills = await SkillStore.IndexAsync(q, bundled, SkillUse.Of(ctx), org, timeout.Token);
+            }
             // The head depends on the agent's tools and on whether the prompt holds tool steps, so it stays byte-identical
             // from step to step (the provider's cache stays warm) except when that holding changes: an agent with no ticked
             // tools that calls the always-offered artifact_read gets the tool blocks from its next step on (one cache miss),
-            // so the tool-results rule is present whenever results are. The tail's time is the turn's start, the same for
-            // every step.
+            // so the tool-results rule is present whenever results are. The skills block closes it, and changes only when the
+            // index does. The tail's time is the turn's start, the same for every step.
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
                 steps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
                 ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow(),
@@ -187,7 +197,8 @@ public static class DecideNextHandler
                     RoomMates.From(agent, loaded.RoomAgents, catalog.All.Select(t => t.Name).ToList(), catalog.AlwaysOffered),
                     trigger.Id, loaded.OnTrigger),
                 // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
-                mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read));
+                mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
+                skills: skills);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 

@@ -100,8 +100,9 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         view.Content.ShouldBe(SkillCopy.NotFound(NameMarker));
         HoldsNoMarker(calls);
 
-        // Control: member A's next chat reads it. (Its name in the head's skills block comes with Task 6.)
-        var (own, _) = await ViewFromAsync(w.MemberA, w.PrivateA);
+        // Control: member A's next chat has it in its head's skills block, and reads it.
+        var (own, ownCalls) = await ViewFromAsync(w.MemberA, w.PrivateA);
+        ownCalls[0][0].Text.ShouldContain($"\n{NameMarker} — {DescriptionMarker}", Case.Sensitive);
         own.Outcome.ShouldBe(ToolOutcome.Succeeded);
         own.Content.ShouldContain(BodyMarker);
         own.Content.ShouldContain(DescriptionMarker);
@@ -125,8 +126,10 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         shared.Outcome.ShouldBe(ToolOutcome.Failed);
         HoldsNoMarker(sharedCalls);
 
-        // Control: A's private chat reads it.
-        (await ViewFromAsync(w.MemberA, w.PrivateA)).View.Content.ShouldContain(BodyMarker);
+        // Control: A's private chat lists it in its head and reads it.
+        var (own, ownCalls) = await ViewFromAsync(w.MemberA, w.PrivateA);
+        ownCalls[0][0].Text.ShouldContain($"\n{NameMarker} — {DescriptionMarker}", Case.Sensitive);
+        own.Content.ShouldContain(BodyMarker);
     }
 
     [Fact]

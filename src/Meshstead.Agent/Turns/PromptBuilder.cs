@@ -6,6 +6,7 @@ using Microsoft.Extensions.AI;
 using Meshstead.Agents;
 using Meshstead.Product;
 using Meshstead.Rooms;
+using Meshstead.Skills;
 using Meshstead.Tools;
 
 namespace Meshstead.Turns;
@@ -85,11 +86,14 @@ public static partial class PromptBuilder
     /// The head, then the already-filtered history with this agent's own tool steps woven in, then the tail.
     /// The head is one system message: the agent's name line (<see cref="NameLine"/>), its soul (left out when blank), and
     /// the platform blocks (<see cref="PlatformPrompt.For"/>, chosen by the agent's tools and by <paramref name="toolsOffered"/>).
-    /// It depends only on the agent, the org name, the product and the tools, never on who is speaking, who is present, the
-    /// thread, the time or the turn's mode, so it is byte-identical across every conversation of one agent and the provider's
-    /// prompt cache can reuse it. The tail is the last message, a system message built each turn and never stored in history:
-    /// the "This turn" note (<see cref="Tail"/>: the speaker, who else is here, the time in the speaker's zone), followed on an
-    /// optional turn by the listening note. In a shared room with other agents, <paramref name="others"/> adds the "Other agents here"
+    /// Up to the skills block it depends only on the agent, the org name, the product and the tools, never on who is speaking, who
+    /// is present, the thread, the time or the turn's mode, so it is byte-identical across every conversation of one agent and the
+    /// provider's prompt cache can reuse it. With <paramref name="skills"/> (the index of the skills usable in this conversation,
+    /// read at every step) and tools offered, the head ends with the skills block (<see cref="PlatformPrompt.Skills"/>), for an
+    /// agent with <c>skill_view</c>: it changes only when a usable skill is added, removed or renamed or its description changes.
+    /// The tail is the last message, a system message built each turn and never stored in history: the "This turn" note
+    /// (<see cref="Tail"/>: the speaker, who else is here, the time in the speaker's zone), followed on an optional turn by the
+    /// listening note. In a shared room with other agents, <paramref name="others"/> adds the "Other agents here"
     /// note (<see cref="OthersNote"/>) between the two; it is never in the head. It is trusted by position, so it is always last and always after everything a
     /// person typed. The speaker's name comes from <paramref name="ctx"/>, i.e. from sign-in.
     /// Each of this agent's steps becomes one assistant message (its text, then one call per tool call)
@@ -126,7 +130,8 @@ public static partial class PromptBuilder
         string? orgName = null,
         DateTimeOffset? now = null,
         OtherAgents? others = null,
-        bool mayChange = false)
+        bool mayChange = false,
+        IReadOnlyList<SkillIndexLine>? skills = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -134,6 +139,9 @@ public static partial class PromptBuilder
         var head = NameLine(agent, orgName) + "\n\n" +
             (string.IsNullOrWhiteSpace(agent.Soul) ? "" : agent.Soul + "\n\n") +
             string.Join("\n\n", PlatformPrompt.For(agent.Tools, toolsOffered).Select(b => b.Text));
+        // The skills block closes the head, so everything before it is the same in every room of this agent.
+        if (toolsOffered && skills is not null && PlatformPrompt.Skills(agent.Tools, skills) is { } block)
+            head += "\n\n" + block.Text;
 
         var messages = new List<ChatMessage> { new(ChatRole.System, head) };
         if (summary is not null) messages.Add(new ChatMessage(ChatRole.User, SummaryPrefix + summary));
@@ -425,7 +433,7 @@ public static partial class PromptBuilder
     }
 
     /// <summary>The text with every run of line breaks (and other control characters) turned into one space, and trimmed.</summary>
-    private static string OneLine(string? text) => LineBreaks().Replace(text ?? "", " ").Trim();
+    internal static string OneLine(string? text) => LineBreaks().Replace(text ?? "", " ").Trim();
 
     [GeneratedRegex(@"\s*[\p{Cc}\p{Zl}\p{Zp}]+\s*")]
     private static partial Regex LineBreaks();
