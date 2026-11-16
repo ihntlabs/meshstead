@@ -1,6 +1,7 @@
 using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Wolverine.Attributes;
 
 namespace Meshstead.Turns;
 
@@ -8,8 +9,11 @@ namespace Meshstead.Turns;
 /// Start one agent's turn in response to a person's message: claim the thread, then hand over to
 /// <see cref="DecideNext"/>. Processed in the thread's queue partition.
 /// <see cref="NamedPlainly"/>: the agent was named without <c>@</c>, so it may be talked about.
-/// It has no message alias on purpose: renaming it would strand messages already queued under its type name.
+/// Its message name is pinned to what it has always been, the type's full name: <c>RunTurn</c> is queued, scheduled and
+/// delayed under it, so any other name would strand the messages already stored. That is why it is not versioned like its
+/// siblings (<c>meshstead.turn.decide.v1</c>). Pinned on the type, so renaming or moving the type cannot change it.
 /// </summary>
+[MessageIdentity("Meshstead.Turns.RunTurn")]
 public sealed record RunTurn(Guid ThreadId, Guid TriggerMessageId, string Agent, TurnMode Mode = TurnMode.Required, bool NamedPlainly = false) : IThreadMessage;
 
 /// <summary>Turn limits. A singleton so tests can shorten the timeout, the commit delays and the retries.</summary>

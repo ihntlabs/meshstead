@@ -31,10 +31,18 @@ public class MessageNameTests
     [InlineData(typeof(Meshstead.Web.Lifecycle.RemoveCheckpointFiles), "meshstead.workspace.remove-checkpoints.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.RemoveWorkspace), "meshstead.workspace.remove.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.StopWorkspace), "meshstead.workspace.stop.v1")]
-    // RunTurn keeps the name messages already queued under it carry.
+    // RunTurn keeps the name messages already queued under it carry (its default, the type's full name).
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>
         type.ToMessageTypeName().ShouldBe(name);
+
+    [Fact]
+    public void run_turn_carries_its_legacy_name_as_an_explicit_alias_not_as_a_default_that_a_rename_would_change()
+    {
+        // The name theory above reads the same string whether it is pinned or merely the type's current full name; only the
+        // attribute keeps it when the type is renamed or moved, and a queued RunTurn is then stranded.
+        typeof(RunTurn).GetCustomAttribute<MessageIdentityAttribute>().ShouldNotBeNull().Alias.ShouldBe("Meshstead.Turns.RunTurn");
+    }
 
     [Fact]
     public void every_durable_message_type_carries_an_alias()
@@ -51,7 +59,6 @@ public class MessageNameTests
             .Where(t => t is { IsAbstract: false, IsInterface: false })
             .Where(t => typeof(IThreadMessage).IsAssignableFrom(t) || t == typeof(ExecuteTool))
             .Concat(handled)
-            .Where(t => t != typeof(RunTurn))
             .Distinct()
             .ToList();
         // The guard would pass on an empty list, or on one that never looked at the web assembly.
@@ -65,9 +72,14 @@ public class MessageNameTests
         durable.ShouldContain(typeof(Meshstead.Web.Chat.EngagementChanged));
         durable.ShouldNotContain(typeof(Meshstead.Web.Auth.OrgPersonRequirement));
 
+        durable.ShouldContain(typeof(RunTurn));
+
+        // RunTurn alone keeps its unversioned legacy name (run_turn_carries_its_legacy_name...); every other type is versioned.
         var missing = durable
             .Where(t => t.GetCustomAttribute<MessageIdentityAttribute>() is not { Alias: { } alias }
-                        || !alias.StartsWith("meshstead.", StringComparison.Ordinal) || !alias.EndsWith(".v1", StringComparison.Ordinal))
+                        || (t == typeof(RunTurn)
+                            ? alias != "Meshstead.Turns.RunTurn"
+                            : !alias.StartsWith("meshstead.", StringComparison.Ordinal) || !alias.EndsWith(".v1", StringComparison.Ordinal)))
             .Select(t => t.FullName)
             .ToList();
         missing.ShouldBeEmpty("These durable message types need [MessageIdentity(\"meshstead.<area>.<name>.v1\")]");
