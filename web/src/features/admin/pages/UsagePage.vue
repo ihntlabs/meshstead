@@ -12,7 +12,7 @@ import { Checkbox } from '@/shared/ui/checkbox'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Badge } from '@/shared/ui/badge'
-import { lastRunLine, statePill, when } from '@/features/settings/jobWords'
+import { lastRunLine, nextRunLine, statePill } from '@/features/settings/jobWords'
 import { type AdminJob, listAdminJobs, listAgents, listUsage, type UsageRow } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
@@ -38,9 +38,8 @@ const saveJobsPaused = useMutation({
 const jobs = useQuery({ queryKey: keys.jobs.admin(), queryFn: listAdminJobs })
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
 const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === id)?.displayName ?? id
-const jobsError = computed(() => (jobs.error.value ? (jobs.error.value instanceof ApiError ? jobs.error.value.message : 'The jobs could not be loaded.') : null))
-/** What the next-run column says: the time in the job's zone while it is on, "Running now." during a run, a dash when none is coming. */
-const nextRun = (j: AdminJob) => (j.state !== 'on' ? '—' : j.running ? 'Running now.' : j.nextRunAt ? when(j.nextRunAt, j.timeZone) : '—')
+/** What the next-run column says, in the owner's Jobs page's own words (`jobWords.ts`); a dash for a job that is paused or done. */
+const nextRun = (j: AdminJob) => (j.state === 'on' ? nextRunLine(j, jobsPaused.value, Date.now(), false) : null) ?? '—'
 
 const error = computed(() => (usage.error.value ? (usage.error.value instanceof ApiError ? usage.error.value.message : 'It could not be loaded.') : null))
 
@@ -80,11 +79,12 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <p v-if="jobsError && !jobs.data.value" data-jobs-error role="alert" class="flex flex-wrap items-center gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
+        <!-- Outside the chain below, so a failed read shows whether or not an older list is still on screen. -->
+        <p v-if="jobs.isError.value" data-jobs-error role="alert" class="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
           The jobs could not be loaded.
           <Button type="button" variant="outline" size="sm" @click="jobs.refetch()">Try again</Button>
         </p>
-        <div v-else-if="jobs.isPending.value" class="flex flex-col gap-3" aria-busy="true" aria-label="Loading jobs">
+        <div v-if="jobs.isPending.value" class="flex flex-col gap-3" aria-busy="true" aria-label="Loading jobs">
           <Skeleton v-for="n in 3" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
         </div>
         <Empty v-else-if="jobs.data.value && !jobs.data.value.length" data-jobs-empty class="rounded-2xl border border-solid bg-card py-10">
@@ -96,27 +96,27 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
         </Empty>
         <!-- Wide rows scroll sideways inside the card on a phone, rather than squeezing. -->
         <div v-else-if="jobs.data.value" class="overflow-x-auto rounded-2xl border bg-card shadow-soft" tabindex="0" role="region" aria-label="Jobs of the organization">
-          <table class="w-full min-w-[56rem] border-collapse text-sm tabular-nums">
+          <table class="w-full min-w-[38rem] border-collapse text-sm tabular-nums">
             <thead>
               <tr class="border-b bg-muted/60 text-left text-muted-foreground">
-                <th scope="col" class="px-4 py-2.5 font-semibold">Owner</th>
-                <th scope="col" class="px-4 py-2.5 font-semibold">Agent</th>
-                <th scope="col" class="px-4 py-2.5 font-semibold">State</th>
-                <th scope="col" class="px-4 py-2.5 font-semibold">Schedule</th>
-                <th scope="col" class="px-4 py-2.5 font-semibold">Next run</th>
-                <th scope="col" class="px-4 py-2.5 font-semibold">Last run</th>
-                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Tokens today</th>
+                <th scope="col" class="px-3 py-2.5 font-semibold">Owner</th>
+                <th scope="col" class="px-3 py-2.5 font-semibold">Agent</th>
+                <th scope="col" class="px-3 py-2.5 font-semibold">State</th>
+                <th scope="col" class="px-3 py-2.5 font-semibold">Schedule</th>
+                <th scope="col" class="px-3 py-2.5 font-semibold">Next run</th>
+                <th scope="col" class="px-3 py-2.5 font-semibold">Last run</th>
+                <th scope="col" class="px-3 py-2.5 text-right font-semibold">Tokens today</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="j in jobs.data.value" :key="j.id" :data-job-row="j.id" class="border-b transition-colors hover:bg-muted/40">
-                <td class="px-4 py-2.5 font-semibold">{{ j.ownerName }}</td>
-                <td class="px-4 py-2.5">{{ agentName(j.agent) }}</td>
-                <td class="px-4 py-2.5"><Badge data-pill :variant="statePill(j.state, j.running).variant">{{ statePill(j.state, j.running).label }}</Badge></td>
-                <td class="px-4 py-2.5">{{ j.schedule }}</td>
-                <td data-next class="px-4 py-2.5 whitespace-nowrap">{{ nextRun(j) }}</td>
-                <td data-last class="px-4 py-2.5 text-muted-foreground">{{ j.last ? lastRunLine(j.last, j.timeZone) : "It hasn't run yet." }}</td>
-                <td class="px-4 py-2.5 text-right">{{ fmt(j.tokensToday) }}</td>
+                <td class="px-3 py-2.5 font-semibold whitespace-nowrap">{{ j.ownerName }}</td>
+                <td class="px-3 py-2.5">{{ agentName(j.agent) }}</td>
+                <td class="px-3 py-2.5"><Badge data-pill :variant="statePill(j.state, j.running).variant">{{ statePill(j.state, j.running).label }}</Badge></td>
+                <td class="px-3 py-2.5">{{ j.schedule }}</td>
+                <td data-next class="px-3 py-2.5">{{ nextRun(j) }}</td>
+                <td data-last class="px-3 py-2.5 text-muted-foreground">{{ j.last ? lastRunLine(j.last, j.timeZone) : "It hasn't run yet." }}</td>
+                <td class="px-3 py-2.5 text-right">{{ fmt(j.tokensToday) }}</td>
               </tr>
             </tbody>
           </table>

@@ -22,7 +22,7 @@ public static class AdminJobsEndpoint
         var jobs = await JobStore.InOrgAsync(session, caller.OrgId, ct);
         var ownerIds = jobs.Select(j => j.Owner).Distinct().ToArray();
         var names = ownerIds.Length == 0 ? new Dictionary<Guid, string>()
-            : (await session.LoadManyAsync<Person>(ct, ownerIds)).ToDictionary(p => p.Id, p => p.DisplayName);
+            : (await session.LoadManyAsync<Person>(ct, ownerIds)).Where(p => p.OrgId == caller.OrgId).ToDictionary(p => p.Id, p => p.DisplayName);
         return (jobs, names);
     }
 

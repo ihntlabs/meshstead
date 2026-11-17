@@ -249,7 +249,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         var top = Make(w.MemberB, 900, "00000000-0000-0000-0000-0000000000b1");
         var tieA2 = Make(w.MemberA, 500, "00000000-0000-0000-0000-0000000000a2");
         var tieA1 = Make(w.MemberA, 500, "00000000-0000-0000-0000-0000000000a1");
-        var tieB = Make(w.MemberB, 500, "00000000-0000-0000-0000-0000000000b0");
+        // Member B's id sorts BEFORE Member A's: only the owner name puts B after A, so dropping that ordering turns this red.
+        var tieB = Make(w.MemberB, 500, "00000000-0000-0000-0000-0000000000a0");
         // Yesterday's count sorts as none: this job's 5,000 is not today's.
         var stale = Make(w.MemberA, 0, "00000000-0000-0000-0000-0000000000c1", staleTokens: 5_000);
         await f.InsertJobsAsync(stale, tieB, tieA2, top, tieA1);

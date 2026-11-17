@@ -247,4 +247,44 @@ describe('UsagePage', () => {
 
     expect(calls.filter((c) => c === 'GET /api/admin/jobs')).toHaveLength(2)
   })
+  it('a next run that has passed is worded as the owner\'s page words it, under both states of the switch', async () => {
+    const past = adminJob({ nextRunAt: '2020-01-06T13:00:00Z' })
+
+    const off = await mountPage([], false, { status: 204 }, [past])
+    expect(off.wrapper.get('[data-job-row="j1"] [data-next]').text()).toBe('Due now.')
+    off.wrapper.unmount()
+
+    const on = await mountPage([], true, { status: 204 }, [past])
+    expect(on.wrapper.get('[data-job-row="j1"] [data-next]').text()).toBe('Was due Mon, Jan 6, 8:00 AM EST. Runs once jobs are turned back on.')
+    // A time that is still to come is only the time: the column is headed "Next run".
+    on.wrapper.unmount()
+    const coming = await mountPage([], true, { status: 204 }, [adminJob()])
+    expect(coming.wrapper.get('[data-job-row="j1"] [data-next]').text()).toBe('Mon, Dec 2, 8:00 AM EST')
+  })
+
+  it('a failed re-read of the jobs says so and leaves the older list on screen', async () => {
+    const routes: Record<string, Route> = {
+      'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/jobs': { status: 200, body: jobRows(false) },
+      'GET /api/admin/jobs': { status: 200, body: [adminJob()] },
+      'PUT /api/admin/jobs-paused': { status: 204 },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    }
+    stubApi(routes)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+    expect(wrapper.find('[data-jobs-error]').exists()).toBe(false)
+
+    // Turning the switch re-reads the table; that read fails.
+    routes['GET /api/admin/jobs'] = { status: 500, body: { title: 'Broke.' } }
+    await wrapper.get('[data-jobs-switch] button[role=checkbox]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-jobs-error]').text()).toContain('The jobs could not be loaded.')
+    expect(wrapper.find('[data-job-row="j1"]').exists()).toBe(true)
+  })
 })

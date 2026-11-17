@@ -1,8 +1,9 @@
 import { api } from '@/shared/api/client'
+import type { JobOutcome } from './jobWords'
 
 /** What a run last did. `reason` is a plain sentence from the server for a run that did not do its work. */
 export type JobLast = {
-  outcome: 'posted' | 'nothing-new' | 'failed' | 'over-budget'
+  outcome: JobOutcome
   ranAt: string
   /** How long after its due time it ran, in seconds (0 when it was not late). */
   lateSeconds: number

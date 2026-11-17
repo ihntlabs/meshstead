@@ -1,4 +1,5 @@
 import { api } from '@/shared/api/client'
+import type { JobOutcome } from '@/features/settings/jobWords'
 import type { AgentSummary, PersonSummary, Room } from '@/features/chat/types'
 
 export type Role = PersonSummary['role']
@@ -43,7 +44,7 @@ export type AdminJob = {
   /** The zone the schedule is in (an IANA id): the table shows the job's times in it. */
   timeZone: string
   nextRunAt: string | null
-  last: { outcome: 'posted' | 'nothing-new' | 'failed' | 'over-budget'; ranAt: string; lateSeconds: number } | null
+  last: { outcome: JobOutcome; ranAt: string; lateSeconds: number } | null
   tokensToday: number
   canPause: boolean
 }

@@ -43,6 +43,18 @@ export function statePill(state: 'on' | 'paused' | 'done', running: boolean) {
   return running ? { label: 'Running', variant: 'default' as const } : { label: 'On', variant: 'default' as const }
 }
 
+/**
+ * When a job that is on will next run: "Running now.", the next time, "Due now." for a time that has passed, or, while the org's switch
+ * holds every job, "Was due {time}. Runs once jobs are turned back on." Null when it has no next run. `labelled` puts "Next run: " before a
+ * coming time (the owner's card; the admin's column is already headed "Next run"). Paused and done jobs are the caller's to word.
+ */
+export function nextRunLine(job: { running: boolean; nextRunAt: string | null; timeZone: string }, jobsPaused: boolean, nowMs: number, labelled = true) {
+  if (job.running) return 'Running now.'
+  if (!job.nextRunAt) return null
+  if (new Date(job.nextRunAt).getTime() > nowMs) return `${labelled ? 'Next run: ' : ''}${when(job.nextRunAt, job.timeZone)}`
+  return jobsPaused ? `Was due ${when(job.nextRunAt, job.timeZone)}. Runs once jobs are turned back on.` : 'Due now.'
+}
+
 /** How the last run ended, when it ran and, when it was late, how late: "Posted · Mon, Nov 25, 8:03 AM EST · 3 minutes late". */
 export function lastRunLine(last: { outcome: JobOutcome; ranAt: string; lateSeconds: number }, timeZone: string) {
   const late = last.lateSeconds >= LATE_AFTER ? ` · ${span(last.lateSeconds)} late` : ''

@@ -4,7 +4,7 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import type { Job } from '../jobsApi'
-import { lastRunLine, statePill, when as whenIn } from '../jobWords'
+import { lastRunLine, nextRunLine, statePill } from '../jobWords'
 
 /**
  * One job: what it is, when it next runs, what its last run did, and what can be done to it. The server decides what may be done
@@ -19,8 +19,6 @@ const card = useTemplateRef<{ $el: HTMLElement }>('card')
 defineExpose({ focus: () => card.value?.$el.focus() })
 
 const fmt = (n: number) => n.toLocaleString('en-US')
-/** A time in the job's own zone (the words are `jobWords.ts`'s, shared with the admin's table). */
-const when = (iso: string) => whenIn(iso, props.job.timeZone)
 const pill = computed(() => statePill(props.job.state, props.job.running))
 
 /** What the stored last run says, in words; null when it has never run. */
@@ -34,10 +32,7 @@ const next = computed(() => {
   const j = props.job
   if (j.state === 'done') return null
   if (j.state === 'paused') return j.canResume ? "It won't run until it is resumed." : j.resumeRefusal
-  if (j.running) return 'Running now.'
-  if (!j.nextRunAt) return null
-  if (new Date(j.nextRunAt).getTime() > Date.now()) return `Next run: ${when(j.nextRunAt)}`
-  return props.jobsPaused ? `Was due ${when(j.nextRunAt)}. Runs once jobs are turned back on.` : 'Due now.'
+  return nextRunLine(j, props.jobsPaused, Date.now())
 })
 </script>
 
