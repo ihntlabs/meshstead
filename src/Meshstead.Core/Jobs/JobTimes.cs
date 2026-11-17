@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Cronos;
 
-namespace Meshstead.Scheduling;
+namespace Meshstead.Jobs;
 
 /// <summary>
 /// Everything about when a job runs, as pure functions of the schedule, the owner's zone and a time given in. Five-field cron
@@ -11,21 +11,21 @@ namespace Meshstead.Scheduling;
 public static partial class JobTimes
 {
     private const string FiveFields = "A schedule has five fields: minute, hour, day of month, month and day of week.";
-    private const string Unreadable = "That isn't a schedule I can read.";
+    private const string Unreadable = "That schedule isn't one a job can use.";
     private const string EitherOr = "Give either a repeating schedule or one date and time.";
 
     /// <summary>
     /// Reads what the model proposed. <paramref name="cron"/> or <paramref name="once"/>, not both and not neither.
     /// <paramref name="once"/> is a wall-clock time in <paramref name="timeZone"/>: its clock reading is used and its offset is
     /// ignored (an hour that happens twice is taken at its first occurrence). The schedule keeps the instant, in UTC. Refuses
-    /// a bad zone, a time that has passed or never happens on its day, and a cadence under <see cref="JobLimits.Floor"/> anywhere
-    /// in the next year from <paramref name="now"/>.
+    /// a bad zone, a time that has passed or never happens on its day, and a cadence under <see cref="JobLimits.Floor"/> in
+    /// the year after its first run from <paramref name="now"/>.
     /// </summary>
     public static (JobSchedule? Schedule, string? Refusal) Parse(string? cron, DateTimeOffset? once, string timeZone, DateTimeOffset now)
     {
         var hasCron = !string.IsNullOrWhiteSpace(cron);
         if (hasCron == once.HasValue) return (null, EitherOr);
-        if (FindZone(timeZone) is not { } zone) return (null, $"I don't know the time zone '{timeZone}'.");
+        if (FindZone(timeZone) is not { } zone) return (null, $"Unknown time zone '{timeZone}'.");
 
         return hasCron ? ParseCron(cron!, zone, now) : ParseOnce(once!.Value, timeZone, zone, now);
     }
@@ -40,16 +40,17 @@ public static partial class JobTimes
         try { parsed = CronExpression.Parse(expression, CronFormat.Standard); }
         catch (CronFormatException) { return (null, Unreadable); }
 
-        if (parsed.GetNextOccurrence(now, zone) is null) return (null, "That schedule never happens.");
+        if (parsed.GetNextOccurrence(now, zone) is not { } first) return (null, "That schedule never happens.");
 
-        // A year of occurrences, stopping at the first gap that is too short: "0,3 0 1 * *" is fine all month and wrong once a month.
-        var horizon = now.AddYears(1);
+        // A year of occurrences from the first run (not from now: "0,3 0 29 2 *" first runs in 2028), stopping at the first gap that is
+        // too short. "0,3 0 1 * *" is fine all month and wrong once a month.
+        var horizon = first.AddYears(1);
         DateTimeOffset? previous = null;
         var cursor = now;
         while (parsed.GetNextOccurrence(cursor, zone) is { } next && next <= horizon)
         {
             if (previous is { } before && next - before < JobLimits.Floor)
-                return (null, $"That schedule runs more often than every {(int)JobLimits.Floor.TotalMinutes} minutes.");
+                return (null, $"A job can't run more often than every {(int)JobLimits.Floor.TotalMinutes} minutes.");
             previous = next;
             cursor = next;
         }
@@ -105,8 +106,8 @@ public static partial class JobTimes
 
     private static string Clock(int hour, int minute) => $"{hour}:{minute:00}";
 
-    // The minute steps that restart cleanly every hour.
-    private static readonly int[] StepsOfAnHour = [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30];
+    // The minute steps that restart cleanly every hour and are not under the floor.
+    private static readonly int[] StepsOfAnHour = [5, 6, 10, 12, 15, 20, 30];
 
     private static string DescribeCron(string cron)
     {
@@ -130,7 +131,7 @@ public static partial class JobTimes
         // Every N minutes, all day or between two hours, on every day or some days of the week.
         if (dayOfMonth == "*" && Step(minute) is { } n)
         {
-            var every = n == 1 ? "Every minute" : $"Every {n} minutes";
+            var every = $"Every {n} minutes";
             if (hour != "*")
             {
                 if (HourRange(hour) is not var (from, to)) return fallback;
@@ -184,11 +185,6 @@ public static partial class JobTimes
     [GeneratedRegex(@"^(\d{1,2})-(\d{1,2})$")] private static partial Regex RangePattern();
     [GeneratedRegex(@"^\*/(\d{1,2})$")] private static partial Regex StepPattern();
 
-    private static TimeZoneInfo? FindZone(string id)
-    {
-        if (string.IsNullOrWhiteSpace(id)) return null;
-        try { return TimeZoneInfo.FindSystemTimeZoneById(id); }
-        catch (TimeZoneNotFoundException) { return null; }
-        catch (InvalidTimeZoneException) { return null; }
-    }
+    private static TimeZoneInfo? FindZone(string id) =>
+        !string.IsNullOrWhiteSpace(id) && TimeZoneInfo.TryFindSystemTimeZoneById(id, out var zone) ? zone : null;
 }

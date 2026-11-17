@@ -1,4 +1,4 @@
-using Meshstead.Scheduling;
+using Meshstead.Jobs;
 
 namespace Meshstead.Core.Tests.Jobs;
 

@@ -1,4 +1,4 @@
-namespace Meshstead.Scheduling;
+namespace Meshstead.Jobs;
 
 /// <summary>What a job may and may not do. Constants, not configuration.</summary>
 public static class JobLimits

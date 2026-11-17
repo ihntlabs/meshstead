@@ -1,6 +1,6 @@
 using Marten;
 using Meshstead.Rooms;
-using Meshstead.Scheduling;
+using Meshstead.Jobs;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -8,7 +8,7 @@ namespace Meshstead.Web.Tests.Architecture;
 
 /// <summary>
 /// Violations written on purpose, never run: <see cref="ReadPathTests"/> points its scans at this type to prove that they would
-/// report a read of a <see cref="Job"/> from outside <see cref="Jobs"/>, and a Wolverine load of one. A scan that finds these
+/// report a read of a <see cref="Job"/> from outside <see cref="JobStore"/>, and a Wolverine load of one. A scan that finds these
 /// is a scan whose empty answer for the product code means something.
 /// </summary>
 internal static class JobReadViolation

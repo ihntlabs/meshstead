@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace Meshstead.Scheduling;
+namespace Meshstead.Jobs;
 
 /// <summary>
 /// The ids a run is made of, all derived (SHA-256, version 8, as <c>TurnIds.ForTrigger</c> derives a turn's) so that a redelivered or

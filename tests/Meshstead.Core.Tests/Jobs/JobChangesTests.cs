@@ -1,4 +1,4 @@
-using Meshstead.Scheduling;
+using Meshstead.Jobs;
 
 namespace Meshstead.Core.Tests.Jobs;
 
@@ -105,7 +105,7 @@ public class JobChangesTests
         var (job, refusal) = JobChanges.Resume(paused, Now);
 
         job.ShouldBeNull();
-        refusal.ShouldBe("That time has already passed.");
+        refusal.ShouldBe("It can't be resumed because its time has already passed. Make a new job to run it again.");
         paused.State.ShouldBe(JobState.Paused);
     }
 
@@ -153,7 +153,7 @@ public class JobChangesTests
     public void run_now_refuses_a_paused_job_and_a_finished_one()
     {
         JobChanges.RunNow(AJob(JobState.Paused), Now, false).Refusal.ShouldBe("Resume it first.");
-        JobChanges.RunNow(AJob(JobState.Done), Now, false).Refusal.ShouldBe("It's finished.");
+        JobChanges.RunNow(AJob(JobState.Done), Now, false).Refusal.ShouldBe("That job has already run. Make a new one to run it again.");
     }
 
     [Fact]

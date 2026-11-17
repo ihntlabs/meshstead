@@ -1,6 +1,6 @@
 using Meshstead.Artifacts;
 using Meshstead.Rooms;
-using Meshstead.Scheduling;
+using Meshstead.Jobs;
 using Meshstead.Skills;
 using Meshstead.Tools;
 
@@ -41,8 +41,8 @@ public class ReadPathTests
             "Skills are read only through SkillStore, which applies SkillReach."),
         new(typeof(SkillVersion), typeof(SkillStore), StoreReads.AnyRead,
             "Skills are read only through SkillStore, which applies SkillReach."),
-        new(typeof(Job), typeof(Jobs), StoreReads.AnyRead,
-            "Jobs are read only through Jobs, which applies the owner and the org (and the org's switch, for what is due)."),
+        new(typeof(Job), typeof(JobStore), StoreReads.AnyRead,
+            "Jobs are read only through JobStore, which applies the owner and the org (and the org's switch, for what is due)."),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));

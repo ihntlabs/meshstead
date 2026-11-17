@@ -1,6 +1,6 @@
 using Marten.Schema;
 
-namespace Meshstead.Scheduling;
+namespace Meshstead.Jobs;
 
 /// <summary>
 /// Where a job stands. Stored as a number on <see cref="Job"/>: members are only ever added at the end.
@@ -28,7 +28,7 @@ public sealed record JobLast(DateTimeOffset DueAt, DateTimeOffset RanAt, string 
 
 /// <summary>
 /// A scheduled job: one person's standing instruction to one agent, run on time in the person's zone. The chat is the history, so
-/// there is no run table. Read only through <see cref="Jobs"/>, which applies the owner and the org; never loaded by a Wolverine
+/// there is no run table. Read only through <see cref="JobStore"/>, which applies the owner and the org; never loaded by a Wolverine
 /// attribute. Optimistic: two writers of one job conflict, and <see cref="Version"/> is what an update card is bound to.
 /// </summary>
 public sealed class Job

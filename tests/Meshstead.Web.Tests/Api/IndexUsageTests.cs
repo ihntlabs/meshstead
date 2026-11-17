@@ -1,7 +1,7 @@
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Rooms;
-using Meshstead.Scheduling;
+using Meshstead.Jobs;
 using Npgsql;
 
 namespace Meshstead.Web.Tests.Api;
@@ -40,15 +40,15 @@ public class IndexUsageTests(MeshsteadFixture f)
     }
 
     [Fact]
-    public async Task the_due_query_uses_its_index()
+    public async Task the_due_query_is_planned_on_the_state_and_next_run_index()
     {
         await using var q = f.Host.DocumentStore().QuerySession();
 
-        // The query of the tick (Jobs.DueAsync): a job that is on and due, or one whose lease lapsed, outside the paused orgs.
-        var plan = await PlanAsync(Jobs.DueQuery(q, DateTimeOffset.UtcNow, [Guid.NewGuid()], JobLimits.TickBatch).ToCommand());
+        // The query of the tick (JobStore.DueAsync): a job that is on and due, or one whose lease lapsed, outside the paused orgs.
+        var plan = await PlanAsync(JobStore.DueQuery(q, DateTimeOffset.UtcNow, [Guid.NewGuid()], JobLimits.TickBatch).ToCommand());
 
-        // On the (state, next run) index by its state prefix, and not the table. The lease arm's own index (Run.ClaimedAt) is not what the
-        // planner picks for this one OR'd query; it is declared for that arm and is not pinned here.
+        // On the (state, next run) index, by its state prefix, and not the table. The lease arm has no index of its own: the planner
+        // chose this one even for that arm alone, so a Run.ClaimedAt index was never used and is not declared.
         plan.ShouldMatch(IndexScanOn("mt_doc_job_idx_statenext_run_at"), plan);
         plan.ShouldNotContain("Seq Scan", customMessage: plan);
     }
@@ -58,8 +58,8 @@ public class IndexUsageTests(MeshsteadFixture f)
     {
         await using var q = f.Host.DocumentStore().QuerySession();
 
-        // The query of the Jobs page and of the agent's job tool (Jobs.MineAsync).
-        var plan = await PlanAsync(Jobs.MineQuery(q, Guid.NewGuid(), Guid.NewGuid()).ToCommand());
+        // The query of the Jobs page and of the agent's job tool (JobStore.MineAsync).
+        var plan = await PlanAsync(JobStore.MineQuery(q, Guid.NewGuid(), Guid.NewGuid()).ToCommand());
 
         plan.ShouldMatch(IndexScanOn("mt_doc_job_idx_owner"), plan);
     }

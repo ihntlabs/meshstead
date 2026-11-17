@@ -1,14 +1,20 @@
 using Marten;
 
-namespace Meshstead.Scheduling;
+namespace Meshstead.Jobs;
 
 /// <summary>
 /// The one place <see cref="Job"/> is read (<c>ReadPathTests</c> holds it to that). A job is a person's own: it is found by its owner
 /// in its org, and anything else reads as "no such job", so another person's job and a missing one are never told apart. What is
 /// due leaves out every org whose jobs are paused, in the query itself.
 /// </summary>
-public static class Jobs
+public static class JobStore
 {
+    /// <summary>
+    /// The job by id, with no owner or org check. For the tick, a run and its end, which act for the job's owner already and
+    /// find it by an id they hold. A person's request, and anything that names a job a person gave, goes through
+    /// <see cref="OwnedAsync"/>. (It stays public because those callers live in other assemblies; <c>ReadPathTests</c> cannot tell
+    /// the two apart.)
+    /// </summary>
     public static Task<Job?> LoadAsync(IQuerySession session, Guid id, CancellationToken ct) => session.LoadAsync<Job>(id, ct);
 
     /// <summary>The job, only when <paramref name="owner"/> owns it and it is in <paramref name="org"/>; else null.</summary>

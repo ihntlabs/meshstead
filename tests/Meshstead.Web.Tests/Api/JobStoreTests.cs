@@ -1,5 +1,5 @@
 using Marten;
-using Meshstead.Scheduling;
+using Meshstead.Jobs;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Api;
@@ -23,10 +23,10 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
     private IDocumentStore Store => f.Host.DocumentStore();
 
     private static Job AJob(string name, Guid? org = null, Guid? owner = null, JobState state = JobState.On,
-        DateTimeOffset? next = null, DateTimeOffset? claimed = null) => new()
+        DateTimeOffset? next = null, DateTimeOffset? claimed = null, JobSchedule? schedule = null) => new()
     {
         Id = Guid.NewGuid(), OrgId = org ?? Org, Owner = owner ?? Owner, Agent = "helper", Name = name,
-        Schedule = new JobSchedule("0 8 * * 1", null), TimeZone = "America/New_York", Instruction = "Summarise the week.",
+        Schedule = schedule ?? new JobSchedule("0 8 * * 1", null), TimeZone = "America/New_York", Instruction = "Summarise the week.",
         State = state, NextRunAt = next,
         Run = claimed is { } c ? new JobRun(Guid.NewGuid(), c, c, null, null) : null,
     };
@@ -57,7 +57,7 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
         await SaveAsync(job);
 
         await using var q = Store.QuerySession();
-        var read = (await Jobs.LoadAsync(q, id, CancellationToken.None))!;
+        var read = (await JobStore.LoadAsync(q, id, CancellationToken.None))!;
 
         read.OrgId.ShouldBe(Org);
         read.Owner.ShouldBe(Owner);
@@ -88,7 +88,7 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
     {
         await using var q = Store.QuerySession();
 
-        (await Jobs.LoadAsync(q, Guid.NewGuid(), CancellationToken.None)).ShouldBeNull();
+        (await JobStore.LoadAsync(q, Guid.NewGuid(), CancellationToken.None)).ShouldBeNull();
     }
 
     [Fact]
@@ -110,7 +110,7 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         await using var q = Store.QuerySession();
-        var after = (await Jobs.LoadAsync(q, job.Id, CancellationToken.None))!;
+        var after = (await JobStore.LoadAsync(q, job.Id, CancellationToken.None))!;
         after.Name.ShouldBe("Renamed");
         after.Version.ShouldNotBe(first);
         after.Version.ShouldNotBe(Guid.Empty);
@@ -136,7 +136,7 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
         await Should.ThrowAsync<JasperFx.ConcurrencyException>(() => second.SaveChangesAsync());
 
         await using var q = Store.QuerySession();
-        (await Jobs.LoadAsync(q, job.Id, CancellationToken.None))!.Name.ShouldBe("First");
+        (await JobStore.LoadAsync(q, job.Id, CancellationToken.None))!.Name.ShouldBe("First");
     }
 
     [Fact]
@@ -149,6 +149,8 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
             AJob("due-exactly-now", next: Now),
             AJob("lease-just-expired", next: Now.AddDays(6), claimed: Now - lease),
             AJob("lease-long-expired", next: Now.AddDays(6), claimed: Now.AddHours(-3)),
+            // A claimed one-shot has no next run: a lost one is found by its lapsed lease alone.
+            AJob("one-shot-lost", next: null, claimed: Now.AddHours(-3), schedule: new JobSchedule(null, Now.AddHours(-3))),
             AJob("due-in-another-org", org: OtherOrg, next: Now.AddMinutes(-1)),
             // Not found.
             AJob("held-lease-still-live", next: Now.AddDays(6), claimed: Now - lease + TimeSpan.FromSeconds(1)),
@@ -164,9 +166,9 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
             AJob("paused-org-lease", org: PausedOrg, next: Now.AddDays(6), claimed: Now.AddHours(-3)));
 
         await using var q = Store.QuerySession();
-        var due = await Jobs.DueAsync(q, Now, [PausedOrg], 100, CancellationToken.None);
+        var due = await JobStore.DueAsync(q, Now, [PausedOrg], 100, CancellationToken.None);
 
-        Names(due).ShouldBe(["due", "due-exactly-now", "due-in-another-org", "lease-just-expired", "lease-long-expired"]);
+        Names(due).ShouldBe(["due", "due-exactly-now", "due-in-another-org", "lease-just-expired", "lease-long-expired", "one-shot-lost"]);
     }
 
     [Fact]
@@ -179,8 +181,8 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
 
         await using var q = Store.QuerySession();
 
-        (await Jobs.DueAsync(q, Now, [], 100, CancellationToken.None)).Select(j => j.Name).ShouldBe(["first", "second", "third"]);
-        (await Jobs.DueAsync(q, Now, [], 2, CancellationToken.None)).Select(j => j.Name).ShouldBe(["first", "second"]);
+        (await JobStore.DueAsync(q, Now, [], 100, CancellationToken.None)).Select(j => j.Name).ShouldBe(["first", "second", "third"]);
+        (await JobStore.DueAsync(q, Now, [], 2, CancellationToken.None)).Select(j => j.Name).ShouldBe(["first", "second"]);
     }
 
     [Fact]
@@ -191,13 +193,13 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
         await using var q = Store.QuerySession();
 
         // Control: the owner, in the job's org.
-        (await Jobs.OwnedAsync(q, mine.Id, Owner, Org, CancellationToken.None))!.Name.ShouldBe("mine");
+        (await JobStore.OwnedAsync(q, mine.Id, Owner, Org, CancellationToken.None))!.Name.ShouldBe("mine");
         // Another person in the same org.
-        (await Jobs.OwnedAsync(q, mine.Id, OtherOwner, Org, CancellationToken.None)).ShouldBeNull();
+        (await JobStore.OwnedAsync(q, mine.Id, OtherOwner, Org, CancellationToken.None)).ShouldBeNull();
         // The owner's id presented in another org.
-        (await Jobs.OwnedAsync(q, mine.Id, Owner, OtherOrg, CancellationToken.None)).ShouldBeNull();
+        (await JobStore.OwnedAsync(q, mine.Id, Owner, OtherOrg, CancellationToken.None)).ShouldBeNull();
         // A job that does not exist.
-        (await Jobs.OwnedAsync(q, Guid.NewGuid(), Owner, Org, CancellationToken.None)).ShouldBeNull();
+        (await JobStore.OwnedAsync(q, Guid.NewGuid(), Owner, Org, CancellationToken.None)).ShouldBeNull();
     }
 
     [Fact]
@@ -209,7 +211,7 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
             AJob("other-org", org: OtherOrg));
 
         await using var q = Store.QuerySession();
-        var mine = await Jobs.MineAsync(q, Owner, Org, CancellationToken.None);
+        var mine = await JobStore.MineAsync(q, Owner, Org, CancellationToken.None);
 
         // By character value, not by the database's collation or the culture.
         mine.Select(j => j.Name).ShouldBe(["Z-capital", "a-first", "b-second"]);

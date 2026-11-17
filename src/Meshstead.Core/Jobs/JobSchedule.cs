@@ -1,4 +1,4 @@
-namespace Meshstead.Scheduling;
+namespace Meshstead.Jobs;
 
 /// <summary>
 /// When a job runs: either a five-field cron expression (<paramref name="Cron"/>) read in the job's zone, or a single moment

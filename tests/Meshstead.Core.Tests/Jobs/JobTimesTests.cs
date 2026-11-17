@@ -1,4 +1,4 @@
-using Meshstead.Scheduling;
+using Meshstead.Jobs;
 
 namespace Meshstead.Core.Tests.Jobs;
 
@@ -42,13 +42,28 @@ public class JobTimesTests
     [Theory]
     [InlineData("*/4 9-17 * * 1-5")]
     [InlineData("0,3 0 1 * *")] // two runs three minutes apart, once a month: only a scan that reaches the 1st sees it
+    [InlineData("0,3 0 29 2 *")] // the same, once every four years: only a scan that starts from the first run (2028-02-29) sees it
     [InlineData("* * * * *")]
     public void a_cadence_under_five_minutes_is_refused(string cron)
     {
         var (schedule, refusal) = JobTimes.Parse(cron, null, NewYork, Now);
 
         schedule.ShouldBeNull();
-        refusal.ShouldBe("That schedule runs more often than every 5 minutes.");
+        refusal.ShouldBe("A job can't run more often than every 5 minutes.");
+    }
+
+    [Fact]
+    public void a_cadence_is_measured_in_the_owners_zone()
+    {
+        // On Sunday 2027-03-14 clocks in New York go from 02:00 to 03:00: 01:59 EST (06:59Z) is followed by 03:00 EDT (07:00Z), one
+        // real minute later. Read in UTC the same expression is never closer than 59 minutes.
+        var (schedule, refusal) = JobTimes.Parse("0,59 1,3 * * *", null, NewYork, Now);
+
+        schedule.ShouldBeNull();
+        refusal.ShouldBe("A job can't run more often than every 5 minutes.");
+
+        // Control: in a zone with no such change it is accepted.
+        JobTimes.Parse("0,59 1,3 * * *", null, "UTC", Now).Refusal.ShouldBeNull();
     }
 
     [Fact]
@@ -63,9 +78,10 @@ public class JobTimesTests
     [Theory]
     [InlineData("0 0 8 * * 1", "America/New_York", "A schedule has five fields: minute, hour, day of month, month and day of week.")]
     [InlineData("@daily", "America/New_York", "A schedule has five fields: minute, hour, day of month, month and day of week.")]
-    [InlineData("61 8 * * *", "America/New_York", "That isn't a schedule I can read.")]
-    [InlineData("0 8 * * 1", "Mars/Olympus", "I don't know the time zone 'Mars/Olympus'.")]
-    [InlineData("0 8 * * 1", "", "I don't know the time zone ''.")]
+    [InlineData("61 8 * * *", "America/New_York", "That schedule isn't one a job can use.")]
+    [InlineData("0 8 * * 1", "Mars/Olympus", "Unknown time zone 'Mars/Olympus'.")]
+    [InlineData("0 8 * * 1", "", "Unknown time zone ''.")]
+    [InlineData("0 8 * * 1", "../etc/passwd", "Unknown time zone '../etc/passwd'.")]
     [InlineData("0 0 31 2 *", "America/New_York", "That schedule never happens.")]
     public void six_field_cron_and_unknown_zones_are_refused(string cron, string zone, string expected)
     {
@@ -143,7 +159,9 @@ public class JobTimesTests
     [InlineData("5 9 * * 1-5", "Weekdays at 9:05 · America/New_York")]
     [InlineData("0 8 * * 1,3", "Mondays and Wednesdays at 8:00 · America/New_York")]
     [InlineData("0 18 * * 5,1,3", "Mondays, Wednesdays and Fridays at 18:00 · America/New_York")]
+    [InlineData("*/5 * * * *", "Every 5 minutes · America/New_York")]
     [InlineData("*/15 * * * *", "Every 15 minutes · America/New_York")]
+    [InlineData("*/30 9-17 * * 1,3", "Every 30 minutes from 9:00 to 17:59 on Mondays and Wednesdays · America/New_York")]
     [InlineData("*/10 9-17 * * *", "Every 10 minutes from 9:00 to 17:59 · America/New_York")]
     [InlineData("*/10 9-17 * * 1-5", "Every 10 minutes from 9:00 to 17:59 on weekdays · America/New_York")]
     [InlineData("0 7 24 * *", "On day 24 of each month at 7:00 · America/New_York")]
