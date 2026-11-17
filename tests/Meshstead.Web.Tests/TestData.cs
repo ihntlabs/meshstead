@@ -2,6 +2,9 @@ using System.Net.Http.Json;
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
 using Meshstead.Orgs;
+using Meshstead.Rooms;
+using Meshstead.Turns;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests;
 
@@ -30,6 +33,29 @@ public static class TestData
             s.StatusCodeShouldBe(201);
         });
         return (await result.ReadAsJsonAsync<PersonCreated>())!;
+    }
+
+    /// <summary>
+    /// Test-only, until a job's run posts it (scheduling S1, Task 4): appends job <paramref name="job"/>'s message to the
+    /// thread, as acting for <paramref name="owner"/>, with a queued turn for <paramref name="agent"/>, as a post does, then
+    /// sends <see cref="RunTurn"/> and waits for everything it sets going. A part other than the trigger is appended the same
+    /// way, so a test can see that it starts no turn. Returns the message's id.
+    /// </summary>
+    public static async Task<Guid> PostJobTriggerAsync(this MeshsteadFixture f, Guid thread, Guid owner, Guid job, string text,
+        string name = "Weekly summary", JobPart part = JobPart.Trigger, string agent = "jules")
+    {
+        var id = Guid.NewGuid();
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var chat = (await session.LoadAsync<ConversationThread>(thread))!;
+            session.Events.Append(thread,
+                new MessagePosted(id, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, job.ToString(), text, $"room:{chat.RoomId}", [], [], false,
+                    DateTimeOffset.UtcNow, null, Job: new JobPost(part, owner, name)),
+                new TurnQueued(TurnIds.ForTrigger(id, agent).Value, agent, id, TurnMode.Required));
+            await session.SaveChangesAsync();
+        }
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).SendMessageAndWaitAsync(new RunTurn(thread, id, agent));
+        return id;
     }
 
     public static IQuerySession Query(this MeshsteadFixture f) =>

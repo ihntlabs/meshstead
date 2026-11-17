@@ -107,6 +107,7 @@ public static class DecideNextHandler
         }
 
         var (record, ctx, trigger, agent, org, names, agentNames, timeZones) = loaded;
+        JobSpans.Tag(ctx);
         var mode = record.Mode ?? TurnMode.Required;
         var optional = mode == TurnMode.Optional;
 

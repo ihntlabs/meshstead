@@ -37,10 +37,11 @@ public sealed class TestTools
     public FakeSearchTool FakeSearch { get; } = new();
     public FileTool Files { get; } = new();
     public SkillChangeTool SkillChange { get; } = new();
+    public ContextProbeTool ContextProbe { get; } = new();
 
     public IEnumerable<ITool> All =>
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
-            Long, LongAsk, Held, EchoWrite, FakeSearch, Files, SkillChange];
+            Long, LongAsk, Held, EchoWrite, FakeSearch, Files, SkillChange, ContextProbe];
 
     /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
     public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
@@ -79,6 +80,7 @@ public sealed class TestTools
         Held.Gate.Reset();
         Files.Reset();
         SkillChange.ChangeId = Guid.Empty;
+        ContextProbe.Seen.Clear();
     }
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
@@ -93,6 +95,21 @@ public sealed class TestTools
             Task.FromResult<ApprovalNeed?>(null);
 
         public abstract Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct);
+    }
+
+    /// <summary>
+    /// Read. Records the context each call ran with: the one the tools side rebuilt from the call's wire
+    /// (<c>TurnContextWire.ToContext</c>), not the turn's own. Answers "seen", scoped to the room.
+    /// </summary>
+    public sealed class ContextProbeTool() : TestTool("context_probe_tool", ToolEffect.Read)
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<TurnContext> Seen { get; } = new();
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            Seen.Enqueue(ctx);
+            return Task.FromResult(ToolResult.Ok("seen", Room(ctx)));
+        }
     }
 
     /// <summary>Read. Returns its <c>text</c> argument, scoped to the room. Counts its runs.</summary>

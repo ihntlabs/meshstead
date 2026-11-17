@@ -21,8 +21,13 @@ public sealed class TurnRecord
     public DateTimeOffset? StartedAt { get; set; }
     /// <summary>Who hears of the turn failing depends on this; null when no event that carries it was seen.</summary>
     public TurnMode? Mode { get; set; }
-    /// <summary>The person whose message the turn answers.</summary>
+    /// <summary>The person the turn acts for.</summary>
     public Guid Speaker { get; set; }
+    /// <summary>
+    /// Who set the turn going (<see cref="TurnStarted.InitiatedBy"/>): stored when it starts and read from here for its whole life,
+    /// never rebuilt from a job that may have changed since. Null for a turn started before it was stored: a person's message.
+    /// </summary>
+    public List<Initiator>? InitiatedBy { get; set; }
     public Guid TriggerMessageId { get; set; }
     /// <summary>The agent was named without <c>@</c>, so it may be talked about.</summary>
     public bool NamedPlainly { get; set; }
@@ -120,6 +125,7 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.TriggerMessageId = s.TriggerMessageId;
                 snapshot.NamedPlainly = s.NamedPlainly;
                 snapshot.Audience = s.Audience is null ? null : [.. s.Audience];
+                snapshot.InitiatedBy = s.InitiatedBy is null ? null : [.. s.InitiatedBy];
                 snapshot.LastActivityAt = s.At;
                 snapshot.Status = TurnStatus.Started;
                 break;

@@ -1,3 +1,6 @@
+using Meshstead.Rooms;
+using Meshstead.Turns;
+
 namespace Meshstead.Web.Tests.Speaker;
 
 /// <summary>Speaker suite: who is speaking comes from authentication, never from the text.</summary>
@@ -74,5 +77,76 @@ public class SpeakerTests(MeshsteadFixture f) : IAsyncLifetime
         var list = (await f.AllListsAsync()).ShouldHaveSingleItem();
         list.Scope.ShouldBe($"person:{fam.Amanda}");
         list.Items.ShouldHaveSingleItem().AddedBy.ShouldBe(fam.Amanda);
+    }
+
+    // A turn that acts for a job (scheduling S1, Task 1): its owner speaks, the job started it, and both are stored on the turn.
+
+    [Fact]
+    public async Task a_job_trigger_starts_a_turn_for_its_owner()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var owner = fam.Jeff;
+        var job = Guid.NewGuid();
+
+        var trigger = await f.PostJobTriggerAsync(fam.PJThread, owner, job, "Summarise the week.");
+
+        var started = (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnStarted>().ShouldHaveSingleItem();
+        started.Speaker.ShouldBe(owner);
+        started.TriggerMessageId.ShouldBe(trigger);
+        started.InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Job, job.ToString())]);
+        started.Audience.ShouldBe([owner]);
+        // Stored on the turn's record, which every later step reads it from.
+        await using (var q = f.Query())
+        {
+            var record = (await q.LoadAsync<TurnRecord>(started.TurnId))!;
+            record.Speaker.ShouldBe(owner);
+            record.InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Job, job.ToString())]);
+            record.Status.ShouldBe(TurnStatus.Completed);
+        }
+        f.Model.Calls.ShouldHaveSingleItem().TailText().ShouldContain("You are talking with Jeff.");
+        var reply = (await f.AgentMessagesAsync(fam.PJThread)).ShouldHaveSingleItem();
+        reply.InReplyTo.ShouldBe(trigger);
+    }
+
+    [Fact]
+    public async Task a_failed_job_turns_notice_names_the_job()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var owner = fam.Jeff;
+        var job = Guid.NewGuid();
+        f.Model.Script(new FakeStep(Throw: new InvalidOperationException("the provider fell over")));
+
+        await f.PostJobTriggerAsync(fam.PJThread, owner, job, "Summarise the week.");
+
+        var events = await f.ThreadEventsAsync(fam.PJThread);
+        var turn = events.OfType<TurnFailed>().ShouldHaveSingleItem().TurnId;
+        await using var q = f.Query();
+        var record = (await q.LoadAsync<TurnRecord>(turn))!;
+        // The context a turn's end is announced with when its own can no longer be built (the watchdog, an approval's end).
+        var notice = (await TurnLoader.NoticeContextAsync(f.Host.Services.GetRequiredService<IDocumentStore>(), record, CancellationToken.None))!;
+        notice.InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Job, job.ToString())]);
+        notice.Speaker.ShouldBe(new PersonId(owner));
+    }
+
+    [Fact]
+    public async Task a_job_turns_tool_call_carries_the_job_on_the_wire()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["context_probe_tool"]);
+        var owner = fam.Jeff;
+        var job = Guid.NewGuid();
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "context_probe_tool", "{}")]), new FakeStep("done"));
+
+        await f.PostJobTriggerAsync(fam.PJThread, owner, job, "Summarise the week.");
+
+        var seen = f.Tools.ContextProbe.Seen.ShouldHaveSingleItem();
+        seen.InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Job, job.ToString())]);
+        seen.Speaker.ShouldBe(new PersonId(owner));
+        seen.Audience.ShouldBe(new HashSet<PersonId> { new(owner) });
+
+        // Control: a person's own message, in the same chat, is still started by that person.
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "context_probe_tool", "{}")]), new FakeStep("done"));
+        await f.PostAndWaitAsync(owner, fam.PJThread, "and now this");
+        f.Tools.ContextProbe.Seen.Count.ShouldBe(2);
+        f.Tools.ContextProbe.Seen.Last().InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Person, owner.ToString())]);
     }
 }

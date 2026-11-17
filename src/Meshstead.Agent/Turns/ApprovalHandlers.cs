@@ -223,6 +223,7 @@ public static class Approvals
         DateTimeOffset now)
     {
         var callId = approval.CallId;
+        JobSpans.Tag(context);
         // The call's budget was decided with its step and stored on it; the grant copies it and needs no agent.
         var budget = record.OpenCalls.First(o => o.CallId == callId).BudgetSeconds;
         var startBy = now + settings.ToolStartWindow;
@@ -280,7 +281,7 @@ public static class Approvals
         {
             var audience = record.Audience is { } pinned ? pinned.Select(p => new PersonId(p)).ToHashSet() : [speaker];
             var ctx = new TurnContext(new OrgId(thread.OrgId), room, new ThreadId(thread.Id), speaker, audience, agent,
-                ActingAgent: null, InitiatedBy: [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(record.Id));
+                ActingAgent: null, InitiatedBy: Initiators.StoredOr(record.InitiatedBy, speaker), new TurnId(record.Id));
             visibility = TurnOutputs.For(Visibility.Of(Scope.Room(room)), ctx, read, readPrivate, org);
         }
         else
@@ -303,7 +304,7 @@ public static class Approvals
         if (trigger is null || trigger.ThreadId != record.ThreadId || !AgentId.TryParse(record.Agent, out var agent)) return null;
         try
         {
-            var ctx = TurnContextBuilder.Build(trigger, room, org, agent, record.Audience);
+            var ctx = TurnContextBuilder.Build(trigger, room, org, agent, record.Audience, record.InitiatedBy);
             return ctx.Turn.Value == record.Id ? ctx : null;
         }
         catch (InvalidOperationException)

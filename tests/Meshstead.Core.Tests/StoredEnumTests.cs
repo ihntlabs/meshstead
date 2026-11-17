@@ -45,7 +45,20 @@ public class StoredEnumTests
     [Theory]
     [InlineData(AuthorKind.Person, 0)] // MessagePosted, MessageRecord
     [InlineData(AuthorKind.Agent, 1)]
+    [InlineData(AuthorKind.Job, 2)]
     public void author_kind_numbers_never_change(AuthorKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(JobPart.Trigger, 0)] // MessagePosted, MessageRecord (JobPost)
+    [InlineData(JobPart.Output, 1)]
+    [InlineData(JobPart.Notice, 2)]
+    public void job_part_numbers_never_change(JobPart value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(InitiatorKind.Person, 0)] // TurnStarted, TurnRecord, TurnContextWire
+    [InlineData(InitiatorKind.Agent, 1)]
+    [InlineData(InitiatorKind.Job, 2)]
+    public void initiator_kind_numbers_never_change(InitiatorKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
     [InlineData(DisengageReason.Dismissed, 0)] // AgentDisengaged
