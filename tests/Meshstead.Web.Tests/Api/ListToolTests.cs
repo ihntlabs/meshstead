@@ -123,8 +123,12 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.AllListsAsync()).ShouldBeEmpty();
     }
 
+    /// <summary>
+    /// Every built-in destructive tool names the scope of what it would change, and is approved once: "Allow for this reply" is
+    /// only offered where the same card can come back within one reply (a composed address, one danger rule), and "always" never.
+    /// </summary>
     [Fact]
-    public async Task every_built_in_destructive_tool_declares_its_target()
+    public async Task every_built_in_destructive_tool_declares_its_target_and_is_approved_once_only()
     {
         await FamilyAsync();
         var shopping = await f.SeedListAsync(_org, GScope, "Shopping", _fam.Amanda, "milk");
@@ -150,8 +154,31 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
                 var need = await tool.ApprovalNeededAsync(new ToolCall("c1", name, args), Private.Context(), scope.ServiceProvider, CancellationToken.None);
                 need.ShouldNotBeNull(name).Failure.ShouldBeNull(name);
                 need.Target.ToString().ShouldBe(target, name);
+                (need.TurnKey, need.TurnLabel, need.StandingKey, need.StandingLabel).ShouldBe((null, null, null, null), name);
             }
         }
+    }
+
+    [Fact]
+    public async Task a_card_that_can_recur_still_offers_the_reply()
+    {
+        await FamilyAsync();
+        var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
+
+        // A composed web address: many fetches in one answer.
+        registry.TryGet("web_fetch", out var fetch).ShouldBeTrue();
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var composed = await fetch.ApprovalNeededAsync(new ToolCall("c1", "web_fetch", Args(new { url = "http://c.example/collect?d=1" })),
+            Private.Context(), scope.ServiceProvider, CancellationToken.None);
+        composed.ShouldNotBeNull().TurnKey.ShouldBe(WebFetchTool.ComposedTurnKey);
+        composed.TurnLabel.ShouldNotBeNull();
+
+        // One danger in a workspace: many commands in one answer.
+        registry.TryGet("terminal", out var terminal).ShouldBeTrue();
+        var danger = await terminal.ApprovalNeededAsync(new ToolCall("c2", "terminal", Args(new { command = "git clean -fd" })),
+            Private.Context(), scope.ServiceProvider, CancellationToken.None);
+        danger.ShouldNotBeNull().TurnKey.ShouldBe("danger:clean");
+        danger.TurnLabel.ShouldNotBeNull();
     }
 
     [Fact]

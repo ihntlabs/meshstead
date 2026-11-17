@@ -60,6 +60,7 @@ public sealed class TestTools
         RoomDanger.BeforeRun = null;
         Target.Runs = 0;
         Target.Resolves = null;
+        Target.ResolvesFor.Clear();
         Write.Runs = 0;
         Write.ThrowAfterCounting = false;
         Write.BeforeApprovalCheck = null;
@@ -204,14 +205,26 @@ public sealed class TestTools
         }
     }
 
-    /// <summary>Destructive. Its target is whatever <see cref="Resolves"/> is set to (the default when null).</summary>
+    /// <summary>
+    /// Destructive. Its target is <see cref="ResolvesFor"/> for the call's id when that holds one, else whatever
+    /// <see cref="Resolves"/> is set to (the handler's default need when null). A test vehicle for the cover lookup: when it
+    /// names a target it also names a turn key of its own, which no built-in destructive tool does, so one turn can
+    /// reach two targets under one key.
+    /// </summary>
     public sealed class TargetTool() : TestTool("target_tool", ToolEffect.Destructive)
     {
+        public const string TurnKey = "test:target";
+        public const string TurnLabel = "Use target_tool, for the rest of this reply";
+
         public int Runs;
         public Scope? Resolves;
+        public Dictionary<string, Scope> ResolvesFor { get; } = [];
 
         public override Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-            Task.FromResult(Resolves is { } s ? new ApprovalNeed("target_tool changes something.", s) : null);
+            Task.FromResult(ResolvesFor.TryGetValue(call.CallId, out var own) ? Need(own) : Resolves is { } s ? Need(s) : null);
+
+        private static ApprovalNeed Need(Scope target) =>
+            new("target_tool changes something.", target) { TurnKey = TurnKey, TurnLabel = TurnLabel };
 
         public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
         {

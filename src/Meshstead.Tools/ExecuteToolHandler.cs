@@ -24,15 +24,6 @@ public static class ExecuteToolHandler
     public const int MaxErrorChars = 2_048;
 
     /// <summary>
-    /// What "allow for this turn" covers on a destructive tool's card: that tool, for the rest of the turn (and, as always, for
-    /// the same target). A destructive tool has no standing key: it is never allowed always.
-    /// </summary>
-    public static string DestructiveTurnKey(string tool) => "destructive:" + tool;
-
-    /// <summary>The words for what <see cref="DestructiveTurnKey"/> covers, as the card shows them.</summary>
-    public static string DestructiveTurnLabel(string tool) => $"Run {tool} again, on the same things, for the rest of this reply";
-
-    /// <summary>
     /// Which of <paramref name="need"/>'s keys a call widened with <paramref name="mode"/> must still match: the turn key for a
     /// grant for the turn, the standing key for "always" and a standing rule. Null (never matched) for any other mode, or none.
     /// </summary>
@@ -126,13 +117,9 @@ public static class ExecuteToolHandler
             // The tool declined the call: answered as failed, approved or not, before any card or claim.
             if (need?.Failure is { } failure)
                 return Reply(cmd, ToolOutcome.Failed, failure, room);
-            // A destructive tool may be allowed for the turn, never always.
+            // A destructive tool is approved once: no key, so no card can be widened to cover another call.
             if (need is null && def.Effect == ToolEffect.Destructive)
-                need = new ApprovalNeed($"{def.Name} can't be undone.", Scope.Person(ctx.Speaker))
-                {
-                    TurnKey = DestructiveTurnKey(def.Name),
-                    TurnLabel = DestructiveTurnLabel(def.Name),
-                };
+                need = new ApprovalNeed($"{def.Name} can't be undone.", Scope.Person(ctx.Speaker));
 
             if (!cmd.Approved)
             {

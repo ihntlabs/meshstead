@@ -50,9 +50,6 @@ public static class ListTools
     /// <summary>The approval reason for deleting a list.</summary>
     public static string ClearReason(string name) => $"This deletes “{name}” and everything on it. It can't be undone.";
 
-    /// <summary>What "allow for this turn" covers on a list's delete card: that list (by its stored name), again.</summary>
-    public static string ClearTurnLabel(string name) => $"Delete a list named “{name}” again, for the rest of this reply";
-
     /// <summary>What a list written with no guest listening reads as while a guest is.</summary>
     public const string GuestText = "This list was written when no guest was in the room, so it can't be used while a guest is here.";
 
@@ -376,13 +373,8 @@ public sealed class ListClearTool : ITool
 
         var target = ListStore.ScopeOf(list);
         store.RememberChecked(call.CallId, target);
-        // Destructive: it may be allowed for the turn, never always, and only for this list. The key is the stored name,
-        // folded as names are compared (so a list made again under that name in the same turn is covered), never the model's text.
-        return new ApprovalNeed(ListTools.ClearReason(list.Name), target)
-        {
-            TurnKey = ExecuteToolHandler.DestructiveTurnKey(ListTools.Clear) + ":" + ListStore.KeyFor(list.Name),
-            TurnLabel = ListTools.ClearTurnLabel(list.Name),
-        };
+        // Destructive: approved once, for this list only. It has no turn key or standing key: a deletion is never widened.
+        return new ApprovalNeed(ListTools.ClearReason(list.Name), target);
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { Clock, ShieldCheck } from '@lucide/vue'
-import { computed } from 'vue'
+import { ChevronRight, Clock, ShieldCheck } from '@lucide/vue'
+import { computed, useId } from 'vue'
 import type { Approval } from '../types'
 import { prettyArguments, skillArguments } from '../lib/approvalArguments'
 import { Alert } from '@/shared/ui/alert'
@@ -8,6 +8,11 @@ import { Button } from '@/shared/ui/button'
 
 const props = defineProps<{ approval: Approval; agentName: string; busy?: boolean }>()
 defineEmits<{ approve: []; approveTurn: []; approveAlways: []; deny: []; sendAway: [] }>()
+
+/** Ties each wider grant to the line directly beneath it, so a screen reader reads what the button covers with its name. */
+const id = useId()
+const turnLineId = `${id}-turn`
+const alwaysLineId = `${id}-always`
 
 /** Every card's arguments, as pretty JSON with invisible and reordering characters written out. */
 const pretty = computed(() => prettyArguments(props.approval.arguments))
@@ -24,59 +29,82 @@ const alwaysLine = computed(() =>
     ? `Always allow: ${props.approval.standingLabel}. You can take this back in Settings.`
     : `Always allow lets ${props.agentName} do this again without asking. You can take this back in Settings.`,
 )
+const alwaysOffered = computed(() => props.approval.canApprove && props.approval.canAlwaysAllow)
 
 /**
  * "Allow for this reply" covers every later call its key matches, not only the one shown, so it is offered only with the
- * server's words for that reach. A card from before those words existed offers once and deny.
+ * server's words for that reach. A card from before those words existed offers once and deny. The server offers it only where
+ * the same card can come back within one reply; a deletion is approved once.
  */
 const turnOffered = computed(() => props.approval.canApprove && props.approval.canAllowTurn && !!props.approval.turnLabel)
-const turnLine = computed(() => `Allow for this reply: ${props.approval.turnLabel}.`)
+const turnLine = computed(() => `${props.approval.turnLabel}, without asking you again.`)
 
 const waiting = computed(() =>
   props.approval.target === 'person'
     ? `Only ${props.approval.ownerName} can approve this.`
     : `Waiting for ${props.approval.ownerName} or an admin to decide.`,
 )
+
+const argumentsBlock =
+  'max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground'
 </script>
 
 <template>
-  <!-- A decision, not an alarm: lavender, set apart from the conversation, with the details in plain view. -->
-  <Alert class="approval flex flex-col gap-3 rounded-2xl border-notice-border bg-notice p-4 text-notice-foreground shadow-soft sm:p-5">
+  <!-- A decision, not an alarm: lavender, set apart from the conversation. It says what it asks, and the details fold away. -->
+  <Alert class="approval flex min-w-0 flex-col gap-3 rounded-2xl border-notice-border bg-notice p-4 text-notice-foreground shadow-soft sm:p-5">
     <div class="flex items-start gap-3">
       <span class="approval-mark grid size-10 shrink-0 place-items-center rounded-xl bg-notice-strong/15 text-notice-strong" aria-hidden="true">
         <ShieldCheck class="size-5" />
       </span>
-      <div class="flex min-w-0 flex-col gap-1 pt-0.5">
-        <p class="text-[1.0625rem] leading-snug font-semibold break-words">
-          {{ agentName }} wants to use <code class="rounded-md bg-notice-strong/12 px-1.5 py-0.5 font-mono text-[0.88em] break-all">{{ approval.tool }}</code>
-        </p>
-        <!-- The reason can hold a whole command or file after its dangers: every line of it stays a line. -->
+      <div class="flex min-w-0 flex-1 flex-col gap-1 pt-0.5">
+        <p data-title class="text-[1.0625rem] leading-snug font-semibold break-words">{{ agentName }} needs your OK</p>
+        <!-- The reason leads, and can hold a whole command or file after its dangers: every line of it stays a line. -->
         <p data-reason class="text-[0.9375rem] leading-relaxed whitespace-pre-wrap break-words text-notice-foreground/85">{{ approval.reason }}</p>
       </div>
     </div>
-    <template v-if="skill">
-      <pre v-if="skill.rest" data-arguments class="max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ skill.rest }}</pre>
-      <section v-for="t in skill.texts" :key="t.field" :data-skill-text="t.field" class="flex flex-col gap-1">
-        <p data-size class="text-sm font-medium break-words text-notice-foreground/85">{{ t.label }} · {{ t.size }}</p>
-        <pre class="max-h-80 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ t.text }}</pre>
-      </section>
-    </template>
-    <pre v-else data-arguments class="max-h-48 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ pretty }}</pre>
-    <!-- Stacked full width on a phone, a row from sm up. Only "Approve once" is solid; the wider grants are quieter. -->
-    <div v-if="approval.canApprove || approval.canDeny || approval.listening" class="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:justify-end">
-      <Button v-if="approval.canApprove" data-approve type="button" size="lg" class="w-full sm:w-auto" :disabled="busy" @click="$emit('approve')">Approve once</Button>
-      <Button v-if="turnOffered" data-approve-turn type="button" size="lg" variant="secondary" class="w-full sm:w-auto" :disabled="busy" @click="$emit('approveTurn')">Allow for this reply</Button>
-      <Button v-if="approval.canApprove && approval.canAlwaysAllow" data-approve-always type="button" size="lg" variant="secondary" class="w-full sm:w-auto" :disabled="busy" @click="$emit('approveAlways')">Always allow</Button>
-      <Button v-if="approval.canDeny" type="button" size="lg" variant="outline" class="w-full sm:w-auto" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
-      <!-- A listening turn (an untagged message to an engaged agent) can be stopped from its card, by anyone who sees it. -->
-      <Button v-if="approval.listening" data-send-away type="button" size="lg" variant="ghost" class="w-full sm:w-auto" @click="$emit('sendAway')">Send away {{ agentName }}</Button>
+    <!-- Closed, except that a skill save's text is what a person must read before approving it: that stays in view. -->
+    <details data-details :open="!!skill" class="group min-w-0">
+      <summary
+        class="flex w-fit max-w-full min-w-0 cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-sm font-medium text-notice-foreground/85 outline-none select-none hover:text-notice-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+      >
+        <ChevronRight class="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+        <span>Details</span>
+        <code class="min-w-0 rounded-md bg-notice-strong/12 px-1.5 py-0.5 font-mono text-[0.88em] break-all">{{ approval.tool }}</code>
+      </summary>
+      <div class="mt-2 flex min-w-0 flex-col gap-3">
+        <template v-if="skill">
+          <pre v-if="skill.rest" data-arguments :class="argumentsBlock">{{ skill.rest }}</pre>
+          <section v-for="t in skill.texts" :key="t.field" :data-skill-text="t.field" class="flex flex-col gap-1">
+            <p data-size class="text-sm font-medium break-words text-notice-foreground/85">{{ t.label }} · {{ t.size }}</p>
+            <pre class="max-h-80 overflow-auto rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-card-foreground">{{ t.text }}</pre>
+          </section>
+        </template>
+        <pre v-else data-arguments :class="argumentsBlock">{{ pretty }}</pre>
+      </div>
+    </details>
+    <!-- The two plain choices weigh the same: neither is the solid, strongest button. Side by side, even on a phone. -->
+    <div v-if="approval.canApprove || approval.canDeny" data-decision class="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(2,max-content)]">
+      <Button v-if="approval.canApprove" data-approve type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('approve')">Approve once</Button>
+      <Button v-if="approval.canDeny" data-deny type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
     </div>
-    <p v-if="turnOffered" data-turn-label class="text-sm break-words text-notice-foreground/85">{{ turnLine }}</p>
-    <p v-if="approval.canApprove && approval.canAlwaysAllow" data-always-label class="text-sm break-words text-notice-foreground/85">{{ alwaysLine }}</p>
+    <!-- A wider grant is quieter, and says what it covers on the line directly beneath it. -->
+    <div v-if="turnOffered" class="flex min-w-0 flex-col gap-1.5">
+      <Button data-approve-turn type="button" size="lg" variant="secondary" class="w-full min-w-0" :aria-describedby="turnLineId" :disabled="busy" @click="$emit('approveTurn')">Allow for this reply</Button>
+      <p :id="turnLineId" data-turn-label class="text-sm break-words text-notice-foreground/85">{{ turnLine }}</p>
+    </div>
+    <div v-if="alwaysOffered" class="flex min-w-0 flex-col gap-1.5">
+      <Button data-approve-always type="button" size="lg" variant="secondary" class="w-full min-w-0" :aria-describedby="alwaysLineId" :disabled="busy" @click="$emit('approveAlways')">Always allow</Button>
+      <p :id="alwaysLineId" data-always-label class="text-sm break-words text-notice-foreground/85">{{ alwaysLine }}</p>
+    </div>
     <p v-if="!approval.canApprove" class="flex min-w-0 items-center gap-2 text-sm break-words text-notice-foreground/80">
       <Clock class="size-4 shrink-0" aria-hidden="true" />
       {{ waiting }}
     </p>
+    <!-- A listening turn (an untagged message to an engaged agent) can be stopped from its card, by anyone who sees it. -->
+    <div v-if="approval.listening" data-listening class="flex min-w-0 flex-col gap-2 border-t border-notice-border/70 pt-3 sm:flex-row sm:items-center sm:justify-between">
+      <p class="min-w-0 text-sm break-words text-notice-foreground/85">{{ agentName }} is listening in and wasn't named.</p>
+      <Button data-send-away type="button" size="lg" variant="ghost" class="w-full min-w-0 sm:w-auto" @click="$emit('sendAway')">Send away {{ agentName }}</Button>
+    </div>
   </Alert>
 </template>
 

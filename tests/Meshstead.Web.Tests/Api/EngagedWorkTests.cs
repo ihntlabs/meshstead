@@ -268,7 +268,7 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
             // Asked, not refused: the card itself is compared, field by field.
             _ => (fam.Amanda, new FakeCall("c1", "danger_tool", "{}"), "clear out the old notes",
                 new Met(null, null, new Card(fam.Amanda, $"person:{fam.Amanda}", "danger_tool", "{}",
-                    string.Join(",", new[] { fam.Jeff, fam.Amanda }.Order()), "destructive:danger_tool", null))),
+                    string.Join(",", new[] { fam.Jeff, fam.Amanda }.Order()), null, null))),
         };
         if (row == Guard.GuestWorkspaceWrite) await SetRoomPeopleAsync(fam.G, fam.Jeff, fam.Amanda, fam.Gus);
         else f.Tools.Target.Resolves = Meshstead.Scope.Person(new PersonId(fam.Jeff));

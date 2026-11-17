@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils'
+import { h } from 'vue'
 import { describe, expect, it } from 'vitest'
 import ApprovalCard from '@/features/chat/components/ApprovalCard.vue'
 import { textSize, visible } from '@/features/chat/lib/approvalArguments'
@@ -9,7 +10,7 @@ const a = {
   agent: 'jules',
   tool: 'list_clear',
   arguments: '{"name":"Shopping"}',
-  reason: "list_clear can't be undone.",
+  reason: 'This deletes “Shopping” and everything on it. It can\'t be undone.',
   owner: 'p1',
   ownerName: 'Jeff',
   target: 'room' as const,
@@ -51,7 +52,7 @@ describe('ApprovalCard', () => {
     expect(none.find('[data-turn-label]').exists()).toBe(false)
 
     const shown = mount(ApprovalCard, { props: { approval: { ...a, canAllowTurn: true, turnLabel: label }, agentName: 'Jules' } })
-    expect(shown.get('[data-turn-label]').text()).toBe(`Allow for this reply: ${label}.`)
+    expect(shown.get('[data-turn-label]').text()).toBe(`${label}, without asking you again.`)
   })
 
   it('allow_for_this_reply_is_not_offered_without_a_label', () => {
@@ -98,11 +99,109 @@ describe('ApprovalCard', () => {
     expect(wrapper.find('[data-approve-always]').exists()).toBe(false)
   })
 
-  it('the_buttons_read_in_order_with_decline_last', () => {
+  it('the_two_plain_choices_come_first', () => {
     const wrapper = mount(ApprovalCard, {
       props: { approval: { ...a, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }, agentName: 'Jules' },
     })
-    expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Approve once', 'Allow for this reply', 'Always allow', "Don't allow"])
+    expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Don't allow", 'Allow for this reply', 'Always allow'])
+    // The two plain choices sit together in the decision row, and the wider grants are outside it.
+    const row = wrapper.get('[data-decision]')
+    expect(row.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Don't allow"])
+  })
+
+  it('the_title_asks_in_plain_words_and_the_reason_leads', () => {
+    const w = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
+    const title = w.get('[data-title]')
+    expect(title.text()).toBe('Jules needs your OK')
+    expect(title.text()).not.toContain('list_clear')
+    // The reason follows the title, and is the lead sentence of the card.
+    const reason = w.get('[data-reason]')
+    expect(reason.text()).toBe('This deletes “Shopping” and everything on it. It can\'t be undone.')
+    expect(title.element.compareDocumentPosition(reason.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('the_arguments_are_behind_details_closed', () => {
+    const w = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
+    const details = w.get('[data-details]')
+    expect(details.element.tagName).toBe('DETAILS')
+    expect(details.attributes('open')).toBeUndefined()
+    const summary = details.get('summary')
+    expect(summary.text()).toContain('Details')
+    expect(summary.get('code').text()).toBe('list_clear')
+    expect(details.get('pre').text()).toBe('{\n  "name": "Shopping"\n}')
+    // The reason, and the buttons, are outside the fold.
+    expect(details.find('[data-reason]').exists()).toBe(false)
+    expect(details.find('button').exists()).toBe(false)
+  })
+
+  it('approve_once_and_dont_allow_weigh_the_same', () => {
+    const w = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
+    const once = w.get('[data-approve]')
+    const deny = w.get('[data-deny]')
+    expect(once.classes().sort()).toEqual(deny.classes().sort())
+    // No button on the card is the solid, strongest one.
+    for (const b of w.findAll('button')) expect(b.classes()).not.toContain('bg-primary')
+    const wide = mount(ApprovalCard, {
+      props: { approval: { ...a, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a list', listening: true }, agentName: 'Jules' },
+    })
+    for (const b of wide.findAll('button')) expect(b.classes()).not.toContain('bg-primary')
+  })
+
+  it('both_decision_buttons_grow_and_wrap_for_larger_text', () => {
+    // With a large root font the labels must wrap inside their column, not overlap: a fixed height with no-wrap text overflows.
+    const w = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
+    for (const sel of ['[data-approve]', '[data-deny]']) {
+      const classes = w.get(sel).classes()
+      for (const c of ['h-auto', 'min-h-11', 'py-2', 'whitespace-normal']) expect(classes, `${sel} ${c}`).toContain(c)
+      for (const c of ['h-11', 'whitespace-nowrap']) expect(classes, `${sel} ${c}`).not.toContain(c)
+    }
+  })
+
+  it('two_cards_in_one_conversation_never_share_a_described_by_id', () => {
+    const wide = { ...a, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a list' }
+    const w = mount({ render: () => h('div', [h(ApprovalCard, { approval: wide, agentName: 'Jules' }), h(ApprovalCard, { approval: { ...wide, callId: 'c2' }, agentName: 'Jules' })]) })
+    const lines = w.findAll('[data-turn-label], [data-always-label]')
+    expect(lines).toHaveLength(4)
+    const ids = lines.map((l) => l.attributes('id'))
+    expect(new Set(ids).size).toBe(4)
+    // Each grant describes itself with the line beside it, never the other card's.
+    for (const card of w.findAllComponents(ApprovalCard)) {
+      const turn = card.get('[data-turn-label]').attributes('id')
+      const always = card.get('[data-always-label]').attributes('id')
+      expect(card.get('[data-approve-turn]').attributes('aria-describedby')).toBe(turn)
+      expect(card.get('[data-approve-always]').attributes('aria-describedby')).toBe(always)
+    }
+  })
+
+  it('a_card_that_offers_only_once_has_exactly_two_buttons', () => {
+    const w = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
+    expect(w.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Don't allow"])
+  })
+
+  it('each_wider_grant_is_described_by_its_own_line', () => {
+    const w = mount(ApprovalCard, {
+      props: { approval: { ...a, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }, agentName: 'Jules' },
+    })
+    const turnLine = w.get('[data-turn-label]')
+    const alwaysLine = w.get('[data-always-label]')
+    expect(turnLine.text()).toBe('Clear it again, without asking you again.')
+    expect(turnLine.attributes('id')).toBeTruthy()
+    expect(alwaysLine.attributes('id')).toBeTruthy()
+    expect(turnLine.attributes('id')).not.toBe(alwaysLine.attributes('id'))
+    expect(w.get('[data-approve-turn]').attributes('aria-describedby')).toBe(turnLine.attributes('id'))
+    expect(w.get('[data-approve-always]').attributes('aria-describedby')).toBe(alwaysLine.attributes('id'))
+    // Each line sits directly beneath its own button, not in a block at the foot of the card.
+    expect(w.get('[data-approve-turn]').element.parentElement!.contains(turnLine.element)).toBe(true)
+    expect(w.get('[data-approve-always]').element.parentElement!.contains(alwaysLine.element)).toBe(true)
+  })
+
+  it('send_away_is_apart_from_the_decision', () => {
+    const w = mount(ApprovalCard, { props: { approval: { ...a, listening: true }, agentName: 'Jules' } })
+    const listening = w.get('[data-listening]')
+    expect(listening.text()).toContain("Jules is listening in and wasn't named.")
+    expect(listening.get('[data-send-away]').text()).toBe('Send away Jules')
+    expect(w.get('[data-decision]').find('[data-send-away]').exists()).toBe(false)
+    expect(w.get('[data-decision]').element.contains(listening.element)).toBe(false)
   })
 
   it('decline_still_emits_deny', async () => {
@@ -124,9 +223,9 @@ describe('ApprovalCard', () => {
 
   it('arguments_are_pretty_printed', () => {
     const wrapper = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
-    expect(wrapper.get('pre').text()).toBe('{\n  "name": "Shopping"\n}')
+    expect(wrapper.get('[data-details] pre').text()).toBe('{\n  "name": "Shopping"\n}')
     const broken = mount(ApprovalCard, { props: { approval: { ...a, arguments: 'not json' }, agentName: 'Jules' } })
-    expect(broken.get('pre').text()).toBe('not json')
+    expect(broken.get('[data-details] pre').text()).toBe('not json')
   })
 
   it('someone_who_may_do_neither_sees_who_decides', () => {
@@ -177,6 +276,18 @@ describe('ApprovalCard', () => {
     expect(rest).toContain('"name": "deploy-checks"')
     expect(rest).not.toContain('Build')
     expect(w.text()).not.toContain('\\n')
+  })
+
+  it('a_skill_save_card_keeps_what_it_would_save_in_view_and_offers_once_only', () => {
+    const w = mount(ApprovalCard, {
+      props: { approval: skillCard({ action: 'create', name: 'deploy-checks', description: 'Before a deploy', body: '1. Build.\n2. Ship.' }), agentName: 'Helper' },
+    })
+    // What a person must read before they approve is not folded away.
+    expect(w.get('[data-details]').attributes('open')).toBeDefined()
+    expect(w.get('[data-details]').find('[data-skill-text="body"]').exists()).toBe(true)
+    // No "for this reply" and no "always": two buttons.
+    expect(w.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Don't allow"])
+    expect(w.get('[data-title]').text()).toBe('Helper needs your OK')
   })
 
   it('a_patch_card_shows_what_it_replaces_and_with_what', () => {
