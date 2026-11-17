@@ -784,6 +784,9 @@ run used nomap; D1's layer build uses the default mapping (C6.2).
   shared-room floor already covers other people's words. No single-host slice needs the answer; W1 waits on it.
   Default until answered: the dev decision stands for the multi-team tier, and the single-host tier does not adopt it
   by default.
+  **Decided by Jeff, 2026-11-17: the default stands.** The read-only TLS proxy stays required for multi-team installs
+  (W1 builds it, in its own design) and the single-host tier does not adopt it by default; it could later be an opt-in
+  admin setting, which is not planned.
 - **Q2. The 7-day deletion grace** (dev settled 10, "live use") is reversed by C5.1: archive is the reversible path,
   delete is immediate, the download guard stops at 2 GiB, and after a delete the only way back is the nightly
   backup, which is optional, for its 14 nights. Default: accept, with C5.1's wording.
