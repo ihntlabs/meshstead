@@ -56,6 +56,7 @@ public static class StepWithholding
             SharedWith = [.. c.SharedWith],
             GuestVisible = c.GuestVisible,
             Truncated = c.Truncated,
+            Outside = c.Outside,
             Withheld = c.Withheld,
             ApprovedBy = c.ApprovedBy,
             ApprovedMode = c.ApprovedMode,

@@ -358,6 +358,10 @@ Owner ruling: built in this slice (spec §3.4, "To add in slice 2"). Starts afte
   - `read_file`, `list_files`, `share_file` (the file it shares is the store's content) and `CommandRun.RunAsync` (so `terminal` and
     `execute_code`): their success result, from the same `ReadAsync` read that gives its visibility, after the store call. Results that
     show no store content (the guest sentence, a sandbox failure) are unchanged.
+- **Read the mark after the write that sets it (found in Task 1's review).** `ToolReplies.CompleteAsync` decides the next move
+  with `w.Stream.Aggregate` as it was loaded, before its own append (`ToolReplyHandlers.cs`, the `WriteAsync` body): a decision
+  made inside that same write does not see a mark the completion just set. Read `ConversationThread.ReadOutside` in a later
+  write (the next step's, a grant's, the card's handler), as these tasks do; never inside the completion's own write.
 - **Every store,** a person's own included: a turn heard by one person in a shared room uses that person's own list and workspace
   (`ListStore.cs:38-39`), and outside content must not pass through it into the room's next chat.
 - **Later source, same seam:** a command that made at least one allowed connection sets `FromOutside` on its result when egress ships
@@ -466,6 +470,10 @@ Starts after Task 1 has merged; alongside Task 1b.
   - `Approvals.SendCoveredAsync(TurnWrite w, …, StoredYes.Cover cover, DateTimeOffset now)`: the handler's only way to grant with no card
     (mode, key, rule and giver from the cover);
   - a person's grant stays inside `DecideAsync` (`:185-191`), passing its `ApprovalMode` (`Once`, `Turn`, `Always`).
+- **Read the mark after the write that sets it (found in Task 1's review).** `ToolReplies.CompleteAsync` decides the next move
+  with `w.Stream.Aggregate` as it was loaded, before its own append (`ToolReplyHandlers.cs`, the `WriteAsync` body): a decision
+  made inside that same write does not see a mark the completion just set. Read `ConversationThread.ReadOutside` in a later
+  write (the next step's, a grant's, the card's handler), as these tasks do; never inside the completion's own write.
 - **Person's grant** is otherwise unchanged: it reads the card's stored keys, so "Always" on a floor card is `400` `CantWiden` and "for
   this reply" makes an allowance under the site key.
 - **Settings:** the Approvals page's description gains the sentences in "Copy".
@@ -783,6 +791,10 @@ Starts after Tasks 3 and 4 have merged. Docs and screenshots only.
    read), and the rule is the asker's own yes; revisit if a rule should be per source room.
 9. **Plugin and MCP write tools** must declare their store (and call `WiderWrite.Need`) or ask by default; Task 3's registry rows cover
    built-in tools only.
+10. **Skills as a carrier of outside content (found in Task 1's review).** In a marked chat, a later reply that read nothing from
+    outside itself can save what the chat read earlier with `skill_manage` without the per-reply gate (`ReadOutside` is per reply,
+    spec §5.1), and a clean chat then reads that skill. Spec §3.4's list of what marks a chat does not include skills: decide whether
+    a skill written by a marked chat keeps the mark, as a list or a workspace does (Task 1b).
 
 ## What can we delete?
 

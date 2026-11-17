@@ -64,10 +64,15 @@ public sealed record PartOutput(string PartId, string Kind, int KindVersion, str
 /// Tools → Agent: the call finished (or was refused). <see cref="Parts"/> is what the result shows in the chat besides its
 /// text, each for exactly this result's final visibility (its <see cref="Scope"/>, <see cref="Tags"/>,
 /// <see cref="SharedWith"/> and <see cref="GuestVisible"/>). A message from before it existed reads it as null: no parts.
+/// <see cref="Outside"/>: the result came from outside the org, because its tool declares outside content
+/// (<c>ToolDefinition.BringsOutsideContent</c>, for every outcome) or the result says so (<c>ToolResult.FromOutside</c>); the chat that
+/// records it is marked (<c>ConversationThread.ReadOutsideAt</c>). Stamped before a write's run stores its answer, so a redelivery
+/// answered from that run carries it too. A message, or a stored run, from before it existed reads it as false.
 /// </summary>
 [MessageIdentity("meshstead.tool.executed.v1")]
 public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string CallId, ToolOutcome Outcome, string Content,
-    string Scope, List<string> Tags, List<Guid> SharedWith, bool GuestVisible, bool Truncated, List<PartOutput>? Parts = null) : IThreadMessage;
+    string Scope, List<string> Tags, List<Guid> SharedWith, bool GuestVisible, bool Truncated, List<PartOutput>? Parts = null,
+    bool Outside = false) : IThreadMessage;
 
 /// <summary>
 /// Tools → Agent: the call did not run; it must be approved first. <see cref="Target"/> is a scope, as text.

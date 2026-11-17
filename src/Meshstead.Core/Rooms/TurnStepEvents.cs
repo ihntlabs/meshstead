@@ -51,7 +51,11 @@ public sealed record TurnStepDecided(
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;
 
-/// <summary>A tool call finished, however it ended: its content, and the visibility that content carries.</summary>
+/// <summary>
+/// A tool call finished, however it ended: its content, and the visibility that content carries. <see cref="Outside"/>: the result came
+/// from outside the org (<c>ToolExecuted.Outside</c>), so the chat is marked (<see cref="ConversationThread.ReadOutsideAt"/>); false for a
+/// call that never ran (a decline), and on every event written before it existed.
+/// </summary>
 public sealed record ToolCallCompleted(
     Guid TurnId,
     int Step,
@@ -63,7 +67,8 @@ public sealed record ToolCallCompleted(
     List<Guid> SharedWith,
     bool GuestVisible,
     bool Truncated,
-    DateTimeOffset At) : ITurnStepEvent;
+    DateTimeOffset At,
+    bool Outside = false) : ITurnStepEvent;
 
 /// <summary>
 /// A tool call needs a person's approval before it runs. <see cref="Owner"/> is the person who asked;

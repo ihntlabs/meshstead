@@ -42,10 +42,25 @@ public static class ExecuteToolHandler
         {
             // Its visibility was decided once, with its artifact's: never worked out again.
             Final final => final.Reply,
-            ToolExecuted done => await FinalAsync(done, cmd, scopes, logger, ct),
+            // Every answer that is not final carries what its tool declares, whatever the outcome: one given before the tool ran (a
+            // refusal, a failed need, a late start), an earlier run's, and one for a tool that stopped, timed out or threw. One for a
+            // tool that is not registered carries nothing.
+            ToolExecuted done => await FinalAsync(registry.TryGet(cmd.Call.Tool, out var tool) ? Stamped(done, tool.Definition, null) : done,
+                cmd, scopes, logger, ct),
             _ => answer,
         };
     }
+
+    /// <summary>
+    /// <paramref name="reply"/> marked as from outside (<see cref="ToolExecuted.Outside"/>) when its tool declares outside content
+    /// (<see cref="ToolDefinition.BringsOutsideContent"/>, whatever the outcome) or <paramref name="result"/> says it came from outside
+    /// (<see cref="ToolResult.FromOutside"/>). The one definition of a result from outside. It only ever adds the mark, so stamping a
+    /// reply twice changes nothing. <see cref="Handle"/> stamps the definition's arm on every answer that is not final; the result's
+    /// arm is stamped inside <see cref="InvokeAsync"/>, on its two returns that have a result, before a write's run stores the answer,
+    /// so a redelivery answered from that run carries the mark too.
+    /// </summary>
+    private static ToolExecuted Stamped(ToolExecuted reply, ToolDefinition def, ToolResult? result) =>
+        reply with { Outside = reply.Outside || def.BringsOutsideContent || result?.FromOutside == true };
 
     /// <summary>An answer already given its final visibility (a spilled result's, shared with its artifact).</summary>
     private sealed record Final(ToolExecuted Reply);
@@ -289,12 +304,15 @@ public static class ExecuteToolHandler
         var text = result.Content ?? "";
         if (notes.Length > 0)
             text = text + "\n" + notes;
+        // Only the two returns with a result are stamped here: Handle stamps the definition's arm on every other answer, which is not final.
         if (text.Length <= settings.MaxResultChars)
-            return (Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, running, false);
+            return (Stamped(Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, def, result), running, false);
 
-        // Too long for the prompt: cut, and kept whole as an artifact. Still through Reply, so it carries what the turn had read.
-        var cut = Reply(cmd, result.Outcome, Cut(text, settings.MaxResultChars) + "\n" + CutNotice(settings, null), result.Visibility, truncated: true)
-            with { Parts = shown };
+        // Too long for the prompt: cut, and kept whole as an artifact. Still through Reply, so it carries what the turn had read, and
+        // stamped before SpillAsync makes its final copy: the answer is final, so Handle does not stamp it again, and a write's run
+        // stores it marked.
+        var cut = Stamped(Reply(cmd, result.Outcome, Cut(text, settings.MaxResultChars) + "\n" + CutNotice(settings, null), result.Visibility, truncated: true)
+            with { Parts = shown }, def, result);
         return (await SpillAsync(cut, text, cmd, ctx, services, scopes, settings, clock, logger, ct), running, true);
     }
 

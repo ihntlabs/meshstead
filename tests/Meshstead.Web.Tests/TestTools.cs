@@ -40,10 +40,12 @@ public sealed class TestTools
     public ContextProbeTool ContextProbe { get; } = new("context_probe_tool", ToolEffect.Read);
     /// <summary>As <see cref="ContextProbe"/>, but destructive: it runs only once its card is granted, with the grant's context.</summary>
     public ContextProbeTool ContextProbeAsk { get; } = new("context_probe_ask_tool", ToolEffect.Destructive);
+    public OutsideResultTool OutsideResult { get; } = new();
+    public OutsideWriteTool OutsideWrite { get; } = new();
 
     public IEnumerable<ITool> All =>
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
-            Long, LongAsk, Held, EchoWrite, FakeSearch, Files, SkillChange, ContextProbe, ContextProbeAsk];
+            Long, LongAsk, Held, EchoWrite, FakeSearch, Files, SkillChange, ContextProbe, ContextProbeAsk, OutsideResult, OutsideWrite];
 
     /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
     public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
@@ -84,6 +86,8 @@ public sealed class TestTools
         SkillChange.ChangeId = Guid.Empty;
         ContextProbe.Seen.Clear();
         ContextProbeAsk.Seen.Clear();
+        OutsideResult.FromOutside = true;
+        OutsideWrite.Runs = 0;
     }
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
@@ -311,6 +315,34 @@ public sealed class TestTools
 
         public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
             Task.FromResult(ToolResult.Ok("changed a skill", Room(ctx)) with { Outputs = [new SkillChangeOutput(ChangeId)] });
+    }
+
+    /// <summary>
+    /// Read, declaring no outside content (<see cref="ToolDefinition.BringsOutsideContent"/> false). Answers "from outside", scoped to
+    /// the room, with <see cref="ToolResult.FromOutside"/> set to <see cref="FromOutside"/> (true unless a test turns it off): a result
+    /// that says it came from outside whatever its tool declares, as a marked store's would.
+    /// </summary>
+    public sealed class OutsideResultTool() : TestTool("outside_result_tool", ToolEffect.Read)
+    {
+        public bool FromOutside = true;
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult(ToolResult.Ok("from outside", Room(ctx)) with { FromOutside = FromOutside });
+    }
+
+    /// <summary>
+    /// Write, needing no approval, so its call is claimed and its answer stored (<see cref="ToolRun"/>). Declares no outside content and
+    /// answers "written from outside", scoped to the room, with <see cref="ToolResult.FromOutside"/> set. Counts its runs.
+    /// </summary>
+    public sealed class OutsideWriteTool() : TestTool("outside_write_tool", ToolEffect.Write)
+    {
+        public int Runs;
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            Interlocked.Increment(ref Runs);
+            return Task.FromResult(ToolResult.Ok("written from outside", Room(ctx)) with { FromOutside = true });
+        }
     }
 
     /// <summary>Write, needing no approval. Returns its <c>text</c> argument, scoped to the room. Counts its runs.</summary>

@@ -46,7 +46,8 @@ public static class ToolSends
     /// <summary>
     /// Whether the turn has read content from outside (<see cref="ExecuteTool.ReadOutside"/>, skills plan Ruling 25): a
     /// step of this turn (<paramref name="turn"/>; an earlier turn's never counts) holds a result, of any outcome, of a call to a tool
-    /// whose definition <see cref="Meshstead.Tools.ToolDefinition.BringsOutsideContent"/>; or the prompt's <paramref name="history"/>
+    /// whose definition <see cref="Meshstead.Tools.ToolDefinition.BringsOutsideContent"/>, or a result that came from outside itself
+    /// (<see cref="StepCall.Outside"/>; the tool's name still counts for a step stored before that was kept); or the prompt's <paramref name="history"/>
     /// holds a job's message that is not <paramref name="speaker"/>'s own instruction (<see cref="JobPosts.IsOutsideFor"/>: an output
     /// post, a notice, a part-less message or another person's trigger, which the prompt shows as a tool's result is shown). A call
     /// still running has no result yet.
@@ -56,7 +57,7 @@ public static class ToolSends
     {
         var outside = catalog.All.Where(t => t.BringsOutsideContent).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         return steps.Where(s => s.TurnId == turn.Value).SelectMany(s => s.Calls)
-            .Any(c => c.State == StepCallState.Done && outside.Contains(c.Tool))
+            .Any(c => c.State == StepCallState.Done && (c.Outside || outside.Contains(c.Tool)))
             || history.Any(m => JobPosts.IsOutsideFor(m, speaker));
     }
 }
