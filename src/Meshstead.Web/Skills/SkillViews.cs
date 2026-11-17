@@ -13,14 +13,11 @@ namespace Meshstead.Web.Skills;
 public sealed record SkillRow(Guid Id, string Name, string Description, string Reach, Guid? RoomId, string? RoomName, bool Private, bool Imported,
     int Version, DateTimeOffset LastChangeAt, bool CanShare, bool CanDelete, int? SharedVersion, IReadOnlyList<string> Kinds);
 
-/// <summary>What an admin outside a room is told of its skills: whose private chats or which shared room, how many, and how recent.</summary>
-public sealed record HiddenSkillsRow(Guid RoomId, string? PersonName, string? RoomName, int Count, DateTimeOffset LastChangeAt);
-
 /// <summary>A skill shipped with Meshstead: its name and description (no page of its own).</summary>
 public sealed record BundledRow(string Name, string Description);
 
-/// <summary>An agent's Skills list as the reader may see it.</summary>
-public sealed record SkillsView(IReadOnlyList<SkillRow> Skills, IReadOnlyList<HiddenSkillsRow> Hidden, IReadOnlyList<BundledRow> Bundled);
+/// <summary>An agent's Skills list as the reader may see it: <see cref="HiddenCount"/> is how many live skills of the agent sit in rooms of the org that the reader may not see (0 for anyone but an admin).</summary>
+public sealed record SkillsView(IReadOnlyList<SkillRow> Skills, int HiddenCount, IReadOnlyList<BundledRow> Bundled);
 
 /// <summary>
 /// One change, without its content: who made it, its evidence tier (Ruling 21), the first line of the person's message it cites, for a
@@ -62,9 +59,9 @@ public sealed record SkillUnread(string Agent, string AgentName, int Count);
 /// </summary>
 internal static class SkillViews
 {
-    public static SkillsView List(SkillListing listing, AuthorNames names, Person caller) => new(
+    public static SkillsView List(SkillListing listing, Person caller) => new(
         [.. listing.Skills.Select(s => Row(s, caller))],
-        [.. listing.Hidden.Select(h => new HiddenSkillsRow(h.RoomId, h.PrivateTo is { } p ? names.Person(p) : null, h.RoomName, h.Count, h.LastChangeAt))],
+        listing.HiddenCount,
         [.. listing.Bundled.Select(b => new BundledRow(b.Name, b.Description))]);
 
     public static SkillRow Row(ListedSkill listed, Person caller)

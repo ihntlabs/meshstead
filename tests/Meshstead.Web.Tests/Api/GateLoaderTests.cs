@@ -1024,8 +1024,8 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             var reads = new QueryCounter();
             await using var q = f.Query();
             q.Logger = reads;
-            var (result, listing, names) = await ListSkillsEndpoint.LoadAsync(named, caller, q, new NoBundledSkills(), CancellationToken.None);
-            return (result, listing is not null || names is not null, reads);
+            var (result, listing) = await ListSkillsEndpoint.LoadAsync(named, caller, q, new NoBundledSkills(), CancellationToken.None);
+            return (result, listing is not null, reads);
         }
         async Task<(ProblemDetails Result, bool Handed, QueryCounter Reads)> ChangesAsync(Meshstead.Agents.AgentDefinition? named, Person caller)
         {
