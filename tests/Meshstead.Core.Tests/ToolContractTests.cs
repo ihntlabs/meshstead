@@ -536,6 +536,42 @@ public class ToolContractTests
         (execute.Approved, execute.ApprovedTarget, execute.BudgetSeconds).ShouldBe((true, "person:x", 210));
     }
 
+    /// <summary>
+    /// A card stored, or a need sent, before it carried whether its turn had read content from outside (scheduling S1, Task 5) reads that
+    /// as unknown (null), which its grant takes as read: the reading that fails closed.
+    /// </summary>
+    [Fact]
+    public void a_card_from_before_it_carried_the_outside_read_reads_as_unknown()
+    {
+        var now = new DateTimeOffset(2026, 11, 17, 12, 0, 0, TimeSpan.Zero);
+        var marten = new Marten.StoreOptions().Serializer();
+        T ReadStored<T>(T value)
+        {
+            var json = marten.ToJson(value!);
+            json.ShouldContain("\"ReadOutside\"", Case.Insensitive);
+            return marten.FromJson<T>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadOutside"))));
+        }
+
+        var asked = ReadStored(new ApprovalRequested(Guid.NewGuid(), 1, "c1", "jules", "job_manage", "{}", Guid.NewGuid(), "person:x", [], [],
+            "why", now.AddHours(1), now, ReadOutside: false));
+        asked.ReadOutside.ShouldBeNull();
+        asked.Reason.ShouldBe("why");
+        PendingApproval.From(asked).ReadOutside.ShouldBeNull();
+        ReadStored(new PendingApproval { CallId = "c1", ReadOutside = false }).ReadOutside.ShouldBeNull();
+        // And as it is now: the fact is kept, either way, and the thread's pending approval copies it.
+        PendingApproval.From(asked with { ReadOutside = false }).ReadOutside.ShouldBe(false);
+        PendingApproval.From(asked with { ReadOutside = true }).ReadOutside.ShouldBe(true);
+
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(new ToolApprovalNeeded(Guid.NewGuid(), Guid.NewGuid(), 1, "c1", "why",
+            "person:x", ReadOutside: false))));
+        json.ShouldContain("\"ReadOutside\"", Case.Insensitive);
+        var needed = wolverine.ReadFromData(typeof(ToolApprovalNeeded),
+            new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadOutside")) }).ShouldBeOfType<ToolApprovalNeeded>();
+        needed.ReadOutside.ShouldBeNull();
+        (needed.Reason, needed.Target).ShouldBe(("why", "person:x"));
+    }
+
     [Fact]
     public void a_turn_allowance_comes_only_from_a_grant_for_the_turn_that_names_what_it_allows()
     {

@@ -36,6 +36,12 @@ public static class JobTools
         Initiators.ByJob(initiatedBy) ? [.. tools.Where(t => !NotForJobs.Contains(t.Name))] : tools;
 
     /// <summary>
+    /// Whether the turn is in its speaker's own private chat with its agent: the one place the job tools work (spec §3), so no card or
+    /// list shows one person's jobs to a room. Here, beside the tools' names, because the tools module sees no room type.
+    /// </summary>
+    public static bool InPrivateChat(TurnContext ctx) => ctx.Room.Value == Meshstead.Rooms.Room.PrivateRoomId(ctx.Speaker, ctx.Agent);
+
+    /// <summary>
     /// Whether a job's turn's reply says it has nothing to say: the reply with its leading and trailing whitespace trimmed is exactly
     /// <see cref="Silent"/>. No other matching: "[SILENT] x" and "ok [SILENT]" are replies, and are posted.
     /// </summary>

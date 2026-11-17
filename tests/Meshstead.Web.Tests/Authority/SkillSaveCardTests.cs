@@ -114,6 +114,25 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
         ResultOf(f.Model.Calls[^1], "c2").ShouldStartWith("Approved by Member A." + Wrapper);
     }
 
+    /// <summary>
+    /// The card carries what the turn had read (scheduling S1, Task 5): a skill save's card is asked only after outside content, so it
+    /// carries that fact, and its grant is sent with it and finds the same need again. The control for the job card, whose grant is
+    /// sent with the opposite fact.
+    /// </summary>
+    [Fact]
+    public async Task an_approved_skill_save_after_outside_content_still_runs()
+    {
+        var w = await WorldAsync();
+        var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.PrivateA, Create("planted"));
+        card.ShouldNotBeNull().ReadOutside.ShouldBe(true);
+
+        (await DecideAsync(w.MemberA, thread, card, "grant")).ShouldBe(204);
+
+        var saved = (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
+        (saved.Outcome, saved.Content).ShouldBe((ToolOutcome.Succeeded, "Saved the skill planted"));
+        (await f.AllSkillsAsync()).ShouldHaveSingleItem().Name.ShouldBe("planted");
+    }
+
     [Fact]
     public async Task declined_it_is_not_saved_and_the_agent_is_told()
     {

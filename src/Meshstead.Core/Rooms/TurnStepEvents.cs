@@ -77,6 +77,9 @@ public sealed record ToolCallCompleted(
 /// allow" would cover (Task 18); null where the card does not offer them, and on every event written before they existed.
 /// <see cref="TurnLabel"/> is the words for what "allow for this turn" covers; null on an event written before it existed,
 /// whose card then does not offer the turn.
+/// <see cref="ReadOutside"/> is whether the call's turn had read content from outside when it asked (<c>ExecuteTool.ReadOutside</c>,
+/// echoed by the tools): the card's grant is sent with it, so a tool finds the same need again. Null on an event written before it
+/// existed, which the grant reads as read (the reading that fails closed).
 /// </summary>
 public sealed record ApprovalRequested(
     Guid TurnId,
@@ -97,7 +100,8 @@ public sealed record ApprovalRequested(
     string? TurnKey = null,
     string? StandingKey = null,
     string? StandingLabel = null,
-    string? TurnLabel = null) : ITurnStepEvent;
+    string? TurnLabel = null,
+    bool? ReadOutside = null) : ITurnStepEvent;
 
 /// <summary>
 /// An approval was answered, by a person or by time. <see cref="OnBehalfOf"/> is the owner when someone

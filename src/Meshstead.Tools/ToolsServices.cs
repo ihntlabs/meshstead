@@ -55,6 +55,11 @@ public static class ToolsServices
         services.AddSingleton<ITool, SkillViewTool>();
         services.AddSingleton<ITool, SkillManageTool>();
 
+        // The job tools, always (an admin ticks them per agent): jobs_list, and job_manage with its card (scheduling S1, Task 5). The
+        // JobSettings they read is registered by the host.
+        services.AddSingleton<ITool, JobsListTool>();
+        services.AddSingleton<ITool, JobManageTool>();
+
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))
         {

@@ -24,6 +24,14 @@ public static class JobStore
         return job is not null && job.Owner == owner && job.OrgId == org ? job : null;
     }
 
+    /// <summary>
+    /// The zone a new job of <paramref name="owner"/>'s is made in (it is stored on the job and never follows a later change): the
+    /// person's own, when they are a person of <paramref name="org"/>; else null. Here, with the job's own reads, because the tools
+    /// module that makes jobs reads no person (people reach it as an <c>OrgSnapshot</c>, which carries no zone).
+    /// </summary>
+    public static async Task<string?> OwnerZoneAsync(IQuerySession session, Guid owner, Guid org, CancellationToken ct) =>
+        await session.LoadAsync<Meshstead.Orgs.Person>(owner, ct) is { } person && person.OrgId == org ? person.TimeZone : null;
+
     /// <summary>The owner's jobs in the org, by name (by character value, in code: a database collation or the culture would order differently).</summary>
     public static async Task<IReadOnlyList<Job>> MineAsync(IQuerySession session, Guid owner, Guid org, CancellationToken ct)
     {

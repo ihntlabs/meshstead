@@ -1,0 +1,343 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using JasperFx;
+using Marten;
+using Meshstead.Jobs;
+using Meshstead.Orgs;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Meshstead.Tools;
+
+/// <summary>
+/// <c>job_manage</c> (scheduling design §3): creates, changes, pauses, resumes or deletes one of the speaker's jobs with this agent, only
+/// in their own private chat with it and never from a job's own run. A create, an update, a resume and a delete wait for the speaker on
+/// a card the server writes from the parsed definition (<see cref="JobCard"/>), approved once or not at all (no turn key, no standing key);
+/// a pause asks nothing, because it only narrows. Everything that would refuse the call is found before any card, and found again at the
+/// grant (the handler asks the need again), so an update whose job changed while its card waited, or a time that has passed since, stores
+/// nothing. A <see cref="ToolEffect.Write"/>, so each call is claimed and runs once.
+/// <para>
+/// A job's name and instruction reach the model as the owner's own words at every run (Task 2), so a character nobody can see on a card
+/// (a text-direction mark, a zero-width character, a Unicode tag character, a control character) is refused in either, at create and at
+/// update; and a create or an update in a chat that read content from outside is refused, never carded, since a stored instruction
+/// replays unattended.
+/// </para>
+/// </summary>
+public sealed partial class JobManageTool : ITool
+{
+    // Every sentence the call can answer with: plain, with no first person, saying what is true and what to do next.
+    internal const string WrongPlace = "Jobs can only be set up, changed or listed in a private chat with this agent. Ask there.";
+    internal const string JobTurn = "A scheduled job's run can't set up, change or list jobs.";
+    internal const string Guests = "Guests can't set up jobs.";
+    internal const string NotMember = "Only a member of this org can set up jobs.";
+    internal const string Outside = "This chat read content from outside, so it can't set up or change a job; ask in a new chat.";
+    internal const string NotFound = "There is no such job. jobs_list shows the jobs there are.";
+    internal const string Changed = "The job changed; ask again.";
+    internal const string ChangedWhileSaving = "The job changed while this was being saved; ask again.";
+    internal const string AlreadyRan = "That job has already run. Make a new one to run it again.";
+    internal const string NothingChanged = "That update changes nothing. Send the fields that change, with the rest as jobs_list shows them.";
+    internal const string NoName = "A job needs a name.";
+    internal const string NameTooLong = "A job's name is at most 80 characters. Send a shorter one.";
+    internal const string NameHidden =
+        "A job's name can't hold invisible characters (such as zero-width or text-direction marks) or line breaks. Send it again as plain text.";
+    internal const string NoInstruction = "A job needs an instruction: what the agent does each time it runs.";
+    internal const string InstructionHidden =
+        "A job's instruction can't hold invisible characters (such as zero-width or text-direction marks). Send it again as plain text.";
+    internal const string OnceUnreadable = "\"once\" is a date and time on the person's own clock, such as 2026-11-24T07:00.";
+    internal const string ActionRule = "\"action\" is one of create, update, pause, resume, delete.";
+    internal const string NotApproved = "This change needs its owner's approval on a card first, and it has none. Nothing was changed.";
+    internal const string PausedWhy = "Paused from the chat.";
+
+    internal static string NeedsId(string action) => $"\"{action}\" needs the job's id, as jobs_list shows it.";
+    internal const string NeedsVersion = "\"update\" needs the job's version, as jobs_list shows it.";
+    private static string NotText(string field) => $"\"{field}\" must be text.";
+
+    /// <summary>The longest name a job may have, in characters (Unicode scalar values).</summary>
+    public const int MaxNameChars = 80;
+
+    private const string Description =
+        "Sets up, changes, pauses, resumes or deletes one of the person's scheduled jobs with this agent; only in their private chat with you. "
+        + "A job runs the instruction for the person at its times, and posts in their Briefs & alerts chat. create, update, resume and delete "
+        + "wait for the person to approve a card that shows exactly what will be stored; pause takes effect at once. Give the schedule as "
+        + "either cron (five fields: minute hour day-of-month month day-of-week, read in the person's time zone; no more often than every "
+        + "5 minutes) or once (a date and time on the person's own clock, such as 2026-11-24T07:00). update sends the whole job as jobs_list "
+        + "shows it, with its id and version, and the fields that change; pause, resume and delete send its id.";
+
+    private const string Schema =
+        """{"type":"object","properties":{"action":{"type":"string","enum":["create","update","pause","resume","delete"]},"id":{"type":"string","description":"The job's id, from jobs_list. Not for create."},"version":{"type":"string","description":"The job's version, from jobs_list. For update."},"name":{"type":"string","maxLength":80,"description":"A short name, such as Weekly summary."},"cron":{"type":"string","description":"A repeating schedule: five cron fields in the person's time zone, such as 0 8 * * 1 for Mondays at 8:00."},"once":{"type":"string","description":"One date and time on the person's own clock, with no offset, such as 2026-11-24T07:00."},"instruction":{"type":"string","description":"What to do each time it runs, in the person's words."}},"required":["action"]}""";
+
+    public ToolDefinition Definition { get; } = new(JobTools.Manage, Description, Schema, ToolEffect.Write, TimeSpan.FromSeconds(10));
+
+    public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        await using var query = services.GetRequiredService<IDocumentStore>().QuerySession();
+        var plan = await PlanAsync(call, ctx, services, query, ct);
+        // No TurnKey and no StandingKey: nothing but the owner's own "approve once" answers a job's card.
+        return plan.Refusal is { } refusal ? ApprovalNeed.Fails(refusal)
+            : plan.Card is { } card ? new ApprovalNeed(card, Scope.Person(ctx.Speaker))
+            : null;
+    }
+
+    public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var visibility = SpeakerOnly(ctx);
+        // Idiom deviation: a tool is not a Wolverine chain (ToolCallScope's note: ITool dispatch is the runtime the owner kept, K2/K11), so
+        // there is no transactional middleware and no returned IStorageAction: the write opens its own session, decides again on what that
+        // session loaded (JobStore, never an [Entity]), and commits it here.
+        await using var session = services.GetRequiredService<IDocumentStore>().LightweightSession();
+        var plan = await PlanAsync(call, ctx, services, session, ct);
+        if (plan.Refusal is { } refusal) return ToolResult.Fail(refusal, visibility);
+        // The handler runs a call whose need is a card only once its owner approved that card; this says so again.
+        if (plan.Card is not null && !services.GetRequiredService<ToolCallScope>().Approved) return ToolResult.Fail(NotApproved, visibility);
+
+        var job = plan.Job!;
+        switch (plan.Action)
+        {
+            case "create":
+                session.Insert(job);
+                break;
+            case "delete":
+                session.Delete(job);
+                break;
+            default:
+                // Written against the version that was loaded and checked (for an update, the one its card was bound to).
+                session.UpdateExpectedVersion(job, plan.Version);
+                break;
+        }
+        try
+        {
+            await session.SaveChangesAsync(ct);
+        }
+        catch (ConcurrencyException)
+        {
+            return ToolResult.Fail(ChangedWhileSaving, visibility);
+        }
+        return ToolResult.Ok(plan.Done, visibility);
+    }
+
+    /// <summary>What every answer of the job tools is: for the speaker alone, since it can echo their jobs.</summary>
+    internal static Visibility SpeakerOnly(TurnContext ctx) =>
+        new(Scope.Person(ctx.Speaker), new HashSet<string>(StringComparer.Ordinal), new HashSet<PersonId>(), false);
+
+    /// <summary>
+    /// Where the job tools may not be used at all: a job's own run (any job initiator, a malformed one included: <see cref="Initiators.ByJob"/>),
+    /// and anywhere but the speaker's own private chat with this agent, so no card or list shows one person's jobs to a room.
+    /// </summary>
+    internal static string? PlaceRefusal(TurnContext ctx) =>
+        Initiators.ByJob(ctx.InitiatedBy) ? JobTurn
+        : !JobTools.InPrivateChat(ctx) ? WrongPlace
+        : null;
+
+    /// <summary>
+    /// What a call would do, or why it can't: the place and the speaker first, then everything the call names, loaded through
+    /// <paramref name="session"/> (the job through <see cref="JobStore.OwnedAsync"/> only), then <see cref="Decide"/>.
+    /// </summary>
+    private static async Task<JobPlan> PlanAsync(ToolCall call, TurnContext ctx, IServiceProvider services, IQuerySession session,
+        CancellationToken ct)
+    {
+        if (PlaceRefusal(ctx) is { } place) return JobPlan.Refused(place);
+
+        var org = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
+        if (!org.People.TryGetValue(ctx.Speaker, out var role)) return JobPlan.Refused(NotMember);
+        // A job spends its owner's tokens unattended (spec §2, review M9): members and admins own jobs, guests never.
+        if (role == OrgRole.Guest) return JobPlan.Refused(Guests);
+
+        var (args, unreadable) = JobArgs.Read(call.ArgumentsJson);
+        if (unreadable is not null) return JobPlan.Refused(unreadable);
+
+        // A stored instruction replays unattended, so one proposed after reading a page or a mail would be a lasting injection (spec §3).
+        // The chat, not the message: a Briefs chat holding an output post has read from outside for good.
+        if (args!.Action is "create" or "update" && services.GetRequiredService<ToolCallScope>().ReadOutside) return JobPlan.Refused(Outside);
+
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var facts = new JobFacts(ctx, now, services.GetRequiredService<JobSettings>().DailyTokens);
+
+        if (args.Action == "create")
+        {
+            var zone = await JobStore.OwnerZoneAsync(session, ctx.Speaker.Value, ctx.Org.Value, ct);
+            return zone is null ? JobPlan.Refused(NotMember) : Decide(args, facts, zone, null);
+        }
+        if (!Guid.TryParse(args.Id, out var id)) return JobPlan.Refused(NeedsId(args.Action));
+        // OwnedAsync checks the owner and the org; it has no agent, so the agent is checked here. Anyone else's job, or this person's with
+        // another agent, reads as no job at all.
+        var job = await JobStore.OwnedAsync(session, id, ctx.Speaker.Value, ctx.Org.Value, ct);
+        return job is null || job.Agent != ctx.Agent.Value ? JobPlan.Refused(NotFound) : Decide(args, facts, job.TimeZone, job);
+    }
+
+    /// <summary>What the call can see, beside its arguments.</summary>
+    private sealed record JobFacts(TurnContext Ctx, DateTimeOffset Now, long DailyTokens);
+
+    /// <summary>
+    /// The decision, pure: from the arguments, the facts, the zone the job's times are read in (the owner's for a create, the job's own
+    /// after that) and the speaker's job the call names (null for a create), what is stored, what its card says, and what the call answers.
+    /// </summary>
+    private static JobPlan Decide(JobArgs args, JobFacts facts, string zone, Job? job)
+    {
+        var (ctx, now, daily) = (facts.Ctx, facts.Now, facts.DailyTokens);
+        switch (args.Action)
+        {
+            case "create":
+            {
+                var (d, refusal) = Checked(args, zone, now);
+                if (refusal is not null) return JobPlan.Refused(refusal);
+                var next = JobTimes.Next(d!.Schedule, zone, now);
+                var created = new Job
+                {
+                    Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Owner = ctx.Speaker.Value, Agent = ctx.Agent.Value, Name = d.Name,
+                    Schedule = d.Schedule, TimeZone = zone, Instruction = d.Instruction, State = JobState.On, NextRunAt = next,
+                };
+                return new JobPlan(null, "create", created, default,
+                    JobCard.Create(d.Name, d.Schedule, zone, d.Instruction, JobTimes.NextThree(d.Schedule, zone, now), daily),
+                    $"The job {d.Name} is set up. Its id is {created.Id}; its next run is {NextRun(next, zone)}.");
+            }
+            case "update":
+            {
+                if (!Guid.TryParse(args.Version, out var version)) return JobPlan.Refused(NeedsVersion);
+                if (version != job!.Version) return JobPlan.Refused(Changed);
+                if (job.State == JobState.Done) return JobPlan.Refused(AlreadyRan);
+                var (d, refusal) = Checked(args, zone, now);
+                if (refusal is not null) return JobPlan.Refused(refusal);
+                if (d!.Name == job.Name && d.Schedule == job.Schedule && d.Instruction == job.Instruction) return JobPlan.Refused(NothingChanged);
+
+                var card = JobCard.Update(job, d.Name, d.Schedule, d.Instruction, JobTimes.NextThree(d.Schedule, zone, now), daily);
+                var next = JobTimes.Next(d.Schedule, zone, now);
+                // Its run, if one is under way, is left to end as it would (review 1, I2.3: a cleared run would let the next tick start a second turn
+                // and a second card); a paused job stays paused.
+                job.Name = d.Name;
+                job.Schedule = d.Schedule;
+                job.Instruction = d.Instruction;
+                job.NextRunAt = next;
+                var done = job.State == JobState.Paused
+                    ? $"The job {d.Name} is changed. It stays paused until it's resumed."
+                    : $"The job {d.Name} is changed. Its next run is {NextRun(next, zone)}.";
+                return new JobPlan(null, "update", job, version, card, done);
+            }
+            case "pause":
+            {
+                // Narrows, so it asks nothing; JobChanges leaves a run under way as it is.
+                var version = job!.Version;
+                var (paused, refusal) = JobChanges.Pause(job, ctx.Speaker.Value, PausedWhy);
+                return refusal is not null ? JobPlan.Refused(refusal)
+                    : new JobPlan(null, "pause", paused, version, null, $"The job {job.Name} is paused. It won't run until it's resumed.");
+            }
+            case "resume":
+            {
+                var version = job!.Version;
+                var (resumed, refusal) = JobChanges.Resume(job, now);
+                if (refusal is not null) return JobPlan.Refused(refusal);
+                return new JobPlan(null, "resume", resumed, version, JobCard.Resume(job, JobTimes.NextThree(job.Schedule, zone, now), daily),
+                    $"The job {job.Name} is on again. Its next run is {NextRun(job.NextRunAt, zone)}.");
+            }
+            default:
+                return new JobPlan(null, "delete", job, job!.Version, JobCard.Delete(job), $"The job {job.Name} is deleted.");
+        }
+    }
+
+    private static string NextRun(DateTimeOffset? next, string zone) => next is { } at ? $"{JobCard.When(at, zone)} ({zone})" : "none: no time is left";
+
+    /// <summary>A job's definition as a create or an update gives it, checked.</summary>
+    private sealed record JobDefinition(string Name, JobSchedule Schedule, string Instruction);
+
+    /// <summary>
+    /// The name, the instruction and the schedule of a create or an update, each checked: a name of 1 to 80 characters on one line, an
+    /// instruction, neither holding a character nobody can see; then the schedule, read in <paramref name="zone"/> by <see cref="JobTimes.Parse"/>
+    /// (a <c>once</c> as a clock reading, whatever offset it carries). Both are kept trimmed, exactly as the card shows them.
+    /// </summary>
+    private static (JobDefinition? Definition, string? Refusal) Checked(JobArgs args, string zone, DateTimeOffset now)
+    {
+        var name = args.Name?.Trim() ?? "";
+        if (name.Length == 0) return (null, NoName);
+        if (Hidden(name, lineBreaks: false)) return (null, NameHidden);
+        if (name.EnumerateRunes().Count() > MaxNameChars) return (null, NameTooLong);
+
+        var instruction = args.Instruction?.Trim() ?? "";
+        if (instruction.Length == 0) return (null, NoInstruction);
+        if (Hidden(instruction, lineBreaks: true)) return (null, InstructionHidden);
+
+        DateTimeOffset? once = null;
+        if (!string.IsNullOrWhiteSpace(args.Once))
+        {
+            if (ClockReading(args.Once) is not { } reading) return (null, OnceUnreadable);
+            once = reading;
+        }
+        var (schedule, refusal) = JobTimes.Parse(args.Cron, once, zone, now);
+        return refusal is not null ? (null, refusal) : (new JobDefinition(name, schedule!, instruction), null);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="text"/> holds a character a card can't show: any format character (text-direction marks and isolates,
+    /// zero-width spaces and joiners, the byte-order mark, the soft hyphen), any Unicode tag character (assigned or not), and any control
+    /// character except, where <paramref name="lineBreaks"/> allows them, a tab and a line break.
+    /// </summary>
+    private static bool Hidden(string text, bool lineBreaks)
+    {
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (rune.Value is >= 0xE0000 and <= 0xE007F) return true;
+            switch (Rune.GetUnicodeCategory(rune))
+            {
+                case UnicodeCategory.Format:
+                    return true;
+                case UnicodeCategory.Control when !(lineBreaks && rune.Value is 0x09 or 0x0A or 0x0D):
+                    return true;
+                case UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator when !lineBreaks:
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The clock reading of a <c>once</c>: <c>2026-11-24T07:00</c>, with or without seconds (dropped: a job runs on the minute, and the
+    /// card shows minutes), and with any offset or <c>Z</c> ignored, since the time is on the owner's own clock in the owner's zone. The
+    /// result carries a zero offset, which <see cref="JobTimes.Parse"/> ignores as it reads the clock reading. Null for anything else.
+    /// </summary>
+    private static DateTimeOffset? ClockReading(string text)
+    {
+        if (OncePattern().Match(text.Trim()) is not { Success: true } m) return null;
+        int N(int group) => int.Parse(m.Groups[group].Value, CultureInfo.InvariantCulture);
+        try
+        {
+            return new DateTimeOffset(N(1), N(2), N(3), N(4), N(5), 0, TimeSpan.Zero);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
+    [GeneratedRegex(@"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d{1,7})?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?$")]
+    private static partial Regex OncePattern();
+
+    /// <summary>What a call would do: the action, the job as it would be stored (or deleted), the version it is written against, its card (null: it asks nothing), and its answer.</summary>
+    private sealed record JobPlan(string? Refusal, string Action = "", Job? Job = null, Guid Version = default, string? Card = null, string Done = "")
+    {
+        public static JobPlan Refused(string why) => new(why);
+    }
+
+    /// <summary>The call's arguments, every one text or absent; any other property is ignored.</summary>
+    private sealed record JobArgs(string Action, string? Id, string? Version, string? Name, string? Cron, string? Once, string? Instruction)
+    {
+        private static readonly string[] Actions = ["create", "update", "pause", "resume", "delete"];
+
+        public static (JobArgs? Args, string? Refusal) Read(string json)
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            string? bad = null;
+            string? Text(string field)
+            {
+                if (!root.TryGetProperty(field, out var value) || value.ValueKind == JsonValueKind.Null) return null;
+                if (value.ValueKind == JsonValueKind.String) return value.GetString();
+                bad ??= NotText(field);
+                return null;
+            }
+
+            var action = Text("action");
+            var args = new JobArgs(action ?? "", Text("id"), Text("version"), Text("name"), Text("cron"), Text("once"), Text("instruction"));
+            if (bad is not null) return (null, bad);
+            return Actions.Contains(args.Action, StringComparer.Ordinal) ? (args, null) : (null, ActionRule);
+        }
+    }
+}
