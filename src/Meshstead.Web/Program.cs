@@ -237,6 +237,9 @@ builder.Services.AddMarten(sp =>
         // Idiom deviation: a computed index on a DateTimeOffset, as ProviderCallRecord's above. The skill says use .Duplicate(); on
         // Marten 9.59.0 the computed index works (mt_immutable_timestamptz) and IndexUsageTests pins it.
         opts.Schema.For<Job>().Index(j => j.Owner).Index(j => new { j.State, j.NextRunAt }).UseOptimisticConcurrency(true);
+        // A person's jobs failing for a reason not their own (JobFailures): one row per owner and cause, every write version-checked, so
+        // of two runs that open or close one outage only one posts its notice.
+        opts.Schema.For<JobOutage>().Index(o => o.Owner).UseOptimisticConcurrency(true);
 
         // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
         opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.OrgId)

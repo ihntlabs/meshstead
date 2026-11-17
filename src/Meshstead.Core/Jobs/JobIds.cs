@@ -26,6 +26,12 @@ public static class JobIds
     /// <summary>The file a turn's check output is kept as.</summary>
     public static Guid CheckArtifactId(TurnId turn) => Derive($"job-check:{turn.Value:N}");
 
+    /// <summary>A person's outage with one agent, of one cause (<see cref="JobOutage"/>): one per owner, agent and cause.</summary>
+    public static Guid OutageId(Guid owner, string agent, string cause) => Derive($"job-outage:{owner:N}:{agent}:{cause}");
+
+    /// <summary>A notice a run posts about itself (<paramref name="kind"/> names which), so a retried write posts the same one.</summary>
+    public static Guid NoticeId(Guid runId, string kind) => Derive($"job-notice:{runId:N}:{kind}");
+
     private static Guid Derive(string name)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:{name}"));
