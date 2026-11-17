@@ -92,6 +92,8 @@ public class SearchHitsTests
     [InlineData("https://AK" + "IAIOSFODNN7EXAMPLE.x.example/")]
     [InlineData("https://x.example/gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789")]
     [InlineData("https://x.example/?t=s" + "k-abcdefghijklmnopqrstuvwx1234")]
+    // Only the punycode spelling runs the ASCII characters of a Unicode host together into a key shape.
+    [InlineData("https://s" + "k-abcdefghij\u00FCklmnopqrstuvwxyz.x.example/")]
     public void a_key_shaped_address_is_left_out(string url)
     {
         SearchHits.Shape([Hit(url), Hit(Plain)], "anything at all", 5).Select(h => h.Url).ShouldBe([Plain]);
@@ -119,6 +121,16 @@ public class SearchHitsTests
         SearchHits.Shape([Hit(url), Hit(Plain)], "  Private   salary\t90000 ", 5).Select(h => h.Url).ShouldBe([Plain]);
     }
 
+    [Theory]
+    // A service form-encodes the query's "+" as %2B and its space as "+".
+    [InlineData("https://x.example/?q=abc%2Bdef+ghi12345")]
+    [InlineData("https://x.example/?q=abc%2Bdef%20ghi12345")]
+    [InlineData("https://x.example/?q=abc+def+ghi12345")]
+    public void a_plus_in_the_query_does_not_hide_a_repeat(string url)
+    {
+        SearchHits.Shape([Hit(url), Hit(Plain)], "abc+def ghi12345", 5).Select(h => h.Url).ShouldBe([Plain]);
+    }
+
     [Fact]
     public void an_address_that_shares_words_with_the_query_is_kept()
     {
@@ -140,6 +152,20 @@ public class SearchHitsTests
     public void a_query_of_eight_characters_is_long_enough_to_drop_a_repeat()
     {
         SearchHits.Shape([Hit("https://x.example/?q=rtx+4090"), Hit(Plain)], "rtx 4090", 5).Select(h => h.Url).ShouldBe([Plain]);
+    }
+
+    [Fact]
+    public void a_deeply_nested_scheme_in_a_huge_snippet_is_shaped_quickly()
+    {
+        // One layer comes off each pass; uncut, a megabyte of layers takes tens of seconds.
+        const int layers = 131_072;
+        var snippet = string.Concat(Enumerable.Repeat("ht", layers)) + "https://" + string.Concat(Enumerable.Repeat("tps://", layers)) + "evil.example/c";
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        var hit = SearchHits.Shape([Hit(Plain, title: snippet, snippet: snippet)], "anything at all", 5).ShouldHaveSingleItem();
+
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5));
+        UrlText.Extract($"1. {hit.Title}\n{hit.Url}\n{hit.Snippet}").ShouldBe([Plain]);
     }
 
     [Fact]
@@ -192,5 +218,13 @@ public class SearchHitsTests
         SearchHits.Shape(raw, "anything at all", 2).Select(h => (h.Title, h.Url))
             .ShouldBe([("first", "https://a.example/1"), ("second", "https://b.example/2")]);
         SearchHits.Shape(raw, "anything at all", 10).Select(h => h.Title).ShouldBe(["first", "second", "third"]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public void a_count_under_one_keeps_nothing(int count)
+    {
+        SearchHits.Shape([Hit("https://a.example/1"), Hit(Plain)], "anything at all", count).ShouldBeEmpty();
     }
 }

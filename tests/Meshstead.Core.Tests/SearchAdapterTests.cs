@@ -34,6 +34,11 @@ public class SearchAdapterTests
         ]}
         """;
 
+    // One hit in each service's shape: either adapter reads it as one hit.
+    private const string BothShapes = """
+        {"results":[{"title":"t","url":"https://a.example/","content":"c"}],"web":{"results":[{"title":"t","url":"https://a.example/","description":"c"}]}}
+        """;
+
     [Fact]
     public async Task brave_sends_exactly_the_query_count_key_accept_and_user_agent()
     {
@@ -156,7 +161,8 @@ public class SearchAdapterTests
             "wrong shape" => SearchStub.Json("""["a","b"]"""),
             "results not a list" => SearchStub.Json(kind == "brave" ? """{"web":{"results":{"a":1}}}""" : """{"results":"a"}"""),
             "no results" => SearchStub.Json("""{"query":"x"}"""),
-            _ => SearchStub.Status((HttpStatusCode)int.Parse(answer), "{}"),
+            // A body either adapter would read as a hit, so a row fails if its status is not honoured.
+            _ => SearchStub.Status((HttpStatusCode)int.Parse(answer), BothShapes),
         };
 
         var result = await SearchAsync(kind, stub);
@@ -170,9 +176,8 @@ public class SearchAdapterTests
     [InlineData("searxng")]
     public async Task an_answer_over_a_megabyte_decompressed_is_unreadable(string kind)
     {
-        // Results, then white space: JSON that reads perfectly well if it is read to its end.
-        var json = "{\"results\":[{\"title\":\"t\",\"url\":\"https://a.example/\",\"content\":\"c\"}],\"web\":{\"results\":[{\"title\":\"t\",\"url\":\"https://a.example/\",\"description\":\"c\"}]}"
-                   + new string(' ', 1_100_000) + "}";
+        // Results, then white space after the closing brace: JSON that reads perfectly well from its first megabyte alone.
+        var json = BothShapes + new string(' ', 1_100_000);
         var stub = SearchStub.Gzip(json, out var wireBytes);
         wireBytes.ShouldBeLessThan(1024 * 1024 / 100, "the body is small on the wire; only its decompressed size is over the cap");
 
@@ -187,8 +192,7 @@ public class SearchAdapterTests
     [InlineData("searxng")]
     public async Task a_compressed_answer_under_a_megabyte_is_read(string kind)
     {
-        var json = "{\"results\":[{\"title\":\"t\",\"url\":\"https://a.example/\",\"content\":\"c\"}],\"web\":{\"results\":[{\"title\":\"t\",\"url\":\"https://a.example/\",\"description\":\"c\"}]}"
-                   + new string(' ', 1_000_000) + "}";
+        var json = BothShapes + new string(' ', 1_000_000);
 
         var answer = await SearchAsync(kind, SearchStub.Gzip(json, out _));
 
