@@ -6,8 +6,9 @@ namespace Meshstead.Tools;
 /// <summary>
 /// What a job's card says (scheduling design §3): the server's own words, written from the definition the tool parsed, so what the owner
 /// approves is exactly what is stored. A card names the job, its schedule in words with the next three runs in the owner's zone, where it
-/// posts and its daily budget, and ends with the instruction, in full, as the last thing on it: free text the model wrote never comes
-/// before the card's own lines. Pure: the caller gives the times and the budget.
+/// posts and its daily budget, and ends with the instruction, in full, as the last thing on it. The only free text before the card's own
+/// lines is the job's name (one visible line of at most 80 characters, which leads each line that names it); the instruction, of any
+/// length up to its limit, never is. Pure: the caller gives the times and the budget.
 /// </summary>
 public static class JobCard
 {
@@ -52,9 +53,13 @@ public static class JobCard
     /// <summary>A time as the card and the tools' answers show it, on the clock of <paramref name="zone"/>: <c>25 Nov 2030 at 8:00</c>.</summary>
     public static string When(DateTimeOffset at, string zone)
     {
-        var local = TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var tz) ? TimeZoneInfo.ConvertTime(at, tz) : at;
+        var local = Local(at, zone);
         return $"{local.ToString("d MMM yyyy", CultureInfo.InvariantCulture)} at {local.Hour}:{local.Minute:00}";
     }
+
+    /// <summary><paramref name="at"/> on the clock of <paramref name="zone"/> (as it is, for a zone this host doesn't know).</summary>
+    internal static DateTimeOffset Local(DateTimeOffset at, string zone) =>
+        TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var tz) ? TimeZoneInfo.ConvertTime(at, tz) : at;
 
     private const string NoInstruction = "posts what its check finds, with no model";
 

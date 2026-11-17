@@ -45,7 +45,7 @@ public sealed class JobsListTool : ITool
         version = j.Version.ToString(),
         name = j.Name,
         cron = j.Schedule.Cron,
-        once = j.Schedule.Once is { } at ? Local(at, j.TimeZone).ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture) : null,
+        once = j.Schedule.Once is { } at ? JobCard.Local(at, j.TimeZone).ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture) : null,
         instruction = j.Instruction,
         schedule = JobTimes.Describe(j.Schedule, j.TimeZone),
         state = j.State.ToString().ToLowerInvariant(),
@@ -53,7 +53,4 @@ public sealed class JobsListTool : ITool
         next_run = j.State == JobState.On && j.NextRunAt is { } next ? JobCard.When(next, j.TimeZone) : null,
         last_run = j.Last is { } last ? new { at = JobCard.When(last.RanAt, j.TimeZone), outcome = last.Outcome } : null,
     };
-
-    private static DateTimeOffset Local(DateTimeOffset at, string zone) =>
-        TimeZoneInfo.TryFindSystemTimeZoneById(zone, out var tz) ? TimeZoneInfo.ConvertTime(at, tz) : at;
 }
