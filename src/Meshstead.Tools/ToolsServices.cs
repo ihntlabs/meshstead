@@ -12,8 +12,9 @@ public static class ToolsServices
     /// built from every <see cref="ITool"/> registered with the container. Tools are singletons and keep no scoped
     /// service; each call hands them the scope of the message being handled.
     /// Also registers the built-in tools, <c>current_time</c> and <c>web_fetch</c>, with what <c>web_fetch</c> needs:
-    /// its settings from <c>Meshstead:Tools:WebFetch</c>, DNS lookups, its guarded transport, and the sandbox token as
-    /// one of the secrets it won't send (<see cref="SandboxTokenSecret"/>). And the list tools
+    /// its settings from <c>Meshstead:Tools:WebFetch</c>, DNS lookups, its guarded transport, and the sandbox token and the orgs' search
+    /// keys as secrets it won't send (<see cref="SandboxTokenSecret"/>, <see cref="SearchKeySecret"/>, which needs an
+    /// <see cref="Meshstead.Secrets.ISecretProtector"/> and a Marten store from the host). And the list tools
     /// (<c>list_read</c>, <c>list_add</c>, <c>list_done</c>, <c>list_clear</c>) with their <see cref="ListStore"/>, scoped,
     /// which needs a Marten session and an <see cref="Meshstead.Orgs.IOrgSnapshotSource"/> from the host. And
     /// <c>artifact_read</c>, always, with its <see cref="ArtifactStore"/>, scoped, where a result too long for the prompt is kept. And
@@ -36,6 +37,8 @@ public static class ToolsServices
         services.TryAddSingleton<IWebFetchTransport, WebFetchTransport>();
         // web_fetch refuses an address carrying any secret a registered IKnownSecrets holds; the host adds its own.
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SandboxTokenSecret>();
+        // The orgs' search keys: the agent scrubs them from every call's arguments too, as it does every held secret.
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SearchKeySecret>();
         services.AddSingleton<ITool, CurrentTimeTool>();
         services.AddSingleton<ITool, WebFetchTool>();
         // A job's check fetches with web_fetch's own path (RunCheckHandler takes it by its type), and job_manage checks a check's addresses with it.

@@ -1,5 +1,6 @@
 using ArchUnitNET.Domain.Extensions;
 using ArchUnitNET.xUnitV3;
+using Meshstead.Search;
 using Meshstead.Tools;
 using static ArchUnitNET.Fluent.ArchRuleDefinition;
 
@@ -10,7 +11,8 @@ public class ToolsModuleTests
     private const string ToolsAssembly = "Meshstead.Tools";
 
     // The documents the tools module owns. People, orgs and rooms reach it as an OrgSnapshot.
-    private static readonly Type[] OwnDocuments = [typeof(Artifact), typeof(SharedList), typeof(ToolRun), typeof(WorkspaceTaint), typeof(WorkspaceCheckpoint)];
+    private static readonly Type[] OwnDocuments = [typeof(Artifact), typeof(SharedList), typeof(ToolRun), typeof(WorkspaceTaint), typeof(WorkspaceCheckpoint),
+        typeof(SearchSetting)];
 
     private const string AnotherModulesNamespaces = @"^Meshstead\.(Rooms|Agents|Turns|Providers|Addressing)(\..*)?$";
 
@@ -32,7 +34,7 @@ public class ToolsModuleTests
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint); people, orgs and rooms reach it as an OrgSnapshot. Offending reads:\n");
+        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint, WorkspaceCheckpoint, SearchSetting); people, orgs and rooms reach it as an OrgSnapshot. Offending reads:\n");
     }
 
     [Fact]

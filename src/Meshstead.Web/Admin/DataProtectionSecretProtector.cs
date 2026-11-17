@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.DataProtection;
-using Meshstead.Providers;
+using Meshstead.Secrets;
 
 namespace Meshstead.Web.Admin;
 

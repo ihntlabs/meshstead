@@ -3,6 +3,7 @@ using System.Text.Json;
 using Marten;
 using Meshstead.Messages;
 using Meshstead.Providers;
+using Meshstead.Secrets;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Wolverine.Tracking;

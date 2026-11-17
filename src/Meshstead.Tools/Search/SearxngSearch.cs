@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meshstead.Search;
 
 namespace Meshstead.Tools;
 
@@ -9,9 +10,8 @@ namespace Meshstead.Tools;
 /// </summary>
 public sealed class SearxngSearch : ISearchProvider
 {
-    public const string KindName = "searxng";
-
-    public string Kind => KindName;
+    /// <summary>The kind is named once, on the setting that chooses it (<see cref="SearchSetting.Searxng"/>).</summary>
+    public string Kind => SearchSetting.Searxng;
 
     public async Task<SearchAnswer> SearchAsync(string query, int count, SearchAccess access, HttpMessageInvoker http, CancellationToken ct)
     {

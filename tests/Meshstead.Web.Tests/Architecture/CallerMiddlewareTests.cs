@@ -307,6 +307,11 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/jobs/{jobId}/run",                      // RunJobNowEndpoint
         "PUT /api/admin/jobs-paused",                      // PutJobsPausedEndpoint
 
+        // Web search Task 2 (the org's search setting; written with the middleware from the start): both routes take the caller in their
+        // loader, which loads the caller's org's setting.
+        "GET /api/admin/search",                           // AdminSearchEndpoint
+        "PUT /api/admin/search",                           // PutSearchEndpoint
+
         // Task 1.3, Auth/Setup (every endpoint file in Meshstead.Web/Auth and Meshstead.Web/Setup): the files' routes by intent. Only
         // GET /api/me is signed in. The other seven are [AllowAnonymous] (sign-out, the two passkey sign-in and two registration routes,
         // the setup and its status): nobody is signed in to load, so they take no caller and the middleware is on none of them.
