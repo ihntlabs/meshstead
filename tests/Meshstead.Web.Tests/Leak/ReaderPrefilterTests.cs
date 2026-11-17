@@ -258,59 +258,6 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         await session.SaveChangesAsync();
     }
 
-    private const string MessageTable = "mt_doc_messagerecord";
-
-    [Fact]
-    public async Task counting_many_threads_messages_is_one_query()
-    {
-        var fam = await f.FamilyAsync();
-        var two = await f.StartThreadAsync(fam.Jeff, fam.G, "Two");
-        var none = await f.StartThreadAsync(fam.Jeff, fam.G, "None");
-        var five = await f.StartThreadAsync(fam.Jeff, fam.G, "Five");
-        var notAsked = await f.StartThreadAsync(fam.Jeff, fam.G, "Not asked about");
-        await SeedAsync(two, fam.Jeff, [new("a"), new("b")]);
-        await SeedAsync(five, fam.Jeff, Enumerable.Range(0, 5).Select(i => new Seed($"m{i}")).ToList());
-        await SeedAsync(notAsked, fam.Jeff, [new("x"), new("y"), new("z")]);
-        var unknown = Guid.NewGuid();
-
-        var counter = new QueryCounter();
-        await using var session = f.Query();
-        session.Logger = counter;
-        var counts = await new MartenConversationReader(session).CountMessagesAsync([two, none, five, unknown], default);
-
-        // A thread with no message, and an id that is no thread, read 0; a thread that was not asked about is not in the answer.
-        counts.ShouldBe(new Dictionary<Guid, int> { [two] = 2, [none] = 0, [five] = 5, [unknown] = 0 }, ignoreOrder: true);
-        counter.Commands.ShouldBe(1, "one query for all of them, not one each");
-        counter.StatementsTouching(MessageTable).ShouldBe(1);
-        // The database does the counting: a query that loaded the messages and counted them here is one query too.
-        counter.Texts.Single().ShouldContain("group by", Case.Insensitive);
-    }
-
-    [Fact]
-    public async Task counting_the_messages_of_no_threads_asks_the_database_nothing()
-    {
-        var counter = new QueryCounter();
-        await using var session = f.Query();
-        session.Logger = counter;
-
-        var counts = await new MartenConversationReader(session).CountMessagesAsync([], default);
-
-        counts.ShouldBeEmpty();
-        counter.Commands.ShouldBe(0);
-    }
-
-    [Fact]
-    public async Task a_thread_named_twice_is_counted_once()
-    {
-        var fam = await f.FamilyAsync();
-        await SeedAsync(fam.GThread, fam.Jeff, [new("a"), new("b"), new("c")]);
-
-        await using var session = f.Query();
-        var counts = await new MartenConversationReader(session).CountMessagesAsync([fam.GThread, fam.GThread], default);
-
-        counts.ShouldBe(new Dictionary<Guid, int> { [fam.GThread] = 3 });
-    }
-
     private sealed record Seed(string Text, string? Scope = null, Guid[]? SharedWith = null, string[]? Tags = null, bool GuestVisible = false);
 
     /// <summary>Test-only: appends MessagePosted events straight to the thread stream in one session.</summary>

@@ -9,8 +9,11 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Lifecycle;
 
-/// <summary>A chat as an admin who may not be in its room picks it: no title, nothing it says, only when, who and how many.</summary>
-public sealed record AdminThreadRow(Guid Id, DateTimeOffset StartedAt, Guid? StartedBy, int Messages);
+/// <summary>
+/// A chat as an admin who may not be in its room picks it: its id and when it started. No title, nothing it says, no starter and no
+/// count of its messages (spec invariant 8: an admin answer carries no content and no figure per chat).
+/// </summary>
+public sealed record AdminThreadRow(Guid Id, DateTimeOffset StartedAt);
 
 public static class AdminRoomThreadsEndpoint
 {
@@ -25,24 +28,17 @@ public static class AdminRoomThreadsEndpoint
         session.ManagedAsync(roomId, caller, ct);
 
     /// <summary>
-    /// A shared room's open chats, newest first, for an admin of its org whether or not they are in it. No title: an admin
-    /// picks a chat to delete without reading it. The messages of all of them are counted in one query.
+    /// A shared room's open chats, newest first, for an admin of its org whether or not they are in it: each one's id and start time,
+    /// from one read of the chats. No title: an admin picks a chat to delete without reading it.
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/rooms/{roomId}/threads")]
-    public static async Task<IReadOnlyList<AdminThreadRow>> Get([NotBody] Room room, IQuerySession session, IConversationReader reader,
-        CancellationToken ct)
+    public static async Task<IReadOnlyList<AdminThreadRow>> Get([NotBody] Room room, IQuerySession session, CancellationToken ct)
     {
         var threads = await session.Query<ConversationThread>()
             .Where(t => t.RoomId == room.Id && t.ClosedAt == null)
             .OrderByDescending(t => t.StartedAt)
             .ToListAsync(ct);
-        var counts = await reader.CountMessagesAsync([.. threads.Select(t => t.Id)], ct);
-        var rows = new List<AdminThreadRow>(threads.Count);
-        // The starter stays a read per chat, but only for a chat stored before the snapshot held it: ThreadStarter.OfAsync
-        // reads the stream's first event only then, and a snapshot that has StartedBy costs nothing.
-        foreach (var t in threads)
-            rows.Add(new AdminThreadRow(t.Id, t.StartedAt, await ThreadStarter.OfAsync(session, t, ct), counts[t.Id]));
-        return rows;
+        return [.. threads.Select(t => new AdminThreadRow(t.Id, t.StartedAt))];
     }
 }

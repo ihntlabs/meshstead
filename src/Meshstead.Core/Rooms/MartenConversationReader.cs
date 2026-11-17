@@ -18,22 +18,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     public Task<int> CountMessagesAsync(Guid threadId, CancellationToken ct) =>
         session.Query<MessageRecord>().CountAsync(m => m.ThreadId == threadId, ct);
 
-    public async Task<IReadOnlyDictionary<Guid, int>> CountMessagesAsync(IReadOnlyCollection<Guid> threadIds, CancellationToken ct)
-    {
-        var ids = threadIds.Distinct().ToArray();
-        var counts = ids.ToDictionary(id => id, _ => 0);
-        if (ids.Length == 0) return counts;
-
-        // One grouped query for all of them: a thread with no message has no group, so it keeps the 0 it started with.
-        var groups = await session.Query<MessageRecord>()
-            .Where(m => m.ThreadId.IsOneOf(ids))
-            .GroupBy(m => m.ThreadId)
-            .Select(g => new { ThreadId = g.Key, Count = g.Count() })
-            .ToListAsync(ct);
-        foreach (var g in groups) counts[g.ThreadId] = g.Count;
-        return counts;
-    }
-
     public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct) =>
         ReadAfterAsync(thread, audience, org, last, after: null, ct);
 

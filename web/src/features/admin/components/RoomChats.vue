@@ -6,18 +6,17 @@ import { toast } from 'vue-sonner'
 import { deleteThread, threadDownloadUrl, threadLoss } from '@/features/chat/api'
 import DeleteDialog from '@/features/chat/components/DeleteDialog.vue'
 import { useChat } from '@/features/chat/store'
-import type { PersonSummary, Room } from '@/features/chat/types'
+import type { Room } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { listAdminRoomThreads } from '../api'
 
 /**
- * One room's open chats for an admin, who may not be in the room: when each started, who started it and how many messages it
- * holds. There is no title, because the server sends none; an admin picks a chat to delete without reading it. Read only once
- * the list is opened.
+ * One room's open chats for an admin, who may not be in the room: when each started. There is no title, no person and no count,
+ * because the server sends none; an admin picks a chat to delete without reading it. Read only once the list is opened.
  */
-const props = defineProps<{ room: Room; people: PersonSummary[] }>()
+const props = defineProps<{ room: Room }>()
 const chat = useChat()
 const queryClient = useQueryClient()
 
@@ -32,9 +31,12 @@ const threads = useQuery({
 })
 
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
-const starter = (id: string | null) => (id ? (props.people.find((p) => p.id === id)?.displayName ?? 'Someone') : 'Someone')
-const line = (t: { startedAt: string; startedBy: string | null; messages: number }) =>
-  `Started ${day.format(new Date(t.startedAt))} by ${starter(t.startedBy)}, ${t.messages} ${t.messages === 1 ? 'message' : 'messages'}`
+/** The time in the viewer's zone, so that two chats of one day can be told apart. */
+const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
+const line = (t: { startedAt: string }) => {
+  const at = new Date(t.startedAt)
+  return `Started ${day.format(at)}, ${clock.format(at)}`
+}
 
 // The chat whose delete is being asked about. What deleting it would lose is read only while the question is open; a 404 is the
 // server declining to count for an admin who is not in the room, which is no counts (null) and not a failed read.
