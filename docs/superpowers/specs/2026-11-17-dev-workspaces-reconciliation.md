@@ -872,6 +872,11 @@ tier throughout; undo 121-122 (C3.2) and 140-144 (C10: decided 2 is reversed unt
 (C6.5).
 
 **Status, 2026-11-18:** the "first, before E1" edits to egress are made (egress revision 3, each marked with its conflict), and E1
-is planned in `docs/superpowers/plans/2026-11-18-egress-e1.md`. The plan departs from this document in one place. C1.3
-removes `egress.sock` when network goes off. The plan keeps the socket and has the core refuse at once instead, which fails as
-fast. The edits to dev and undo listed above are still to be made, before D1 is planned.
+is planned in `docs/superpowers/plans/2026-11-18-egress-e1.md`. The plan departs from C1.3 in two places, both listed in
+egress's top block, items (d) and (e):
+- C1.3 removes `egress.sock` when network goes off. The plan keeps the socket and has the core refuse at once instead, which
+  fails as fast.
+- C1.3 has the service refuse a workspace's connections. In the plan only the core decides, and the service forwards.
+
+Also, from the plan's revision 2: a shared room is off whatever its member count, so the second-person cut is gone. The edits
+to dev and undo listed above are still to be made, before D1 is planned.

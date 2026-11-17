@@ -17,18 +17,33 @@ list). Each is marked **[E1 plan]** where it lands; each is a default the owner 
   is on, decision 1 holds as written.
 - (b) **The forwarder is the container's own command.** A killed forwarder ends the container, and the next command gets a new
   one. This replaces "restarts it before a command" in §1 item 2.
-- (c) **E1 ships in two milestones.** M1 is `CONNECT` to port 443, from workspaces that serve one person. M2 adds plain HTTP,
-  every port but 25, the room switch and the footer.
+- (c) **E1 ships in two milestones.** ~~M1 is `CONNECT` to port 443, from workspaces that serve one person.~~ M1 is
+  `CONNECT` to port 443, **in private chats only** (revision 2 of the plan: a shared room is off whatever its member count or
+  workspace key). M2 adds plain HTTP, every port but 25, and the room switch. The footer is deferred (item g).
 - (d) **The socket stays while its container lives.** Network off is the core's immediate refusal. recon C1.3's reason for
-  removing the file, that tools should fail fast, is still met: the refusal is just as fast.
+  removing the file, that tools should fail fast, is still met: the refusal is just as fast. **The cost:** from the deploy,
+  with the switch off, every workspace's code can reach the sandbox's parser and the core's listener. Both read a bounded
+  head, cap the attempt rate per workspace, and refuse before any lookup or database read.
+- (e) **The service no longer refuses on a toggle.** recon C1.3 has "the service refuses that workspace key's connections".
+  In the plan the sandbox service forwards every request head to the core, and only the core decides (one decision, one
+  place). The service only frames, caps attempts, and turns the core's code into a `403`.
+- (f) **No cut when "an unset room gains a second person".** A shared room is off whatever its member count, so there is
+  nothing to cut. The relay rule's clause and its test are struck below.
+- (g) **The log follows §4** (one line per host, port and verdict per command, with a count and bytes). Refusals made with
+  no command running are counted, at most one line a minute per workspace. Revision 1 of the plan had a line per connection.
+- (h) **The live switch stays off until H6 or undo M1's free-space floor exists** (the owner's dial; the recommended
+  default). The footer (§4) and the load check (§5 verify 7) are deferred until then.
+- (i) **A result is "from outside" when its command had at least one allowed connection.** It is carried by slice 2's
+  `ToolResult.FromOutside` → `StepCall.Outside`, which `ToolSends.ReadOutside` reads (§4).
 
 ## What it gives people
 
 Code the agent writes and runs in its workspace uses the internet as it would on a laptop: `pip install`,
 `npm install`, `git clone https://…`, downloading a dataset, a script calling a public API, a webhook or a keyless
 search endpoint (Hermes scripts that do this run unchanged), `curl` a page and process it in one command. No card per
-request, no throttle. On by default in private chats and any workspace one person uses, **[E1 plan (a)]** once an admin has
-turned workspace network on for the org (it is off on a new install). When the agent needs a
+request, no throttle. On by default in private chats ~~and any workspace one person uses~~, **[E1 plan (a), (c)]** once an
+admin has turned workspace network on for the org (it is off on a new install). A shared room is off even with one person in
+it, until an admin turns that room on. When the agent needs a
 machine on the local network (a NAS, a printer), it asks, and an admin approves that host and port in Settings →
 Network. This replaces the M1c-1 ruling "no network inside workspaces until M1c-3".
 
@@ -38,7 +53,11 @@ Each is **Decided (default; Jeff can override)**, under his rules: the owner's o
 floors only for other people's privacy and for secrets, usability counts as much as security.
 
 1. **Public internet on, no card, no throttle** for private chats and one-person workspaces (Jeff's ruling).
-2. **A room with more than one person starts sealed**: unset means "on only while the room has one person". An admin
+   **[E1 plan (c)]** "One-person workspaces" means private chats: a shared room with one person in it is still a room
+   (authority and audience §3.2), so its workspace follows decision 2.
+2. ~~**A room with more than one person starts sealed**: unset means "on only while the room has one person".~~
+   **[E1 plan (c)]** **A shared room starts sealed, whatever its member count**, and whichever workspace its turns use (a
+   turn that speaks to one person runs in that person's workspace, `ListStore.cs:38-39`). An admin
    turns it on per room after a fixed acknowledgement: "An agent in this room that reads a hostile page could send
    this room's messages and files, including other members' words, anywhere on the internet." It matches approval
    modes §3 item 2 (the shared-room send floor). Host-side `web_fetch` still works there.
@@ -46,8 +65,9 @@ floors only for other people's privacy and for secrets, usability counts as much
    the room becomes dev with network off, and installs say why. It is the floor for other people's words, so it stays fixed.
    **[recon C2.3; Q3, decided yes]** From D3, when declared servers exist, the acknowledgement adds: "A server the agent leaves
    running keeps that way out open between its commands."
-   **[E1 plan (a)]** Turning a room on also takes a fresh passkey (E1 M2). A turn that speaks to one person runs in that person's
-   workspace (`Workspaces.For`), so a room's workspace always serves more than one person, and "unset" means off.
+   **[E1 plan (a)]** Turning a room on also takes a fresh passkey (E1 M2). ~~A turn that speaks to one person runs in that
+   person's workspace (`Workspaces.For`), so a room's workspace always serves more than one person, and "unset" means off.~~
+   (Withdrawn in plan revision 2: the floor is the room's kind, read when a command's window opens, not the workspace key.)
 3. **One org switch** (admin, ~~on by default~~ **[E1 plan (a)]** off by default, turned on with a fresh passkey and the
    acknowledgement on Admin → Sandbox) turns workspace internet off everywhere.
 4. **LAN: one org list of host and port**, for the sandbox and (from E2) `web_fetch`. The model's request becomes a
@@ -61,7 +81,8 @@ floors only for other people's privacy and for secrets, usability counts as much
 
 ## 1. How it works: one guarded path out
 
-The container keeps `--network none` (`SealFlags.cs:61`); the seal's network check (`SealFlags.cs:95`) is unchanged.
+The container keeps `--network none` (`SealFlags.cs:66` on 74af7f2; ~~`:61`~~); the seal's network check (`SealFlags.cs:100`;
+~~`:95`~~) is unchanged.
 1. The sandbox service makes `<egress dir>/<key>/egress.sock` on a host directory beside, never inside, the one with
    `podman.sock`: parent 0700 (the sandbox user), `<key>` 0755, socket 0666. ~~A networked container mounts only its
    own `<key>` directory, read-only, at `/run/meshstead`.~~ **[recon C1.3]** Every workspace container (the workspace
@@ -118,8 +139,8 @@ The core resolves each name once and dials the checked address; a redirect is a 
   `web_fetch` reaches the sandbox without an admin's new decision. The caller supplies the wording (today it says
   "web_fetch"), and every refusal is one message, "on the local network or a special address".
 - **Protecting the core, not throttling:** at most 64 open connections per workspace, 10 s to connect, 120 s idle.
-  **Only while a command runs:** relays are cut when the last in-flight command ends, a room's toggle goes off or an
-  unset room gains a second person, or the org switch goes off; ~~the container reseals at its next command~~.
+  **Only while a command runs:** relays are cut when the last in-flight command ends, a room's toggle goes off ~~or an
+  unset room gains a second person~~ (**[E1 plan (f)]**), or the org switch goes off; ~~the container reseals at its next command~~.
   **[recon C1.3]** Network off means one thing: the core refuses that workspace's connections and has cut its relays. No
   container is recreated for a toggle. The socket file's presence is never the control: a leftover file does not mean on, and
   the seal cannot see it. The reconciliation also removes `egress.sock`, so tools fail fast (H4: `FileNotFoundError` at
@@ -146,7 +167,9 @@ The core resolves each name once and dials the checked address; a redirect is a 
   machinery gets no special case.
 - `web_fetch` moves to the list; the core warns at start naming ignored `AllowHosts` entries, and the README has an
   upgrade note. A public page redirecting `web_fetch` to a listed host (GET) is accepted, as scheduling §5 says today.
-- E2 builds the passkey step-up endpoint (none on `origin/dev`) unless approval modes Y2's is on `dev` by then.
+- ~~E2 builds the passkey step-up endpoint (none on `origin/dev`) unless approval modes Y2's is on `dev` by then.~~
+  **[E1 plan (a)]** E1 builds the step-up (a fresh-passkey proof for one named purpose, good once, for five minutes); E2
+  reuses it with a purpose of its own.
 
 ## 4. How it fits existing rules
 
@@ -164,7 +187,8 @@ The core resolves each name once and dials the checked address; a redirect is a 
   key off `BringsOutsideContent` (`ToolSends.cs:51-56`), which `terminal` and `execute_code` don't set. A completed
   step carries its egress summary. **Attribution:** every allowed connection on the socket while commands are in
   flight counts for every command then in flight. `ReadOutside` also counts a done call with an allowed connection
-  (a refused one doesn't), so the skill-save gate (a refusal on `origin/dev`, a card once 791f5fb lands) and the
+  (a refused one doesn't; **[E1 plan (i)]** through slice 2's `FromOutside` flag, not a stored egress summary), so the
+  skill-save gate (a refusal on `origin/dev`, a card once 791f5fb lands) and the
   `job_manage` refusal hold.
 - **The gap, honestly:** a later turn reading a file an earlier one downloaded is not marked, a gap wider than today's
   (`web_fetch`, `write_file`): every `git clone` or `curl -O` leaves outside text (a README). Accepted for E1; once
@@ -180,9 +204,11 @@ The core resolves each name once and dials the checked address; a redirect is a 
   previews.
 - **Where a person sees it.** The web shows no step list today (approval modes §2), so a finished turn whose commands
   used the network gets one footer line under its reply, from the step records: "Network: pypi.org ↓ 3.1 MB ·
-  10.0.0.11:5432 refused". The model sees that line at the end of the command's result. Log: one line per
-  workspace, host, port and verdict per command, with a count and bytes each way; never a path, header or content.
-- **The prompt head** (`PlatformPrompt.cs:153-155`): one change, folded with the other pending head sentences (one
+  10.0.0.11:5432 refused" (**[E1 plan (h)]** deferred until H6 or the floor). The model sees that line at the end of the
+  command's result (**[E1 plan]** always, as its last line, "Network: no connections." when there were none). Log: one line per
+  workspace, host, port and verdict per command, with a count and bytes each way; never a path, header or content
+  (**[E1 plan (g)]**; a name that carries a known secret is never written, not even here).
+- **The prompt head** (`PlatformPrompt.cs:153-155`; now `:160-163`): one change, folded with the other pending head sentences (one
   cache miss), true in E1 and E2: "Your workspace tools run in an isolated Linux workspace kept for this person or
   room; files there persist between conversations. Commands can reach the public internet through a proxy (curl,
   pip, git over https) unless network is off for this workspace. Nothing else works: no ssh, ping or raw sockets, and
@@ -200,10 +226,11 @@ The core resolves each name once and dials the checked address; a redirect is a 
 
 - **E1: public internet.** Socket, forwarder, relay, the core's listener; the connector floor and empty sandbox allow
   set; IPv4 only; port 25; one request per plain-HTTP connection; the ceiling; the networked profile and seal; the
-  org switch, room toggles and multi-person default (audit, notice); attribution, `ReadOutside`, the footer; cutting
+  org switch, room toggles and multi-person default (audit, ~~notice~~ **[E1 plan]** no push notice: no channel for one
+  exists, and Admin → Sandbox shows who turned it on and when); attribution, `ReadOutside`, the footer; cutting
   relays; the prompt head; token, directory and `MESHSTEAD_HOST_ADDRESSES` in compose and README; §7's startup-file
   rule. §7's invisible-character strip needs no network and may ship before E1. **[E1 plan (c)]** Built in two milestones:
-  M1, `CONNECT` to port 443 from workspaces that serve one person; M2, the rest of this bullet.
+  M1, `CONNECT` to port 443 in private chats; M2, the rest of this bullet. The footer waits for H6 or the floor (h).
 - **E2: the LAN list.** Pending entries, Settings → Network with the passkey, the host flag, the address pin,
   `request_lan_host`, `web_fetch` on the list.
 - **Deferred:** IPv6 (record the host's on-link prefixes as LAN) · the "downloaded" bit · ssh for git · UDP, QUIC · disk
@@ -222,8 +249,8 @@ The core resolves each name once and dials the checked address; a redirect is a 
   `a_web_fetch_allow_host_does_not_reach_the_sandbox` (control: `web_fetch` still reaches it).
 - `a_container_mounting_another_workspaces_socket_is_replaced`, rows: the whole egress directory, a read-write mount,
   the Podman socket directory.
-- `an_open_tunnel_is_cut_when_the_last_command_ends` / `…_the_org_switch_goes_off` / `…_the_room_gains_a_second_person`,
-  each holding a tunnel open across the boundary (control: before it, bytes flow).
+- `an_open_tunnel_is_cut_when_the_last_command_ends` / `…_the_org_switch_goes_off` / ~~`…_the_room_gains_a_second_person`~~
+  (**[E1 plan (f)]**), each holding a tunnel open across the boundary (control: before it, bytes flow).
 - `a_download_started_by_an_earlier_commands_leftover_marks_the_command_it_lands_in`;
   `a_turn_that_curled_a_page_gets_the_skill_save_gate` (named for `dev`'s behaviour then; control: no allowed connection).
 - `a_second_plain_http_request_on_one_connection_is_not_sent_to_the_first_host`; `a_wrong_or_missing_egress_token_is_refused`;
@@ -235,7 +262,9 @@ The core resolves each name once and dials the checked address; a redirect is a 
   unchanged, an entry is pending); `a_member_cannot_approve_an_entry`, `a_demoted_admin_cannot_approve_an_entry` (at the
   endpoint); `approving_without_a_fresh_passkey_fails`.
 
-**Verify on APPSVR2 before building** (throwaway prefix, never the running stack):
+**Verify on APPSVR2 before building** (throwaway prefix, never the running stack). **Status (2026-11-18):** items 1-4 have
+run (recon DP6 and H4), and item 6's reads have run (recon H5). Item 5 is the E1 plan's Task 16 (optional, owner go). Item 7
+is Task 16's load half, deferred until H6 or the floor (h).
 1. Podman 5.7 under AppArmor: 10001 in a sealed container can `connect()` through the read-only bind; the service (in
    Docker, as `MESHSTEAD_SANDBOX_UID`) can re-create the socket and the container sees the new one.
 2. Modes 0700/0755/0666 work; another host user can't reach a socket. 3. Podman 5.7's inspect of that bind
@@ -291,7 +320,9 @@ In a networked workspace, an agent talked into it by a hostile page can, with no
   started from a server lasts that long. Its connections count for the next command in that workspace, so the footer
   and `ReadOutside` see them.
 
-A room with more than one person carries this only after an admin turned it on with the acknowledgement.
+~~A room with more than one person carries this only after an admin turned it on with the acknowledgement.~~
+**[E1 plan (c)]** A shared room, whatever its member count, carries this only after an admin turned it on with the
+acknowledgement.
 
 ## What can we delete?
 
