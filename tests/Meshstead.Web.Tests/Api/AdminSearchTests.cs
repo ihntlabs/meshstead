@@ -209,6 +209,10 @@ public class AdminSearchTests(MeshsteadFixture f) : IAsyncLifetime
         { "brave", null, null, "Brave needs an API key." },
         { "brave", null, "  ", "Brave needs an API key." },
         { "brave", null, "1234567", "A key is at least 8 characters." },
+        { "brave", null, "test key 444555666", KeyCharacters },
+        { "brave", null, "test-key\t444555666", KeyCharacters },
+        { "brave", null, "test-key\u00a0444555666", KeyCharacters },
+        { "brave", null, "test-key-\u00e9-444555666", KeyCharacters },
         { "searxng", null, null, AddressSentence },
         { "searxng", "  ", null, AddressSentence },
         { "searxng", "searxng:8080", null, AddressSentence },
@@ -220,6 +224,8 @@ public class AdminSearchTests(MeshsteadFixture f) : IAsyncLifetime
         { "searxng", "http://name@searxng:8080", null, AddressSentence },
         { "searxng", "http://@searxng:8080", null, AddressSentence }, // an empty name: only the "@" refusal sees it
     };
+
+    private const string KeyCharacters = "A key holds only letters, digits and symbols, with no spaces.";
 
     private const string AddressSentence =
         "A SearXNG server's address is a full http or https address, with no name, password, query or fragment in it.";
@@ -311,6 +317,66 @@ public class AdminSearchTests(MeshsteadFixture f) : IAsyncLifetime
         key.ShouldBe(Key);
         // Control: the admin can.
         Text(await ViewAsync(fam.Jeff), "kind").ShouldBe("brave");
+    }
+
+    /// <summary>A second org, with an admin of its own, stored as the setup would leave it (as JobEndpointTests makes one).</summary>
+    private async Task<(Guid Org, Guid Admin)> OtherOrgAsync()
+    {
+        var (org, admin) = (Guid.NewGuid(), Guid.NewGuid());
+        await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+        session.Store(new Organization { Id = org, Name = "Other org" });
+        session.Store(new Person { Id = admin, OrgId = org, Role = OrgRole.Admin, DisplayName = "Other admin" });
+        await session.SaveChangesAsync();
+        return (org, admin);
+    }
+
+    [Fact]
+    public async Task the_setting_is_the_callers_own_orgs_only()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        await BraveAsync(admin);
+        var (otherOrg, otherAdmin) = await OtherOrgAsync();
+
+        // Another org's admin sees no setting of theirs, and nothing of this one.
+        var seen = await GetAsync(otherAdmin);
+        Text(JsonDocument.Parse(seen).RootElement, "kind").ShouldBe("off");
+        seen.ShouldNotContain("6777");
+        // They can't keep this org's key as their own: their org has none.
+        (await BraveAsync(otherAdmin, key: null, expect: 400)).ShouldContain("Brave needs an API key.");
+        // Turning their search off, or choosing a server, changes only their own org.
+        await PutAsync(otherAdmin, new { kind = "off" });
+        await PutAsync(otherAdmin, new { kind = "searxng", url = Searx });
+
+        await using var q = f.Query();
+        var mine = (await q.LoadAsync<SearchSetting>(await OrgOfAsync(admin))).ShouldNotBeNull();
+        mine.Kind.ShouldBe("brave");
+        Protector.TryUnprotect(mine.ProtectedKey.ShouldNotBeNull(), out var key).ShouldBeTrue();
+        key.ShouldBe(Key);
+        var theirs = (await q.LoadAsync<SearchSetting>(otherOrg)).ShouldNotBeNull();
+        theirs.Kind.ShouldBe("searxng");
+        theirs.ProtectedKey.ShouldBeNull();
+        Text(await ViewAsync(admin), "kind").ShouldBe("brave");
+    }
+
+    [Fact]
+    public async Task who_and_when_are_the_latest_saves()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        var second = (await f.AddPersonAsync(admin, "Second admin", OrgRole.Admin)).PersonId;
+        await BraveAsync(admin);
+        var first = (await StoredAsync(admin)).ShouldNotBeNull();
+        first.UpdatedBy.ShouldBe(admin);
+
+        f.Clock.Advance(TimeSpan.FromHours(3));
+        var before = f.Clock.GetUtcNow();
+        await BraveAsync(second, key: null);
+        var after = f.Clock.GetUtcNow();
+
+        var saved = (await StoredAsync(admin)).ShouldNotBeNull();
+        saved.UpdatedBy.ShouldBe(second);
+        // Stored to the microsecond: allow for the rounding.
+        saved.UpdatedAt.ShouldBeInRange(before.AddMilliseconds(-1), after.AddMilliseconds(1));
+        saved.UpdatedAt.ShouldBeGreaterThan(first.UpdatedAt.AddHours(2));
     }
 
     /// <summary>Every piece of text a span would be exported with: its names, status, tags, events, links and baggage.</summary>

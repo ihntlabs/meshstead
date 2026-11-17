@@ -13,6 +13,9 @@ public sealed class SearchSetting
     /// <summary>The name of the tool this setting turns on.</summary>
     public const string ToolName = "web_search";
 
+    // The kinds are named here, once: the admin routes and the search adapters (BraveSearch, SearxngSearch) read these. Core can't
+    // reference the tools module, which references Core, so the pair lives on the setting.
+
     /// <summary>Brave's Search API, with a key.</summary>
     public const string Brave = "brave";
 

@@ -25,7 +25,8 @@ public static class PutSearchEndpoint
 {
     public const string KindRefused = "Choose Brave, SearXNG or off.";
     public const string NoKey = "Brave needs an API key.";
-    public const string ShortKey = "A key is at least 8 characters.";
+    public static readonly string ShortKey = $"A key is at least {SecretForms.MinLength} characters.";
+    public const string KeyCharacters = "A key holds only letters, digits and symbols, with no spaces.";
     public const string BadAddress = "A SearXNG server's address is a full http or https address, with no name, password, query or fragment in it.";
 
     /// <summary>The caller's org's setting, or null when search is off (the caller is the caller middleware's, <c>[NotBody] Person caller</c>).</summary>
@@ -35,7 +36,8 @@ public static class PutSearchEndpoint
     /// <summary>
     /// A 400 with one plain sentence for a body that can't be saved (skill wolverine-handlers-railway-programming, "ProblemDetails as flow
     /// control"). The kinds are named here, with no flags on a provider. A key shorter than 8 characters could not be taken out of a call's
-    /// arguments (<see cref="SecretForms.MinLength"/>). A SearXNG address the GET shows back may hold no name, password, query or fragment,
+    /// arguments (<see cref="SecretForms.MinLength"/>). A key with a space or a character outside printable ASCII can't be sent as a
+    /// header's value, so the Brave adapter would refuse every search with it; it is refused here, when it is saved. A SearXNG address the GET shows back may hold no name, password, query or fragment,
     /// so nothing secret can hide in it.
     /// </summary>
     public static ProblemDetails Validate(PutSearch cmd, [NotBody] SearchSetting? existing)
@@ -47,6 +49,7 @@ public static class PutSearchEndpoint
             case SearchSetting.Brave:
                 if (Key(cmd) is null && !HasKey(existing)) return Refusals.BadRequest(NoKey);
                 if (Key(cmd) is { Length: < SecretForms.MinLength }) return Refusals.BadRequest(ShortKey);
+                if (Key(cmd) is { } key && !key.All(c => c is > ' ' and < '\u007f')) return Refusals.BadRequest(KeyCharacters);
                 return WolverineContinue.NoProblems;
             case SearchSetting.Searxng:
                 return ValidServerAddress(cmd.Url) ? WolverineContinue.NoProblems : Refusals.BadRequest(BadAddress);
@@ -99,12 +102,13 @@ public static class PutSearchEndpoint
 
     /// <summary>
     /// An absolute http or https address with no name or password, query or fragment. Any <c>@</c>, <c>?</c> or <c>#</c> refuses it, even an
-    /// empty query or name (<c>http://x/?</c>, <c>http://@x</c>), so the check never depends on how the address is parsed.
+    /// empty query or name (<c>http://x/?</c>, <c>http://@x</c>), so the check never depends on how the address is parsed. The <c>@</c>
+    /// refusal is what refuses a name or password: a name needs an <c>@</c> in the text, so a separate <c>UserInfo</c> check could never
+    /// refuse anything this one lets through.
     /// </summary>
     private static bool ValidServerAddress(string? url) =>
         url is not null
         && Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)
         && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-        && uri.UserInfo.Length == 0
         && url.IndexOfAny(['@', '?', '#']) < 0;
 }

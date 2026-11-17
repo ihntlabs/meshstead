@@ -431,6 +431,8 @@ refuse an address that carries the key.
     - the kind is not `off`, `brave` or `searxng` (the kinds are named here; there are no flags on the provider);
     - Brave has neither a new key nor a stored one;
     - the key is under 8 characters;
+    - the key holds a space or a character outside printable ASCII, which the Brave adapter would refuse to send (added in
+      review round 1);
     - the SearXNG address is not an absolute http or https URL, or has a user name, password, query or fragment.
       Nothing secret may hide in a field the GET returns.
   - `Put` returns `IStorageAction<SearchSetting>`:
@@ -760,6 +762,7 @@ This is not a test. No suite reaches a real service.
 | 400: kind | Choose Brave, SearXNG or off. |
 | 400: no key | Brave needs an API key. |
 | 400: short key | A key is at least 8 characters. |
+| 400: key characters (added in Task 2, review round 1) | A key holds only letters, digits and symbols, with no spaces. |
 | 400: address | A SearXNG server's address is a full http or https address, with no name, password, query or fragment in it. |
 | Agent page, under `web_search` while off | Not set up yet: an admin can choose a search service on the Providers page. |
 | Tool description (the model and the picker) | Searches the web and returns up to 10 results, each with a title, an address and a short extract. Use it to find pages, then read one with web_fetch. The search words are sent to a search service, so put no private details in them. |

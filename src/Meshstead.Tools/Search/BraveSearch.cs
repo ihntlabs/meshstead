@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Meshstead.Search;
 
 namespace Meshstead.Tools;
 
@@ -10,11 +11,10 @@ namespace Meshstead.Tools;
 /// </summary>
 public sealed class BraveSearch : ISearchProvider
 {
-    public const string KindName = "brave";
-
     private const string Endpoint = "https://api.search.brave.com/res/v1/web/search";
 
-    public string Kind => KindName;
+    /// <summary>The kind is named once, on the setting that chooses it (<see cref="SearchSetting.Brave"/>).</summary>
+    public string Kind => SearchSetting.Brave;
 
     public async Task<SearchAnswer> SearchAsync(string query, int count, SearchAccess access, HttpMessageInvoker http, CancellationToken ct)
     {
