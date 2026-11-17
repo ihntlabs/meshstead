@@ -514,15 +514,21 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
 
     // A job's messages (scheduling S1, Task 2): its trigger is the owner's confirmed instruction; what it posts with no model is not.
 
+    /// <summary>A member's chat in their private room with an agent that has <see cref="AgentTools"/>: the member, and the chat.</summary>
+    private async Task<(Guid Owner, Guid Thread)> OwnersChatAsync()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: AgentTools);
+        return (w.MemberA, await f.StartThreadAsync(w.MemberA, w.PrivateA));
+    }
+
     [Fact]
     public async Task links_in_a_no_model_jobs_post_are_not_seen_addresses()
     {
-        var fam = await FamilyAsync();
-        var owner = fam.Jeff;
+        var (owner, thread) = await OwnersChatAsync();
         TheWebAnswers();
-        await f.SeedJobPostAsync(fam.PJThread, owner, Guid.NewGuid(), $"The page moved to {Post}.");
+        await f.SeedJobPostAsync(thread, owner, Guid.NewGuid(), $"The page moved to {Post}.");
 
-        var events = await AskAsync(owner, fam.PJThread, "Read the page the check found.", new FakeStep(Calls: [FetchCall("c1", Post)]));
+        var events = await AskAsync(owner, thread, "Read the page the check found.", new FakeStep(Calls: [FetchCall("c1", Post)]));
 
         ComposedCard(events, owner, Post);
         WasFetched(Net, "a.example", "/post").ShouldBeFalse();
@@ -532,15 +538,14 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_link_in_the_approved_instruction_is_fetched_without_a_card()
     {
-        var fam = await FamilyAsync();
-        var owner = fam.Jeff;
+        var (owner, thread) = await OwnersChatAsync();
         TheWebAnswers();
         f.Model.Script(new FakeStep(Calls: [FetchCall("c1", Post)]));
         f.Model.Reply = _ => "all done";
 
-        await f.PostJobTriggerAsync(fam.PJThread, owner, Guid.NewGuid(), $"Check {Post} each morning.");
+        await f.PostJobTriggerAsync(thread, owner, Guid.NewGuid(), $"Check {Post} each morning.", agent: SkillWorld.Agent);
 
-        var events = await f.ThreadEventsAsync(fam.PJThread);
+        var events = await f.ThreadEventsAsync(thread);
         events.OfType<ApprovalRequested>().ShouldBeEmpty();
         events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Succeeded);
         WasFetched(Net, "a.example", "/post").ShouldBeTrue();

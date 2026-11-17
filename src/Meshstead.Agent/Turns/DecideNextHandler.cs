@@ -135,7 +135,8 @@ public static class DecideNextHandler
         List<string> sourceTags;
         // Whether this step's prompt holds a record scoped narrower than (or other than) the room: see TurnOutputs.
         bool readPrivate;
-        // Whether this turn's own steps hold a result of a tool that brings in outside content: its calls then save no skill.
+        // Whether this turn's own steps hold a result of a tool that brings in outside content, or its history holds a job's message
+        // that is not the speaker's own instruction (ToolSends.ReadOutside): its skill saves then wait for the speaker's card.
         var readOutside = false;
         // Every address the prompt shows as coming from a person or from outside: a call's own are checked against it.
         IReadOnlySet<string> seenUrls = new HashSet<string>();
@@ -178,9 +179,9 @@ public static class DecideNextHandler
             // What the step reads includes the summary, so its tags go on the step (and on any approval card it makes).
             sourceTags = SourceTags(history, steps, context.Summary);
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
-            readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, catalog, history);
+            readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, catalog, history, ctx.Speaker);
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
-            seenUrls = UrlProvenance.Sources(history, steps, catalog);
+            seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker);
             // The skills this conversation may use, read at every step (Ruling 8), so a skill saved at one step is in the next
             // step's head. Like the context read above, an index that can't be read fails the step: never an empty index.
             IReadOnlyList<SkillIndexLine>? skills = null;

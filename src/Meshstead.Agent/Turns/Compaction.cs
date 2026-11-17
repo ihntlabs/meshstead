@@ -59,7 +59,7 @@ public static class CompactionPolicy
 
 /// <summary>
 /// One message or tool step of a prompt, as compaction sees it: its place in the thread, its rough size, and whether
-/// it is a person's message (where an exchange starts, and so where a summary may stop).
+/// it is a person's message or a job's trigger (where an exchange starts, and so where a summary may stop).
 /// </summary>
 public sealed record PromptItem(long Version, int Tokens, bool StartsExchange);
 
@@ -70,8 +70,8 @@ public static class CompactionPlan
     /// The version of the last item to summarise, or null when there is nothing to summarise. The tail is the newest
     /// items within <paramref name="tailBudget"/>, and the trigger (the item at <paramref name="triggerVersion"/>) and
     /// everything after it are always in the tail, whatever their size. The cut falls only immediately before a
-    /// person's message, moving towards the newest when it must, so an agent's steps and reply are never split from
-    /// the question they answer. Items are taken in version order.
+    /// person's message or a job's trigger, moving towards the newest when it must, so an agent's steps and reply are never
+    /// split from the question they answer. Items are taken in version order.
     /// </summary>
     public static long? Boundary(IReadOnlyList<PromptItem> items, long triggerVersion, int tailBudget)
     {
@@ -170,12 +170,13 @@ public static class CompactionInput
     /// <summary>
     /// The summarizer's input: the summary being folded in, then every entry up to <paramref name="upTo"/> as a
     /// <c>[Name] text</c> line. Tool results are never sent: each call shows as its name and arguments, then
-    /// <see cref="SummaryPrompt.ClearedOutput"/>; a job's output post or notice shows as its name, then the same. When the lines
-    /// pass <paramref name="maxChars"/>, the oldest go first; the summary folded in is kept while it fits, since it stands for
+    /// <see cref="SummaryPrompt.ClearedOutput"/>; a job's message that is not <paramref name="speaker"/>'s own instruction
+    /// (<see cref="JobPosts.IsOutsideFor"/>; every job message when no speaker is given) shows as its name, then the same. When the
+    /// lines pass <paramref name="maxChars"/>, the oldest go first; the summary folded in is kept while it fits, since it stands for
     /// everything older.
     /// </summary>
     public static string Lines(IReadOnlyList<PromptEntry> woven, long upTo, string? previous, Func<MessageRecord, string> author,
-        string agentName, int maxChars)
+        string agentName, int maxChars, PersonId? speaker = null)
     {
         var version = Versions(woven);
         // What a step said and asked goes only as far as it would go in a prompt (StepWithholding).
@@ -187,8 +188,10 @@ public static class CompactionInput
         {
             if (entry.Message is { } m)
             {
-                // A job's output post or notice is outside content: like a tool's result, the summarizer never reads it.
-                lines.Add($"[{author(m)}] {(JobPosts.IsOutside(m) ? SummaryPrompt.ClearedOutput : m.Text)}");
+                // A job's message that is not the speaker's own instruction is outside content: like a tool's result, the
+                // summarizer never reads it. With no speaker, no trigger is anyone's instruction.
+                var outside = m.AuthorKind == AuthorKind.Job && (speaker is not { } who || JobPosts.IsOutsideFor(m, who));
+                lines.Add($"[{author(m)}] {(outside ? SummaryPrompt.ClearedOutput : m.Text)}");
                 continue;
             }
             var step = shown[entry.Step!];

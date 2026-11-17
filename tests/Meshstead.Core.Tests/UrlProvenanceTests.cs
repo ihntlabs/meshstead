@@ -49,8 +49,32 @@ public class UrlProvenanceTests
         Calls = [new StepCall { CallId = "c1", Tool = tool, ArgumentsJson = "{}", State = state, Outcome = outcome, Content = content, Withheld = withheld }],
     };
 
+    /// <summary>The turn's speaker, whom every history here is read for.</summary>
+    private static readonly PersonId Speaker = new(Guid.NewGuid());
+
     private static List<string> Seen(string args, IReadOnlyList<MessageRecord>? history = null, IReadOnlyList<TurnStepRecord>? steps = null) =>
-        UrlProvenance.Seen(args, history ?? [], steps ?? [], Tools);
+        UrlProvenance.Seen(args, history ?? [], steps ?? [], Tools, Speaker);
+
+    /// <summary>A job's message of <paramref name="part"/>, acting for <paramref name="actsFor"/> (the speaker unless given).</summary>
+    private static MessageRecord JobSaid(JobPart part, string text, Guid? actsFor = null) => new()
+    {
+        Id = Guid.NewGuid(), AuthorKind = AuthorKind.Job, AuthorId = Guid.NewGuid().ToString(), Text = text,
+        Job = new JobPost(part, actsFor ?? Speaker.Value, "Page check"),
+    };
+
+    [Fact]
+    public void an_address_in_a_job_trigger_for_the_speaker_is_seen_and_nowhere_else_a_job_posts()
+    {
+        // Scheduling S1, Task 2: the trigger is the speaker's own instruction, confirmed on the card.
+        Seen(Fetch(Address), history: [JobSaid(JobPart.Trigger, $"Check {Address} each morning.")]).ShouldBe([Address]);
+        // Outside content: an output post, a notice, a part-less message, and a trigger acting for someone else.
+        Seen(Fetch(Address), history: [JobSaid(JobPart.Output, $"It moved to {Address}.")]).ShouldBeEmpty();
+        Seen(Fetch(Address), history: [JobSaid(JobPart.Notice, $"It moved to {Address}.")]).ShouldBeEmpty();
+        var partless = JobSaid(JobPart.Trigger, $"Check {Address}.");
+        partless.Job = null;
+        Seen(Fetch(Address), history: [partless]).ShouldBeEmpty();
+        Seen(Fetch(Address), history: [JobSaid(JobPart.Trigger, $"Check {Address}.", actsFor: Guid.NewGuid())]).ShouldBeEmpty();
+    }
 
     [Fact]
     public void an_address_from_a_persons_message_is_seen()

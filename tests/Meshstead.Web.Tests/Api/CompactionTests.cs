@@ -512,17 +512,18 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_summary_names_a_job_post_as_scheduled()
     {
-        var fam = await f.FamilyAsync(provider: "fake");
-        var owner = fam.Jeff;
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var owner = w.MemberA;
+        var thread = await f.StartThreadAsync(owner, w.PrivateA);
         var job = Guid.NewGuid();
-        await f.SetContextWindowAsync(1_000);
-        await f.SeedJobPostAsync(fam.PJThread, owner, job, "Check the page each morning.", JobPart.Trigger);
-        await f.SeedJobPostAsync(fam.PJThread, owner, job, "OUTSIDE-4242 the page changed", JobPart.Output);
-        await f.SeedLongAsync(fam.PJThread, owner);
+        await f.SetContextWindowAsync(1_000, SkillWorld.Agent);
+        await f.SeedJobPostAsync(thread, owner, job, "Check the page each morning.", JobPart.Trigger);
+        await f.SeedJobPostAsync(thread, owner, job, "OUTSIDE-4242 the page changed", JobPart.Output);
+        await f.SeedLongAsync(thread, owner);
         f.UseBigSummarizer();
         f.Model.Script(new FakeStep("SUMMARY-ONE"), new FakeStep("answer"));
 
-        await f.PostAndWaitAsync(owner, fam.PJThread, "what now?");
+        await f.PostAndWaitAsync(owner, thread, "what now?");
 
         var summarizer = f.Model.Calls[0];
         summarizer.IsSummarizer().ShouldBeTrue();

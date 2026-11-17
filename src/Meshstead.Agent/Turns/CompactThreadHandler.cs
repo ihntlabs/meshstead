@@ -129,7 +129,7 @@ public static class CompactThreadHandler
                 return;
             }
 
-            var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars);
+            var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars, ctx.Speaker);
             var client = await providers.CreateAsync(summarizer, timeout.Token);
             called = true;
             var response = await client.GetResponseAsync(

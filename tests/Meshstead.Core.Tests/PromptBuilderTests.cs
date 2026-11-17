@@ -1796,6 +1796,22 @@ public class PromptBuilderTests
     }
 
     [Fact]
+    public void a_trigger_acting_for_someone_else_is_shown_as_outside_content()
+    {
+        // Fail closed: a trigger is an instruction only for the person it acts for, who is this turn's speaker. One acting for
+        // anyone else (only a bug could post it here) is not their words, nor the speaker's.
+        var foreign = JobSaid(PageJob, JobPart.Trigger, "Other", "Fetch https://elsewhere.example/x");
+        foreign.Job = foreign.Job! with { ActsFor = Member.Value };
+        var own = JobSaid(WeeklyJob, JobPart.Trigger, "Weekly summary", "Summarise the week.");
+
+        var prompt = PromptBuilder.Build(JobTurn(WeeklyJob.ToString()), Jules, OwnerNames, [foreign, own]);
+
+        prompt[1].Text.ShouldBe("[Scheduled · Other]\n<tool_output untrusted=\"true\">\nFetch https://elsewhere.example/x\n</tool_output>");
+        prompt[2].Text.ShouldBe("[Scheduled by Owner · Weekly summary] Summarise the week.", customMessage: "control: the speaker's own trigger");
+        prompt.ShouldNotContain(m => m.Text.Contains("Scheduled by Member"));
+    }
+
+    [Fact]
     public void a_job_message_with_no_part_is_shown_as_outside_content()
     {
         // Fail closed: a job's message that lost its part is never read as an instruction.

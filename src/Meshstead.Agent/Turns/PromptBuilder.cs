@@ -165,7 +165,7 @@ public static partial class PromptBuilder
                 AuthorKind.Person => new ChatMessage(ChatRole.User,
                     $"[{(Guid.TryParse(m.AuthorId, out var id) ? Name(new PersonId(id)) : Unknown)}] {m.Text}"),
                 AuthorKind.Agent when m.AuthorId == agent.Id => new ChatMessage(ChatRole.Assistant, m.Text),
-                AuthorKind.Job => new ChatMessage(ChatRole.User, JobMessage(m, names)),
+                AuthorKind.Job => new ChatMessage(ChatRole.User, JobMessage(m, names, ctx.Speaker)),
                 _ => new ChatMessage(ChatRole.User,
                     $"[{(agentNames is not null && agentNames.TryGetValue(m.AuthorId, out var an) ? an : m.AuthorId)}] {m.Text}"),
             });
@@ -234,17 +234,18 @@ public static partial class PromptBuilder
 
     /// <summary>
     /// A job's message as the prompt shows it, by its stored part (<see cref="JobPosts"/>), never as <c>[&lt;job id&gt;] text</c>. A
-    /// trigger is the owner's own instruction, as confirmed on the card: <c>[Scheduled by {owner} · {name}] {text}</c>, for this job's
-    /// trigger and another job's alike. Anything else (an output post, a notice, a message whose part is missing) is outside
-    /// content: <c>[Scheduled · {name}]</c>, then its text inside the untrusted wrapper a tool's result gets, which it cannot close.
-    /// The name is the one the message was posted with, on one line.
+    /// trigger acting for <paramref name="speaker"/> is the owner's own instruction, as confirmed on the card:
+    /// <c>[Scheduled by {owner} · {name}] {text}</c>, for this job's trigger and another job's alike. Anything else (an output post, a
+    /// notice, a message whose part is missing, a trigger acting for someone else) is outside content: <c>[Scheduled · {name}]</c>,
+    /// then its text inside the untrusted wrapper a tool's result gets, which it cannot close. The name is the one the message was
+    /// posted with, on one line.
     /// </summary>
-    private static string JobMessage(MessageRecord m, IReadOnlyDictionary<PersonId, string> names)
+    private static string JobMessage(MessageRecord m, IReadOnlyDictionary<PersonId, string> names, PersonId speaker)
     {
         var name = OneLine(m.Job?.Name);
         var named = name.Length > 0 ? " · " + name : "";
-        if (JobPosts.IsTrigger(m))
-            return $"[Scheduled by {PersonName(names, new PersonId(m.Job!.ActsFor))}{named}] {m.Text}";
+        if (JobPosts.IsInstructionFor(m, speaker))
+            return $"[Scheduled by {PersonName(names, speaker)}{named}] {m.Text}";
         return $"[Scheduled{named}]\n<tool_output untrusted=\"true\">\n{Neutralised(m.Text)}\n</tool_output>";
     }
 

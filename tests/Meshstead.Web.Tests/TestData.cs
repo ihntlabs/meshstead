@@ -61,17 +61,17 @@ public static class TestData
     /// <summary>
     /// Test-only, until a job's run posts it (scheduling S1, Tasks 4 and 6): appends job <paramref name="job"/>'s message to the
     /// thread, as acting for <paramref name="owner"/>, and nothing else: no turn is queued or sent, as for a post a job makes with
-    /// no model. Returns the message's id.
+    /// no model. A null <paramref name="part"/> leaves the message with no <see cref="JobPost"/> at all. Returns the message's id.
     /// </summary>
     public static async Task<Guid> SeedJobPostAsync(this MeshsteadFixture f, Guid thread, Guid owner, Guid job, string text,
-        JobPart part = JobPart.Output, string name = "Page check")
+        JobPart? part = JobPart.Output, string name = "Page check")
     {
         var id = Guid.NewGuid();
         await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
         var chat = (await session.LoadAsync<ConversationThread>(thread))!;
         session.Events.Append(thread,
             new MessagePosted(id, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, job.ToString(), text, $"room:{chat.RoomId}", [], [], false,
-                DateTimeOffset.UtcNow, null, Job: new JobPost(part, owner, name)));
+                DateTimeOffset.UtcNow, null, Job: part is { } p ? new JobPost(p, owner, name) : null));
         await session.SaveChangesAsync();
         return id;
     }
