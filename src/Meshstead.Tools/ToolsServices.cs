@@ -12,7 +12,8 @@ public static class ToolsServices
     /// built from every <see cref="ITool"/> registered with the container. Tools are singletons and keep no scoped
     /// service; each call hands them the scope of the message being handled.
     /// Also registers the built-in tools, <c>current_time</c> and <c>web_fetch</c>, with what <c>web_fetch</c> needs:
-    /// its settings from <c>Meshstead:Tools:WebFetch</c>, DNS lookups, its guarded transport, and the sandbox token and the orgs' search
+    /// its settings from <c>Meshstead:Tools:WebFetch</c>, DNS lookups, the <see cref="GuardFloor"/> from <c>Meshstead:Egress</c>
+    /// (the addresses no allowed host may be), its guarded transport, and the sandbox token and the orgs' search
     /// keys as secrets it won't send (<see cref="SandboxTokenSecret"/>, <see cref="SearchKeySecret"/>, which needs an
     /// <see cref="Meshstead.Secrets.ISecretProtector"/> and a Marten store from the host). And <c>web_search</c>, always, with its
     /// <see cref="ISearchTransport"/> and the two services' adapters (<see cref="BraveSearch"/>, <see cref="SearxngSearch"/>); it
@@ -36,6 +37,8 @@ public static class ToolsServices
         services.AddOptions<WebFetchOptions>().BindConfiguration(WebFetchOptions.Section);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IHostResolver, DnsHostResolver>();
+        // Read once: the subnets of this machine's interfaces only when Meshstead:Egress:FloorFromInterfaces says so.
+        services.TryAddSingleton(_ => GuardFloor.FromSettings(config));
         services.TryAddSingleton<IWebFetchTransport, WebFetchTransport>();
         // web_fetch refuses an address carrying any secret a registered IKnownSecrets holds; the host adds its own.
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SandboxTokenSecret>();

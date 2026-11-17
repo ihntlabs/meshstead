@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Text;
 using Microsoft.Extensions.Configuration;
@@ -22,13 +23,30 @@ internal sealed class MapResolver(params (string Host, string Address)[] map) : 
     }
 }
 
-/// <summary>A TCP listener on 127.0.0.1 that can answer one HTTP request with a fixed page, and says what it was asked.</summary>
+/// <summary>
+/// A private IPv4 address of one of this machine's own interfaces (10/8, 172.16/12, 192.168/16, carrier NAT): a
+/// connection to it stays on the machine, the guard calls it the LAN, and its fixed floor does not refuse it. Null on a
+/// machine with none.
+/// </summary>
+internal static class ThisMachine
+{
+    public static IPAddress? LanAddress() => NetworkInterface.GetAllNetworkInterfaces()
+        .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+        .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(u => u.Address)
+        .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !UrlGuard.IsPublic(a) && !GuardFloor.None.Refuses(a));
+}
+
+/// <summary>
+/// A TCP listener on 127.0.0.1 (or on <c>bind</c>) that can answer one HTTP request with a fixed page, and says what it
+/// was asked.
+/// </summary>
 internal sealed class LoopbackPage : IDisposable
 {
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener;
 
-    public LoopbackPage()
+    public LoopbackPage(IPAddress? bind = null)
     {
+        _listener = new(bind ?? IPAddress.Loopback, 0);
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
     }
@@ -63,13 +81,17 @@ internal sealed class LoopbackPage : IDisposable
 
 /// <summary>
 /// The transport that ships, <see cref="WebFetchTransport"/>, with only the lookup scripted: its own handler, its own
-/// guard and real sockets, against a listener on loopback. The web tests replace this transport, so these are the
-/// tests that would catch it being built without the guard.
+/// guard and real sockets, against a listener on this machine. The web tests replace this transport, so these are the
+/// tests that would catch it being built without the guard or without its floor. A listed host can no longer be on
+/// loopback (the floor), so the rows that must connect use a private address of this machine's own (<see cref="ThisMachine"/>).
 /// </summary>
 public class WebFetchTransportTests
 {
     private static WebFetchTransport Transport(IHostResolver resolver, params string[] allow) =>
-        new(resolver, Options.Create(new WebFetchOptions { AllowHosts = allow }));
+        Transport(resolver, GuardFloor.None, allow);
+
+    private static WebFetchTransport Transport(IHostResolver resolver, GuardFloor floor, params string[] allow) =>
+        new(resolver, Options.Create(new WebFetchOptions { AllowHosts = allow }), floor);
 
     private static async Task<HttpResponseMessage> GetAsync(WebFetchTransport transport, string url)
     {
@@ -78,25 +100,37 @@ public class WebFetchTransportTests
         return await transport.Create().SendAsync(request, cts.Token);
     }
 
+    /// <summary>This machine's private address, or the test is skipped (and the run says so).</summary>
+    private static IPAddress Own()
+    {
+        var own = ThisMachine.LanAddress();
+        Assert.SkipWhen(own is null, "This machine has no private address other than loopback.");
+        return own!;
+    }
+
     [Theory]
     [InlineData("evil.example")]
     [InlineData("localhost")]
+    [InlineData("nas.test")]
     public async Task the_shipped_transport_will_not_connect_to_loopback(string host)
     {
+        // nas.test is listed: before the floor, a listed host resolving to loopback was dialled.
         using var page = new LoopbackPage();
-        using var transport = Transport(new MapResolver(("evil.example", "127.0.0.1"), ("localhost", "127.0.0.1")), "nas.test");
+        using var transport = Transport(
+            new MapResolver(("evil.example", "127.0.0.1"), ("localhost", "127.0.0.1"), ("nas.test", "127.0.0.1")), "nas.test");
 
         var e = await Should.ThrowAsync<HttpRequestException>(() => GetAsync(transport, $"http://{host}:{page.Port}/"));
 
-        e.InnerException.ShouldBeOfType<FetchRefusedException>();
+        e.InnerException.ShouldBeOfType<FetchRefusedException>().Reason.ShouldBe(FetchRefusal.Local);
         (await page.HasPendingAsync()).ShouldBeFalse();
     }
 
     [Fact]
     public async Task the_shipped_transport_connects_to_an_allowed_lan_host()
     {
-        using var page = new LoopbackPage();
-        using var transport = Transport(new MapResolver(("nas.test", "127.0.0.1")), "nas.test");
+        var own = Own();
+        using var page = new LoopbackPage(own);
+        using var transport = Transport(new MapResolver(("nas.test", own.ToString())), "nas.test");
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
 
         var answering = page.AnswerOneAsync("from the nas", cts.Token);
@@ -106,6 +140,21 @@ public class WebFetchTransportTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await response.Content.ReadAsStringAsync()).ShouldBe("from the nas");
         head.ShouldStartWith("GET / HTTP/1.1\r\n");
+    }
+
+    [Fact]
+    public async Task web_fetch_keeps_its_words_for_a_refusal()
+    {
+        // The floor adds no sentence of its own to web_fetch: a listed host on loopback, and the machine Meshstead runs
+        // on by its public address, get the words any address on the local network gets, and the job's own fault.
+        var floor = new GuardFloor([], new HashSet<IPAddress> { IPAddress.Parse("93.184.216.40") });
+        using var transport = Transport(new MapResolver(("nas.test", "127.0.0.1"), ("home.test", "93.184.216.40")), floor, "nas.test");
+        var tool = new WebFetchTool(transport, []);
+
+        (await tool.FetchAsync("http://nas.test:8080/", [], CancellationToken.None)).ShouldBe(new FetchAnswer(null, FetchFault.Own,
+            "nas.test is on the local network or is a special address, so web_fetch won't connect to it."));
+        (await tool.FetchAsync("https://home.test/", [], CancellationToken.None)).ShouldBe(new FetchAnswer(null, FetchFault.Own,
+            "home.test is on the local network or is a special address, so web_fetch won't connect to it."));
     }
 
     [Fact]
@@ -121,21 +170,27 @@ public class WebFetchTransportTests
         handler.ConnectCallback.ShouldNotBeNull();
     }
 
-    [Fact]
-    public async Task add_meshstead_tools_registers_the_shipped_transport_with_the_configured_allow_list()
+    private static ServiceProvider Tools(IHostResolver resolver, params (string Key, string Value)[] settings)
     {
-        using var page = new LoopbackPage();
         var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { [$"{WebFetchOptions.Section}:AllowHosts:0"] = "nas.test" })
+            .AddInMemoryCollection(settings.ToDictionary(s => s.Key, s => (string?)s.Value))
             .Build();
         var services = new ServiceCollection()
             .AddSingleton<IConfiguration>(config)
-            .AddSingleton<IHostResolver>(new MapResolver(("nas.test", "127.0.0.1"), ("evil.example", "127.0.0.1")))
+            .AddSingleton(resolver)
             .AddMeshsteadTools(config);
-
         services.Single(d => d.ServiceType == typeof(IWebFetchTransport)).ImplementationType.ShouldBe(typeof(WebFetchTransport));
+        return services.BuildServiceProvider();
+    }
 
-        await using var provider = services.BuildServiceProvider();
+    [Fact]
+    public async Task add_meshstead_tools_registers_the_shipped_transport_with_the_configured_allow_list()
+    {
+        var own = Own();
+        using var page = new LoopbackPage(own);
+        await using var provider = Tools(new MapResolver(("nas.test", own.ToString()), ("evil.example", own.ToString())),
+            ($"{WebFetchOptions.Section}:AllowHosts:0", "nas.test"));
+
         var transport = provider.GetRequiredService<IWebFetchTransport>().ShouldBeOfType<WebFetchTransport>();
         await Should.ThrowAsync<HttpRequestException>(() => GetAsync(transport, $"http://evil.example:{page.Port}/"));
         (await page.HasPendingAsync()).ShouldBeFalse();
@@ -145,6 +200,27 @@ public class WebFetchTransportTests
         using var response = await GetAsync(transport, $"http://nas.test:{page.Port}/");
         await answering;
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("HostAddresses")]
+    [InlineData("FloorFromInterfaces")]
+    public async Task add_meshstead_tools_gives_the_shipped_transport_the_configured_floor(string setting)
+    {
+        // The same listed host and the same address the test above connects to, with the floor's settings as compose
+        // gives them: this machine's address as the host's, or the subnets of this machine's own interfaces.
+        var own = Own();
+        using var page = new LoopbackPage(own);
+        await using var provider = Tools(new MapResolver(("nas.test", own.ToString())),
+            ($"{WebFetchOptions.Section}:AllowHosts:0", "nas.test"),
+            ($"{GuardFloor.Section}:{setting}", setting == "HostAddresses" ? own.ToString() : "true"));
+
+        var transport = provider.GetRequiredService<IWebFetchTransport>().ShouldBeOfType<WebFetchTransport>();
+        var e = await Should.ThrowAsync<HttpRequestException>(() => GetAsync(transport, $"http://nas.test:{page.Port}/"));
+
+        e.InnerException.ShouldBeOfType<FetchRefusedException>().Reason.ShouldBe(FetchRefusal.Local);
+        (await page.HasPendingAsync()).ShouldBeFalse();
+        provider.GetRequiredService<GuardFloor>().Refuses(own).ShouldBeTrue();
     }
 }
 
@@ -175,9 +251,12 @@ public class WebFetchProxyTests
             Environment.SetEnvironmentVariable("ALL_PROXY", "http://proxy.test:3128");
             HttpClient.DefaultProxy = new WebProxy("http://proxy.test:3128");
 
-            using var page = new LoopbackPage();
-            var resolver = new MapResolver(("nas.test", "127.0.0.1"), ("proxy.test", "127.0.0.1"));
-            using var transport = new WebFetchTransport(resolver, Options.Create(new WebFetchOptions { AllowHosts = ["nas.test", "proxy.test"] }));
+            // The page is on this machine's own private address: a listed host can't be on loopback (the floor).
+            var own = ThisMachine.LanAddress();
+            Assert.SkipWhen(own is null, "This machine has no private address other than loopback.");
+            using var page = new LoopbackPage(own);
+            var resolver = new MapResolver(("nas.test", own!.ToString()), ("proxy.test", own.ToString()));
+            using var transport = new WebFetchTransport(resolver, Options.Create(new WebFetchOptions { AllowHosts = ["nas.test", "proxy.test"] }), GuardFloor.None);
             var tool = new WebFetchTool(transport, []);
             var ctx = new TurnContext(new OrgId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()),
                 new PersonId(Guid.NewGuid()), new HashSet<PersonId>(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));

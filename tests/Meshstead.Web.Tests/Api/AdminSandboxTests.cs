@@ -1,4 +1,8 @@
+using System.Net;
 using System.Text.Json;
+using Meshstead.Tools;
+using Meshstead.Web.Admin;
+using Microsoft.Extensions.Options;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -27,8 +31,27 @@ public class AdminSandboxTests(MeshsteadFixture f) : IAsyncLifetime
         view.Configured.ShouldBeTrue();
         view.Reachable.ShouldBeTrue();
         view.ImagePresent.ShouldBeTrue();
-        view.Warnings.ShouldBeEmpty();
+        view.Warnings.ShouldBeEmpty("the test host's settings name the host's address (MeshsteadFixture.HostAddress)");
         view.Problem.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task the_sandbox_view_warns_when_the_host_addresses_are_unset()
+    {
+        // The endpoint as the host calls it, with the floor as Meshstead:Egress builds it: unset, and (the control) set.
+        // That the host's own floor reaches the endpoint is an_admin_sees_connected, whose settings set it.
+        var options = Options.Create(new SandboxOptions { Url = "http://sandbox.test" });
+        var unset = new GuardFloor([], new HashSet<IPAddress>());
+        var set = new GuardFloor([], new HashSet<IPAddress> { IPAddress.Parse(MeshsteadFixture.HostAddress) });
+        const string warning = "The address of the machine Meshstead runs on isn't set (MESHSTEAD_HOST_ADDRESSES), so workspaces can't be kept from reaching it by a public address. See the README.";
+
+        (await AdminSandboxEndpoint.Get(options, f.Sandbox, unset, default)).Warnings.ShouldBe([warning]);
+        (await AdminSandboxEndpoint.Get(options, f.Sandbox, set, default)).Warnings.ShouldBeEmpty();
+
+        // The sandbox being down does not hide it.
+        f.Sandbox.Down = true;
+        (await AdminSandboxEndpoint.Get(options, f.Sandbox, unset, default)).Warnings.ShouldBe([warning]);
+        (await AdminSandboxEndpoint.Get(options, f.Sandbox, set, default)).Warnings.ShouldBeEmpty();
     }
 
     [Fact]
