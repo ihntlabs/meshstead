@@ -38,10 +38,15 @@ public class NotBodyTests
 
     private static readonly IReadOnlyList<Endpoint> Endpoints = typeof(Program).Assembly.GetTypes()
         .Where(t => t.Name.EndsWith("Endpoint", StringComparison.Ordinal))
-        .Select(t => (Type: t, Load: t.GetMethod("LoadAsync", BindingFlags.Public | BindingFlags.Static)))
-        .Where(x => x.Load is not null)
-        .Select(x => new Endpoint(x.Type, [.. Loaded(x.Load!.ReturnType), .. Validated(x.Type)], Takers(x.Type)))
+        .Select(EndpointOf)
+        .OfType<Endpoint>()
         .ToList();
+
+    /// <summary>The rule's view of <paramref name="type"/>: what its <c>LoadAsync</c> and <c>Validate*</c> supply, and who takes it; null without a <c>LoadAsync</c>.</summary>
+    private static Endpoint? EndpointOf(Type type) =>
+        type.GetMethod("LoadAsync", BindingFlags.Public | BindingFlags.Static) is { } load
+            ? new Endpoint(type, [.. Loaded(load.ReturnType), .. Validated(type)], Takers(type))
+            : null;
 
     /// <summary>
     /// What a <c>Validate*</c> supplies beside its answer (Wolverine hands a before-method's returned values on as it does the
@@ -53,8 +58,8 @@ public class NotBodyTests
             .Where(t => t != typeof(void) && t != typeof(Task) && t != typeof(ProblemDetails));
 
     /// <summary>
-    /// What a loader supplies: the elements of the tuple it returns, or the one value it returns (<c>CreateSharedRoom</c>'s
-    /// caller), less the <see cref="IResult"/> or <see cref="ProblemDetails"/> that only decides whether the chain goes on. A
+    /// What a loader supplies: the elements of the tuple it returns, or the one value it returns
+    /// (<see cref="SingleValueLoaderFixture"/>'s caller), less the <see cref="IResult"/> or <see cref="ProblemDetails"/> that only decides whether the chain goes on. A
     /// nullable reference element (<c>Room?</c>) is the same runtime type as the parameter that takes it.
     /// </summary>
     private static IReadOnlyList<Type> Loaded(Type returned)
@@ -84,6 +89,17 @@ public class NotBodyTests
     // Wolverine runs a public static method by these names before the endpoint method, and its values bind like LoadAsync's:
     // Wolverine's own before-method names, less the Validate* this rule reads as takers.
     private static readonly string[] LoaderNames = MiddlewarePolicy.BeforeMethodNames.Where(n => !n.StartsWith("Validate", StringComparison.Ordinal)).ToArray();
+
+    /// <summary>
+    /// A loader that supplies one value, not a tuple: the shape CreateSharedRoom's loader had (its caller), kept as the rule's control for
+    /// the single-value path. Not in the app: the rule reads it through <see cref="EndpointOf"/>.
+    /// </summary>
+    public static class SingleValueLoaderFixture
+    {
+        public static Task<Person> LoadAsync() => throw new NotSupportedException();
+        public static Task<ProblemDetails> ValidateAsync([NotBody] Person caller) => throw new NotSupportedException();
+        [WolverinePost("/fixture/single-value")] public static void Post([NotBody] Person caller) { }
+    }
 
     /// <summary>The number of endpoints with a loader today. Adding or removing one is a change to this rule's reach: update it.</summary>
     private const int EndpointCount = 35;
@@ -119,9 +135,10 @@ public class NotBodyTests
         Named(typeof(SetRoomPeopleEndpoint)).Taken().Select(t => t.ToString())
             .ShouldContain("SetRoomPeopleEndpoint.Validate(OrgPeople org)");
 
-        // The single-value path: CreateSharedRoom's loader returns the caller alone, and both methods that take it are checked.
-        Named(typeof(CreateSharedRoomEndpoint)).Taken().Select(t => t.ToString())
-            .ShouldBe(["CreateSharedRoomEndpoint.ValidateAsync(Person caller)", "CreateSharedRoomEndpoint.Post(Person caller)"], ignoreOrder: true);
+        // The single-value path: a loader that returns one value alone (CreateSharedRoom's caller, until Task 1.3 converted it; no app
+        // loader has that shape now, so a fixture), and both methods that take it are checked.
+        EndpointOf(typeof(SingleValueLoaderFixture)).ShouldNotBeNull().Taken().Select(t => t.ToString())
+            .ShouldBe(["SingleValueLoaderFixture.ValidateAsync(Person caller)", "SingleValueLoaderFixture.Post(Person caller)"], ignoreOrder: true);
 
         // Known exemption: the body. SetRoomPeople's Validate and PUT take the request's RoomPeople, which the loader also reads but
         // does not supply; it must stay bindable from the body, so the rule asks nothing of it.
