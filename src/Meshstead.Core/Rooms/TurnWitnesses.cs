@@ -11,7 +11,7 @@ public static class TurnWitnesses
     /// <summary>One <c>LoadManyAsync</c> for the turns: each as its audience and start; an id with no record is absent.</summary>
     public static async Task<IReadOnlyDictionary<Guid, TurnWitness>> LoadAsync(IQuerySession q, IEnumerable<Guid> turnIds, CancellationToken ct)
     {
-        var records = await q.LoadManyAsync<TurnRecord>(ct, turnIds.Distinct().ToList());
+        var records = await q.LoadManyAsync<TurnRecord>(ct, turnIds);
         return records.ToDictionary(r => r.Id, r => new TurnWitness(r.Audience, r.StartedAt));
     }
 
@@ -20,7 +20,10 @@ public static class TurnWitnesses
     /// for an agent's, its turn's witness, or <see cref="TurnWitness.Unknown"/> when it has no turn id or its turn has no record.
     /// </summary>
     public static TurnWitness? For(MessageRecord m, IReadOnlyDictionary<Guid, TurnWitness> turns) =>
-        m.AuthorKind == AuthorKind.Agent
-            ? m.TurnId is { } turn && turns.TryGetValue(turn, out var witness) ? witness : TurnWitness.Unknown
-            : null;
+        m.AuthorKind switch
+        {
+            AuthorKind.Person or AuthorKind.Job => null,
+            AuthorKind.Agent => m.TurnId is { } turn && turns.TryGetValue(turn, out var witness) ? witness : TurnWitness.Unknown,
+            _ => TurnWitness.Unknown, // a kind added later reads as unknown until someone decides: fail closed
+        };
 }

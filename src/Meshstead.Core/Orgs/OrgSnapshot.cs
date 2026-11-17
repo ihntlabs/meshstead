@@ -11,7 +11,8 @@ public sealed record TagRule(string Tag, IReadOnlySet<PersonId> VisibleOnlyTo);
 /// <see cref="Organization.GuestsSeeEarlierFiles"/>: false unless an admin turned it on. <see cref="Zones"/> is each person's time zone
 /// (a time zone id), as the people's own documents have it; null on a snapshot built without them.
 /// <see cref="GuestJoins"/> is, for each shared room, each guest of the org listed in it and when they joined it (null when the room
-/// has none for them). A private room has no entry. A snapshot built without it (null) reads every guest as having no join time
+/// has none for them). A private room has no entry; a room the snapshot does not know at all (being deleted, another org's) is
+/// neither in this map nor in <see cref="RoomMembers"/>, and <see cref="GuestHistory"/> reads nothing in it. A snapshot built without it (null) reads every guest as having no join time
 /// anywhere, which <see cref="GuestHistory"/> treats as "nothing earlier" (fail closed).
 /// </summary>
 public sealed record OrgSnapshot(

@@ -142,6 +142,32 @@ public class GuestHistoryTests
     }
 
     [Fact]
+    public void a_guest_of_the_org_who_is_not_listed_in_the_room_reads_nothing()
+    {
+        var org = Snapshot();
+        // OtherGuest is in the org with the Guest role but is not listed in room Other.
+        GuestHistory.Since(org, Other, OtherGuest).ShouldBe(DateTimeOffset.MaxValue);
+        GuestHistory.MayRead(OtherGuest, Other, T0.AddDays(30), null, org).ShouldBeFalse();
+        // Control: a guest who is listed in that room reads from their join.
+        GuestHistory.MayRead(Guest, Other, GuestJoinedOther.AddDays(30), null, org).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void a_room_the_org_does_not_know_holds_a_guest_back()
+    {
+        var org = Snapshot();
+        // A room being deleted, another org's room and an id that is no room are all absent from the snapshot: only a private
+        // room the snapshot knows is the guest's own.
+        var unknown = new RoomId(Guid.NewGuid());
+        GuestHistory.Since(org, unknown, Guest).ShouldBe(DateTimeOffset.MaxValue);
+        GuestHistory.MayRead(Guest, unknown, DateTimeOffset.UnixEpoch, null, org).ShouldBeFalse();
+        GuestHistory.AnyGuest(new HashSet<PersonId> { Guest }, unknown, org).ShouldBeTrue();
+        // Controls: the guest's private room, and a member in the unknown room (today's checks decide for a member).
+        GuestHistory.MayRead(Guest, Private, DateTimeOffset.UnixEpoch, null, org).ShouldBeTrue();
+        GuestHistory.MayRead(Member, unknown, DateTimeOffset.UnixEpoch, null, org).ShouldBeTrue();
+    }
+
+    [Fact]
     public void a_snapshot_without_join_times_reads_every_guest_as_new()
     {
         var org = Snapshot(withJoins: false);
@@ -213,6 +239,14 @@ public class GuestHistoryTests
         var turns = new Dictionary<Guid, TurnWitness>();
         TurnWitnesses.For(Message(AuthorKind.Agent, null), turns).ShouldBeSameAs(TurnWitness.Unknown);
         TurnWitnesses.For(Message(AuthorKind.Agent, Guid.NewGuid()), turns).ShouldBeSameAs(TurnWitness.Unknown);
+    }
+
+    [Fact]
+    public void a_kind_of_author_nobody_has_decided_on_is_unknown()
+    {
+        var turn = Guid.NewGuid();
+        var turns = new Dictionary<Guid, TurnWitness> { [turn] = new([Guest.Value], GuestJoined) };
+        TurnWitnesses.For(Message((AuthorKind)99, turn), turns).ShouldBeSameAs(TurnWitness.Unknown);
     }
 
     private static MessageRecord Message(AuthorKind kind, Guid? turn) =>

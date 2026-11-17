@@ -96,6 +96,32 @@ public class GuestSnapshotTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_room_being_deleted_holds_a_guest_back_and_its_private_room_does_not()
+    {
+        var fam = await f.FamilyAsync();
+        await f.AddGuestToRoomAsync(fam.Jeff, fam.G, fam.Gus);
+        var orgId = await OrgOfAsync(fam.G);
+        var before = await SnapshotAsync(orgId);
+        GuestHistory.MayRead(new PersonId(fam.Gus), new RoomId(fam.G), DateTimeOffset.UtcNow.AddDays(1), null, before).ShouldBeTrue();
+
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var room = (await session.LoadAsync<Room>(fam.G))!;
+            room.DeletingAt = DateTimeOffset.UtcNow;
+            session.Store(room);
+            await session.SaveChangesAsync();
+        }
+
+        // The snapshot leaves a room being deleted out, so the rule must not read that as a private room.
+        var org = await SnapshotAsync(orgId);
+        GuestHistory.Since(org, new RoomId(fam.G), new PersonId(fam.Gus)).ShouldBe(DateTimeOffset.MaxValue);
+        GuestHistory.MayRead(new PersonId(fam.Gus), new RoomId(fam.G), DateTimeOffset.UtcNow.AddDays(1), null, org).ShouldBeFalse();
+        // Control: a member of the org is not held back by a join time, and the admin's private room (known to the snapshot) is not either.
+        GuestHistory.Since(org, new RoomId(fam.G), new PersonId(fam.Amanda)).ShouldBeNull();
+        GuestHistory.Since(org, new RoomId(fam.PJ), new PersonId(fam.Gus)).ShouldBeNull();
+    }
+
+    [Fact]
     public async Task an_unknown_org_has_an_empty_join_map_not_a_missing_one()
     {
         var org = await SnapshotAsync(Guid.NewGuid());

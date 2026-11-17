@@ -500,16 +500,38 @@ exactly that ("the turn that wrote this had no guest in its audience":
 
 | Kind of thing | A guest may read it when |
 |---|---|
-| A person's message, or a job's post | It was posted at or after the guest's join time in that room (`Core/Rooms/Room.cs:24`). |
-| Anything a turn wrote: a reply, a tool result, a card, a summary, a file, a list or workspace write | The guest was in that turn's audience. For stores this is today's "written without a guest" mark. |
+| A person's message, a job's post, a chat's title (as of the chat's start) or a room notice | It was posted or made at or after the guest's join time in that room (`Core/Rooms/Room.cs:24`). A chat that started before the join is listed to the guest as "Earlier conversation". |
+| Anything a turn wrote: a reply, a tool result, a card, a summary, a file | The guest was in that turn's audience and has been in the room since before the turn started (their join time is at or before the turn's start). A turn with no record, no stored audience or no start time is read by no guest. A file follows this rule by its turn. |
+| A list, a workspace write, a room-reach skill | Today's one "written without a guest" mark, unchanged. |
 | An org-wide record, or an agent's own skill | Its guest mark, as today (`VisibilityPolicy.cs:40-43`, `Core/Skills/SkillReach.cs:118`). These have no room and no join time. |
 
 A missing join time means the guest reads nothing earlier. Today a missing time is read as the oldest possible
 (`Core/Rooms/RoomOwnership.cs:40`); that default must not be reused here. Leaving and rejoining resets the time
 (`RoomOwnership.cs:18,24`).
 
-What is new is two read-side checks, on messages: a person's by time, a reply's by its turn's audience. Folding the
-five flags into one can wait.
+What is new is one pure rule, `GuestHistory` (`Core/Visibility/GuestHistory.cs`): a person's or a job's thing by time, a
+turn's work by its turn's witness (audience and start, from its `TurnRecord`). Every reader of room history asks it. Folding
+the five flags into one can wait.
+
+**The audience.** A guest is spoken to by a turn only when they joined at or before the time its message was posted. A guest
+added while a message waits for its turn, or who left and came back since, is not in that turn's audience. A guest with no join
+time is in no turn's audience; their own message still starts a turn.
+
+**Summaries.** A summary made while a guest of the room was in the audience covers only what was said since the join and is
+marked so (`ThreadCompacted.HistoryFromJoin`). It is used only for an audience with a guest, and only when every guest in it may
+read it by the turn rule. A summary made among members is used only for audiences without a guest. A summary built with a guest
+before this rule is never used for a guest again.
+
+**What the agent is told.** While a guest of the room is in the audience, the prompt's tail carries one fixed line: "A guest is
+in this conversation, so nothing said in this room before they joined is available here. If asked about it, say that it isn't
+available while a guest is present." Never in the head. The wording is the server's (section 2.4).
+
+**Rulings the rule encodes.**
+- A person the org does not know counts as a guest.
+- A room the snapshot does not know (being deleted, another org's, or no room) is read by no guest.
+- A guest's private room has no join rule: it is theirs alone.
+- A guest made a member reads all history, since members see history.
+- A member made a guest keeps their join time, which is when they joined as a member.
 
 The consequence, plainly: while a guest is in the audience, the agent has none of the room's earlier history,
 because of invariant 2. That is the price of the agent never repeating to a guest what was said before them.
@@ -657,7 +679,7 @@ a skill save waits for A's card showing the exact text, and a composed address a
 
 | # | Place | Today | Change |
 |---|---|---|---|
-| 1 | **In**: the prompt and every store read inside a turn | `MartenConversationReader`, one store class per document (`ReadPathTests.cs:117-143`) | Two guest checks on messages. The read set is built from everything the prompt is handed, the skills index included. Tags are recomputed from their originals. |
+| 1 | **In**: the prompt and every store read inside a turn | `MartenConversationReader`, one store class per document (`ReadPathTests.cs:117-143`) | The guest checks live in one pure rule, `GuestHistory`, called by the reader (messages, steps, summaries), the file store, the turn builder (the audience) and the two room reads with no store (chat titles, room notices). The read set is built from everything the prompt is handed, the skills index included. Tags are recomputed from their originals. |
 | 2 | **Out**: every write a turn makes | `TurnOutputs.For` for replies and tool results; separate marking in `ListStore`, `Workspaces`, `SkillStore`; none for jobs | A store write wider than the turn's label returns an approval need. A store write from a tagged turn is refused. |
 | 3 | **The stored-yes decision** | The `cover` expression (`Agent/Turns/ApprovalHandlers.cs:398-408`) | One pure function. It holds the shared-room limit. Yolo is built inside it. |
 | 4 | **A person's yes** | `GrantApproval`, and the tool handler's re-check (`ExecuteToolHandler.cs:124-136`); the tag chip's route | Unchanged, plus one route for the chip. |
@@ -706,7 +728,7 @@ The order is the owner's. Sizes are rough.
 | 1 | **Admin views** | The four fixes below, and the admin job table (section 3.7), which serves the jobs already shipped. | Floor 8 | S-M | Low |
 | 2a | **Room-store writes ask** | A list or workspace write from a turn that read something narrower than the room returns the wider-write need of section 3.3. | A later member reading what a reply hid from them | S | Low |
 | 2b | **The shared-room send limit** | The chat's and the store's "has read outside content" flag. The `cover` expression becomes one function holding the limit of section 3.4. "For this reply" is keyed by site in a marked shared-room chat. | The trifecta's exit leg | S-M | Low. More cards in shared rooms after a fetch. |
-| 3 | **Guest history** | Two read-side checks on messages (section 3.6). Existing flags stay. Missing join time reads as nothing earlier. The org setting that lets guests see earlier files is removed. | Other people's words, from a guest | S | Medium: the agent loses earlier history while a guest listens. |
+| 3 | **Guest history** | One rule, `GuestHistory` (section 3.6). Existing flags stay. Missing join time reads as nothing earlier. The org setting that lets guests see earlier files is removed. | Other people's words, from a guest | S | Medium: the agent loses earlier history while a guest listens. |
 | 4 | **Wire tags** | Tag rule: nullable people list, "stays in its chat". Two shipped tags. The org switch and the agent's add-a-tag tool. The chip and its route. The reclassify card in the author's turn. The original's id beside each inherited tag, and recomputation on read. The skills index joins the read set. Store writes from a tagged turn refuse. | The owner's sentence | M-L | Medium: over-tagging. The id beside each tag touches every place tags travel. |
 | 5 | **S3: room jobs** | `Job` gains readers and a home. A run's audience is the home's readers. `jobs_list` filters by readers. Takeover. | Jobs in shared spaces | M | Medium |
 

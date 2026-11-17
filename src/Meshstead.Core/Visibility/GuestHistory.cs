@@ -20,16 +20,17 @@ public sealed record TurnWitness(IReadOnlyCollection<Guid>? Audience, DateTimeOf
 /// A member, an admin, and anyone in a private room are not held back (today's checks decide). A guest reads, by time, a person's
 /// message, a job's post, a chat's title and a room notice made at or after their join time in that room; anything a turn wrote
 /// only when the guest was in the turn's audience and had been in the room since before the turn started. A guest with no join time
-/// reads nothing earlier, and a person the org does not know counts as a guest.
+/// reads nothing earlier, and a person the org does not know counts as a guest. A room the snapshot does not know is read by no guest.
 /// </para>
 /// </summary>
 public static class GuestHistory
 {
     /// <summary>
     /// The earliest moment <paramref name="person"/> may read in <paramref name="room"/>: null when no rule applies (a member or an
-    /// admin of the org, or a room with no entry, which is a private room); <see cref="DateTimeOffset.MaxValue"/> (nothing earlier,
-    /// nothing at all) for a person the org does not know, a guest with no join time, or a snapshot built without join times;
-    /// otherwise the guest's join time in this room.
+    /// admin of the org, or a private room: one the snapshot knows that has no join entry); <see cref="DateTimeOffset.MaxValue"/>
+    /// (nothing at all: no moment is early enough) for a person the org does not know, a guest with no join time or not listed in the
+    /// room, a room the snapshot does not know (being deleted, another org's, or no room at all), or a snapshot built without join
+    /// times; otherwise the guest's join time in this room.
     /// </summary>
     public static DateTimeOffset? Since(OrgSnapshot org, RoomId room, PersonId person)
     {
@@ -40,8 +41,9 @@ public static class GuestHistory
         // A snapshot built without join times knows none: every guest reads as new, in every room.
         if (org.GuestJoins is null) return DateTimeOffset.MaxValue;
 
-        // A room with no entry is a private room, which is the guest's own.
-        if (!org.GuestJoins.TryGetValue(room, out var joins)) return null;
+        // A room with no entry is private, and the guest's own, only when the snapshot knows it. A room it does not know (being
+        // deleted, another org's, or not a room) reads nothing: the exemption is for private rooms alone.
+        if (!org.GuestJoins.TryGetValue(room, out var joins)) return org.RoomMembers.ContainsKey(room) ? null : DateTimeOffset.MaxValue;
 
         // Listed with no time, or not listed at all: nothing earlier, never the oldest possible.
         return joins.TryGetValue(person, out var at) && at is { } joined ? joined : DateTimeOffset.MaxValue;
@@ -63,13 +65,17 @@ public static class GuestHistory
             && writtenBy.From is { } from && since <= from;
     }
 
-    /// <summary>Every person in <paramref name="audience"/> may read it (<see cref="MayRead"/>).</summary>
+    /// <summary>
+    /// Every person in <paramref name="audience"/> may read it (<see cref="MayRead"/>). An empty audience answers true, unlike
+    /// <see cref="VisibilityPolicy.UsableFor"/>, which lets an empty audience use nothing: use this rule together with that one,
+    /// never alone.
+    /// </summary>
     public static bool MayAllRead(IReadOnlySet<PersonId> audience, RoomId room, DateTimeOffset at, TurnWitness? writtenBy, OrgSnapshot org)
         => audience.All(p => MayRead(p, room, at, writtenBy, org));
 
     /// <summary>Is <paramref name="person"/> to be spoken to by a turn whose message was posted at <paramref name="messageAt"/>? A guest only if they had joined by then.</summary>
     public static bool Hears(PersonId person, RoomId room, DateTimeOffset messageAt, OrgSnapshot org)
-        => Since(org, room, person) is not { } since || since <= messageAt;
+        => MayRead(person, room, messageAt, null, org);
 
     /// <summary>Someone in <paramref name="audience"/> is held back by a join time (a guest, or a person the org does not know).</summary>
     public static bool AnyGuest(IReadOnlySet<PersonId> audience, RoomId room, OrgSnapshot org)
