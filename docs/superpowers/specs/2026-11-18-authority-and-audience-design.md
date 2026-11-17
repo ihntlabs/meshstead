@@ -704,7 +704,7 @@ The order is the owner's. Sizes are rough.
 | 1 | **Admin views** | The four fixes below, and the admin job table (section 3.7), which serves the jobs already shipped. | Floor 8 | S-M | Low |
 | 2a | **Room-store writes ask** | A list or workspace write from a turn that read something narrower than the room returns the wider-write need of section 3.3. | A later member reading what a reply hid from them | S | Low |
 | 2b | **The shared-room send limit** | The chat's and the store's "has read outside content" flag. The `cover` expression becomes one function holding the limit of section 3.4. "For this reply" is keyed by site in a marked shared-room chat. | The trifecta's exit leg | S-M | Low. More cards in shared rooms after a fetch. |
-| 3 | **Guest history** | Two read-side checks on messages (section 3.6). Existing flags stay. Missing join time reads as nothing earlier. | Other people's words, from a guest | S | Medium: the agent loses earlier history while a guest listens. |
+| 3 | **Guest history** | Two read-side checks on messages (section 3.6). Existing flags stay. Missing join time reads as nothing earlier. The org setting that lets guests see earlier files is removed. | Other people's words, from a guest | S | Medium: the agent loses earlier history while a guest listens. |
 | 4 | **Wire tags** | Tag rule: nullable people list, "stays in its chat". Two shipped tags. The org switch and the agent's add-a-tag tool. The chip and its route. The reclassify card in the author's turn. The original's id beside each inherited tag, and recomputation on read. The skills index joins the read set. Store writes from a tagged turn refuse. | The owner's sentence | M-L | Medium: over-tagging. The id beside each tag touches every place tags travel. |
 | 5 | **S3: room jobs** | `Job` gains readers and a home. A run's audience is the home's readers. `jobs_list` filters by readers. Takeover. | Jobs in shared spaces | M | Medium |
 
@@ -729,7 +729,7 @@ lists and workspaces (it moves stored data). One record for the read flags that 
 | Who may read a check's output (`Core/Jobs/JobChecks.cs:31`) | One line, already in one place. Slice 5 changes it to the job's readers. |
 | `ReadOutside` per reply | Keep for the skill and job gates. The chat flag of 2b is separate. |
 | The guest flags on stores, cards and summaries | Keep. They are the rule for what a turn wrote (section 3.6). |
-| The org setting that lets guests see earlier files (`Core/Artifacts/ChatArtifactStore.cs:77-79`) | Conflicts with "no exceptions". Flagged in section 8. |
+| The org setting that lets guests see earlier files (`Core/Artifacts/ChatArtifactStore.cs:77-79`) | Conflicts with "no exceptions". **Removed in slice 3** (decided by the owner). |
 | Skill reach, `ApprovalAuthority`, `TurnOutputs.For`, the skills share route | Keep. |
 
 ### 5.2 Work in flight
@@ -847,6 +847,9 @@ checks, and lose two special cases in slice 5 and three admin row types in slice
 8. Build order: admin views, the two approval gaps, guest history, tags, S3.
 9. The room-store card offers "allow for this reply", keyed per store.
 10. Two tags ship, `health` and `finance`. Agent tagging is an org switch.
+11. The org setting that lets guests see earlier files is removed in slice 3. Join time only, no exceptions.
+12. The admin's list of a room's chats keeps id and start time only (no title, starter or content), so an admin can clear a room without reading it.
+13. Agent tagging is on by default, with the org switch. A wrong tag is fixed by the owner from the chip.
 
 ### Decided (default; the owner can override)
 
@@ -860,12 +863,7 @@ checks, and lose two special cases in slice 5 and three admin row types in slice
 
 ### Flagged for the owner
 
-1. **The existing org setting that lets guests see earlier files** is an exception to "join time only, no
-   exceptions". Following the ruling means removing a shipped setting. It is not removed by any slice above until
-   that is confirmed.
-2. **The admin's list of a room's chats keeps id and start time**, which is more than a total (slice 1 says why).
-   The alternative is to remove the route.
-3. **Whether agent tagging ships on or off.** This design assumes on, with the switch.
+None open. The three items flagged in revision 3 were decided by the owner on 2026-11-18 (decisions 11 to 13 above).
 
 ---
 
