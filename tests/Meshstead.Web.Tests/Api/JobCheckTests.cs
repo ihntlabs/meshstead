@@ -227,11 +227,16 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         await f.InsertJobsAsync(gone, busy);
         const string Opened = $"{Status} has been unreachable since 08:00, so Status watch couldn't check it. Each job that reads it is tried again at its next time.";
 
-        for (var run = 0; run < 4; run++) await TickAsync(T0.AddMinutes(10 * run).AddSeconds(5));
+        await TickAsync(T0.AddSeconds(5));
+        var once = await JobAsync(gone.Id);
+        (once.State, once.FaultStreak).ShouldBe((JobState.On, 1));
+        once.Last.ShouldNotBeNull().Error.ShouldBe(
+            $"The check failed. {Shop} answered with status 404. That is its first failure in a row; at 5 in a row the job is paused.");
+        for (var run = 1; run < 4; run++) await TickAsync(T0.AddMinutes(10 * run).AddSeconds(5));
         var counted = await JobAsync(gone.Id);
         (counted.State, counted.FaultStreak).ShouldBe((JobState.On, 4));
         counted.Last.ShouldNotBeNull().Error.ShouldBe(
-            $"The check failed. {Shop} answered with status 404. If that is still so at its next time, the job is paused.");
+            $"The check failed. {Shop} answered with status 404. That is 4 failures in a row; at 5 in a row the job is paused.");
         var down = await JobAsync(busy.Id);
         (down.State, down.FaultStreak, down.Digest).ShouldBe((JobState.On, 0, (string?)null));
         down.Last.ShouldNotBeNull();
@@ -288,7 +293,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         await TickAsync(T0.AddMinutes(10).AddSeconds(5));
         var own = await JobAsync(job.Id);
         (own.FaultStreak, own.Last!.Error).ShouldBe((1,
-            "The check failed. The check's script ended with exit code 3. If that is still so at its next time, the job is paused."));
+            "The check failed. The check's script ended with exit code 3. That is its first failure in a row; at 5 in a row the job is paused."));
 
         f.Sandbox.Down = true;
         await TickAsync(T0.AddMinutes(20).AddSeconds(5));
@@ -350,6 +355,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Calls.ShouldBeEmpty();
         var output = (await JobMessagesAsync(JobPart.Output)).ShouldHaveSingleItem();
         (output.Text, output.RoomId, output.Job).ShouldBe(("Status: degraded", w.PrivateA, new JobPost(JobPart.Output, w.MemberA, "Status page")));
+        output.Scope.ShouldBe($"person:{w.MemberA}", "a check's output is its owner's alone, wherever it is kept");
         (await JobMessagesAsync(JobPart.Trigger)).ShouldBeEmpty();
         var after = await JobAsync(job.Id);
         after.Last.ShouldNotBeNull();
@@ -379,7 +385,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         f.WebFetch.Resolver.Lookups.ShouldBeEmpty();
         var after = await JobAsync(job.Id);
         (after.FaultStreak, after.Last!.Error).ShouldBe((1,
-            $"The check failed. The check can't fetch its address on {Shop} as it is. If that is still so at its next time, the job is paused."));
+            $"The check failed. The check can't fetch its address on {Shop} as it is. That is its first failure in a row; at 5 in a row the job is paused."));
         f.Model.Calls.ShouldBeEmpty();
 
         var asked = JsonSerializer.Serialize(new
@@ -494,6 +500,237 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         (after.State, after.PausedWhy, after.Run, after.Digest).ShouldBe((JobState.Paused, (string?)"On holiday.", (JobRun?)null, (string?)null));
     }
 
+    /// <summary>
+    /// A job with no instruction whose check prints nothing posts nothing: an empty output is nothing new for it, never an empty message.
+    /// </summary>
+    [Fact]
+    public async Task an_empty_output_of_a_job_with_no_instruction_posts_nothing()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        Page(Shop, "/page", "page");
+        var job = Watch(w, "Quiet status", null, "grep -q DOWN input/1.txt && echo DOWN", $"http://{Shop}/page");
+        await f.InsertJobsAsync(job);
+        f.Sandbox.OnRun = (_, _) => new RunResult(0, " \n", "", RunEnd.Exited, false);
+
+        await TickAsync(T0.AddSeconds(5));
+
+        (await JobMessagesAsync(JobPart.Output)).ShouldBeEmpty();
+        var after = await JobAsync(job.Id);
+        (after.Last!.Outcome, after.Digest, after.Run).ShouldBe(("nothing-new", (string?)null, (JobRun?)null));
+    }
+
+    /// <summary>
+    /// A check of several pages gives each page its share of the 16,000 characters before they are joined, so a change on page 2
+    /// behind a page 1 longer than 16,000 characters is in what is hashed and read, and wakes the model.
+    /// </summary>
+    [Fact]
+    public async Task a_change_on_a_later_page_behind_a_long_first_page_wakes_the_model()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        Page(Shop, "/long", new string('a', 17_000));
+        Page(Status, "/short", "B is 1");
+        var job = Watch(w, "Two pages", Watching, null, $"http://{Shop}/long", $"http://{Status}/short");
+        await f.InsertJobsAsync(job);
+        f.Model.Reply = _ => "noted";
+        await TickAsync(T0.AddSeconds(5));
+        (await JobAsync(job.Id)).Last!.Outcome.ShouldBe("posted");
+        f.Model.Calls.Count.ShouldBe(1);
+        f.Model.Calls[0].Everything().ShouldContain(t => t.Contains("B is 1"), "the second page is in what the model reads");
+
+        f.WebFetch.Web.Page(Status, "/short", "text/plain", "B is 2: the change that matters");
+        await TickAsync(T0.AddMinutes(10).AddSeconds(5));
+        (await JobAsync(job.Id)).Last!.Outcome.ShouldBe("posted");
+        f.Model.Calls.Count.ShouldBe(2, "a change on page 2 woke the model");
+        var read = f.Model.Calls[1].Everything().Single(t => t.Contains("B is 2"));
+        read.Length.ShouldBeLessThanOrEqualTo(16_100);
+    }
+
+    /// <summary>
+    /// The owner deletes the Briefs chat: the check output its woken turn read goes with the chat, as a turn's spilled results do.
+    /// </summary>
+    [Fact]
+    public async Task deleting_the_briefs_chat_deletes_the_check_output()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        Page(Shop, "/private", "Private finding 12345.");
+        var job = Watch(w, "Private watch", Watching, null, $"http://{Shop}/private");
+        await f.InsertJobsAsync(job);
+        f.Model.Reply = _ => "seen";
+        await TickAsync(T0.AddSeconds(5));
+        (await CheckOutputsAsync()).ShouldHaveSingleItem().Text.ShouldBe("Private finding 12345.");
+        var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Delete.Url($"/api/threads/{briefs}"); s.StatusCodeShouldBe(202); })));
+
+        await EventuallyAsync(async () =>
+        {
+            await using var q = Store.QuerySession();
+            return await q.Query<MessageRecord>().Where(m => m.ThreadId == briefs).CountAsync() == 0;
+        }, "the chat to be erased");
+        (await CheckOutputsAsync()).ShouldBeEmpty();
+    }
+
+    private async Task<List<Artifact>> CheckOutputsAsync()
+    {
+        await using var q = Store.QuerySession();
+        return [.. await q.Query<Artifact>().Where(a => a.Kind == Artifact.CheckOutput).ToListAsync()];
+    }
+
+    /// <summary>
+    /// A check's output is scoped by one rule wherever it is kept: the artifact a woken turn reads, and the post a job with no instruction
+    /// makes, are both its owner's alone.
+    /// </summary>
+    [Fact]
+    public async Task a_checks_output_is_its_owners_alone_in_the_artifact_and_in_the_post()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        Page(Shop, "/a", "Finding A.");
+        Page(Status, "/b", "Finding B.");
+        var woken = Watch(w, "Woken watch", Watching, null, $"http://{Shop}/a");
+        var posting = Watch(w, "Posting watch", null, null, $"http://{Status}/b");
+        await f.InsertJobsAsync(woken, posting);
+        f.Model.Reply = _ => "seen";
+
+        await TickAsync(T0.AddSeconds(5));
+
+        (await CheckOutputsAsync()).ShouldHaveSingleItem().Scope.ShouldBe($"person:{w.MemberA}");
+        (await JobMessagesAsync(JobPart.Output)).ShouldHaveSingleItem().Scope.ShouldBe($"person:{w.MemberA}");
+    }
+
+    /// <summary>
+    /// A page that redirected to another host is read with one plain line first naming where it came from, for the model and for an
+    /// output post. That line is not hashed: a check whose redirect lands somewhere new with the same page is still nothing new.
+    /// </summary>
+    [Fact]
+    public async Task a_redirect_off_the_approved_host_is_named_first_and_not_hashed()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        f.WebFetch.Resolver.Answer(Shop, "93.184.216.34");
+        f.WebFetch.Resolver.Answer("cdn-one.example", "93.184.216.34");
+        f.WebFetch.Resolver.Answer("cdn-two.example", "93.184.216.34");
+        f.WebFetch.Web.Redirect(Shop, "/price", "http://cdn-one.example/price");
+        f.WebFetch.Web.Page("cdn-one.example", "/price", "text/plain", "Price: 10");
+        f.WebFetch.Web.Page("cdn-two.example", "/price", "text/plain", "Price: 10");
+        var job = Watch(w, "Moved price", Watching, null, $"http://{Shop}/price");
+        var plain = Watch(w, "Plain price", Watching, null, $"http://{Status}/price");
+        Page(Status, "/price", "Price: 7");
+        await f.InsertJobsAsync(job, plain);
+        f.Model.Reply = _ => "noted";
+
+        await TickAsync(T0.AddSeconds(5));
+        var outputs = (await CheckOutputsAsync()).Select(a => a.Text).Order(StringComparer.Ordinal).ToList();
+        outputs.ShouldBe(["Fetched from cdn-one.example.\nPrice: 10", "Price: 7"]);
+        (await JobAsync(job.Id)).Digest.ShouldBe(Sha("Price: 10"), "the line naming the host is not hashed");
+
+        // The redirect now lands on another host with the same page: nothing new.
+        f.WebFetch.Web.Redirect(Shop, "/price", "http://cdn-two.example/price");
+        var calls = f.Model.Calls.Count;
+        await TickAsync(T0.AddMinutes(10).AddSeconds(5));
+        (await JobAsync(job.Id)).Last!.Outcome.ShouldBe("nothing-new");
+        f.Model.Calls.Count.ShouldBe(calls);
+    }
+
+    /// <summary>
+    /// With no sandbox set up, a check with a script is refused before any card, and one already stored is its job's own fault (counted,
+    /// so it pauses at five), never an outage: nothing is down, nothing is set up. A check with no script is carded as before.
+    /// </summary>
+    [Fact]
+    public async Task with_no_sandbox_a_script_check_is_refused_before_any_card_and_a_stored_one_is_the_jobs_own_fault()
+    {
+        var w = await CardWorldAsync();
+        var none = NoSandbox();
+        var url = $"http://{Shop}/price";
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var services = new SandboxSwap(scope.ServiceProvider, none);
+        var tool = scope.ServiceProvider.GetServices<ITool>().OfType<JobManageTool>().Single();
+        var ctx = new TurnContextWire(w.Org, w.PrivateA, Guid.NewGuid(), w.MemberA, [w.MemberA], SkillWorld.Agent, Guid.NewGuid()).ToContext();
+        var withScript = await tool.ApprovalNeededAsync(new ToolCall("c1", JobTools.Manage, CreateWith(new { fetch = new[] { url }, script = "cat input/1.txt" })), ctx, services, CancellationToken.None);
+        withScript.ShouldNotBeNull().Failure.ShouldBe("Scripts can't run here: the sandbox isn't set up. Leave the script out, or ask an admin to set one up.");
+        var withoutScript = await tool.ApprovalNeededAsync(new ToolCall("c2", JobTools.Manage, CreateWith(new { fetch = new[] { url } })), ctx, services, CancellationToken.None);
+        withoutScript.ShouldNotBeNull().Failure.ShouldBeNull("control: a check with no script needs no sandbox");
+
+        Page(Shop, "/price", "page");
+        var check = new RunCheck(Guid.NewGuid(), Guid.NewGuid(), w.Org, $"person:{w.MemberA}", Guid.NewGuid(), null, [url], "cat input/1.txt");
+        var result = await RunCheckHandler.LoadAsync(check, f.Host.Services.GetRequiredService<WebFetchTool>(), none, TimeProvider.System,
+            NullLogger.Instance, CancellationToken.None);
+        result.ShouldBe(CheckResult.Failed(CheckFaults.Own, "The sandbox isn't set up."));
+    }
+
+    /// <summary>The sandbox client a host with no sandbox set up has (the production registrations, with no sandbox address).</summary>
+    private static ISandboxClient NoSandbox()
+    {
+        var config = new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
+        var services = new ServiceCollection().AddLogging().AddSingleton<Microsoft.Extensions.Configuration.IConfiguration>(config);
+        services.AddMeshsteadTools(config);
+        return services.BuildServiceProvider().GetRequiredService<ISandboxClient>();
+    }
+
+    /// <summary>The host's services, with another sandbox client in place of the host's.</summary>
+    private sealed class SandboxSwap(IServiceProvider inner, ISandboxClient sandbox) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => serviceType == typeof(ISandboxClient) ? sandbox : inner.GetService(serviceType);
+    }
+
+    /// <summary>
+    /// A late answer for run 1, whose check outlived its lease (the claim closed it), arrives while run 2's check is in flight: it is
+    /// not run 2's, and changes nothing. Run 2's own answer then wakes its turn.
+    /// </summary>
+    [Fact]
+    public async Task a_late_answer_for_an_earlier_run_changes_nothing_while_the_next_runs_check_is_in_flight()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        Page(Shop, "/page", "page");
+        var job = Watch(w, "Slow watch", Watching, "cat input/1.txt", $"http://{Shop}/page");
+        await f.InsertJobsAsync(job);
+        var gates = new[] { NewGate(), NewGate() };
+        var entered = 0;
+        f.Sandbox.OnRun = (_, _) => new RunResult(0, "something new", "", RunEnd.Exited, false);
+        f.Sandbox.BeforeCommand = (_, _) => gates[Interlocked.Increment(ref entered) - 1].Task;
+        try
+        {
+            await PublishTickAsync(T0.AddSeconds(5));
+            await EventuallyAsync(() => Task.FromResult(entered == 1), "run 1's check to be held");
+            var run1 = (await JobAsync(job.Id)).Run.ShouldNotBeNull().RunId;
+
+            // Past the lease: run 1 is closed as not started. A minute later run 2 is claimed, and its check is held too.
+            await TickAsync(T0.AddMinutes(16));
+            (await JobAsync(job.Id)).Run.ShouldBeNull();
+            await PublishTickAsync(T0.AddMinutes(17));
+            await EventuallyAsync(() => Task.FromResult(entered == 2), "run 2's check to be held");
+            var before = await JobAsync(job.Id);
+            var run2 = before.Run.ShouldNotBeNull();
+            run2.RunId.ShouldNotBe(run1);
+
+            // Run 1's answer arrives: the tracked session waits until it has been received and everything it set going is done.
+            var late = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).WaitForMessageToBeReceivedAt<CheckDone>(f.Host)
+                .ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ =>
+                {
+                    gates[0].TrySetResult();
+                    return Task.CompletedTask;
+                }));
+            late.Received.MessagesOf<CheckDone>().ShouldHaveSingleItem().RunId.ShouldBe(run1);
+            var after = await JobAsync(job.Id);
+            (after.Version, after.Run).ShouldBe((before.Version, run2), "run 1's answer is not run 2's");
+            (await JobMessagesAsync(JobPart.Trigger)).ShouldBeEmpty();
+        }
+        finally
+        {
+            foreach (var gate in gates) gate.TrySetResult();
+            await EventuallyAsync(async () => (await f.Host.GetRuntime().Storage.Admin.AllIncomingAsync())
+                .All(e => e.Status is EnvelopeStatus.Handled or EnvelopeStatus.Scheduled), "every run to settle");
+        }
+    }
+
+    private static TaskCompletionSource NewGate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private async Task PublishTickAsync(DateTimeOffset at)
+    {
+        f.ClockAt(at);
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IMessageBus>().PublishAsync(new JobsTick(at));
+    }
+
     // ---------------------------------------------------------------- The card
 
     private async Task<SkillWorld> CardWorldAsync()
@@ -598,6 +835,44 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
             + "What it does each time: posts what its check finds, with no model");
     }
 
+    /// <summary>
+    /// An update that changes the check shows the old check and the new one on its card, the new script in full, and stores exactly the
+    /// carded check; an update that sends no check drops it (an update carries the whole job), and says so.
+    /// </summary>
+    [Fact]
+    public async Task an_update_changes_or_drops_the_check_as_its_card_says()
+    {
+        var w = await CardWorldAsync();
+        var a = $"http://{Shop}/a";
+        var b = $"http://{Status}/b";
+        (await f.ExecutedListAsync(f.JobCall(w, JobTools.Manage, CreateWith(new { fetch = new[] { a }, script = "cat input/1.txt" }), w.PrivateA,
+            w.MemberA, callId: "c1", approved: true))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var made = (await f.AllJobsAsync()).ShouldHaveSingleItem();
+
+        string Update(Job job, object? check) => JsonSerializer.Serialize(new
+        {
+            action = "update", id = job.Id, version = job.Version.ToString(), name = "Price check", cron = "*/10 * * * *", instruction = Watching, check,
+        });
+
+        var changed = Update(made, new { fetch = new[] { b }, script = "head -n 3 input/1.txt" });
+        var card = (await AskAsync(w, changed, "c2")).ShouldBeOfType<ToolApprovalNeeded>();
+        card.Reason.ShouldContain($"Check was: fetches {a}, then runs a script. Now: fetches {b}, then runs the script shown below on what they return.");
+        card.Reason.ShouldEndWith("The check's script, in full:\nhead -n 3 input/1.txt");
+        (await f.ExecutedListAsync(f.JobCall(w, JobTools.Manage, changed, w.PrivateA, w.MemberA, callId: "c3", approved: true))).Outcome
+            .ShouldBe(ToolOutcome.Succeeded);
+        var updated = (await f.AllJobsAsync()).ShouldHaveSingleItem();
+        updated.Check.ShouldNotBeNull().Fetch.ShouldBe([b]);
+        updated.Check.Script.ShouldBe("head -n 3 input/1.txt");
+
+        var dropped = Update(updated, null);
+        var dropCard = (await AskAsync(w, dropped, "c4")).ShouldBeOfType<ToolApprovalNeeded>();
+        dropCard.Reason.ShouldContain($"Check was: fetches {b}, then runs a script. Now: no check.");
+        dropCard.Reason.ShouldNotContain("The check's script");
+        (await f.ExecutedListAsync(f.JobCall(w, JobTools.Manage, dropped, w.PrivateA, w.MemberA, callId: "c5", approved: true))).Outcome
+            .ShouldBe(ToolOutcome.Succeeded);
+        (await f.AllJobsAsync()).ShouldHaveSingleItem().Check.ShouldBeNull();
+    }
+
     // ---------------------------------------------------------------- Bounds
 
     /// <summary>
@@ -612,7 +887,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         var clock = new TestClock(jumpTimers: true);
         var sandbox = new HangingSandbox();
         var web = f.Host.Services.GetRequiredService<WebFetchTool>();
-        var check = new RunCheck(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, [$"http://{Shop}/slow"], "sleep 600");
+        var check = new RunCheck(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "person:" + Guid.NewGuid(), Guid.NewGuid(), null, [$"http://{Shop}/slow"], "sleep 600");
 
         var running = RunCheckHandler.LoadAsync(check, web, sandbox, clock, NullLogger.Instance, CancellationToken.None);
         await sandbox.Running.Task.WaitAsync(TimeSpan.FromSeconds(20));
@@ -641,7 +916,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         Page(Shop, "/two", "two");
         var sandbox = new HangingSandbox { Answer = new RunResult(0, "out", "", RunEnd.Exited, false), Fetched = () => f.WebFetch.Web.Requests.Count };
         var web = f.Host.Services.GetRequiredService<WebFetchTool>();
-        var check = new RunCheck(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null,
+        var check = new RunCheck(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "person:" + Guid.NewGuid(), Guid.NewGuid(), null,
             [$"http://{Shop}/one", $"http://{Shop}/two"], "cat input/*.txt");
 
         (await RunCheckHandler.LoadAsync(check, web, sandbox, TimeProvider.System, NullLogger.Instance, CancellationToken.None)).Output.ShouldBe("out");
@@ -715,7 +990,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
     public void a_check_runs_on_its_own_queue_and_its_answer_on_the_jobs_queue()
     {
         var runtime = f.Host.GetRuntime();
-        var check = new RunCheck(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), null, null, ["http://shop.example/"], null);
+        var check = new RunCheck(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "person:" + Guid.NewGuid(), null, null, ["http://shop.example/"], null);
         runtime.RoutingFor(typeof(RunCheck)).RouteForPublish(check, null).ShouldHaveSingleItem().Destination!.ToString().ShouldBe("local://job-checks/");
         var done = new CheckDone(Guid.NewGuid(), Guid.NewGuid(), "out");
         runtime.RoutingFor(typeof(CheckDone)).RouteForPublish(done, null).ShouldHaveSingleItem().Destination!.ToString().ShouldBe("local://jobs/");

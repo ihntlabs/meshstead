@@ -20,7 +20,6 @@ public class JobIdsTests
         JobIds.ManualRunId(AJob, Due).ShouldBe(Guid.Parse("c42188dc-caae-8758-859d-5edde13ec66d"));
         JobIds.TriggerId(run).ShouldBe(Guid.Parse("5c2a9fad-671a-8b3f-9f0d-3a677774137c"));
         JobIds.BriefsThreadId(run).ShouldBe(Guid.Parse("444538fa-4293-8fa6-bec2-f88479f6e362"));
-        JobIds.CheckArtifactId(new TurnId(Guid.Parse("55555555-5555-5555-5555-555555555555"))).ShouldBe(Guid.Parse("13e0d3b0-5c0f-82e0-9993-5a3482b375f3"));
     }
 
     [Fact]

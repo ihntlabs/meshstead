@@ -37,7 +37,7 @@ public static class JobCard
         if (name != before.Name) lines.Add($"Name was {before.Name}, now {name}.");
         if (schedule != before.Schedule)
             lines.Add($"Schedule was {JobTimes.Describe(before.Schedule, before.TimeZone)}, now {JobTimes.Describe(schedule, before.TimeZone)}.");
-        if (!SameCheck(check, before.Check)) lines.Add($"Check was: {Fetches(before.Check)}. Now: {Fetches(check)}.");
+        if (!SameCheck(check, before.Check)) lines.Add($"Check was: {Fetches(before.Check, below: false)}. Now: {Fetches(check)}.");
         else if (Checks(check) is { } checks) lines.Add(checks);
         if (instruction != before.Instruction)
         {
@@ -82,8 +82,13 @@ public static class JobCard
     private static string? Checks(JobCheck? check) => check is null ? null
         : $"Before each run it checks first: it {Fetches(check)}, and goes on only when that finds something new.";
 
-    private static string Fetches(JobCheck? check) => check is null ? "no check"
-        : $"fetches {string.Join(", ", check.Fetch)}" + (check.Script is null ? "" : ", then runs the script shown below on what they return");
+    /// <summary>
+    /// What a check fetches, and that it runs a script: "shown below" for the one the card shows (the check as it will be stored); the
+    /// old one of an update is not shown, so it is only named.
+    /// </summary>
+    private static string Fetches(JobCheck? check, bool below = true) => check is null ? "no check"
+        : $"fetches {string.Join(", ", check.Fetch)}"
+          + (check.Script is null ? "" : below ? ", then runs the script shown below on what they return" : ", then runs a script");
 
     /// <summary>The script, in full, as it is stored and run: the last thing on the card. Null for a check with none, or no check.</summary>
     private static string? Script(JobCheck? check) => check?.Script is { } script ? $"The check's script, in full:\n{script}" : null;

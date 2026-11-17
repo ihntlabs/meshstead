@@ -206,7 +206,7 @@ public static class JobRuns
         // A check not yet run: run it first, and post nothing. Its answer names the turn a woken run will start (the output is kept under
         // it) unless the job has no instruction, whose output is posted as it is.
         if (job.Check is { } check && run.SeenDigest is null)
-            return ([], [new RunCheck(job.Id, run.RunId, job.OrgId, job.Owner, job.Instruction is null ? null : turn, job.Digest, [.. check.Fetch],
+            return ([], [new RunCheck(job.Id, run.RunId, job.OrgId, JobChecks.OutputScope(job).ToString(), job.Instruction is null ? null : turn, job.Digest, [.. check.Fetch],
                 check.Script)]);
         var open = chat is { Aggregate: { Closed: false } } ? chat : null;
         var threadId = open?.Id ?? JobIds.BriefsThreadId(run.RunId);
@@ -357,7 +357,8 @@ public static class JobRuns
         }
 
         var digest = JobChecks.Digest(output);
-        if (JobChecks.NothingNew(output, digest, job.Digest))
+        // A job with no instruction posts what its check prints, so a check that printed nothing has nothing to post: nothing new.
+        if (JobChecks.NothingNew(output, digest, job.Digest) || job.Instruction is null && string.IsNullOrWhiteSpace(output))
         {
             var (ended, told) = End(job, JobEndings.Silent, turn: null, messageId: null, scene, now);
             return ([MartenOps.Update(job), .. ended], told);
@@ -366,7 +367,9 @@ public static class JobRuns
         if (job.Instruction is null)
         {
             var post = JobIds.OutputId(run.RunId);
-            var (ended, told) = End(job, JobEndings.Completed, turn: null, messageId: post, scene, now, output: (post, output));
+            // The line naming a redirect's host, if any, leads the post as it leads what a woken turn reads; the digest is the output's alone.
+            var (ended, told) = End(job, JobEndings.Completed, turn: null, messageId: post, scene, now,
+                output: (post, done.Note is { } note ? $"{note}\n{output}" : output));
             return ([MartenOps.Update(job), .. ended], told);
         }
 

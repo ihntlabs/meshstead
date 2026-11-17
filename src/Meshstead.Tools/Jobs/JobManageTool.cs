@@ -62,6 +62,7 @@ public sealed partial class JobManageTool : ITool
     internal const string ScriptTooLong = "A check's script is at most 8,000 characters. Send a shorter one.";
     internal const string ScriptPadded = "A check's script can't hold more than 20 blank characters (spaces, tabs and the like) in a row "
         + "or more than two blank lines in a row, since they can hide what follows on the card. Send it again without them.";
+    internal const string NoSandbox = "Scripts can't run here: the sandbox isn't set up. Leave the script out, or ask an admin to set one up.";
     internal const string KeysUnchecked = "The check's addresses couldn't be checked for keys, so nothing was set up; ask again.";
 
     internal static string NeedsId(string action) => $"\"{action}\" needs the job's id, as jobs_list shows it.";
@@ -200,7 +201,9 @@ public sealed partial class JobManageTool : ITool
                 return JobPlan.Refused(KeysUnchecked);
             }
         }
-        var facts = new JobFacts(ctx, now, services.GetRequiredService<JobSettings>().DailyTokens, known);
+        // A script needs the sandbox; an install with none can't run one (NoSandboxClient is what is registered without one).
+        var scripts = services.GetRequiredService<ISandboxClient>() is not NoSandboxClient;
+        var facts = new JobFacts(ctx, now, services.GetRequiredService<JobSettings>().DailyTokens, known, scripts);
 
         // A new job is made in its owner's zone as the org has it now; it is stored on the job and never follows a later change.
         if (args.Action == "create")
@@ -213,7 +216,7 @@ public sealed partial class JobManageTool : ITool
     }
 
     /// <summary>What the call can see, beside its arguments.</summary>
-    private sealed record JobFacts(TurnContext Ctx, DateTimeOffset Now, long DailyTokens, IReadOnlyList<string> Known);
+    private sealed record JobFacts(TurnContext Ctx, DateTimeOffset Now, long DailyTokens, IReadOnlyList<string> Known, bool Scripts);
 
     /// <summary>
     /// The decision, pure: from the arguments, the facts, the zone the job's times are read in (the owner's for a create, the job's own
@@ -226,7 +229,7 @@ public sealed partial class JobManageTool : ITool
         {
             case "create":
             {
-                var (d, refusal) = Checked(args, zone, now, facts.Known);
+                var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
                 var next = JobTimes.Next(d!.Schedule, zone, now);
                 var created = new Job
@@ -243,7 +246,7 @@ public sealed partial class JobManageTool : ITool
                 if (Bound(args, job) is { } stale) return JobPlan.Refused(stale);
                 var version = job.Version;
                 if (job.State == JobState.Done) return JobPlan.Refused(AlreadyRan);
-                var (d, refusal) = Checked(args, zone, now, facts.Known);
+                var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
                 if (d!.Name == job.Name && d.Schedule == job.Schedule && d.Instruction == job.Instruction && JobCard.SameCheck(d.Check, job.Check))
                     return JobPlan.Refused(NothingChanged);
@@ -309,14 +312,15 @@ public sealed partial class JobManageTool : ITool
     /// instruction, neither holding a character nobody can see; then the schedule, read in <paramref name="zone"/> by <see cref="JobTimes.Parse"/>
     /// (a <c>once</c> as a clock reading, whatever offset it carries). Both are kept trimmed, exactly as the card shows them.
     /// </summary>
-    private static (JobDefinition? Definition, string? Refusal) Checked(JobArgs args, string zone, DateTimeOffset now, IReadOnlyList<string> known)
+    private static (JobDefinition? Definition, string? Refusal) Checked(JobArgs args, string zone, DateTimeOffset now, IReadOnlyList<string> known,
+        bool scripts)
     {
         var name = args.Name?.Trim() ?? "";
         if (name.Length == 0) return (null, NoName);
         if (Hidden(name, lineBreaks: false)) return (null, NameHidden);
         if (name.EnumerateRunes().Count() > MaxNameChars) return (null, NameTooLong);
 
-        var (check, badCheck) = CheckOf(args.Check, known);
+        var (check, badCheck) = CheckOf(args.Check, known, scripts);
         if (badCheck is not null) return (null, badCheck);
 
         var instruction = args.Instruction?.Trim() ?? "";
@@ -345,7 +349,7 @@ public sealed partial class JobManageTool : ITool
     /// when blank), of at most <see cref="JobLimits.MaxScriptChars"/> characters, held to the instruction's rules for hidden characters and
     /// padding. Null when the call has no check.
     /// </summary>
-    private static (JobCheck? Check, string? Refusal) CheckOf(CheckArgs? args, IReadOnlyList<string> known)
+    private static (JobCheck? Check, string? Refusal) CheckOf(CheckArgs? args, IReadOnlyList<string> known, bool scripts)
     {
         if (args is null) return (null, null);
         if (args.Fetch.Count is 0 or > JobLimits.MaxCheckUrls) return (null, CheckUrls);
@@ -362,6 +366,7 @@ public sealed partial class JobManageTool : ITool
         if (script.EnumerateRunes().Count() > JobLimits.MaxScriptChars) return (null, ScriptTooLong);
         if (Hidden(script, lineBreaks: true)) return (null, CheckHidden);
         if (SpaceRun().IsMatch(script) || BlankLines().IsMatch(script)) return (null, ScriptPadded);
+        if (script.Length > 0 && !scripts) return (null, NoSandbox);
         return (new JobCheck(urls, script.Length == 0 ? null : script), null);
     }
 

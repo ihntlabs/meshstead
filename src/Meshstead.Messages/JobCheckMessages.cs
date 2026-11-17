@@ -16,22 +16,25 @@ public interface IJobMessage
 /// Runs one claimed run's check (scheduling design §5) on the <c>job-checks</c> queue: fetches <paramref name="Fetch"/> (each with
 /// <c>web_fetch</c>'s own guards), then, with a <paramref name="Script"/>, runs it on what they returned in a scratch sandbox workspace,
 /// and answers <see cref="CheckDone"/>. It carries what the run decided on arrival, under the job's version, so the tools module reads no
-/// job: the job's org and owner (whose alone the output is), the turn a woken run will start (<paramref name="TurnId"/>, which names the
-/// stored output; null for a job with no instruction, whose output is posted, not read), and the digest the job last accepted.
+/// job: the job's org, who may read the output (<paramref name="Scope"/>, as text: <c>JobChecks.OutputScope</c>, the one rule for it), the
+/// turn a woken run will start (<paramref name="TurnId"/>, which names the stored output; null for a job with no instruction, whose output
+/// is posted, not read), and the digest the job last accepted.
 /// Not an <see cref="IJobMessage"/>: that interface routes a message to the <c>jobs</c> queue, and a check must run on its own
 /// (Program.cs audits its job id by name).
 /// </summary>
 [MessageIdentity("meshstead.job.run-check.v1")]
-public sealed record RunCheck(Guid JobId, Guid RunId, Guid OrgId, Guid Owner, Guid? TurnId, string? Digest, List<string> Fetch, string? Script);
+public sealed record RunCheck(Guid JobId, Guid RunId, Guid OrgId, string Scope, Guid? TurnId, string? Digest, List<string> Fetch, string? Script);
 
 /// <summary>
 /// A run's check is done (the tools module's answer to <see cref="RunCheck"/>). Either <paramref name="Output"/> (at most 16,000
 /// characters), or a <paramref name="Fault"/> (one of <see cref="CheckFaults"/>) with <paramref name="Error"/>, a fixed sentence from code
 /// that a person may read (never text from a page or a script), and, for a site that was down, <paramref name="Source"/>, the host of the
-/// approved address that failed. The agent module hashes the output itself (<c>JobChecks.Digest</c>).
+/// approved address that failed. The agent module hashes the output itself (<c>JobChecks.Digest</c>). <paramref name="Note"/>: one plain
+/// line naming the host a page was read from when a redirect took it off its approved host; shown before the output, never hashed.
 /// </summary>
 [MessageIdentity("meshstead.job.check-done.v1")]
-public sealed record CheckDone(Guid JobId, Guid RunId, string? Output, string? Fault = null, string? Error = null, string? Source = null) : IJobMessage;
+public sealed record CheckDone(Guid JobId, Guid RunId, string? Output, string? Fault = null, string? Error = null, string? Source = null,
+    string? Note = null) : IJobMessage;
 
 /// <summary>Whose fault a check that did not finish was, as <see cref="CheckDone.Fault"/> says it (spec §6).</summary>
 public static class CheckFaults

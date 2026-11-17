@@ -25,8 +25,12 @@ public sealed class JobCheckTool : ITool
     public ToolDefinition Definition { get; } = new(JobTools.Check, Description, """{"type":"object","properties":{}}""", ToolEffect.Read,
         TimeSpan.FromSeconds(10), ProvidesAddresses: false, BringsOutsideContent: true);
 
-    /// <summary>The id the output a turn's check kept is stored under: <see cref="JobIds.CheckArtifactId"/> of that turn.</summary>
-    public static string ArtifactId(Guid turn) => JobIds.CheckArtifactId(new TurnId(turn)).ToString("N");
+    /// <summary>
+    /// The id the output a turn's check kept is stored under: keyed by that turn as a call's run and spilled result are
+    /// (<see cref="ToolRun.IdFor"/>, <c>"{turn:N}:job-check"</c>), so deleting the chat deletes it with the turn (ThreadEraser.DeleteTurnKeyed).
+    /// Not the first step's call id (<c>job_check_1</c>), which a spilled job_check result would be stored under.
+    /// </summary>
+    public static string ArtifactId(Guid turn) => ToolRun.IdFor(turn, "job-check");
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<ApprovalNeed?>(null);

@@ -136,8 +136,12 @@ public static class JobFailures
     {
         var runId = job.Run!.RunId;
         var (fault, problem) = FaultOf(job, scene);
+        // A check's own fault is only counted (five in a row pause the job); a world fault (Task 6) pauses it at its very next run. So only
+        // a check's says how many it has been.
+        var counted = false;
         if (check is not null && fault == JobFault.Outage)
         {
+            counted = check.Fault == JobFault.Own;
             fault = check.Fault;
             // The job's own fault names its problem where any own fault does; a site's or the sandbox's goes with the lead.
             if (fault == JobFault.Own) problem = check.Problem;
@@ -162,7 +166,8 @@ public static class JobFailures
             var wait = Ladder[job.Attempt];
             job.Attempt++;
             job.NextRunAt = now + wait;
-            error = fault == JobFault.Own
+            error = counted ? $"{lead} {problem} It will be tried again in {Words(wait)}. {InARow(job)}"
+                : fault == JobFault.Own
                 ? $"{lead} {problem} If that is still so when it is tried again in {Words(wait)}, the job is paused."
                 : $"{lead} It will be tried again in {Words(wait)}.";
         }
@@ -181,6 +186,7 @@ public static class JobFailures
             var next = job.State != JobState.On || JobRuns.IsSpent(job) ? JobRuns.WhatNext(job) : fault switch
             {
                 JobFault.Switch => "The job runs again at its next time after they are turned back on.",
+                JobFault.Own when counted => InARow(job),
                 JobFault.Own => "If that is still so at its next time, the job is paused.",
                 _ => JobRuns.WhatNext(job),
             };
@@ -280,6 +286,11 @@ public static class JobFailures
         return $"{host} has been unreachable since {local:HH:mm}, so {job.Name} couldn't check it. Each job that reads it is tried again at its next time.";
     }
 
+    /// <summary>How many of a job's own faults in a row there have been, below the count that pauses it, and what that count does.</summary>
+    private static string InARow(Job job) => job.FaultStreak == 1
+        ? $"That is its first failure in a row; at {PauseAfter} in a row the job is paused."
+        : $"That is {job.FaultStreak} failures in a row; at {PauseAfter} in a row the job is paused.";
+
     private static string Words(TimeSpan wait) =>
         wait.TotalHours >= 1 ? $"{wait.TotalHours:0} hours" : $"{wait.TotalMinutes:0} minutes";
 
@@ -338,7 +349,9 @@ public static class JobFailures
         object[] posted =
         [
             .. all.Select(n => new MessagePosted(n.Id, threadId, place.Id, place.OrgId, AuthorKind.Job, job.Id.ToString(), n.Text,
-                Scope.Room(new RoomId(place.Id)).ToString(), [], [], false, now, null, Job: new JobPost(n.Part, job.Owner, job.Name))),
+                // A check's output is scoped by the one rule for it (JobChecks.OutputScope), as its kept artifact is; a notice, by its room.
+                (n.Part == JobPart.Output ? JobChecks.OutputScope(job) : Scope.Room(new RoomId(place.Id))).ToString(), [], [], false, now, null,
+                Job: new JobPost(n.Part, job.Owner, job.Name))),
         ];
         if (open is not null)
         {

@@ -7,10 +7,13 @@ using Wolverine.Persistence;
 
 namespace Meshstead.Tools;
 
-/// <summary>What a check came to: its output (capped), or whose fault it was that there is none, and why, and which site.</summary>
-public sealed record CheckResult(string? Output, string? Fault, string? Error, string? Source)
+/// <summary>
+/// What a check came to: its output (capped), with <paramref name="Note"/>, the line naming where a redirected page was read from (shown
+/// before the output, never hashed); or whose fault it was that there is none, and why, and which site.
+/// </summary>
+public sealed record CheckResult(string? Output, string? Fault, string? Error, string? Source, string? Note = null)
 {
-    public static CheckResult Found(string output) => new(output, null, null, null);
+    public static CheckResult Found(string output, string? note = null) => new(output, null, null, null, note);
     public static CheckResult Failed(string fault, string error, string? source = null) => new(null, fault, error, source);
 }
 
@@ -39,6 +42,13 @@ public static class RunCheckHandler
     /// <summary>The command a check's script runs as: the file itself, so a first line such as <c>#!/usr/bin/env python3</c> picks the language; bash otherwise.</summary>
     internal const string ScriptCommand = "chmod +x ./script && ./script";
 
+    // Idiom deviation: this Load does more than load. It fetches the pages, and with a script it writes them into a scratch sandbox
+    // workspace, runs the script there and, when the run never answered, deletes the workspace: all outside work, kept here so Handle stays
+    // pure (skill wolverine-handlers-pure-functions, "When pure functions aren't possible": external calls go in the A-frame's Load; an
+    // ISideEffect is "a poor fit when the result feeds the rest of the method", and Handle needs the output). A cancel: the check's own
+    // 120 s timer is answered here as the job's own fault. Only the 150 s step timeout (Program.cs) or an unexpected exception escapes; no
+    // error rule matches an OperationCanceledException (DatabaseFaults.IsTransient is false for it), so the RunCheck is dead-lettered and
+    // the claim closes the run at its lease, 15 minutes later, as "didn't start" (the owner's outage).
     public static async Task<CheckResult> LoadAsync(RunCheck check, WebFetchTool web, ISandboxClient sandbox, TimeProvider clock, ILogger logger,
         CancellationToken ct)
     {
@@ -57,8 +67,10 @@ public static class RunCheckHandler
 
     /// <summary>
     /// A new output (not <see cref="JobTools.Silent"/>, and not the digest the job last accepted) of a run that will wake its turn is kept
-    /// as an artifact under that turn (<see cref="JobCheckTool.ArtifactId"/>), for its owner alone (<c>Scope.Person</c>), in the commit
-    /// that sends the answer; <c>job_check</c> reads it through the guarded <see cref="ArtifactStore"/>. Anything else keeps nothing.
+    /// as an artifact under that turn (<see cref="JobCheckTool.ArtifactId"/>), for whom <see cref="RunCheck.Scope"/> says (the job's owner
+    /// alone: <c>JobChecks.OutputScope</c>), in the commit that sends the answer; <c>job_check</c> reads it through the guarded
+    /// <see cref="ArtifactStore"/>. A note naming a redirect's host leads the kept text; the digest is of the output alone. Anything else
+    /// keeps nothing.
     /// </summary>
     public static (IStorageAction<Artifact>, CheckDone) Handle(RunCheck check, CheckResult result, TimeProvider clock)
     {
@@ -66,12 +78,13 @@ public static class RunCheckHandler
             return (Storage.Nothing<Artifact>(), new CheckDone(check.JobId, check.RunId, null, result.Fault, result.Error, result.Source));
 
         var digest = JobChecks.Digest(output);
-        var done = new CheckDone(check.JobId, check.RunId, output);
+        var done = new CheckDone(check.JobId, check.RunId, output, Note: result.Note);
+        var text = result.Note is { } note ? $"{note}\n{output}" : output;
         if (check.TurnId is not { } turn || JobChecks.NothingNew(output, digest, check.Digest)) return (Storage.Nothing<Artifact>(), done);
         return (Storage.Store(new Artifact
         {
             Id = JobCheckTool.ArtifactId(turn), OrgId = check.OrgId, Kind = Artifact.CheckOutput, Name = JobTools.Check,
-            Scope = Scope.Person(new PersonId(check.Owner)).ToString(), Text = output, Length = output.Length, Cut = false,
+            Scope = check.Scope, Text = text, Length = text.Length, Cut = false,
             CreatedInTurn = turn, CreatedAt = clock.GetUtcNow(),
         }), done);
     }
@@ -90,15 +103,23 @@ public static class RunCheckHandler
         }
 
         var pages = new List<string>();
+        var moved = new List<string>();
         foreach (var url in check.Fetch)
         {
-            var answer = await web.FetchAsync(url, known, ct);
+            string? landed = null;
+            var answer = await web.FetchAsync(url, known, ct, host => landed = host);
             if (answer.Fault is { } fault) return Fetchless(fault, url, answer.Error);
             pages.Add(answer.Text!);
+            // Redirects are followed off the approved host (as web_fetch follows them), each hop checked again: the owner is shown where.
+            if (landed is { } host && host != JobChecks.Host(url) && !moved.Contains(host)) moved.Add(host);
         }
+        var note = moved.Count == 0 ? null : $"Fetched from {string.Join(", ", moved)}.";
+        // The note is shown first, in the same 16,000 characters, so what is kept of the output is what is left.
+        var room = JobLimits.MaxCheckOutputChars - (note is null ? 0 : note.Length + 1);
 
-        if (check.Script is not { } script) return CheckResult.Found(Cap(Joined(check.Fetch, pages)));
-        return await ScriptAsync(check, script, pages, sandbox, logger, ct);
+        if (check.Script is not { } script) return CheckResult.Found(Shared(check.Fetch, pages, room), note);
+        var ran = await ScriptAsync(check, script, pages, sandbox, logger, room, ct);
+        return ran.Output is null ? ran : ran with { Note = note };
     }
 
     /// <summary>
@@ -114,9 +135,18 @@ public static class RunCheckHandler
             : CheckResult.Failed(CheckFaults.Own, plain ?? CantFetch(host));
     }
 
-    /// <summary>One page as it is; several, each after its address, in the order they were approved.</summary>
-    private static string Joined(IReadOnlyList<string> urls, IReadOnlyList<string> pages) =>
-        pages.Count == 1 ? pages[0] : string.Join("\n\n", pages.Select((p, i) => $"{urls[i]}\n{p}"));
+    /// <summary>
+    /// One page as it is, capped at <paramref name="room"/>; several, each after its address, in the order they were approved, each cut to
+    /// an equal share of <paramref name="room"/> before they are joined, so every page is in what is hashed and read, however long the
+    /// first one is.
+    /// </summary>
+    internal static string Shared(IReadOnlyList<string> urls, IReadOnlyList<string> pages, int room)
+    {
+        if (pages.Count == 1) return Cap(pages[0], room);
+        const string Between = "\n\n";
+        var share = (room - Between.Length * (pages.Count - 1)) / pages.Count;
+        return string.Join(Between, pages.Select((p, i) => Cap($"{urls[i]}\n{p}", share)));
+    }
 
     /// <summary>
     /// The script, in a scratch workspace of this attempt's own: a retried check never shares one with an earlier attempt, whose end
@@ -125,8 +155,10 @@ public static class RunCheckHandler
     /// stopped, or the sandbox failed after the files were written), the workspace is deleted here too, as best it can be.
     /// </summary>
     private static async Task<CheckResult> ScriptAsync(RunCheck check, string script, IReadOnlyList<string> pages, ISandboxClient sandbox,
-        ILogger logger, CancellationToken ct)
+        ILogger logger, int room, CancellationToken ct)
     {
+        // No sandbox is set up on this install: the job asks for what it can't have (job_manage refuses such a script before its card).
+        if (sandbox is NoSandboxClient) return CheckResult.Failed(CheckFaults.Own, NoSandboxClient.NotSetUp);
         var key = WorkspaceKey.ForScratch(Guid.NewGuid());
         var answered = false;
         try
@@ -138,7 +170,7 @@ public static class RunCheckHandler
             answered = true;
             return run.End switch
             {
-                RunEnd.Exited when run.ExitCode == 0 => CheckResult.Found(Cap(run.Stdout)),
+                RunEnd.Exited when run.ExitCode == 0 => CheckResult.Found(Cap(run.Stdout, room)),
                 RunEnd.Exited => CheckResult.Failed(CheckFaults.Own, ExitedWith(run.ExitCode)),
                 RunEnd.TimedOut => CheckResult.Failed(CheckFaults.Own, TookTooLong),
                 RunEnd.OutOfMemory => CheckResult.Failed(CheckFaults.Own, OutOfMemory),
@@ -173,9 +205,8 @@ public static class RunCheckHandler
         }
     }
 
-    /// <summary>A check's output as it is kept and hashed: at most <see cref="JobLimits.MaxCheckOutputChars"/>, never cut inside a character.</summary>
-    internal static string Cap(string output) =>
-        output.Length <= JobLimits.MaxCheckOutputChars ? output : output[..TextCuts.End(output, JobLimits.MaxCheckOutputChars)];
+    /// <summary>Text as it is kept and hashed: at most <paramref name="room"/> characters, never cut inside a character.</summary>
+    internal static string Cap(string output, int room) => output.Length <= room ? output : output[..TextCuts.End(output, room)];
 
     /// <summary>A page as an input file: at most what the sandbox writes in one file, cut at a whole character.</summary>
     private static string Fit(string page)

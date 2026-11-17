@@ -26,9 +26,6 @@ public static class JobIds
     /// <summary>The output post of a run of a job with no instruction: its check's output, posted as it is (Task 8b).</summary>
     public static Guid OutputId(Guid runId) => Derive($"job-output:{runId:N}");
 
-    /// <summary>The file a turn's check output is kept as.</summary>
-    public static Guid CheckArtifactId(TurnId turn) => Derive($"job-check:{turn.Value:N}");
-
     /// <summary>A person's outage with one agent, of one cause (<see cref="JobOutage"/>): one per owner, agent and cause.</summary>
     public static Guid OutageId(Guid owner, string agent, string cause) => Derive($"job-outage:{owner:N}:{agent}:{cause}");
 

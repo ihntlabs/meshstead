@@ -254,15 +254,16 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     /// It never throws for a refusal or a failure (see <see cref="FetchAnswer"/>); it throws only when
     /// <paramref name="ct"/> is cancelled. Having no tool runner around it, it bounds itself: a site that has not finished
     /// answering within the tool's own time (<see cref="ToolDefinition.Timeout"/>, 30 s) is <see cref="FetchFault.SourceDown"/>,
-    /// where the caller's own cancel is still a cancel.
+    /// where the caller's own cancel is still a cancel. <paramref name="landedOn"/>, when given, is told the host (lower-case) of the address the
+    /// page was finally read from, after any redirects (a job's check names it when it is not the approved address's host).
     /// </summary>
-    public async Task<FetchAnswer> FetchAsync(string url, IReadOnlyList<string> known, CancellationToken ct)
+    public async Task<FetchAnswer> FetchAsync(string url, IReadOnlyList<string> known, CancellationToken ct, Action<string>? landedOn = null)
     {
         using var stalled = new CancellationTokenSource(Definition.Timeout, time ?? TimeProvider.System);
         using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, stalled.Token);
         try
         {
-            return await FetchCoreAsync(url, known, onlyHost: null, either.Token);
+            return await FetchCoreAsync(url, known, onlyHost: null, either.Token, landedOn);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && stalled.IsCancellationRequested)
         {
@@ -271,7 +272,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         }
     }
 
-    private async Task<FetchAnswer> FetchCoreAsync(string raw, IReadOnlyList<string> known, string? onlyHost, CancellationToken ct)
+    private async Task<FetchAnswer> FetchCoreAsync(string raw, IReadOnlyList<string> known, string? onlyHost, CancellationToken ct,
+        Action<string>? landedOn = null)
     {
         if (Unfetchable(raw) is { } unfetchable) return FetchAnswer.Failed(FetchFault.Own, unfetchable);
         if (KeyShapes.Carries(raw, known)) return FetchAnswer.Failed(FetchFault.Own, CarriesAKey);
@@ -321,6 +323,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
                     return FetchAnswer.Failed(IsTheSourcesSide(response.StatusCode) ? FetchFault.SourceDown : FetchFault.Own,
                         $"{url.Host} answered with status {(int)response.StatusCode}.");
 
+                landedOn?.Invoke(url.IdnHost.ToLowerInvariant());
                 return await ReadAsync(url, response, ct);
             }
         }

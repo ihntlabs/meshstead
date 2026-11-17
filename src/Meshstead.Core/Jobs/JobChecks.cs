@@ -25,6 +25,12 @@ public static class JobChecks
     public static bool NothingNew(string output, string digest, string? accepted) => JobTools.IsSilent(output) || digest == accepted;
 
     /// <summary>
+    /// Who may read what a job's check found, wherever it is kept (the artifact its woken turn reads, the post a job with no instruction
+    /// makes): its owner alone. The one rule for both, so a wider audience (S3) changes this line only.
+    /// </summary>
+    public static Scope OutputScope(Job job) => Scope.Person(new PersonId(job.Owner));
+
+    /// <summary>
     /// The host an approved address names, lower-case, as an outage of that site is keyed (<see cref="JobOutageCauses.Source"/>); the
     /// address itself, trimmed, when it is not an absolute address (the card refuses those, so only a stored shape older than the rule could).
     /// </summary>
