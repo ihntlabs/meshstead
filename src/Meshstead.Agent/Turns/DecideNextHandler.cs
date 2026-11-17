@@ -130,7 +130,8 @@ public static class DecideNextHandler
         {
             // A gated job's first step is decided here, with no model call (scheduling design §4 step 2): one call of job_check, which
             // returns what the check found as a tool's result, from outside. The prompt is not read, so the step read nothing and costs
-            // nothing (no usage, so no provider call is recorded). The call is sent and answered as any read call is. Its read-outside,
+            // nothing (no usage, so no provider call is recorded). The call is sent and answered as any read call is, but no model made
+            // it, so later prompts show this step as context, not as a call (JobTools.IsCheckStep, PromptBuilder). Its read-outside,
             // read-private, tags and seen addresses are empty because this step's prompt is never built: they matter only to a call that
             // asks first or writes, and job_check (Read, no approval) does neither; step 2 works them out from everything, this result included.
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null,

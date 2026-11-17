@@ -175,6 +175,84 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
+    /// The live failure (APPSVR2, 2026-11-17): DeepSeek's thinking mode refused a woken turn's first model call, whose history held the
+    /// harness's job_check call, which no model made (HTTP 400, "The `reasoning_content` in the thinking mode must be passed back to the
+    /// API."). With a model that refuses any tool call it did not make, the woken turn answers; so does the next run's, whose history holds
+    /// the first run's check step as well. Each check's output reaches the model as context, in the untrusted wrapper, never as a call.
+    /// </summary>
+    [Fact]
+    public async Task a_woken_turn_sends_no_tool_call_that_no_model_made()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        f.Model.OwnCallsOnly = true;
+        f.Model.Reply = n => $"Reply {n}.";
+        Page(Shop, "/news", "Sale today.");
+        var job = Watch(w, "Shop news", Watching, null, $"http://{Shop}/news");
+        await f.InsertJobsAsync(job);
+
+        await TickAsync(T0.AddSeconds(5));
+        (await JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
+
+        f.WebFetch.Web.Page(Shop, "/news", "text/plain", "Sale over.");
+        await TickAsync(T0.AddMinutes(10).AddSeconds(5));
+        (await JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
+
+        var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
+        var events = await f.ThreadEventsAsync(briefs);
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        events.OfType<MessagePosted>().Where(m => m.AuthorKind == AuthorKind.Agent).Select(m => m.Text).ShouldBe(["Reply 1.", "Reply 2."]);
+        f.Model.Calls.Count.ShouldBe(2);
+        foreach (var call in f.Model.Calls)
+            call.Where(m => m.Role == Microsoft.Extensions.AI.ChatRole.Assistant)
+                .SelectMany(m => m.Contents).OfType<Microsoft.Extensions.AI.FunctionCallContent>().ShouldBeEmpty();
+        string Shown(string output) => $"{PromptBuilder.CheckLead}\n<tool_output untrusted=\"true\">\n{output}\n</tool_output>";
+        f.Model.Calls[1].Where(m => m.Role == Microsoft.Extensions.AI.ChatRole.User && m.Text.StartsWith(PromptBuilder.CheckLead, StringComparison.Ordinal))
+            .Select(m => m.Text).ShouldBe([Shown("Sale today."), Shown("Sale over.")]);
+    }
+
+    /// <summary>
+    /// The held secrets can't be listed at a woken turn's first step, once: the harness's job_check call is stored under the placeholder
+    /// id every call of such a step gets, and refused. That step is still no model's call, so it is still shown as context: under a model
+    /// that refuses any tool call it did not make, that run's turn answers, and so does the next run's (secrets listed again), whose
+    /// history holds it.
+    /// </summary>
+    [Fact]
+    public async Task a_woken_turn_whose_secrets_could_not_be_listed_sends_no_tool_call_that_no_model_made()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        f.Model.OwnCallsOnly = true;
+        f.Model.Reply = n => $"Reply {n}.";
+        // Only the turn's own listing (DecideNextHandler.HeldSecretsAsync) fails, and only in the first run: the check's listing works.
+        var failing = true;
+        f.Secrets.FailsWhen = () => Volatile.Read(ref failing) && Environment.StackTrace.Contains("HeldSecretsAsync", StringComparison.Ordinal);
+        Page(Shop, "/news", "Sale today.");
+        var job = Watch(w, "Shop news", Watching, null, $"http://{Shop}/news");
+        await f.InsertJobsAsync(job);
+
+        await TickAsync(T0.AddSeconds(5));
+        var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
+        var first = (await f.ThreadEventsAsync(briefs)).OfType<TurnStepDecided>().Single(s => s.Step == 1);
+        (first.Calls.ShouldHaveSingleItem().Tool, first.Calls.Single().CallId)
+            .ShouldBe((JobTools.Check, $"{Meshstead.Secrets.SecretForms.Unchecked}:1:0"));
+        (await JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
+
+        Volatile.Write(ref failing, false);
+        f.WebFetch.Web.Page(Shop, "/news", "text/plain", "Sale over.");
+        await TickAsync(T0.AddMinutes(10).AddSeconds(5));
+        (await JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
+
+        var events = await f.ThreadEventsAsync(briefs);
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        events.OfType<MessagePosted>().Where(m => m.AuthorKind == AuthorKind.Agent).Select(m => m.Text).ShouldBe(["Reply 1.", "Reply 2."]);
+        f.Model.Calls.Count.ShouldBe(2);
+        foreach (var call in f.Model.Calls)
+            call.Where(m => m.Role == Microsoft.Extensions.AI.ChatRole.Assistant)
+                .SelectMany(m => m.Contents).OfType<Microsoft.Extensions.AI.FunctionCallContent>().ShouldBeEmpty();
+        f.Model.Calls[1].Count(m => m.Role == Microsoft.Extensions.AI.ChatRole.User && m.Text.StartsWith(PromptBuilder.CheckLead, StringComparison.Ordinal))
+            .ShouldBe(2);
+    }
+
+    /// <summary>
     /// The model is woken by a change at 09:40; its turn fails. That run keeps the old digest, so the same change wakes the 09:50 run
     /// again, which posts, and only then is the digest the new page's. Every state is driven: no digest is seeded.
     /// </summary>
@@ -542,7 +620,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         (await JobAsync(job.Id)).Last!.Outcome.ShouldBe("posted");
         f.Model.Calls.Count.ShouldBe(2, "a change on page 2 woke the model");
         var read = f.Model.Calls[1].Everything().Single(t => t.Contains("B is 2"));
-        read.Length.ShouldBeLessThanOrEqualTo(16_100);
+        read.Length.ShouldBeLessThanOrEqualTo(16_100 + PromptBuilder.CheckLead.Length); // the output, its wrapper and the fixed lead
     }
 
     /// <summary>
@@ -587,7 +665,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         var read = f.Model.Calls.ShouldHaveSingleItem().Everything().Single(t => t.Contains("MARK-A1"));
         read.ShouldContain("C is 1");
         read.ShouldNotContain("TAIL-1");
-        read.Length.ShouldBeLessThanOrEqualTo(16_100);
+        read.Length.ShouldBeLessThanOrEqualTo(16_100 + PromptBuilder.CheckLead.Length); // the output, its wrapper and the fixed lead
 
         f.WebFetch.Web.Page(Shop, "/a", "text/plain", A("MARK-A1", "TAIL-2"));
         await TickAsync(T0.AddMinutes(10).AddSeconds(5));
