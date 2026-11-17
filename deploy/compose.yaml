@@ -96,6 +96,9 @@ services:
     environment:
       Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:?set MESHSTEAD_SANDBOX_TOKEN in .env}"
       Sandbox__Endpoint: "unix:///run/podman/podman.sock"
+      # The service writes its seccomp profile into the mounted folder and gives Podman that folder's host path: the
+      # same variable as the mount's source, so the two cannot disagree.
+      Sandbox__SharedDirectoryOnHost: "${MESHSTEAD_PODMAN_DIR:?set MESHSTEAD_PODMAN_DIR in .env}"
       ASPNETCORE_URLS: "http://+:8090"
     cpus: 1
     mem_limit: 512m

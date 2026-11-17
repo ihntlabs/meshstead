@@ -30,6 +30,13 @@ sealed class PodmanSandboxRunner(
     public const string NoLimits =
         "Rootless Podman can't apply the sandbox's memory and pids limits: the cgroup controllers are not delegated to the sandbox user. Delegate them (a systemd drop-in for user@.service with Delegate=memory pids cpu), then log the sandbox user in again.";
     public const string CpuNotEnforced = "The CPU limit is not enforced: the cpu controller is not delegated to the sandbox user.";
+    public const string NoSharedDirectory = "Sandbox:SharedDirectory is required when Sandbox:Endpoint is not a unix socket.";
+
+    public static string HostDirectoryNotFull(string value) =>
+        $"Sandbox:SharedDirectoryOnHost must be a full path (it starts with /), not {value}.";
+
+    public static string ProfileNotWritable(string folder) =>
+        $"The sandbox can't write its seccomp profile into {folder}. Sandbox:SharedDirectory must be a folder the service can write; under Docker Compose it is the Podman socket's folder, mounted read-write at /run/podman.";
 
     /// <summary>
     /// Prints the process group id as seen inside the container and, after a space, the container's count of memory
@@ -103,9 +110,42 @@ sealed class PodmanSandboxRunner(
             _warnings = [CpuNotEnforced];
             log.LogWarning(CpuNotEnforced);
         }
-        _seal = new SealFlags(_settings, info.CpuLimit);
+        var profile = WriteProfile();
+        _seal = new SealFlags(_settings, info.CpuLimit, profile);
         _containers = new WorkspaceContainers(docker, _settings, _seal, delays, time, log);
         _checkpoints = new Checkpoints(docker, _settings, new HelperFlags(_settings, _seal), _containers, delays, time, log);
+    }
+
+    /// <summary>
+    /// Writes the seccomp profile into the folder the service shares with Podman, and returns where it is on both sides.
+    /// Each failure stops the host with a message that names the setting.
+    /// </summary>
+    private ProfileFile WriteProfile()
+    {
+        string directory;
+        if (!string.IsNullOrEmpty(_settings.SharedDirectory))
+            directory = Path.GetFullPath(_settings.SharedDirectory);
+        else if (Uri.TryCreate(_settings.Endpoint, UriKind.Absolute, out var endpoint) && endpoint.Scheme == "unix"
+                 && Path.GetDirectoryName(endpoint.LocalPath) is { Length: > 0 } socketFolder)
+            directory = socketFolder;
+        else
+            throw new InvalidOperationException(NoSharedDirectory);
+
+        var onHost = _settings.SharedDirectoryOnHost;
+        if (string.IsNullOrEmpty(onHost)) onHost = directory;
+        else if (!Path.IsPathFullyQualified(onHost)) throw new InvalidOperationException(HostDirectoryNotFull(onHost));
+
+        var profile = new ProfileFile(SeccompProfile.Embedded, directory, onHost, log);
+        try
+        {
+            profile.Write();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException(ProfileNotWritable(directory), e);
+        }
+        log.LogInformation("Seccomp profile written to {LocalPath}; Podman is given {HostPath}", profile.LocalPath, profile.HostPath);
+        return profile;
     }
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;

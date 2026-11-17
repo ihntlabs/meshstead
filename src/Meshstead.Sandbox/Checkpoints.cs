@@ -363,7 +363,7 @@ sealed class Checkpoints(
         string id;
         try
         {
-            id = (await docker.Containers.CreateContainerAsync(parameters, linked.Token)).ID;
+            id = (await helper.Profile.CreateContainerAsync(docker, parameters, linked.Token)).ID;
         }
         catch (OperationCanceledException)
         {

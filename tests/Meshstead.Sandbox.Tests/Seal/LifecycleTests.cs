@@ -21,11 +21,17 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     private readonly string _key = PodmanFixture.NewKey();
     private readonly ManualTimeProvider _clock = new();
     private PodmanSandboxRunner _runner = null!;
+    /// <summary>Folders a test wrote a profile into; deleted at the end.</summary>
+    private readonly List<string> _folders = [];
 
     private TimeSpan PastIdle => TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
 
     public async ValueTask InitializeAsync() => _runner = await podman.StartRunnerAsync(_prefix, time: _clock);
-    public async ValueTask DisposeAsync() => await podman.RemoveAllAsync(_prefix);
+    public async ValueTask DisposeAsync()
+    {
+        await podman.RemoveAllAsync(_prefix);
+        foreach (var folder in _folders) Directory.Delete(folder, recursive: true);
+    }
 
     // ---- one container per workspace ------------------------------------------------------------------------
 
@@ -166,6 +172,9 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [InlineData("user 0")]
     [InlineData("a second mount")]
     [InlineData("stopped")]
+    [InlineData("no seccomp profile")]
+    [InlineData("an older profile")]
+    [InlineData("the same file name in another folder")]
     public async Task a_container_whose_seal_was_changed_is_replaced_not_reused(string change)
     {
         (await Run(_key, "echo kept > kept.txt")).ExitCode.ShouldBe(0);
@@ -215,6 +224,19 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
                 p.HostConfig.Mounts = [.. p.HostConfig.Mounts, new Mount { Type = "volume", Source = $"{_prefix}-extra", Target = "/extra" }];
                 break;
             case "stopped": break;   // made with the seal flags, then stopped by hand
+            // The upgrade case: a container made by the code before the profile.
+            case "no seccomp profile": p.HostConfig.SecurityOpt = ["no-new-privileges"]; break;
+            case "an older profile":
+            {
+                // Other bytes under their own hashed name: what a later change to the profile leaves behind.
+                byte[] older = [.. SeccompProfile.Embedded.Bytes.Span, (byte)'\n'];
+                p.HostConfig.SecurityOpt = ["no-new-privileges", "seccomp=" + WriteProfile(older, SeccompProfile.FileNameOf(older))];
+                break;
+            }
+            case "the same file name in another folder":
+                p.HostConfig.SecurityOpt =
+                    ["no-new-privileges", "seccomp=" + WriteProfile(SeccompProfile.Embedded.Bytes.ToArray(), SeccompProfile.Embedded.FileName)];
+                break;
             default: throw new ArgumentOutOfRangeException(nameof(change), change, null);
         }
     }
@@ -478,6 +500,17 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     // ---- helpers --------------------------------------------------------------------------------------------
+
+    /// <summary>Writes a profile into a fresh <c>mstest-</c> temp folder of its own, and returns its path.</summary>
+    private string WriteProfile(byte[] bytes, string name)
+    {
+        var folder = Path.Join(Path.GetTempPath(), "mstest-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        _folders.Add(folder);
+        var path = Path.Join(folder, name);
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)
     {

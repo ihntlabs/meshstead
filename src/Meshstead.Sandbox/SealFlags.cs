@@ -7,10 +7,11 @@ namespace Meshstead.Sandbox;
 /// <summary>
 /// The flags every workspace container is created with, and the one check (<see cref="Matches"/>) that a container
 /// found by name still carries all of them. No network, read-only root, every capability dropped, no new privileges,
-/// user 10001:10001, an init process, exactly one mount (its own volume at /workspace), a size-limited /tmp, memory
-/// without swap, a pids limit, a CPU limit where the engine can apply one, and an environment of exactly four variables.
+/// the pinned seccomp profile (<see cref="ProfileFile"/>, compared by its whole host path), user 10001:10001, an init
+/// process, exactly one mount (its own volume at /workspace), a size-limited /tmp, memory without swap, a pids limit, a
+/// CPU limit where the engine can apply one, and an environment of exactly four variables.
 /// </summary>
-sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
+sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile profile)
 {
     public const string User = "10001:10001";
     public const string WorkspacePath = "/workspace";
@@ -31,6 +32,10 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
     private const long MiB = 1024 * 1024;
 
     public bool CpuLimit => cpuLimit;
+    /// <summary>The seccomp profile every container is created under, and the one way to create one.</summary>
+    public ProfileFile Profile => profile;
+    /// <summary>The one list of security options, for workspace containers and helpers alike.</summary>
+    public IList<string> SecurityOptions => ["no-new-privileges", profile.SecurityOption];
     public long MemoryBytes => settings.MemoryMb * MiB;
     private long TmpfsBytes => settings.TmpfsMb * MiB;
     public long NanoCpus => cpuLimit ? (long)Math.Round(settings.Cpus * 1_000_000_000) : 0;
@@ -62,7 +67,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
             Privileged = false,
             ReadonlyRootfs = true,
             CapDrop = ["ALL"],
-            SecurityOpt = ["no-new-privileges"],
+            SecurityOpt = [.. SecurityOptions],
             Init = true,
             Mounts =
             [
@@ -100,7 +105,10 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit)
         if (!dropped.Contains("ALL") && !PodmanDefaultCapabilities.All(dropped.Contains)) return "capabilities dropped";
         var securityOpt = host.SecurityOpt ?? [];
         if (!securityOpt.Any(o => o is "no-new-privileges" or "no-new-privileges:true" or "no-new-privileges=true")) return "no-new-privileges";
-        if (securityOpt.Any(o => o.Contains("unconfined", StringComparison.Ordinal) || o == "label=disable")) return "security options";
+        if (!profile.IsTheOnlyProfileIn(securityOpt)) return "seccomp profile";
+        // The profile's own entry is left out: its folder's path may hold any text, "unconfined" included.
+        if (securityOpt.Any(o => o != profile.SecurityOption && (o.Contains("unconfined", StringComparison.Ordinal) || o == "label=disable")))
+            return "security options";
         if (config.User != User) return "user";
         if (host.Init != true) return "init";
         if (!(config.Cmd ?? []).SequenceEqual(Command)) return "command";
