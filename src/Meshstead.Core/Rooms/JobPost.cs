@@ -12,9 +12,12 @@ public enum JobPart { Trigger, Output, Notice }
 /// What a job's message (<see cref="AuthorKind.Job"/>, whose author id is the job's id) carries besides its text: its part, the
 /// person the job acts for, and the job's name when it was posted, so an old post keeps the name it had. <paramref name="Gated"/>: a
 /// trigger posted because the job's check found something new, whose turn's first step reads that check's output (<c>job_check</c>,
-/// decided with no model call); false on every other post, and on a post from before it was kept.
+/// decided with no model call); false on every other post, and on a post from before it was kept. <paramref name="Fetch"/>: on a gated
+/// trigger, the addresses of the job's check as they were stored (approved on the job's card) when the trigger was posted, which the
+/// turn it starts may fetch as confirmed (<c>UrlProvenance.CheckAddresses</c>); a run keeps them however the job changes while it runs.
+/// Null on every other post, and on a post from before it was kept. Never shown: the chat shows a post's part and name only.
 /// </summary>
-public sealed record JobPost(JobPart Part, Guid ActsFor, string Name, bool Gated = false);
+public sealed record JobPost(JobPart Part, Guid ActsFor, string Name, bool Gated = false, List<string>? Fetch = null);
 
 /// <summary>How a job's message is read, decided by its stored <see cref="JobPost.Part"/>, never by its text.</summary>
 public static class JobPosts

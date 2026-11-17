@@ -85,7 +85,9 @@ public static class RunTurnHandler
             await w.Outbox.ScheduleAsync(new CheckTurn(cmd.ThreadId, ctx.Turn.Value), now + lease);
         }, settings, clock, logger, ct);
 
-        await TurnNotices.InterruptedAsync(notifier, logger, claim.Interrupted, closed => ctx with { Turn = new TurnId(closed.TurnId) }, agentNames);
+        // Each turn the claim closed (another holding the chat, or this one, redelivered past its lease) is announced from its own
+        // record, to its own pinned audience: not with this start's context, whose audience is the room now.
+        await TurnNotices.InterruptedAsync(store, notifier, logger, claim.Interrupted, agentNames, ct);
         switch (claim.Outcome)
         {
             case ClaimOutcome.RetryAfter:

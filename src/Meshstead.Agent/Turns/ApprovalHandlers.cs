@@ -531,10 +531,10 @@ public static class ResumeTurnHandler
             await w.Outbox.ScheduleAsync(new CheckTurn(cmd.ThreadId, cmd.TurnId), now + lease);
         }, settings, clock, logger, ct);
 
+        // A turn the claim closed is announced from its own record, to its own pinned audience, not this turn's.
+        await TurnNotices.InterruptedAsync(store, notifier, logger, claim.Interrupted, loaded?.AgentNames ?? new Dictionary<string, string>(),
+            CancellationToken.None);
         var notice = loaded?.Context ?? (record is null ? null : await TurnLoader.NoticeContextAsync(store, record, CancellationToken.None));
-        if (notice is not null)
-            await TurnNotices.InterruptedAsync(notifier, logger, claim.Interrupted, closed => notice with { Turn = new TurnId(closed.TurnId) },
-                loaded?.AgentNames ?? new Dictionary<string, string>());
 
         switch (claim.Outcome)
         {
