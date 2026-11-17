@@ -36,7 +36,7 @@ public interface IConversationReader
 
     /// <summary>
     /// How many messages the thread holds, whoever may see them: a count for an audit record, never shown with anything of what
-    /// they say. No admin list shows it (spec invariant 8).
+    /// they say.
     /// </summary>
     Task<int> CountMessagesAsync(Guid threadId, CancellationToken ct);
 }
