@@ -416,6 +416,51 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
         answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, $"ok.example answered with status {code}."));
     }
 
+    [Theory]
+    [InlineData("408 Request Timeout", 408)]
+    [InlineData("429 Too Many Requests", 429)]
+    public async Task fetch_async_calls_a_408_and_a_429_the_sources_side_to_try_again_later(string status, int code)
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Web.Status("ok.example", "/page", status);
+
+        var answer = await Fetcher.FetchAsync("http://ok.example/page", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, $"ok.example answered with status {code}."));
+    }
+
+    [Fact]
+    public async Task fetch_async_calls_a_name_with_no_address_the_sources_being_down()
+    {
+        // The name exists but resolves to nothing: the same class as a name that is not found. (A name that resolves to a
+        // private address stays the job's own fault: fetch_async_calls_a_refused_address_the_jobs_own_fault.)
+        Net.Resolver.Answer("empty.example");
+
+        var answer = await Fetcher.FetchAsync("http://empty.example/", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "empty.example has no address, so web_fetch can't connect to it."));
+    }
+
+    [Fact]
+    public async Task fetch_async_calls_a_source_that_never_answers_the_sources_being_down_at_thirty_seconds()
+    {
+        var clock = new ManualClock();
+        var tool = new WebFetchTool(new StubTransport(async (_, ct) =>
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return null!;
+        }), [], clock);
+
+        var fetching = tool.FetchAsync("http://slow.example/page", [], CancellationToken.None);
+        await clock.WaitForTimerAsync();
+        clock.Advance(TimeSpan.FromSeconds(29));
+        fetching.IsCompleted.ShouldBeFalse("it gave up before thirty seconds");
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        var answer = await fetching.WaitAsync(TimeSpan.FromSeconds(10));
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "slow.example didn't answer within 30 seconds."));
+    }
+
     [Fact]
     public async Task fetch_async_calls_a_redirect_loop_the_jobs_own_fault()
     {
@@ -493,7 +538,7 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task fetch_async_calls_a_timeout_the_sources_being_down_but_a_cancel_still_throws()
+    public async Task fetch_async_calls_a_connect_timeout_the_sources_being_down_but_a_cancel_still_throws()
     {
         // The handler's own timeout is a cancellation the caller did not ask for.
         var timedOut = new WebFetchTool(new StubTransport((_, _) => throw new TaskCanceledException("timed out", new TimeoutException())), []);
@@ -516,14 +561,64 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
         answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "web_fetch couldn't find nowhere.example."));
     }
 
-    private sealed class StubTransport(Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> send) : IWebFetchTransport
+    private sealed class StubTransport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : IWebFetchTransport
     {
         public HttpMessageInvoker Create() => new(new Handler(send));
 
-        private sealed class Handler(Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> send) : HttpMessageHandler
+        private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : HttpMessageHandler
         {
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-                Task.FromResult(send(request, ct));
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => send(request, ct);
+        }
+    }
+
+    /// <summary>A clock that only moves on <see cref="Advance"/>, which fires every timer that has come due.</summary>
+    private sealed class ManualClock : TimeProvider
+    {
+        private readonly object _gate = new();
+        private readonly List<ManualTimer> _timers = [];
+        private TimeSpan _elapsed;
+        private TaskCompletionSource _created = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new ManualTimer(this, callback, state, dueTime);
+            lock (_gate) _timers.Add(timer);
+            _created.TrySetResult();
+            return timer;
+        }
+
+        /// <summary>Waits until something has asked for a timer.</summary>
+        public Task WaitForTimerAsync() => _created.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        public void Advance(TimeSpan by)
+        {
+            List<ManualTimer> due;
+            lock (_gate)
+            {
+                _elapsed += by;
+                due = _timers.Where(t => t.Due is { } d && d <= _elapsed).ToList();
+                foreach (var t in due) t.Due = null;
+            }
+            foreach (var t in due) t.Fire();
+        }
+
+        private TimeSpan Now { get { lock (_gate) return _elapsed; } }
+
+        private sealed class ManualTimer(ManualClock clock, TimerCallback callback, object? state, TimeSpan dueTime) : ITimer
+        {
+            public TimeSpan? Due { get; set; } = dueTime == Timeout.InfiniteTimeSpan ? null : clock.Now + dueTime;
+            public void Fire() => callback(state);
+            public bool Change(TimeSpan newDue, TimeSpan period)
+            {
+                Due = newDue == Timeout.InfiniteTimeSpan ? null : clock.Now + newDue;
+                return true;
+            }
+            public void Dispose() => Due = null;
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
         }
     }
 

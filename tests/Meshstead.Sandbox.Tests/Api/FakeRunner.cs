@@ -109,9 +109,13 @@ public sealed class FakeRunner : ISandboxRunner
         return Task.CompletedTask;
     }
 
+    /// <summary>When set, what <see cref="DeleteWorkspaceAsync"/> does after recording the call (it may fail or wait), instead of <see cref="Throws"/>.</summary>
+    public Func<string, CancellationToken, Task>? OnDelete { get; set; }
+
     public Task DeleteWorkspaceAsync(string workspace, CancellationToken ct)
     {
         Deletes.Enqueue(workspace);
+        if (OnDelete is not null) return OnDelete(workspace, ct);
         if (Throws is not null) throw Throws;
         return Task.CompletedTask;
     }

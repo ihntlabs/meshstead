@@ -24,10 +24,12 @@ public sealed class ScratchTests(PodmanFixture podman) : IAsyncLifetime
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
     public async ValueTask DisposeAsync() => await podman.RemoveAllAsync(_prefix);
 
-    /// <summary>Reads the file it was given, lists the network interfaces it can see, then tries to open a connection to a public address.</summary>
-    private const string ReadThenDial =
-        "cat input/1.txt; echo; ls /sys/class/net | paste -sd,; " +
-        "if timeout 3 bash -c 'exec 3<>/dev/tcp/93.184.216.34/80' 2>/dev/null; then echo online; else echo offline; fi";
+    /// <summary>
+    /// Reads the file it was given, then lists the network interfaces the container can see: only the loopback when it has no
+    /// network. (A dial to a public address is no test of that: it fails from a host with no route whatever the container
+    /// has, and so cannot tell a sealed container from an open one.)
+    /// </summary>
+    private const string ReadThenListInterfaces = "cat input/1.txt; echo; ls /sys/class/net | paste -sd,";
 
     [Fact]
     public async Task a_scratch_workspace_has_no_network_and_is_gone_after_the_run()
@@ -41,10 +43,10 @@ public sealed class ScratchTests(PodmanFixture podman) : IAsyncLifetime
         (await Write(client, scratch, "page text")).StatusCode.ShouldBe(HttpStatusCode.OK);
         (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, scratch))).ShouldBeTrue("the inputs were not written");
 
-        var result = await Run(client, scratch, ReadThenDial);
+        var result = await Run(client, scratch, ReadThenListInterfaces);
 
         result.ExitCode.ShouldBe(0, result.Stderr);
-        result.Stdout.ShouldBe("page text\nlo\noffline\n");
+        result.Stdout.ShouldBe("page text\nlo\n");
         result.Checkpoint.ShouldBe(CheckpointState.None);
         (await ContainersOf(scratch)).ShouldBeEmpty("the scratch workspace's container outlived its run");
         (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, scratch))).ShouldBeFalse("the scratch workspace's files outlived its run");
@@ -52,9 +54,97 @@ public sealed class ScratchTests(PodmanFixture podman) : IAsyncLifetime
 
         // Control: the same steps in an ordinary workspace leave its container and its files where they were.
         (await Write(client, kept, "page text")).StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await Run(client, kept, ReadThenDial)).Stdout.ShouldBe("page text\nlo\noffline\n");
+        (await Run(client, kept, ReadThenListInterfaces)).Stdout.ShouldBe("page text\nlo\n");
         (await ContainersOf(kept)).ShouldHaveSingleItem();
         (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, kept))).ShouldBeTrue();
+    }
+
+    // ---- what the sandbox itself sweeps up: nothing depends on a caller finishing what it started ----
+
+    private TimeSpan PastIdle => TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
+
+    private Task<RunResult> WriteInput(PodmanSandboxRunner runner, string key) =>
+        PodmanFixture.Bash(runner, key, "mkdir -p input && printf 'page text' > input/1.txt");
+
+    [Fact]
+    public async Task a_scratch_workspace_written_and_never_run_is_gone_when_the_idle_reaper_has_passed()
+    {
+        var clock = new ManualTimeProvider();
+        var runner = await podman.StartRunnerAsync(_prefix, time: clock);
+        var scratch = WorkspaceKey.ForScratch(Guid.NewGuid());
+        var kept = WorkspaceKey.ForRoom(Guid.NewGuid());
+        (await WriteInput(runner, scratch)).ExitCode.ShouldBe(0);
+        (await WriteInput(runner, kept)).ExitCode.ShouldBe(0);
+        (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, scratch))).ShouldBeTrue("the inputs were not written");
+
+        clock.Advance(PastIdle);
+        (await runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(2);
+
+        (await ContainersOf(scratch)).ShouldBeEmpty();
+        (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, scratch))).ShouldBeFalse("the scratch workspace's files outlived the reaper");
+        (await VolumeExists(SandboxNames.CheckpointVolume(_prefix, scratch))).ShouldBeFalse();
+        // Control: an ordinary workspace loses its idle container and keeps its files.
+        (await ContainersOf(kept)).ShouldBeEmpty();
+        (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, kept))).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task a_scratch_volume_with_no_container_is_removed_by_the_idle_reaper()
+    {
+        var clock = new ManualTimeProvider();
+        var runner = await podman.StartRunnerAsync(_prefix, time: clock);
+        var scratch = WorkspaceKey.ForScratch(Guid.NewGuid());
+        var kept = WorkspaceKey.ForRoom(Guid.NewGuid());
+        foreach (var key in new[] { scratch, kept })
+        {
+            (await WriteInput(runner, key)).ExitCode.ShouldBe(0);
+            await podman.Docker.Containers.RemoveContainerAsync((await ContainersOf(key)).Single(), new ContainerRemoveParameters { Force = true });
+            (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, key))).ShouldBeTrue();
+        }
+
+        (await runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(0);
+
+        (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, scratch))).ShouldBeFalse("a scratch volume with no container stayed for ever");
+        (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, kept))).ShouldBeTrue("control: an ordinary workspace's files are never swept");
+    }
+
+    [Fact]
+    public async Task starting_the_service_removes_the_scratch_workspaces_an_earlier_start_left()
+    {
+        var earlier = await podman.StartRunnerAsync(_prefix);
+        var withContainer = WorkspaceKey.ForScratch(Guid.NewGuid());
+        var volumeOnly = WorkspaceKey.ForScratch(Guid.NewGuid());
+        var kept = WorkspaceKey.ForRoom(Guid.NewGuid());
+        foreach (var key in new[] { withContainer, volumeOnly, kept }) (await WriteInput(earlier, key)).ExitCode.ShouldBe(0);
+        await podman.Docker.Containers.RemoveContainerAsync((await ContainersOf(volumeOnly)).Single(), new ContainerRemoveParameters { Force = true });
+
+        var restarted = await podman.StartRunnerAsync(_prefix);
+        await restarted.Containers.ReapOrphansAsync(CancellationToken.None);
+
+        foreach (var key in new[] { withContainer, volumeOnly })
+        {
+            (await ContainersOf(key)).ShouldBeEmpty();
+            (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, key))).ShouldBeFalse($"{key} survived a restart");
+        }
+        // Control: an ordinary workspace's files survive it.
+        (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, kept))).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task a_deleted_scratch_workspace_leaves_no_entry_behind_but_an_ordinary_one_keeps_its_lock()
+    {
+        var runner = await podman.StartRunnerAsync(_prefix);
+        var before = runner.Containers.TrackedWorkspaces;
+        var scratch = WorkspaceKey.ForScratch(Guid.NewGuid());
+        var room = WorkspaceKey.ForRoom(Guid.NewGuid());
+        (await WriteInput(runner, scratch)).ExitCode.ShouldBe(0);
+        (await WriteInput(runner, room)).ExitCode.ShouldBe(0);
+        runner.Containers.TrackedWorkspaces.ShouldBe(before + 2);
+
+        await runner.DeleteWorkspaceAsync(scratch, CancellationToken.None);
+        await runner.DeleteWorkspaceAsync(room, CancellationToken.None);
+
+        runner.Containers.TrackedWorkspaces.ShouldBe(before + 1);
     }
 
     private static Task<HttpResponseMessage> Write(HttpClient client, string key, string text) =>
@@ -110,8 +200,8 @@ public class ScratchApiTests
         // Control: the two kinds that were valid before are still valid, and are not scratch.
         WorkspaceKey.IsValid(WorkspaceKey.ForRoom(Run)).ShouldBeTrue();
         WorkspaceKey.IsScratch(WorkspaceKey.ForRoom(Run)).ShouldBeFalse();
-        WorkspaceKey.IsValid(WorkspaceKey.ForPerson(Run, "jules")).ShouldBeTrue();
-        WorkspaceKey.IsScratch(WorkspaceKey.ForPerson(Run, "jules")).ShouldBeFalse();
+        WorkspaceKey.IsValid(WorkspaceKey.ForPerson(Run, "helper")).ShouldBeTrue();
+        WorkspaceKey.IsScratch(WorkspaceKey.ForPerson(Run, "helper")).ShouldBeFalse();
 
         // And nothing but exactly that shape: each of these is one character, one suffix or one prefix away from it.
         string?[] notKeys =
@@ -173,7 +263,7 @@ public class ScratchApiTests
 
         (await Client(host).PostAsJsonAsync($"/v1/workspaces/{WorkspaceKey.ForRoom(Run)}/runs", new RunRequest("true", null, 5)))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await Client(host).PostAsJsonAsync($"/v1/workspaces/{WorkspaceKey.ForPerson(Run, "jules")}/runs", new RunRequest("true", null, 5)))
+        (await Client(host).PostAsJsonAsync($"/v1/workspaces/{WorkspaceKey.ForPerson(Run, "helper")}/runs", new RunRequest("true", null, 5)))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
 
         runner.Runs.Count.ShouldBe(2);
@@ -197,7 +287,9 @@ public class ScratchApiTests
             refused.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
             (await refused.Content.ReadAsStringAsync()).ShouldContain(SandboxApi.ScratchTakesNoCheckpoint);
         }
-        runner.SawAnything.ShouldBeFalse("a request for a scratch checkpoint reached the runner");
+        runner.Runs.ShouldBeEmpty("a request for a scratch checkpoint reached the runner");
+        runner.Restores.ShouldBeEmpty();
+        runner.Deletes.ShouldHaveSingleItem("only the refused run's workspace is deleted");
 
         // Control: the same three requests for an ordinary workspace reach the runner.
         var room = WorkspaceKey.ForRoom(Run);
@@ -208,12 +300,125 @@ public class ScratchApiTests
         runner.Restores.ShouldHaveSingleItem();
     }
 
-    private static Task<IAlbaHost> Start(FakeRunner runner)
+    [Fact]
+    public async Task a_scratch_run_the_service_refuses_is_deleted_too()
+    {
+        var scratch = WorkspaceKey.ForScratch(Run);
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        // The inputs were written; then the run is refused before it reaches the runner.
+        (await client.PostAsJsonAsync($"/v1/workspaces/{scratch}/runs", new RunRequest("true", null, 0))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync($"/v1/workspaces/{scratch}/runs", new RunRequest("  ", null, 5))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await client.PostAsJsonAsync($"/v1/workspaces/{scratch}/runs", new RunRequest("true", null, 5, Ckpt))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        runner.Runs.ShouldBeEmpty();
+        runner.Deletes.ToArray().ShouldBe([scratch, scratch, scratch]);
+
+        // Control: the same refusals for an ordinary workspace delete nothing.
+        var room = WorkspaceKey.ForRoom(Run);
+        (await client.PostAsJsonAsync($"/v1/workspaces/{room}/runs", new RunRequest("true", null, 0))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        runner.Deletes.Count.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task a_scratch_run_the_caller_abandons_is_still_deleted()
+    {
+        var scratch = WorkspaceKey.ForScratch(Run);
+        var runner = new FakeRunner();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        runner.Answer(async (_, ct) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return null!;
+        });
+        await using var host = await Start(runner);
+        using var abandon = new CancellationTokenSource();
+
+        var request = Client(host).PostAsJsonAsync($"/v1/workspaces/{scratch}/runs", new RunRequest("sleep 100", null, 100), abandon.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        abandon.Cancel();
+        await Should.ThrowAsync<OperationCanceledException>(() => request);
+
+        await Eventually(() => runner.Deletes.Count == 1);
+        runner.Deletes.ShouldHaveSingleItem().ShouldBe(scratch);
+    }
+
+    [Fact]
+    public async Task a_delete_that_fails_is_logged_and_the_run_answers_as_it_did()
+    {
+        var scratch = WorkspaceKey.ForScratch(Run);
+        var runner = new FakeRunner();
+        runner.Answer(0, "out");
+        runner.OnDelete = (_, _) => throw new InvalidOperationException("engine said SECRET-DETAIL");
+        var logs = new Logs();
+        await using var host = await Start(runner, logs: logs);
+
+        var response = await Client(host).PostAsJsonAsync($"/v1/workspaces/{scratch}/runs", new RunRequest("true", null, 5));
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<RunResult>())!.Stdout.ShouldBe("out");
+        runner.Deletes.ShouldHaveSingleItem();
+        logs.Lines.ShouldContain(l => l.Contains(scratch) && l.Contains("failed") && l.Contains("InvalidOperationException"));
+        logs.Lines.ShouldNotContain(l => l.Contains("SECRET-DETAIL"));
+    }
+
+    [Fact]
+    public async Task a_delete_that_never_answers_is_cut_off_at_twenty_seconds_and_the_run_answers_as_it_did()
+    {
+        var scratch = WorkspaceKey.ForScratch(Run);
+        var runner = new FakeRunner();
+        runner.Answer(0, "out");
+        runner.OnDelete = async (_, ct) => await Task.Delay(Timeout.Infinite, ct);
+        var time = new ManualTime();
+        var logs = new Logs();
+        await using var host = await Start(runner, time, logs);
+
+        var request = Client(host).PostAsJsonAsync($"/v1/workspaces/{scratch}/runs", new RunRequest("true", null, 5));
+        await Eventually(() => runner.Deletes.Count == 1);
+        time.Advance(TimeSpan.FromSeconds(19));
+        request.IsCompleted.ShouldBeFalse("the delete was cut off before twenty seconds");
+        time.Advance(TimeSpan.FromSeconds(2));
+
+        var response = await request.WaitAsync(TimeSpan.FromSeconds(10));
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<RunResult>())!.Stdout.ShouldBe("out");
+        logs.Lines.ShouldContain(l => l.Contains(scratch) && l.Contains("timed out"));
+    }
+
+    private static async Task Eventually(Func<bool> done)
+    {
+        for (var attempt = 0; attempt < 200 && !done(); attempt++) await Task.Delay(50);
+        done().ShouldBeTrue("it never happened");
+    }
+
+    /// <summary>The formatted lines the service logged.</summary>
+    private sealed class Logs : ILoggerProvider
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> _lines = new();
+        public IReadOnlyList<string> Lines => _lines.ToList();
+        public ILogger CreateLogger(string categoryName) => new Logger(_lines);
+        public void Dispose() { }
+
+        private sealed class Logger(System.Collections.Concurrent.ConcurrentQueue<string> lines) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => logLevel != LogLevel.None;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+                lines.Enqueue($"{logLevel}: {formatter(state, exception)}");
+        }
+    }
+
+    private static Task<IAlbaHost> Start(FakeRunner runner, TimeProvider? time = null, ILoggerProvider? logs = null)
     {
         var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock"], b =>
         {
             b.Services.AddSingleton<ISandboxRunner>(runner);
+            if (time is not null) b.Services.AddSingleton(time);
             b.Logging.ClearProviders();
+            if (logs is not null) b.Logging.AddProvider(logs);
         });
         return AlbaHost.For(builder, SandboxHost.Configure);
     }

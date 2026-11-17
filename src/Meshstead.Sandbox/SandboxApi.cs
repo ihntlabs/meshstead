@@ -42,7 +42,7 @@ static class SandboxApi
 
         v1.MapGet("/status", (ISandboxRunner runner, CancellationToken aborted) => Status(runner, log, aborted));
         v1.MapPost("/workspaces/{key}/runs", (string key, [FromBody] RunRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
-            Run(key, request, runner, log, aborted));
+            Run(key, request, runner, log, time, aborted));
         v1.MapGet("/workspaces/{key}/files", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
             ReadFile(key, path, runner, settings.Value, log, time, aborted));
         v1.MapPut("/workspaces/{key}/files", (string key, [FromQuery] string? path, [FromBody] WriteFileRequest? request, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
@@ -82,9 +82,31 @@ static class SandboxApi
         }
     }
 
-    private static async Task<IResult> Run(string key, RunRequest? request, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    /// <summary>
+    /// How long a scratch workspace's delete may take. Fixed, not the request's token (the delete must happen however the
+    /// request ended), and well inside the core client's margin after a command's own time, so a stalled engine costs the
+    /// caller a delay it can bear, not its answer.
+    /// </summary>
+    public static readonly TimeSpan ScratchDeleteBound = TimeSpan.FromSeconds(20);
+
+    private static async Task<IResult> Run(string key, RunRequest? request, ISandboxRunner runner, ILogger log, TimeProvider time, CancellationToken aborted)
     {
         if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (!WorkspaceKey.IsScratch(key)) return await RunIn(key, request, runner, log, aborted);
+        try
+        {
+            return await RunIn(key, request, runner, log, aborted);
+        }
+        finally
+        {
+            // However the request ended, even refused before anything ran (the inputs were written first): a scratch
+            // workspace is gone with its run.
+            await DeleteScratchAsync(key, runner, log, time);
+        }
+    }
+
+    private static async Task<IResult> RunIn(string key, RunRequest? request, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
         if (request is null) return BadRequest("The request has no body.");
         if (string.IsNullOrWhiteSpace(request.Command)) return BadRequest("The command is empty.");
         if (Bytes(request.Command) > SandboxLimits.MaxCommandBytes) return BadRequest("The command is too long.");
@@ -116,25 +138,26 @@ static class SandboxApi
             log.LogError("Run in {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
             return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
         }
-        finally
-        {
-            // However the run ended, a scratch workspace is gone with it.
-            if (WorkspaceKey.IsScratch(key)) await DeleteScratchAsync(key, runner, log);
-        }
         log.LogInformation("Run in {Workspace}: exit {ExitCode}, ended {End}, {StdoutBytes} + {StderrBytes} bytes of output, cut {OutputCut}",
             key, result.ExitCode, result.End, Bytes(result.Stdout), Bytes(result.Stderr), result.OutputCut);
         return TypedResults.Ok(result);
     }
 
     /// <summary>
-    /// Deletes a scratch workspace once its run has ended, whatever the caller does (so not on the request's token). A delete that
-    /// fails is logged with the key and the exception type, and does not change the run's answer.
+    /// Deletes a scratch workspace once its run has ended, whatever the caller does (so not on the request's token) and
+    /// within <see cref="ScratchDeleteBound"/>. A delete that fails or runs out of time is logged (the key, and the exception
+    /// type or the bound) and does not change the run's answer; what it left is swept up by the idle reaper and at start.
     /// </summary>
-    private static async Task DeleteScratchAsync(string key, ISandboxRunner runner, ILogger log)
+    private static async Task DeleteScratchAsync(string key, ISandboxRunner runner, ILogger log, TimeProvider time)
     {
+        using var bound = new CancellationTokenSource(ScratchDeleteBound, time);
         try
         {
-            await runner.DeleteWorkspaceAsync(key, CancellationToken.None);
+            await runner.DeleteWorkspaceAsync(key, bound.Token);
+        }
+        catch (OperationCanceledException) when (bound.IsCancellationRequested)
+        {
+            log.LogError("Deleting the scratch workspace {Workspace} timed out after {Seconds} s", key, (int)ScratchDeleteBound.TotalSeconds);
         }
         catch (Exception ex)
         {

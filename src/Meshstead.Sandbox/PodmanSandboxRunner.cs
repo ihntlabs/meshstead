@@ -261,6 +261,7 @@ sealed class PodmanSandboxRunner(
             return 0;
         }, ct, WorkspaceContainers.RemoveTimeout);
         Checkpoints.Forget(workspace);
+        Containers.ForgetScratch(workspace);
         log.LogInformation("Deleted the workspace {Workspace}", workspace);
     }
 

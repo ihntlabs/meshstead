@@ -95,7 +95,7 @@ public sealed record FetchAnswer(string? Text, FetchFault? Fault, string? Error)
 /// <see cref="UrlText.MaxLength"/> characters fails before any card.
 /// </para>
 /// </summary>
-public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnownSecrets> secrets) : ITool
+public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnownSecrets> secrets, TimeProvider? time = null) : ITool
 {
     public const string Name = "web_fetch";
 
@@ -252,10 +252,24 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     /// Fetches one page: the same transport, redirect guard, key checks and 2 MB cap as <c>web_fetch</c>, with no turn
     /// around it. <paramref name="known"/> is every secret the caller's sources hold (<see cref="KeyShapes.Carries"/>).
     /// It never throws for a refusal or a failure (see <see cref="FetchAnswer"/>); it throws only when
-    /// <paramref name="ct"/> is cancelled.
+    /// <paramref name="ct"/> is cancelled. Having no tool runner around it, it bounds itself: a site that has not finished
+    /// answering within the tool's own time (<see cref="ToolDefinition.Timeout"/>, 30 s) is <see cref="FetchFault.SourceDown"/>,
+    /// where the caller's own cancel is still a cancel.
     /// </summary>
-    public Task<FetchAnswer> FetchAsync(string url, IReadOnlyList<string> known, CancellationToken ct) =>
-        FetchCoreAsync(url, known, onlyHost: null, ct);
+    public async Task<FetchAnswer> FetchAsync(string url, IReadOnlyList<string> known, CancellationToken ct)
+    {
+        using var stalled = new CancellationTokenSource(Definition.Timeout, time ?? TimeProvider.System);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, stalled.Token);
+        try
+        {
+            return await FetchCoreAsync(url, known, onlyHost: null, either.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && stalled.IsCancellationRequested)
+        {
+            var host = ToUri(url)?.Host ?? "The site";
+            return FetchAnswer.Failed(FetchFault.SourceDown, $"{host} didn't answer within {(int)Definition.Timeout.TotalSeconds} seconds.");
+        }
+    }
 
     private async Task<FetchAnswer> FetchCoreAsync(string raw, IReadOnlyList<string> known, string? onlyHost, CancellationToken ct)
     {
@@ -304,7 +318,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
                 }
 
                 if (!response.IsSuccessStatusCode)
-                    return FetchAnswer.Failed((int)response.StatusCode >= 500 ? FetchFault.SourceDown : FetchFault.Own,
+                    return FetchAnswer.Failed(IsTheSourcesSide(response.StatusCode) ? FetchFault.SourceDown : FetchFault.Own,
                         $"{url.Host} answered with status {(int)response.StatusCode}.");
 
                 return await ReadAsync(url, response, ct);
@@ -423,15 +437,15 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
 
     /// <summary>
     /// What went wrong, in words that name the host and nothing it resolved to. No exception text goes out. A refused
-    /// address is the caller's own fault; anything else (no such host, a failed connection, a timeout, a broken read) is the
-    /// site not being reachable.
+    /// address is the caller's own fault; anything else (no such host, a name with no address, a failed connection, a
+    /// timeout, a broken read) is the site not being reachable.
     /// </summary>
     private static (FetchFault Fault, string Error) Failure(Exception e, Uri url, bool redirected)
     {
         var prefix = redirected ? "The page redirected to another address. " : "";
         for (var inner = e; inner is not null; inner = inner.InnerException)
         {
-            if (inner is FetchRefusedException refused) return (FetchFault.Own, prefix + refused.Message);
+            if (inner is FetchRefusedException refused) return (refused.Unreachable ? FetchFault.SourceDown : FetchFault.Own, prefix + refused.Message);
             if (inner is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData })
                 return (FetchFault.SourceDown, prefix + $"web_fetch couldn't find {url.Host}.");
         }
@@ -471,6 +485,9 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     private static Uri? ToUri(string raw) => Uri.TryCreate(raw, UriKind.Absolute, out var url) ? url : null;
 
     private static bool IsHttp(Uri url) => url.IsAbsoluteUri && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
+
+    /// <summary>A 5xx, or a 408 or 429: the site's side, and fine on a later try. Any other non-success is about the address.</summary>
+    private static bool IsTheSourcesSide(HttpStatusCode status) => (int)status >= 500 || status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests;
 
     private static bool IsRedirect(HttpStatusCode status) => status is HttpStatusCode.MovedPermanently or HttpStatusCode.Found
         or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;
