@@ -373,6 +373,160 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
         time!.Definition.Effect.ShouldBe(ToolEffect.Read);
     }
 
+    // ---- FetchAsync: the fetch as a call of its own (the scheduling check uses it, with no turn around it) ----
+
+    private const string StoredKey = "zq9-PLAIN-key-000111222333";
+
+    private WebFetchTool Fetcher => new(Net, []);
+
+    [Fact]
+    public async Task fetch_async_gives_the_text_of_a_page_that_loads()
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Web.Page("ok.example", "/", "text/html; charset=utf-8", """<p>Hello <a href="https://ok.example/more">more</a></p>""");
+
+        var answer = await Fetcher.FetchAsync("http://ok.example/", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer("Links:\nhttps://ok.example/more\n\nText:\nHello more", null, null));
+    }
+
+    [Theory]
+    [InlineData("404 Not Found", 404)]
+    [InlineData("403 Forbidden", 403)]
+    public async Task fetch_async_calls_a_4xx_the_jobs_own_fault(string status, int code)
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Web.Status("ok.example", "/page", status);
+
+        var answer = await Fetcher.FetchAsync("http://ok.example/page", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.Own, $"ok.example answered with status {code}."));
+    }
+
+    [Theory]
+    [InlineData("500 Internal Server Error", 500)]
+    [InlineData("503 Service Unavailable", 503)]
+    public async Task fetch_async_calls_a_5xx_the_sources_being_down(string status, int code)
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Web.Status("ok.example", "/page", status);
+
+        var answer = await Fetcher.FetchAsync("http://ok.example/page", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, $"ok.example answered with status {code}."));
+    }
+
+    [Fact]
+    public async Task fetch_async_calls_a_redirect_loop_the_jobs_own_fault()
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Web.Redirect("ok.example", "/a", "/b");
+        Net.Web.Redirect("ok.example", "/b", "/a");
+
+        var answer = await Fetcher.FetchAsync("http://ok.example/a", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.Own, "The page at ok.example redirected more than 5 times, so web_fetch stopped."));
+    }
+
+    [Fact]
+    public async Task fetch_async_calls_a_refused_address_the_jobs_own_fault()
+    {
+        Net.Resolver.Answer("evil.example", "10.0.0.5");
+
+        var answer = await Fetcher.FetchAsync("http://evil.example/admin", [], CancellationToken.None);
+
+        answer.Fault.ShouldBe(FetchFault.Own);
+        answer.Text.ShouldBeNull();
+        answer.Error.ShouldBe("evil.example is on the local network or is a special address, so web_fetch won't connect to it.");
+        Net.Web.Requests.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task fetch_async_calls_content_that_is_not_text_the_jobs_own_fault()
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Web.Page("ok.example", "/file", "image/png", [0x89, 0x50, 0x4E, 0x47, 0x00, 0x01]);
+
+        var answer = await Fetcher.FetchAsync("http://ok.example/file", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.Own, "ok.example sent image/png, which isn't text, so web_fetch can't read it."));
+    }
+
+    [Fact]
+    public async Task fetch_async_refuses_an_address_that_carries_a_known_key_before_anything_is_sent()
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Web.Page("ok.example", $"/?q={StoredKey}", "text/plain", "page text");
+
+        var answer = await Fetcher.FetchAsync($"http://ok.example/?q={StoredKey}", [StoredKey], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.Own, WebFetchTool.CarriesAKey));
+        Net.Web.Requests.ShouldBeEmpty();
+        Net.Resolver.Lookups.ShouldBeEmpty();
+        // Control: the same address, with no key known, is fetched.
+        var control = await Fetcher.FetchAsync($"http://ok.example/?q={StoredKey}", [], CancellationToken.None);
+        control.ShouldBe(new FetchAnswer("page text", null, null));
+    }
+
+    [Theory]
+    [InlineData("ok.example/page")]
+    [InlineData("")]
+    public async Task fetch_async_calls_an_address_that_is_no_web_address_the_jobs_own_fault(string url)
+    {
+        var answer = await Fetcher.FetchAsync(url, [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.Own, "web_fetch needs a full web address, starting with http:// or https://."));
+        Net.Dialled.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task fetch_async_calls_an_unreachable_site_the_sources_being_down()
+    {
+        // The fixture's own transport is the production guard over a fake web; a connection that fails is the invoker throwing,
+        // as the handler does when the socket can't be opened.
+        var tool = new WebFetchTool(new StubTransport((_, _) => throw new HttpRequestException("socket said no (10.1.2.3)")), []);
+
+        var answer = await tool.FetchAsync("http://ok.example/", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "web_fetch couldn't get the page from ok.example: the connection failed."));
+        answer.Error!.ShouldNotContain("10.1.2.3");
+    }
+
+    [Fact]
+    public async Task fetch_async_calls_a_timeout_the_sources_being_down_but_a_cancel_still_throws()
+    {
+        // The handler's own timeout is a cancellation the caller did not ask for.
+        var timedOut = new WebFetchTool(new StubTransport((_, _) => throw new TaskCanceledException("timed out", new TimeoutException())), []);
+
+        var answer = await timedOut.FetchAsync("http://ok.example/", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "web_fetch couldn't read the page from ok.example."));
+
+        // The caller's own cancel is not an answer: it throws, as a stop must.
+        using var stop = new CancellationTokenSource();
+        var cancelled = new WebFetchTool(new StubTransport((_, ct) => { stop.Cancel(); ct.ThrowIfCancellationRequested(); return null!; }), []);
+        await Should.ThrowAsync<OperationCanceledException>(() => cancelled.FetchAsync("http://ok.example/", [], stop.Token));
+    }
+
+    [Fact]
+    public async Task fetch_async_calls_a_name_that_does_not_resolve_the_sources_being_down()
+    {
+        var answer = await Fetcher.FetchAsync("http://nowhere.example/", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "web_fetch couldn't find nowhere.example."));
+    }
+
+    private sealed class StubTransport(Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> send) : IWebFetchTransport
+    {
+        public HttpMessageInvoker Create() => new(new Handler(send));
+
+        private sealed class Handler(Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> send) : HttpMessageHandler
+        {
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+                Task.FromResult(send(request, ct));
+        }
+    }
+
     // ---- current_time ----
 
     [Fact]

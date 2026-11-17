@@ -24,6 +24,8 @@ static class SandboxApi
     public const string TooLarge = ExportProblems.TooLarge;
     public const string Changed = ExportProblems.Changed;
     public static readonly string BadMax = ExportProblems.BadMax;
+    /// <summary>The answer to a checkpoint asked for in a scratch workspace (<see cref="WorkspaceKey.ForScratch"/>).</summary>
+    public const string ScratchTakesNoCheckpoint = "A scratch workspace takes no checkpoint.";
 
     /// <summary>A write's stdout and stderr are only mkdir's and cat's complaints.</summary>
     private const int WriteOutputBytes = 64 * 1024;
@@ -92,6 +94,7 @@ static class SandboxApi
             return BadRequest("The command's own limit must be between 1 s and the timeout.");
         if (request.Stdin is not null && Bytes(request.Stdin) > SandboxLimits.MaxStdinBytes) return BadRequest("The input is too long.");
         if (request.Checkpoint is not null && !CheckpointId.IsValid(request.Checkpoint)) return BadCheckpoint();
+        if (request.Checkpoint is not null && WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoCheckpoint);
 
         // The request's whole budget, the command's own limit within it, and the request's own abort token: a request the
         // core gives up on stops its command.
@@ -113,9 +116,30 @@ static class SandboxApi
             log.LogError("Run in {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
             return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
         }
+        finally
+        {
+            // However the run ended, a scratch workspace is gone with it.
+            if (WorkspaceKey.IsScratch(key)) await DeleteScratchAsync(key, runner, log);
+        }
         log.LogInformation("Run in {Workspace}: exit {ExitCode}, ended {End}, {StdoutBytes} + {StderrBytes} bytes of output, cut {OutputCut}",
             key, result.ExitCode, result.End, Bytes(result.Stdout), Bytes(result.Stderr), result.OutputCut);
         return TypedResults.Ok(result);
+    }
+
+    /// <summary>
+    /// Deletes a scratch workspace once its run has ended, whatever the caller does (so not on the request's token). A delete that
+    /// fails is logged with the key and the exception type, and does not change the run's answer.
+    /// </summary>
+    private static async Task DeleteScratchAsync(string key, ISandboxRunner runner, ILogger log)
+    {
+        try
+        {
+            await runner.DeleteWorkspaceAsync(key, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            log.LogError("Deleting the scratch workspace {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
+        }
     }
 
     private static async Task<IResult> ReadFile(string key, string? path, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
@@ -157,6 +181,7 @@ static class SandboxApi
         if (request.Text is null) return BadRequest("The text is missing.");
         if (Bytes(request.Text) > SandboxLimits.MaxFileBytes) return BadRequest("The text is too long.");
         if (request.Checkpoint is not null && !CheckpointId.IsValid(request.Checkpoint)) return BadCheckpoint();
+        if (request.Checkpoint is not null && WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoCheckpoint);
 
         var spec = new RunSpec(key, FileArgv.Write(normalized), request.Text, FileBudget(settings), WriteOutputBytes, request.Checkpoint);
         var (result, failure) = await RunFileOperation("Write", spec, runner, log, time, aborted,
@@ -451,6 +476,7 @@ static class SandboxApi
     {
         if (!WorkspaceKey.IsValid(key)) return BadKey();
         if (!CheckpointId.IsValid(id)) return BadCheckpoint();
+        if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoCheckpoint);
         try
         {
             var restored = await runner.RestoreAsync(key, id, replaceCopy, aborted);
