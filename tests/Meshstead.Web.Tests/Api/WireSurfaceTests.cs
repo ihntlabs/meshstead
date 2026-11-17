@@ -385,6 +385,32 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_shared_room_created_answers_201_with_its_location_and_id()
+    {
+        var org = await OrgAsync();
+
+        var result = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Member);
+            s.Post.Json(new { name = "  Plan  ", people = new[] { org.Owner }, agents = new[] { "jules" } }).ToUrl("/api/rooms");
+            s.StatusCodeShouldBe(201);
+        });
+
+        var id = (await result.ReadAsJsonAsync<Meshstead.Web.Admin.SharedRoomCreated>())!.RoomId;
+        result.Context.Response.Headers.Location.ToString().ShouldBe($"/api/rooms/{id}");
+        // A CreationResponse (owner's default 3): the body is the id the web client reads and the same location as a url, and nothing else.
+        using (var body = JsonDocument.Parse(await result.ReadAsTextAsync()))
+        {
+            body.RootElement.EnumerateObject().Select(p => p.Name).ShouldBe(["roomId", "url"], ignoreOrder: true);
+            body.RootElement.GetProperty("url").GetString().ShouldBe($"/api/rooms/{id}");
+        }
+        await using var q = f.Query();
+        var room = (await q.LoadAsync<Room>(id)).ShouldNotBeNull();
+        (room.Name, room.Owner, room.OrgId).ShouldBe(("Plan", org.Member, await f.OrgOfAsync(org.Member)), "the creator, as the middleware read them, owns it in their org");
+        room.People.ShouldBe([org.Member, org.Owner]);
+    }
+
+    [Fact]
     public async Task a_query_string_cannot_open_the_gate()
     {
         var org = await OrgAsync();
