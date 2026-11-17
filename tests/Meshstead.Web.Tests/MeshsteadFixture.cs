@@ -46,6 +46,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public SaveGate<Meshstead.Jobs.Job> JobSaveGate { get; } = new();
     /// <summary>Holds two outage saves so that they collide (two jobs opening one outage at once). Disarmed unless a test arms it.</summary>
     public SaveGate<Meshstead.Jobs.JobOutage> OutageGate { get; } = new();
+    /// <summary>Holds two org saves so that they collide (the switch against another org setting). Disarmed unless a test arms it.</summary>
+    public SaveGate<Meshstead.Orgs.Organization> OrgGate { get; } = new();
     /// <summary>Fails one matching commit, once (see <see cref="CommitFailure"/>). Disarmed unless a test arms it.</summary>
     public CommitFailure CommitFailure { get; } = new();
     /// <summary>Fails one provider lookup or prompt read of a turn, as a database blip would. Disarmed unless a test arms it.</summary>
@@ -134,7 +136,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 foreach (var tool in Tools.All) services.AddSingleton(tool);
                 services.AddScoped<TestTools.ScopeProbe>();
                 services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(Secrets);
-                services.ConfigureMarten(o => { o.Listeners.Add(ListGate); o.Listeners.Add(RoomGate); o.Listeners.Add(SkillGate); o.Listeners.Add(JobSaveGate); o.Listeners.Add(CommitFailure); });
+                services.ConfigureMarten(o => { o.Listeners.Add(ListGate); o.Listeners.Add(RoomGate); o.Listeners.Add(SkillGate); o.Listeners.Add(JobSaveGate); o.Listeners.Add(OrgGate); o.Listeners.Add(CommitFailure); });
                 services.ConfigureMarten(o => o.Listeners.Add(OutageGate));
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
@@ -218,6 +220,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         RoomGate.Disarm();
         SkillGate.Disarm();
         JobSaveGate.Disarm();
+        OrgGate.Disarm();
         OutageGate.Disarm();
         CommitFailure.Disarm();
         Blips.Reset();

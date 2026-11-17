@@ -185,6 +185,10 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId);
         // An admin's acts on the org's jobs: ids only, never a name (see OrgAudit). Read by org.
         opts.Schema.For<OrgAudit>().Index(a => a.OrgId);
+        // Every writer of the org (the jobs switch, the room settings, the tag rules) loads it and stores the whole document. Without a
+        // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
+        // switch back behind the row that says it changed. The loser of a race is a 409 (MapMartenConcurrencyFailuresToConflict).
+        opts.Schema.For<Organization>().UseOptimisticConcurrency(true);
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
