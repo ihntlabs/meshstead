@@ -29,9 +29,22 @@ public sealed class FakeChatClient : IChatClient
     private readonly List<IList<ChatMessage>> _calls = [];
     private readonly List<IList<AITool>> _tools = [];
     private readonly Queue<FakeStep> _script = new();
+    // Every call id this fake has answered with, for OwnCallsOnly.
+    private readonly HashSet<string> _made = new(StringComparer.Ordinal);
     private TaskCompletionSource? _gate;
     private (TaskCompletionSource Reached, TaskCompletionSource Release)? _midStream;
     private (int Call, TaskCompletionSource Reached, TaskCompletionSource Release)? _held;
+
+    /// <summary>What a call refused under <see cref="OwnCallsOnly"/> throws with: DeepSeek's own words, as a live woken turn met them.</summary>
+    public const string ForeignCallRefusal = "HTTP 400: The `reasoning_content` in the thinking mode must be passed back to the API.";
+
+    /// <summary>
+    /// When set, a call whose messages hold an assistant tool call this fake never answered with is refused (<see cref="ForeignCallRefusal"/>),
+    /// as DeepSeek's thinking mode refused one on APPSVR2 (2026-11-17): the calls it made itself came back without their reasoning and were
+    /// taken, across many steps and turns, and the one no model made (a gated job's job_check_1) was not. Recorded before it is refused, as a
+    /// real request reaches the provider. Off by default; <see cref="Reset"/> turns it off.
+    /// </summary>
+    public bool OwnCallsOnly { get; set; }
 
     /// <summary>Reply for the n-th call (1-based). Default "ok".</summary>
     public Func<int, string> Reply { get; set; } = _ => "ok";
@@ -99,7 +112,8 @@ public sealed class FakeChatClient : IChatClient
 
     public void Reset()
     {
-        lock (_lock) { _calls.Clear(); _tools.Clear(); _gate = null; _midStream = null; _held = null; _script.Clear(); }
+        lock (_lock) { _calls.Clear(); _tools.Clear(); _gate = null; _midStream = null; _held = null; _script.Clear(); _made.Clear(); }
+        OwnCallsOnly = false;
         SendMessage = null;
         PlainText = null;
         Reply = _ => "ok";
@@ -122,6 +136,8 @@ public sealed class FakeChatClient : IChatClient
                 _calls.Add(messages.ToList());
                 _tools.Add(options?.Tools?.ToList() ?? []);
                 (gate, reached) = TakeGate();
+                Refuse(messages);
+                Made(step);
             }
         }
 
@@ -153,6 +169,8 @@ public sealed class FakeChatClient : IChatClient
                 (gate, reached) = TakeGate();
                 throwAfter = ThrowAfterChunks;
                 ThrowAfterChunks = null;
+                Refuse(messages);
+                _made.Add("call-" + call);
             }
             reached?.TrySetResult();
             if (gate is not null) await WaitAsync(gate, cancellationToken);
@@ -187,7 +205,8 @@ public sealed class FakeChatClient : IChatClient
             _tools.Add(options?.Tools?.ToList() ?? []);
             call = _calls.Count;
             (gate, reached) = TakeGate();
-            if (_script.Count > 0) step = _script.Dequeue();
+            Refuse(messages);
+            if (_script.Count > 0) Made(step = _script.Dequeue());
             else
             {
                 midStream = _midStream;
@@ -252,6 +271,21 @@ public sealed class FakeChatClient : IChatClient
             }
         }
         if (throwAfter is { } m && m >= chunks.Count) throw new HttpRequestException("fake provider exploded");
+    }
+
+    /// <summary>Under the lock: under <see cref="OwnCallsOnly"/>, refuses messages that hold an assistant tool call this fake never made.</summary>
+    private void Refuse(IEnumerable<ChatMessage> messages)
+    {
+        if (!OwnCallsOnly) return;
+        var foreign = messages.Where(m => m.Role == ChatRole.Assistant).SelectMany(m => m.Contents).OfType<FunctionCallContent>()
+            .FirstOrDefault(c => !_made.Contains(c.CallId));
+        if (foreign is not null) throw new InvalidOperationException($"{ForeignCallRefusal} (call {foreign.CallId})");
+    }
+
+    /// <summary>Under the lock: the calls a scripted step answers with are this fake's own.</summary>
+    private void Made(FakeStep step)
+    {
+        foreach (var c in step.Calls ?? []) _made.Add(c.CallId);
     }
 
     private async Task WaitAsync(TaskCompletionSource gate, CancellationToken ct)

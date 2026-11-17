@@ -138,4 +138,34 @@ public class FakeChatClientTests
         fake.Reset();
         string.Concat((await StreamAsync(fake)).Select(u => u.Text)).ShouldBe("ok");
     }
+
+    /// <summary>
+    /// Under OwnCallsOnly the fake takes back a call it made, with no reasoning beside it, and refuses a request holding one it never made,
+    /// streamed or not, after recording it; Reset turns the rule off.
+    /// </summary>
+    [Fact]
+    public async Task own_calls_only_takes_back_its_own_calls_and_refuses_any_other()
+    {
+        var fake = new FakeChatClient { OwnCallsOnly = true };
+        fake.Script(new FakeStep(Calls: [new FakeCall("c1", "echo_tool", "{}")]));
+        await StreamAsync(fake);
+        static ChatMessage[] Back(string id) =>
+        [
+            .. Hi,
+            new(ChatRole.Assistant, [new FunctionCallContent(id, "echo_tool", new Dictionary<string, object?>())]),
+            new(ChatRole.Tool, [new FunctionResultContent(id, "out")]),
+        ];
+
+        (await fake.GetResponseAsync(Back("c1"))).Text.ShouldBe("ok");
+        (await Should.ThrowAsync<InvalidOperationException>(() => fake.GetResponseAsync(Back("job_check_1"))))
+            .Message.ShouldContain(FakeChatClient.ForeignCallRefusal);
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var _ in fake.GetStreamingResponseAsync(Back("job_check_1"))) { }
+        });
+        fake.Calls.Count.ShouldBe(4, "a refused request still reached the provider");
+
+        fake.Reset();
+        (await fake.GetResponseAsync(Back("job_check_1"))).Text.ShouldBe("ok");
+    }
 }

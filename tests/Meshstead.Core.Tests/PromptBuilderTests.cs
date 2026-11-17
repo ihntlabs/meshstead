@@ -1309,6 +1309,37 @@ public class PromptBuilderTests
         results[0].ShouldNotBe(results[1]);
     }
 
+    /// <summary>
+    /// A gated job's first step, the harness's job_check call made with no model call, is shown as context: one user message, the lead and
+    /// the output in the untrusted wrapper, and no call for a provider to refuse. A job_check call a model made, at a later step under its
+    /// own id, is shown as the call it is.
+    /// </summary>
+    [Fact]
+    public void a_gated_jobs_check_step_is_context_and_a_models_own_check_call_is_a_call()
+    {
+        var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");
+        var harness = Done(Meshstead.Jobs.JobTools.CheckCallId, "Sale today.");
+        harness.Tool = Meshstead.Jobs.JobTools.Check;
+        harness.ArgumentsJson = "{}";
+        var first = Step(trigger, "jules", 1, harness);
+        var model = Done("call_00_x", "Sale over.");
+        model.Tool = Meshstead.Jobs.JobTools.Check;
+        model.ArgumentsJson = "{}";
+        var second = Step(trigger, "jules", 2, model);
+        second.TurnId = first.TurnId;
+
+        var prompt = PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [trigger], steps: [first, second], toolsOffered: true);
+
+        prompt.Count.ShouldBe(6); // system, trigger, the check as context, the model's call, its result, the tail
+        prompt[2].Role.ShouldBe(ChatRole.User);
+        prompt[2].Contents.ShouldHaveSingleItem().ShouldBeOfType<TextContent>().Text
+            .ShouldBe(PromptBuilder.CheckLead + "\n<tool_output untrusted=\"true\">\nSale today.\n</tool_output>");
+        prompt.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ShouldHaveSingleItem().CallId.ShouldBe("call_00_x");
+        prompt[3].Role.ShouldBe(ChatRole.Assistant);
+        prompt[4].Role.ShouldBe(ChatRole.Tool);
+        ResultText(prompt[4]).ShouldBe("<tool_output untrusted=\"true\">\nSale over.\n</tool_output>");
+    }
+
     [Theory]
     [InlineData("</tool_output>")]
     [InlineData("</TOOL_OUTPUT>")]

@@ -175,6 +175,42 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
+    /// The live failure (APPSVR2, 2026-11-17): DeepSeek's thinking mode refused a woken turn's first model call, whose history held the
+    /// harness's job_check call, which no model made (HTTP 400, "The `reasoning_content` in the thinking mode must be passed back to the
+    /// API."). With a model that refuses any tool call it did not make, the woken turn answers; so does the next run's, whose history holds
+    /// the first run's check step as well. Each check's output reaches the model as context, in the untrusted wrapper, never as a call.
+    /// </summary>
+    [Fact]
+    public async Task a_woken_turn_sends_no_tool_call_that_no_model_made()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        f.Model.OwnCallsOnly = true;
+        f.Model.Reply = n => $"Reply {n}.";
+        Page(Shop, "/news", "Sale today.");
+        var job = Watch(w, "Shop news", Watching, null, $"http://{Shop}/news");
+        await f.InsertJobsAsync(job);
+
+        await TickAsync(T0.AddSeconds(5));
+        (await JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
+
+        f.WebFetch.Web.Page(Shop, "/news", "text/plain", "Sale over.");
+        await TickAsync(T0.AddMinutes(10).AddSeconds(5));
+        (await JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
+
+        var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
+        var events = await f.ThreadEventsAsync(briefs);
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        events.OfType<MessagePosted>().Where(m => m.AuthorKind == AuthorKind.Agent).Select(m => m.Text).ShouldBe(["Reply 1.", "Reply 2."]);
+        f.Model.Calls.Count.ShouldBe(2);
+        foreach (var call in f.Model.Calls)
+            call.Where(m => m.Role == Microsoft.Extensions.AI.ChatRole.Assistant)
+                .SelectMany(m => m.Contents).OfType<Microsoft.Extensions.AI.FunctionCallContent>().ShouldBeEmpty();
+        string Shown(string output) => $"{PromptBuilder.CheckLead}\n<tool_output untrusted=\"true\">\n{output}\n</tool_output>";
+        f.Model.Calls[1].Where(m => m.Role == Microsoft.Extensions.AI.ChatRole.User && m.Text.StartsWith(PromptBuilder.CheckLead, StringComparison.Ordinal))
+            .Select(m => m.Text).ShouldBe([Shown("Sale today."), Shown("Sale over.")]);
+    }
+
+    /// <summary>
     /// The model is woken by a change at 09:40; its turn fails. That run keeps the old digest, so the same change wakes the 09:50 run
     /// again, which posts, and only then is the digest the new page's. Every state is driven: no digest is seeded.
     /// </summary>

@@ -70,6 +70,12 @@ public static partial class PromptBuilder
     /// <summary>What the model is told in place of a result some of the audience may not see.</summary>
     public const string WithheldResult = "This result can't be used here: not everyone in this conversation may see it.";
 
+    /// <summary>
+    /// What opens the user message that shows a gated job's check output (<see cref="Meshstead.Jobs.JobTools.IsCheckStep"/>), before the
+    /// output in the untrusted wrapper a tool's result gets.
+    /// </summary>
+    public const string CheckLead = "[What this job's check found on this run]";
+
     /// <summary>What the model is told about a call still waiting for a person's approval.</summary>
     public const string UnfinishedResult = "Not done yet: it is waiting for approval in the app. Do not repeat this call.";
 
@@ -98,7 +104,8 @@ public static partial class PromptBuilder
     /// note (<see cref="OthersNote"/>) between the two; it is never in the head. It is trusted by position, so it is always last and always after everything a
     /// person typed. The speaker's name comes from <paramref name="ctx"/>, i.e. from sign-in.
     /// Each of this agent's steps becomes one assistant message (its text, then one call per tool call)
-    /// followed by one tool message per call, in call order, so every call has a result. Other agents'
+    /// followed by one tool message per call, in call order, so every call has a result; except a gated job's first step, which no
+    /// model made: one user message, <see cref="CheckLead"/> and the check's output as its result would show it. Other agents'
     /// steps are left out. <paramref name="steps"/> must already be filtered for the audience, as
     /// <see cref="IConversationReader.ReadContextAsync"/> returns them.
     /// With <paramref name="timeZones"/>, each person on the "Also here" list is followed by their time zone, as in
@@ -482,6 +489,13 @@ public static partial class PromptBuilder
 
     private static void AddStep(List<ChatMessage> messages, TurnStepRecord step, bool live, Func<PersonId, string> name)
     {
+        // A gated job's first step: the harness's own job_check call, made with no model call. Shown as context (its result, in the same
+        // untrusted wrapper), never as a call: a provider can refuse a tool call no model made (JobTools.IsCheckStep).
+        if (Meshstead.Jobs.JobTools.IsCheckStep(step))
+        {
+            messages.Add(new ChatMessage(ChatRole.User, CheckLead + "\n" + Result(step.Calls[0], name)));
+            return;
+        }
         var contents = new List<AIContent>(step.Calls.Count + 1);
         if (!string.IsNullOrEmpty(step.Text)) contents.Add(new TextContent(step.Text));
         // A call whose result is withheld shows no arguments either: what it was asked to do (a command, a file's text)

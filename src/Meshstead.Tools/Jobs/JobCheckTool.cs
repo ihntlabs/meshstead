@@ -5,7 +5,8 @@ namespace Meshstead.Tools;
 
 /// <summary>
 /// <c>job_check</c> (scheduling design §4 step 2): what a job's check found this run, which woke the job's turn. The harness makes this
-/// call itself, as the turn's first step, with no model call (DecideNextHandler), and it is offered to that turn only
+/// call itself, as the turn's first step, with no model call (DecideNextHandler), and the prompt shows that step as context, never as a
+/// call no model made (<see cref="JobTools.IsCheckStep"/>). It is offered to that turn only
 /// (<see cref="JobTools.OfferedTo"/>). It reads the one artifact its own turn's check kept (<see cref="ArtifactId"/>, for the job's owner
 /// alone) through the guarded <see cref="ArtifactStore"/>, so no other turn, and no one else, can read it.
 /// <para>
