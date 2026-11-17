@@ -56,7 +56,7 @@ curl -s http://localhost:8780/health   # → ok
 docker compose logs core | grep "set up Meshstead"   # first run only: the setup link
 ```
 
-Then open the setup link from the log (`https://<your host>/setup#token=...`), name your organization or household, and
+Then open the setup link from the log (`https://<your host>/setup#token=...`), name your organization, circle or team, and
 register your passkey. The token rides in the link's fragment, so it never reaches a proxy or access
 log, and the page removes it from the address bar. To print the link again (from the repo root):
 
