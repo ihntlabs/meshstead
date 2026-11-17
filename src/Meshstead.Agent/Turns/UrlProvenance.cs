@@ -6,9 +6,11 @@ namespace Meshstead.Turns;
 
 /// <summary>
 /// Which addresses in a call's arguments the turn had seen, rather than composed. An address is seen when it appears,
-/// after <see cref="UrlText.Normalize"/> on both sides, in a person's message the prompt held, or in the finished, shown
+/// after <see cref="UrlText.Normalize"/> on both sides, in a person's message the prompt held (or a job's trigger: its owner's
+/// instruction, confirmed on the card), or in the finished, shown
 /// result of a call to a tool whose definition <see cref="ToolDefinition.ProvidesAddresses"/> (exactly the text the model
-/// was shown for it). Nothing else is a source: not the agent's own messages, nor another agent's, nor the thread's
+/// was shown for it). Nothing else is a source: not the agent's own messages, nor another agent's, nor a job's output post or
+/// notice (outside content), nor the thread's
 /// summary, nor what a tool that only repeats its arguments returned (<c>terminal</c>, <c>read_file</c>,
 /// <c>list_read</c>, <c>artifact_read</c>, a refusal): each of those could turn an address the model wrote into one it
 /// "saw". A failed, refused or denied result is never a source either: its words are Meshstead's, not the outside's.
@@ -35,7 +37,8 @@ public static class UrlProvenance
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var message in history)
         {
-            if (message.AuthorKind == AuthorKind.Person) seen.UnionWith(UrlText.Extract(message.Text));
+            // A job's trigger is its owner's instruction, confirmed on the card: its links were seen. A job's other posts are outside content.
+            if (message.AuthorKind == AuthorKind.Person || JobPosts.IsTrigger(message)) seen.UnionWith(UrlText.Extract(message.Text));
         }
         foreach (var call in steps.SelectMany(s => s.Calls))
         {

@@ -56,6 +56,27 @@ describe('MessageView', () => {
     expect(mount(MessageView, { props: { message: msg('hi') } }).find('header').text()).not.toContain('agent')
   })
 
+  it('a_job_message_shows_its_scheduled_chip', () => {
+    const job: ChatMessage = {
+      ...msg('The page changed.'),
+      authorKind: 'Job',
+      authorId: 'j1',
+      authorName: 'Scheduled · Page check',
+      job: { part: 'Output', name: 'Page check' },
+    }
+    const w = mount(MessageView, { props: { message: job } })
+    const chip = w.get('[data-scheduled]')
+    expect(chip.text()).toBe('Scheduled · Page check')
+    // No avatar: a job is neither a person nor an agent. Not marked as an agent either.
+    expect(w.find('[aria-hidden="true"].relative').exists()).toBe(false)
+    expect(w.get('header').text()).not.toContain('agent')
+    expect(w.get('article').attributes('aria-label')).toBe('Scheduled · Page check said')
+    // Control: a person's message has an avatar and no chip.
+    const person = mount(MessageView, { props: { message: msg('hi') } })
+    expect(person.find('[data-scheduled]').exists()).toBe(false)
+    expect(person.find('[aria-hidden="true"].relative').exists()).toBe(true)
+  })
+
   it('a_grouped_message_drops_its_header_but_still_says_who_and_when', () => {
     const w = mount(MessageView, { props: { message: msg('and another thing'), grouped: true } })
     expect(w.find('header').exists()).toBe(false)

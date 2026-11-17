@@ -533,4 +533,41 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         await using var q = f.Query();
         (await q.Query<ChatArtifact>().Select(a => a.Id).ToListAsync()).ShouldBe([good]);
     }
+
+    /// <summary>
+    /// A job's message (scheduling S1, Task 2) is named "Scheduled · {name}" from the name it was posted with, never by the job's id,
+    /// and carries its part and name, read back and pushed alike.
+    /// </summary>
+    [Fact]
+    public async Task a_job_post_is_named_as_scheduled_when_read_and_when_pushed()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
+        var job = Guid.NewGuid();
+        var posted = await f.SeedJobPostAsync(thread, w.MemberA, job, "The page changed.", JobPart.Output, name: "Page check");
+        await f.SeedMessageAsync(thread, w.MemberA, "thanks");
+
+        var read = await f.MessagesAsync(w.MemberA, thread);
+        read.Count.ShouldBe(2);
+        read[0].GetProperty("authorKind").GetString().ShouldBe("Job");
+        read[0].GetProperty("authorName").GetString().ShouldBe("Scheduled · Page check");
+        read[0].GetProperty("job").GetProperty("part").GetString().ShouldBe("Output");
+        read[0].GetProperty("job").GetProperty("name").GetString().ShouldBe("Page check");
+        // Control: a person's message carries no job.
+        read[1].GetProperty("authorName").GetString().ShouldBe("Member A");
+        read[1].GetProperty("job").ValueKind.ShouldBe(JsonValueKind.Null);
+
+        await using var member = await HubClient.ConnectAsync(f, w.MemberA);
+        await member.JoinAsync(thread);
+        MessageRecord record;
+        await using (var q = f.Query()) record = (await q.LoadAsync<MessageRecord>(posted))!;
+        await f.Host.Services.GetRequiredService<ITurnNotifier>().MessagePosted(record);
+
+        var pushed = await member.WaitForAsync((n, p) => Is(n, p, "messagePosted", "The page changed."));
+        pushed.GetProperty("authorKind").GetString().ShouldBe("Job");
+        pushed.GetProperty("authorName").GetString().ShouldBe("Scheduled · Page check");
+        pushed.GetProperty("job").GetProperty("part").GetString().ShouldBe("Output");
+        pushed.GetProperty("job").GetProperty("name").GetString().ShouldBe("Page check");
+        pushed.ToString().ShouldNotContain(w.MemberA.ToString(), customMessage: "the job's owner is not sent");
+    }
 }

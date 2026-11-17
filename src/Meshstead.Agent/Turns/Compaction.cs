@@ -119,11 +119,16 @@ public static class CompactionInput
         return e => e.Message?.Version ?? (messages.TryGetValue(e.Step!.InReplyTo, out var asked) ? asked : e.Step.Version);
     }
 
-    /// <summary>Each entry as compaction sees it. A person's message starts an exchange; nothing else does.</summary>
+    /// <summary>
+    /// Each entry as compaction sees it. A person's message starts an exchange, and so does a job's trigger, which a turn answers as
+    /// it answers a person's message: a chat of jobs' turns alone can then be summarised. Nothing else does: not an agent's reply or
+    /// step, nor a job's output post or notice.
+    /// </summary>
     public static List<PromptItem> Items(IReadOnlyList<PromptEntry> woven)
     {
         var version = Versions(woven);
-        return woven.Select(e => new PromptItem(version(e), Tokens(e), e.Message is { AuthorKind: AuthorKind.Person })).ToList();
+        return woven.Select(e => new PromptItem(version(e), Tokens(e),
+            e.Message is { AuthorKind: AuthorKind.Person } || (e.Message is { } m && JobPosts.IsTrigger(m)))).ToList();
     }
 
     /// <summary>A rough size of one entry: its text, and for a step every call's arguments and result.</summary>
@@ -165,8 +170,9 @@ public static class CompactionInput
     /// <summary>
     /// The summarizer's input: the summary being folded in, then every entry up to <paramref name="upTo"/> as a
     /// <c>[Name] text</c> line. Tool results are never sent: each call shows as its name and arguments, then
-    /// <see cref="SummaryPrompt.ClearedOutput"/>. When the lines pass <paramref name="maxChars"/>, the oldest go first;
-    /// the summary folded in is kept while it fits, since it stands for everything older.
+    /// <see cref="SummaryPrompt.ClearedOutput"/>; a job's output post or notice shows as its name, then the same. When the lines
+    /// pass <paramref name="maxChars"/>, the oldest go first; the summary folded in is kept while it fits, since it stands for
+    /// everything older.
     /// </summary>
     public static string Lines(IReadOnlyList<PromptEntry> woven, long upTo, string? previous, Func<MessageRecord, string> author,
         string agentName, int maxChars)
@@ -181,7 +187,8 @@ public static class CompactionInput
         {
             if (entry.Message is { } m)
             {
-                lines.Add($"[{author(m)}] {m.Text}");
+                // A job's output post or notice is outside content: like a tool's result, the summarizer never reads it.
+                lines.Add($"[{author(m)}] {(JobPosts.IsOutside(m) ? SummaryPrompt.ClearedOutput : m.Text)}");
                 continue;
             }
             var step = shown[entry.Step!];

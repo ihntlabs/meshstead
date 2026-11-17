@@ -504,6 +504,33 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<ThreadCompacted>().ShouldBeEmpty();
         f.Model.Calls.ShouldHaveSingleItem()[1].Text.ShouldBe("[Jeff] hi");
     }
+
+    /// <summary>
+    /// A job's messages reach the summarizer named as the job's (scheduling S1, Task 2), never by its id: its trigger with its
+    /// instruction, and a post it made with no model cleared, as a tool's output is.
+    /// </summary>
+    [Fact]
+    public async Task a_summary_names_a_job_post_as_scheduled()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var owner = fam.Jeff;
+        var job = Guid.NewGuid();
+        await f.SetContextWindowAsync(1_000);
+        await f.SeedJobPostAsync(fam.PJThread, owner, job, "Check the page each morning.", JobPart.Trigger);
+        await f.SeedJobPostAsync(fam.PJThread, owner, job, "OUTSIDE-4242 the page changed", JobPart.Output);
+        await f.SeedLongAsync(fam.PJThread, owner);
+        f.UseBigSummarizer();
+        f.Model.Script(new FakeStep("SUMMARY-ONE"), new FakeStep("answer"));
+
+        await f.PostAndWaitAsync(owner, fam.PJThread, "what now?");
+
+        var summarizer = f.Model.Calls[0];
+        summarizer.IsSummarizer().ShouldBeTrue();
+        var input = summarizer[1].Text;
+        input.ShouldStartWith("[Scheduled · Page check] Check the page each morning.\n[Scheduled · Page check] [tool output cleared]\n", Case.Sensitive);
+        input.ShouldNotContain("OUTSIDE-4242");
+        input.ShouldNotContain(job.ToString());
+    }
 }
 
 /// <summary>Helpers for compaction tests.</summary>

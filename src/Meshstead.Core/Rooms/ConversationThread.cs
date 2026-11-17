@@ -140,9 +140,13 @@ public sealed class ConversationThread
 
     public void Apply(TurnQueued e) => LastQueued[e.Agent] = e.TriggerMessageId;
 
-    /// <summary>People's messages count towards drift; the agent's own post resets it and the idle clock.</summary>
+    /// <summary>
+    /// People's messages count towards drift; the agent's own post resets it and the idle clock. A job's post does neither: no person
+    /// spoke, and no listening agent did.
+    /// </summary>
     public void Apply(MessagePosted e)
     {
+        if (e.AuthorKind == AuthorKind.Job) return;
         if (e.AuthorKind == AuthorKind.Person)
         {
             foreach (var engagement in Engaged.Values) engagement.PeopleMessagesSince++;

@@ -19,6 +19,13 @@ public static class Initiators
     }
 
     /// <summary>
+    /// Whether a job set the turn going: any job initiator, whether or not its id reads as a job's. This, not <see cref="JobOf"/>,
+    /// decides what a job's turn is denied (the tools it is not offered, the rules its prompt is given): an initiator that is
+    /// malformed still counts as a job, so it can never be offered what only a person's turn has.
+    /// </summary>
+    public static bool ByJob(IReadOnlyList<Initiator>? initiatedBy) => initiatedBy?.Any(i => i.Kind == InitiatorKind.Job) == true;
+
+    /// <summary>
     /// What a turn stored, or, for a turn (or a wire) from before it was stored, what it meant then: its speaker's message.
     /// </summary>
     public static IReadOnlyList<Initiator> StoredOr(IReadOnlyList<Initiator>? stored, PersonId speaker) =>

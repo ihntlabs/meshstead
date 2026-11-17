@@ -1,0 +1,43 @@
+using Meshstead.Skills;
+using Meshstead.Tools;
+
+namespace Meshstead.Jobs;
+
+/// <summary>
+/// The names a job's tools and its turn's reply rule go by, and what a job's turn is offered (scheduling design §3, §4 step 3).
+/// </summary>
+public static class JobTools
+{
+    /// <summary>Creates, changes, pauses, resumes or deletes a job (S1, Task 5). Never offered to a job's own turn.</summary>
+    public const string Manage = "job_manage";
+
+    /// <summary>Lists the speaker's jobs (S1, Task 5).</summary>
+    public const string List = "jobs_list";
+
+    /// <summary>Returns a gated job's stored check output, as the first step of its turn (S1, Task 8b).</summary>
+    public const string Check = "job_check";
+
+    /// <summary>The whole reply, once trimmed, of a job's turn that has nothing to say: nothing is posted.</summary>
+    public const string Silent = "[SILENT]";
+
+    /// <summary>Why a job's turn that replied <see cref="Silent"/> passed (<c>TurnPassed.Reason</c>).</summary>
+    public const string SilentReason = "silent";
+
+    /// <summary>
+    /// The tools a job's turn is never offered: a job cannot make or widen jobs, and skills are learned from a person's own turns.
+    /// </summary>
+    public static readonly IReadOnlySet<string> NotForJobs = new HashSet<string>(StringComparer.Ordinal) { Manage, SkillTools.Manage };
+
+    /// <summary>
+    /// What a turn may be offered from <paramref name="tools"/>: all of them, unless a job set it going
+    /// (<see cref="Initiators.ByJob"/>, which counts a malformed job initiator too), when <see cref="NotForJobs"/> are taken out.
+    /// </summary>
+    public static IReadOnlyList<ToolDefinition> OfferedTo(IReadOnlyList<ToolDefinition> tools, IReadOnlyList<Initiator> initiatedBy) =>
+        Initiators.ByJob(initiatedBy) ? [.. tools.Where(t => !NotForJobs.Contains(t.Name))] : tools;
+
+    /// <summary>
+    /// Whether a job's turn's reply says it has nothing to say: the reply with its leading and trailing whitespace trimmed is exactly
+    /// <see cref="Silent"/>. No other matching: "[SILENT] x" and "ok [SILENT]" are replies, and are posted.
+    /// </summary>
+    public static bool IsSilent(string? reply) => reply is not null && reply.Trim() == Silent;
+}

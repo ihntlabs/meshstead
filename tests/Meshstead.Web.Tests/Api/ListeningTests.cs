@@ -454,4 +454,35 @@ public class ListeningTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ThreadEventsAsync(thread)).Count.ShouldBe(before, "nothing is recorded");
         tracked.Sent.AllMessages().ShouldBeEmpty();
     }
+
+    /// <summary>
+    /// A job's post (scheduling S1, Task 2) is not a person speaking: it moves neither the drift count nor the idle clock of an agent
+    /// listening in the chat, and no listening turn starts on it.
+    /// </summary>
+    [Fact]
+    public async Task a_job_post_neither_drifts_nor_wakes_a_listener()
+    {
+        var fam = await EngagedAsync();
+        async Task<Engagement> ListeningAsync()
+        {
+            await using var q = f.Query();
+            return (await q.LoadAsync<ConversationThread>(fam.GThread))!.Engaged["jules"];
+        }
+        var before = await ListeningAsync();
+        var turns = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnQueued>().Count();
+        var calls = f.Model.Calls.Count;
+
+        foreach (var part in new[] { JobPart.Trigger, JobPart.Output, JobPart.Notice })
+            await f.SeedJobPostAsync(fam.GThread, fam.Jeff, Guid.NewGuid(), "Nothing changed.", part);
+
+        var after = await ListeningAsync();
+        (after.PeopleMessagesSince, after.LastActivity).ShouldBe((before.PeopleMessagesSince, before.LastActivity));
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnQueued>().Count().ShouldBe(turns);
+        f.Model.Calls.Count.ShouldBe(calls);
+
+        // Control: a person's message counts towards drift, and the listening agent gets a turn on it.
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "and the rest?");
+        (await ListeningAsync()).PeopleMessagesSince.ShouldBe(before.PeopleMessagesSince + 1);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnQueued>().Count().ShouldBe(turns + 1);
+    }
 }

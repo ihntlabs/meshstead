@@ -13,3 +13,19 @@ public enum JobPart { Trigger, Output, Notice }
 /// person the job acts for, and the job's name when it was posted, so an old post keeps the name it had.
 /// </summary>
 public sealed record JobPost(JobPart Part, Guid ActsFor, string Name);
+
+/// <summary>How a job's message is read, decided by its stored <see cref="JobPost.Part"/>, never by its text.</summary>
+public static class JobPosts
+{
+    /// <summary>A job's trigger: its owner's instruction, as confirmed on the card.</summary>
+    public static bool IsTrigger(MessageRecord m) => m is { AuthorKind: AuthorKind.Job, Job.Part: JobPart.Trigger };
+
+    /// <summary>
+    /// A job's message that is not its trigger (an output post or a notice), or a job's message whose part is missing: outside
+    /// content, never anyone's words. When in doubt it is outside.
+    /// </summary>
+    public static bool IsOutside(MessageRecord m) => m.AuthorKind == AuthorKind.Job && !IsTrigger(m);
+
+    /// <summary>How a job's message is named to people: "Scheduled · {name}", or "Scheduled" when it has no name.</summary>
+    public static string Label(JobPost? job) => string.IsNullOrWhiteSpace(job?.Name) ? "Scheduled" : $"Scheduled · {job.Name.Trim()}";
+}

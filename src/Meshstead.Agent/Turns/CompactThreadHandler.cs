@@ -198,9 +198,13 @@ public static class CompactThreadHandler
         else if (!kept) logger.LogWarning("Turn {TurnId}'s summary would hide another turn's trigger; going on without it.", ctx.Turn);
         else logger.LogInformation("Turn {TurnId} summarized its thread up to version {UpTo}.", ctx.Turn, compacted.UpToVersion);
 
-        string Author(MessageRecord m) => m.AuthorKind == AuthorKind.Person
-            ? Guid.TryParse(m.AuthorId, out var id) && names.TryGetValue(new PersonId(id), out var person) ? person : "Someone"
-            : agentNames.TryGetValue(m.AuthorId, out var other) ? other : m.AuthorId;
+        // A job's message is named as the job's, from the name it was posted with, never by the job's id.
+        string Author(MessageRecord m) => m.AuthorKind switch
+        {
+            AuthorKind.Person => Guid.TryParse(m.AuthorId, out var id) && names.TryGetValue(new PersonId(id), out var person) ? person : "Someone",
+            AuthorKind.Job => PromptBuilder.OneLine(JobPosts.Label(m.Job)),
+            _ => agentNames.TryGetValue(m.AuthorId, out var other) ? other : m.AuthorId,
+        };
 
         async Task FailAsync(string reason)
         {
