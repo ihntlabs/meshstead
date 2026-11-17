@@ -140,20 +140,20 @@ public class LifecycleCallerTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_deleted_chats_list_is_the_signed_in_admins_org_alone()
+    public async Task the_deleted_chats_total_is_the_signed_in_admins_org_alone()
     {
         var org = await OrgAsync();
         var orgId = await f.OrgOfAsync(org.Admin);
         var elsewhere = Guid.NewGuid();
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
-            s.Insert(new ThreadDeletion { Id = org.Thread, OrgId = orgId, RoomId = org.Room, RequestedBy = org.Owner, RequestedAt = DateTimeOffset.UtcNow });
-            s.Insert(new ThreadDeletion { Id = Guid.NewGuid(), OrgId = elsewhere, RoomId = Guid.NewGuid(), RequestedBy = Guid.NewGuid(), RequestedAt = DateTimeOffset.UtcNow });
+            s.Insert(new ThreadDeletion { Id = org.Thread, OrgId = orgId, RoomId = org.Room, RequestedBy = org.Owner, RequestedAt = f.Clock.GetUtcNow() });
+            s.Insert(new ThreadDeletion { Id = Guid.NewGuid(), OrgId = elsewhere, RoomId = Guid.NewGuid(), RequestedBy = Guid.NewGuid(), RequestedAt = f.Clock.GetUtcNow() });
             await s.SaveChangesAsync();
         }
 
         var result = await f.Host.Scenario(s => { s.AsPerson(org.Admin); s.Get.Url("/api/admin/thread-deletions"); s.StatusCodeShouldBe(200); });
-        var rows = await result.ReadAsJsonAsync<List<ThreadDeletionRow>>();
-        rows.ShouldNotBeNull().Select(r => r.Id).ShouldBe([org.Thread], "the caller's org: the person the middleware loaded, not a blank one");
+        var total = await result.ReadAsJsonAsync<ThreadDeletionTotal>();
+        total.ShouldNotBeNull().Chats.ShouldBe(1, "the caller's org: the person the middleware loaded, not a blank one, and not the other org's record");
     }
 }

@@ -19,7 +19,8 @@ public sealed record ThreadDeletionView(Guid ThreadId, DateTimeOffset RequestedA
 
 /// <summary>
 /// What <see cref="DeleteThreadEndpoint.LoadAsync"/> decided, for the endpoint method to act on: an earlier
-/// <see cref="ThreadDeletion"/> when there is one (nothing else is then read); otherwise the chat's room. On a refusal it holds only
+/// <see cref="ThreadDeletion"/> when there is one (then <see cref="Room"/> is that record's room, read only for an admin who did not ask, as
+/// it decides whether they hear the answer, and null for anyone else or when it no longer loads); otherwise the chat's room. On a refusal it holds only
 /// what was read before the refusal: <see cref="Asked"/> as read, and <see cref="Room"/> only if the gate got as far as reading it. The
 /// caller is not in it: the endpoint method takes the caller middleware's <c>[NotBody] Person caller</c>.
 /// </summary>
@@ -40,8 +41,9 @@ public static class DeleteThreadEndpoint
 
     /// <summary>
     /// The gate, in this order, stopping at the first refusal and reading nothing more: an earlier
-    /// <see cref="ThreadDeletion"/> first, which whoever may hear it (<see cref="DeletionAnswer.MayHear"/>) continues with and anyone else is
-    /// answered with a 404 problem (the chat is not read). Otherwise: 404 for a chat that is not there or already closed; 404 for a room that is
+    /// <see cref="ThreadDeletion"/> first (and its room), which whoever may hear it (<see cref="DeletionAnswer.MayHearChat"/>: its asker, or
+    /// an admin of its org when its room is a shared one) continues with and anyone else is answered with the 404 problem a chat that
+    /// never existed gets (the chat is not read). Otherwise: 404 for a chat that is not there or already closed; 404 for a room that is
     /// not there, being deleted or in another org; 404 for someone neither in the room nor an admin of a shared room; and only
     /// then the chat's starter is read (<see cref="ThreadStarter.OfAsync"/>) and a 403 answers someone who may not delete it
     /// (<see cref="ThreadDeleteAuthority"/>); every refusal is a problem with the fixed RFC body (<see cref="Refusals"/>). Nothing here
@@ -51,8 +53,12 @@ public static class DeleteThreadEndpoint
     public static async Task<(ProblemDetails, ThreadDeleteAsk)> LoadAsync(Guid threadId, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
         if (await session.LoadAsync<ThreadDeletion>(threadId, ct) is { } asked)
-            return (DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? WolverineContinue.NoProblems : Refusals.NotFound(),
-                new ThreadDeleteAsk(asked, null));
+        {
+            // What kind of room the chat was in decides whether an admin who did not ask may be told it was deleted: read only for them.
+            var askedRoom = DeletionAnswer.NeedsRoom(caller, asked) ? await session.LoadAsync<Room>(asked.RoomId, ct) : null;
+            return (DeletionAnswer.MayHearChat(caller, asked, askedRoom) ? WolverineContinue.NoProblems : Refusals.NotFound(),
+                new ThreadDeleteAsk(asked, askedRoom));
+        }
 
         var thread = await session.LoadAsync<ConversationThread>(threadId, ct);
         if (thread is null or { Closed: true }) return (Refusals.NotFound(), new ThreadDeleteAsk(null, null));
@@ -77,7 +83,7 @@ public static class DeleteThreadEndpoint
 
     /// <summary>
     /// Deletes a chat for everyone in it, behind <see cref="LoadAsync"/>. A delete already asked for answers 202 as it did, to
-    /// whoever asked or an admin of its org, and 404 to anyone else; while its erase has not finished it also sends
+    /// whoever asked or an admin of its org when its room is a shared one, and 404 (as for a chat that never existed) to anyone else; while its erase has not finished it also sends
     /// <see cref="DeleteThread"/> again, at most once per retry budget (<see cref="DeletionAnswer.MayResend"/>), and writes when
     /// (<see cref="ThreadEraseResent"/>) in the same commit. Otherwise (after <see cref="Validate"/>'s 400 for <paramref name="clearWorkspace"/> in a shared room), in one commit
     /// under the thread's lock: the thread is closed (<see cref="ThreadCloser.Close"/>), its <see cref="ThreadDeletion"/> stored, and
@@ -91,7 +97,7 @@ public static class DeleteThreadEndpoint
     // RoomDeleteTests / ThreadCloseTests). The pre-write 400 moved to Validate.
     [WolverineDelete("/api/threads/{threadId}")]
     public static async Task<(IResult, OutgoingMessages, ThreadEraseResent?)> Delete(Guid threadId, [NotBody] ThreadDeleteAsk ask, [NotBody] Person caller,
-        IDocumentSession session, IConversationReader reader, TimeProvider clock, CancellationToken ct, bool clearWorkspace = false)
+        IDocumentSession session, TimeProvider clock, CancellationToken ct, bool clearWorkspace = false)
     {
         // Asked for again: the answer is the record as it stands. An erase that has not finished is sent again (it may have run out
         // of its retries, with no one else to start it; sending it twice is safe), but only once its retries have had their time
@@ -104,7 +110,7 @@ public static class DeleteThreadEndpoint
         // could write its CompletedAt back to null; the erase sent would then run again, and the room be told again. The other way
         // round, an erase that read the record before this write stores it with the old ResentAt, but it is then complete, and a
         // complete record is never sent again.
-        if (ask.Asked is { } asked) return AskedAgain(asked, caller, clock.GetUtcNow());
+        if (ask.Asked is { } asked) return AskedAgain(asked, ask.Room, caller, clock.GetUtcNow());
 
         // The loader continues only with the room.
         var room = ask.Room!;
@@ -112,11 +118,11 @@ public static class DeleteThreadEndpoint
         // Locked here, after the gate, not by [WriteAggregate(LoadStyle = Exclusive)]: that loads the stream before Load has decided, so a caller who may not delete would take the chat's lock.
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         // Another delete may have closed it while this one waited for the lock: it committed its record with the close.
-        if (await session.LoadAsync<ThreadDeletion>(threadId, ct) is { } raced) return (Again(raced, caller), [], null);
+        if (await session.LoadAsync<ThreadDeletion>(threadId, ct) is { } raced) return (Again(raced, room, caller), [], null);
         var now = clock.GetUtcNow();
         if (!ThreadCloser.Close(stream, caller.Id, now)) return (TypedResults.Problem(Refusals.NotFound()), [], null);
 
-        var deletion = await ThreadDeletions.NewAsync(session, reader, threadId, room.OrgId, room.Id, caller.Id, now, clearWorkspace, ct);
+        var deletion = ThreadDeletions.New(threadId, room.OrgId, room.Id, caller.Id, now, clearWorkspace);
         session.Insert(deletion);
         return (Accepted(deletion), [new DeleteThread(threadId)], null);
     }
@@ -124,17 +130,20 @@ public static class DeleteThreadEndpoint
     /// <summary>
     /// What a delete asked for again answers and sends: the record as it stands (<see cref="Again"/>), and <see cref="DeleteThread"/>
     /// again with when it was sent (<see cref="ThreadEraseResent"/>) only while its erase has not finished, only to whoever may hear
-    /// the answer (<see cref="DeletionAnswer.MayHear"/>), and only past the retry budget (<see cref="DeletionAnswer.MayResend"/>).
+    /// the answer (<see cref="DeletionAnswer.MayHearChat"/>), and only past the retry budget (<see cref="DeletionAnswer.MayResend"/>).
     /// </summary>
-    private static (IResult, OutgoingMessages, ThreadEraseResent?) AskedAgain(ThreadDeletion asked, Person caller, DateTimeOffset now) =>
-        asked.CompletedAt is null && DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId)
+    private static (IResult, OutgoingMessages, ThreadEraseResent?) AskedAgain(ThreadDeletion asked, Room? room, Person caller, DateTimeOffset now) =>
+        asked.CompletedAt is null && DeletionAnswer.MayHearChat(caller, asked, room)
                                   && DeletionAnswer.MayResend(asked.RequestedAt, asked.ResentAt, now)
-            ? (Again(asked, caller), [new DeleteThread(asked.Id)], new ThreadEraseResent(asked.Id, now))
-            : (Again(asked, caller), [], null);
+            ? (Again(asked, room, caller), [new DeleteThread(asked.Id)], new ThreadEraseResent(asked.Id, now))
+            : (Again(asked, room, caller), [], null);
 
-    /// <summary>A delete already asked for: as it answered, to whoever asked or an admin of its org; 404 to anyone else.</summary>
-    private static IResult Again(ThreadDeletion asked, Person caller) =>
-        DeletionAnswer.MayHear(caller, asked.RequestedBy, asked.OrgId) ? Accepted(asked) : TypedResults.Problem(Refusals.NotFound());
+    /// <summary>
+    /// A delete already asked for: as it answered, to whoever asked or an admin of its org when its room is a shared one; 404, as for a chat
+    /// that never existed, to anyone else.
+    /// </summary>
+    private static IResult Again(ThreadDeletion asked, Room? room, Person caller) =>
+        DeletionAnswer.MayHearChat(caller, asked, room) ? Accepted(asked) : TypedResults.Problem(Refusals.NotFound());
 
     /// <summary>
     /// 202 with the record and no <c>Location</c>: a concrete <c>TypedResults.Accepted</c>, as the skill wolverine-http-fundamentals

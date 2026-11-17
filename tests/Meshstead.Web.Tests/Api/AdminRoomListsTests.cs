@@ -6,9 +6,9 @@ using Meshstead.Web.Lifecycle;
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
-/// The admin's read-only lists of a room's records: a room's open chats (<c>/api/admin/rooms/{roomId}/threads</c>), the chat
-/// deletions (<c>/api/admin/thread-deletions</c>) and the room audit (<c>/api/admin/room-audit</c>): who may read them, what they
-/// hold, and the JSON a client reads.
+/// The admin's read-only answers about a room's records: a room's open chats (<c>/api/admin/rooms/{roomId}/threads</c>, a list), the
+/// org's chat deletions (<c>/api/admin/thread-deletions</c>, one total) and the room audit (<c>/api/admin/room-audit</c>, a list): who
+/// may read them, what they hold, and the JSON a client reads.
 /// </summary>
 [Collection("meshstead")]
 public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
@@ -159,60 +159,47 @@ public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
         (await r.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound);
     }
 
+    /// <summary>
+    /// The chat deletions an admin may learn of are one number: how many chats the org deleted in the last 30 days. Two inside
+    /// the window (one of them a chat of a private room the admin is not in, an hour inside its edge), one an hour outside the edge, one
+    /// of another org: an hour each side, so a window a day short or a day long changes the count however the clock moves. The answer is
+    /// exactly this object, and no id of any record, room or person is in it.
+    /// </summary>
     [Fact]
-    public async Task the_deletion_list_keeps_its_json()
+    public async Task the_deleted_chats_answer_is_one_total_for_the_last_30_days()
     {
         var org = await OrgAsync();
         var orgId = await f.OrgOfAsync(org.Admin);
-        var (done, unfinished, room) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-        // An offset that is not UTC, with sub-second digits: how the list writes a time is part of what a client reads.
-        var requested = new DateTimeOffset(2026, 11, 13, 10, 30, 15, 123, TimeSpan.FromHours(2));
+        var privateRoom = await f.PrivateRoomAsync(org.Owner);
+        var (recent, old, outside, elsewhere) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var (sharedBy, privateBy, outsideBy) = (org.Starter, org.Owner, org.Member);
+        var now = f.Clock.GetUtcNow();
+        const int Days = AdminThreadDeletionsEndpoint.Days;
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
-            s.Insert(new ThreadDeletion
-            {
-                Id = done, OrgId = orgId, RoomId = room, RequestedBy = org.Starter, RequestedAt = requested,
-                CompletedAt = requested.AddMinutes(5), ClearedWorkspace = true, ForgotLearned = false, Messages = 7, Turns = 3,
-            });
-            // Older, and not finished: its completion is written as null, not left out. Its flags are the other way round from the
-            // first row's, and its counts differ, so a view that crossed two of them is seen in one row or the other.
-            s.Insert(new ThreadDeletion
-            {
-                Id = unfinished, OrgId = orgId, RoomId = room, RequestedBy = org.Owner, RequestedAt = requested.AddHours(-1),
-                ClearedWorkspace = false, ForgotLearned = true, Messages = 2, Turns = 11,
-                // Sent again by a delete asked for again: when is the record's own, and not part of the list.
-                ResentAt = requested.AddMinutes(30),
-            });
+            s.Insert(new ThreadDeletion { Id = recent, OrgId = orgId, RoomId = org.Room, RequestedBy = sharedBy, RequestedAt = now.AddDays(-1) });
+            s.Insert(new ThreadDeletion { Id = old, OrgId = orgId, RoomId = privateRoom, RequestedBy = privateBy, RequestedAt = now.AddDays(-Days).AddHours(1), CompletedAt = now.AddDays(-Days).AddHours(1) });
+            s.Insert(new ThreadDeletion { Id = outside, OrgId = orgId, RoomId = Guid.NewGuid(), RequestedBy = outsideBy, RequestedAt = now.AddDays(-Days).AddHours(-1) });
+            s.Insert(new ThreadDeletion { Id = elsewhere, OrgId = Guid.NewGuid(), RoomId = Guid.NewGuid(), RequestedBy = Guid.NewGuid(), RequestedAt = now.AddDays(-1) });
             await s.SaveChangesAsync();
         }
 
         var r = await f.Host.Scenario(s => { s.AsPerson(org.Admin); s.Get.Url("/api/admin/thread-deletions"); s.StatusCodeShouldBe(200); });
-        using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
-        var rows = json.RootElement.EnumerateArray().Where(e => e.GetProperty("roomId").GetGuid() == room).ToList();
+        var body = await r.ReadAsTextAsync();
 
-        // Newest first; each row has exactly these properties, in this order, and no other.
-        rows.Count.ShouldBe(2);
-        foreach (var row in rows)
-            row.EnumerateObject().Select(p => p.Name).ShouldBe(
-                ["id", "orgId", "roomId", "requestedBy", "requestedAt", "completedAt", "clearedWorkspace", "forgotLearned", "messages", "turns"]);
-        var (first, second) = (rows[0], rows[1]);
-        first.GetProperty("id").GetGuid().ShouldBe(done);
-        first.GetProperty("orgId").GetGuid().ShouldBe(orgId);
-        first.GetProperty("requestedBy").GetGuid().ShouldBe(org.Starter);
-        first.GetProperty("clearedWorkspace").GetRawText().ShouldBe("true");
-        first.GetProperty("forgotLearned").GetRawText().ShouldBe("false");
-        first.GetProperty("messages").GetRawText().ShouldBe("7");
-        first.GetProperty("turns").GetRawText().ShouldBe("3");
-        // The raw tokens: a time is ISO 8601 with its offset.
-        first.GetProperty("requestedAt").GetRawText().ShouldBe("\"2026-11-13T10:30:15.123+02:00\"");
-        first.GetProperty("completedAt").GetRawText().ShouldBe("\"2026-11-13T10:35:15.123+02:00\"");
-        second.GetProperty("id").GetGuid().ShouldBe(unfinished);
-        second.GetProperty("completedAt").GetRawText().ShouldBe("null");
-        second.GetProperty("requestedBy").GetGuid().ShouldBe(org.Owner);
-        second.GetProperty("clearedWorkspace").GetRawText().ShouldBe("false");
-        second.GetProperty("forgotLearned").GetRawText().ShouldBe("true");
-        second.GetProperty("messages").GetRawText().ShouldBe("2");
-        second.GetProperty("turns").GetRawText().ShouldBe("11");
+        body.ShouldBe("{\"days\":30,\"chats\":2}", "one object; its property names and their order are what a client reads");
+        foreach (var id in new[] { recent, old, outside, elsewhere, org.Room, privateRoom, sharedBy, privateBy, outsideBy })
+            body.ShouldNotContain(id.ToString());
+    }
+
+    [Fact]
+    public async Task a_total_with_no_deleted_chats_is_zero()
+    {
+        var org = await OrgAsync();
+
+        var r = await f.Host.Scenario(s => { s.AsPerson(org.Admin); s.Get.Url("/api/admin/thread-deletions"); s.StatusCodeShouldBe(200); });
+
+        (await r.ReadAsTextAsync()).ShouldBe("{\"days\":30,\"chats\":0}");
     }
 
     [Fact]

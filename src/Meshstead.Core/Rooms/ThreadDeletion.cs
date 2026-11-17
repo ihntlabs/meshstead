@@ -1,9 +1,10 @@
 namespace Meshstead.Rooms;
 
 /// <summary>
-/// The record that a chat was deleted, kept after it is gone so admins can list it. Ids, times and counts only: no title,
-/// no text, no file name. Stored with the close, in the commit that publishes the erase; <see cref="CompletedAt"/> is set in
-/// the erase's own commit.
+/// The record that a chat was deleted, kept after it is gone so admins can be told how many there were. Ids, times and the
+/// workspace flag only: no title, no text, no file name, no count of its messages or turns. A record stored before the counts and
+/// the learned-memory flag were removed still has their keys in its JSON; they are ignored on load. Stored with the close, in the commit that publishes the erase;
+/// <see cref="CompletedAt"/> is set in the erase's own commit.
 /// </summary>
 public sealed class ThreadDeletion
 {
@@ -17,10 +18,6 @@ public sealed class ThreadDeletion
     public DateTimeOffset? CompletedAt { get; set; }
     /// <summary>The person asked for the workspace to go too (a private room only).</summary>
     public bool ClearedWorkspace { get; set; }
-    /// <summary>The person asked for what the agent learned from the chat to go too. Always false until memory exists.</summary>
-    public bool ForgotLearned { get; set; }
-    public int Messages { get; set; }
-    public int Turns { get; set; }
     /// <summary>
     /// When a delete asked for again last sent the erase again; null until one has. It bounds the re-sends to one per
     /// retry budget; a record stored before it existed reads null, and the bound then runs from <see cref="RequestedAt"/>.

@@ -33,12 +33,6 @@ public interface IConversationReader
     /// </summary>
     Task<IReadOnlyList<MessageRecord>> ReadByIdsAsync(IReadOnlyCollection<Guid> messageIds, IReadOnlySet<PersonId> audience, OrgSnapshot org,
         CancellationToken ct);
-
-    /// <summary>
-    /// How many messages the thread holds, whoever may see them: a count for an audit record, never shown with anything of what
-    /// they say.
-    /// </summary>
-    Task<int> CountMessagesAsync(Guid threadId, CancellationToken ct);
 }
 
 /// <summary>

@@ -674,20 +674,24 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         var (other, otherAsk, otherReads) = await ThreadDeleteLoadAsync(org.OwnerThread, org.Owner);
 
         asker.ShouldBeSameAs(WolverineContinue.NoProblems, "the person who asked");
-        admin.ShouldBeSameAs(WolverineContinue.NoProblems, "an admin of the org");
+        admin.ShouldBeSameAs(WolverineContinue.NoProblems, "an admin of the org, the chat's room being a shared one");
         other.Status.ShouldBe(404, "not the asker and not an admin: 404, though they own the room and started the chat");
         foreach (var reads in new[] { askerReads, adminReads, otherReads })
         {
             reads.Touched(DeletionTable).ShouldBeTrue("the earlier record is the gate's first read");
             reads.Touched(ThreadTable).ShouldBeFalse("the chat gate is not consulted");
-            reads.Touched(RoomTable).ShouldBeFalse("so the room is not read either");
-            reads.Commands.ShouldBe(1, "the record alone");
         }
+        askerReads.Touched(RoomTable).ShouldBeFalse("the asker hears it whatever the room was");
+        otherReads.Touched(RoomTable).ShouldBeFalse("someone who is neither is refused without a read");
+        adminReads.Touched(RoomTable).ShouldBeTrue("an admin who did not ask is told by the kind of room it was");
+        askerReads.Commands.ShouldBe(1, "the record alone");
+        otherReads.Commands.ShouldBe(1, "the record alone");
+        adminReads.Commands.ShouldBe(2, "the record and its room");
         foreach (var ask in new[] { askerAsk, adminAsk, otherAsk })
-        {
             ask.Asked.ShouldNotBeNull().RequestedBy.ShouldBe(org.Member);
-            ask.Room.ShouldBeNull("the room is not read once a delete was asked for");
-        }
+        askerAsk.Room.ShouldBeNull();
+        otherAsk.Room.ShouldBeNull();
+        adminAsk.Room.ShouldNotBeNull().Id.ShouldBe(org.Room);
     }
 
     /// <summary>The admin chat list's gate answer for <paramref name="person"/> asking for <paramref name="room"/>, and every command it ran.</summary>
