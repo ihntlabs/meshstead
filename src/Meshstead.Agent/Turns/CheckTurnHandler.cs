@@ -59,8 +59,6 @@ public static class CheckTurnHandler
         }
         // Announced in the turn's own context: where it was, and who it was for (its pinned audience still in the room). The
         // failure goes to them alone, as every turn-scoped send does.
-        if (await TurnLoader.NoticeContextAsync(store, record, ct) is not { } ctx) return;
-
-        await TurnNotices.InterruptedAsync(notifier, logger, [new InterruptedTurn(record.Id, record.Agent)], _ => ctx, agentNames);
+        await TurnNotices.InterruptedAsync(store, notifier, logger, [new InterruptedTurn(record.Id, record.Agent)], agentNames, ct);
     }
 }
