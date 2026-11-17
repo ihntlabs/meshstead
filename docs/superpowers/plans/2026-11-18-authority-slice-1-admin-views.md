@@ -112,7 +112,8 @@ Vue 3 + Vitest, shadcn-vue components in `web/src/shared/ui`.
 
 ## Binding points (each binds every task it names)
 
-- **Tasks 6, 7:** an admin route never answers a job's name, schedule, instruction, check, output, last result or reason. It may
+- **Tasks 6, 7:** an admin job route answers a job's operating facts only (owner, agent, state, schedule in words, next run, last outcome, tokens today:
+  decision 5 as the owner revised it 2026-11-17, spec §3.7) and never its name, instruction, check, script, output, error text or chat ids. It may
   carry the job's id: the owner routes and tools answer only the owner whatever id they are given (Task 7's audit of every route
   that takes a job id). The threat model is the admin role in the app (R1); what the server holds in memory is not a floor.
 - **Task 7:** a pause goes through `JobChanges.Pause` (`Core/Jobs/JobChanges.cs:14-22`) and nothing else, so the owner's resume
@@ -127,7 +128,7 @@ Vue 3 + Vitest, shadcn-vue components in `web/src/shared/ui`.
   owner's private room with the job's agent, and only when the room is one the job may post in (`JobRuns.WhyPause`).
 - **Task 5:** a turn-scoped hub send reaches a connection only when its person is in the room now **and** in the turn's audience
   (`TurnContext.Audience`, `Abstractions/TurnContext.cs:16`), as `Delta` already does (`HubTurnNotifier.cs:43`).
-- **All tasks:** an admin route answers no title, text, file name or schedule, and no count per chat, per room or per private room
+- **All tasks:** an admin route answers no title, text or file name, no schedule except the admin job row's schedule in words (Tasks 6, 7), and no count per chat, per room or per private room
   (spec §3.1 invariant 8). Task 8 makes this a test.
 
 ---
@@ -291,8 +292,8 @@ out). No room, no person's name, no last-change time. A member's `hiddenCount` i
 
 **Interfaces:**
 - `SkillListing(IReadOnlyList<ListedSkill> Skills, int HiddenCount, IReadOnlyList<BundledSkill> Bundled)`.
-- In `ListForViewerAsync`, `HiddenCount = hidden.Count(s => rooms.ContainsKey(RoomReach(s)!.Value))` (the room lookup still leaves out
-  a room being deleted). The doc comment drops "and whose (Ruling 6)" and says "how many, never where or whose".
+- In `ListForViewerAsync`, `HiddenCount = hidden.Count(s => rooms.ContainsKey(RoomReach(s)!.Value))` (as merged, the `org.RoomMembers.ContainsKey` clause is what leaves out
+  a room being deleted; the room lookup has no such filter). The doc comment drops "and whose (Ruling 6)" and says "how many, never where or whose".
 - `SkillsView(IReadOnlyList<SkillRow> Skills, int HiddenCount, IReadOnlyList<BundledRow> Bundled)`; `SkillViews.List(SkillListing, Person)`.
 - `ListSkillsEndpoint.LoadAsync → (ProblemDetails, SkillListing?)` and `Get([NotBody] SkillListing, [NotBody] Person)`: no `AuthorNames` load.
 
