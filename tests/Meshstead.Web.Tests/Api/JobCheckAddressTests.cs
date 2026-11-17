@@ -96,15 +96,20 @@ public class JobCheckAddressTests(MeshsteadFixture f) : IAsyncLifetime
     /// The live failure: the woken turn fetches exactly the address its check fetched (the instruction names no address, and the turn had
     /// seen none). It runs with no card, and the page is fetched a second time; written in another spelling of the same address, it is
     /// the same address. The check's message tells the model the pages are already there.
+    /// <para>
+    /// The check stores its addresses as they were written on the card (job_manage keeps the spelling), so they are stored here in other
+    /// spellings than the turn writes: upper case with the default port, and a site's root with no slash (the live case: a check of
+    /// <c>https://text.npr.org</c> fetched as <c>https://text.npr.org/</c>). Each side is normalized before they are compared.
+    /// </para>
     /// </summary>
     [Fact]
     public async Task a_job_turn_fetching_its_own_check_address_runs_without_a_card()
     {
         var w = await f.SkillWorldAsync(provider: "fake", tools: [WebFetchTool.Name]);
         TheWebAnswers();
-        var job = Watch(w, "Shop news", urls: News);
+        var job = Watch(w, "Shop news", urls: ["HTTP://Shop.Example:80/news", "http://STATUS.example"]);
         await f.InsertJobsAsync(job);
-        f.Model.Script(new FakeStep(Calls: [Fetch("c1", News), Fetch("c2", "HTTP://SHOP.example:80/news")]));
+        f.Model.Script(new FakeStep(Calls: [Fetch("c1", News), Fetch("c2", "HTTP://SHOP.example:80/news"), Fetch("c3", Elsewhere)]));
         f.Model.Reply = _ => "done";
 
         var tracked = await f.TickJobsAsync(T0.AddSeconds(5));
@@ -115,8 +120,11 @@ public class JobCheckAddressTests(MeshsteadFixture f) : IAsyncLifetime
         var sent = tracked.Sent.MessagesOf<ExecuteTool>().Where(e => e.Call.Tool == WebFetchTool.Name).ToDictionary(e => e.Call.CallId);
         sent["c1"].SeenUrls.ShouldBe([News]);
         sent["c2"].SeenUrls.ShouldBe([News]);
-        (Completed(events, "c1").Outcome, Completed(events, "c2").Outcome).ShouldBe((ToolOutcome.Succeeded, ToolOutcome.Succeeded));
+        sent["c3"].SeenUrls.ShouldBe([Elsewhere]);
+        (Completed(events, "c1").Outcome, Completed(events, "c2").Outcome, Completed(events, "c3").Outcome)
+            .ShouldBe((ToolOutcome.Succeeded, ToolOutcome.Succeeded, ToolOutcome.Succeeded));
         f.WebFetch.Web.Requests.Count(r => r == "shop.example /news").ShouldBe(3, "the check's fetch and the turn's two");
+        f.WebFetch.Web.Requests.Count(r => r == "status.example /").ShouldBe(2, "the check's fetch and the turn's");
         (await f.JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
 
         // (e) The check's message says the pages are there already.
