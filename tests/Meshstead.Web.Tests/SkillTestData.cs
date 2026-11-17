@@ -235,7 +235,7 @@ public static class SkillTestData
     {
         await using var q = f.Query();
         var org = await new MartenOrgSnapshotSource(q).GetAsync(use.Org, CancellationToken.None);
-        return await SkillStore.IndexAsync(q, bundled ?? new NoBundledSkills(), use, org, CancellationToken.None);
+        return (await SkillStore.IndexAsync(q, bundled ?? new NoBundledSkills(), use, org, CancellationToken.None)).Lines;
     }
 
     public static async Task<SkillText?> ViewSkillAsync(this MeshsteadFixture f, SkillUse use, string name, IBundledSkills? bundled = null)

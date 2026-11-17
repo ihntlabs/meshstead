@@ -10,6 +10,12 @@ namespace Meshstead.Skills;
 /// <summary>One line of the skills block in the head: a skill's name and description, and nothing else.</summary>
 public sealed record SkillIndexLine(string Name, string Description);
 
+/// <summary>
+/// The skills block of the head: its <paramref name="Lines"/>, and the distinct <paramref name="Tags"/> of the stored skills those
+/// lines come from (a bundled skill carries none). What the head shows is read, so a turn's read set takes these tags (F8).
+/// </summary>
+public sealed record SkillIndex(IReadOnlyList<SkillIndexLine> Lines, IReadOnlyList<string> Tags);
+
 /// <summary>The skill a name resolves to in one conversation. Exactly one of the two is set.</summary>
 public sealed record ResolvedSkill(Skill? Stored, BundledSkill? Bundled);
 
@@ -45,13 +51,15 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
     /// <summary>
     /// The skills <paramref name="use"/> may use, one line per name, by name (ordinal, in code: a database collation or the
-    /// culture would put <c>a0</c> before <c>a-b</c>). Loads heads only, never a body.
+    /// culture would put <c>a0</c> before <c>a-b</c>), with the tags of the stored skills listed. Loads heads only, never a body.
     /// </summary>
-    public static async Task<IReadOnlyList<SkillIndexLine>> IndexAsync(IQuerySession query, IBundledSkills bundled, SkillUse use,
+    public static async Task<SkillIndex> IndexAsync(IQuerySession query, IBundledSkills bundled, SkillUse use,
         OrgSnapshot org, CancellationToken ct)
     {
         var winners = Winners(await UsableAsync(query, use, org, name: null, ct), use);
         var lines = winners.Values.Select(s => new SkillIndexLine(s.Name, s.Description)).ToList();
+        // Only the skills whose lines are listed: a skill the audience may not use, or one another skill's name shadows, is not shown.
+        List<string> tags = [.. winners.Values.SelectMany(s => s.Tags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
         if (SkillReach.BundledUsable(use, org))
         {
             // A name already listed (a stored skill's, or an earlier bundled one) keeps its line.
@@ -60,7 +68,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                 if (listed.Add(b.Name))
                     lines.Add(new SkillIndexLine(b.Name, b.Description));
         }
-        return [.. lines.OrderBy(l => l.Name, StringComparer.Ordinal)];
+        return new SkillIndex([.. lines.OrderBy(l => l.Name, StringComparer.Ordinal)], tags);
     }
 
     /// <summary>The skill <paramref name="name"/> is in this conversation, or null when it is none that is usable.</summary>

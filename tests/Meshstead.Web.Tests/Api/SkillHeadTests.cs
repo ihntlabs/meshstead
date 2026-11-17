@@ -38,9 +38,9 @@ public class SkillHeadTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>A one-step turn by <paramref name="person"/> in <paramref name="room"/>; returns its head.</summary>
-    private async Task<string> TurnHeadAsync(Guid person, Guid room)
+    private async Task<string> TurnHeadAsync(Guid person, Guid room, Guid? inThread = null)
     {
-        var thread = await f.StartThreadAsync(person, room);
+        var thread = inThread ?? await f.StartThreadAsync(person, room);
         var first = f.Model.Calls.Count;
         f.Model.Script(new FakeStep("ok"));
         await f.PostAndWaitAsync(person, thread, "@helper hello");
@@ -139,6 +139,31 @@ public class SkillHeadTests(MeshsteadFixture f) : IAsyncLifetime
             head.ShouldBe(before + "\n\n" + Block(lines));
         // Control: the rooms' indexes do differ, so the shared part is not the whole head.
         heads.Select(h => h.Head).Distinct().Count().ShouldBe(3);
+    }
+
+    /// <summary>
+    /// Only the skills whose lines are in the head add their tags to what the turn read (F8). Two skills of the same agent that a
+    /// shared-room turn may not use, one by its reach (member A's private chat) and one by a tag rule (the agent's own, on a rule of
+    /// member A alone), add nothing; the room's own tagged skill, which is in the head, adds its tag.
+    /// </summary>
+    [Fact]
+    public async Task an_unusable_skill_adds_no_tag()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: Tools);
+        await f.TagRuleAsync(w.Admin, "ruled", w.MemberA);
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "a-only-steps", "1. A.", description: "Member A's steps",
+            tags: ["private-a"], privateTo: w.MemberA);
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "ruled-steps", "1. R.", description: "On a rule of one", tags: ["ruled"]);
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "room-steps", "1. S.", description: "The room's steps",
+            tags: ["work"]);
+
+        var thread = await f.StartThreadAsync(w.MemberA, w.Shared);
+        var head = await TurnHeadAsync(w.MemberA, w.Shared, thread);
+
+        head.ShouldEndWith(Block([new("room-steps", "The room's steps")]), Case.Sensitive, "only the room's skill is usable here");
+        (await f.ThreadEventsAsync(thread)).OfType<TurnStepDecided>().ShouldHaveSingleItem().SourceTags.ShouldBe(["work"],
+            "control: the skill in the head adds its tag; the two that are not add nothing");
+        (await f.AgentMessagesAsync(thread)).ShouldHaveSingleItem().Tags.ShouldBe(["work"]);
     }
 
     [Fact]

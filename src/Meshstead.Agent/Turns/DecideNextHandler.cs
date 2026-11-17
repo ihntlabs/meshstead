@@ -194,21 +194,22 @@ public static class DecideNextHandler
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: optional);
             var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);
             var steps = woven.Select(e => e.Step).OfType<TurnStepRecord>().ToList();
-            // What the step reads includes the summary, so its tags go on the step (and on any approval card it makes).
-            sourceTags = SourceTags(history, steps, context.Summary);
-            readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
-            readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, catalog, history, ctx.Speaker);
-            // From exactly what the prompt holds, this turn's earlier steps included; never the summary. And, for a gated job's own turn,
-            // the addresses its trigger carries from the job's check, approved on the job's card: no read, since the trigger is loaded.
-            seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker, trigger, ctx.InitiatedBy);
             // The skills this conversation may use, read at every step (Ruling 8), so a skill saved at one step is in the next
             // step's head. Like the context read above, an index that can't be read fails the step: never an empty index.
-            IReadOnlyList<SkillIndexLine>? skills = null;
+            SkillIndex? skills = null;
             if (agent.Tools.Contains(SkillTools.View))
             {
                 await using var q = store.QuerySession();
                 skills = await SkillStore.IndexAsync(q, bundled, SkillUse.Of(ctx), org, timeout.Token);
             }
+            // What the step reads includes the summary and the head's skills index, so their tags go on the step (and on any approval
+            // card it makes). The index leaves readPrivate as it is: a skill usable here is the room's or the agent's own (SkillReach.Usable).
+            sourceTags = SourceTags(history, steps, context.Summary, skills?.Tags);
+            readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
+            readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, catalog, history, ctx.Speaker);
+            // From exactly what the prompt holds, this turn's earlier steps included; never the summary. And, for a gated job's own turn,
+            // the addresses its trigger carries from the job's check, approved on the job's card: no read, since the trigger is loaded.
+            seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker, trigger, ctx.InitiatedBy);
             // The head depends on the agent's tools and on whether the prompt holds tool steps, so it stays byte-identical
             // from step to step (the provider's cache stays warm) except when that holding changes: an agent with no ticked
             // tools that calls the always-offered artifact_read gets the tool blocks from its next step on (one cache miss),
@@ -223,7 +224,7 @@ public static class DecideNextHandler
                     trigger.Id, loaded.OnTrigger),
                 // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
                 mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
-                skills: skills);
+                skills: skills?.Lines);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 
@@ -673,13 +674,18 @@ public static class DecideNextHandler
             .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
             .Any(c => TurnOutputs.IsPrivate(c.Scope, ctx));
 
-    /// <summary>The distinct tags of every message and every readable step result the prompt holds, and of its summary.</summary>
-    private static List<string> SourceTags(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, ThreadSummaryRecord? summary) =>
+    /// <summary>
+    /// The distinct tags of every message and every readable step result the prompt holds, of its summary, and of the skills its head's
+    /// index lists (<see cref="SkillIndex.Tags"/>).
+    /// </summary>
+    private static List<string> SourceTags(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, ThreadSummaryRecord? summary,
+        IReadOnlyList<string>? skillTags) =>
         history.SelectMany(m => m.Tags)
             .Concat(steps.SelectMany(s => s.Calls)
                 .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
                 .SelectMany(c => c.Tags))
             .Concat(summary?.SourceTags ?? [])
+            .Concat(skillTags ?? [])
             .Distinct(StringComparer.Ordinal).ToList();
 
     /// <summary>A tool as the model sees it: name, description and schema, and nothing that can be invoked.</summary>
