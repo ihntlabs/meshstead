@@ -9,6 +9,12 @@
     <PackageReference Include="Docker.DotNet.Enhanced" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Microsoft.NET.Sdk.Web takes every *.json as content; these two are not published. -->
+    <Content Remove="Seccomp/seccomp.json" />
+    <Content Remove="Seccomp/podman-default.json" />
+    <EmbeddedResource Include="Seccomp/seccomp.json" LogicalName="Meshstead.Sandbox.seccomp.json" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Meshstead.Sandbox.Tests" />
   </ItemGroup>
 </Project>
