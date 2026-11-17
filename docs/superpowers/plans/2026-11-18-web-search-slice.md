@@ -223,9 +223,12 @@ knowingly, as a model provider is added knowingly.
 - **Tasks 1, 3: which hits are left out.** A hit is left out when:
   - its address does not normalize;
   - any form of its address `LooksLikeAKey`;
-  - **it repeats the query**: the query is trimmed, lower-cased and has its whitespace runs collapsed to one space,
-    and is 8 characters or more, and any form of the address contains it. The forms are `KeyShapes.Forms` of the
-    address plus each of those with `+` read as a space, lower-cased.
+  - **it repeats the query**: the query is trimmed, lower-cased, has each `+` read as a space and its whitespace runs
+    collapsed to one space, and is 8 characters or more, and any form of the address contains it. The forms are
+    `KeyShapes.Forms` of the address plus each of those with `+` read as a space, lower-cased. **`+` is read as a space
+    on both sides** (amended in Task 1's review): a service form-encodes the query `abc+def ghi12345` as
+    `abc%2Bdef+ghi12345`, which decodes to `abc+def+ghi12345`, so reading `+` as a space only in the address let one `+`
+    in a query hide a repeat.
 
   So `https://x.example/?q=alice+salary+90000` repeats the query `alice salary 90000`.
 - **Task 3: the query never appears in the result.** Not as a heading, an echo or "Results for …".
@@ -323,7 +326,9 @@ Shippable alone: nothing calls it yet.
 
 - **`static IReadOnlyList<SearchHit> SearchHits.Shape(IEnumerable<SearchHit> raw, string query, int count)`** works in
   this order:
-  1. Reduce `Title` and `Snippet` with `HtmlText.From`, which decodes entities.
+  1. Cut the raw `Title` and `Snippet` to 16 times their limits (amended in Task 1's review: the removal in step 2 takes
+     one pass per nested scheme, so an uncut 1 MB field took about 40 s). Then reduce them with `HtmlText.From`, which
+     decodes entities.
   2. Remove every `https?://` from `Title` and `Snippet`, ignoring case.
   3. Put each on one line.
   4. Cut `Title` to 200 characters and `Snippet` to 400. An empty title becomes the address's host.
