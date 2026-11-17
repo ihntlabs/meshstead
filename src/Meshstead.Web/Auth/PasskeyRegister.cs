@@ -47,8 +47,10 @@ public static class PasskeyRegisterEndpoint
     /// </summary>
     // Idiom deviation: the answer is decided by Identity's own writes (the login, then the passkey: each a titled 500 when it fails),
     // after the gates, so it is an IResult (skill wolverine-http-return-types, decision table, last row: a titled verdict only the
-    // write itself can reach). The invite and the person stay session writes rather than returned storage actions, because a
-    // returned action is applied whatever the IResult says, and they must not be written beside a 500.
+    // write itself can reach). The method cannot be pure: Identity's writes are imperative calls (create the login, store the
+    // passkey, sign in) in a fixed order, and its titled 500s are decided by them. The invite and the person stay session writes
+    // beside those calls, in that order, rather than storage actions returned with Storage.Nothing<T>() on the 500 paths: moving only
+    // ours out would hide the order without making the method pure.
     [AllowAnonymous]
     [WolverinePost("/api/auth/passkey/register")]
     public static async Task<IResult> Post(CompletePasskeyRegistration cmd, [NotBody] UsableInvite invite, [NotBody] UserPasskeyInfo passkey,

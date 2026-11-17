@@ -30,34 +30,35 @@ namespace Meshstead.Web.Tests.Architecture;
 public class ReturnTypeTests
 {
     /// <summary>
-    /// The files whose endpoint answers with an <see cref="IResult"/>, each with its <c>// Idiom deviation:</c> comment, by their endpoint
-    /// type. Exact both ways: a new <see cref="IResult"/> outside this list fails, and so does a listed file that no longer returns one,
-    /// so the list only shrinks. Built from <c>git grep -l "Idiom deviation" -- src/Meshstead.Web</c>, less the files whose deviation is
+    /// The methods that answer with an <see cref="IResult"/>, each in a file with its <c>// Idiom deviation:</c> comment, by endpoint type and
+    /// method name. Exact both ways and per method: a new <see cref="IResult"/> outside this list fails, a second one in a listed type too
+    /// (review 1, I2: an unmarked <c>ValidateQuota</c> on a listed type survived a list keyed by type), and so does a listed method that no
+    /// longer returns one, so the list only shrinks. Built from <c>git grep -l "Idiom deviation" -- src/Meshstead.Web</c>, less the files whose deviation is
     /// about something else (AdminRevokeStandingApproval, ReissueInvite, the three skill acts, Program.cs) and the two helpers whose
     /// IResult the listed Grant/Deny and Undo/Redo endpoints hand back (ApprovalDecisions, CheckpointView: no endpoint or before-method).
     /// </summary>
-    private static readonly (string File, Type Endpoint)[] Allowed =
+    private static readonly (string File, Type Endpoint, string Method)[] Allowed =
     [
         // Task 2.4 converts these two: a hand load with an empty 404.
-        ("Admin/AgentPlatformPrompt.cs", typeof(AgentPlatformPromptEndpoint)),
-        ("Admin/UpdateAgent.cs", typeof(UpdateAgentEndpoint)),
+        ("Admin/AgentPlatformPrompt.cs", typeof(AgentPlatformPromptEndpoint), nameof(AgentPlatformPromptEndpoint.Get)),
+        ("Admin/UpdateAgent.cs", typeof(UpdateAgentEndpoint), nameof(UpdateAgentEndpoint.Put)),
         // Raw WebAuthn JSON from Identity; the registration's titled 500s, which only Identity's writes reach.
-        ("Auth/PasskeyRegister.cs", typeof(PasskeyRegisterEndpoint)),
-        ("Auth/PasskeyRegisterOptions.cs", typeof(PasskeyRegisterOptionsEndpoint)),
-        ("Auth/PasskeySignInOptions.cs", typeof(PasskeySignInOptionsEndpoint)),
+        ("Auth/PasskeyRegister.cs", typeof(PasskeyRegisterEndpoint), nameof(PasskeyRegisterEndpoint.Post)),
+        ("Auth/PasskeyRegisterOptions.cs", typeof(PasskeyRegisterOptionsEndpoint), nameof(PasskeyRegisterOptionsEndpoint.Post)),
+        ("Auth/PasskeySignInOptions.cs", typeof(PasskeySignInOptionsEndpoint), nameof(PasskeySignInOptionsEndpoint.Post)),
         // A verdict decided inside the locked write (owner's default 2).
-        ("Chat/DenyApproval.cs", typeof(DenyApprovalEndpoint)),
-        ("Chat/GrantApproval.cs", typeof(GrantApprovalEndpoint)),
-        ("Chat/PostMessage.cs", typeof(PostMessageEndpoint)),
-        ("Chat/RedoCheckpoint.cs", typeof(RedoCheckpointEndpoint)),
-        ("Chat/SendAway.cs", typeof(SendAwayEndpoint)),
-        ("Chat/UndoCheckpoint.cs", typeof(UndoCheckpointEndpoint)),
-        ("Lifecycle/DeleteRoomEndpoint.cs", typeof(DeleteRoomEndpoint)),
-        ("Lifecycle/DeleteThreadEndpoint.cs", typeof(DeleteThreadEndpoint)),
+        ("Chat/DenyApproval.cs", typeof(DenyApprovalEndpoint), nameof(DenyApprovalEndpoint.Post)),
+        ("Chat/GrantApproval.cs", typeof(GrantApprovalEndpoint), nameof(GrantApprovalEndpoint.Post)),
+        ("Chat/PostMessage.cs", typeof(PostMessageEndpoint), nameof(PostMessageEndpoint.Post)),
+        ("Chat/RedoCheckpoint.cs", typeof(RedoCheckpointEndpoint), nameof(RedoCheckpointEndpoint.Post)),
+        ("Chat/SendAway.cs", typeof(SendAwayEndpoint), nameof(SendAwayEndpoint.Post)),
+        ("Chat/UndoCheckpoint.cs", typeof(UndoCheckpointEndpoint), nameof(UndoCheckpointEndpoint.Post)),
+        ("Lifecycle/DeleteRoomEndpoint.cs", typeof(DeleteRoomEndpoint), nameof(DeleteRoomEndpoint.Delete)),
+        ("Lifecycle/DeleteThreadEndpoint.cs", typeof(DeleteThreadEndpoint), nameof(DeleteThreadEndpoint.Delete)),
         // A file or a stream.
-        ("Chat/FetchArtifact.cs", typeof(FetchArtifactEndpoint)),
-        ("Lifecycle/DownloadRoom.cs", typeof(DownloadRoomEndpoint)),
-        ("Lifecycle/DownloadThread.cs", typeof(DownloadThreadEndpoint)),
+        ("Chat/FetchArtifact.cs", typeof(FetchArtifactEndpoint), nameof(FetchArtifactEndpoint.Get)),
+        ("Lifecycle/DownloadRoom.cs", typeof(DownloadRoomEndpoint), nameof(DownloadRoomEndpoint.Get)),
+        ("Lifecycle/DownloadThread.cs", typeof(DownloadThreadEndpoint), nameof(DownloadThreadEndpoint.Get)),
     ];
 
     private const BindingFlags Declared = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
@@ -81,13 +82,15 @@ public class ReturnTypeTests
     private static IEnumerable<Type> Elements(Type t) =>
         t.IsValueType && typeof(ITuple).IsAssignableFrom(t) ? t.GetGenericArguments().SelectMany((e, i) => i == 7 ? Elements(e) : [e]) : [t];
 
-    /// <summary>The endpoint and before-methods of <paramref name="types"/> that return an <see cref="IResult"/> (any type that is one), alone or in a tuple, as "Type.Method".</summary>
+    /// <summary>The endpoint and before-methods of <paramref name="types"/> that return an <see cref="IResult"/> (any type that is one), alone or in a tuple: the type and the method's name.</summary>
     private static List<(Type Type, string Method)> ReturningIResult(IEnumerable<Type> types) => types
         .SelectMany(t => t.GetMethods(Declared)
             .Where(m => IsEndpoint(m) || IsBefore(m))
             .Where(m => Elements(Unwrapped(m.ReturnType)).Any(e => typeof(IResult).IsAssignableFrom(e)))
-            .Select(m => (t, $"{t.Name}.{m.Name}")))
+            .Select(m => (t, m.Name)))
         .ToList();
+
+    private static string Named((Type Type, string Method) m) => $"{m.Type.Name}.{m.Method}";
 
     /// <summary>The shapes the rule must catch, and the ones it must pass. Not in the app: the rule reads it as a type.</summary>
     public static class IResultFixture
@@ -106,23 +109,24 @@ public class ReturnTypeTests
     {
         // Control: a bare IResult, one in a tuple in a Task, a concrete result type and a TypedResults type are caught; a ProblemDetails
         // tuple, an int with messages and a helper that Wolverine does not run are not.
-        ReturningIResult([typeof(IResultFixture)]).Select(r => r.Method).ShouldBe(
+        ReturningIResult([typeof(IResultFixture)]).Select(Named).ShouldBe(
             ["IResultFixture.Validate", "IResultFixture.LoadAsync", "IResultFixture.Gate", "IResultFixture.Get"], ignoreOrder: true);
-        ReturningIResult(WebTypes).Select(r => r.Method).ShouldContain("DownloadRoomEndpoint.Get", "control: the app's IResult endpoints are found");
+        ReturningIResult(WebTypes).Select(Named).ShouldContain("DownloadRoomEndpoint.Get", "control: the app's IResult endpoints are found");
+        Allowed.Select(a => (a.Endpoint, a.Method)).Distinct().Count().ShouldBe(Allowed.Length, "control: each method is listed once");
 
         var found = ReturningIResult(WebTypes);
-        found.Where(r => Allowed.All(a => a.Endpoint != r.Type)).Select(r => r.Method).ToList()
+        found.Where(r => !Allowed.Any(a => a.Endpoint == r.Type && a.Method == r.Method)).Select(Named).ToList()
             .ShouldBeEmpty("these return IResult outside the allow list; return a resource, a ProblemDetails from Validate/Load, [EmptyResponse], "
                 + "an int or CreationResponse/AcceptResponse (skill wolverine-http-return-types), or say why at the code and list the file:\n");
-        Allowed.Where(a => found.All(r => r.Type != a.Endpoint)).Select(a => a.File).ToList()
-            .ShouldBeEmpty("these listed files no longer return IResult; take them off the list:\n");
+        Allowed.Where(a => !found.Any(r => r.Type == a.Endpoint && r.Method == a.Method)).Select(a => $"{a.File}: {a.Endpoint.Name}.{a.Method}").ToList()
+            .ShouldBeEmpty("these listed methods no longer return IResult; take them off the list:\n");
     }
 
     [Fact]
     public void every_listed_file_says_why_at_the_code()
     {
         var web = Path.Combine(RepoRoot(), "src", "Meshstead.Web");
-        foreach (var (file, endpoint) in Allowed)
+        foreach (var (file, endpoint, _) in Allowed.DistinctBy(a => a.File))
         {
             var path = Path.Combine(web, file);
             File.Exists(path).ShouldBeTrue(file);

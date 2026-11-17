@@ -128,8 +128,9 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The sign-in's status is the ceremony's: 204 for a sign-in Identity accepts, 401 for one it refuses (a result, not a throw) and 401
-    /// for a credential it throws on, logged. A request cannot reach the refused-result path here (a credential no ceremony made throws),
-    /// so the method is called directly with a faked ceremony.
+    /// for a credential it throws on, logged. Every result Identity can give, called directly with a faked ceremony; at the wire, a
+    /// request with the options' cookie sent back reaches the refused-result path too
+    /// (<c>AuthWireTests.a_sign_in_with_a_ceremony_underway_but_a_credential_no_authenticator_made_is_an_empty_401</c>).
     /// </summary>
     [Fact]
     public async Task the_sign_in_answers_the_ceremonys_status()

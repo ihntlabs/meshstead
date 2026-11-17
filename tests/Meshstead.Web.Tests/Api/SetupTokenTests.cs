@@ -198,21 +198,56 @@ public class SetupTokenTests
     }
 
     /// <summary>
-    /// The token is compared in fixed time: <see cref="SetupToken.Matches"/> calls
-    /// <see cref="System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>, and no
-    /// string comparison that returns at the first differing character. No request can see the difference (both answer the same 403),
-    /// so the calls the compiled method makes are what is read (ArchUnitNET, as <c>ArchitectureModel</c> loads the app).
+    /// The token is compared in fixed time: <see cref="SetupToken.Matches"/> makes exactly the calls below, and
+    /// <see cref="System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/> is the
+    /// only comparison among them. No request can see the difference (both answer the same 403), so the calls the compiled method makes
+    /// are what is read (ArchUnitNET, as <c>ArchitectureModel</c> loads the app). An allowlist, not a denylist: any other call (an
+    /// <c>Equals</c> or <c>==</c> early-out, a length check, a comparer) is a change to this list and fails here until it is argued for
+    /// (review 1, I1: an <c>if (!Equals(candidate, current)) return false;</c> before the fixed-time compare survived a denylist).
     /// </summary>
     [Fact]
     public void the_token_is_compared_in_fixed_time()
     {
         var matches = ArchitectureModel.Find(typeof(SetupToken)).Members.Single(m => m.Name.StartsWith("Matches(", StringComparison.Ordinal));
         var calls = matches.Dependencies.OfType<MethodCallDependency>()
-            .Select(c => $"{c.TargetMember.DeclaringType.FullName}.{c.TargetMember.Name.Split('(')[0]}").ToList();
+            .Select(c => $"{c.TargetMember.DeclaringType.FullName}.{c.TargetMember.Name.Split('(')[0]}")
+            .Distinct().Order(StringComparer.Ordinal).ToList();
 
-        calls.ShouldContain("System.Security.Cryptography.CryptographicOperations.FixedTimeEquals");
-        calls.Where(c => c.StartsWith("System.String.", StringComparison.Ordinal) && !c.EndsWith(".IsNullOrEmpty", StringComparison.Ordinal)
-                || c.StartsWith("System.MemoryExtensions.", StringComparison.Ordinal) || c.StartsWith("System.Linq.", StringComparison.Ordinal))
-            .ToList().ShouldBeEmpty("an early-out comparison of the token");
+        calls.ShouldBe([
+            "System.ReadOnlySpan`1.op_Implicit",                                   // byte[] to ReadOnlySpan<byte>, for FixedTimeEquals
+            "System.Security.Cryptography.CryptographicOperations.FixedTimeEquals", // the one comparison
+            "System.String.IsNullOrEmpty",                                         // an empty candidate never matches
+            "System.Text.Encoding.GetBytes",
+            "System.Text.Encoding.get_UTF8",
+            "System.Threading.Lock+Scope.Dispose",                                 // lock (_gate), around reading the current token
+            "System.Threading.Lock.EnterScope",
+        ], "SetupToken.Matches makes a call it did not; if it compares the token, it must do so in fixed time");
+    }
+
+    /// <summary>
+    /// A completed setup consumes the generated token: <c>SetupEndpoint.Post</c> (called directly; it takes no session) leaves it matching
+    /// nothing and its file gone, so the link stops working at once (review 1, M3: nothing pinned the call). Its writes come back as the
+    /// four inserts: the shared lock, the org, its admin and the admin's invite.
+    /// </summary>
+    [Fact]
+    public void a_completed_setup_consumes_the_generated_token()
+    {
+        var dir = Directory.CreateTempSubdirectory("meshstead-token-").FullName;
+        var token = Create(dir);
+        token.Issue();
+        var path = Path.Combine(dir, "setup-token");
+        var written = File.ReadAllText(path).Trim();
+        token.Matches(written).ShouldBeTrue("control: the token works before setup");
+
+        var (completed, lockInsert, org, admin, invite) = SetupEndpoint.Post(new SetupOrg(written, "  Johnsons ", " Jeff "), token, TimeProvider.System);
+
+        token.Matches(written).ShouldBeFalse("a completed setup consumes the token");
+        File.Exists(path).ShouldBeFalse("and deletes its file");
+        lockInsert.Entity.Id.ShouldBe("setup", "the one id two setups contend for");
+        org.Entity.Name.ShouldBe("Johnsons");
+        admin.Entity.ShouldSatisfyAllConditions(
+            a => a.OrgId.ShouldBe(org.Entity.Id), a => a.DisplayName.ShouldBe("Jeff"), a => a.Role.ShouldBe(Meshstead.Orgs.OrgRole.Admin));
+        invite.Entity.PersonId.ShouldBe(admin.Entity.Id);
+        (completed.PersonId, completed.InviteCode).ShouldBe((admin.Entity.Id, invite.Entity.Id));
     }
 }

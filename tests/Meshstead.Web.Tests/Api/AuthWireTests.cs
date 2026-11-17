@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Marten;
+using Meshstead.Identity;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Api;
@@ -21,12 +23,29 @@ public class AuthWireTests(MeshsteadFixture f) : IAsyncLifetime
 
     private const string InviteTitle = "This invite link isn't valid any more.";
 
-    private Task<Alba.IScenarioResult> PostAsync(string url, object? body) =>
+    private Task<Alba.IScenarioResult> PostAsync(string url, object? body, string? cookies = null) =>
         f.Host.Scenario(s =>
         {
             if (body is null) s.Post.Url(url); else s.Post.Json(body).ToUrl(url);
+            if (cookies is not null) s.WithRequestHeader("Cookie", cookies);
             s.IgnoreStatusCode();
         });
+
+    /// <summary>The cookies a response set, as a request sends them back (the ceremony's state rides in one).</summary>
+    private static string CookiesOf(Alba.IScenarioResult r) =>
+        string.Join("; ", r.Context.Response.Headers.SetCookie.Where(c => c is not null).Select(c => c!.Split(';')[0]));
+
+    /// <summary>A WebAuthn credential no authenticator made: well formed enough for Identity to try it, and refused.</summary>
+    private static readonly object BogusCredential = new
+    {
+        id = "AAAA", rawId = "AAAA", type = "public-key",
+        response = new { clientDataJSON = "e30", attestationObject = "oA" },
+        clientExtensionResults = new { },
+    };
+
+    private static void SetsNoAuthCookie(Alba.IScenarioResult r, string why) =>
+        r.Context.Response.Headers.SetCookie.Where(c => c is not null && c.StartsWith("meshstead.auth=", StringComparison.Ordinal) && !c.StartsWith("meshstead.auth=;", StringComparison.Ordinal))
+            .ShouldBeEmpty(why);
 
     /// <summary>What an <see cref="IResult"/> writes with the test host's services: the bytes a refusal sent before.</summary>
     private async Task<string> OldBodyAsync(IResult result)
@@ -109,8 +128,9 @@ public class AuthWireTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// A usable invite with a credential, but no ceremony underway (no creation options were asked for in this browser): Identity
-    /// throws ("No passkey attestation is underway"), which is a 500, as it was on origin/dev, and the invite is not used up. (The
-    /// verdicts of a ceremony that did run, a 400 and the other person's 403, are <c>AuthCallerTests</c>' with a fake sign-in manager.)
+    /// throws ("No passkey attestation is underway"), which is a 500, as it was on origin/dev, and the invite is not used up. (A ceremony
+    /// that did run but does not verify is the next test's 400; another person's verified ceremony, the invite's 403, needs an
+    /// authenticator, so it is <c>AuthCallerTests</c>' with a fake sign-in manager.)
     /// </summary>
     [Fact]
     public async Task a_registration_with_no_ceremony_underway_fails_as_before_and_writes_nothing()
@@ -124,6 +144,64 @@ public class AuthWireTests(MeshsteadFixture f) : IAsyncLifetime
         await using var q = f.Query();
         (await q.LoadAsync<Invite>(setup.InviteCode)).ShouldNotBeNull().UsedAt.ShouldBeNull("nothing is written");
         (await q.LoadAsync<Person>(setup.PersonId)).ShouldNotBeNull().HasLogin.ShouldBeFalse("nothing is written");
+    }
+
+    /// <summary>
+    /// A registration whose ceremony is underway (the creation options asked for, their cookie sent back) with a credential no
+    /// authenticator made: Identity does not verify it, which is the titled 400 with Identity's reason as its detail, the bytes
+    /// <c>Results.Problem</c> wrote. The same for another invite's ceremony cookie. No login is created, no auth cookie is set, nothing of
+    /// ours is written, and the invite can still be used. (Adopted from review 1's P2, strengthened to the 400 and the login.)
+    /// </summary>
+    [Fact]
+    public async Task a_registration_whose_ceremony_does_not_verify_is_a_titled_400_and_creates_no_login()
+    {
+        var setup = await f.SetupOrgAsync();
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
+        var gus = await f.AddPersonAsync(setup.PersonId, "Gus");
+
+        foreach (var (why, optionsFor) in new[] { ("her own ceremony", amanda.InviteCode), ("another invite's ceremony", gus.InviteCode) })
+        {
+            var options = await PostAsync("/api/auth/passkey/register/options", new { inviteCode = optionsFor });
+            options.Context.Response.StatusCode.ShouldBe(200, $"control, {why}: the ceremony is underway");
+            var r = await PostAsync("/api/auth/passkey/register", new { inviteCode = amanda.InviteCode, credential = BogusCredential }, CookiesOf(options));
+
+            string? detail;
+            using (var json = JsonDocument.Parse(await r.ReadAsTextAsync()))
+                detail = json.RootElement.TryGetProperty("detail", out var d) ? d.GetString() : null;
+            detail.ShouldNotBeNullOrEmpty($"{why}: Identity's reason is the detail");
+            await ShouldBeTheOldProblemAsync(r, 400, "The passkey could not be verified.", why, detail);
+            SetsNoAuthCookie(r, why);
+        }
+
+        using (var scope = f.Host.Services.CreateScope())
+            (await scope.ServiceProvider.GetRequiredService<UserManager<MeshsteadUser>>().FindByIdAsync(amanda.PersonId.ToString()))
+                .ShouldBeNull("no login is created for a ceremony that does not verify");
+        await using (var q = f.Query())
+        {
+            (await q.LoadAsync<Invite>(amanda.InviteCode)).ShouldNotBeNull().UsedAt.ShouldBeNull("the invite is not used up");
+            (await q.LoadAsync<Person>(amanda.PersonId)).ShouldNotBeNull().HasLogin.ShouldBeFalse();
+        }
+        (await PostAsync("/api/auth/passkey/register/options", new { inviteCode = amanda.InviteCode })).Context.Response.StatusCode
+            .ShouldBe(200, "the invite can still be used");
+    }
+
+    /// <summary>
+    /// A sign-in whose ceremony is underway (the request options asked for, their cookie sent back) with a credential no authenticator
+    /// made: Identity refuses it as a result, not a throw (nothing is logged as rejected), which is an empty 401 with no auth cookie.
+    /// (Adopted from review 1's P3: it reaches the path a 204-on-refusal mutation would open.)
+    /// </summary>
+    [Fact]
+    public async Task a_sign_in_with_a_ceremony_underway_but_a_credential_no_authenticator_made_is_an_empty_401()
+    {
+        await f.SetupOrgAsync();
+        var options = await PostAsync("/api/auth/passkey/signin/options", null);
+        options.Context.Response.StatusCode.ShouldBe(200, "control: the ceremony is underway");
+
+        var r = await PostAsync("/api/auth/passkey/signin", new { credential = BogusCredential }, CookiesOf(options));
+
+        await ShouldBeEmptyAsync(r, 401, "a credential no authenticator made");
+        SetsNoAuthCookie(r, "a refused sign-in");
+        f.Logs.Entries.ShouldNotContain(e => e.Contains("Passkey sign-in rejected.", StringComparison.Ordinal), "the refusal was a result, not a throw");
     }
 
     [Fact]
