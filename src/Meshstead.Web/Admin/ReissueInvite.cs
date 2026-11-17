@@ -16,6 +16,9 @@ public static class ReissueInviteEndpoint
     /// the person is still loaded here and its 404 still empty (plan 2026-11-16: this file gets only the caller in Task 1.3; Task 2.4
     /// moves the load to <c>[Entity]</c>).
     /// </summary>
+    // Idiom deviation: the person is still loaded by hand, refused with an empty 404 (a null answer), and the invites written through
+    // the session (plan 2026-11-16, Task 1.3: this file gets only the caller here); Task 2.4 moves the load to [Entity] with a Validate
+    // for the other org and returns the writes as storage actions.
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/people/{id}/invite")]
     public static async Task<InviteIssued?> Post(Guid id, [NotBody] Person caller, IDocumentSession session, TimeProvider clock, CancellationToken ct)

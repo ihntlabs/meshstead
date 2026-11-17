@@ -22,8 +22,11 @@ public static class AdminRevokeStandingApprovalEndpoint
     // "Manually calling FetchForWriting when Wolverine does it for you"): the route carries the rule's handle, never its id, and the
     // id is found by a query in the caller's org. [WriteAggregate] takes its identity from a route, query, header, claim or body
     // value, or from a static method (FromMethod) that must return the id synchronously; Wolverine 6.64.0 refuses an async one at
-    // startup ("Could not find a public static method ... returning System.Guid"). The stream is then used as the same skill's
-    // "Using IEventStream<T> directly" shows.
+    // startup ("Could not find a public static method ... returning System.Guid"). Nor can a synchronous FromMethod read a value this
+    // LoadAsync found: the chain applies its parameter attributes, the [WriteAggregate] load among them, before it weaves the class's
+    // before-methods, so the aggregate would be fetched ahead of any loader (WolverineFx.Http 6.64.0, HttpChain's constructor:
+    // applyAttributesAndConfigureMethods, then ApplyImpliedMiddlewareFromHandlers; seen by review 1). The stream is then used as the
+    // same skill's "Using IEventStream<T> directly" shows, in the chain's one session, its version checked at the one commit.
     public static async Task<(ProblemDetails, IEventStream<StandingApprovalRule>?)> LoadAsync(Guid handle, [NotBody] Person caller,
         IDocumentSession session, CancellationToken ct)
     {

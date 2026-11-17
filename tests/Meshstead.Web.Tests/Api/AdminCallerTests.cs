@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using JasperFx.CodeGeneration.Frames;
+using JasperFx.Events;
 using Wolverine;
 using Wolverine.Http;
 using Wolverine.Tracking;
@@ -152,7 +153,9 @@ public class AdminCallerTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The titled refusals of the room create, the people change and the tag rules are problems now, from their <c>Validate</c>, and keep
-    /// the bytes <c>Results.Problem(statusCode, title)</c> wrote before: the same status, content type and body, on the wire.
+    /// the bytes <c>Results.Problem(statusCode, title)</c> wrote before: the same status, content type and body, on the wire. Each title
+    /// is the literal the endpoints answered on origin/dev e20ee1b, before the conversion, never the endpoint's own constant: a test that
+    /// read the constant would move with it, and a changed title would pass (review 1, I1).
     /// </summary>
     [Fact]
     public async Task the_titled_refusals_keep_the_bytes_they_had()
@@ -169,19 +172,19 @@ public class AdminCallerTests(MeshsteadFixture f) : IAsyncLifetime
 
         var rows = new (string Why, int Status, string Title, Action<Alba.Scenario> Request)[]
         {
-            ("a blank room name", 400, CreateSharedRoomEndpoint.NameTitle,
+            ("a blank room name", 400, "A room name is required (up to 100 characters).",
                 s => s.Post.Json(new { name = " ", people = Array.Empty<Guid>(), agents = Array.Empty<string>() }).ToUrl("/api/rooms")),
-            ("a person not in the org, on create", 400, RoomRules.PeopleTitle,
+            ("a person not in the org, on create", 400, "Every person must be in this organization.",
                 s => s.Post.Json(new { name = "Room", people = new[] { Guid.NewGuid() }, agents = Array.Empty<string>() }).ToUrl("/api/rooms")),
             ("an agent not in the org, on create", 400, "Every agent must exist in this organization.",
                 s => s.Post.Json(new { name = "Room", people = Array.Empty<Guid>(), agents = new[] { "nobody" } }).ToUrl("/api/rooms")),
-            ("a person not in the org, on a people change", 400, RoomRules.PeopleTitle,
+            ("a person not in the org, on a people change", 400, "Every person must be in this organization.",
                 s => s.Put.Json(new[] { fam.Jeff, Guid.NewGuid() }).ToUrl($"/api/rooms/{fam.G}/people")),
-            ("someone added to an archived room", 409, RoomAccess.ArchivedTitle,
+            ("someone added to an archived room", 409, "This room is archived",
                 s => s.Put.Json(new[] { fam.Jeff, fam.Amanda }).ToUrl($"/api/rooms/{archived}/people")),
-            ("the owner leaving themselves out", 409, SetRoomPeopleEndpoint.HandOnFirstTitle,
+            ("the owner leaving themselves out", 409, "Hand this room to someone before you leave.",
                 s => s.Put.Json(new[] { fam.Amanda }).ToUrl($"/api/rooms/{fam.G}/people")),
-            ("a tag rule with no tag", 400, PutTagRulesEndpoint.RulesTitle,
+            ("a tag rule with no tag", 400, "Each rule needs a tag (up to 64 characters) and a list of people.",
                 s => s.Put.Json(new[] { new { tag = " ", visibleOnlyTo = new[] { fam.Jeff } } }).ToUrl("/api/org/tag-rules")),
         };
         foreach (var (why, status, title, request) in rows)
@@ -191,6 +194,68 @@ public class AdminCallerTests(MeshsteadFixture f) : IAsyncLifetime
             r.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType, customMessage: why);
             (await r.ReadAsTextAsync()).ShouldBe(await OldBodyAsync(Results.Problem(statusCode: status, title: title)), why);
         }
+    }
+
+    /// <summary>
+    /// The admin revoke's <c>Validate</c>, on the stream as fetched (pure, <see cref="StubEventStream{T}"/>): the rule must still be
+    /// active, in the caller's org, and named by this handle. The handle clause covers a rule taken back and made again under a new
+    /// handle between <c>LoadAsync</c>'s query and its fetch, a race no request can line up, so this is its only pin (review 1, M1).
+    /// Control: the active rule of the caller's org with this handle goes on.
+    /// </summary>
+    [Fact]
+    public void the_admin_revoke_validate_refuses_a_rule_the_handle_no_longer_names()
+    {
+        var org = Guid.NewGuid();
+        var handle = Guid.NewGuid();
+        var caller = new Person { Id = Guid.NewGuid(), OrgId = org, Role = OrgRole.Admin };
+        StubEventStream<StandingApprovalRule> Stream(Guid named, Guid inOrg, DateTimeOffset? revokedAt = null)
+        {
+            var rule = new StandingApprovalRule { Id = Guid.NewGuid(), Handle = named, OrgId = inOrg, Owner = Guid.NewGuid(), RevokedAt = revokedAt };
+            return new StubEventStream<StandingApprovalRule>(rule) { Id = rule.Id };
+        }
+
+        AdminRevokeStandingApprovalEndpoint.Validate(handle, Stream(handle, org), caller).ShouldBeSameAs(WolverineContinue.NoProblems, "control");
+        foreach (var (why, stream) in new[]
+                 {
+                     ("made again under a new handle", Stream(Guid.NewGuid(), org)),
+                     ("taken back", Stream(handle, org, DateTimeOffset.UtcNow)),
+                     ("another org's", Stream(handle, Guid.NewGuid())),
+                 })
+        {
+            var refused = AdminRevokeStandingApprovalEndpoint.Validate(handle, stream, caller);
+            (refused.Status, refused.Title).ShouldBe((404, null), why);
+            refused.ShouldNotBeSameAs(WolverineContinue.NoProblems, why);
+        }
+    }
+
+    /// <summary>
+    /// The stream the admin revoke's <c>LoadAsync</c> fetched carries its version to the one commit (review 1, M2): the owner takes the
+    /// rule back on her own route between the admin's load and the admin's commit; <c>Validate</c>, reading the stale stream, lets it on,
+    /// and the commit is refused as a concurrency conflict (the chain answers it 409), so the rule is taken back once, never twice.
+    /// </summary>
+    [Fact]
+    public async Task an_admin_revoke_that_races_the_owners_own_fails_at_the_commit()
+    {
+        var fam = await f.FamilyAsync();
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var (rule, handle) = await RuleAsync(org, fam.Amanda, "room:race");
+        Person jeff;
+        await using (var q = f.Query()) jeff = (await q.LoadAsync<Person>(fam.Jeff)).ShouldNotBeNull();
+
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        var (problem, stream) = await AdminRevokeStandingApprovalEndpoint.LoadAsync(handle, jeff, session, CancellationToken.None);
+        problem.ShouldBeSameAs(WolverineContinue.NoProblems);
+
+        // The owner, meanwhile, on her own route.
+        (await SendAsync(fam.Amanda, s => s.Delete.Url($"/api/me/standing-approvals/{rule}"))).Context.Response.StatusCode.ShouldBe(204);
+
+        AdminRevokeStandingApprovalEndpoint.Validate(handle, stream!, jeff).ShouldBeSameAs(WolverineContinue.NoProblems, "the stale stream still says active");
+        AdminRevokeStandingApprovalEndpoint.Delete(stream!, jeff, TimeProvider.System);
+        var thrown = await Should.ThrowAsync<Exception>(() => session.SaveChangesAsync());
+        var root = thrown is AggregateException many ? many.InnerExceptions.Single() : thrown;
+        root.ShouldBeAssignableTo<JasperFx.ConcurrencyException>(root.GetType().FullName);
+        (await RuleEventsAsync(rule)).Select(e => e.GetType()).ShouldBe([typeof(StandingApprovalCreated), typeof(StandingApprovalRevoked)],
+            "created, then the owner's revoke; the admin's never landed");
     }
 
     /// <summary>
