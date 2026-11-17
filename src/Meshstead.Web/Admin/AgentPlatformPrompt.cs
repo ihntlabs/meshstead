@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -20,11 +19,16 @@ public static class AgentPlatformPromptEndpoint
     private const string ThisTurnExample =
         "## This turn\nYou are talking with {speaker}. Also here: {others}.\nIt is {date and time} in {zone}, {speaker}'s time zone.";
 
+    /// <summary>
+    /// The platform prompt for an agent of the caller's org; an empty 404 for an agent that does not exist or is another org's (not
+    /// told apart). The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
+    /// </summary>
+    // Idiom deviation: the agent is still loaded by hand and refused with an empty IResult 404 (plan 2026-11-16, Task 1.3: this file
+    // gets only the caller here); Task 2.4 moves the load to [Entity] with a Validate for the other org and returns the view itself.
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/agents/{id}/platform-prompt")]
-    public static async Task<IResult> Get(string id, ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
+    public static async Task<IResult> Get(string id, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
         if (agent is null || agent.OrgId != caller.OrgId) return Results.NotFound();
 

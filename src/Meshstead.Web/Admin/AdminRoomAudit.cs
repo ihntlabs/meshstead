@@ -1,6 +1,6 @@
-using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
@@ -18,12 +18,14 @@ public sealed record RoomAuditRow(Guid Id, Guid OrgId, Guid RoomId, RoomEventKin
 
 public static class AdminRoomAuditEndpoint
 {
-    /// <summary>The org's room changes, newest first, at most 200: ids only, never a name. Kept after the room is deleted.</summary>
+    /// <summary>
+    /// The org's room changes, newest first, at most 200: ids only, never a name. Kept after the room is deleted. The caller is the
+    /// caller middleware's (<c>[NotBody] Person caller</c>).
+    /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/room-audit")]
-    public static async Task<IReadOnlyList<RoomAuditRow>> Get(ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
+    public static async Task<IReadOnlyList<RoomAuditRow>> Get([NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var audits = await session.Query<RoomAudit>()
             .Where(a => a.OrgId == caller.OrgId)
             .OrderByDescending(a => a.At)

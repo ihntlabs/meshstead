@@ -16,7 +16,8 @@ namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
 /// What the HTTP surface looks like from outside, pinned so that a refactor of how the endpoints are written can prove it
-/// changed none of it: the route table, who is refused with what (and with no body), and the writes that change nothing.
+/// changed none of it: the route table, who is refused with what (the fixed RFC problem body since Task 1.3), and the writes that
+/// change nothing.
 /// </summary>
 [Collection("meshstead")]
 public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
@@ -161,25 +162,6 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     private static readonly Route[] MemberWrites =
         [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
 
-    /// <summary>
-    /// The routes Task 1.3's Lifecycle PR converted: their gate refuses with a problem, the fixed RFC body for the status (owner's
-    /// default 1), where every other row still answers an empty body until its folder's PR.
-    /// </summary>
-    private static readonly Route[] LifecycleRoutes =
-    [
-        Route.PutName, Route.PutAgents, Route.PutOwner, Route.PostArchive, Route.PostRestore, Route.DeleteRoom, Route.PostLeave,
-        Route.PutHidden, Route.DeleteHidden, Route.DeleteThread, Route.PostArchiveWithARoomBody,
-    ];
-
-    /// <summary>The routes Task 1.3's Chat PR converted, likewise: the start, the post and the send-away (writes) and the running turns (a read).</summary>
-    private static readonly Route[] ChatRoutes =
-    [
-        Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway,
-        Route.GetRunningTurns,
-    ];
-
-    private static readonly Route[] ConvertedRoutes = [.. LifecycleRoutes, .. ChatRoutes];
-
     public static TheoryData<Route, Caller, int> Refusals()
     {
         var rows = new TheoryData<Route, Caller, int>();
@@ -293,12 +275,10 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             })));
 
         result!.Context.Response.StatusCode.ShouldBe(expected);
-        if (ConvertedRoutes.Contains(route))
-        {
-            (await result.ReadAsTextAsync()).ShouldBe(ProblemBodies.For(expected), "the fixed RFC body: the same for every request with this status, nothing about the room");
-            result.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
-        }
-        else (await result.ReadAsTextAsync()).ShouldBe("");
+        // Every row's gate refuses with a problem since Task 1.3 (Lifecycle, Chat, then Admin: the people and the room create): the
+        // fixed RFC body for the status (owner's default 1), where each answered an empty body before.
+        (await result.ReadAsTextAsync()).ShouldBe(ProblemBodies.For(expected), "the fixed RFC body: the same for every request with this status, nothing about the room");
+        result.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
         (await WorldAsync(room)).ShouldBe(before);
         // A refusal cascades nothing: no notice, no people change, nothing published before a commit that never came.
         tracked.Sent.AllMessages().ShouldBeEmpty();
@@ -402,6 +382,32 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         }
         var started = (await f.ThreadEventsAsync(id)).ShouldHaveSingleItem().ShouldBeOfType<ThreadStarted>();
         (started.Title, started.StartedBy, started.RoomId).ShouldBe(("Plan", org.Member, org.Shared));
+    }
+
+    [Fact]
+    public async Task a_shared_room_created_answers_201_with_its_location_and_id()
+    {
+        var org = await OrgAsync();
+
+        var result = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(org.Member);
+            s.Post.Json(new { name = "  Plan  ", people = new[] { org.Owner }, agents = new[] { "jules" } }).ToUrl("/api/rooms");
+            s.StatusCodeShouldBe(201);
+        });
+
+        var id = (await result.ReadAsJsonAsync<Meshstead.Web.Admin.SharedRoomCreated>())!.RoomId;
+        result.Context.Response.Headers.Location.ToString().ShouldBe($"/api/rooms/{id}");
+        // A CreationResponse (owner's default 3): the body is the id the web client reads and the same location as a url, and nothing else.
+        using (var body = JsonDocument.Parse(await result.ReadAsTextAsync()))
+        {
+            body.RootElement.EnumerateObject().Select(p => p.Name).ShouldBe(["roomId", "url"], ignoreOrder: true);
+            body.RootElement.GetProperty("url").GetString().ShouldBe($"/api/rooms/{id}");
+        }
+        await using var q = f.Query();
+        var room = (await q.LoadAsync<Room>(id)).ShouldNotBeNull();
+        (room.Name, room.Owner, room.OrgId).ShouldBe(("Plan", org.Member, await f.OrgOfAsync(org.Member)), "the creator, as the middleware read them, owns it in their org");
+        room.People.ShouldBe([org.Member, org.Owner]);
     }
 
     [Fact]

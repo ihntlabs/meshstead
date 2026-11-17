@@ -185,6 +185,18 @@ their comment and the shared refusal bytes.
   `[EmptyResponse]`, returning its `SkillChangeOp`. The `TypedResults.Accepted((string?)null, view)` precedent is the room delete's
   202 (Lifecycle), not a rule for every delete. The skill acts gate through `SkillStore`'s own gate inside `LoadAsync`, never `[Entity]`
   (`ReadPathTests`; an explained departure from wolverine-handlers-declarative-persistence's "use `[Entity]` aggressively").
+- **Amended by Task 1.3's Admin PR (2026-11-16; accepted by review 1):** AdminRevokeStandingApproval is not `(int,
+  OutgoingMessages)` (an `int` 404 is empty, against default 1) and cannot be `[WriteAggregate]`: its route carries the rule's
+  handle, the id comes from a query in the caller's org, `FromMethod` must return the id synchronously (6.64.0 refuses an async
+  one at startup), and even a synchronous one could not read a loader's value, since a chain applies its parameter attributes (the
+  `[WriteAggregate]` load) before it weaves the class's before-methods. Its `LoadAsync` finds the id and fetches the stream for writing (the fixed 404 for a handle that names nothing),
+  `Validate` asks `StandingApprovalRevocation.Revocable`, and the method appends to the stream and returns `OutgoingMessages` under
+  `[EmptyResponse]` (an `// Idiom deviation:` at the code). `StandingApprovalRevocation.RevokeAsync` (Chat) was left with no caller
+  and is deleted, as is `RoomAccess.ArchivedRefusal()`.
+  AdminProviderModels, missing from the inventory, answered an empty 404 by returning null; it gets a `ValidateAsync` with the
+  fixed 404 (default 1). The writes the folder touches return `Storage.*` actions, and PutTagRules/PutRoomSettings read the org in
+  a `LoadAsync` (PutTagRules' body-only `Validate` declared first, the exception above, pinned by
+  `AdminCallerTests.the_tag_rules_check_the_body_before_reading_the_org`).
 - The folders run **one after another**, not in parallel: `WireSurfaceTests`, `GateLoaderTests` and `NotBodyTests` are
   shared, and every folder edits them. UpdateAgent, AgentPlatformPrompt, ReissueInvite and PrivateRoom get only change
   (a) here. Their loading and refusals are Task 2.4.

@@ -1,11 +1,10 @@
-using System.Security.Claims;
-using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Setup;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
@@ -24,11 +23,14 @@ public static class CreatePersonEndpoint
         return WolverineContinue.NoProblems;
     }
 
+    /// <summary>
+    /// Adds a person to the caller's org (the caller middleware's <c>[NotBody] Person caller</c>) with their first invite, both inserted
+    /// in the endpoint's one commit (<see cref="Storage.Insert{T}"/>). 201 with the person's location, their id and the invite code.
+    /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/people")]
-    public static async Task<PersonCreated> Post(CreatePerson cmd, ClaimsPrincipal user, IDocumentSession session, TimeProvider clock, CancellationToken ct)
+    public static (PersonCreated, Insert<Person>, Insert<Invite>) Post(CreatePerson cmd, [NotBody] Person caller, TimeProvider clock)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var person = new Person
         {
             Id = Guid.NewGuid(),
@@ -38,8 +40,6 @@ public static class CreatePersonEndpoint
             CreatedAt = clock.GetUtcNow(),
         };
         var invite = Invite.Issue(person.Id, clock.GetUtcNow());
-        session.Insert(person);
-        session.Insert(invite);
-        return new PersonCreated(person.Id, invite.Id);
+        return (new PersonCreated(person.Id, invite.Id), Storage.Insert(person), Storage.Insert(invite));
     }
 }

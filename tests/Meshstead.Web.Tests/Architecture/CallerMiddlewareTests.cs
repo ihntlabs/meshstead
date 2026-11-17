@@ -6,7 +6,6 @@ using JasperFx.CodeGeneration.Frames;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Lifecycle;
 using Microsoft.AspNetCore.Authorization;
@@ -57,7 +56,7 @@ public class CallerMiddlewarePredicateTests
         [WolverinePost("/fixture/own-tuple")] public void Post([NotBody] Person caller) { }
     }
 
-    /// <summary>CreateSharedRoom's shape: the loader returns the caller alone.</summary>
+    /// <summary>The shape CreateSharedRoom had until Task 1.3: the loader returns the caller alone.</summary>
     public class SuppliesItsOwnCallerAlone
     {
         public static Task<Person> LoadAsync() => throw new NotSupportedException();
@@ -242,6 +241,28 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "DELETE /api/skills/{skillId}",              // DeleteSkillEndpoint
         "POST /api/skill-changes/{changeId}/undo",   // UndoSkillChangeEndpoint
         "POST /api/skills/{skillId}/share",          // ShareSkillEndpoint
+
+        // Task 1.3, Admin (every endpoint file in Meshstead.Web/Admin that takes a caller): the files' routes by intent. The eight that
+        // read no caller (the provider list, provider settings, a provider's models and its delete, the sandbox, the tools, the usage
+        // and the soul templates) take none, so the middleware is on none of them. UpdateAgent, AgentPlatformPrompt and ReissueInvite
+        // get only the caller here (their loads are Task 2.4).
+        "DELETE /api/admin/standing-approvals/{handle}",   // AdminRevokeStandingApprovalEndpoint
+        "GET /api/admin/room-audit",                       // AdminRoomAuditEndpoint
+        "GET /api/admin/room-settings",                    // AdminRoomSettingsEndpoint
+        "GET /api/admin/rooms",                            // AdminRoomsEndpoint
+        "GET /api/admin/standing-approvals",               // AdminStandingApprovalsEndpoint
+        "GET /api/agents",                                 // ListAgentsEndpoint
+        "GET /api/agents/{id}/platform-prompt",            // AgentPlatformPromptEndpoint
+        "GET /api/people",                                 // ListPeopleEndpoint
+        "POST /api/agents",                                // CreateAgentEndpoint
+        "POST /api/people",                                // CreatePersonEndpoint
+        "POST /api/people/{id}/invite",                    // ReissueInviteEndpoint
+        "POST /api/rooms",                                 // CreateSharedRoomEndpoint
+        "PUT /api/admin/providers/{name}",                 // PutProviderEndpoint
+        "PUT /api/admin/room-settings",                    // PutRoomSettingsEndpoint
+        "PUT /api/agents/{id}",                            // UpdateAgentEndpoint
+        "PUT /api/org/tag-rules",                          // PutTagRulesEndpoint
+        "PUT /api/rooms/{roomId}/people",                  // SetRoomPeopleEndpoint
     ];
 
     private sealed record Mapped(HttpChain Chain, bool AnonymousByMetadata)
@@ -316,10 +337,11 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
     public void every_chain_that_takes_a_person_is_handed_one()
     {
         var chains = Chains();
-        // ArchiveRoom was this control until Task 1.3 converted Lifecycle; CreateSharedRoom (Admin) still loads its caller by hand.
-        var shared = chains.Single(c => c.Chain.Method.HandlerType == typeof(CreateSharedRoomEndpoint));
-        TakesAPerson(shared.Chain).ShouldBeTrue("control: CreateSharedRoom's Post takes the Person its loader hands on");
-        SuppliesAPerson(shared.Chain).ShouldBeTrue("control: its LoadAsync's Task<Person> creates one");
+        // ArchiveRoom, then CreateSharedRoom, was this control until Task 1.3 converted them; no route of the app loads its own caller
+        // now, so the control is a fixture whose loader returns the Person its method takes, woven as Wolverine weaves the app's.
+        var own = Fixture<LoadsItsOwnCaller>(x => x.Post(null!));
+        TakesAPerson(own).ShouldBeTrue("control: the fixture's Post takes the Person its loader hands on");
+        SuppliesAPerson(own).ShouldBeTrue("control: its LoadAsync's (ProblemDetails, Person) creates one");
         chains.Count(c => TakesAPerson(c.Chain)).ShouldBeGreaterThan(10, "control: the chains that take a caller are found");
 
         // Control: the check reports a Person taken in the method or in a [WolverineBefore] with nothing woven to create it, and
@@ -410,14 +432,27 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         await command.ExecuteNonQueryAsync();
     }
 
+    /// <summary>
+    /// A chain that still loads its own caller, the shape the rollout bridge holds back: its loader returns the <see cref="Person"/> its
+    /// method takes. ArchiveRoom, then CreateSharedRoom, stood in for it until Task 1.3 converted them; it is a fixture, with nothing
+    /// of the app's, so Task 1.4 can remove the bridge without touching an endpoint.
+    /// </summary>
+    public class LoadsItsOwnCaller
+    {
+        public static Task<(ProblemDetails, Person)> LoadAsync() => throw new NotSupportedException();
+        [WolverinePost("/fixture/loads-its-own-caller")] public void Post([NotBody] Person caller) { }
+    }
+
     [Fact]
     public void the_rollout_bridge_holds_back_the_chains_that_still_load_their_own_caller()
     {
-        // ArchiveRoom was this control until Task 1.3 converted Lifecycle; CreateSharedRoom (Admin) still loads its caller by hand.
-        var shared = Chains().Single(c => c.Chain.Method.HandlerType == typeof(CreateSharedRoomEndpoint));
-        CallerMiddleware.TakesTheCaller(shared.Chain).ShouldBeTrue("control: CreateSharedRoom's Post takes the Person its loader hands on");
-        CallerMiddleware.SuppliesItsOwnCaller(shared.Chain).ShouldBeTrue("CreateSharedRoom's LoadAsync returns the Person it loads");
-        shared.HasCaller.ShouldBeFalse("a second Person local would not compile");
+        var own = Fixture<LoadsItsOwnCaller>(x => x.Post(null!));
+        CallerMiddleware.TakesTheCaller(own).ShouldBeTrue("control: the fixture's Post takes the Person its loader hands on");
+        CallerMiddleware.SuppliesItsOwnCaller(own).ShouldBeTrue("the fixture's LoadAsync returns the Person it loads");
+        CallerMiddleware.AppliesTo(own).ShouldBeFalse("a second Person local would not compile");
+        // And in the app: no woven chain carries both the middleware and a loader of its own that creates a Person.
+        Chains().Where(c => c.HasCaller && WovenBefore(c.Chain).Any(m => m.HandlerType != typeof(CallerMiddleware) && m.Creates.Any(v => v.VariableType == typeof(Person))))
+            .Select(c => c.Name).ToList().ShouldBeEmpty("these chains would declare two Person locals:\n");
     }
 
     [Fact]

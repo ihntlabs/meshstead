@@ -216,12 +216,13 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>The loader's answer for <paramref name="person"/> setting the room's people to <paramref name="people"/>, and every command it ran.</summary>
-    private async Task<(IResult Result, Room? Room, Person Caller, OrgPeople Org, QueryCounter Reads)> PeopleLoadAsync(Guid room, Guid person, params Guid[] people)
+    private async Task<(ProblemDetails Result, Room? Room, Person Caller, OrgPeople Org, QueryCounter Reads)> PeopleLoadAsync(Guid room, Guid person, params Guid[] people)
     {
+        var caller = await PersonAsync(person);
         var reads = new QueryCounter();
         await using var q = f.Query();
         q.Logger = reads;
-        var (result, loaded, caller, org) = await SetRoomPeopleEndpoint.LoadAsync(room, [.. people], Principal(person), q, CancellationToken.None);
+        var (result, loaded, org) = await SetRoomPeopleEndpoint.LoadAsync(room, [.. people], caller, q, CancellationToken.None);
         return (result, loaded, caller, org, reads);
     }
 
@@ -236,8 +237,10 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         var (member, memberRoom, memberCaller, memberOrg, memberReads) = await PeopleLoadAsync(org.Room, org.Member, org.Admin);
         var (outsider, outsiderRoom, outsiderCaller, outsiderOrg, outsiderReads) = await PeopleLoadAsync(org.Room, org.Outsider, org.Member);
 
-        member.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
-        outsider.ShouldBeOfType<NotFound>();
+        member.Status.ShouldBe(403);
+        outsider.Status.ShouldBe(404);
+        (await ProblemWire.WriteAsync(f, member)).Body.ShouldBe(ProblemBodies.Forbidden);
+        (await ProblemWire.WriteAsync(f, outsider)).Body.ShouldBe(ProblemBodies.NotFound);
         foreach (var (who, asked, room, caller, read, reads) in new[]
                  {
                      (org.Member, org.Admin, memberRoom, memberCaller, memberOrg, memberReads),
@@ -249,11 +252,11 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             read.ShouldBeSameAs(OrgPeople.None, "a refusal is handed no people");
             read.Ids.ShouldBeEmpty();
             read.People.ShouldBeNull();
-            // What it read, not only what it holds: the gate's two reads, as one person lookup and one room lookup, and no more.
-            reads.Bound(who).ShouldBeTrue("the gate reads the caller");
+            // What it read, not only what it holds: the gate's one read, the room, and no more (the caller came in as a Person).
+            reads.Bound(who).ShouldBeFalse($"the loader does not read the caller ({who}) again");
             reads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
-            reads.Commands.ShouldBe(GateCommands, "the caller, then the room: the org is not read for them");
-            reads.StatementsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            reads.Commands.ShouldBe(ConvertedGateCommands, "the room: the org is not read for them");
+            reads.StatementsTouching(PersonTable).ShouldBe(0, "no person is read for a refused caller");
             // And no read folded into the gate's own commands: the person asked for is not looked up.
             reads.Bound(asked).ShouldBeFalse("the people asked for are read only once the gate has allowed the caller");
         }
@@ -263,27 +266,27 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
         // The owner's plain change: the ids are read (all four people of the org), the people are not.
         var (plain, _, _, plainOrg, plainReads) = await PeopleLoadAsync(org.Room, org.Owner, org.Owner, org.Member, org.Outsider);
-        (plain is WolverineContinue).ShouldBeTrue();
+        plain.ShouldBeSameAs(WolverineContinue.NoProblems);
         plainOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
         plainOrg.People.ShouldBeNull();
-        plainReads.Commands.ShouldBe(GateCommands + 1, "the gate's reads, and the ids");
-        plainReads.StatementsTouching(PersonTable).ShouldBe(2, "the caller, then the ids");
+        plainReads.Commands.ShouldBe(ConvertedGateCommands + 1, "the gate's read, and the ids");
+        plainReads.StatementsTouching(PersonTable).ShouldBe(1, "the ids");
 
         // The owner taking themselves out is refused later (409), so the people are not read for them either.
         var (leaving, _, _, leavingOrg, leavingReads) = await PeopleLoadAsync(org.Room, org.Owner, org.Member);
-        (leaving is WolverineContinue).ShouldBeTrue("Validate, not the loader, refuses the owner leaving");
+        leaving.ShouldBeSameAs(WolverineContinue.NoProblems, "Validate, not the loader, refuses the owner leaving");
         leavingOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
         leavingOrg.People.ShouldBeNull("the owner removing themselves is refused 409 before anyone is handed the room on");
-        leavingReads.Commands.ShouldBe(GateCommands + 1);
-        leavingReads.StatementsTouching(PersonTable).ShouldBe(2);
+        leavingReads.Commands.ShouldBe(ConvertedGateCommands + 1);
+        leavingReads.StatementsTouching(PersonTable).ShouldBe(1);
 
         // An admin who is not the owner changing the list without taking the owner out: no people.
         var (keeping, _, _, keepingOrg, keepingReads) = await PeopleLoadAsync(org.Room, org.Admin, org.Owner, org.Member, org.Outsider);
-        (keeping is WolverineContinue).ShouldBeTrue();
+        keeping.ShouldBeSameAs(WolverineContinue.NoProblems);
         keepingOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
         keepingOrg.People.ShouldBeNull();
-        keepingReads.Commands.ShouldBe(GateCommands + 1);
-        keepingReads.StatementsTouching(PersonTable).ShouldBe(2);
+        keepingReads.Commands.ShouldBe(ConvertedGateCommands + 1);
+        keepingReads.StatementsTouching(PersonTable).ShouldBe(1);
 
         // An owner who is not in the room (as a fallback owner who never joined): an admin's list cannot take them out, so
         // nobody is handed the room on, and the people are not read.
@@ -296,23 +299,23 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
         var (outside, outsideRoom, _, outsideOrg, outsideReads) = await PeopleLoadAsync(away, org.Admin, org.Member);
-        (outside is WolverineContinue).ShouldBeTrue();
+        outside.ShouldBeSameAs(WolverineContinue.NoProblems);
         outsideRoom.ShouldNotBeNull().Owner.ShouldBe(org.Owner);
         outsideRoom.People.ShouldNotContain(org.Owner);
         outsideOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
         outsideOrg.People.ShouldBeNull("an owner outside the room is not taken out by the list");
-        outsideReads.Commands.ShouldBe(GateCommands + 1);
-        outsideReads.StatementsTouching(PersonTable).ShouldBe(2);
+        outsideReads.Commands.ShouldBe(ConvertedGateCommands + 1);
+        outsideReads.StatementsTouching(PersonTable).ShouldBe(1);
 
         // An admin who is not the owner taking the owner out: the org's people are read too, as one more query.
         var (removing, _, removingCaller, removingOrg, removingReads) = await PeopleLoadAsync(org.Room, org.Admin, org.Member);
-        (removing is WolverineContinue).ShouldBeTrue();
+        removing.ShouldBeSameAs(WolverineContinue.NoProblems);
         removingCaller.Id.ShouldBe(org.Admin);
         removingOrg.Ids.ShouldBe(everyone, ignoreOrder: true);
         removingOrg.People.ShouldNotBeNull().Select(p => p.Id).ShouldBe(everyone, ignoreOrder: true);
         removingOrg.People.ShouldAllBe(p => p.OrgId == removingCaller.OrgId);
-        removingReads.Commands.ShouldBe(GateCommands + 2, "the gate's reads, the ids, and the people");
-        removingReads.StatementsTouching(PersonTable).ShouldBe(3, "the caller, the ids, the people");
+        removingReads.Commands.ShouldBe(ConvertedGateCommands + 2, "the gate's read, the ids, and the people");
+        removingReads.StatementsTouching(PersonTable).ShouldBe(2, "the ids, the people");
     }
 
     /// <summary>The member gate's answer for <paramref name="person"/> asking for <paramref name="room"/>, and every command it ran.</summary>

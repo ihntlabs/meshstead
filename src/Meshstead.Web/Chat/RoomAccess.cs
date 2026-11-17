@@ -38,9 +38,6 @@ internal static class RoomAccess
     /// <summary>The title of the 409 every write into an archived room answers (restore it first).</summary>
     public const string ArchivedTitle = "This room is archived";
 
-    /// <summary>The 409 for a write into an archived room.</summary>
-    public static IResult ArchivedRefusal() => Results.Problem(statusCode: StatusCodes.Status409Conflict, title: ArchivedTitle);
-
     public static async Task<Room?> MemberRoomAsync(this IQuerySession session, Guid roomId, Person caller, CancellationToken ct)
     {
         var room = await session.LoadAsync<Room>(roomId, ct);

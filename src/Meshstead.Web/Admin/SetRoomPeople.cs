@@ -1,9 +1,9 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
 
@@ -28,41 +28,42 @@ public static class SetRoomPeopleEndpoint
     public const string HandOnFirstTitle = "Hand this room to someone before you leave.";
 
     /// <summary>
-    /// The managed-room gate (<see cref="RoomAccess.ManagedAsync"/>): the owner or any admin (403 for another member, 404 for
-    /// anyone else and for a private room), then, only for a caller it allowed, the org's person ids, and the org's people
+    /// The managed-room gate (<see cref="RoomAccess.ManagedAsync(IQuerySession, Guid, Person, CancellationToken)"/>): the owner or any
+    /// admin (a 403 problem for another member, a 404 problem for anyone else and for a private room, each with the fixed RFC body),
+    /// then, only for a caller it allowed, the org's person ids, and the org's people
     /// when an admin who is not the owner removes an owner who is in the room. An owner who removes themselves is refused by
     /// <see cref="Validate"/>, so the people are not read for them. They are read, and then unused, when <see cref="Validate"/>
     /// goes on to refuse that same list: with the 400 (someone listed is not in the org) or the archived 409 (someone added
     /// to an archived room). Not reading them there would mean repeating those rules here. A refused caller is handed
-    /// <see cref="OrgPeople.None"/>.
+    /// <see cref="OrgPeople.None"/>. The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
     /// </summary>
-    public static async Task<(IResult, Room?, Person, OrgPeople)> LoadAsync(Guid roomId, RoomPeople people, ClaimsPrincipal user,
+    public static async Task<(ProblemDetails, Room?, OrgPeople)> LoadAsync(Guid roomId, RoomPeople people, [NotBody] Person caller,
         IQuerySession session, CancellationToken ct)
     {
-        var (result, room, caller) = await session.ManagedAsync(roomId, user, ct);
-        if (room is null) return (result, null, caller, OrgPeople.None);
+        var (problem, room) = await session.ManagedAsync(roomId, caller, ct);
+        if (room is null) return (problem, null, OrgPeople.None);
 
         var ids = await RoomRules.OrgPersonIdsAsync(session, room.OrgId, ct);
         if (room.Owner is not { } owner || owner == caller.Id || !room.People.Contains(owner) || people.Contains(owner))
-            return (result, room, caller, new OrgPeople(ids, null));
+            return (problem, room, new OrgPeople(ids, null));
 
         var everyone = await session.Query<Person>().Where(p => p.OrgId == room.OrgId).ToListAsync(ct);
-        return (result, room, caller, new OrgPeople(ids, everyone));
+        return (problem, room, new OrgPeople(ids, everyone));
     }
 
     /// <summary>
     /// After the gate, in this order: 400 when someone listed is not in the org; 409 when it would add anyone to an archived
-    /// room; 409 when the owner leaves themselves out.
+    /// room (<see cref="RoomAccess.ArchivedTitle"/>); 409 when the owner leaves themselves out (<see cref="HandOnFirstTitle"/>).
     /// </summary>
-    public static IResult Validate(RoomPeople people, [NotBody] Room room, [NotBody] Person caller, [NotBody] OrgPeople org)
+    public static ProblemDetails Validate(RoomPeople people, [NotBody] Room room, [NotBody] Person caller, [NotBody] OrgPeople org)
     {
         var next = people.Distinct().ToList();
-        if (RoomRules.CheckPeople(org.Ids, next) is { } problem) return Results.Problem(statusCode: 400, title: problem);
+        if (RoomRules.CheckPeople(org.Ids, next) is { } problem) return Refusals.BadRequest(problem);
 
-        if (next.Except(room.People).Any() && room.Archived) return RoomAccess.ArchivedRefusal();
+        if (next.Except(room.People).Any() && room.Archived) return Refusals.Conflict(RoomAccess.ArchivedTitle);
         if (room.Owner == caller.Id && room.People.Contains(caller.Id) && !next.Contains(caller.Id))
-            return Results.Problem(statusCode: 409, title: HandOnFirstTitle);
-        return WolverineContinue.Result();
+            return Refusals.Conflict(HandOnFirstTitle);
+        return WolverineContinue.NoProblems;
     }
 
     /// <summary>

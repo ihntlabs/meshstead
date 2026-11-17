@@ -1,7 +1,6 @@
-using System.Security.Claims;
-using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
@@ -41,14 +40,14 @@ public static class PutProviderEndpoint
 
     /// <summary>
     /// Saves a provider for the org, encrypting its key. The key is never echoed back: the answer is an
-    /// empty 204, and <c>GET /api/admin/provider-settings</c> shows only whether a key is set.
+    /// empty 204, and <c>GET /api/admin/provider-settings</c> shows only whether a key is set. The caller is the caller middleware's
+    /// (<c>[NotBody] Person caller</c>); the provider is stored in the endpoint's one commit (<see cref="Storage.Store{T}"/>).
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/providers/{name}"), EmptyResponse]
-    public static async Task Put(string name, PutProvider cmd, [Entity("name", Required = false)] StoredProvider? existing,
-        ClaimsPrincipal user, IDocumentSession session, ISecretProtector protector, TimeProvider clock, CancellationToken ct)
+    public static Store<StoredProvider> Put(string name, PutProvider cmd, [Entity("name", Required = false)] StoredProvider? existing,
+        [NotBody] Person caller, ISecretProtector protector, TimeProvider clock)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var provider = existing ?? new StoredProvider { Id = name };
         provider.OrgId = caller.OrgId;
         provider.Kind = cmd.Kind;
@@ -60,7 +59,7 @@ public static class PutProviderEndpoint
         }
         provider.UpdatedAt = clock.GetUtcNow();
         provider.UpdatedBy = caller.Id;
-        session.Store(provider);
+        return Storage.Store(provider);
     }
 
     /// <summary>The key to save, or null to keep the current one.</summary>
