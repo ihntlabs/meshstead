@@ -13,7 +13,10 @@ namespace Meshstead.Web.Chat;
 /// <summary>
 /// Pushes turn and message events to hub connections. Every send is computed per connection at
 /// send time: the connection's person must be a <em>current</em> member of the room, and for a
-/// message record must pass <see cref="VisibilityPolicy.CanSee"/>. Group membership alone is never
+/// message record must pass <see cref="VisibilityPolicy.CanSee"/>. A turn-scoped send (its bubble, a reset, its tool lines,
+/// its end, its failure) goes only to the turn's audience who are still in the room (<see cref="TurnContext.Audience"/>, the
+/// set the turn's prompt is read for): someone added while it runs sees nothing of it, an admin included, and sees the next
+/// turn as anyone does. Group membership alone is never
 /// trusted, so a removed person stops receiving even on an open connection. Every send except
 /// <see cref="Delta"/> reads the room afresh, so it stops at once. A streamed delta uses
 /// <see cref="RoomMembershipCache"/>, so it can lag removal by up to its <c>MaxAge</c> (1 s) after
@@ -21,9 +24,9 @@ namespace Meshstead.Web.Chat;
 /// </summary>
 public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry registry, IDocumentStore store, EngagementSettings engagement, TimeProvider clock, RoomMembershipCache membership) : ITurnNotifier
 {
-    /// <summary>A turn's bubble, to current room members. A listening turn's says so (<c>listening: true</c>); a named one's has no such field.</summary>
+    /// <summary>A turn's bubble, to its audience still in the room. A listening turn's says so (<c>listening: true</c>); a named one's has no such field.</summary>
     public Task TurnStarted(TurnContext ctx, bool listening = false) =>
-        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnStarted", listening
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, ctx.Audience.Contains, "turnStarted", listening
             ? new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value, listening = true }
             : new { turnId = ctx.Turn.Value, threadId = ctx.Thread.Value, agent = ctx.Agent.Value });
 
@@ -45,17 +48,17 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             await hub.Clients.Clients(recipients).SendAsync("turnDelta", new { turnId = ctx.Turn.Value, text });
     }
 
-    /// <summary>The step will be tried again: clients drop what it streamed so far.</summary>
+    /// <summary>The step will be tried again: clients drop what it streamed so far. To the turn's audience still in the room.</summary>
     public Task StepRetrying(TurnContext ctx) =>
-        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnReset", new { turnId = ctx.Turn.Value });
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, ctx.Audience.Contains, "turnReset", new { turnId = ctx.Turn.Value });
 
-    /// <summary>A tool call started. Sent to current room members only, like <see cref="TurnStarted"/>.</summary>
+    /// <summary>A tool call started. To the turn's audience still in the room, like <see cref="TurnStarted"/>.</summary>
     public Task ToolStarted(TurnContext ctx, string callId, string tool) =>
-        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "toolStarted", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, tool });
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, ctx.Audience.Contains, "toolStarted", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, tool });
 
-    /// <summary>A tool call finished. Carries how it ended, never its content (which has its own visibility).</summary>
+    /// <summary>A tool call finished. Carries how it ended, never its content (which has its own visibility). To the turn's audience still in the room.</summary>
     public Task ToolFinished(TurnContext ctx, string callId, ToolOutcome outcome) =>
-        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "toolFinished", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, outcome });
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, ctx.Audience.Contains, "toolFinished", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, outcome });
 
     /// <summary>
     /// A part (a shared file, or a skill's change) stored after its call's result. Computed per connection at send time: the
@@ -83,10 +86,14 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     private static bool IsSkillChange(TurnPartAdded part) =>
         part is { Kind: TurnPartKinds.SkillChange, KindVersion: TurnPartKinds.SkillChangeVersion };
 
+    /// <summary>The turn ended: clients drop its bubble. To the turn's audience still in the room.</summary>
     public Task TurnCompleted(TurnContext ctx) =>
-        SendAsync(ctx.Thread.Value, ctx.Room.Value, null, "turnCompleted", new { turnId = ctx.Turn.Value });
+        SendAsync(ctx.Thread.Value, ctx.Room.Value, ctx.Audience.Contains, "turnCompleted", new { turnId = ctx.Turn.Value });
 
-    /// <summary>Everyone gets the plain message; admins also get the provider's own error, to fix it.</summary>
+    /// <summary>
+    /// The turn's audience still in the room gets the plain message; the admins among them also get the provider's own error, to
+    /// fix it. An admin added while the turn ran is not in its audience and gets neither.
+    /// </summary>
     public async Task TurnFailed(TurnContext ctx, string userMessage, string detail)
     {
         HashSet<PersonId> admins;
@@ -98,9 +105,9 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
                 .Select(id => new PersonId(id))
                 .ToHashSet();
 
-        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => !admins.Contains(p), "turnFailed",
+        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => ctx.Audience.Contains(p) && !admins.Contains(p), "turnFailed",
             new { turnId = ctx.Turn.Value, message = userMessage });
-        await SendAsync(ctx.Thread.Value, ctx.Room.Value, admins.Contains, "turnFailed",
+        await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => ctx.Audience.Contains(p) && admins.Contains(p), "turnFailed",
             new { turnId = ctx.Turn.Value, message = userMessage, detail });
     }
 

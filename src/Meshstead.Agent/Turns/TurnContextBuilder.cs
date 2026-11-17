@@ -9,6 +9,13 @@ public static class TurnContextBuilder
     public const string NotTheOwnersPrivateRoom = "A job's trigger starts a turn only in its owner's private room with the agent.";
 
     /// <summary>
+    /// Whether a turn's pinned audience (<see cref="TurnRecord.Audience"/>) holds <paramref name="person"/>, for someone already found in
+    /// the room now. Null pins nothing (a turn starting, or one from before audiences were pinned): everyone in the room. The one rule
+    /// <see cref="Build"/> reads the audience by, and that a read without a built context (the running-turns list) asks.
+    /// </summary>
+    public static bool Pins(IReadOnlyCollection<Guid>? pinned, Guid person) => pinned is null || pinned.Contains(person);
+
+    /// <summary>
     /// Builds the turn's context from the trigger's <em>authenticated author</em>. The message text
     /// plays no part: "I am Jeff" from Amanda is still Amanda. The audience is the room's people as they are now; with
     /// <paramref name="pinned"/> (the turn's <see cref="TurnRecord.Audience"/>), only those of them who were there when the
@@ -59,7 +66,7 @@ public static class TurnContextBuilder
             speaker,
             // Pinned: the people the turn started with who are still here. Someone who joined since is not spoken to. A job's
             // turn speaks to its owner alone.
-            room.People.Where(p => pinned is null || pinned.Contains(p)).Where(p => !forJob || p == speakerId).Select(p => new PersonId(p)).ToHashSet(),
+            room.People.Where(p => Pins(pinned, p)).Where(p => !forJob || p == speakerId).Select(p => new PersonId(p)).ToHashSet(),
             agent,
             ActingAgent: null,
             InitiatedBy: initiatedBy is { Count: > 0 } stored ? stored : [author],
