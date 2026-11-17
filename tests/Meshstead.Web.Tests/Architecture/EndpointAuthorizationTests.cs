@@ -58,6 +58,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
 
         ["DELETE /api/admin/providers/{name}"] = Audience.AdminPolicy,
         ["DELETE /api/admin/standing-approvals/{handle}"] = Audience.AdminPolicy,
+        ["GET /api/admin/jobs"] = Audience.AdminPolicy,
         ["GET /api/admin/org-audit"] = Audience.AdminPolicy,
         ["GET /api/admin/provider-settings"] = Audience.AdminPolicy,
         ["GET /api/admin/providers"] = Audience.AdminPolicy,

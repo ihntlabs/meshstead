@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Activity } from '@lucide/vue'
+import { Activity, CalendarClock } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed } from 'vue'
 import { toast } from 'vue-sonner'
@@ -11,7 +11,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { listUsage, type UsageRow } from '../api'
+import { Badge } from '@/shared/ui/badge'
+import { lastRunLine, statePill, when } from '@/features/settings/jobWords'
+import { type AdminJob, listAdminJobs, listAgents, listUsage, type UsageRow } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
 // The server's answer. When a refetch fails, the stale table stays and the error line above it says why.
@@ -31,6 +33,14 @@ const saveJobsPaused = useMutation({
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The setting was not saved.'),
 })
+
+// Every job in the org: its operating facts, never what it is. Under `keys.jobs.root()`, so the switch above refreshes it too.
+const jobs = useQuery({ queryKey: keys.jobs.admin(), queryFn: listAdminJobs })
+const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
+const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === id)?.displayName ?? id
+const jobsError = computed(() => (jobs.error.value ? (jobs.error.value instanceof ApiError ? jobs.error.value.message : 'The jobs could not be loaded.') : null))
+/** What the next-run column says: the time in the job's zone while it is on, "Running now." during a run, a dash when none is coming. */
+const nextRun = (j: AdminJob) => (j.state !== 'on' ? '—' : j.running ? 'Running now.' : j.nextRunAt ? when(j.nextRunAt, j.timeZone) : '—')
 
 const error = computed(() => (usage.error.value ? (usage.error.value instanceof ApiError ? usage.error.value.message : 'It could not be loaded.') : null))
 
@@ -60,6 +70,57 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
           <Checkbox :model-value="jobsPaused" :disabled="saveJobsPaused.isPending.value" @update:model-value="(v) => saveJobsPaused.mutate(v === true)" />
           Pause all scheduled jobs
         </label>
+      </CardContent>
+    </Card>
+    <Card data-jobs-table>
+      <CardHeader>
+        <CardTitle>Jobs</CardTitle>
+        <CardDescription>
+          Every job in the organization: whose it is, its agent, when it runs and how its last run went, and the tokens it used today. What a job does stays with its owner. Pausing a job tells its owner, who can turn it back on. To stop every job, use the switch above.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <p v-if="jobsError && !jobs.data.value" data-jobs-error role="alert" class="flex flex-wrap items-center gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
+          The jobs could not be loaded.
+          <Button type="button" variant="outline" size="sm" @click="jobs.refetch()">Try again</Button>
+        </p>
+        <div v-else-if="jobs.isPending.value" class="flex flex-col gap-3" aria-busy="true" aria-label="Loading jobs">
+          <Skeleton v-for="n in 3" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
+        </div>
+        <Empty v-else-if="jobs.data.value && !jobs.data.value.length" data-jobs-empty class="rounded-2xl border border-solid bg-card py-10">
+          <EmptyHeader>
+            <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><CalendarClock class="size-5" /></EmptyMedia>
+            <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No jobs yet.</EmptyTitle>
+            <EmptyDescription class="text-muted-foreground">When someone sets up a scheduled job, it is listed here.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+        <!-- Wide rows scroll sideways inside the card on a phone, rather than squeezing. -->
+        <div v-else-if="jobs.data.value" class="overflow-x-auto rounded-2xl border bg-card shadow-soft" tabindex="0" role="region" aria-label="Jobs of the organization">
+          <table class="w-full min-w-[56rem] border-collapse text-sm tabular-nums">
+            <thead>
+              <tr class="border-b bg-muted/60 text-left text-muted-foreground">
+                <th scope="col" class="px-4 py-2.5 font-semibold">Owner</th>
+                <th scope="col" class="px-4 py-2.5 font-semibold">Agent</th>
+                <th scope="col" class="px-4 py-2.5 font-semibold">State</th>
+                <th scope="col" class="px-4 py-2.5 font-semibold">Schedule</th>
+                <th scope="col" class="px-4 py-2.5 font-semibold">Next run</th>
+                <th scope="col" class="px-4 py-2.5 font-semibold">Last run</th>
+                <th scope="col" class="px-4 py-2.5 text-right font-semibold">Tokens today</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="j in jobs.data.value" :key="j.id" :data-job-row="j.id" class="border-b transition-colors hover:bg-muted/40">
+                <td class="px-4 py-2.5 font-semibold">{{ j.ownerName }}</td>
+                <td class="px-4 py-2.5">{{ agentName(j.agent) }}</td>
+                <td class="px-4 py-2.5"><Badge data-pill :variant="statePill(j.state, j.running).variant">{{ statePill(j.state, j.running).label }}</Badge></td>
+                <td class="px-4 py-2.5">{{ j.schedule }}</td>
+                <td data-next class="px-4 py-2.5 whitespace-nowrap">{{ nextRun(j) }}</td>
+                <td data-last class="px-4 py-2.5 text-muted-foreground">{{ j.last ? lastRunLine(j.last, j.timeZone) : "It hasn't run yet." }}</td>
+                <td class="px-4 py-2.5 text-right">{{ fmt(j.tokensToday) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </CardContent>
     </Card>
     <div v-if="usage.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading usage">

@@ -24,6 +24,14 @@ public static class JobStore
         return job is not null && job.Owner == owner && job.OrgId == org ? job : null;
     }
 
+    /// <summary>
+    /// Every job in the org, in no particular order. For an admin's view of the org's jobs only (<c>GET /api/admin/jobs</c>, which
+    /// shows each job's operating facts and none of its content); a person's own request goes through <see cref="OwnedAsync"/> or
+    /// <see cref="MineAsync"/>. It reads the org's jobs whole, as the org's own size allows: there is no index on the org for it.
+    /// </summary>
+    public static async Task<IReadOnlyList<Job>> InOrgAsync(IQuerySession session, Guid org, CancellationToken ct) =>
+        await session.Query<Job>().Where(j => j.OrgId == org).ToListAsync(ct);
+
     /// <summary>The owner's jobs in the org, by name (by character value, in code: a database collation or the culture would order differently).</summary>
     public static async Task<IReadOnlyList<Job>> MineAsync(IQuerySession session, Guid owner, Guid org, CancellationToken ct)
     {

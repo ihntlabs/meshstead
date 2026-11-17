@@ -28,6 +28,28 @@ export const updateAgent = (id: string, input: AgentInput) => api(`/api/agents/$
 export type UsageRow = { day: string; agent: string; provider: string; model: string; calls: number; inputTokens: number; outputTokens: number; cachedInputTokens: number }
 export const listUsage = (days = 30) => api<UsageRow[]>(`/api/admin/usage?days=${days}`)
 
+/**
+ * One job as the admin's table shows it: its operating facts, never what it is (no name, instruction or check). `id` is the job's own
+ * id, `agent` the agent's id, `schedule` the schedule in words and `last` how its last run ended, with no reason.
+ */
+export type AdminJob = {
+  id: string
+  owner: string
+  ownerName: string
+  agent: string
+  state: 'on' | 'paused' | 'done'
+  running: boolean
+  schedule: string
+  /** The zone the schedule is in (an IANA id): the table shows the job's times in it. */
+  timeZone: string
+  nextRunAt: string | null
+  last: { outcome: 'posted' | 'nothing-new' | 'failed' | 'over-budget'; ranAt: string; lateSeconds: number } | null
+  tokensToday: number
+  canPause: boolean
+}
+/** Every job in the org, most tokens today first. */
+export const listAdminJobs = () => api<AdminJob[]>('/api/admin/jobs')
+
 /** A starter soul template: its picker lines and the soul text it fills into the persona field. */
 export type SoulTemplate = { id: string; title: string; summary: string; suggestedTools: string[]; soul: string }
 export const listSoulTemplates = () => api<SoulTemplate[]>('/api/admin/soul-templates')
