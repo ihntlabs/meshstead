@@ -9,7 +9,7 @@ namespace Meshstead.Web.Tests.Api;
 /// <summary>
 /// The running turns of a chat, read back from the server (<c>GET /api/threads/{id}/turns/running</c>): who is working, on which
 /// tool, at which step, since when. The pure half is <see cref="RunningTurnView.For"/>; the host half reads the route. The
-/// line shows a tool's name and never its arguments, and only to people in the room.
+/// line shows a tool's name and never its arguments, and only to the people the turn speaks to who are in the room.
 /// </summary>
 [Collection("meshstead")]
 public class RunningTurnsTests(MeshsteadFixture f) : IAsyncLifetime
@@ -201,6 +201,28 @@ public class RunningTurnsTests(MeshsteadFixture f) : IAsyncLifetime
         (await RunningAsync(fam.Amanda, fam.GThread)).ShouldBeEmpty("the turn ended, so the line goes");
     }
 
+    /// <summary>
+    /// A turn's line is for its audience (authority slice 1, Task 5), as its hub events are: someone added to the room while it runs
+    /// is shown no bubble and no tool for it by a reload either, and so is left with no bubble that its end, which they are not
+    /// sent, would have to clear.
+    /// </summary>
+    [Fact]
+    public async Task a_person_added_while_a_turn_runs_is_not_shown_it_running()
+    {
+        var fam = await FamilyAsync();
+        var added = (await f.AddPersonAsync(fam.Jeff, "Second admin", Meshstead.Orgs.OrgRole.Admin)).PersonId;
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "held_tool", "{}")]));
+        f.Model.Reply = _ => "all done";
+        await PostAsync(fam.Jeff, fam.GThread, "@jules run it");
+        await f.Tools.Held.Gate.WaitForStartsAsync(1);
+
+        await f.SetRoomPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, added);
+
+        // Control: someone the turn speaks to, who is not its speaker, still sees the line.
+        (await RunningAsync(fam.Amanda, fam.GThread)).ShouldHaveSingleItem().Tool.ShouldBe("held_tool");
+        (await RunningAsync(added, fam.GThread)).ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task a_parked_turn_is_listed()
     {
@@ -211,7 +233,7 @@ public class RunningTurnsTests(MeshsteadFixture f) : IAsyncLifetime
         var asked = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalRequested>().Single();
         (await RecordAsync(asked.TurnId)).Status.ShouldBe(TurnStatus.AwaitingApproval);
 
-        // Jeff is not the asker: any current member of the room sees the line.
+        // Jeff is not the asker: anyone the turn speaks to sees the line.
         var running = (await RunningAsync(fam.Jeff, fam.GThread)).ShouldHaveSingleItem();
 
         (running.TurnId, running.Agent, running.Tool, running.Step).ShouldBe((asked.TurnId, "jules", null, 1));

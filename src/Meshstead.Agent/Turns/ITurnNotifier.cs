@@ -16,8 +16,8 @@ public interface ITurnNotifier
     Task MessagePosted(MessageRecord record);
     Task TurnCompleted(TurnContext ctx);
     /// <summary>
-    /// Every failure's plain <paramref name="userMessage"/> goes to everyone; <paramref name="detail"/> is the provider's own
-    /// error, and only admins may receive it. A client shows the failure only for a turn it shows a bubble for.
+    /// Every failure's plain <paramref name="userMessage"/> goes to the turn's audience; <paramref name="detail"/> is the provider's own
+    /// error, and only the admins among them may receive it. A client shows the failure only for a turn it shows a bubble for.
     /// </summary>
     Task TurnFailed(TurnContext ctx, string userMessage, string detail);
     /// <summary>A step's model call failed and will be tried again: whatever it streamed so far is void.</summary>

@@ -8,7 +8,7 @@ using Wolverine.Http;
 namespace Meshstead.Web.Chat;
 
 /// <summary>
-/// One running turn as every current member of the room sees it: who is working, whether it is a listening turn, since when,
+/// One running turn as the people it speaks to see it: who is working, whether it is a listening turn, since when,
 /// at which step, and on which tool. Nothing else: no arguments, no words, no audience, no result. <see cref="Tool"/> is the
 /// latest open call that is not waiting for approval (by step, then position), or null (a parked turn has none).
 /// </summary>
@@ -50,18 +50,31 @@ public static class ListRunningTurnsEndpoint
         session.MemberOfThreadAsync(threadId, caller, ct);
 
     /// <summary>
-    /// The chat's running turns, oldest first, for anyone in its room now: the turn holding the chat and the turns parked on a
+    /// The chat's running turns, oldest first, that speak to the caller: the turn holding the chat and the turns parked on a
     /// card, each read from its <see cref="TurnRecord"/> and judged by <see cref="RunningTurnView.For"/>. Never arguments (the
     /// cards carry those, for the people who may see a card), never words. A 404 problem (from <see cref="LoadAsync"/>) unless the
     /// caller is in the room. The chat is the gate's own read (plan 2026-11-16-idiom-cleanup-2, Task 1.2): it is not read again.
+    /// <para>
+    /// A turn is listed only to its audience (<see cref="SpeaksTo"/>), as its hub events are sent (<c>HubTurnNotifier</c>): someone
+    /// added to the room while it runs is shown no bubble and no tool for it, and so is left with no bubble that its end, which
+    /// they are not sent, would have to clear.
+    /// </para>
     /// </summary>
     [WolverineGet("/api/threads/{threadId}/turns/running")]
-    public static async Task<IReadOnlyList<RunningTurnView>> Get([NotBody] ConversationThread thread, IQuerySession session, TurnSettings settings,
-        TimeProvider clock, CancellationToken ct)
+    public static async Task<IReadOnlyList<RunningTurnView>> Get([NotBody] ConversationThread thread, [NotBody] Person caller, IQuerySession session,
+        TurnSettings settings, TimeProvider clock, CancellationToken ct)
     {
         var ids = (thread.ActiveTurn is { } active ? new[] { active } : []).Concat(thread.PendingApprovals.Values.Select(a => a.TurnId)).Distinct().ToList();
         if (ids.Count == 0) return [];
         var now = clock.GetUtcNow();
-        return RunningTurnView.Running(await session.LoadManyAsync<TurnRecord>(ct, ids), settings, now);
+        var records = await session.LoadManyAsync<TurnRecord>(ct, ids);
+        return RunningTurnView.Running(records.Where(r => SpeaksTo(r, caller.Id)), settings, now);
     }
+
+    /// <summary>
+    /// Whether the turn's audience holds <paramref name="person"/>, who the gate has already found in the room now: the audience
+    /// pinned when it started (<see cref="TurnRecord.Audience"/>), read as <c>TurnContextBuilder.Build</c> reads it for the turn's
+    /// prompt (the pinned people still in the room; nothing pinned, a turn from before pinning, is the room's people now).
+    /// </summary>
+    private static bool SpeaksTo(TurnRecord record, Guid person) => record.Audience is not { } pinned || pinned.Contains(person);
 }
