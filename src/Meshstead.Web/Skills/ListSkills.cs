@@ -27,7 +27,7 @@ public static class ListSkillsEndpoint
         return (WolverineContinue.NoProblems, await SkillStore.ListForViewerAsync(session, bundled, new AgentId(agent.Id), caller, ct));
     }
 
-    /// <summary>The agent's skills the caller may see, by name; for an admin, how many more sit in places they are not in; the bundled ones.</summary>
+    /// <summary>The agent's skills the caller may see, by name; for an admin, how many more sit in rooms of the org that they may not see (0 for anyone else); the bundled ones.</summary>
     // A read: the optional [Entity] load of the agent would otherwise make the chain transactional (AutoApplyTransactions treats it as a
     // persistence dependency), so it would commit its session and flush the outbox (skill wolverine-http-fundamentals, "QUERY and
     // transactional middleware": a read made transactional is "a footgun to avoid").

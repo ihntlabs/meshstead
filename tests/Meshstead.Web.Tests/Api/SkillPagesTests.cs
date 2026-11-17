@@ -131,7 +131,7 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         Names((await ListAsync(w.MemberB)).GetProperty("skills")).ShouldBe(["agent-steps", "b-private-steps", "b-room-steps", "shared-steps"]);
     }
 
-    // What the three admin-total tests share: member A's room (with member B and a second admin in it; the first admin is not), two
+    // What the two admin-total tests share: member A's room (with member B and a second admin in it; the first admin is not), two
     // skills in it, one in member B's private chats, and one in a room being deleted.
     private sealed record Outside(SkillWorld World, Guid Room, Guid Going, Guid OtherAdmin, Skill One, Skill Two);
 
@@ -141,8 +141,7 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         var otherAdmin = (await f.AddPersonAsync(w.Admin, "Other admin", OrgRole.Admin)).PersonId;
         var room = await f.CreateSharedRoomAsync(w.MemberA, "Members' room", [w.MemberB, otherAdmin], [Agent]);
         var one = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "quokka-ledger", "1. Open the walnut vault.", description: "tangerine lighthouse");
-        var two = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "otter-ledger", "1. Climb to the hazel attic.", description: "copper kettle",
-            createdAt: DateTimeOffset.UtcNow.AddMinutes(-5));
+        var two = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "otter-ledger", "1. Climb to the hazel attic.", description: "copper kettle");
         await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateB), "b-private-steps", "1. Down to the pecan cellar.", privateTo: w.MemberB);
         // A room being deleted: what it kept is counted nowhere.
         var going = await f.CreateSharedRoomAsync(w.MemberA, "Going room", [w.MemberB], [Agent]);
@@ -190,6 +189,8 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         inside.GetProperty("hiddenCount").GetInt32().ShouldBe(1);
         // A member is never told even that much: member A is in the room and not in member B's private chats.
         (await ListAsync(o.World.MemberA)).GetProperty("hiddenCount").GetInt32().ShouldBe(0);
+        // Nor is a guest (the route is open to any person of the org): the guest is in none of the rooms.
+        (await ListAsync(o.World.Guest)).GetProperty("hiddenCount").GetInt32().ShouldBe(0, "nor is a guest");
     }
 
     [Fact]
@@ -201,6 +202,8 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         await f.TagRuleAsync(w.Admin, "secret", w.MemberA);
         await f.SeedSkillAsync(w.Org, Agent, ReachOf(adminsRoom), "hush-steps", "1. Hush.", description: "quiet lantern", tags: ["secret"]);
         await f.SeedSkillAsync(w.Org, Agent, ReachOf(adminsRoom), "open-steps", "1. Open.");
+        // The agent's own skill the rule hides is not counted: only skills of rooms are.
+        await f.SeedSkillAsync(w.Org, Agent, "agent", "hush-own-steps", "1. Hush.", description: "quiet harbour", tags: ["secret"]);
 
         var list = await GetAsync(w.Admin, $"/api/agents/{Agent}/skills");
 
@@ -209,6 +212,8 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         list.Json.GetProperty("hiddenCount").GetInt32().ShouldBe(1);
         list.Body.ShouldNotContain("hush-steps");
         list.Body.ShouldNotContain("quiet lantern");
+        list.Body.ShouldNotContain("hush-own-steps");
+        list.Body.ShouldNotContain("quiet harbour");
         // A member off the rule in the same room is told nothing of it.
         var b = await f.CreateSharedRoomAsync(w.Admin, "B's room", [w.MemberB], [Agent]);
         await f.SeedSkillAsync(w.Org, Agent, ReachOf(b), "b-hush-steps", "1. Hush.", tags: ["secret"]);

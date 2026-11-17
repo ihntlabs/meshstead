@@ -16,7 +16,7 @@ public sealed record SkillRow(Guid Id, string Name, string Description, string R
 /// <summary>A skill shipped with Meshstead: its name and description (no page of its own).</summary>
 public sealed record BundledRow(string Name, string Description);
 
-/// <summary>An agent's Skills list as the reader may see it: <see cref="HiddenCount"/> is, for an admin, how many skills sit in places they are not in (0 for a member).</summary>
+/// <summary>An agent's Skills list as the reader may see it: <see cref="HiddenCount"/> is how many live skills of the agent sit in rooms of the org that the reader may not see (0 for anyone but an admin).</summary>
 public sealed record SkillsView(IReadOnlyList<SkillRow> Skills, int HiddenCount, IReadOnlyList<BundledRow> Bundled);
 
 /// <summary>
