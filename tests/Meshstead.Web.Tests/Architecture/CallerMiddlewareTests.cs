@@ -287,6 +287,7 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/agents",                                 // ListAgentsEndpoint
         "GET /api/agents/{id}/platform-prompt",            // AgentPlatformPromptEndpoint
         "GET /api/people",                                 // ListPeopleEndpoint
+        "POST /api/admin/jobs/{jobId}/pause",              // AdminPauseJobEndpoint
         "POST /api/agents",                                // CreateAgentEndpoint
         "POST /api/people",                                // CreatePersonEndpoint
         "POST /api/people/{id}/invite",                    // ReissueInviteEndpoint

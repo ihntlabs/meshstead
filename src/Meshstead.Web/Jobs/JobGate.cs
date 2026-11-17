@@ -12,6 +12,10 @@ namespace Meshstead.Web.Jobs;
 /// org's and an id that is not there are all <see cref="Refusals.NotFound"/>, the same bytes, so the answer never says that a job
 /// exists. A guest has no jobs (a job whose owner became one is paused by its next run), so they get <see cref="Refusals.Forbidden"/>
 /// before anything is read.
+/// <para>
+/// An admin's routes for jobs are <c>Web/Admin/AdminJobs.cs</c> (the table, with each job's id) and <c>Web/Admin/AdminPauseJob.cs</c>
+/// (pause only). The owner's routes here stay the owner's alone whatever id they are given, one read off the admin's table included.
+/// </para>
 /// </summary>
 public static class JobGate
 {

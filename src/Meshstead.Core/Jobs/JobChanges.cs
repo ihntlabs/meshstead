@@ -10,6 +10,13 @@ public static class JobChanges
     /// <summary>What <see cref="Resume"/> says to a paused one-shot whose time has passed. The Jobs page shows it as it is, from the row.</summary>
     public const string TimePassed = "It can't be resumed because its time has already passed. Make a new job to run it again.";
 
+    /// <summary>
+    /// Why a job is off when an admin paused it (<c>POST /api/admin/jobs/{jobId}/pause</c>), shown to its owner on the Jobs page. It is the
+    /// only way an admin's pause differs from an owner's, besides who is in <see cref="Job.PausedBy"/>: nothing decides by it, and
+    /// <see cref="Resume"/> clears it as it clears any pause, so the owner can resume at once.
+    /// </summary>
+    public const string PausedByAdmin = "Paused by an admin.";
+
     /// <summary>Turns an on job off. <paramref name="by"/> is the person, or null when the system pauses it (the owner left).</summary>
     public static (Job? Job, string? Refusal) Pause(Job job, Guid? by, string why)
     {

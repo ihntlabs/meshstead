@@ -32,6 +32,12 @@ public static class JobIds
     /// <summary>A notice a run posts about itself (<paramref name="kind"/> names which), so a retried write posts the same one.</summary>
     public static Guid NoticeId(Guid runId, string kind) => Derive($"job-notice:{runId:N}:{kind}");
 
+    /// <summary>
+    /// The notice an admin's pause of a job posts to its owner, by the job and when it was paused: a redelivered or retried message finds
+    /// the notice it already posted, and a later pause posts its own.
+    /// </summary>
+    public static Guid AdminPauseNoticeId(Guid jobId, DateTimeOffset at) => Derive($"job-admin-pause:{jobId:N}:{at.UtcTicks}");
+
     private static Guid Derive(string name)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:{name}"));

@@ -31,6 +31,14 @@ public sealed record RunJob(Guid JobId, Guid RunId) : IJobMessage;
 [MessageIdentity("meshstead.job.run-ended.v1")]
 public sealed record JobRunEnded(Guid JobId, Guid TurnId, string Ending, Guid? MessageId = null) : IJobMessage;
 
+/// <summary>
+/// An admin paused a job of another person's (<c>POST /api/admin/jobs/{jobId}/pause</c>, cascaded in the commit that paused it):
+/// <paramref name="By"/> is the admin and <paramref name="At"/> when. Its handler tells the job's owner in their Briefs &amp; alerts chat,
+/// while the job is still paused by that admin.
+/// </summary>
+[MessageIdentity("meshstead.job.paused-by-admin.v1")]
+public sealed record JobPausedByAdmin(Guid JobId, Guid By, DateTimeOffset At) : IJobMessage;
+
 /// <summary>How a job's turn ended, as <see cref="JobRunEnded.Ending"/> says it.</summary>
 public static class JobEndings
 {

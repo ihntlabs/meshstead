@@ -1265,7 +1265,8 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
     public void the_job_messages_run_on_the_jobs_queue()
     {
         var runtime = f.Host.GetRuntime();
-        foreach (var message in new object[] { new ClaimJob(Guid.NewGuid()), new RunJob(Guid.NewGuid(), Guid.NewGuid()), new JobRunEnded(Guid.NewGuid(), Guid.NewGuid(), JobEndings.Completed) })
+        foreach (var message in new object[] { new ClaimJob(Guid.NewGuid()), new RunJob(Guid.NewGuid(), Guid.NewGuid()), new JobRunEnded(Guid.NewGuid(), Guid.NewGuid(), JobEndings.Completed),
+                     new JobPausedByAdmin(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UnixEpoch) })
             runtime.RoutingFor(message.GetType()).RouteForPublish(message, null).ShouldHaveSingleItem().Destination!.ToString().ShouldBe("local://jobs/");
         // Durable, so a claimed run survives a restart; four at a time.
         var queue = runtime.Endpoints.EndpointFor(new Uri("local://jobs/")).ShouldNotBeNull();

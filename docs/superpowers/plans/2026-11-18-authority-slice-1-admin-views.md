@@ -625,6 +625,8 @@ Starts after Tasks 3 and 7 have merged.
 | Toast after a pause of the admin's own job | Paused. |
 | Toast after a 409 | It couldn't be paused just now: it may have just started a run, or already be paused. The list now shows where it stands. |
 | Toast after a 404 | That job is no longer there. The list has been updated. |
+| Toast after any other failed pause (Task 7) | The server's own sentence, or, with none: It could not be paused. |
+| Header of the Jobs card's last column (Task 7, the house pattern: the action's name, as "Take back" on Always allowed) | Pause |
 | Empty state | No jobs yet. / When someone sets up a scheduled job, it is listed here. |
 | Read failure | The jobs could not be loaded. [Try again] |
 | Admin's room chat line | Started {date}, {time} |
