@@ -787,10 +787,12 @@ run used nomap; D1's layer build uses the default mapping (C6.2).
 - **Q2. The 7-day deletion grace** (dev settled 10, "live use") is reversed by C5.1: archive is the reversible path,
   delete is immediate, the download guard stops at 2 GiB, and after a delete the only way back is the nightly
   backup, which is optional, for its 14 nights. Default: accept, with C5.1's wording.
+  **Decided by Jeff, 2026-11-17: accepted** ("I think this is probably okay").
 - **Q3. Servers keep the way out open** (C2.3): in a dev room with a running server, the network stays open between
   commands for up to the idle period, and up to the maximum age under a polled preview. Egress accepted a reverse
   shell "while a command runs". Default: accept as the owner's dial, with the line added to egress's accepted list
   and to the shared-room acknowledgement.
+  **Decided by Jeff, 2026-11-17: yes**, declared dev servers count as "in flight".
 - **Q4. The dedicated filesystem.** Dev owner decision 2 says a dedicated sandbox filesystem "now" (dev 483); this
   document makes it H6, a deployment choice, and every slice only warns. **Decided (default; Jeff can override):**
   the first dev slice may run on storage that shares Postgres's filesystem, with a warning, because the risk is the
