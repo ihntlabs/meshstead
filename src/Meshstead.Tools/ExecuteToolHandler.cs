@@ -42,8 +42,9 @@ public static class ExecuteToolHandler
         {
             // Its visibility was decided once, with its artifact's: never worked out again.
             Final final => final.Reply,
-            // An answer given before the tool ran (a refusal, a failed need, a late start, an earlier run's) still carries what its
-            // tool declares; one for a tool that is not registered carries nothing.
+            // Every answer that is not final carries what its tool declares, whatever the outcome: one given before the tool ran (a
+            // refusal, a failed need, a late start), an earlier run's, and one for a tool that stopped, timed out or threw. One for a
+            // tool that is not registered carries nothing.
             ToolExecuted done => await FinalAsync(registry.TryGet(cmd.Call.Tool, out var tool) ? Stamped(done, tool.Definition, null) : done,
                 cmd, scopes, logger, ct),
             _ => answer,
@@ -54,8 +55,9 @@ public static class ExecuteToolHandler
     /// <paramref name="reply"/> marked as from outside (<see cref="ToolExecuted.Outside"/>) when its tool declares outside content
     /// (<see cref="ToolDefinition.BringsOutsideContent"/>, whatever the outcome) or <paramref name="result"/> says it came from outside
     /// (<see cref="ToolResult.FromOutside"/>). The one definition of a result from outside. It only ever adds the mark, so stamping a
-    /// reply twice changes nothing. Every answer of <see cref="InvokeAsync"/> goes through it before a write's run stores it, so a
-    /// redelivery answered from that run carries the mark too.
+    /// reply twice changes nothing. <see cref="Handle"/> stamps the definition's arm on every answer that is not final; the result's
+    /// arm is stamped inside <see cref="InvokeAsync"/>, on its two returns that have a result, before a write's run stores the answer,
+    /// so a redelivery answered from that run carries the mark too.
     /// </summary>
     private static ToolExecuted Stamped(ToolExecuted reply, ToolDefinition def, ToolResult? result) =>
         reply with { Outside = reply.Outside || def.BringsOutsideContent || result?.FromOutside == true };
@@ -251,7 +253,7 @@ public static class ExecuteToolHandler
             var content = def.Effect == ToolEffect.Read
                 ? $"{def.Name} was stopped before it finished."
                 : UncertainText(def.Name);
-            return (Stamped(Reply(cmd, ToolOutcome.Failed, content, room), def, null), running, false);
+            return (Reply(cmd, ToolOutcome.Failed, content, room), running, false);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
@@ -260,21 +262,21 @@ public static class ExecuteToolHandler
             var content = def.Effect == ToolEffect.Read
                 ? $"{def.Name} did not finish within {seconds} seconds."
                 : $"{def.Name} did not finish within {seconds} seconds and may still have made its change. Check before trying again.";
-            return (Stamped(Reply(cmd, ToolOutcome.Failed, content, room), def, null), running, false);
+            return (Reply(cmd, ToolOutcome.Failed, content, room), running, false);
         }
         catch (Exception e)
         {
             logger.LogWarning(e, "Tool {Tool} failed on call {CallId} for turn {TurnId}", def.Name, cmd.Call.CallId, cmd.TurnId);
-            return (Stamped(Reply(cmd, ToolOutcome.Failed, Cut(e.Message, MaxErrorChars), room), def, null), running, false);
+            return (Reply(cmd, ToolOutcome.Failed, Cut(e.Message, MaxErrorChars), room), running, false);
         }
 
         if (result is null)
-            return (Stamped(Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave no result.", room), def, null), running, false);
+            return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave no result.", room), running, false);
         if (result.Visibility is null)
         {
             // Nobody may be shown what it made: its files go with it.
             await ToolOutputChecks.DiscardAsync(result.Outputs, cmd, services);
-            return (Stamped(Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave a result without saying who may see it.", room), def, null), running, false);
+            return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave a result without saying who may see it.", room), running, false);
         }
 
         // What it shows besides its text, checked here; only a result that succeeded shows anything. What wasn't shown is
@@ -302,11 +304,13 @@ public static class ExecuteToolHandler
         var text = result.Content ?? "";
         if (notes.Length > 0)
             text = text + "\n" + notes;
+        // Only the two returns with a result are stamped here: Handle stamps the definition's arm on every other answer, which is not final.
         if (text.Length <= settings.MaxResultChars)
             return (Stamped(Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, def, result), running, false);
 
         // Too long for the prompt: cut, and kept whole as an artifact. Still through Reply, so it carries what the turn had read, and
-        // stamped before SpillAsync makes its final copy, so the answer a write's run stores is marked.
+        // stamped before SpillAsync makes its final copy: the answer is final, so Handle does not stamp it again, and a write's run
+        // stores it marked.
         var cut = Stamped(Reply(cmd, result.Outcome, Cut(text, settings.MaxResultChars) + "\n" + CutNotice(settings, null), result.Visibility, truncated: true)
             with { Parts = shown }, def, result);
         return (await SpillAsync(cut, text, cmd, ctx, services, scopes, settings, clock, logger, ct), running, true);

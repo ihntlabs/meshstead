@@ -39,8 +39,30 @@ public class OutsideMarkTests
 
         thread.Apply(Completed(outside: true, T0.AddMinutes(1)));
         thread.Apply(Completed(outside: true, T0.AddMinutes(2), "c2"));
-
         (thread.ReadOutsideAt, thread.ReadOutside).ShouldBe(((DateTimeOffset?)T0.AddMinutes(1), true));
+
+        // A later clean result does not clear it: a mark only ever appears.
+        thread.Apply(Completed(outside: false, T0.AddMinutes(3), "c3"));
+        (thread.ReadOutsideAt, thread.ReadOutside).ShouldBe(((DateTimeOffset?)T0.AddMinutes(1), true));
+    }
+
+    /// <summary>
+    /// A step the reader silences (<see cref="StepWithholding"/>: its source tags are withheld from the audience, which has no exemption
+    /// for the turn being decided) keeps whether its results came from outside, so this reply's own reading still counts them.
+    /// </summary>
+    [Fact]
+    public void a_silenced_step_keeps_whether_its_results_came_from_outside()
+    {
+        var step = new TurnStepRecord
+        {
+            Id = "t:1", TurnId = Guid.NewGuid(), Step = 1, Agent = "helper", Text = "said",
+            Calls = [new StepCall { CallId = "c1", Tool = "t", ArgumentsJson = """{"a":1}""", State = StepCallState.Done, Content = "x", Outside = true }],
+        };
+
+        var silenced = StepWithholding.Apply([step], alsoWithheld: _ => true).ShouldHaveSingleItem();
+
+        silenced.Text.ShouldBeNull("the step was silenced");
+        silenced.Calls.ShouldHaveSingleItem().Outside.ShouldBeTrue();
     }
 
     [Fact]

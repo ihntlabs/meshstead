@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Marten;
 using Meshstead.Jobs;
 using Meshstead.Messages;
@@ -159,7 +158,8 @@ public class OutsideMarkTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var q = f.Query())
         {
             var run = (await q.LoadAsync<ToolRun>(ToolRun.IdFor(turn, "c1"))).ShouldNotBeNull();
-            run.Reply.ShouldNotBeNull().Content.ShouldBe("written from outside");
+            var kept = run.Reply.ShouldNotBeNull();
+            (kept.Content, kept.Outside).ShouldBe(("written from outside", true), "the run stores the answer already marked");
         }
         (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().ShouldBeEmpty();
         await ShouldBeCleanAsync(thread);
@@ -185,6 +185,72 @@ public class OutsideMarkTests(MeshsteadFixture f) : IAsyncLifetime
         (completed.CallId, completed.Content, completed.Outside).ShouldBe(("c1", "written from outside", true));
         var stored = await ThreadAsync(thread);
         (stored.ReadOutsideAt, stored.ReadOutside).ShouldBe(((DateTimeOffset?)completed.At, true));
+    }
+
+    /// <summary>
+    /// A result too long for the prompt is cut and kept whole as an artifact (<c>SpillAsync</c>). Its answer is final, so it is marked
+    /// before the spill or not at all: most real pages are that long.
+    /// </summary>
+    [Fact]
+    public async Task a_result_cut_for_length_still_marks_the_chat()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["outside_result_tool"]);
+        f.Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = 10;
+        await ShouldBeCleanAsync(fam.GThread);
+
+        f.Model.Script(new FakeStep(Calls: [Calling("c1", "outside_result_tool")]), new FakeStep("done"));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules look it up");
+
+        var result = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().Single(c => c.CallId == "c1");
+        (result.Outcome, result.Truncated, result.Outside).ShouldBe((ToolOutcome.Succeeded, true, true));
+        var stored = await ThreadAsync(fam.GThread);
+        (stored.ReadOutsideAt, stored.ReadOutside).ShouldBe(((DateTimeOffset?)result.At, true));
+    }
+
+    /// <summary>A write's long result is cut, and the run stores the cut answer marked, so a redelivery is marked too.</summary>
+    [Fact]
+    public async Task a_write_result_cut_for_length_is_stored_marked()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["outside_write_tool"]);
+        f.Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = 10;
+        var call = await CallAsync(fam, "outside_write_tool", "{}");
+
+        var reply = await ExecutedAsync(call);
+
+        (reply.Truncated, reply.Outside).ShouldBe((true, true));
+        await using var q = f.Query();
+        var run = (await q.LoadAsync<ToolRun>(ToolRun.IdFor(call.TurnId, "c1"))).ShouldNotBeNull();
+        (run.Reply.ShouldNotBeNull().Truncated, run.Reply.Outside).ShouldBe((true, true));
+    }
+
+    /// <summary>
+    /// An answer given before the tool ran (here, arguments that are not JSON) still carries what its tool declares. Deliberately unlike
+    /// a refusal made on the decide side, which never reaches the tools module and is not a result from outside.
+    /// </summary>
+    [Fact]
+    public async Task a_refused_call_to_a_tool_that_declares_outside_content_carries_its_mark()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["fake_search"]);
+
+        var reply = await ExecutedAsync(await CallAsync(fam, "fake_search", "not json"));
+
+        (reply.Outcome, reply.Outside).ShouldBe((ToolOutcome.Refused, true));
+    }
+
+    /// <summary>A call of <paramref name="tool"/> for a turn of its own in the shared room's chat (no turn is written: nothing records it).</summary>
+    private async Task<ExecuteTool> CallAsync(Family fam, string tool, string args)
+    {
+        var chat = await ThreadAsync(fam.GThread);
+        var turn = Guid.NewGuid();
+        return new ExecuteTool(fam.GThread, turn, 1, new ToolCall("c1", tool, args),
+            new TurnContextWire(chat.OrgId, chat.RoomId, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], "jules", turn), f.Clock.GetUtcNow().AddMinutes(1));
+    }
+
+    /// <summary>Runs the call on the host and returns the one answer it cascaded.</summary>
+    private async Task<ToolExecuted> ExecutedAsync(ExecuteTool call)
+    {
+        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(call);
+        return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().Distinct().ShouldHaveSingleItem();
     }
 
     /// <summary>
@@ -291,45 +357,33 @@ public class OutsideMarkTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// What a build from before the mark stored, read through the store's own serializer: a start without <c>OutsideTracked</c>, and a
-    /// chat's snapshot without <c>ReadOutsideAt</c> and <c>OutsideTracked</c>. Both read as a chat started before the mark was kept,
-    /// which reads as marked.
+    /// chat's snapshot without <c>ReadOutsideAt</c> and <c>OutsideTracked</c>. The payloads are the ones that build wrote (Marten's
+    /// serializer on <c>origin/dev</c> 8baf6c7), pasted, not derived from today's types. Both read as a chat started before the mark was
+    /// kept, which reads as marked.
     /// </summary>
     [Fact]
     public void an_older_chats_stored_shapes_read_as_marked()
     {
         var marten = f.Host.DocumentStore().Options.Serializer();
-        var (thread, room, org, person) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
 
-        var started = marten.FromJson<ThreadStarted>(Stream(WrittenBefore(
-            marten.ToJson(new ThreadStarted(thread, room, org, "Chat", person, OutsideTracked: true)), "OutsideTracked")));
-        started.ShouldBe(new ThreadStarted(thread, room, org, "Chat", person, OutsideTracked: false));
+        var started = marten.FromJson<ThreadStarted>(Stream(OldThreadStarted));
+        started.ShouldBe(new ThreadStarted(OldThread, OldRoom, OldOrg, "Chat", OldPerson, OutsideTracked: false));
 
-        var current = new ConversationThread
-        {
-            Id = thread, RoomId = room, OrgId = org, Title = "Chat", StartedBy = person, ReadOutsideAt = T0, OutsideTracked = true,
-        };
-        var stored = marten.FromJson<ConversationThread>(Stream(WrittenBefore(marten.ToJson(current), "ReadOutsideAt", "OutsideTracked", "ReadOutside")));
-        (stored.Id, stored.Title, stored.StartedBy).ShouldBe((thread, "Chat", (Guid?)person));
+        var stored = marten.FromJson<ConversationThread>(Stream(OldConversationThread));
+        (stored.Id, stored.Title, stored.StartedBy, stored.StartedAt).ShouldBe((OldThread, "Chat", (Guid?)OldPerson, new DateTimeOffset(2026, 3, 4, 5, 6, 7, TimeSpan.Zero)));
         (stored.ReadOutsideAt, stored.OutsideTracked, stored.ReadOutside).ShouldBe(((DateTimeOffset?)null, false, true));
     }
 
-    private static MemoryStream Stream(string json) => new(Encoding.UTF8.GetBytes(json));
+    private static readonly Guid OldThread = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private static readonly Guid OldRoom = Guid.Parse("22222222-2222-2222-2222-222222222222");
+    private static readonly Guid OldOrg = Guid.Parse("33333333-3333-3333-3333-333333333333");
+    private static readonly Guid OldPerson = Guid.Parse("44444444-4444-4444-4444-444444444444");
 
-    /// <summary>
-    /// <paramref name="json"/> as a build from before <paramref name="added"/> wrote it: each was there (whatever the serializer's casing)
-    /// and is now gone.
-    /// </summary>
-    private static string WrittenBefore(string json, params string[] added)
-    {
-        var node = JsonNode.Parse(json).ShouldBeOfType<JsonObject>();
-        foreach (var name in added)
-        {
-            var key = node.Select(p => p.Key).SingleOrDefault(k => string.Equals(k, name, StringComparison.OrdinalIgnoreCase));
-            key.ShouldNotBeNull($"{name} is written today");
-            node.Remove(key);
-        }
-        var text = node.ToJsonString();
-        foreach (var name in added) text.ShouldNotContain($"\"{name}\"", Case.Insensitive);
-        return text;
-    }
+    private const string OldThreadStarted =
+        """{"ThreadId":"11111111-1111-1111-1111-111111111111","RoomId":"22222222-2222-2222-2222-222222222222","OrgId":"33333333-3333-3333-3333-333333333333","Title":"Chat","StartedBy":"44444444-4444-4444-4444-444444444444"}""";
+
+    private const string OldConversationThread =
+        """{"Id":"11111111-1111-1111-1111-111111111111","RoomId":"22222222-2222-2222-2222-222222222222","OrgId":"33333333-3333-3333-3333-333333333333","Title":"Chat","StartedAt":"2026-03-04T05:06:07+00:00","StartedBy":"44444444-4444-4444-4444-444444444444","ClosedAt":null,"ClosedBy":null,"Closed":false,"ActiveTurn":null,"Engaged":{},"Dismissed":[],"DismissedAt":{},"LastQueued":{},"PendingApprovals":{},"Waiting":[],"LastInputTokens":{}}""";
+
+    private static MemoryStream Stream(string json) => new(Encoding.UTF8.GetBytes(json));
 }
