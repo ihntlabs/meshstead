@@ -73,7 +73,7 @@ async function submit() {
       <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
       <FieldGroup v-if="!inviteCode">
         <Field>
-          <FieldLabel for="org">What should we call your organization or household?</FieldLabel>
+          <FieldLabel for="org">What should we call your organization, circle or team?</FieldLabel>
           <Input id="org" v-model="orgName" placeholder="Maple Street, or Acme Ltd" maxlength="100" required />
         </Field>
         <Field>

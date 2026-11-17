@@ -65,7 +65,7 @@ test('two_people_private_and_shared', async ({ browser }) => {
   // 1. Jeff completes setup and registers a passkey.
   await jeff.page.goto('/setup#token=e2e-setup-token')
   await expect(jeff.page).toHaveURL(/\/setup$/) // the page takes the token out of the address bar
-  await jeff.page.getByLabel('What should we call your organization or household?').fill('The Johnsons')
+  await jeff.page.getByLabel('What should we call your organization, circle or team?').fill('The Johnsons')
   await jeff.page.getByLabel('Your name').fill('Jeff')
   await jeff.page.getByRole('button', { name: 'Set up and create my passkey' }).click()
   await expect(jeff.page.getByText('Pick a room')).toBeVisible()
