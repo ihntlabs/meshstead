@@ -434,6 +434,9 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
                 new { action = "create", name, description = "Steps", body = "1. Go." }, w.Shared, audience, thread: thread, turn: turn, callId: call)));
         saved.ShouldAllBe(s => s.Outcome == ToolOutcome.Succeeded);
         var versions = (await f.AllSkillVersionsAsync()).OrderBy(v => v.At).ToList();
+        // The reviewer's later change, learned from this chat (it carries the chat's id), is listed in Recent changes, never as a notice
+        // of the chat: no turn made it.
+        await f.SeedChangeAsync(versions[1].SkillId, SkillAuthor.Reviewer, thread: thread);
 
         var notices = await OkAsync(w.MemberA, $"/api/threads/{thread}/skill-changes");
 
