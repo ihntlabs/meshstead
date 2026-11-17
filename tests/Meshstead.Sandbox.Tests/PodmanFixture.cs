@@ -131,10 +131,12 @@ public sealed class PodmanFixture : IAsyncLifetime
     private async Task BuildImageAsync()
     {
         const string dockerfile = "sandbox-runtime.Dockerfile";
-        var path = Path.Combine(RepoRoot(), "deploy", dockerfile);
+        // The build context: the Dockerfile and every file it copies (the network forwarder).
+        string[] files = [dockerfile, "egress-forwarder.py"];
         using var context = new MemoryStream();
         await using (var tar = new TarWriter(context, TarEntryFormat.Pax, leaveOpen: true))
-            await tar.WriteEntryAsync(path, dockerfile);
+            foreach (var file in files)
+                await tar.WriteEntryAsync(Path.Combine(RepoRoot(), "deploy", file), file);
         context.Position = 0;
 
         var errors = new List<string>();
