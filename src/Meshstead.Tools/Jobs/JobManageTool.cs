@@ -33,7 +33,8 @@ public sealed partial class JobManageTool : ITool
     internal const string NotMember = "Only a member of this org can set up jobs.";
     internal const string Outside = "This reply read content from outside, so it can't set up or change a job; ask in a new chat.";
     internal const string NotFound = "There is no such job. jobs_list shows the jobs there are.";
-    internal const string Changed = "The job changed; ask again.";
+    // True both of a job that changed since its card and of a version that was never the job's: the tool can't tell the two apart.
+    internal const string Changed = "That isn't the job's current version: it has changed, or the version is wrong. Use jobs_list to see it and ask again.";
     internal const string ChangedWhileSaving = "The job changed while this was being saved; ask again.";
     internal const string AlreadyRan = "That job has already run. Make a new one to run it again.";
     internal const string NothingChanged = "That update changes nothing. Send the fields that change, with the rest as jobs_list shows them.";
@@ -43,8 +44,8 @@ public sealed partial class JobManageTool : ITool
         "A job's name can't hold invisible characters (such as zero-width or text-direction marks) or line breaks. Send it again as plain text.";
     internal const string NoInstruction = "A job needs an instruction: what the agent does each time it runs.";
     internal const string InstructionTooLong = "A job's instruction is at most 4,000 characters. Send a shorter one.";
-    internal const string InstructionPadded = "A job's instruction can't hold more than 20 spaces in a row or more than two blank lines in a row, "
-        + "since they can hide what follows on the card. Send it again without them.";
+    internal const string InstructionPadded = "A job's instruction can't hold more than 20 blank characters (spaces, tabs and the like) in a row "
+        + "or more than two blank lines in a row, since they can hide what follows on the card. Send it again without them.";
     internal const string OnceTooFar = "A one-time job can be set at most 10 years ahead.";
     internal const string InstructionHidden =
         "A job's instruction can't hold invisible characters (such as zero-width or text-direction marks). Send it again as plain text.";
@@ -65,7 +66,10 @@ public sealed partial class JobManageTool : ITool
     /// </summary>
     public const int MaxInstructionChars = 4_000;
 
-    /// <summary>The longest run of spaces or tabs an instruction may hold; a longer one can push what follows out of sight on the card.</summary>
+    /// <summary>
+    /// The longest run of blank characters an instruction may hold (a tab, any Unicode space, the braille blank); a longer one can push what
+    /// follows out of sight on the card.
+    /// </summary>
     public const int MaxSpaceRun = 20;
 
     /// <summary>How far ahead a one-time job may be set.</summary>
@@ -312,27 +316,41 @@ public sealed partial class JobManageTool : ITool
     /// </summary>
     private static bool Hidden(string text, bool lineBreaks)
     {
-        var afterVisible = false;
+        var afterBase = false;
         foreach (var rune in text.EnumerateRunes())
         {
             if (rune.Value is 0xFE0E or 0xFE0F)
             {
-                if (!afterVisible) return true;
-                afterVisible = false;
+                if (!afterBase) return true;
+                afterBase = false;
                 continue;
             }
             if (Ignorable(rune.Value)) return true;
-            switch (Rune.GetUnicodeCategory(rune))
+            var category = Rune.GetUnicodeCategory(rune);
+            switch (category)
             {
-                case UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator:
+                // A private-use or unassigned code point draws as a box or as nothing, as the font has it.
+                case UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator
+                    or UnicodeCategory.PrivateUse or UnicodeCategory.OtherNotAssigned:
                     return true;
                 case UnicodeCategory.Control when !(lineBreaks && rune.Value is 0x09 or 0x0A or 0x0D):
                     return true;
             }
-            afterVisible = !Rune.IsWhiteSpace(rune) && !Rune.IsControl(rune);
+            afterBase = SelectorBase(rune, category);
         }
         return false;
     }
+
+    /// <summary>
+    /// Whether a presentation selector may follow <paramref name="rune"/>: a character an emoji is drawn from, so the selector shows as that
+    /// emoji or its text form. Symbols (other, modifier and math), the decimal digits, <c>#</c> and <c>*</c> (the keycaps), and the emoji
+    /// double exclamation and exclamation-question marks (U+203C, U+2049); never a letter, a mark, a space or the braille blank, after which a selector draws nothing and could carry a hidden
+    /// channel (review 1, re-review r1).
+    /// </summary>
+    private static bool SelectorBase(Rune rune, UnicodeCategory category) =>
+        rune.Value is '#' or '*' or 0x203C or 0x2049
+        || (rune.Value != 0x2800 && category is UnicodeCategory.OtherSymbol or UnicodeCategory.ModifierSymbol or UnicodeCategory.MathSymbol
+            or UnicodeCategory.DecimalDigitNumber);
 
     /// <summary>
     /// Unicode's <c>Default_Ignorable_Code_Point</c> (DerivedCoreProperties.txt), the characters a renderer draws as nothing, as ranges,
@@ -343,15 +361,19 @@ public sealed partial class JobManageTool : ITool
         or (>= 0xFE00 and <= 0xFE0F) or 0xFEFF or 0xFFA0 or (>= 0x1BCA0 and <= 0x1BCA3) or (>= 0x1D173 and <= 0x1D17A)
         or (>= 0xE0000 and <= 0xE0FFF);
 
-    /// <summary>More than <see cref="MaxSpaceRun"/> spaces or tabs in a row.</summary>
-    [GeneratedRegex(@"[ \t]{21,}")]
+    /// <summary>
+    /// More than <see cref="MaxSpaceRun"/> blank characters in a row: tabs, any Unicode space separator (the ASCII space, the no-break
+    /// space, the ideographic space, U+2000 to U+200A, U+202F, U+205F) and the braille blank U+2800, which draws as nothing.
+    /// </summary>
+    [GeneratedRegex(@"[\t\p{Zs}\u2800]{21,}")]
     private static partial Regex SpaceRun();
 
     /// <summary>
-    /// More than two blank lines in a row: four line breaks (LF, CR LF or CR) with nothing but spaces or tabs between them. A CR LF is one
-    /// break: a CR is a break of its own only when no LF follows it, so backtracking can't count a CR LF twice.
+    /// More than two blank lines in a row: four line breaks (LF, CR LF or CR) with nothing but blank characters (as <see cref="SpaceRun"/>
+    /// counts them) between them. A CR LF is one break: a CR is a break of its own only when no LF follows it, so backtracking can't count
+    /// a CR LF twice.
     /// </summary>
-    [GeneratedRegex(@"(?:(?:\r\n|\r(?!\n)|\n)[ \t]*){4,}")]
+    [GeneratedRegex(@"(?:(?:\r\n|\r(?!\n)|\n)[\t\p{Zs}\u2800]*){4,}")]
     private static partial Regex BlankLines();
 
     /// <summary>
