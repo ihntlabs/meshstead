@@ -1,6 +1,6 @@
 # Authority and audience: one model for who may see what, and for whom a thing runs
 
-Status: design proposal, revision 3. Docs only. Not approved.
+Status: design proposal, revision 3. Docs only. Approved by the owner (rulings of 2026-11-17/18).
 
 Revision 3 applies the owner's eight decisions and three later rulings of 2026-11-18, review 1
 (`2026-11-18-authority-and-audience-design-review-1.md`) and the re-check of revision 2. Citations are against

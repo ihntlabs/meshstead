@@ -1,5 +1,7 @@
 # Engaged Agents Can Work: Implementation Plan
 
+> **Superseded:** replaced by `2026-11-14-engaged-agents-simplified.md`, which was executed; the status lines below are stale (Tasks 2-10 were never started under this plan).
+
 > **Status: revised 2026-11-14 after Fable's plan review** (`.superpowers/sdd/2026-11-14-engaged-agents-can-work/plan-review-fable.md`: APPROVE WITH CHANGES, M1-M6 and shoulds 1-7, all applied; see "Rulings on Fable's plan review"). Written on `fix/optional-turn-approval-copy` (worktree `porchlight-wt/optional-approval-copy`, on `origin/dev` `d690a09`).
 >
 > **Task 1 is implemented** as `316a6b3` and is under Opus review. Task 1b is its small follow-up. Tasks 2-10 are not started.
