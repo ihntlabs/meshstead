@@ -19,7 +19,10 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
     public string SecurityOption => "seccomp=" + HostPath;
 
     public static string ProfileNotReadable(string hostPath) =>
-        $"Podman can't open the seccomp profile at {hostPath}. Sandbox:SharedDirectoryOnHost must be the folder Sandbox:SharedDirectory as Podman sees it; under Docker Compose both come from MESHSTEAD_PODMAN_DIR.";
+        $"Podman can't open the seccomp profile at {hostPath}: the path is wrong, or Podman's user can't read the file. Sandbox:SharedDirectoryOnHost must be the folder Sandbox:SharedDirectory as Podman sees it, and the file is readable only by the user the service runs as; under Docker Compose both folders come from MESHSTEAD_PODMAN_DIR and the service runs as the socket's owner.";
+
+    public static string ProfileNotRewritten(string folder, string hostPath) =>
+        $"The seccomp profile at {hostPath} was missing, and the sandbox can't write it again into {folder}. Sandbox:SharedDirectory must be a folder the service can write; under Docker Compose it is the Podman socket's folder, mounted read-write at /run/podman.";
 
     /// <summary>
     /// Writes the bytes to a temp file of its own in the folder, mode 0600, then renames it over <see cref="LocalPath"/>:
@@ -51,22 +54,37 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
 
     /// <summary>
     /// The one way a container is created. Writes the file first when it is missing (the engine reads it only at create);
-    /// when the engine refuses because it can't open the profile, logs <see cref="ProfileNotReadable"/> once at error
-    /// level and throws <see cref="InvalidOperationException"/> with it. Any other refusal is rethrown as it was.
+    /// when that write fails, logs <see cref="ProfileNotRewritten"/> once at error level and throws
+    /// <see cref="InvalidOperationException"/> with it. When the engine refuses because it can't open the profile, does
+    /// the same with <see cref="ProfileNotReadable"/>. Any other refusal is rethrown as it was.
     /// </summary>
     public async Task<CreateContainerResponse> CreateContainerAsync(IDockerClient docker, CreateContainerParameters parameters, CancellationToken ct)
     {
-        if (!File.Exists(LocalPath)) Write();
+        if (!File.Exists(LocalPath))
+        {
+            try
+            {
+                Write();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw Logged(ProfileNotRewritten(directory, HostPath), e);
+            }
+        }
         try
         {
             return await docker.Containers.CreateContainerAsync(parameters, ct);
         }
         catch (DockerApiException e) when (e.ResponseBody?.Contains(EngineRefusal, StringComparison.Ordinal) == true)
         {
-            // The engine's own text may say anything: the log and the caller get a fixed one, and the exception's type.
-            var message = ProfileNotReadable(HostPath);
-            log.LogError("{Message} ({ExceptionType})", message, e.GetType().Name);
-            throw new InvalidOperationException(message);
+            throw Logged(ProfileNotReadable(HostPath), e);
         }
+    }
+
+    /// <summary>The engine's or the file system's own text may say anything: the log and the caller get a fixed one, and the exception's type.</summary>
+    private InvalidOperationException Logged(string message, Exception e)
+    {
+        log.LogError("{Message} ({ExceptionType})", message, e.GetType().Name);
+        return new InvalidOperationException(message);
     }
 }

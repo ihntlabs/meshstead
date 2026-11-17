@@ -125,7 +125,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         var log = new CapturedLog();
         var broken = await Start(real, s => s.SharedDirectoryOnHost = absent, log);
         log.Informations.ShouldContain($"Seccomp profile written to {real}/{FileName}; Podman is given {absent}/{FileName}");
-        var expected = $"Podman can't open the seccomp profile at {absent}/{FileName}. Sandbox:SharedDirectoryOnHost must be the folder Sandbox:SharedDirectory as Podman sees it; under Docker Compose both come from MESHSTEAD_PODMAN_DIR.";
+        var expected = $"Podman can't open the seccomp profile at {absent}/{FileName}: the path is wrong, or Podman's user can't read the file. Sandbox:SharedDirectoryOnHost must be the folder Sandbox:SharedDirectory as Podman sees it, and the file is readable only by the user the service runs as; under Docker Compose both folders come from MESHSTEAD_PODMAN_DIR and the service runs as the socket's owner.";
         var other = PodmanFixture.NewKey();
 
         var ex = await Should.ThrowAsync<InvalidOperationException>(() => PodmanFixture.Bash(broken, other, "true"));
@@ -169,6 +169,107 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         four.Checkpoint.ShouldBe(CheckpointState.Created);
         four.Stdout.ShouldBe("four\n");
         File.ReadAllBytes(path).ShouldBe(SeccompProfile.Embedded.Bytes.ToArray());
+    }
+
+    [Fact]
+    public async Task a_profile_that_cannot_be_written_again_before_a_create_names_both_paths()
+    {
+        var folder = NewFolder();
+        var log = new CapturedLog();
+        var runner = await Start(folder, log: log);
+        File.Delete(Path.Join(folder, FileName));
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var expected = $"The seccomp profile at {folder}/{FileName} was missing, and the sandbox can't write it again into {folder}. Sandbox:SharedDirectory must be a folder the service can write; under Docker Compose it is the Podman socket's folder, mounted read-write at /run/podman.";
+        var key = PodmanFixture.NewKey();
+
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => PodmanFixture.Bash(runner, key, "true"));
+        ex.Message.ShouldBe(expected);
+        log.Errors.ShouldBe([expected + " (UnauthorizedAccessException)"]);
+        (await ContainersOf(key)).ShouldBeEmpty();
+
+        // Control: the folder writable again, the next command writes the file and runs.
+        File.SetUnixFileMode(folder, OwnerAll);
+        (await PodmanFixture.Bash(runner, key, "echo ran")).Stdout.ShouldBe("ran\n");
+        File.Exists(Path.Join(folder, FileName)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task a_relative_shared_folder_is_made_absolute()
+    {
+        // Podman resolves a relative path against its own working directory, not the service's.
+        var folder = NewFolder();
+        var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), folder);
+        Path.IsPathFullyQualified(relative).ShouldBeFalse(relative);
+        var runner = await Start(relative);
+        var key = PodmanFixture.NewKey();
+        var unshare = await PodmanFixture.Bash(runner, key, "unshare -U true");
+        unshare.Stderr.ShouldContain("Operation not permitted");
+        var inspect = await podman.Docker.Containers.InspectContainerAsync(SandboxNames.Container(_prefix, key));
+        inspect.HostConfig.SecurityOpt.ShouldBe(["no-new-privileges", $"seccomp={folder}/{FileName}"]);
+    }
+
+    [Fact]
+    public async Task a_folder_named_unconfined_keeps_its_container()
+    {
+        // The profile's own entry holds the folder's path; the seal's check for "unconfined" options must not read it.
+        var folder = Path.Join(NewFolder(), "unconfined");
+        Directory.CreateDirectory(folder);
+        var runner = await Start(folder);
+        var key = PodmanFixture.NewKey();
+        (await PodmanFixture.Bash(runner, key, "true")).ExitCode.ShouldBe(0);
+        var first = (await ContainersOf(key)).ShouldHaveSingleItem().ID;
+        (await PodmanFixture.Bash(runner, key, "true")).ExitCode.ShouldBe(0);
+        (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(first, "the container was replaced on its second command");
+
+        // Control: an unconfined option beside the profile is still refused.
+        var inspect = await podman.Docker.Containers.InspectContainerAsync(first);
+        runner.Seal.Matches(inspect, key).ShouldBeTrue();
+        inspect.HostConfig.SecurityOpt = [.. inspect.HostConfig.SecurityOpt, "apparmor=unconfined"];
+        runner.Seal.Difference(inspect, key).ShouldBe("security options");
+    }
+
+    [Fact]
+    public async Task concurrent_writers_never_show_a_partial_file()
+    {
+        // Eight writers of one folder (as many runners in one process, or creates at once) and a reader of the real name.
+        // With the temp file and rename, every open of the name sees a whole file, so a correct write cannot fail this:
+        // the name always exists after the first write, and each read gets one complete inode. An in-place write
+        // truncates the file first, which the reader sees as a short read or a refused open.
+        var folder = NewFolder();
+        var expected = SeccompProfile.Embedded.Bytes.ToArray();
+        var writers = Enumerable.Range(0, 8)
+            .Select(_ => new ProfileFile(SeccompProfile.Embedded, folder, folder, NullLogger.Instance)).ToList();
+        writers[0].Write();
+        var path = Path.Join(folder, FileName);
+        var stop = false;
+        long reads = 0, bad = 0;
+        var reader = Task.Run(() =>
+        {
+            while (!Volatile.Read(ref stop))
+            {
+                try
+                {
+                    var bytes = File.ReadAllBytes(path);
+                    if (!bytes.AsSpan().SequenceEqual(expected)) Interlocked.Increment(ref bad);
+                }
+                catch (IOException)
+                {
+                    Interlocked.Increment(ref bad);
+                }
+                Interlocked.Increment(ref reads);
+            }
+        });
+        await Task.WhenAll(writers.Select(w => Task.Run(() =>
+        {
+            for (var i = 0; i < 300; i++) w.Write();
+        })));
+        Volatile.Write(ref stop, true);
+        await reader;
+
+        reads.ShouldBeGreaterThan(0);
+        bad.ShouldBe(0, $"{bad} of {reads} reads saw a partial or missing file");
+        Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).ShouldBe([FileName]);
+        File.GetUnixFileMode(path).ShouldBe(OwnerOnly);
     }
 
     // ---- what the profile refuses ---------------------------------------------------------------------------

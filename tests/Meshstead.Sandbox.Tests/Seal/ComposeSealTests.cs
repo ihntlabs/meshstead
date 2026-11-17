@@ -300,9 +300,19 @@ public sealed class ComposeSealTests
                   - type: bind
                     source: /g
                     target: /g
+                  - type: bind
+                    source: /h
+                    target: /h
+                    read_only: True
+                  - type: bind
+                    source: /i
+                    target: /i
+                    read_only: yes
+                  - /j:/j:z,ro
             """);
         compose.Mounts("s").Select(m => (m.Target, m.ReadOnly)).ShouldBe([
             ("/a", true), ("/b", true), ("/c", true), ("/d", false), ("/e", false), ("/f", false), ("/g", false),
+            ("/h", true), ("/i", true), ("/j", true),
         ]);
     }
 
@@ -441,7 +451,8 @@ internal sealed partial class ComposeFile
                 map.Children.TryGetValue("target", out var t) ? Text(t) : "",
                 CreatesHostPath: !(map.Children.TryGetValue("bind", out var bind) && bind is YamlMappingNode b
                     && b.Children.TryGetValue("create_host_path", out var create) && Text(create) == "false"),
-                ReadOnly: map.Children.TryGetValue("read_only", out var readOnly) && Text(readOnly) == "true"),
+                // As Compose reads a YAML boolean: any case of true, and the older yes and on.
+                ReadOnly: map.Children.TryGetValue("read_only", out var readOnly) && Text(readOnly).ToLowerInvariant() is "true" or "yes" or "on"),
             _ => ShortMount(Text(v)),
         }).ToList();
     }

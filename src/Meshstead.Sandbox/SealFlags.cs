@@ -106,7 +106,9 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         var securityOpt = host.SecurityOpt ?? [];
         if (!securityOpt.Any(o => o is "no-new-privileges" or "no-new-privileges:true" or "no-new-privileges=true")) return "no-new-privileges";
         if (!profile.IsTheOnlyProfileIn(securityOpt)) return "seccomp profile";
-        if (securityOpt.Any(o => o.Contains("unconfined", StringComparison.Ordinal) || o == "label=disable")) return "security options";
+        // The profile's own entry is left out: its folder's path may hold any text, "unconfined" included.
+        if (securityOpt.Any(o => o != profile.SecurityOption && (o.Contains("unconfined", StringComparison.Ordinal) || o == "label=disable")))
+            return "security options";
         if (config.User != User) return "user";
         if (host.Init != true) return "init";
         if (!(config.Cmd ?? []).SequenceEqual(Command)) return "command";
