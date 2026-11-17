@@ -723,8 +723,8 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// A record stored before the message and turn counts were removed still has their two keys in its JSON. It loads, the admin's
-    /// total counts it, and a delete asked for again answers it. Written in the old shape straight into the table, so this does
+    /// A record stored before the message and turn counts and the learned-memory flag were removed still has their keys in its JSON.
+    /// It loads, the admin's total counts it, and a delete asked for again answers it. Written in the old shape straight into the table, so this does
     /// not rest on the serializer's defaults alone.
     /// </summary>
     [Fact]
@@ -735,7 +735,7 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         var table = $"{f.Host.DocumentStore().Options.DatabaseSchemaName}.mt_doc_threaddeletion";
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
-            s.QueueSqlCommand($"update {table} set data = data || '{{\"messages\": 7, \"turns\": 3, \"Messages\": 7, \"Turns\": 3}}'::jsonb where id = ?", org.Thread);
+            s.QueueSqlCommand($"update {table} set data = data || '{{\"messages\": 7, \"turns\": 3, \"Messages\": 7, \"Turns\": 3, \"forgotLearned\": true, \"ForgotLearned\": true}}'::jsonb where id = ?", org.Thread);
             await s.SaveChangesAsync();
         }
         await using (var q = f.Query())
@@ -743,6 +743,7 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
             var stored = (await q.QueryAsync<string>($"select data::text from {table} where id = ?", org.Thread)).Single();
             stored.ShouldContain("\"messages\": 7", Case.Insensitive, "the row is in the old shape");
             stored.ShouldContain("\"turns\": 3", Case.Insensitive);
+            stored.ShouldContain("\"forgotLearned\": true", Case.Insensitive);
         }
 
         var record = (await DeletionAsync(org.Thread)).ShouldNotBeNull("an old row loads");
@@ -750,6 +751,114 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         var admin = (await f.Host.Scenario(s => { s.AsPerson(org.OtherAdmin); s.Get.Url("/api/admin/thread-deletions"); s.StatusCodeShouldBe(200); }));
         (await admin.ReadAsTextAsync()).ShouldBe("{\"days\":30,\"chats\":1}");
         (await DeleteAsync(org.Starter, org.Thread)).Status.ShouldBe(202, "asked for again, the old record is read and answered");
+    }
+
+    /// <summary>A chat in the room's owner's private room, which no admin is in.</summary>
+    private async Task<Guid> PrivateChatAsync(Org org) => await f.StartThreadAsync(org.Owner, await f.PrivateRoomAsync(org.Owner));
+
+    /// <summary>What a chat that never existed answers a delete, as the bytes an admin would see.</summary>
+    private async Task<string> MadeUpIdAnswerAsync(Guid person)
+    {
+        var made = await DeleteAsync(person, Guid.NewGuid());
+        made.Status.ShouldBe(404);
+        made.Body.ShouldBe(ProblemBodies.NotFound);
+        return made.Body;
+    }
+
+    /// <summary>
+    /// An admin who did not ask is not told that a chat of someone's private room was deleted, or when: asking again answers exactly what
+    /// an id that never existed answers, and sends nothing. The owner, who asked, still hears it. (Invariant 7 and 8: an answer that
+    /// differs from a made-up id's is an existence test for a private chat.)
+    /// </summary>
+    [Fact]
+    public async Task an_admin_asking_again_about_a_deleted_private_chat_gets_what_a_made_up_id_gets()
+    {
+        var org = await OrgAsync();
+        var thread = await PrivateChatAsync(org);
+        // Live, the admin's delete is refused as a chat that is not there (the gate): the control for the answer after.
+        (await DeleteAsync(org.OtherAdmin, thread)).Body.ShouldBe(ProblemBodies.NotFound);
+        var first = await DeleteAsync(org.Owner, thread);
+        first.Status.ShouldBe(202);
+
+        var admin = await DeleteAsync(org.OtherAdmin, thread);
+
+        admin.Status.ShouldBe(404);
+        admin.Body.ShouldBe(await MadeUpIdAnswerAsync(org.OtherAdmin), "byte for byte what an id that never existed gets");
+        admin.Tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty();
+        var owner = await DeleteAsync(org.Owner, thread);
+        owner.Status.ShouldBe(202, "the person who asked still hears it");
+        owner.View.ThreadId.ShouldBe(first.View.ThreadId);
+        owner.View.RequestedAt.ShouldBe(first.View.RequestedAt);
+    }
+
+    /// <summary>As above for an erase that has not finished: the admin is answered 404 and the erase is not sent again; the owner's ask is.</summary>
+    [Fact]
+    public async Task an_admin_asking_again_about_an_unfinished_private_erase_gets_404_and_sends_nothing()
+    {
+        var org = await OrgAsync();
+        var thread = await PrivateChatAsync(org);
+        f.CommitFailure.ArmUpdate(o => o is ThreadDeletion { CompletedAt: not null });
+        var first = await DeleteAsync(org.Owner, thread, until: new FirstRetry());
+        first.Status.ShouldBe(202);
+        (await DeletionAsync(thread)).ShouldNotBeNull().CompletedAt.ShouldBeNull();
+        f.Clock.Advance(PastTheBudget);
+
+        var admin = await DeleteAsync(org.OtherAdmin, thread);
+
+        admin.Status.ShouldBe(404);
+        admin.Body.ShouldBe(await MadeUpIdAnswerAsync(org.OtherAdmin));
+        admin.Tracked.Sent.MessagesOf<DeleteThread>().ShouldBeEmpty("past the budget an asker's ask sends the erase again; an admin's does not");
+        (await DeletionAsync(thread)).ShouldNotBeNull().ResentAt.ShouldBeNull();
+        var owner = await DeleteAsync(org.Owner, thread, until: new FirstRetry());
+        owner.Status.ShouldBe(202);
+        owner.Tracked.Sent.MessagesOf<DeleteThread>().ShouldHaveSingleItem();
+        (await DeletionAsync(thread)).ShouldNotBeNull().ResentAt.ShouldNotBeNull();
+    }
+
+    /// <summary>
+    /// A chat of a shared room: an admin who did not ask still hears the answer (an admin who loses a delete race there gets the 202 of the
+    /// winner), and so does the one who asked. Controls for the two above.
+    /// </summary>
+    [Fact]
+    public async Task an_admin_asking_again_about_a_deleted_shared_chat_still_hears_it()
+    {
+        var org = await OrgAsync();
+        var first = await DeleteAsync(org.Starter, org.Thread);
+        first.Status.ShouldBe(202);
+
+        var admin = await DeleteAsync(org.OtherAdmin, org.Thread);
+        var starter = await DeleteAsync(org.Starter, org.Thread);
+
+        admin.Status.ShouldBe(202);
+        admin.View.ThreadId.ShouldBe(first.View.ThreadId);
+        admin.View.RequestedAt.ShouldBe(first.View.RequestedAt);
+        starter.Status.ShouldBe(202);
+        starter.View.ThreadId.ShouldBe(first.View.ThreadId);
+        starter.View.RequestedAt.ShouldBe(first.View.RequestedAt);
+        (await DeleteAsync(org.Member, org.Thread)).Body.ShouldBe(ProblemBodies.NotFound, "another member never heard it");
+    }
+
+    /// <summary>The chat's room no longer loads: an admin who did not ask is refused like a made-up id, the asker still hears it.</summary>
+    [Fact]
+    public async Task an_admin_asking_again_after_the_chats_room_is_gone_gets_what_a_made_up_id_gets()
+    {
+        var org = await OrgAsync();
+        var first = await DeleteAsync(org.Starter, org.Thread);
+        first.Status.ShouldBe(202);
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Delete<Room>(org.Room);
+            await s.SaveChangesAsync();
+        }
+
+        var admin = await DeleteAsync(org.OtherAdmin, org.Thread);
+        var starter = await DeleteAsync(org.Starter, org.Thread);
+
+        admin.Status.ShouldBe(404);
+        admin.Body.ShouldBe(await MadeUpIdAnswerAsync(org.OtherAdmin));
+        starter.Status.ShouldBe(202);
+        starter.View.ThreadId.ShouldBe(first.View.ThreadId);
+        starter.View.RequestedAt.ShouldBe(first.View.RequestedAt);
     }
 
     /// <summary>Ends a tracked session at the first failed attempt that is set aside for a retry.</summary>

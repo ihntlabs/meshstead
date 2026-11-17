@@ -1,5 +1,6 @@
 using JasperFx;
 using Meshstead.Orgs;
+using Meshstead.Rooms;
 
 namespace Meshstead.Web.Lifecycle;
 
@@ -12,6 +13,18 @@ public static class DeletionAnswer
     /// <summary>The person who asked, or an admin of the record's org: they are answered 202, anyone else 404.</summary>
     public static bool MayHear(Person caller, Guid requestedBy, Guid orgId) =>
         requestedBy == caller.Id || (caller.Role == OrgRole.Admin && caller.OrgId == orgId);
+
+    /// <summary>
+    /// <see cref="MayHear"/> for a deleted chat: the person who asked always hears; an admin of the org who did not ask hears only when
+    /// the chat's room loads as a shared room. A chat of a private room, or of a room that no longer loads, is answered to an admin
+    /// exactly as an id that never existed is (404): an admin may not learn that someone's private chat was deleted, or when.
+    /// </summary>
+    public static bool MayHearChat(Person caller, ThreadDeletion asked, Room? room) =>
+        MayHear(caller, asked.RequestedBy, asked.OrgId) && (asked.RequestedBy == caller.Id || room is { Kind: RoomKind.Shared });
+
+    /// <summary>Whether the answer to <paramref name="caller"/> turns on the chat's room (<see cref="MayHearChat"/>): an admin who did not ask. Only then is the room read.</summary>
+    public static bool NeedsRoom(Person caller, ThreadDeletion asked) =>
+        asked.RequestedBy != caller.Id && MayHear(caller, asked.RequestedBy, asked.OrgId);
 
     /// <summary>
     /// How long an unfinished erase is left to its own retries before a delete asked for again may send it again: every wait of

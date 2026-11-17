@@ -6,9 +6,9 @@ using Meshstead.Web.Lifecycle;
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
-/// The admin's read-only lists of a room's records: a room's open chats (<c>/api/admin/rooms/{roomId}/threads</c>), the chat
-/// deletions (<c>/api/admin/thread-deletions</c>) and the room audit (<c>/api/admin/room-audit</c>): who may read them, what they
-/// hold, and the JSON a client reads.
+/// The admin's read-only answers about a room's records: a room's open chats (<c>/api/admin/rooms/{roomId}/threads</c>, a list), the
+/// org's chat deletions (<c>/api/admin/thread-deletions</c>, one total) and the room audit (<c>/api/admin/room-audit</c>, a list): who
+/// may read them, what they hold, and the JSON a client reads.
 /// </summary>
 [Collection("meshstead")]
 public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
@@ -161,7 +161,8 @@ public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The chat deletions an admin may learn of are one number: how many chats the org deleted in the last 30 days. Two inside
-    /// the window (one of them a chat of a private room the admin is not in), one outside it, one of another org. The answer is
+    /// the window (one of them a chat of a private room the admin is not in, an hour inside its edge), one an hour outside the edge, one
+    /// of another org: an hour each side, so a window a day short or a day long changes the count however the clock moves. The answer is
     /// exactly this object, and no id of any record, room or person is in it.
     /// </summary>
     [Fact]
@@ -173,11 +174,12 @@ public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
         var (recent, old, outside, elsewhere) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var (sharedBy, privateBy, outsideBy) = (org.Starter, org.Owner, org.Member);
         var now = f.Clock.GetUtcNow();
+        const int Days = AdminThreadDeletionsEndpoint.Days;
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
             s.Insert(new ThreadDeletion { Id = recent, OrgId = orgId, RoomId = org.Room, RequestedBy = sharedBy, RequestedAt = now.AddDays(-1) });
-            s.Insert(new ThreadDeletion { Id = old, OrgId = orgId, RoomId = privateRoom, RequestedBy = privateBy, RequestedAt = now.AddDays(-29), CompletedAt = now.AddDays(-29) });
-            s.Insert(new ThreadDeletion { Id = outside, OrgId = orgId, RoomId = Guid.NewGuid(), RequestedBy = outsideBy, RequestedAt = now.AddDays(-31) });
+            s.Insert(new ThreadDeletion { Id = old, OrgId = orgId, RoomId = privateRoom, RequestedBy = privateBy, RequestedAt = now.AddDays(-Days).AddHours(1), CompletedAt = now.AddDays(-Days).AddHours(1) });
+            s.Insert(new ThreadDeletion { Id = outside, OrgId = orgId, RoomId = Guid.NewGuid(), RequestedBy = outsideBy, RequestedAt = now.AddDays(-Days).AddHours(-1) });
             s.Insert(new ThreadDeletion { Id = elsewhere, OrgId = Guid.NewGuid(), RoomId = Guid.NewGuid(), RequestedBy = Guid.NewGuid(), RequestedAt = now.AddDays(-1) });
             await s.SaveChangesAsync();
         }
@@ -188,7 +190,6 @@ public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
         body.ShouldBe("{\"days\":30,\"chats\":2}", "one object; its property names and their order are what a client reads");
         foreach (var id in new[] { recent, old, outside, elsewhere, org.Room, privateRoom, sharedBy, privateBy, outsideBy })
             body.ShouldNotContain(id.ToString());
-        AdminThreadDeletionsEndpoint.Days.ShouldBe(30);
     }
 
     [Fact]
@@ -200,7 +201,6 @@ public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await r.ReadAsTextAsync()).ShouldBe("{\"days\":30,\"chats\":0}");
     }
-
 
     [Fact]
     public async Task the_audit_list_keeps_its_json()

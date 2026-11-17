@@ -173,8 +173,8 @@ public class ThreadEndpointDecisionTests
     /// <summary>
     /// The chat delete's asked-again branch decides before it touches the session or the lock (the session is null here: reaching it
     /// would throw; what it writes is returned, for Wolverine to execute). Past the retry budget, it answers 202 with the record as it
-    /// stands to the person who asked and to an admin of its org, and 404 to anyone else, and sends the erase again, with when, only
-    /// to them, and only while it is unfinished.
+    /// stands to the person who asked and to an admin of its org when the chat's room is a shared one, and 404 to anyone else (an admin
+    /// when the room was private or no longer loads), and sends the erase again, with when, only to them, and only while it is unfinished.
     /// </summary>
     [Theory]
     [InlineData("the asker", false, 202, true)]
@@ -183,6 +183,11 @@ public class ThreadEndpointDecisionTests
     [InlineData("an admin of the org", true, 202, false)]
     [InlineData("another member of the org", false, 404, false)]
     [InlineData("another member of the org", true, 404, false)]
+    [InlineData("an admin of the org, its room private", false, 404, false)]
+    [InlineData("an admin of the org, its room private", true, 404, false)]
+    [InlineData("an admin of the org, its room gone", false, 404, false)]
+    [InlineData("an admin of the org, its room gone", true, 404, false)]
+    [InlineData("the asker, its room gone", false, 202, true)]
     [InlineData("an admin of another org", false, 404, false)]
     [InlineData("an admin of another org", true, 404, false)]
     public async Task a_delete_asked_again_answers_only_who_may_hear(string who, bool finished, int status, bool sendsTheEraseAgain)
@@ -192,13 +197,19 @@ public class ThreadEndpointDecisionTests
         var asked = Deletion(asker, finished ? Now : null);
         var caller = who switch
         {
-            "the asker" => asker,
-            "an admin of the org" => AdminOf(owner),
+            "the asker" or "the asker, its room gone" => asker,
+            "an admin of the org" or "an admin of the org, its room private" or "an admin of the org, its room gone" => AdminOf(owner),
             "another member of the org" => MemberOf(owner),
             _ => new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin },
         };
+        var room = who switch
+        {
+            "an admin of the org, its room private" => new Room { Id = asked.RoomId, OrgId = owner.OrgId, Kind = RoomKind.Private, People = [asker.Id] },
+            "an admin of the org, its room gone" or "the asker, its room gone" => null,
+            _ => SharedRoom(owner, asker.Id),
+        };
 
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, null), caller, null!, new FixedClock(), CancellationToken.None);
+        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, room), caller, null!, new FixedClock(), CancellationToken.None);
 
         if (status == 202)
         {
