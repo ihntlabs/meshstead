@@ -198,7 +198,7 @@ test('only_the_person_who_asked_can_approve', async () => {
   }
 
   await send(jeff.page, '@jules !tool list_clear {"name":"Shopping"}')
-  const card = (page: Page) => page.getByRole('alert').filter({ hasText: 'Jules wants to use list_clear' })
+  const card = (page: Page) => page.getByRole('alert').filter({ hasText: 'Jules needs your OK' }).filter({ hasText: 'list_clear' })
   await expect(card(jeff.page).getByRole('button', { name: 'Approve' })).toBeVisible()
   await expect(card(amanda.page)).toContainText('Waiting for Jeff or an admin to decide.')
   await expect(card(amanda.page).getByRole('button')).toHaveCount(0)
