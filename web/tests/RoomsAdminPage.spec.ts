@@ -224,9 +224,10 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     return disclosure
   }
   const chatRows = [
-    // The server sends no title. One is put here anyway, so that a page that shows it fails.
+    // The server sends an id and a start time. A title, a starter and a count are put here anyway, so that a page that shows one fails.
+    // The two chats started on one day, at different times, so that only the time tells them apart. Newest first, as the server answers.
+    { id: 'c2', startedAt: '2026-11-12T15:45:00Z', startedBy: null, messages: 1, title: 'Another secret' },
     { id: 'c1', startedAt: FIXED_AT, startedBy: 'p2', messages: 3, title: 'Secret plans' },
-    { id: 'c2', startedAt: FIXED_AT, startedBy: null, messages: 1, title: 'Another secret' },
   ]
   const oneRoom = [room({ id: 'r1', name: 'Kitchen table', people: ['p1'] })]
   /** Opens the first chat's delete dialog. */
@@ -237,7 +238,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     await until(() => expect(dialog()).not.toBeNull())
   }
 
-  it('an_admin_deletes_a_chat_by_its_date_and_starter', async () => {
+  it('an_admin_deletes_a_chat_by_its_date_and_time', async () => {
     const { wrapper, calls, fetchMock, chat, client } = await mountPage(oneRoom, undefined, false, {
       extra: {
         'GET /api/admin/rooms/r1/threads': { status: 200, body: chatRows },
@@ -253,8 +254,8 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     expect(disclosure.attributes('aria-expanded')).toBe('false')
     await disclosure.trigger('click')
     await until(() => expect(wrapper.findAll('[data-room="r1"] [data-chat-line]').map((l) => l.text())).toEqual([
-      'Started 12 November 2026 by The reader, 3 messages',
-      'Started 12 November 2026 by Someone, 1 message',
+      'Started 12 November 2026, 15:45',
+      'Started 12 November 2026, 12:00',
     ]))
     expect(disclosure.attributes('aria-expanded')).toBe('true')
     // The toggle names the list it shows, and each Delete button is described by the line of its own chat.
@@ -269,6 +270,10 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     }
     expect(wrapper.get('[data-room="r1"]').text()).not.toContain('Secret plans')
     expect(wrapper.get('[data-room="r1"]').text()).not.toContain('Another secret')
+    // No starter's name and no count: only when each chat started.
+    const listed = document.getElementById(controls!)!.textContent ?? ''
+    expect(listed).not.toContain('The reader')
+    expect(listed).not.toMatch(/message/i)
 
     // The server declined to count, so the dialog has no counts to wait for: it says so, and still asks.
     await wrapper.get('[data-room="r1"] [data-chat="c1"] button').trigger('click')
@@ -291,6 +296,24 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     expect(toast.success).toHaveBeenCalledWith('Chat deleted.')
     expect(toast.error).not.toHaveBeenCalled()
     expect(chat.departed).toBeNull()
+  })
+
+  it('an_admin_sees_when_a_chat_started_in_their_own_zone_date_and_time_together', async () => {
+    // The suite pins TZ=UTC, where a formatter fixed to UTC reads the same. In Tokyo (UTC+9) 12:00 is 21:00 the same day and 15:45 is
+    // 00:45 the next day, so a line fixed to UTC, or one that takes its date and its time from different zones, is wrong.
+    const zone = process.env.TZ
+    process.env.TZ = 'Asia/Tokyo'
+    try {
+      const { wrapper } = await mountPage(oneRoom, undefined, false, { extra: { 'GET /api/admin/rooms/r1/threads': { status: 200, body: chatRows } } })
+      await openChats(wrapper)
+      await until(() => expect(wrapper.findAll('[data-room="r1"] [data-chat-line]').map((l) => l.text())).toEqual([
+        'Started 13 November 2026, 00:45',
+        'Started 12 November 2026, 21:00',
+      ]))
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
   })
 
   describe('a_chat_delete_by_an_admin_who_is_in_the_room', () => {

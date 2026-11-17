@@ -150,7 +150,7 @@ const error = computed(() => {
           <CardAction><RoomMenu :room="room" /></CardAction>
         </CardHeader>
         <CardContent class="flex flex-col gap-4">
-          <RoomChats :room="room" :people="people" />
+          <RoomChats :room="room" />
         </CardContent>
       </Card>
     </section>

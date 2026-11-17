@@ -752,14 +752,14 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_admin_chat_list_counts_every_chat_in_one_query_and_reads_a_starter_only_for_an_old_snapshot()
+    public async Task the_admin_chat_list_is_one_read_of_the_chats_and_reads_no_message_and_no_starter()
     {
         var org = await OrgAsync();
         var third = await f.StartThreadAsync(org.Member, org.Room, "Third chat");
         await f.SeedMessageAsync(org.OwnerThread, org.Owner, "one");
         await f.SeedMessageAsync(org.OwnerThread, org.Owner, "two");
         await f.SeedMessageAsync(third, org.Member, "three");
-        // The owner's snapshot as an older version stored it, with no StartedBy: only its starter is read from the stream.
+        // The owner's snapshot as an older version stored it, with no StartedBy: a list that named the starter would read the chat's stream for it.
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
             var old = (await s.LoadAsync<ConversationThread>(org.OwnerThread)).ShouldNotBeNull();
@@ -773,17 +773,16 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         q.Logger = reads;
         var room = (await q.LoadAsync<Room>(org.Room)).ShouldNotBeNull();
         var before = reads.Commands;
-        var rows = await AdminRoomThreadsEndpoint.Get(room, q, new MartenConversationReader(q), CancellationToken.None);
+        var rows = await AdminRoomThreadsEndpoint.Get(room, q, CancellationToken.None);
 
         rows.Count.ShouldBe(3);
-        rows.Single(r => r.Id == org.OwnerThread).ShouldSatisfyAllConditions(r => r.Messages.ShouldBe(2), r => r.StartedBy.ShouldBe(org.Owner));
-        rows.Single(r => r.Id == third).ShouldSatisfyAllConditions(r => r.Messages.ShouldBe(1), r => r.StartedBy.ShouldBe(org.Member));
-        rows.Where(r => r.Id != org.OwnerThread && r.Id != third).ShouldHaveSingleItem().Messages.ShouldBe(0);
-        // The chats, one count for all three, and the one starter that the snapshot did not hold.
-        (reads.Commands - before).ShouldBe(3);
+        rows.Select(r => r.Id).ShouldContain(org.OwnerThread);
+        rows.Select(r => r.Id).ShouldContain(third);
+        // The chats, and nothing else: no count of messages, no read of a stream for a starter.
+        (reads.Commands - before).ShouldBe(1);
         reads.StatementsTouching(ChatTable).ShouldBe(1);
-        reads.StatementsTouching(MessageTable).ShouldBe(1, "one count for every chat, not one each");
-        reads.StatementsTouching(EventsTable).ShouldBe(1, "a starter is read from the stream only for the snapshot that has none");
+        reads.StatementsTouching(MessageTable).ShouldBe(0, "no message is counted for an admin's list");
+        reads.StatementsTouching(EventsTable).ShouldBe(0, "no starter is read from the stream");
     }
 
     // ---- the skill acts: the loaders of Share, Undo and Delete ----

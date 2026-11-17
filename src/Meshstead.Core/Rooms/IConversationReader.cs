@@ -35,16 +35,10 @@ public interface IConversationReader
         CancellationToken ct);
 
     /// <summary>
-    /// How many messages the thread holds, whoever may see them: a count for an audit record or an admin's list, never
-    /// shown with anything of what they say.
+    /// How many messages the thread holds, whoever may see them: a count for an audit record, never shown with anything of what
+    /// they say.
     /// </summary>
     Task<int> CountMessagesAsync(Guid threadId, CancellationToken ct);
-
-    /// <summary>
-    /// <see cref="CountMessagesAsync(Guid, CancellationToken)"/> for many threads in one query: an entry for every id asked
-    /// about (0 for a thread that holds none, or that does not exist), and none for any other.
-    /// </summary>
-    Task<IReadOnlyDictionary<Guid, int>> CountMessagesAsync(IReadOnlyCollection<Guid> threadIds, CancellationToken ct);
 }
 
 /// <summary>

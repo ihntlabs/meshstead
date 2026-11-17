@@ -34,7 +34,7 @@ public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task an_admin_lists_a_rooms_chats_without_titles()
+    public async Task an_admin_lists_a_rooms_chats_by_id_and_start_time_only()
     {
         var org = await OrgAsync();
         var second = await f.StartThreadAsync(org.Owner, org.Room, "Second secret-title");
@@ -51,11 +51,20 @@ public class AdminRoomListsTests(MeshsteadFixture f) : IAsyncLifetime
         var r = await f.Host.Scenario(s => { s.AsPerson(org.OtherAdmin); s.Get.Url($"/api/admin/rooms/{org.Room}/threads"); s.StatusCodeShouldBe(200); });
         var text = await r.ReadAsTextAsync();
 
+        // Exactly two keys per row: an id to pick a chat by and when it started. Nothing that says who started it or how much it holds.
+        using var doc = JsonDocument.Parse(text);
+        doc.RootElement.GetArrayLength().ShouldBe(2);
+        foreach (var row in doc.RootElement.EnumerateArray())
+            row.EnumerateObject().Select(p => p.Name).ShouldBe(["id", "startedAt"]);
         text.ShouldNotContain("secret-title");
+        text.ShouldNotContain(org.Starter.ToString(), Case.Insensitive, "the starter's id is not in the answer");
         var rows = JsonSerializer.Deserialize<List<AdminThreadRow>>(text, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
         rows.Select(x => x.Id).ShouldBe([org.Thread, second], ignoreOrder: true);
-        rows.Single(x => x.Id == org.Thread).ShouldSatisfyAllConditions(
-            x => x.Messages.ShouldBe(2), x => x.StartedBy.ShouldBe(org.Starter));
+        await using (var q = f.Query())
+        {
+            var stored = (await q.LoadAsync<ConversationThread>(org.Thread))!;
+            rows.Single(x => x.Id == org.Thread).StartedAt.ShouldBe(stored.StartedAt);
+        }
 
         // Not for a member, and never for a private room.
         await f.Host.Scenario(s => { s.AsPerson(org.Member); s.Get.Url($"/api/admin/rooms/{org.Room}/threads"); s.StatusCodeShouldBe(403); });
