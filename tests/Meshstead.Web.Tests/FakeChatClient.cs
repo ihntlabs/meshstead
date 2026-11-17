@@ -132,12 +132,12 @@ public sealed class FakeChatClient : IChatClient
         {
             if (_script.Count > 0)
             {
-                step = _script.Dequeue();
                 _calls.Add(messages.ToList());
                 _tools.Add(options?.Tools?.ToList() ?? []);
                 (gate, reached) = TakeGate();
+                // Refused before the step is taken, as the streamed path does: a refused request uses up no scripted step.
                 Refuse(messages);
-                Made(step);
+                Made(step = _script.Dequeue());
             }
         }
 

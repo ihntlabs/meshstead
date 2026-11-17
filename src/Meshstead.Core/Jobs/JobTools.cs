@@ -26,12 +26,14 @@ public static class JobTools
 
     /// <summary>
     /// Whether <paramref name="step"/> is the first step of a gated job's turn, which the harness decided with no model call: step 1, no
-    /// text, and exactly one call, <see cref="Check"/> under <see cref="CheckCallId"/>. No model made that call, so the prompt never shows
-    /// it as one: a provider can refuse a tool call it did not make (DeepSeek's thinking mode wants each call's reasoning passed back,
-    /// and this one has none). A <see cref="Check"/> call a model makes has its own id and is shown as the call it is.
+    /// text, and exactly one call, of <see cref="Check"/>. No model made that call, so the prompt never shows it as one: a provider can
+    /// refuse a tool call it did not make (DeepSeek's thinking mode wants each call's reasoning passed back, and this one has none).
+    /// Whatever its id: <see cref="CheckCallId"/>, or the placeholder a step's calls are stored under when the held secrets can't be
+    /// listed. A gated turn's step 1 is never a model's, and no other turn is offered <see cref="Check"/>; a <see cref="Check"/> call a
+    /// model makes at a later step, or beside text, is shown as the call it is.
     /// </summary>
     public static bool IsCheckStep(Meshstead.Rooms.TurnStepRecord step) =>
-        step is { Step: 1, Text: null or "", Calls: [{ Tool: Check, CallId: CheckCallId }] };
+        step is { Step: 1, Text: null or "", Calls: [{ Tool: Check }] };
 
     /// <summary>The whole reply, once trimmed, of a job's turn that has nothing to say: nothing is posted.</summary>
     public const string Silent = "[SILENT]";

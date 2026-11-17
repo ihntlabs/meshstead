@@ -141,7 +141,7 @@ public class FakeChatClientTests
 
     /// <summary>
     /// Under OwnCallsOnly the fake takes back a call it made, with no reasoning beside it, and refuses a request holding one it never made,
-    /// streamed or not, after recording it; Reset turns the rule off.
+    /// streamed or not, after recording it and before taking a scripted step; Reset turns the rule off.
     /// </summary>
     [Fact]
     public async Task own_calls_only_takes_back_its_own_calls_and_refuses_any_other()
@@ -157,6 +157,7 @@ public class FakeChatClientTests
         ];
 
         (await fake.GetResponseAsync(Back("c1"))).Text.ShouldBe("ok");
+        fake.Script(new FakeStep("kept"));
         (await Should.ThrowAsync<InvalidOperationException>(() => fake.GetResponseAsync(Back("job_check_1"))))
             .Message.ShouldContain(FakeChatClient.ForeignCallRefusal);
         await Should.ThrowAsync<InvalidOperationException>(async () =>
@@ -164,6 +165,7 @@ public class FakeChatClientTests
             await foreach (var _ in fake.GetStreamingResponseAsync(Back("job_check_1"))) { }
         });
         fake.Calls.Count.ShouldBe(4, "a refused request still reached the provider");
+        (await fake.GetResponseAsync(Hi)).Text.ShouldBe("kept", "a refused request, streamed or not, uses up no scripted step");
 
         fake.Reset();
         (await fake.GetResponseAsync(Back("job_check_1"))).Text.ShouldBe("ok");
