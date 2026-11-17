@@ -1,27 +1,31 @@
 # Meshstead: dev workspaces, reconciled with sandbox egress and workspace undo
 
-Date: 2026-11-17. Revision 1, not yet reviewed. Docs only: nothing here is built.
+Date: 2026-11-17. Revision 2: review 1 (`2026-11-17-dev-workspaces-reconciliation-review-1.md`, "review") applied.
+Docs only: nothing here is built.
 
 **Inputs.** `2026-11-12-dev-workspaces-design.md` ("dev"), `2026-11-16-sandbox-egress-design.md` ("egress"),
 `2026-11-16-workspace-undo-design.md` ("undo") and its review 1, and where they touch sandbox, workspaces or disk:
 `2026-11-12-deployment-and-distribution-design.md` ("deploy"), `2026-11-12-event-retention-design.md` ("retention"),
 `2026-11-12-chat-and-room-lifecycle-design.md` ("lifecycle"). Code read on `origin/dev` 760e7c5. Neither egress E1
-nor undo milestone 1 is on `dev` (no `egress.sock`, `PYTHONNOUSERSITE` or "nearly full" text in `src/`; the seal still
-expects four variables, `SealFlags.cs:39`, `:131-134`). Probes were run on the test host (Ubuntu 26.04.1, kernel
-7.0, rootless Podman 5.7.0 with runc 1.4.0, 24 cores, 28 GB), in the login user's own rootless Podman, never the
-sandbox user's; results are in "Probe results" below.
+nor undo milestone 1 is on `dev` (no `egress.sock`, `PYTHONNOUSERSITE`, `seccomp` or "nearly full" text in `src/`;
+the seal still expects four variables, `SealFlags.cs:39`, `:131-134`). Probes were run on the test host (Ubuntu
+26.04.1, kernel 7.0, rootless Podman 5.7.0 with runc 1.4.0, 24 cores, 28 GB), in the login user's own rootless Podman
+and, for H4, one throwaway container on the host's Docker daemon; never as the sandbox user. Results are in "Probe
+results" below.
 
 Every resolution here is **Decided (default; Jeff can override)** under the standing rules: the owner's own risk is
 the owner's dial; fixed floors only for other people's privacy and for secrets; usability counts as much as
 security; few concepts, small slices, one primitive over special cases; neutral scope words (org, circle, room,
 person, team).
 
-**One naming fix first.** Dev and undo both number their checks P1, P2, …. From here on dev's are **DP1–DP7** and
-undo's **UP1–UP5**. This document adds **DP0** (capabilities) and **DP8** (package-layer commit).
+**Names.** Dev's "home tier" and "workplace tier" are called the **single-host tier** and the **multi-team tier**
+here: the product is not limited to a home or a workplace, and dev needs the same edit. Dev and undo both number
+their checks P1, P2, …; from here on dev's are **DP1–DP7** and undo's **UP1–UP5**. This document adds **DP0**
+(capabilities) and **DP8** (package-layer commit).
 
 ## 1. Conflicts and overlaps
 
-### C1. Transport: one socket directory, and who guards it
+### C1. Transport: one socket directory, and what "network off" means
 
 - **Where.** Dev §6 transport (dev 278-290): `--network none`, a per-workspace socket directory, a forwarder on
   `127.0.0.1:3128` "started by the service under a uid that 10001 cannot signal" (dev 282-283), the same directory
@@ -37,150 +41,203 @@ undo's **UP1–UP5**. This document adds **DP0** (capabilities) and **DP8** (pac
 - **Decided (default; Jeff can override).**
   1. **Egress's forwarder wins:** a short Python script run as 10001. The requirement that 10001 cannot signal it is
      dropped. The socket is mode 0666 and mounted in the container, so 10001 can talk to it directly whatever the
-     forwarder is; the boundary is the far end (the core decides and dials, egress 51-53), and install requests are
-     validated by the service. A replaced forwarder can only misroute that workspace's own traffic.
+     forwarder is; the boundary is the far end (the core decides and dials, egress 51-53). A replaced forwarder can
+     only misroute that workspace's own traffic.
   2. **One directory, two sockets, one mount.** `/run/meshstead/egress.sock` (egress's parser, unchanged) and
-     `/run/meshstead/control.sock` (the service's own operations: install, server state, the preview tunnel). The
-     egress parser never sees anything but proxy requests.
-  3. **Network off is "egress.sock is absent, and open relays are cut"**, not "the container is recreated". The
-     probe shows a container sees a socket the host re-creates, without restarting, and cannot plant its own (the
-     mount is read-only: `EROFS`). For dev containers this is required (servers survive a toggle). Egress E1 should
-     adopt it too, so there is one rule: every container that may ever have network mounts its own directory; the
-     sealed profile (scheduled checks, egress 125-126) keeps no mount at all. If E1's plan keeps the reseal, dev
-     uses socket presence and the difference is written down once in the seal.
-  4. **The fallback network is deleted** from dev §6 and from the DP6 row: the transport is proved on a laptop
-     (egress 58-60) and on the test host (DP6 below).
-  5. The **preview tunnel connects out** from the container to `control.sock` (a persistent multiplexed
-     connection), because the mount is read-only and the container cannot listen in it.
+     `/run/meshstead/control.sock` (the service's own operations: install, server state, the preview tunnel).
+     `control.sock` is parsed by the holder of the Podman socket, so it gets egress's parser discipline: fixed
+     framing, size and time bounds (egress 46-48), nothing else of the agent's bytes parsed.
+  3. **One rule for "network off": the service refuses that workspace key's connections and the core has cut its
+     relays.** `egress.sock` is also removed so tools fail fast (H4: `FileNotFoundError` at once), but the file's
+     presence is never the control: a leftover socket file does not mean network on, and the seal cannot see it. No
+     container is recreated for a toggle. Profiles: **sealed** (no mount; scheduled checks only, egress 125-126) and
+     **workspace** (its own directory mounted read-only, whatever the toggle says). This replaces egress's reseal
+     for every workspace, not only dev ones, so a sealed shared room now carries a host bind mount: dev's "the
+     sealed scratch profile is unchanged" (dev 59-63) and egress's `nothing_of_the_host_or_the_core_is_mounted`
+     (egress 113) change with it.
+  4. **Order.** Accept this; edit egress 38-44, 86-87 and 111-113 to match (listed at the end); H4 (run, passes);
+     then plan E1. Egress must be edited **before** E1 is planned, because C1.2, C1.3, C2.3 and C10's profile
+     record change what E1 builds.
+  5. **The fallback network is deleted** from dev §6 and from the DP6 row: the transport is proved on a laptop
+     (egress 58-60), in the login user's Podman on the test host (DP6) and with the socket made from Docker as the
+     sandbox uid (H4).
+  6. The **preview tunnel connects out** from the container to `control.sock` (a persistent multiplexed
+     connection), because the mount is read-only and the container cannot listen in it. The tunnel client runs as
+     10001: what it carries is the agent's content either way.
 
 ### C2. Egress default and the per-room toggle
 
-- **Where.** Dev home tier: "Today's gate: an allowlist of package hosts, public addresses only, ports 80 and 443,
-  with the TLS server name checked" and a per-room toggle to turn network off (dev 256-259; owner decision 3, dev
-  485-487; settled 2, dev 498; build step 7, dev 462). Egress: public internet on, any TCP port but 25, no allowlist,
-  no card (egress 22, 33, 66); a room with more than one person starts sealed and an admin turns it on with a fixed
-  acknowledgement (egress 23-26); one org switch (egress 27); egress replaces dev step 7 (egress 127-128, 236).
-  Egress cuts relays when the last in-flight command ends (egress 86-87); dev's declared servers run between
-  commands (dev 358-361). Egress's prompt head says "You can't install system packages" (egress 133-139).
-- **Conflict.** The home default, the meaning of the toggle, the SNI check, servers that need network between
-  commands, and a prompt sentence that is false in a dev room.
+- **Where.** Dev single-host tier: "Today's gate: an allowlist of package hosts, public addresses only, ports 80 and
+  443, with the TLS server name checked" and a per-room toggle to turn network off (dev 256-259; owner decision 3,
+  dev 485-487; settled 2, dev 498; build step 7, dev 462). Egress: public internet on, any TCP port but 25, no
+  allowlist, no card (egress 22, 33, 66); a room with more than one person starts sealed and an admin turns it on with
+  a fixed acknowledgement (egress 23-26); one org switch (egress 27); egress replaces dev step 7 (egress 127-128, 236).
+  Egress cuts relays when the last in-flight command ends (egress 86-87) and accepts a reverse shell "while a command
+  runs" (egress 228); dev's declared servers run between commands (dev 358-361). Egress's prompt head says "You can't
+  install system packages" (egress 133-139).
 - **Decided (default; Jeff can override).**
-  1. **Egress is the home tier's network.** Delete dev step 7, the package-host allowlist, the port 80/443 rule and
-     the server-name check (with the internet open there is nothing for a mismatched name to bypass). Dev's per-room
-     toggle *is* egress's room toggle; no second switch.
+  1. **Egress is the single-host tier's network.** Delete dev step 7, the package-host allowlist, the port 80/443
+     rule and the server-name check (with the internet open there is nothing for a mismatched name to bypass). Dev's
+     per-room toggle *is* egress's room toggle; no second switch.
   2. **Turning a room to dev does not bypass the shared-room floor.** In a one-person room network is on as egress
      says. In a room with more than one person, the "Turn on dev" dialog shows egress's fixed acknowledgement
      (egress 24-25) as a checkbox in the same dialog; unticked, the room becomes dev with network off and installs
      say why (dev 258-259). This is the floor for other people's words, so it stays fixed.
-  3. **A running declared server counts as in flight** for egress's relay rule. It is bounded by dev's idle rule
-     (no command and no preview request for the idle period, dev 371-373) and the maximum age (dev 374), so a reverse
-     shell cannot outlive the workspace's use by more than the idle period. This is the owner's dial in a one-person
-     room and the acknowledged one in a shared room.
+  3. **A running declared server counts as in flight** for egress's relay rule. **What it widens:** egress accepted a
+     way out "while a command runs"; with a server running, the way out stays open between commands for up to the
+     dev idle period (no command and no preview request, dev 371-373) and, while an open tab polls a preview, up to
+     the maximum age (dev 374). A reverse shell started from a server lasts that long. **Attribution:** a server's
+     connections between commands count for the next command in that workspace, as a leftover download does
+     (egress's `a_download_started_by_an_earlier_commands_leftover_marks_the_command_it_lands_in`), so the footer
+     and `ReadOutside` see them. The line goes into egress's "What Jeff accepts" and into the shared-room
+     acknowledgement. This is the owner's dial; put to the owner as **Q3**.
   4. **The prompt.** In a dev workspace the dev block replaces egress's sentence "You can't install system
      packages: work with what is there…" with the install instruction and "anything outside `/workspace` is
      rebuilt" (dev 369-370). One cache miss, folded with egress's head change.
-  5. The **read-only TLS proxy and write egress stay workplace tier** (dev 261-276; egress 128 agrees) and are out
-     of every home slice below. See question Q1.
+  5. The **read-only TLS proxy and write egress stay in the multi-team tier** (dev 261-276; egress 128 agrees) and
+     are out of every single-host slice below. Dev also says single-host installs "adopt the TLS proxy when it is
+     built" (dev 486-487); this document does not decide that. See **Q1**.
 
-### C3. What a checkpoint carries
+### C3. What a checkpoint carries, and who keeps the package set
 
 - **Where.** Dev: "The package set id is recorded with each checkpoint and restored with it" (dev 172). Dev §8 and
   settled 5 were already revised to undo's answer: dependency folders kept and restored, `.services` not checkpoint
-  state, servers relaunch after a restore (dev 384-387, 501-503; review 1 owner decision 1). Undo: a restic snapshot
-  of `/workspace` excluding `.services` (undo 90-95, 151-154); restore removes the container first (undo 118-121);
-  the helper always runs the base runtime image (undo 121-122). Undo says nothing of the package set.
-  `SealFlags.cs:91` compares the image with the one configured image.
+  state, servers relaunch after a restore (dev 384-387, 501-503; undo review 1 owner decision 1). Undo: a restic
+  snapshot of `/workspace` excluding `.services` (undo 90-95, 151-154); restore removes the container first (undo
+  118-121); the helper always runs the base runtime image (undo 121-122). Dev leaves where package-set state lives to
+  the builder (dev 521). The sandbox service keeps no state of its own (no file or database access in
+  `src/Meshstead.Sandbox`; "not the database", README 605-606); checkpoint records are the core's
+  (`WorkspaceCheckpoint`). `SealFlags.cs:91` compares the image with the one configured image.
 - **Conflict.** A package installed with apt lives outside `/workspace`, so the snapshot does not hold it, and
   egress's remedy for planted things ("undo the turn that planted them", egress 226-227) would not remove it.
 - **Decided (default; Jeff can override).**
-  1. **The package-set id is a field of the service's checkpoint record**, next to the snapshot id, never inside the
-     snapshot. Restoring sets the workspace's package set back to it. Because restore already removes the container,
-     the next start uses the restored set (replay in D1, a layer from D4). Undo then removes an apt package its turn
-     added, which is what the egress remedy needs.
+  1. **The core owns the package set**: one document per workspace, sent with each run as the checkpoint id is.
+     `WorkspaceCheckpoint` gains the set's id, and so does the Redo copy's record. Restoring sets the workspace's
+     package set back; because restore already removes the container, the next start uses the restored set. Undo
+     then removes an apt package its turn added, which is what the egress remedy needs. The sandbox service stays
+     stateless.
   2. **The seal's image is per profile** (dev image for dev containers); helpers keep the base runtime image.
-  3. **A workspace's helpers use the workspace's user mapping.** With `--userns=nomap` (C6, D1) container uid 10001
-     lands on a different host uid than under the default mapping (probe: nomap root is host 100000; default root is
-     the sandbox account). A helper with the other mapping would restore owners shifted by one. One rule: every
-     container of a workspace, helpers included, uses that workspace's mapping.
 
 ### C4. Disk, quota and retention
 
-- **Where.** Dev home tier: a dedicated filesystem for the sandbox's Podman storage "now", a soft per-workspace cap
-  measured after commands, a package-set cap (dev 197-206; owner decision 2, dev 483-484); XFS project quotas with a
-  root helper later (dev 208-213). Undo: the test host's storage is on the root ext4 filesystem at 75 % (undo 44-47;
-  76 % today, probe); an undo target and a 10 % free-space floor (undo 145-150). Egress defers disk quota (egress
-  153), yet E1 makes `pip install`, `npm install` and large downloads possible in every scratch workspace. Retention:
-  "Checkpoints have no retention of their own" (retention 338). README: "a workspace has no disk quota" (README
-  633-634). The usage route already measures a workspace with a bounded walk (`SandboxApi.cs:58`, `UsageArgv.cs`).
+- **Where.** Dev single-host tier: a dedicated filesystem for the sandbox's Podman storage "now", a soft
+  per-workspace cap measured after commands, a package-set cap (dev 197-206; owner decision 2, dev 483-484); XFS
+  project quotas with a root helper later (dev 208-213). Undo: the test host's storage is on the root ext4
+  filesystem at 75 % (undo 44-47; 76 % today, probe); an undo target and a 10 % free-space floor (undo 145-150).
+  Egress defers disk quota (egress 153), yet E1 makes `pip install`, `npm install` and large downloads possible in
+  every scratch workspace. Retention: "Checkpoints have no retention of their own" (retention 338). README: "a
+  workspace has no disk quota" (README 633-634). The usage route already measures a workspace with a bounded walk
+  (`SandboxApi.cs:58`, `UsageArgv.cs`). The nightly workspace backup, when installed, writes a whole gzipped copy of
+  every workspace volume each night into the sandbox user's home and keeps 14 nights (`deploy/backup-workspaces.sh`
+  15-16, 34, 52).
 - **Conflict.** Two free-space rules about to be written (undo's floor and dev's cap); disk filling becomes easy
-  with E1, before any dev slice; two separate host steps for the same filesystem.
+  with E1, before any dev slice, on the filesystem Postgres uses; the backup is the largest disk user and no spec
+  counts it; two separate host steps for the same filesystem.
 - **Decided (default; Jeff can override).**
   1. **One free-space floor**, an admin setting (default 10 % of the sandbox storage filesystem), used by undo
-     (undo 149-150) and by commands: below it, new commands and writes are refused with the reason, and deleting
-     still works. One number, one wording.
+     (undo 149-150) and by commands, measured by the same `df`. **It ships with undo M1, or at the latest in D1**,
+     not with the disk slice. Below the floor, `write_file` and new commands are refused with the reason; the file
+     tools' delete, Stop, Reset and the admin Delete still work. Nothing tries to tell from a command's text whether
+     it frees space (`rm` is a command too).
   2. **The soft cap applies to every workspace, not only dev**, since E1 makes scratch workspaces large too. It is
      fairness, not a boundary: one command can write past it before it is measured, and only the filesystem bounds
-     that. It ships in D6 (below); until then the floor and the owner's free disk are the protection.
-  3. **The dedicated filesystem is XFS mounted with `prjquota` from the start**, by default a loop-mounted file so no
-     repartition is needed. One root step instead of two: the same mount later carries project quotas (DP1, W2) and
-     undo's deferred reflink path (undo 212). Setup and the health checks warn when storage shares Postgres's
-     filesystem; they never block (the owner's dial). Probe: rootless Podman refuses both size options on ext4
-     ("Filesystem does not support Project Quota"; "only supported for backingFS XFS").
+     that. It ships in D6.
+  3. **Provisional on H1:** the dedicated filesystem should be XFS mounted with `prjquota` from the start, by
+     default a loop-mounted file so no repartition is needed: one root step instead of two, since the same mount
+     later carries project quotas (DP1, W2) and undo's deferred reflink path (undo 212). This is not written into the
+     README or setup until H1 has run. Setup and the health checks warn when storage shares Postgres's filesystem;
+     they never block (Q4). Probe: rootless Podman refuses both size options on ext4.
   4. **Retention item 6 is answered by undo** (count, age and bytes). Nothing else to build.
-  5. **One footprint, stated once** on the admin Sandbox page per workspace: files (soft cap) + undo store (target)
-     + its package layer (shared).
+  5. **One footprint, stated once** on the admin Sandbox page per workspace, and in the storage warning: files (soft
+     cap) + undo store (target) + its package layer (shared) + its nightly backup copies (when the backup runs).
+  6. **No package-set cap**: the floor and the soft cap already bound it; one fewer number.
 
 ### C5. Lifecycle and teardown
 
 - **Where.** Dev §9: Stop, Reset (typed room name), Turn off dev; deleting a room schedules the workspace's
-  deletion after a 7-day grace; unused workspaces flagged after N days (dev 405-416; settled 10, dev 509-510).
-  Lifecycle (built): archiving keeps the workspace, stopped, and Restore brings it back (lifecycle 136-137); deleting
-  a room erases its workspace at once, after a confirm with counts, a download-everything zip and the typed room
-  name (lifecycle 148-149, 160-170). Retention: a chat delete leaves the workspace unless the private-room option is
-  ticked (retention 254-255). Today's idle reap is five minutes (README 616-617; `IdleReaper.cs`). The stop and
-  delete routes exist (`SandboxApi.cs:60`, `:62`).
-- **Conflict.** Two answers to "a room was deleted by mistake": dev's grace and lifecycle's archive.
+  deletion after a 7-day grace; unused workspaces flagged after N days (dev 405-416; settled 10, "live use", dev
+  509-510). Lifecycle (built): archiving keeps the workspace, stopped, and Restore brings it back (lifecycle 136-137);
+  deleting a room erases its workspace at once, after a confirm with counts, a download-everything zip and the typed
+  room name (lifecycle 148-149, 160-170). The download holds at most 2 GiB (`SandboxContracts.cs:125`); past that
+  the dialog says the workspace is too large to download and the delete still goes ahead on a typed name.
+  Retention: a chat delete leaves the workspace unless the private-room option is ticked (retention 254-255).
+  Today's idle reap is five minutes (README 616-617; `IdleReaper.cs`). The stop and delete routes exist
+  (`SandboxApi.cs:60`, `:62`).
+- **Conflict.** Two answers to "a room was deleted by mistake": dev's grace and lifecycle's archive; and the built
+  guards were agreed for scratch-sized workspaces.
 - **Decided (default; Jeff can override).**
-  1. **Archive is the reversible path; delete stays immediate**, as built. The 7-day grace is deleted. This reverses
-     dev settled point 10 in favour of the lifecycle design's guards, which already cover the same worry.
+  1. **Archive is the reversible path; delete stays immediate**, as built (delete is the privacy act, lifecycle
+     133-135). The 7-day grace is deleted. For a workspace over the zip limit the delete dialog says the download
+     cannot hold it and that Archive keeps it. **After a delete the only way back is the nightly workspace backup,
+     when it is installed (it is an optional cron), for its retention period (14 nights by default)**; `.services`
+     databases are in it only as a live copy. This reverses dev settled point 10; put to the owner as **Q2**.
   2. **No "flagged" state.** The admin list sorts by last use and shows "unused for 30 days" as text.
   3. **Reset is an undo point, then a wipe**, so the newest-only undo card brings it back while undo keeps that
      point. If no undo point can be made, Reset says so (undo's lines) and asks before wiping.
   4. **Idle stays per profile:** scratch keeps five minutes; a dev workspace's idle is "no command and no preview
      request" for the dev idle period, with the wake page (dev 371-374).
-  5. Turning dev off and on keeps the files (dev 425) and renormalises ownership to the profile's mapping (C3.3).
 
 ### C6. Caps: capabilities and limits
 
 - **Where.** Dev §1: the container gets six capabilities in its bounding set so a root exec can install, and "a
-  process running as 10001 holds none of them" (dev 109-111), to be confirmed first (dev 445-447). The seal refuses
-  any added capability today (`SealFlags.cs:98-100`). Limits: dev leaves them to the builder (spike: 4 GB, 2 CPUs,
-  1024 pids, 2 h idle; dev 517-518); undo's timings assume the helper's one CPU (undo 28, UP2); egress caps a
-  workspace at 64 connections (egress 85); dev caps concurrency per org and per person (dev 376-379).
+  process running as 10001 holds none of them" (dev 109-111), to be confirmed first (dev 445-447); the install runs
+  "with a fixed argument list and a sealed environment" (dev 138-139). Today an exec passes no environment and gets
+  the container's (`PodmanSandboxRunner.cs:339`); all three exec call sites set `User = SealFlags.User`. The seal
+  refuses any added capability (`SealFlags.cs:98-100`). Limits are left to the builder (spike: 4 GB, 2 CPUs, 1024
+  pids, 2 h idle; dev 517-518); undo's timings assume the helper's one CPU (undo 28, UP2); egress caps a workspace at
+  64 connections (egress 85); dev caps concurrency per org and per person, with a queue (dev 376-379).
 - **Conflict (a defect found by DP0).** On the test host, a container created with `--user 10001:10001` and
   `--cap-add` of the six gives a 10001 exec **all six in its effective, permitted and ambient sets** (`CapEff:
-  00000000000000db`, also with an explicit `-u 10001:10001`, and through the Docker-compatible API). Dev §1's claim
-  is false as written; an agent would hold `DAC_OVERRIDE`, `SETUID` and `CHOWN`.
+  00000000000000db`, also with an explicit `-u 10001:10001`, through the Docker-compatible API, and through a
+  setuid-root binary). Dev §1's claim is false as written; an agent would hold `DAC_OVERRIDE`, `SETUID` and `CHOWN`.
+  And the install, built the way execs are built today, would inherit the container's `PATH`, which C10 extends with
+  a directory 10001 writes: a maintainer script calling `ldconfig` or `update-alternatives` by bare name would run
+  the agent's file as root with the six (dev's anti-goal, dev 56).
 - **Decided (default; Jeff can override).**
-  1. **The dev container is created with user `0:0`, and every agent exec names user `10001:10001`.** Probed:
-     that exec has `CapEff`, `CapPrm` and `CapAmb` all zero (CLI and compat API); a root exec has the six; the
-     container's main process runs as root and 10001 cannot signal it (`kill: Operation not permitted`). The service
-     has one exec path that always sets the user, and a test that fails if an agent command runs with any capability.
-     The dev seal checks user `0:0`, the effective set (default set minus `CapDrop`, as Podman reports it:
-     `CapAdd=[]`, `CapDrop=[KILL NET_BIND_SERVICE SETFCAP SETPCAP SYS_CHROOT]`) and no-new-privileges.
-  2. **`--userns=nomap` moves from the workplace tier into D1** for dev containers and their helpers: probed through
-     the compat API, no extra storage, no measurable start cost, and the install exec's root becomes a sub-uid
-     instead of the sandbox account.
-  3. **Limits are admin tunables** on the admin Sandbox page, with the spike's figures as defaults; the helper keeps
-     taking the workspace's limits (`HelperFlags.cs`), so a dev helper gets 2 CPUs.
-  4. **Concurrency: one org cap in the home tier** (least-recently-used idle one stopped, else a queue that says its
-     place). The per-person rule (dev 376-378) moves to the workplace tier.
-  5. **cgroup delegation.** Deploy's installer adds the delegation drop-in "when the CPU controller is missing"
-     (deploy 128-130); README step 5 asks for `cpu cpuset io memory pids` (README 571-575); dev calls delegation a
-     later workplace host change (dev 380-383, 483-484). Probe: the test host already delegates `cpu memory pids`
-     by systemd's default, with no drop-in, and rootless Podman can place containers under a named slice whose
-     memory and CPU limits are set without root. So the home tier needs no delegation step; only **io** needs the
-     drop-in, for the workplace slice (W3). README step 5 and `PodmanSandboxRunner.cs:31` should say so.
+  1. **The dev container is created with user `0:0`, and there are exactly two exec shapes in it.**
+     - **Agent exec:** user `10001:10001`, the container's environment. Probed: `CapInh`, `CapPrm`, `CapEff` and
+       `CapAmb` zero, `NoNewPrivs` 1, and a setuid-root binary run by 10001 gains nothing (CLI; compat API shows
+       the same zero sets). The container's main process runs as root and 10001 cannot signal it.
+     - **Install exec:** user `0:0`, an explicit environment that replaces the container's
+       (`PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `HOME=/root`, `DEBIAN_FRONTEND=noninteractive`, `TMPDIR` a root-only
+       directory, the proxy variables), working directory `/`, fixed argv. Nothing under `/workspace`, `/tmp` or
+       `/dev/shm` is on its `PATH` or is its working directory.
+     - **The exec helper takes the user as a required argument**; no call site may omit it. Probed: an exec in a
+       `0:0` container that names no user is root with the six (`CapEff: 00000000000000db`), so the default fails
+       open and only a required argument closes it.
+     - **A runtime self-check.** When a dev container is created, before any agent command, the service runs one
+       agent-shaped exec that reads `/proc/self/status` and refuses the dev profile (container removed, the reason
+       on Admin → Sandbox and in `/status`) unless `CapPrm`, `CapEff`, `CapInh` and `CapAmb` are zero and
+       `NoNewPrivs` is 1. The property is how Podman builds an exec, not a kernel rule, and it was seen **only on
+       Podman 5.7.0 with runc 1.4.0**. README supports "Podman 4.0 or later" (README 544), egress was probed on 4.9.3
+       (egress 59), and crun is the usual runtime elsewhere; none of those were probed. The self-check makes the dev
+       profile safe on any engine by refusing where the property does not hold; the README states the engines it has
+       been seen to pass on.
+     - **The dev seal** checks user `0:0`, the effective capability set (default set minus `CapDrop`, as Podman
+       reports it: `CapAdd=[]`, `CapDrop=[KILL NET_BIND_SERVICE SETFCAP SETPCAP SYS_CHROOT]`) and
+       no-new-privileges.
+     - **Tests.** A file named `ldconfig` planted in `/workspace/.local/bin` and in `/tmp` does not run during an
+       install (control: with the container's `PATH`, it does). An agent command shows zero capabilities (control:
+       the install exec shows six). The self-check refuses a container created as 10001 with `--cap-add` (control:
+       the `0:0` container passes).
+  2. **`--userns=nomap` stays where dev had it**, in the multi-team tier with the gVisor option (W4). DP3 only
+     touched a fresh volume; dev rooms reuse an existing volume and every room has a checkpoint volume a
+     default-mapping helper created as `0:0` (`HelperFlags.cs:24-27`, `:33`). Under nomap the sandbox account is not
+     mapped, so (reasoning, not run) a nomap helper could neither write that checkpoint store nor re-own those files.
+     Before nomap is planned anywhere: (a) an existing default-mapped workspace volume and checkpoint volume opened
+     by a nomap helper with the four helper capabilities, read, write and chown each tried; (b) the migration's time
+     on 200,000 files; (c) storage before and after on a store that never ran nomap, measured with `podman system
+     df`. If it is ever adopted, it is one mapping for every workspace and helper (one primitive, one migration).
+  3. **Limits are admin tunables** on the admin Sandbox page, shipped in D1, with the spike's figures as defaults; the
+     helper keeps taking the workspace's limits (`HelperFlags.cs`), so a dev helper gets 2 CPUs.
+  4. **Concurrency: one org cap in the single-host tier.** At the cap the least-recently-used idle workspace is
+     stopped; if none is idle, the request is refused with the reason. No queue; the queue and the per-person rule
+     (dev 376-379) move to the multi-team tier.
+  5. **cgroup delegation: the single-host tier adds no delegation step beyond today's.** README step 5 is already
+     conditional ("if it is missing", README 571-575) and `PodmanSandboxRunner.cs:31` already names `memory pids
+     cpu`; deploy's installer step (deploy 128-130) stays as written. The test host delegates `cpu memory pids` by
+     systemd's default with no drop-in, and a named slice's memory and CPU limits are set without root (DP7). Only
+     **io** needs a host change, for the multi-team slice (W3). No README or code edit.
 
 ### C7. Who owns the host-prerequisite checks
 
@@ -192,11 +249,12 @@ undo's **UP1–UP5**. This document adds **DP0** (capabilities) and **DP8** (pac
   shows a warning (README 575).
 - **Decided (default; Jeff can override).** **The sandbox service measures what it can see and reports it in
   `/status`**: engine and runtime versions, delegated controllers, the storage filesystem's type, mount options
-  (`prjquota`), free space and whether it is Postgres's filesystem, the seccomp profile file, the socket directory's
-  modes, an available stronger runtime. Admin → Sandbox renders each as found / why it matters / the exact fix.
-  The CLI's `doctor` reads the same status rather than re-implementing it, and adds only what the service cannot
-  see (linger, sub-uid ranges, `MESHSTEAD_HOST_ADDRESSES`). The installer, or the README until it exists, does the
-  root work. Checks warn; nothing blocks except what fails on its own (a missing seccomp file makes Podman refuse).
+  (`prjquota`), free space and whether it is Postgres's filesystem, the backup directory's bytes, the seccomp profile
+  it wrote (C8.1), the socket directory's modes, the dev profile's self-check (C6.1), an available stronger runtime.
+  Admin → Sandbox renders each as found / why it matters / the exact fix. The CLI's `doctor` reads the same status
+  rather than re-implementing it, and adds only what the service cannot see (linger, sub-uid ranges,
+  `MESHSTEAD_HOST_ADDRESSES`). The installer, or the README until it exists, does the root work. Checks warn; nothing
+  blocks except the dev self-check and what fails on its own.
 
 ### C8. Kernel surface: what the probes settle
 
@@ -209,10 +267,22 @@ undo's **UP1–UP5**. This document adds **DP0** (capabilities) and **DP8** (pac
   26.04 packages `runsc` (0.0~20240729) and not libkrun.
 - **Decided (default; Jeff can override).**
   1. **One pinned seccomp profile for every workspace and helper container**, sealed included. It tightens the
-     sealed profile, which dev's anti-goal permits (it forbids weakening, dev 54). It must allow `clone` only without
-     `CLONE_NEWUSER` and answer `clone3` with `ENOSYS`, or glibc stops making threads. Probed: node workers, npm, git,
-     apt and dpkg still run. The profile is passed to Podman as a **file path** (the compat API refuses inline JSON:
-     "file name too long"), and the seal checks `seccomp=<path>` in `SecurityOpt` (inspect shows it).
+     sealed profile, which dev's anti-goal permits (it forbids weakening, dev 54).
+     - **Contents (revision 2, probed).** From Podman's default: `clone` and `unshare` allowed only without
+       `CLONE_NEWUSER` (an `unshare(CLONE_FS)` still works); `clone3` answers `ENOSYS`, or glibc stops falling back
+       to `clone` and threads fail; the `io_uring_*` calls keep `ENOSYS` as today (revision 1's draft had changed
+       them to `EPERM`; callers such as libuv fall back on `ENOSYS`); `setns`, `bpf`, `userfaultfd`, `keyctl`,
+       `add_key`, `request_key`, `perf_event_open` and the mount family answer `EPERM`.
+     - **Delivery, no host step.** The profile is a file in the repository, embedded in the sandbox service. At
+       start the service writes it to a directory it shares with the host (E1's egress directory parent, or until
+       then the mounted Podman directory) as `seccomp-<sha256 prefix>.json`, and passes that host path (the compat
+       API refuses inline JSON: "file name too long"). The seal checks the exact name in `SecurityOpt`, so a
+       changed profile has a new name and replaces containers. Existing sealed containers are replaced once when
+       the seal changes; with the five-minute idle reap that is harmless.
+     - **Workload evidence.** Under revision 2: `npm install express@4.21.2` ("added 69 packages"), `pip install
+       requests==2.32.3` in a venv, and a root `apt-get install jq` with the six capabilities all succeed; node
+       workers, fork, threads and subprocesses work. **Still to run before D0 ships:** the existing seal suite under
+       the profile and a `dotnet build` (the runtime image has no .NET SDK).
   2. **AppArmor is dropped** from step 11 and from dev §5: rootless cannot use it. Seccomp plus the runtime option
      carry that layer.
   3. **The runtime option is gVisor only**, from the distribution's `runsc`, when DP5 passes; krun is dropped until a
@@ -225,93 +295,118 @@ undo's **UP1–UP5**. This document adds **DP0** (capabilities) and **DP8** (pac
   network at all (egress 55-58).
 - **Conflict.** A `podman build` step gets a network by default, which would bypass the core's guard.
 - **Decided (default; Jeff can override).** **A layer is built in a sealed helper**: the dev image by digest, no
-  network, its own socket directory and forwarder, a root exec of `apt-get install` with the sorted set, then
-  `podman commit` of that helper (never a container an agent has run in). Probed with an ordinary network for the
-  timing only: a live install of `ffmpeg` in a fresh container took 38 s, the commit 2 s, and a no-network start from
-  the committed image ran `ffmpeg` in 3.5 s. DP8 repeats it through the socket once E1 exists.
+  network, its own socket directory and forwarder, the install exec (C6.1) of `apt-get install` with the sorted set,
+  then `podman commit` of that helper (never a container an agent has run in). The build's egress runs under the
+  requesting workspace's key and obeys its room's toggle; a network-off room can still start from a layer another
+  workspace built. Probed with an ordinary network for the timing only: a live install of `ffmpeg` in a fresh
+  container took 38 s, the commit 2 s, and a no-network start from the committed image ran `ffmpeg` in 3.5 s. DP8
+  repeats it through the socket as soon as E1 exists; if it passes, D1 builds a layer per workspace and never ships a
+  replay (section 2).
 
 ### C10. Smaller overlaps
 
 - **Seal profiles.** Egress makes `Difference` take the expected profile (egress 111-113). Decided: one seal function
-  over a profile record; the dev profile is the networked profile plus listed deltas (user `0:0`, the six
-  capabilities, writable root, nomap, noexec `/tmp` and `/dev/shm`, the dev image, dev limits, the control socket).
+  over a profile record; the dev profile is the workspace profile (C1.3) plus listed deltas (user `0:0`, the six
+  capabilities, writable root, noexec `/tmp` and `/dev/shm`, the dev image, dev limits, the control socket).
 - **Startup files.** Egress runs `bash --noprofile --norc` (egress 205-207), so tools that rely on `.bashrc`
-  activation (mise, nvm, a venv) are not on PATH. Decided: the dev profile's `PATH` includes `/workspace/.local/bin`
-  and the pinned toolchains' shim directories, listed in the seal.
+  activation (mise, nvm, a venv) are not on PATH. Decided: the **agent exec's** `PATH` (the container's) includes
+  `/workspace/.local/bin` and the pinned toolchains' shim directories, listed in the seal. The install exec never
+  inherits it (C6.1).
 - **Undo's dev card.** Undo asks the person "carry on without undo, or stop" in a dev workspace before the first
-  change when no undo point can be made (undo 140-144). Decided: it ships with restic (D5), not before; with tar, a
-  dev workspace past 0.9 GB would raise it on every reply. Until D5 a dev workspace gets the scratch behaviour: the
-  reply runs and the card says why there is no undo.
+  change when no undo point can be made (undo 140-144, decided 2). Decided: it ships with restic (D2), not before;
+  with tar, a dev workspace past 0.9 GB would raise it on every reply. **This reverses undo decided 2 for the period
+  between D1 and D2**, which section 2 keeps short by putting D2 directly after D1. Until then a dev workspace gets
+  the scratch behaviour: the reply runs and the card says why there is no undo.
 - **Room panel and admin page** already exist in part (`SandboxPage.vue` is a status page; usage, stop and delete
   routes exist). The dev slices extend them; nothing new is a separate page.
 
+### C11. A preview can carry a sealed room's data out through a member's browser
+
+- **Where.** C2.2 keeps the shared-room floor by leaving network off; host-side `web_fetch` still works in such a
+  room (egress 26); dev's header hygiene (dev 326-327) does not restrict what a preview page loads.
+- **Conflict.** With network off the agent can still read a hostile page through `web_fetch`, then serve a preview
+  whose page puts the room's messages in an image or fetch URL; a member's browser sends them. This is the floor for
+  other people's words, so it is fixed, not a dial.
+- **Decided (default; Jeff can override).** While a room's network is off, every preview response carries a
+  `Content-Security-Policy` that allows only the preview's own origin (`default-src 'self'` plus what hot reload
+  needs, `form-action 'self'`, no navigation helpers). Test in a real browser: a preview page's request to another
+  origin is blocked (control: with the room's network on, it is sent). Ships with previews (D4).
+
 ## 2. Revised build order
 
+**Before E1 is planned:** accept C1.3 and edit egress (listed at the end); H4 and the reads of H5 (both run, below).
+
 **Prerequisites from other tracks.** **E1** (egress §5, egress 145-149): socket, forwarder, the core's relay, the
-networked profile and seal, toggles, the startup-file rule. **Undo M1** (undo 194-198): loud, capped, floored tar.
-No dev slice needs **E2** (the LAN list) or undo M3.
+workspace profile and seal, toggles, the startup-file rule. **Undo M1** (undo 194-198): loud, capped, floored tar,
+**with the command-side floor (C4.1)**. No dev slice needs **E2** (the LAN list) or undo M3. UP1-UP5 can run now.
 
 | Slice | What an agent (or person) can do that it cannot today | Contents | Needs |
 |---|---|---|---|
-| **D0** | Nothing new: today's sealed and E1's networked containers can no longer make user namespaces or call `keyctl` | The pinned profile (C8.1) for every workspace and helper container; seal checks its path; installed beside the Podman socket's user | none (can ship before E1 or inside it) |
-| **D1 Dev room, installs by name** | `apt-get install -y ffmpeg` works and the package is there next time; the agent is never root | Admin "Turn on dev" (with C2.2's acknowledgement); dev profile (C10) with user `0:0` and agent execs as 10001 (C6.1), nomap (C6.2), image with no 10001-writable dir outside `/workspace`, `/tmp`, `/dev/shm` (probe found `/var/tmp`, `/run/lock`); dev image with pinned toolchains; `control.sock`; install tool and `apt`/`apt-get`/`sudo` shims; names validated; package list in service state; **replay from service state** when a new container starts, said in the first command's result; package-set id on checkpoint records (C3.1); helpers on the base image with the workspace's mapping (C3.2-3); storage-filesystem warning on Admin → Sandbox (C7); prompt dev block (C2.4) | E1, undo M1, D0 |
-| **D2 Servers that stay up** | Start a named server or a templated Postgres/Redis that survives between turns, container replacement, a sandbox restart and an undo; read its log | Declared servers, templates, data under `/workspace/.services` (left out of undo), relaunch after restore (undo M4), idle-means-unused and maximum age, servers count as in flight (C2.3), org concurrency cap with queue, room panel Stop and server list | D1 |
-| **D3 Previews** | People in the room open what the agent built, with hot reload | One host per preview (`*.localhost` and wildcard modes), ticket, `__Host-` cookie, interstitial, header hygiene, declared ports only, one port range, the `preview` card, the wake page, a persistent tunnel over `control.sock` (C1.5); a registrable domain other than the public address's (connections §13) | D2 |
-| **D4 Package layers** | A new container has its packages in seconds and with no network, not after a replay | Sealed-helper build and commit (C9), keyed by base digest and set, shared, collected after a grace, drift report, loud failure when neither layer nor network is there; deletes D1's replay | D1, DP8 |
-| **D5 Undo at dev scale** | Undo works on a 10 GB project; the person chooses when it cannot | Undo M2 (restic, take-ahead) and the carry-on-or-stop card (C10) | UP1-UP5; independent of D2-D4, schedule by need |
-| **D6 Disk and the admin list** | An admin sees each workspace's size, undo bytes, last use and servers, with Stop, Reset and Delete; one workspace cannot quietly take the disk | Soft cap for every workspace, package-set cap, the shared floor (C4.1-2), the footprint line (C4.5), Reset as undo point plus wipe (C5.3), sort by last use (C5.2) | undo M1, D1 |
+| **D0** | Nothing new: today's sealed and E1's workspace containers can no longer make user namespaces or call `keyctl` | The pinned profile (C8.1), embedded and written by the service; seal checks its hashed name | a host-visible directory the service can write; the seal suite and a `dotnet build` under the profile |
+| **D1 Dev room, installs by name** | `apt-get install -y ffmpeg` works and the package is there next time; the agent is never root | Admin "Turn on dev" (with C2.2's acknowledgement), its audit event and notice to the other admins (as egress 31-32 does for its switches), and "Turn off dev"; how the dev image reaches the sandbox user's store (today the operator builds the runtime image by hand, README 554-569, and there is one `Image` setting, `SandboxSettings.cs:13`); dev profile (C10) with the two exec shapes, the required user argument and the self-check (C6.1); an image with no 10001-writable directory outside `/workspace`, `/tmp`, `/dev/shm` (probe found `/var/tmp`, `/run/lock`); pinned toolchains; `control.sock`; install tool and `apt`/`apt-get`/`sudo` shims; names validated; package set owned by the core and sent with each run (C3.1); **a layer per workspace built in the sealed helper if DP8 passes, otherwise a replay from the core's set, said in the first command's result**; helpers on the base image (C3.2); the command-side floor if undo M1 has not shipped it (C4.1); limit tunables (C6.3); storage warning on Admin → Sandbox (C7); prompt dev block (C2.4) | E1, undo M1, D0, DP8 |
+| **D2 Undo at dev scale** | Undo works on a 10 GB project, so a planted package or file goes with its turn; the person chooses when undo cannot be made | Undo M2 (restic, take-ahead) and the carry-on-or-stop card (C10) | UP1-UP5; D1 |
+| **D3 Servers that stay up** | Start a named server, or a database with its data under `/workspace/.services`, that survives between turns, container replacement, a sandbox restart and an undo; read its log | Declared servers, `.services` left out of undo, relaunch after restore (undo M4), idle-means-unused and maximum age, servers count as in flight with their attribution (C2.3), org concurrency cap without a queue (C6.4), room panel Stop and server list | D1 (D2 for the undo half) |
+| **D4 Previews** | People in the room open what the agent built, with hot reload | One host per preview (`*.localhost` and wildcard modes), ticket, `__Host-` cookie, interstitial, header hygiene, the network-off CSP (C11), declared ports only, one port range, the `preview` card, the wake page, a persistent tunnel over `control.sock` (C1.6); a registrable domain other than the public address's (connections §13) | D3 |
+| **D5 Shared layers** | Two workspaces with the same packages share one layer; unused layers go | Sharing by base digest and set, collection after a grace; deletes D1's replay if D1 shipped one | D1 |
+| **D6 Disk and the admin list** | An admin sees each workspace's size, undo bytes, backup bytes, last use and servers, with Stop, Reset and Delete; one workspace cannot quietly take the disk | Soft cap for every workspace (C4.2), the footprint line (C4.5), Reset as undo point plus wipe (C5.3), sort by last use (C5.2), the zip-limit wording (C5.1) | undo M1, D1; H1 before any XFS advice |
 
-**Workplace tier, renumbered:** W1 read-only TLS proxy and write egress (their own design; Q1); W2 XFS project quotas
-with the root helper (DP1), on the filesystem C4.3 already made; W3 the workspace slice and admission on the sum of
-limits (DP7; only io needs a host change); W4 the gVisor option (DP5); W5 the audit log, and a wildcard domain
-required for non-local installs. AppArmor is gone (C8.2); nomap moved to D1.
+**Multi-team tier, renumbered:** W1 read-only TLS proxy and write egress (their own design; Q1); W2 XFS project
+quotas with the root helper (DP1), on the filesystem C4.3 recommends; W3 the workspace slice and admission on the sum
+of limits (DP7; only io needs a host change), the concurrency queue and the per-person cap; W4 the gVisor option
+(DP5) and `--userns=nomap` (C6.2); W5 the audit log of installs, egress verdicts, preview access and server starts,
+the package drift report, and a wildcard domain required for non-local installs. AppArmor is gone (C8.2).
 
-**The first slice worth building is D1**, planned as soon as E1's plan fixes the networked profile and socket it
-reuses. **D0 is the first to ship**: a few lines of profile and seal, proved on the test host, with no dependency, and
-it closes a gap in today's sealed containers; it can go now or inside E1. D2 then D3 deliver the design's first goal
-(dev 35); D3 may not ship before D2's declared ports exist (dev 331-332).
+**The first slice worth building is D1**, planned once egress is edited and E1's plan fixes the workspace profile and
+socket it reuses. **D0 is the first to ship**: a small profile and seal change with no dependency on E1, and it
+closes a gap in today's sealed containers; it can go now (after its two remaining runs) or inside E1. **D2 follows D1
+directly**: until restic, a dev workspace past about 0.9 GB has no undo on any reply, so C3.1's package rollback and
+egress's remedy do nothing in dev rooms. D3 then D4 deliver the design's first goal (dev 35); D4 may not ship before
+D3's declared ports exist (dev 331-332). **Run DP8 as soon as E1 exists**: if it passes, D1 ships layers and no
+replay, and D5 shrinks to sharing and collection.
 
 ## 3. Probe plan
 
-**Safe, read-only or container-only (run in the login user's own rootless Podman; nothing of the deployment
-touched).** Results below.
+**Safe, read-only or container-only.** Results below.
 
 | Probe | Status | Result in one line |
 |---|---|---|
-| DP0 capabilities (dev 445-447) | **Run** | Fails as designed (10001 holds the six); passes with container user `0:0` and exec as 10001 (C6.1) |
-| DP2 seccomp | **Run** | Default allows userns and `keyctl`; proposed profile refuses all listed, workloads run (C8.1) |
-| DP3 nomap | **Run** | Accepted through the compat API; 0.16-0.19 s create+start; no extra storage; root lands on host uid 100000 |
-| DP4 AppArmor | **Run** | Unavailable rootless; no host change needed to know it (C8.2) |
-| DP6 transport, container part | **Run** | Read-only bind connect works as 10001; re-created socket seen; `EROFS`; only `lo`; `ENETUNREACH`; another host user refused |
-| DP7 slice, memory and CPU part | **Run** | Named slice works rootless; memory and CPU weight set without root; `io.weight` absent (io not delegated) |
+| DP0 capabilities (dev 445-447) | **Run**, working variant re-run in full | Fails as designed (10001 holds the six); with container user `0:0` and exec as 10001: all four sets zero, `NoNewPrivs` 1, a setuid-root binary gains nothing; an exec naming no user is root with six |
+| DP2 seccomp | **Run**, revision 2 profile | Default allows userns and `keyctl`; revision 2 refuses both, keeps `io_uring_*` at `ENOSYS`; `npm install`, `pip install` and root `apt-get install` work |
+| DP3 nomap | **Run** (fresh volume only) | Accepted through the compat API; root lands on host uid 100000. The unprobed case (C6.2) is a future probe |
+| DP4 AppArmor | **Run** | Unavailable rootless; no host change needed to know it |
+| DP6 transport | **Run** | Read-only bind connect works as 10001; re-created socket seen; `EROFS`; only `lo`; `ENETUNREACH`; another host user refused |
+| DP7 slice, memory and CPU part | **Run** | Named slice works rootless; memory and CPU weight set without root; `io.weight` absent |
 | DP1 rootless part | **Run** | Both size options refused on ext4 |
 | DP8 layer commit, timing | **Run** (ordinary network) | install 38 s, commit 2 s, start from layer 3.5 s |
-| DP3 follow-up: ownership normalisation time on 200,000 files | Can run now | `podman run --userns=nomap … chown -R 10001:10001 /workspace` on a filled throwaway volume; time it |
-| DP6 egress items 2-5 with the real forwarder (egress 182-184) | At E1 build | container-only, same method as above |
-| DP8 through the socket | At D4 build | container-only, after E1 |
-| UP1-UP5 (restic) | Can run now | container-only in a throwaway volume, as undo 168-176 says; not run here (out of scope) |
+| H4 Docker-made socket (egress verify 1) | **Run** | A socket made by uid 1002 in a Docker container is reached by 10001 in a rootless Podman container; re-created, seen without a restart; removed, fails at once |
+| H5 reads (egress verify 6) | **Run** | Core on three bridges (172.20/16, 172.22/16, 172.23/16); no IPv6 but loopback; `postgres`, `sandbox`, `core` resolve to bridge addresses; `host.docker.internal` does not resolve; the host's LAN address absent |
+| D0's remaining runs | Can run now | the seal suite with the profile path; a `dotnet build` in an image with the SDK |
+| DP8 through the socket | Right after E1 | container-only |
+| DP6 egress items 2-5 with the real forwarder (egress 182-184) | At E1 build | container-only |
+| UP1-UP5 (restic) | Can run now | container-only in a throwaway volume, as undo 168-176 says; not run here |
+| nomap's unprobed case (C6.2 a-c) | Only if nomap is planned | container-only |
 
 **Host change, needs Jeff's go.** Each is reversible; none touches the running stack unless stated.
 
-| # | For | Commands | Risk | Rollback |
+| # | When | Commands | Risk | Rollback |
 |---|---|---|---|---|
-| H1 | DP1 (XFS project quotas, and the C4.3 filesystem shape) | `sudo apt-get install -y xfsprogs`; `sudo fallocate -l 8G /var/tmp/dws-probe-xfs.img`; `sudo mkfs.xfs -q /var/tmp/dws-probe-xfs.img`; `sudo mkdir /mnt/dws-probe-xfs`; `sudo mount -o loop,prjquota /var/tmp/dws-probe-xfs.img /mnt/dws-probe-xfs`; `sudo install -d -o jeff -g jeff /mnt/dws-probe-xfs/s`; then as the login user with a throwaway store, `R="--root /mnt/dws-probe-xfs/s/root --runroot /run/user/1000/dws-probe"`: `podman save localhost/meshstead-sandbox-runtime:test \| podman $R load`; `podman $R volume create --opt o=size=100m q1` (does rootless set a quota itself?); `podman $R run --rm --storage-opt size=200M <img> df -h /` (rootless root-filesystem size); `podman $R volume create q2`; `d=$(podman $R volume inspect q2 --format '{{.Mountpoint}}')`; `sudo xfs_quota -x -c "project -s -p $d 4242" -c "limit -p bhard=100m ihard=10000 4242" /mnt/dws-probe-xfs`; `podman $R run --rm -v q2:/w <img> sh -c 'df -h /w; dd if=/dev/zero of=/w/f bs=1M count=200; echo rc=$?'`; an inode flood with `touch` in a loop | Low: an 8 GB file on the root filesystem (76 % used), the xfs module loads, one loop device. The deployment is not touched | `podman $R system reset -f`; `sudo umount /mnt/dws-probe-xfs`; `sudo rm /var/tmp/dws-probe-xfs.img`; `sudo rmdir /mnt/dws-probe-xfs`; `sudo apt-get remove -y xfsprogs` |
-| H2 | DP7 io (W3 only) | `sudo mkdir -p /etc/systemd/system/user@.service.d`; `printf '[Service]\nDelegate=cpu cpuset io memory pids\n' \| sudo tee /etc/systemd/system/user@.service.d/delegate.conf`; `sudo systemctl daemon-reload`; it applies when a user manager restarts, so prove on the login user: `sudo systemctl restart user@1000.service`; `cat /sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/cgroup.controllers`; `podman run -d --name p --cgroup-parent=dws-probe.slice <img> tail -f /dev/null`; `systemctl --user set-property --runtime dws-probe.slice IOWeight=20`; read `io.weight` | Medium: restarting `user@1000` ends that user's user services. Taking effect for the sandbox user needs `user@1002` restarted, which restarts its Podman socket and so the running sandbox: **not** part of the probe | `sudo rm /etc/systemd/system/user@.service.d/delegate.conf`; `sudo rmdir` the directory; `sudo systemctl daemon-reload`; `sudo systemctl restart user@1000.service` |
-| H3 | DP5 (gVisor, W4 only) | `sudo apt-get install -y runsc`; `podman --runtime /usr/bin/runsc run --rm --network none <img> true`; then the seal suite and a timed `npm install` and build under it | Low: one package from the distribution, used only when asked for. The packaged version is from 2024-07; rootless support under it is the open question | `sudo apt-get remove -y runsc` |
-| H4 | Egress verify 1 (egress 180-181): the service, in Docker as `MESHSTEAD_SANDBOX_UID`, re-creates a socket the Podman container sees | `docker run --rm --user 1002:1002 -v <throwaway dir>:/e <small image> python3 -c '<bind /e/x.sock>'` beside a Podman container mounting that directory | Low, but it runs a container on the Docker daemon the stack uses; listed here because the brief says not to touch the deployment's engine | `docker rm -f` the container; remove the directory |
-| H5 | Egress verify 6 and 7 (egress 185-187): the core container's interfaces and answers; 1 GB and 500 connections through the relay | `docker exec <core> …` (read-only) and a load test against a throwaway stack | Reads inside the running core; the load test needs a throwaway stack | none for reads; stop the throwaway stack |
-| H6 | The real dedicated filesystem (C4.3), when the owner wants it | Stop the sandbox; make an XFS loop file with `prjquota` (size the owner picks; 217 GB is free today); move the sandbox user's Podman storage onto it; fstab entry; start the sandbox | Medium: a deployment change with downtime for workspaces | Stop the sandbox, move the storage back, remove the fstab line and the file |
+| H1 | Before C4.3 goes into README or setup, and before H6, D6 or W2. Not needed for D0-D5. Cheap; can run early | `sudo apt-get install -y xfsprogs`; `sudo fallocate -l 8G /var/tmp/dws-probe-xfs.img`; `sudo mkfs.xfs -q /var/tmp/dws-probe-xfs.img`; `sudo mkdir /mnt/dws-probe-xfs`; `sudo mount -o loop,prjquota /var/tmp/dws-probe-xfs.img /mnt/dws-probe-xfs`; `sudo install -d -o jeff -g jeff /mnt/dws-probe-xfs/s`; then as the login user with a throwaway store, `R="--root /mnt/dws-probe-xfs/s/root --runroot /run/user/1000/dws-probe"`: `podman save localhost/meshstead-sandbox-runtime:test \| podman $R load`; `podman $R volume create --opt o=size=100m q1`; `podman $R run --rm --storage-opt size=200M <img> df -h /`; `podman $R volume create q2`; `d=$(podman $R volume inspect q2 --format '{{.Mountpoint}}')`; `sudo xfs_quota -x -c "project -s -p $d 4242" -c "limit -p bhard=100m ihard=10000 4242" /mnt/dws-probe-xfs`; `podman $R run --rm -v q2:/w <img> sh -c 'df -h /w; dd if=/dev/zero of=/w/f bs=1M count=200; echo rc=$?'`; an inode flood with `touch` in a loop | Low: an 8 GB file on the root filesystem (76 % used), the xfs module loads, one loop device. The deployment is not touched | `podman $R system reset -f`; `sudo umount /mnt/dws-probe-xfs`; `sudo rm /var/tmp/dws-probe-xfs.img`; `sudo rmdir /mnt/dws-probe-xfs`; `sudo apt-get remove -y xfsprogs` |
+| H6 | A deployment choice, not a probe (Q4). No plan waits on it | Stop the sandbox; make an XFS loop file with `prjquota` (size the owner picks; 217 GB is free today); move the sandbox user's Podman storage onto it; fstab entry; start the sandbox | Medium: downtime for workspaces | Stop the sandbox, move the storage back, remove the fstab line and the file |
+| H5 load | At E1's build | 1 GB and 500 connections through the relay, against a throwaway stack | Needs a throwaway stack | Stop it |
+| H2 | Multi-team tier only (W3). Wait | `sudo mkdir -p /etc/systemd/system/user@.service.d`; `printf '[Service]\nDelegate=cpu cpuset io memory pids\n' \| sudo tee /etc/systemd/system/user@.service.d/delegate.conf`; `sudo systemctl daemon-reload`; prove on the login user: `sudo systemctl restart user@1000.service`; read `cgroup.controllers`; a container under `--cgroup-parent=dws-probe.slice`; `systemctl --user set-property --runtime dws-probe.slice IOWeight=20`; read `io.weight` | Medium: restarting `user@1000` ends that user's user services. Applying it to the sandbox user restarts its Podman socket and so the running sandbox: not part of the probe | Remove the file and directory; `daemon-reload`; restart `user@1000` |
+| H3 | Multi-team tier only (W4). Wait | `sudo apt-get install -y runsc`; `podman --runtime /usr/bin/runsc run --rm --network none <img> true`; the seal suite and a timed `npm install` and build under it | Low; the packaged version is from 2024-07 | `sudo apt-get remove -y runsc` |
 
-Not needed: loading an AppArmor profile as root (DP4 is answered without it).
+H4 and the reads of H5 were run in this revision (below). Not needed: loading an AppArmor profile as root.
 
 ## 4. Probe results
 
-All commands ran over `ssh jeff@10.0.0.11` (as `.superpowers/remote-test.sh` reaches the host), as the login user,
-in that user's rootless Podman with the image `localhost/meshstead-sandbox-runtime:test` already in its store.
-Throwaway names began `probe-dws-`; every container, volume, image, socket, slice drop-in and the probe directory were
-removed afterwards (checked: zero left). No host configuration was changed; nothing ran as the sandbox user.
-`sudo -n` was used twice, only to run a read as the unprivileged `nobody` user. Output below is verbatim except where
-cut with "…".
+All commands ran over `ssh jeff@10.0.0.11` (as `.superpowers/remote-test.sh` reaches the host), as the login user, in
+that user's rootless Podman with the image `localhost/meshstead-sandbox-runtime:test` already in its store, except
+H4 (one throwaway container on the host's Docker daemon, from the local `node:24-alpine` image) and H5 (read-only
+`docker exec` and `docker inspect` of the running core). Throwaway names began `probe-dws-` or `probe-h4-`; every
+container, volume, image, socket, slice drop-in and probe directory was removed afterwards (checked: zero left). No
+host configuration was changed; nothing ran as the sandbox user; the running containers were only read. `sudo -n`
+was used twice, only to run a read as the unprivileged `nobody` user. Output is verbatim except where cut with "…".
 
 ### Host facts (read-only)
 
@@ -361,10 +456,9 @@ runsc:  Candidate: 0.0~20240729.0-7
 crw-rw----+ 1 root kvm 10, 232 Nov 11 18:52 /dev/kvm
 ```
 
-The sandbox storage shares the root ext4 filesystem with everything else; `xfsprogs` is not installed; io and
-cpuset are not delegated; no libkrun package exists.
-
 ### DP0: capabilities of a root exec and a 10001 exec
+
+The failing shape (container user 10001):
 
 ```
 $ podman create --name probe-dws-caps --user 10001:10001 --network none --cap-drop ALL \
@@ -378,7 +472,8 @@ CapBnd: 00000000000000db   CapAmb: 0000000000000000   NoNewPrivs: 1
 $ podman exec probe-dws-caps grep … /proc/self/status          # the container's own user, 10001
 Uid: 10001 10001 10001 10001   CapInh: 00000000000000db   CapPrm: 00000000000000db   CapEff: 00000000000000db
 CapBnd: 00000000000000db   CapAmb: 00000000000000db   NoNewPrivs: 1
-$ podman exec -u 10001:10001 probe-dws-caps5 grep -E '^(CapPrm|CapEff|CapAmb)' /proc/self/status   # explicit user, same create
+# probe-dws-caps5: created with the same command as probe-dws-caps (user 10001:10001, the six added)
+$ podman exec -u 10001:10001 probe-dws-caps5 grep -E '^(CapPrm|CapEff|CapAmb)' /proc/self/status
 CapPrm: 00000000000000db   CapEff: 00000000000000db   CapAmb: 00000000000000db
 $ podman exec probe-dws-caps /usr/local/bin/suidcat /proc/self/status | grep -E '^(Uid|CapEff|CapPrm)'  # setuid-root copy of cat
 Uid: 10001 10001 10001 10001   CapPrm: 00000000000000db   CapEff: 00000000000000db
@@ -388,16 +483,36 @@ $ podman exec probe-dws-caps sh -c 'find / -xdev -writable 2>/dev/null | grep -v
 /var/tmp
 ```
 
-Variant that works (container user `0:0`, exec names 10001):
+The working shape (container user `0:0`), re-run in revision 2 with the revision 2 seccomp profile:
 
 ```
-$ podman run -d --name probe-dws-caps2 --user 0:0 --network none --cap-drop ALL \
-    --cap-add CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID --security-opt no-new-privileges --init $IMG tail -f /dev/null
-$ podman exec -u 10001:10001 probe-dws-caps2 grep -E '^(Uid|CapPrm|CapEff|CapBnd|CapAmb)' /proc/self/status
-Uid: 10001 10001 10001 10001   CapPrm: 0000000000000000   CapEff: 0000000000000000
-CapBnd: 00000000000000db   CapAmb: 0000000000000000
-compat API, same container, POST /containers/…/exec {"User":"10001:10001"}:  CapEff: 0000000000000000  CapAmb: 0000000000000000
-compat API, {"User":"0:0"}:                                                CapEff: 00000000000000db  CapAmb: 0000000000000000
+$ podman run -d --name probe-dws-w --user 0:0 --network none --cap-drop ALL \
+    --cap-add CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID --security-opt no-new-privileges --init <seccomp> $IMG tail -f /dev/null
+$ podman exec -u 10001:10001 probe-dws-w grep -E '^(Uid|NoNewPrivs|CapInh|CapPrm|CapEff|CapBnd|CapAmb)' /proc/self/status
+Uid:	10001	10001	10001	10001
+CapInh:	0000000000000000
+CapPrm:	0000000000000000
+CapEff:	0000000000000000
+CapBnd:	00000000000000db
+CapAmb:	0000000000000000
+NoNewPrivs:	1
+$ podman exec -u 0 probe-dws-w sh -c 'cp /bin/cat /usr/local/bin/suidcat && chmod 4755 /usr/local/bin/suidcat'
+$ podman exec -u 10001:10001 probe-dws-w /usr/local/bin/suidcat /proc/self/status | grep -E '^(Uid|CapPrm|CapEff)'
+Uid:	10001	10001	10001	10001
+CapPrm:	0000000000000000
+CapEff:	0000000000000000
+$ podman exec probe-dws-w grep -E '^(Uid|CapEff)' /proc/self/status        # no user named: the fail-open case
+Uid:	0	0	0	0
+CapEff:	00000000000000db
+```
+
+From revision 1, the same shape through the compat API and the main process:
+
+```
+compat API, POST /containers/…/exec {"User":"10001:10001"}:  CapEff: 0000000000000000  CapAmb: 0000000000000000
+compat API, {"User":"0:0"}:                                   CapEff: 00000000000000db  CapAmb: 0000000000000000
+# probe-dws-caps6: podman run -d --name probe-dws-caps6 --user 0:0 --network none --cap-drop ALL \
+#   --cap-add CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID --security-opt no-new-privileges --init $IMG tail -f /dev/null
 $ podman exec -u 10001:10001 probe-dws-caps6 sh -c '<list each process: comm, uid, CapEff>'
 podman-init uid=0 eff=00000000000000db
 tail uid=0 eff=00000000000000db
@@ -409,22 +524,22 @@ rc=1
 
 Also tried: `setpriv --inh-caps=-all --ambient-caps=-all --bounding-set=-all` in the 10001-user container fails
 ("apply bounding set: Operation not permitted"); without `--bounding-set` it clears all three sets. Not chosen: the
-`0:0` variant needs no wrapper. Control (sealed flags, no `--cap-add`): root and 10001 execs both `CapEff:
-0000000000000000`.
+`0:0` shape needs no wrapper. Control (sealed flags, no `--cap-add`): root and 10001 execs both `CapEff:
+0000000000000000`. Engines probed: Podman 5.7.0 with runc 1.4.0 only.
 
 ### DP2: seccomp
 
 `sysprobe.py` calls each syscall with harmless arguments and prints the errno; `cloneprobe.py` tries
-`clone(CLONE_NEWUSER|SIGCHLD)` first in a fresh process, then a fork, a thread and a subprocess. `mkprofile.py` builds
-the proposed profile from Podman's default: it removes the listed names from every allow rule, denies them with
-`EPERM`, allows `clone` only when `flags & 0x10000000 == 0`, and answers `clone3` with `ENOSYS`. Denied names:
-`unshare setns io_uring_setup io_uring_enter io_uring_register bpf userfaultfd keyctl add_key request_key
-perf_event_open mount umount umount2 fsopen fsconfig fsmount fspick open_tree move_mount mount_setattr pivot_root`.
-Flags for every run: `--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user
-10001:10001`.
+`clone(CLONE_NEWUSER|SIGCHLD)` first in a fresh process, then a fork, a thread and a subprocess; `unshareok.py` calls
+`unshare(CLONE_FS)`. The revision 2 profile is built from Podman's default by `mkprofile2.py`: it removes `clone`,
+`clone3`, `unshare`, the `io_uring_*` calls and the denied names from every allow rule; denies `setns bpf userfaultfd
+keyctl add_key request_key perf_event_open mount umount umount2 fsopen fsconfig fsmount fspick open_tree move_mount
+mount_setattr pivot_root` with `EPERM`; allows `clone` and `unshare` only when `flags & 0x10000000 == 0`; answers
+`clone3` with `ENOSYS` (errno 38); leaves `io_uring_*` to the default action (`ENOSYS`). Flags: `--rm --network none
+--read-only --cap-drop ALL --security-opt no-new-privileges --user 10001:10001`.
 
 ```
-== container as 10001, Podman default profile
+== container as 10001, Podman default profile (revision 1 run)
 unshare(CLONE_NEWUSER)     ALLOWED (returned 0)
 io_uring_setup             refused ENOSYS
 bpf(MAP_CREATE)            refused EPERM
@@ -435,9 +550,15 @@ mount(tmpfs)               refused EPERM
 fsopen(tmpfs)              refused EPERM
 == default profile, fresh process (cloneprobe.py)
 clone(CLONE_NEWUSER) ALLOWED
-== proposed profile, full list
-unshare(CLONE_NEWUSER)     refused EPERM
-io_uring_setup             refused EPERM
+== default profile names (python read of /usr/share/containers/seccomp.json)
+defaultAction SCMP_ACT_ERRNO defaultErrnoRet 38
+unshare [ALLOW]  clone [ALLOW]  clone3 [ALLOW]  io_uring_setup []  keyctl [ALLOW]  mount [ALLOW]  fsopen [ALLOW]
+userfaultfd [ERRNO]  bpf [ALLOW only with CAP_SYS_ADMIN or CAP_BPF]  perf_event_open [ALLOW only with CAP_PERFMON]
+
+== revision 2 profile, 10001
+profile written: 18 names EPERM; clone and unshare filtered on CLONE_NEWUSER; clone3 and io_uring_* ENOSYS
+unshare(CLONE_NEWUSER)     refused ENOSYS
+io_uring_setup             refused ENOSYS
 bpf(MAP_CREATE)            refused EPERM
 userfaultfd                refused EPERM
 keyctl(GET_KEYRING_ID)     refused EPERM
@@ -446,45 +567,38 @@ mount(tmpfs)               refused EPERM
 fsopen(tmpfs)              refused EPERM
 clone(CLONE_NEWUSER)       refused ENOSYS
 thread create              works
-== proposed profile, fresh process
 clone(CLONE_NEWUSER) refused ENOSYS
 fork works
 thread works
 subprocess: 0
-== proposed profile: node worker + npm + git + bash pipeline
-node worker ok
-11.19.1
-git init ok
-3
-== root exec with the six capabilities, proposed profile: same refusals; apt and dpkg start
-apt 3.0.4 (amd64)
-Debian 'dpkg' package management program version 1.22.22 (amd64).
-== default profile names (python read of /usr/share/containers/seccomp.json)
-defaultAction SCMP_ACT_ERRNO defaultErrnoRet 38
-unshare [ALLOW]  clone [ALLOW]  clone3 [ALLOW]  io_uring_setup []  keyctl [ALLOW]  mount [ALLOW]  fsopen [ALLOW]
-userfaultfd [ERRNO]  bpf [ALLOW only with CAP_SYS_ADMIN or CAP_BPF]  perf_event_open [ALLOW only with CAP_PERFMON]
+unshare(CLONE_FS) works
+== revision 2 profile: real installs, as 10001 on a workspace volume, ordinary network
+$ podman run … -e HOME=/workspace -w /workspace -v probe-dws-ws:/workspace <seccomp> $IMG sh -c 'npm init -y >/dev/null && npm install --no-audit --no-fund express@4.21.2 2>&1 | tail -1; node -e "require(\"express\"); console.log(\"express loads\")"'
+added 69 packages in 2s
+express loads
+$ podman run … $IMG sh -c 'python3 -m venv /workspace/.venv && /workspace/.venv/bin/pip install -q requests==2.32.3 2>&1 | tail -1; /workspace/.venv/bin/python -c "import requests; print(\"requests\", requests.__version__)"'
+requests 2.32.3
+== revision 2 profile: root apt-get install with the six capabilities
+$ podman run --rm --cap-drop ALL --cap-add CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETUID,SETGID --security-opt no-new-privileges --user 0:0 <seccomp> $IMG \
+    sh -c 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq …; apt-get install -y -qq --no-install-recommends jq …; echo "apt-get install rc=$?"; jq --version'
+apt-get install rc=0
+jq-1.7
 ```
 
-Through the Docker-compatible API (`podman system service`, `POST /v1.41/containers/create`):
+(A `chown 10001:10001 /workspace` run before the installs, as root with every capability dropped, printed
+"Operation not permitted"; the installs worked anyway because the new volume took its owner from the image's
+`/workspace`.) Revision 1's profile, which denied `unshare` whole and set `io_uring_*` to `EPERM`, also ran node
+workers, `npm --version`, `git init`, and the apt and dpkg banners. Through the compat API: `SecurityOpt
+["no-new-privileges", "seccomp=<host path>"]` created and started (204), the container refused `unshare(NEWUSER)`,
+and inspect showed `SecurityOpt=[no-new-privileges seccomp=<host path>]`; `seccomp=<the profile's JSON text>` failed
+with `{"cause":"file name too long","message":"container create: opening seccomp profile failed: open {\n
+\"defaultAction\": …`.
+
+### DP3: `--userns=nomap` (fresh volume only)
 
 ```
-SecurityOpt ["no-new-privileges", "seccomp=/home/jeff/probe-dws/dev-seccomp.json"]  → create 201, start 204
-  in the container: unshare NEWUSER: refused errno 1
-  inspect: SecurityOpt=[no-new-privileges seccomp=/home/jeff/probe-dws/dev-seccomp.json]
-SecurityOpt ["seccomp=<the profile's JSON text>"]  →
-  {"cause":"file name too long","message":"container create: opening seccomp profile failed: open {\n \"defaultAction\": …
-```
-
-An earlier run of `sysprobe.py` showed `clone(CLONE_NEWUSER)` refused under the default profile only because the
-preceding `unshare` had already moved the process into a new namespace; `cloneprobe.py` in a fresh process is the
-reliable reading (allowed under the default).
-
-### DP3: `--userns=nomap`
-
-```
-overlay MiB before: 1076
-nomap container 1 create+start: 0.19 s; overlay MiB now: 1076
-nomap container 2 create+start: 0.16 s; overlay MiB now: 1076
+nomap container 1 create+start: 0.19 s
+nomap container 2 create+start: 0.16 s
 default-mapping container create+start: 0.18 s
 $ podman exec probe-dws-nomap1 sh -c 'id; cat /proc/self/uid_map; touch /workspace/made-by-root'
 uid=0(root) gid=0(root) groups=0(root)
@@ -496,6 +610,11 @@ $ podman exec probe-dws-keep cat /proc/self/uid_map      # default mapping
 compat API create with HostConfig.UsernsMode "nomap": {"Id":"62e6dd90…","Warnings":[]}
 ```
 
+Revision 1 also reported "no extra storage" from `du -sm ~/.local/share/containers/storage/overlay` before and after.
+That command could not read the overlay `work/work` directories (permission denied), and the store may already have
+held a nomap container; the figure is not evidence and is withdrawn. Whether nomap copies the image on this kernel is
+open (C6.2 c).
+
 ### DP4: AppArmor
 
 ```
@@ -505,7 +624,7 @@ $ podman run --rm --network none --security-opt apparmor=containers-default-0.66
 Error: apparmor profile "containers-default-0.66.0" specified, but Apparmor is not enabled on this system
 ```
 
-### DP6: the socket transport
+### DP6: the socket transport (listener run by the login user)
 
 Host side: `<dir>` mode 0700, `<dir>/<key>` 0755, a Python listener at `<dir>/<key>/egress.sock` mode 0666, with
 the longest key shape (`p-` + 32 hex + `-` + 32 characters, 67 in all). Container: sealed flags plus the proposed
@@ -537,9 +656,71 @@ default network (pasta): 340 ms
 exec: 225 ms
 ```
 
-So the socket path inside the container is short; the host path can exceed the 108-byte limit, which matters only
-for whatever binds or connects by path on the host side. The service must bind under a short path of its own (or
-by a directory descriptor); Podman only needs the directory as a bind source.
+The host path can exceed the 108-byte limit; that matters only for whatever binds or connects by path on the host
+side. The service binds under a short path of its own (or by a directory descriptor); Podman only needs the directory
+as a bind source.
+
+### H4: the socket made from Docker as the sandbox uid (egress verify 1)
+
+The shape of the real service: a Docker container as `--user 1002:1002` (the sandbox user's uid), no network, the
+key directory bind-mounted at `/e`, a Node listener at `/e/egress.sock` set to 0666. A rootless Podman container
+(sealed flags, user 10001) mounts the same directory read-only at `/run/meshstead`.
+
+```
+$ docker run -d --name probe-h4-srv1 --user 1002:1002 --network none -v $B/egress/$KEY:/e node:24-alpine node -e "$SRV" 1
+listening
+$ ls -ln $B/egress/$KEY
+srw-rw-rw- 1 1002 1002 0 Nov 17 00:08 egress.sock
+-- rootless Podman container, as 10001, connects:
+gen 1 uid 1002 got hello from 10001
+== the Docker side is replaced and re-creates the socket; the Podman container is not touched
+ConnectionRefusedError: [Errno 111] Connection refused        # between the two Docker containers
+-- after re-creation:
+gen 2 uid 1002 got hello from 10001
+== the socket removed by the Docker side: the container fails fast
+FileNotFoundError: [Errno 2] No such file or directory
+```
+
+Both Docker containers and the Podman container were removed and the directory deleted (checked: zero `probe-h4`
+containers in either engine).
+
+### H5, reads only (egress verify 6): the running core container
+
+Read with `docker exec porchlight-core-1` (files under `/proc` and `/sys`, and `getent`) and `docker inspect`;
+nothing was changed and no environment was printed. No load test was run.
+
+```
+== interfaces: eth0 eth1 eth2 lo
+local IPv4 addresses (fib_trie, /32 host): 127.0.0.1 172.20.0.2 172.22.0.2 172.23.0.3
+== IPv4 routes (/proc/net/route)
+eth0	00000000	010014AC	0003 …   # default via 172.20.0.1
+eth0	000014AC	00000000	0001 …   # 172.20.0.0/16
+eth2	000016AC	00000000	0001 …   # 172.22.0.0/16
+eth1	000017AC	00000000	0001 …   # 172.23.0.0/16
+== IPv6 addresses and routes
+00000000000000000000000000000001 01 80 10 80       lo
+--
+00000000000000000000000000000001 80 … lo        (loopback only; no IPv6 route)
+== names (getent ahosts)
+postgres -> 172.22.0.3
+sandbox -> 172.23.0.2
+localhost -> 127.0.0.1
+localhost. -> 127.0.0.1
+host.docker.internal ->
+host.containers.internal ->
+core -> 172.20.0.2
+== the host's LAN address in the container's local table?
+0
+== networks (docker inspect)
+porchlight_db 172.22.0.2
+porchlight_default 172.20.0.2 gw=172.20.0.1
+porchlight_sandbox 172.23.0.3
+sandbox: porchlight_sandbox 172.23.0.2
+postgres: porchlight_db 172.22.0.3
+```
+
+For E1: the core's own subnets (all inside 172.16/12) and the default bridge's gateway (172.20.0.1, the host side of
+the bridge) are what the connector floor's "subnets of the core's own interfaces" must cover; `core` resolves too.
 
 ### DP7: a named slice, rootless
 
@@ -583,49 +764,79 @@ install rc=0
 live install (fresh container, apt-get update + ffmpeg): 38 s
 $ podman commit -q probe-dws-layer localhost/probe-dws-layer:ffmpeg
 commit: 2 s
+$ podman image inspect localhost/probe-dws-layer:ffmpeg --format 'layer image size: {{.Size}} bytes, layers: {{len .RootFS.Layers}}'
 layer image size: 842322070 bytes, layers: 7
 $ podman run --rm --userns=nomap --network none --user 10001:10001 localhost/probe-dws-layer:ffmpeg sh -c 'ffmpeg -hide_banner -version | head -1'
 ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
 start from the layer image with no network, run ffmpeg: 3493 ms
-overlay MiB with layer: 1523
-overlay MiB after cleanup: 1076
 ```
+
+The image size is from `podman image inspect` (the base image is 380 MB in `podman images`). Overlay-directory
+figures from `du -sm` were also taken but could not read the `work/work` directories, so they are not reported. This
+run used nomap; D1's layer build uses the default mapping (C6.2).
 
 ## 5. Open questions for Jeff
 
-Only one departs from a stated principle; everything else above is decided.
+- **Q1. The read-only TLS proxy.** Is it still required for multi-team installs, and does the single-host tier still
+  "adopt the TLS proxy when it is built" (dev 486-487)? Dev owner decision 3 makes it required (dev 485-487) and goal
+  5 promises that private data does not leave by default (dev 40-41); the later egress rulings ("we can't hamstring
+  the sandbox", egress 5-6) and its "no Limited level" reasoning (egress 216-217) point the other way, and egress's
+  shared-room floor already covers other people's words. No single-host slice needs the answer; W1 waits on it.
+  Default until answered: the dev decision stands for the multi-team tier, and the single-host tier does not adopt it
+  by default.
+- **Q2. The 7-day deletion grace** (dev settled 10, "live use") is reversed by C5.1: archive is the reversible path,
+  delete is immediate, the download guard stops at 2 GiB, and after a delete the only way back is the nightly
+  backup, which is optional, for its 14 nights. Default: accept, with C5.1's wording.
+- **Q3. Servers keep the way out open** (C2.3): in a dev room with a running server, the network stays open between
+  commands for up to the idle period, and up to the maximum age under a polled preview. Egress accepted a reverse
+  shell "while a command runs". Default: accept as the owner's dial, with the line added to egress's accepted list
+  and to the shared-room acknowledgement.
+- **Q4. The dedicated filesystem.** Dev owner decision 2 says a dedicated sandbox filesystem "now" (dev 483); this
+  document makes it H6, a deployment choice, and every slice only warns. **Decided (default; Jeff can override):**
+  the first dev slice may run on storage that shares Postgres's filesystem, with a warning, because the risk is the
+  owner's own disk (his dial) and the command-side floor (C4.1) ships first. Listed here because it changes the
+  wording of an owner decision.
+- **Q5. nomap:** resolved by C6.2 (it stays in the multi-team tier, behind its own probes).
 
-- **Q1. Is the read-only TLS proxy still required for workplace installs?** Dev owner decision 3 makes it required
-  (dev 485-487) and goal 5 promises that private data does not leave by default (dev 40-41). The later egress
-  rulings ("we can't hamstring the sandbox", egress 5-6) and its "no Limited level" reasoning (egress 216-217) point
-  the other way, and egress's shared-room floor already covers other people's words. No home slice needs the answer;
-  W1 waits on it. Default until answered: the dev decision stands for the workplace tier.
-
-Host changes are not questions: H1-H6 above are listed for a go.
+Host changes are not questions: H1, H6, H5's load test, H2 and H3 are listed above for a go.
 
 ## 6. What to delete or simplify
 
 - **Dev build step 7**, the package-host allowlist, the port 80/443 rule and the TLS server-name check (C2.1).
 - **The forwarder that 10001 cannot signal** (C1.1), and **the fallback network transport** with its per-workspace
-  proxy and network clean-up (C1.4).
+  proxy and network clean-up (C1.5).
+- **Reseal by container recreation** when network goes off, and two meanings of "network off" (C1.3).
 - **The 7-day deletion grace** and the **"flagged for cleanup" state** (C5.1-2).
 - **AppArmor** from dev §5, step 11 and the probe list (C8.2); **krun** from the runtime option (C8.3).
-- **A separate seccomp profile for dev**: one profile for every container (C8.1).
-- **A second host step for quotas**: the dedicated filesystem is XFS with `prjquota` from the start (C4.3).
-- **A home-tier cgroup delegation step**: the default already delegates what the home tier uses (C6.5).
-- **The per-person concurrency rule** in the home tier (C6.4).
-- **A second free-space rule**: one floor for undo and commands (C4.1).
-- **Reseal by container recreation** when network goes off, if E1 adopts socket presence (C1.3).
-- **D1's replay**, as soon as D4's layers land; it exists only so D1 is usable on its own.
+- **A separate seccomp profile for dev**, and **a host step to install it**: one embedded profile the service writes
+  (C8.1).
+- **nomap from the first tier** (C6.2).
+- **A second host step for quotas**: the dedicated filesystem would be XFS with `prjquota` from the start (C4.3,
+  provisional on H1).
+- **A new cgroup delegation step or README edit** (C6.5).
+- **The concurrency queue and the per-person rule** in the single-host tier (C6.4).
+- **The package-set cap** (C4.6).
+- **A second free-space rule**, and any attempt to tell from a command's text whether it frees space (C4.1).
+- **Service templates** in the servers slice: declared servers plus the prompt line about `.services` are enough for a
+  first slice; templates when a second service is asked for.
+- **The drift report**: multi-team tier, with the audit log.
+- **D1's replay**, if DP8 passes through the socket; otherwise it goes in D5.
+- **Package state in the sandbox service**: the core owns it (C3.1).
 - **Two lists numbered P1…**: prefixed DP and UP.
+- **H2 and H3** from any single-host plan: nothing in D0-D6 uses them.
 - Not deletable: the loud "missing packages" result (still needed when neither layer nor network is there), the
-  maximum age (a preview polled by an open tab would otherwise keep a workspace awake), and the shared-room
-  acknowledgement (a floor for other people's words).
+  maximum age (a preview polled by an open tab would otherwise keep a workspace awake), the shared-room
+  acknowledgement and the network-off preview CSP (floors for other people's words), and the dev self-check (C6.1).
 
 ## Edits the source specs need once this is accepted
 
-Listed, not made here: dev 109-111 (the `0:0` container, C6.1), 165-167 (C9), 172 (C3.1), 228-236 (C8), 256-259
-and 462 (C2.1), 278-290 (C1), 376-383 (C6.4-5), 409-416 (C5), 437-447 (DP numbering and results), 451-475 (this
-build order), 483-487 and 496-510 (owner and settled points touched by C2, C5, C6); egress 38-44 and 86-87 (C1.2-3)
-and 133-139 (C2.4); undo 121-122 (C3.2-3) and 140-144 (C10); deploy 128-130 (C6.5); README 571-575 (C6.5);
-`PodmanSandboxRunner.cs:31` wording (C6.5).
+Listed, not made here. **First, before E1 is planned:** egress 38-44 (the mount in every workspace container, the two
+sockets), 86-87 (network off as refusal plus cut relays, no reseal), 111-113 (the sealed and workspace profiles, and
+the mount allowed by `nothing_of_the_host_or_the_core_is_mounted` in the workspace profile), the "What Jeff accepts"
+list (egress 220-231) and the shared-room acknowledgement (egress 24-25) for C2.3, and the prompt head (egress
+133-139) for C2.4. Then: dev 59-63 (the sealed profile changes, C1.3), 109-111 and 138-139 (the two exec shapes and
+the self-check, C6.1), 165-167 (C9), 172 (C3.1), 228-244 (C8, and nomap's tier), 256-259 and 462 (C2.1), 278-290
+(C1), 326-327 (C11), 376-383 (C6.4), 409-416 (C5), 437-447 (DP numbering and results), 451-475 (this build order),
+483-487 and 496-510 (owner and settled points touched by C2, C5, C6 and Q4), 521 (C3.1), and "home" / "workplace"
+tier throughout; undo 121-122 (C3.2) and 140-144 (C10: decided 2 is reversed until D2). No README or code edit
+(C6.5).
