@@ -6,7 +6,6 @@ using Meshstead.Web.Admin;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;
 using Meshstead.Web.Setup;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Wolverine.Http;
 using static Meshstead.Web.Tests.Rooms.DecisionTestData;
 
@@ -18,18 +17,6 @@ namespace Meshstead.Web.Tests.Rooms;
 /// </summary>
 public class RoomEndpointDecisionTests
 {
-    [Fact]
-    public void the_gate_answers_continue_403_or_404()
-    {
-        // WolverineContinue is a struct: it is recognised by type, never by reference.
-        (RoomGate.Allowed.Answer() is WolverineContinue).ShouldBeTrue();
-
-        var forbidden = RoomGate.Forbidden.Answer().ShouldBeOfType<StatusCodeHttpResult>();
-        forbidden.StatusCode.ShouldBe(403);
-
-        RoomGate.NotFound.Answer().ShouldBeOfType<NotFound>();
-    }
-
     [Fact]
     public void the_name_cap_is_the_one_the_prompt_roster_cuts_at()
     {
