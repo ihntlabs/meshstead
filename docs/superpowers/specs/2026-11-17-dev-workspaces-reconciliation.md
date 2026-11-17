@@ -147,6 +147,13 @@ their checks P1, P2, …; from here on dev's are **DP1–DP7** and undo's **UP1�
      later carries project quotas (DP1, W2) and undo's deferred reflink path (undo 212). This is not written into the
      README or setup until H1 has run. Setup and the health checks warn when storage shares Postgres's filesystem;
      they never block (Q4). Probe: rootless Podman refuses both size options on ext4.
+     **H1 has run (2026-11-18; `2026-11-18-dev-workspaces-probe-results-h1-h3.md`):** XFS with `prjquota` holds as the
+     filesystem choice, but rootless Podman refuses both size options on XFS too ("Filesystem does not support Project
+     Quota"), so a quota can only come from a root helper that assigns a project id to a volume directory (W2), never
+     from Podman's own options. A helper-set limit was observed by the container (`df` shows it; `dd` stops at it; an
+     inode limit stops file creation). The writable layer can be capped the same way only if the project is set on the
+     whole `overlay/<id>/` directory between `create` and the first start. The README/setup text can now say XFS with
+     `prjquota`; the quota helper stays in W2.
   4. **Retention item 6 is answered by undo** (count, age and bytes). Nothing else to build.
   5. **One footprint, stated once** on the admin Sandbox page per workspace, and in the storage warning: files (soft
      cap) + undo store (target) + its package layer (shared) + its nightly backup copies (when the backup runs).
@@ -287,6 +294,12 @@ their checks P1, P2, …; from here on dev's are **DP1–DP7** and undo's **UP1�
      carry that layer.
   3. **The runtime option is gVisor only**, from the distribution's `runsc`, when DP5 passes; krun is dropped until a
      supported distribution packages it.
+     **DP5 has run (2026-11-18) and it did not pass: the option is dropped for now.** On this host (Podman 5.7.0 rootless,
+     `runsc` 0.0~20240729) a container starts only with `--runtime-flag ignore-cgroups --runtime-flag network=none` on
+     the default platform, which means memory and CPU limits are not enforced (a 600 MB allocation succeeded under
+     `--memory 256m`), and ordinary multi-process work crashes the runtime (20 `spawnSync` calls from node: 0 of 10
+     runs succeeded; runc: 10 of 10). Start time was not the obstacle. W4 keeps only `--userns=nomap`; a stronger
+     runtime comes back only if a newer `runsc` is probed and passes the same workloads.
 
 ### C9. How package layers are built
 
@@ -352,8 +365,8 @@ workspace profile and seal, toggles, the startup-file rule. **Undo M1** (undo 19
 
 **Multi-team tier, renumbered:** W1 read-only TLS proxy and write egress (their own design; Q1); W2 XFS project
 quotas with the root helper (DP1), on the filesystem C4.3 recommends; W3 the workspace slice and admission on the sum
-of limits (DP7; only io needs a host change), the concurrency queue and the per-person cap; W4 the gVisor option
-(DP5) and `--userns=nomap` (C6.2); W5 the audit log of installs, egress verdicts, preview access and server starts,
+of limits (DP7; only io needs a host change), the concurrency queue and the per-person cap; W4 `--userns=nomap`
+(C6.2; the gVisor option is dropped after DP5, see C8.3); W5 the audit log of installs, egress verdicts, preview access and server starts,
 the package drift report, and a wildcard domain required for non-local installs. AppArmor is gone (C8.2).
 
 **The first slice worth building is D1**, planned once egress is edited and E1's plan fixes the workspace profile and
