@@ -546,6 +546,111 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
+    /// Pages that fit in the 16,000 characters together are kept whole: a change deep in a 15,000-character page 1, behind which page 2 is
+    /// short, is read and wakes the next run.
+    /// </summary>
+    [Fact]
+    public async Task pages_that_fit_together_are_kept_whole()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        string Long(string price) => new string('a', 12_000) + price + new string('a', 15_000 - 12_000 - price.Length);
+        Page(Shop, "/long", Long("PRICE 10"));
+        Page(Status, "/short", "short page");
+        var job = Watch(w, "Deep price", Watching, null, $"http://{Shop}/long", $"http://{Status}/short");
+        await f.InsertJobsAsync(job);
+        f.Model.Reply = _ => "noted";
+        await TickAsync(T0.AddSeconds(5));
+        f.Model.Calls.ShouldHaveSingleItem().Everything().ShouldContain(t => t.Contains("PRICE 10") && t.Contains("short page"));
+
+        f.WebFetch.Web.Page(Shop, "/long", "text/plain", Long("PRICE 99"));
+        await TickAsync(T0.AddMinutes(10).AddSeconds(5));
+        f.Model.Calls.Count.ShouldBe(2, "the change at character 12,000 woke the model");
+        f.Model.Calls[1].Everything().ShouldContain(t => t.Contains("PRICE 99"));
+    }
+
+    /// <summary>
+    /// Three pages over the 16,000 characters together: the short one is kept whole and the two long ones share what is left. A change in
+    /// a kept part of a long page, or in the short page, wakes the model; a change only in a long page's cut tail is nothing new.
+    /// </summary>
+    [Fact]
+    public async Task three_pages_over_the_room_keep_the_short_one_whole_and_share_the_rest()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        string A(string mark, string tail) => new string('a', 5_000) + mark + new string('a', 9_500 - 5_000 - mark.Length) + tail + new string('a', 10_000 - 9_500 - tail.Length);
+        Page(Shop, "/a", A("MARK-A1", "TAIL-1"));
+        Page(Status, "/b", new string('b', 10_000));
+        Page("third.example", "/c", "C is 1");
+        var job = Watch(w, "Three pages", Watching, null, $"http://{Shop}/a", $"http://{Status}/b", "http://third.example/c");
+        await f.InsertJobsAsync(job);
+        f.Model.Reply = _ => "noted";
+        await TickAsync(T0.AddSeconds(5));
+        var read = f.Model.Calls.ShouldHaveSingleItem().Everything().Single(t => t.Contains("MARK-A1"));
+        read.ShouldContain("C is 1");
+        read.ShouldNotContain("TAIL-1");
+        read.Length.ShouldBeLessThanOrEqualTo(16_100);
+
+        f.WebFetch.Web.Page(Shop, "/a", "text/plain", A("MARK-A1", "TAIL-2"));
+        await TickAsync(T0.AddMinutes(10).AddSeconds(5));
+        (await JobAsync(job.Id)).Last!.Outcome.ShouldBe("nothing-new", "a change only in a cut tail");
+
+        f.WebFetch.Web.Page("third.example", "/c", "text/plain", "C is 2");
+        await TickAsync(T0.AddMinutes(20).AddSeconds(5));
+        f.Model.Calls.Count.ShouldBe(2, "a change in the short page woke the model");
+
+        f.WebFetch.Web.Page(Shop, "/a", "text/plain", A("MARK-A2", "TAIL-2"));
+        await TickAsync(T0.AddMinutes(30).AddSeconds(5));
+        f.Model.Calls.Count.ShouldBe(3, "a change in a kept part of a long page woke the model");
+    }
+
+    /// <summary>
+    /// The line naming a redirect's host counts toward the 16,000 characters: a page of exactly 16,000 read after a redirect is kept as the
+    /// line and as much of the page as fits after it, 16,000 in all.
+    /// </summary>
+    [Fact]
+    public async Task the_redirect_line_counts_toward_the_room()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        f.WebFetch.Resolver.Answer(Shop, "93.184.216.34");
+        f.WebFetch.Resolver.Answer("cdn-one.example", "93.184.216.34");
+        f.WebFetch.Web.Redirect(Shop, "/full", "http://cdn-one.example/full");
+        f.WebFetch.Web.Page("cdn-one.example", "/full", "text/plain", new string('x', 16_000));
+        var job = Watch(w, "Full page", Watching, null, $"http://{Shop}/full");
+        await f.InsertJobsAsync(job);
+        f.Model.Reply = _ => "noted";
+
+        await TickAsync(T0.AddSeconds(5));
+
+        const string Line = "Fetched from cdn-one.example.";
+        var kept = (await CheckOutputsAsync()).ShouldHaveSingleItem().Text;
+        kept.Length.ShouldBe(16_000);
+        kept.ShouldBe(Line + "\n" + new string('x', 16_000 - Line.Length - 1));
+        (await JobAsync(job.Id)).Digest.ShouldBe(Sha(new string('x', 16_000 - Line.Length - 1)));
+    }
+
+    /// <summary>
+    /// A one-time job whose check fails as its own fault is tried again on its ladder, and its last run says when and which try it was
+    /// (a one-time job has at most four tries, so never "five in a row").
+    /// </summary>
+    [Fact]
+    public async Task a_one_shots_failed_check_is_tried_again_and_says_which_try_it_was()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        f.WebFetch.Resolver.Answer(Shop, "93.184.216.34");
+        var job = Watch(w, "Gone once", Watching, null, $"http://{Shop}/gone");
+        job.Schedule = new JobSchedule(null, T0);
+        await f.InsertJobsAsync(job);
+
+        var at = T0.AddSeconds(5);
+        await TickAsync(at);
+
+        var after = await JobAsync(job.Id);
+        (after.State, after.FaultStreak, after.Attempt, after.Run).ShouldBe((JobState.On, 1, 1, (JobRun?)null));
+        after.Last.ShouldNotBeNull().Error.ShouldBe(
+            $"The check failed. {Shop} answered with status 404. It will be tried again in 5 minutes. That was try 1 of 4.");
+        after.NextRunAt.ShouldNotBeNull().ShouldBeInRange(at.AddMinutes(5), at.AddMinutes(5).AddSeconds(30));
+    }
+
+    /// <summary>
     /// The owner deletes the Briefs chat: the check output its woken turn read goes with the chat, as a turn's spilled results do.
     /// </summary>
     [Fact]

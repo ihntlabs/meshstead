@@ -166,7 +166,8 @@ public static class JobFailures
             var wait = Ladder[job.Attempt];
             job.Attempt++;
             job.NextRunAt = now + wait;
-            error = counted ? $"{lead} {problem} It will be tried again in {Words(wait)}. {InARow(job)}"
+            // A one-time job has at most the ladder's tries and its own, so a check's fault there says which try it was, never "five in a row".
+            error = counted ? $"{lead} {problem} It will be tried again in {Words(wait)}. That was try {job.Attempt} of {Ladder.Count + 1}."
                 : fault == JobFault.Own
                 ? $"{lead} {problem} If that is still so when it is tried again in {Words(wait)}, the job is paused."
                 : $"{lead} It will be tried again in {Words(wait)}.";

@@ -136,16 +136,37 @@ public static class RunCheckHandler
     }
 
     /// <summary>
-    /// One page as it is, capped at <paramref name="room"/>; several, each after its address, in the order they were approved, each cut to
-    /// an equal share of <paramref name="room"/> before they are joined, so every page is in what is hashed and read, however long the
-    /// first one is.
+    /// One page as it is, capped at <paramref name="room"/>; several, each after its address, in the order they were approved, joined. The
+    /// rule: nothing is cut while they fit in <paramref name="room"/> together; when they don't, a page shorter than an equal share of what
+    /// is left keeps its whole length, and the longer pages split the rest equally (each cut at its end), so every page is in what is hashed
+    /// and read and no room is wasted. The joined text is hashed as one string: a change in any kept part wakes the model, one only in a cut
+    /// tail does not.
     /// </summary>
     internal static string Shared(IReadOnlyList<string> urls, IReadOnlyList<string> pages, int room)
     {
         if (pages.Count == 1) return Cap(pages[0], room);
         const string Between = "\n\n";
-        var share = (room - Between.Length * (pages.Count - 1)) / pages.Count;
-        return string.Join(Between, pages.Select((p, i) => Cap($"{urls[i]}\n{p}", share)));
+        var parts = pages.Select((p, i) => $"{urls[i]}\n{p}").ToList();
+        var left = room - Between.Length * (parts.Count - 1);
+        if (parts.Sum(p => p.Length) <= left) return string.Join(Between, parts);
+
+        var shares = new int[parts.Count];
+        var waiting = Enumerable.Range(0, parts.Count).OrderBy(i => parts[i].Length).ToList();
+        while (waiting.Count > 0)
+        {
+            var share = left / waiting.Count;
+            var shortest = waiting[0];
+            if (parts[shortest].Length > share)
+            {
+                // Every page still waiting is longer than an equal share of what is left: each gets that share.
+                foreach (var i in waiting) shares[i] = share;
+                break;
+            }
+            shares[shortest] = parts[shortest].Length;
+            left -= parts[shortest].Length;
+            waiting.RemoveAt(0);
+        }
+        return string.Join(Between, parts.Select((p, i) => Cap(p, shares[i])));
     }
 
     /// <summary>
