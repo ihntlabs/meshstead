@@ -1,6 +1,7 @@
 using JasperFx;
 using Marten;
 using Meshstead.Rooms;
+using Meshstead.Turns;
 using Wolverine;
 using Wolverine.Persistence;
 using Wolverine.ErrorHandling;
@@ -35,6 +36,8 @@ public static class ClaimJobHandler
 
     public static HandlerContinuation Validate(Job? job) => job is null ? HandlerContinuation.Stop : HandlerContinuation.Continue;
 
-    public static (IStorageAction<Job>, OutgoingMessages) Handle(ClaimJob claim, Job job, TurnRecord? turn, ConversationThread? chat, TimeProvider clock) =>
-        JobRuns.Claim(job, turn, chat, clock.GetUtcNow());
+    /// <summary>The bound on a held run comes from the configured card lifetime (<see cref="JobRuns.MaxRunAge"/>).</summary>
+    public static (IStorageAction<Job>, OutgoingMessages) Handle(ClaimJob claim, Job job, TurnRecord? turn, ConversationThread? chat,
+        TurnSettings turns, TimeProvider clock) =>
+        JobRuns.Claim(job, turn, chat, JobRuns.MaxRunAge(turns.ApprovalLifetime), clock.GetUtcNow());
 }

@@ -13,10 +13,11 @@ namespace Meshstead.Jobs;
 
 /// <summary>
 /// Runs a claimed run, decided on arrival (scheduling design §4 step 2; A-frame, skill wolverine-handlers-a-frame-architecture,
-/// "Compound handler with validation"). Load stops, with nothing written and no lock taken, while the org's jobs are paused, when the
-/// job is gone or not on, when the run is not the job's current one (a stale message), and when the run has already posted its
-/// trigger (a redelivery: the trigger and its turn were committed with the run's turn id). Otherwise it reads the owner, the agent and
-/// the owner's private room with the agent, and locks the room's open Briefs chat. <see cref="JobRuns.Start"/> decides; everything it
+/// "Compound handler with validation"). Load stops, with nothing written and no lock taken, when the job or its org is gone, the job is
+/// not on, the run is not the job's current one (a stale message), and when the run has already posted its trigger (a redelivery: the
+/// trigger and its turn were committed with the run's turn id). While the org's jobs are paused it reads nothing more, and the run
+/// gives the job back (<see cref="JobRuns.Start"/>). Otherwise it reads the owner, the agent and the owner's private room with the
+/// agent, and locks the room's open Briefs chat. <see cref="JobRuns.Start"/> decides; everything it
 /// returns commits in one transaction with the run's turn id on the job, so a run posts its trigger once.
 /// </summary>
 public static class RunJobHandler
@@ -27,16 +28,17 @@ public static class RunJobHandler
     /// </summary>
     public static void Configure(HandlerChain chain) => chain.OnException<ConcurrencyException>().RetryTimes(3);
 
-    public static async Task<(Job?, Person?, AgentDefinition?, Room?, IEventStream<ConversationThread>?)> LoadAsync(RunJob run,
+    public static async Task<(Job?, Organization?, Person?, AgentDefinition?, Room?, IEventStream<ConversationThread>?)> LoadAsync(RunJob run,
         IDocumentSession session, CancellationToken ct)
     {
         // A run acts for the job's owner already, and found the job by the id it holds: no owner check (JobStore.LoadAsync). Only the
         // owner's own private room is read below, so nothing here can post anywhere else.
         var job = await JobStore.LoadAsync(session, run.JobId, ct);
         if (job is not { State: JobState.On } || job.Run is not { } current || current.RunId != run.RunId || current.TurnId is not null)
-            return (null, null, null, null, null);
-        if (await session.LoadAsync<Organization>(job.OrgId, ct) is not { JobsPaused: false })
-            return (null, null, null, null, null);
+            return (null, null, null, null, null, null);
+        if (await session.LoadAsync<Organization>(job.OrgId, ct) is not { } org)
+            return (null, null, null, null, null, null);
+        if (org.JobsPaused) return (job, org, null, null, null, null);
 
         var owner = await session.LoadAsync<Person>(job.Owner, ct);
         var agent = await session.LoadAsync<AgentDefinition>(job.Agent, ct);
@@ -49,12 +51,12 @@ public static class RunJobHandler
         var chat = room?.BriefsThreadId is { } briefs
             ? await session.Events.FetchForExclusiveWriting<ConversationThread>(briefs, ct)
             : null;
-        return (job, owner, agent, room, chat);
+        return (job, org, owner, agent, room, chat);
     }
 
     public static HandlerContinuation Validate(Job? job) => job is null ? HandlerContinuation.Stop : HandlerContinuation.Continue;
 
-    public static (IEnumerable<IMartenOp>, OutgoingMessages) Handle(RunJob run, Job job, Person? owner, AgentDefinition? agent, Room? room,
-        IEventStream<ConversationThread>? chat, JobSettings settings, TimeProvider clock) =>
-        JobRuns.Start(job, owner, agent, room, chat, settings.DailyTokens, clock.GetUtcNow());
+    public static (IEnumerable<IMartenOp>, OutgoingMessages) Handle(RunJob run, Job job, Organization org, Person? owner, AgentDefinition? agent,
+        Room? room, IEventStream<ConversationThread>? chat, JobSettings settings, TimeProvider clock) =>
+        JobRuns.Start(job, org.JobsPaused, owner, agent, room, chat, settings.DailyTokens, clock.GetUtcNow());
 }
