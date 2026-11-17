@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Orgs;
 using Meshstead.Providers;
+using Meshstead.Secrets;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 using Wolverine.Persistence;

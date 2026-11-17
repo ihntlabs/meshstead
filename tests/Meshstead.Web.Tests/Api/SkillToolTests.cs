@@ -373,13 +373,16 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task the_tools_that_bring_outside_content_are_exactly_these()
     {
-        // The production registrations alone (with a sandbox, so that every tool is registered), not the test host's catalog.
+        // The production registrations alone (with a sandbox, so that every tool is registered), not the test host's catalog. The Marten
+        // store and the secret protector are the host's, as in the app: the orgs' search keys (SearchKeySecret) are read through them.
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             [$"{SandboxOptions.Section}:Url"] = "http://sandbox.test",
             [$"{SandboxOptions.Section}:Token"] = new string('t', SandboxOptions.MinTokenLength),
         }).Build();
-        var services = new ServiceCollection().AddLogging().AddSingleton<IConfiguration>(config);
+        var services = new ServiceCollection().AddLogging().AddSingleton<IConfiguration>(config)
+            .AddSingleton(f.Host.Services.GetRequiredService<IDocumentStore>())
+            .AddSingleton(f.Host.Services.GetRequiredService<Meshstead.Secrets.ISecretProtector>());
         services.AddMeshsteadTools(config);
         await using var provider = services.BuildServiceProvider();
         var production = provider.GetRequiredService<IToolCatalog>().All;

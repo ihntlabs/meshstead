@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Extensions.AI;
 using Meshstead.Agents;
 using Meshstead.Providers;
+using Meshstead.Secrets;
 
 namespace Meshstead.Web.Tests.Api;
 

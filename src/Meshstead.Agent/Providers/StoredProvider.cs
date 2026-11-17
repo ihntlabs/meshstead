@@ -1,3 +1,5 @@
+using Meshstead.Secrets;
+
 namespace Meshstead.Providers;
 
 /// <summary>

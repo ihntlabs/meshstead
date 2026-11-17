@@ -1,4 +1,4 @@
-namespace Meshstead.Providers;
+namespace Meshstead.Secrets;
 
 /// <summary>Encrypts secrets, such as model provider keys, before they are stored, and decrypts them again.</summary>
 public interface ISecretProtector
