@@ -2,157 +2,138 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development (or superpowers:executing-plans). Steps use checkbox (`- [ ]`) syntax. Paste Block 1 of `/home/jeff/source/porchlight/.superpowers/briefs/idiom-gate.md` into every implementer brief and Block 2 into every review prompt.
 
-Revision 1, on `origin/dev` **24c3b75**.
+Revision 2, on `origin/dev` **12516a3**. It applies the Fable review of revision 1 (verdict: sound with changes). See "What
+changed in revision 2" at the end.
 
-**Goal:** An agent can search the web. The owner said: "Every chat bot on the planet can go search for things online." An
-admin chooses a search service once for the org on the Providers page: Brave's Search API with a key, or a SearXNG server
-of the org's own. From then on, any agent with `web_search` ticked can search. That includes a scheduled job's turn, with
-no special switch, so "every morning, search for Black Friday deals on graphics cards" works. A search needs no approval
-card. The addresses in its results count as seen, so `web_fetch` opens them without a card, as it does a link on a page it
-read. Search results are outside content, so a reply that searched is held to every rule that already applies to a reply
-that read a web page.
+**Goal:** An agent can search the web. The owner said: "Every chat bot on the planet can go search for things online."
+- An admin chooses a search service once for the org, on the Providers page: Brave's Search API with a key, or a SearXNG
+  server of the org's own.
+- From then on, any agent with `web_search` ticked can search. That includes a scheduled job's turn, with no special
+  switch, so "every morning, search for Black Friday deals on graphics cards" works.
+- A search needs no approval card.
+- The addresses in a search's results count as seen, so `web_fetch` opens them without a card, as it does a link on a
+  page it read.
+- Search results are outside content, so a reply that searched is held to every rule that already applies to a reply
+  that read a web page.
 
-**Not in this slice:** the MCP client. `web_search` was bundled with the MCP client in M1c-2 only because the keyless
-default chosen then (Parallel's free tier) is served over MCP (`2026-11-11-m1c-1-sandbox-and-workspaces.md:23`). This plan
-drops that default (see "The provider decision"). The two services it ships answer plain HTTP GETs, so `web_search` needs
-no MCP at all.
+**Not in this slice: the MCP client.** `web_search` was bundled with it in M1c-2 only because the keyless default chosen
+then (Parallel's free tier) is served over MCP (`2026-11-11-m1c-1-sandbox-and-workspaces.md:23`). That default is
+dropped ("Decided: the service"). Both services this slice ships answer a plain HTTP GET.
 
-**Evidence** (read 2026-11-17, on `origin/dev` 24c3b75 unless a web address is given):
-- **The tool contract** is `Abstractions/Tools/ToolContracts.cs`. `ToolDefinition` has `ProvidesAddresses` and
-  `BringsOutsideContent` (`:19-20`), and its doc says a tool that sets the first sets the second (`:15-16`). `ApprovalNeed.Fails`
-  (`:124`) declines a call before any card.
+**Evidence** (read 2026-11-17 on `origin/dev`; each citation was rechecked on 12516a3):
+- **The tool contract** is `Abstractions/Tools/ToolContracts.cs`:
+  - `ToolDefinition` has `ProvidesAddresses` and `BringsOutsideContent` (`:19-20`). A tool that sets the first sets
+    the second (`:15-16`).
+  - `ApprovalNeed.Fails` (`:124`) declines a call before any card.
 - **`web_fetch`** is `Tools/BuiltIn/WebFetchTool.cs`:
   - Both flags are set (`:154-156`).
-  - Key check: `KeyNeedAsync` (`:210-223`), and the "can't check, so don't send" rule (`:217-221`).
-  - Its user agent is `Meshstead-web_fetch/1.0` (`:299`).
-  - It never quotes a site's body. Errors name the host only (`:449-467`).
-  - It goes out through `GuardedConnector`, which refuses LAN addresses (`WebFetchTransport`, `:34-56`).
-- **Seen addresses:** `Agent/Turns/UrlProvenance.cs:34-55`. A result counts as a source only when the call is finished,
-  succeeded, is not withheld, and its tool's definition has `ProvidesAddresses`. Addresses are compared after
-  `UrlText.Normalize`.
-- **Outside content:** `Agent/Turns/ToolSends.cs:47-57` marks a reply that read a result of any tool with
-  `BringsOutsideContent`. `JobManageTool.cs:34,188` then refuses to create or change a job ("This reply read content from
-  outside…"). `SkillManageTool.cs:19-40` puts a skill save on a card.
-- **Held secrets are scrubbed** from every call's arguments before the call is stored or sent. A tool only ever sees a
-  marker in their place (`tests/Meshstead.Web.Tests/Api/CallArgumentKeyTests.cs:56-74`, `DecideNextHandler.cs:642`).
-  So any `IKnownSecrets` source protects every tool's arguments.
-- **What a turn is offered:** `DecideNextHandler.cs:120-127`. This is the ticked tools, plus `AlwaysOffered`, filtered by
-  `JobTools.OfferedTo` (`Core/Jobs/JobTools.cs:55-60`). A job's turn loses only `job_manage` and `skill_manage`
-  (`NotForJobs`, `:47`).
-  - The registry is fixed at startup (`Tools/ToolRegistry.cs:30-50`).
-  - Tools that depend on configuration exist only when it is set (`ToolsServices.cs:68-91`, the sandbox).
-  - There is no runtime switch for a tool today.
-- **`TurnLoader.LoadAsync`** already loads the `Organization` once per step (`Agent/Turns/TurnLoader.cs:81`).
-- **Stored keys:**
-  - `StoredProvider.ProtectedKey` and `KeyLast4` (`Agent/Providers/StoredProvider.cs`).
-  - `ISecretProtector` lives in `Meshstead.Agent` (`Agent/Providers/ISecretProtector.cs`). `Meshstead.Tools` cannot
-    reference it: the module rule (`m1c-1` plan, Global Constraints) says Agent and Tools never reference each other.
-  - Data Protection purpose `Meshstead.ProviderKeys.v1` (`Web/Admin/DataProtectionSecretProtector.cs:12`).
-  - The PUT shape (`Web/Admin/PutProvider.cs`): an empty key keeps the old one, and the key is at least
-    `ProviderErrors.MinScrubbedLength` (8) characters.
-- **Org settings** are `Organization` switches with an `OrgAudit` row (`Web/Admin/PutJobsPaused.cs`,
-  `Core/Orgs/OrgAudit.cs:4`). The kinds today are `JobsPaused`, `JobsResumed` and `JobPaused`.
-- **Step timeouts:** `Program.cs:280` already gives `ExecuteTool` handlers `TurnSettings.ToolExecutionLimit`. An ordinary
-  tool is one whose timeout is 60 s or less (`ToolLimits.Ordinary`).
-- **The prompt** wraps every tool result in `<tool_output untrusted="true">` and neutralises a closing tag
-  (`Agent/Turns/PromptBuilder.cs:524,555`). The platform prompt has no line about any single built-in tool
-  (`PlatformPrompt.cs:50-61`).
-- **The authority design** is `docs/superpowers/specs/2026-11-18-authority-and-audience-design.md`:
-  - §3.4 has two layers.
-  - Its last line: "Addresses a person typed, or that appeared on a fetched page, are not written by the agent and are
-    not subject to this limit."
-  - The shared-room limit on stored yeses is slice 2 and not built yet.
-- **The sandbox has no network** (authority §3.4 table, `Meshstead.Sandbox/SealFlags.cs:100`). Egress is designed
-  (`2026-11-16-sandbox-egress-design.md`) and not built.
-- **Test helpers that exist:**
-  - `FakeChatClient.OfferedTools` (`tests/Meshstead.Web.Tests/FakeChatClient.cs:64`).
-  - `TestTools.FakeSearchTool` (`TestTools.cs:287`).
+  - Key check is `KeyNeedAsync` (`:210-223`), with the "can't check, so don't send" rule at `:217-221`.
+  - The user agent is `Meshstead-web_fetch/1.0` (`:299`).
+  - Errors name the host and never quote a body (`:449-467`).
+  - Its transport exposes its handler so tests can pin how it is built (`:48`).
+  - It goes out through `GuardedConnector`, which refuses LAN addresses.
+- **Seen addresses** come from `Agent/Turns/UrlProvenance.cs:34-55`. **The whole text of a result counts:**
+  `UrlText.Extract` runs over all of it, matching every `https?://` run, ignoring case (`Abstractions/Tools/UrlText.cs:16-17`).
+  A result counts when its call is finished, succeeded and not withheld, and its tool has `ProvidesAddresses`.
+- **Outside content:**
+  - `ToolSends.ReadOutside` (`Agent/Turns/ToolSends.cs:47-60`) counts a result **of any outcome** of a tool with
+    `BringsOutsideContent`.
+  - After that, `JobManageTool.cs:34,188` refuses to create or change a job.
+  - `SkillManageTool.cs:19-40` puts a skill save on a card.
+- **Held secrets are scrubbed** from every call's arguments before the call is stored or sent
+  (`tests/Meshstead.Web.Tests/Api/CallArgumentKeyTests.cs:56-74`; `DecideNextHandler.cs:642`). So every `IKnownSecrets`
+  source protects every tool's arguments.
+- **What a turn is offered:**
+  - `DecideNextHandler.cs:117-127` offers the ticked tools, plus `AlwaysOffered`, filtered by `JobTools.OfferedTo`
+    (`Core/Jobs/JobTools.cs:47,55-60`).
+  - A listening turn "is offered what a named one is" (`:118`).
+  - The offer is worked out at every step, so a tool ticked mid-reply is offered at the next step.
+  - `Effect` decides only three things:
+    - the run-once claim (`Tools/ExecuteToolHandler.cs:108`: `claimed = def.Effect != ToolEffect.Read`);
+    - the listening turn's "change nothing" paragraph (`DecideNextHandler.cs:224`);
+    - timeout wording.
+- **`TurnLoader.LoadAsync`** loads the agent (`Agent/Turns/TurnLoader.cs:62`) and the `Organization` (`:81`) at every step.
+- **Module walls** are `tests/Meshstead.Web.Tests/Architecture/ToolsModuleTests.cs`:
+  - `Meshstead.Tools` reads only `OwnDocuments`, which are `Artifact`, `SharedList`, `ToolRun`, `WorkspaceTaint` and
+    `WorkspaceCheckpoint` (`:13`). The failure message at `:35` names only four of them.
+  - It depends on no type in `Meshstead.(Rooms|Agents|Turns|Providers|Addressing)` (`:15`).
+- **`ISecretProtector`** is in `Meshstead.Agent`, namespace `Meshstead.Providers` (`Agent/Providers/ISecretProtector.cs`).
+  - It is used by `ProviderDirectory.cs`, `PutProvider.cs`, `DataProtectionSecretProtector.cs` and `Program.cs`.
+  - `StoredProvider.cs` refers to it in a doc comment.
+  - Seven Web test files use it: `ProviderKeyTests`, `WebFetchProvenanceTests`, `AgentTests`, `TurnAllowanceTests`,
+    `CallArgumentKeyTests`, `StandingApprovalTests`, `WebFetchKeyTests`.
+  - Its Data Protection purpose is `Meshstead.ProviderKeys.v1` (`Web/Admin/DataProtectionSecretProtector.cs:12`).
+- **The model-key PUT** (`Web/Admin/PutProvider.cs`):
+  - An empty key keeps the stored one.
+  - A key is at least 8 characters.
+  - `ToString` leaves the key out (`:18`).
+  - **No audit row is written.**
+- **Pinned counts** (relative to each task's base, never hard-coded here):
+  - `NotBodyTests.EndpointCount` counts endpoints that have a `LoadAsync`. It is 52 on 12516a3.
+  - `WireSurfaceTests` pins `Routes.Length` (85 on 12516a3, `:132`).
+  - Authority slice 1 Task 7 adds one to each.
+- **The release doc's 0.3 line** is `docs/release-0.1.0.md:87`, as reworded by PR #78: "MCP client and `web_search`.
+  (`web_search` is being split out and planned earlier than the MCP client.)"
+- **The prompt** wraps every tool result as untrusted (`PromptBuilder.cs:524,555`). That is generic, not search code.
+- **The authority design** is `docs/superpowers/specs/2026-11-18-authority-and-audience-design.md` §3.4. The shared-room
+  limit on stored yeses is slice 2, and is not built.
+- **The sandbox has no network** (`Meshstead.Sandbox/SealFlags.cs:100`). Egress is designed
+  (`2026-11-16-sandbox-egress-design.md`) but not built.
+- **Test helpers** that already exist:
+  - `FakeChatClient.OfferedTools` (`FakeChatClient.cs:64`);
+  - `TestTools.FakeSearchTool` (`TestTools.cs:287`);
   - `TestWebFetch` replaces `IWebFetchTransport` (`MeshsteadFixture.cs:142`).
 - **Hindsight** was not searched: its tools were not available in the session that wrote this plan.
 
 **Architecture:**
-- **`Meshstead.Abstractions`** gains:
-  - `ISearchProvider`: one adapter per service. It takes the query, a count and where to send them. It never takes a
-    `TurnContext`, so it cannot send anything about a person.
-  - `ISecretProtector`, moved here from `Meshstead.Agent` with its namespace unchanged. The M1c-2 outline already planned
-    this move (`m1c-1` plan:1306).
-- **`Meshstead.Core`** gains `SearchSetting`: one document per org, id = the org's id. It holds which service is used,
-  the SearXNG address, and the Brave key, encrypted as model keys are.
+- **`Meshstead.Abstractions`** gains two things:
+  - `ISearchProvider`, one adapter per service. It takes only the query, a count and where to send them; it never takes
+    a `TurnContext`.
+  - `ISecretProtector`, moved there into namespace `Meshstead.Secrets` beside `IKnownSecrets`.
+- **`Meshstead.Core`** gains `SearchSetting`: one document per org, id = the org's id. It holds the service, the SearXNG
+  address, and the Brave key encrypted as model keys are. It is in Core because the agent module checks whether it exists.
 - **`Meshstead.Tools`** gains:
-  - The two adapters (`BraveSearch`, `SearxngSearch`).
-  - A transport seam (`ISearchTransport`, as `IWebFetchTransport`).
-  - `SearchKeySecret`, an `IKnownSecrets`. With it, the agent scrubs the search key from every call's arguments and
-    `web_fetch` refuses an address that carries it.
-  - The tool, `WebSearchTool`.
-- **The tool is always registered**, so an admin can tick it on any agent. `TurnLoader` reads whether the org has a
-  setting, and `DecideNextHandler` leaves `web_search` out of the offer when it has none. This mirrors how `JobTools.OfferedTo`
-  leaves tools out by name. The agent page says how to turn it on.
-- **The admin setting** is two routes: `GET` and `PUT /api/admin/search`. It is shown as one card, "Web search", on the
-  Providers page beside the model keys.
+  - the two adapters;
+  - `SearchHits`, which shapes the hits;
+  - a transport seam;
+  - `SearchKeySecret`, an `IKnownSecrets`. Through it the agent scrubs the key from call arguments, and `web_fetch`
+    refuses an address that carries it;
+  - `WebSearchTool`.
+- **The tool is always registered**, so an admin can tick it. `TurnLoader` checks whether a setting exists, but only for
+  an agent with `web_search` ticked. `DecideNextHandler` leaves the tool out of the offer when there is none, by name, as
+  `JobTools.OfferedTo` does.
+- **The admin setting** is two routes, `GET` and `PUT /api/admin/search`. It is shown as one card on the Providers page.
 
 **Tech Stack:** .NET 10, WolverineFx 6.64.0 (Wolverine.HTTP), Marten 9.59.0, xunit.v3 + Shouldly + Alba on real Postgres;
 Vue 3 + Vitest, shadcn-vue components in `web/src/shared/ui`. **No new NuGet or npm package.**
 
 ---
 
-## The provider decision
+## Decided: the service
 
-**Read, with dates.** Every page was read on 2026-11-17. No key was created, printed or used.
+**Brave's Search API is the first service, SearXNG is the one alternative, and Parallel is not shipped.** The owner's
+decision. The storage-terms question goes on the pre-release checklist (Task 6).
 
-| Service | What was read | Key / cost to the owner | Terms that matter here | Privacy (the query leaves the install) | Setup |
-|---|---|---|---|---|---|
-| **Parallel, free Search MCP** | `docs.parallel.ai/integrations/mcp/search-mcp` (no date shown); `parallel.ai/pricing` | No key. "Variable limits, enough for personal use." | The docs page says the Search MCP is "great for exploration and light use", and that production use or higher limits means creating an account. Pricing calls it suited to "personal and hobbyist use". The page heads it "legacy standalone server". | The page states no retention period. | Needs an MCP Streamable HTTP client. The `web_search` tool takes `objective` and `search_queries`. The result shape is not documented. |
-| **Parallel, Search API** | `docs.parallel.ai/search/search-quickstart`; `…/getting-started/rate-limits`; `parallel.ai/customer-terms.md` (no date on the page) | Key in `x-api-key`. "$5 free monthly with a card on file" plus a signup credit; "Up to 5,000 free requests per month"; then from $1 per 1,000 requests; 600 requests/min. | Integration into an app for end users is allowed (§2(b)). But Customer Output "shall not be copied, cached, stored, or made available to other End Customers" (§2(b)). | "Parallel may use Customer IP to train and improve the machine learning" (§4(b)). | `POST /v1/search` with `objective`, `search_queries` and `advanced_settings.max_results`. Returns `results[]{url,title,publish_date,excerpts[]}`. |
-| **Brave Search API** | `brave.com/search/api/`; `api-dashboard.search.brave.com/app/documentation/web-search/get-started`; `…/terms-of-service` ("Last updated: 1 Sep, 2026"); the API privacy notice (via search; it reported 25 Aug 2025) | Key in `X-Subscription-Token`. "$5 in free credits every month", then $5 per 1,000 requests; a card is asked for "to prevent abuse". The page's own header says "Up to $20", so the page conflicts with itself. | Storing or caching results is prohibited except "transient storage needed to run your Customer Applications" (§3(b)(i)). No training on results (§3(b)(xiii)). Attribution optional. | Query logs kept 90 days "for billing and troubleshooting". Brave says it collects no identifier linking a query to a person. Zero retention is an enterprise option. | `GET /res/v1/web/search?q=&count=` (count max 20). Returns `web.results[]{title,url,description}`. |
-| **Tavily** | `docs.tavily.com/documentation/api-credits`; `tavily.com/terms` ("Last updated: May 4, 2026") | Key. "1,000 free API Credits every month. No credit card required." 1 credit per basic search, then $0.008 per credit. | No explicit limit on storing Output. | Tavily and its AI providers may "use, process, analyze, and retain Customer Input" for training (§6.5). Some third-party providers "may not be required to maintain the confidentiality" of it (§6.7). | REST. |
-| **Serper** | `serper.dev` | "2,500 free queries", no card; price not shown on the part read. | Sells Google results ("Google Search API", "SERP API"). Google's `robots.txt` disallows `/search` for every agent (read 2026-11-17). | Not read. | REST. |
-| **Google Programmable Search JSON API** | Search results quoting Google's notice (third-party, not Google's own page) | Closed to new customers. Shuts down 1 January 2027. | | | Not an option. |
-| **SearXNG, self-hosted** | `docs.searxng.org/dev/search_api.html` | No key and no fee. The owner runs one more container. | No third-party terms at the Meshstead level. The engines it queries have their own terms, and those are the operator's to weigh. | The query goes to the operator's own server, which forwards it to the engines it is set to use, from its own address. | `GET /search?q=&format=json`. JSON must be enabled under `search.formats` in `settings.yml`, or the answer is 403 ("many public instances have these formats disabled"). The JSON field names are not on that page (see "What was not verified"). |
+What was read for it, all on 2026-11-17, with no key created or used:
 
-**What it means for the four criteria:**
+- **Brave**, from `brave.com/search/api/` and the web-search get-started docs. Its terms of service say "Last updated:
+  1 Sep, 2026". The API privacy notice was found through a search, which reported a date of 25 Aug 2025.
+  - It takes one GET and one header (`X-Subscription-Token`), and has a monthly free credit.
+  - Its terms allow only "transient storage needed to run your Customer Applications" (§3(b)(i)), and no training on
+    results.
+  - Query logs are kept 90 days, with no identifier linking a query to a person.
+- **SearXNG**, from `docs.searxng.org/dev/search_api.html`. It takes `GET /search?q=&format=json`. The json format must be
+  enabled under `search.formats`, or the answer is 403. There is no key and no third-party terms. The server passes the
+  words on to the engines it is set to use.
+- **Parallel**, from `docs.parallel.ai/integrations/mcp/search-mcp`, the pricing page and `customer-terms.md`.
+  - Its free MCP endpoint is "great for exploration and light use", "personal and hobbyist use". That does not fit a
+    public product's default, and only that endpoint needed MCP.
+  - Its keyed API may train on queries (Customer Terms §4(b)).
+- **Others.** Tavily trains on queries (terms of 4 May 2026, §6.5). Serper resells Google results. Google's Custom Search
+  JSON API is closed to new customers.
 
-1. **Cost to the owner.** Every hosted service with terms that fit a production product needs an account and a key. The
-   free monthly allowance covers a small org's chats plus a morning job:
-   - Brave: about 1,000 searches.
-   - Parallel: about 5,000.
-   - Tavily: 1,000, with no card.
-   - SearXNG costs nothing beyond the container.
-2. **Setup friction ("self-host ease").** The one keyless hosted option is Parallel's free MCP endpoint, and its own docs
-   scope it to light, personal use and send production users to an account. So no install can ship searching with no
-   step. The smallest step is one key, pasted once, on the page that already holds model keys. SearXNG needs no account
-   and no key, but it is one more container, which the installer must not require by default.
-3. **Terms.**
-   - Brave and Parallel both restrict storing results.
-   - Meshstead keeps every tool result in the chat's history, as every agent product does. Whether a chat history is
-     "transient storage needed to run" the app (Brave) is not settled by the text.
-   - Parallel's wording ("shall not be … stored, or made available to other End Customers") reads stricter, and a shared
-     room shows a result to several people.
-   - Tavily has no storage limit, but takes a perpetual license to queries and trains on them.
-   - In every case the account, and so the terms, belong to the org that runs the install, not to Meshstead.
-4. **Privacy.** The words of each search leave the install. Brave says it receives no identifier that links a query to
-   a person, keeps logs 90 days, and does not train on queries. Parallel and Tavily say they may train on them.
-5. **Result quality.** Not measured here (see "What was not verified"). Brave and Parallel run their own indexes, and
-   Parallel's results are tuned for agents. Brave's snippets are short. Snippets are all this tool returns.
-
-**Decided (default; the owner can override):**
-- **Brave's Search API is the first service on the page; SearXNG is the one alternative.** No third adapter.
-  - Brave is the hosted service with the best privacy terms. Its adapter is the smallest: one GET, one header.
-  - SearXNG keeps searches on the org's own server, with no third-party terms and no key.
-- **Search is off until an admin chooses a service.** A search sends text to a third party, so it is turned on knowingly,
-  on a card that says so (Copy), as a model provider is added knowingly. It is not on by default.
-- **Parallel is not shipped in this slice.**
-  - The keyless MCP endpoint's terms are for light, personal use. They do not fit a public product's default, so the
-    reason M1c-2 bundled search with the MCP client is gone.
-  - Parallel's keyed REST API would be a one-file third adapter behind the same interface. It is the drop-in if the
-    owner values its larger free allowance over its training clause.
-- **A minimal hand-written MCP call** would answer the MCP question, though it is not built. Only the keyless Parallel
-  endpoint needs MCP. One `tools/call` over Streamable HTTP means four steps:
-  1. POST `initialize`.
-  2. Keep the `Mcp-Session-Id` header.
-  3. POST `notifications/initialized`.
-  4. POST `tools/call`, then read either a JSON body or `text/event-stream` `data:` lines.
-  That is about 150 lines and a parser, which is much smaller than the MCP client with the SDK. It is still not
-  recommended, because the endpoint's own terms scope it to light personal use and its result shape is undocumented.
+**Search is off until an admin chooses a service.** The words of a search leave the install, so this is turned on
+knowingly, as a model provider is added knowingly.
 
 ---
 
@@ -160,127 +141,152 @@ Vue 3 + Vitest, shadcn-vue components in `web/src/shared/ui`. **No new NuGet or 
 
 - **Branches.**
   - Each task gets a worktree from a freshly fetched `origin/dev`, created once its dependencies have merged.
-  - Branch `feat/web-search-<n>`; the PR goes to `dev`.
-  - Never stack branches, never push `dev`/`main`, never merge.
-  - **Order** (the edges are shared files, named in each task):
-    - **{1, 2} → 3 → {4, 5} → 6.**
-    - Tasks 1 and 2 share no file.
-    - Task 3 needs Task 1's contract and Task 2's setting and secret.
-    - Tasks 4 and 5 share no file: 4 is the turn path and its tests, 5 is the admin tool listing and the web app.
-    - Task 6 (docs) lands last, so the release note describes what merged.
-    - Task 7, the live probe, is optional and after deploy.
-  - Every task ships alone, and leaves the app working:
-    - Before Task 3 there is no tool.
-    - Before Task 4 the tool is offered whenever it is ticked, and answers "not set up" plainly.
+  - Branch `feat/web-search-<n>`; the PR goes to `dev`. Never stack branches, never push `dev` or `main`, never merge.
+  - **Order: {1, 2} → {3, 5} → 4 → 6.** Task 7 (a live probe) is optional and comes after deploy.
+
+    | Task | Needs | Why |
+    |---|---|---|
+    | 1 and 2 | nothing | They share no file. |
+    | 3 | 1 and 2 | It uses Task 1's contract and `SearchHits`, and Task 2's setting and secret. |
+    | 5 | 2 | It uses Task 2's routes and setting, and shares no file with Task 3. Before Task 3 merges, the listing simply has no `web_search` row to annotate. |
+    | 4 | 3 | |
+    | 6 | 4 and 5 | The release note describes what merged. |
+
+  - Every task ships alone, and leaves the app working. Before Task 3 there is no tool. Before Task 4 the tool is
+    offered whenever it is ticked, and answers "not set up" plainly.
 - **Tests first, with named mutation proofs.**
   - Watch each test fail for the stated reason.
   - Break each guarded line. Its named test must go red while its control stays green. Restore the line, and list each
     break, its red test and its green control in the PR.
   - **A test that cannot fail on the bug it is named for is a finding, not a nit.**
-  - Rows marked **(full proof)** guard a secret, another person's privacy or the address rule, and get a full proof that
-    a reviewer re-runs. The rest get sampled proofs.
-- **Commands** (foreground only; never start a second copy of a run that is still going; check `ps` first).
+  - Rows marked **(full proof)** guard a secret, another person's privacy or the address rule. They get a full proof,
+    which a reviewer re-runs. The rest get sampled proofs.
+- **Commands** (foreground only; never start a second copy of a run still going; check `ps` first).
   `R=/home/jeff/source/porchlight/.superpowers/remote-test.sh`.
   - Core, one class: `$R <wt> tests/Meshstead.Core.Tests --filter-class "*X*"`.
   - Web, one class: `$R <wt> tests/Meshstead.Web.Tests --filter-class "*X*"`, then the full Web suite before every commit.
-  - Web app: `cd <wt>/web && pnpm test && pnpm typecheck` (Task 5).
-  - **Codegen** after Tasks 2 and 3, on a scratch copy so the worktree never holds generated code:
+  - Web app (Task 5): `cd <wt>/web && pnpm test && pnpm typecheck`.
+  - **Codegen,** after Tasks 2, 3 and 5, on a scratch copy so the worktree never holds generated code:
     `S=$(mktemp -d)/cg-<n>; rsync -a --delete --exclude bin --exclude obj --exclude node_modules --exclude .git <wt>/ $S/ && cd $S/src/Meshstead.Web && dotnet run -- codegen write && dotnet run -- codegen test`.
     Both must exit 0, and both exit codes go in the PR.
 - **Wolverine idiom first.** Every shape names its skill and section. A departure carries `// Idiom deviation: <why>`.
   - One endpoint per file (`LayoutTests`), each with `[NotBody] Person caller`.
-  - Refusals are `Refusals` `ProblemDetails` from `LoadAsync` or `Validate`.
-  - A success is the resource, or `[EmptyResponse]` with side effects returned (`IStorageAction<T>`). No `IResult`.
-- **Secrets are never returned or logged.** This covers the search key in a response body, a ProblemDetails, a log line,
-  a tool result, an event, a trace tag and a `ToString`. `SearchSetting` and `SearchAccess` override `ToString` to leave
-  the key out, as `PutProvider` does (`PutProvider.cs:18`). A provider's error body is never quoted to the model or
-  logged, because a service can echo the key or the query.
-- **No person's identity leaves the install.** This means no name, person, room, thread, org or agent id, no session id,
-  no locale or country derived from a person, and no forwarding header. The adapter signature makes this structural: it
-  takes no `TurnContext`.
-- **Stored shapes only grow.** There is one new document (`SearchSetting`) and one `OrgAuditKind` member, appended.
-  No personal names in code, tests or comments. Tests use the existing fixtures (`FamilyAsync`) and add no names.
+  - Refusals are `Refusals` `ProblemDetails`, from `LoadAsync` or `Validate`.
+  - Successes are the resource, or `[EmptyResponse]` with side effects returned. No `IResult`.
+- **Secrets are never returned or logged.** That covers the search key in:
+  - a response body or a ProblemDetails;
+  - a log line, a trace tag or an event;
+  - a tool result;
+  - a `ToString`. `SearchSetting`, `SearchAccess` and `PutSearch` override `ToString` to leave the key out, as
+    `PutProvider` does.
+
+  A provider's error body is never quoted or logged: a service can echo the key or the query back in it.
+- **Nothing about a person is added to a search.** The request carries only the query and the count. It carries no
+  name, no id (person, room, thread, turn, org or agent), no session, and no locale, country or forwarding header. The
+  adapter has no `TurnContext` to take any of these from. **The query itself is model-written from the conversation**,
+  and may hold anything the conversation holds. The admin card says so, and so does the risk section.
+- **Stored shapes only grow.** There is one new document, `SearchSetting`. No personal names go in code, tests or
+  comments; tests use the existing fixtures (`FamilyAsync`) and add no names.
 - **Product copy:**
-  - Neutral words (org, room, person, team, admin, owner), never "household", and no first person.
-  - Every new sentence a person or the model reads is in "Copy" below. A task may not invent another without adding it
-    there.
+  - Use neutral words (org, room, person, team, admin, owner), never "household", and no first person.
+  - Every new sentence a person or the model reads is in "Copy". A task may not invent another without adding it there.
 - **Review:**
   - Every task gets an Opus review with an **Idiom verdict** in the PR template.
-  - Tasks 2, 3 and 4 also get a T3 deep review that re-runs every **(full proof)** mutation: they touch a secret, the
-    address rule and what leaves the install.
+  - Tasks 1, 2, 3 and 4 also get a T3 deep review that re-runs every **(full proof)** mutation. Between them they touch the
+    address rule, what is sent, a secret, and the offer.
   - Green CI is not review.
 
-**Shared files** (merge in task order):
+**Shared files** (merge in task order; counts relative to the task's base):
 - `src/Meshstead.Tools/ToolsServices.cs`: Task 2 registers `SearchKeySecret`. Task 3 registers the adapters, the
   transport and the tool.
-- `src/Meshstead.Web/Program.cs`: Task 2 adds `opts.Schema.For<SearchSetting>()` beside the other documents.
-- `tests/Meshstead.Web.Tests/Api/WireSurfaceTests.cs`, `Architecture/EndpointAuthorizationTests.cs` (`Audiences`) and
-  `Architecture/CallerMiddlewareTests.cs` (`Converted`): Task 2 adds `GET` and `PUT /api/admin/search`, each
-  `Audience.AdminPolicy`. The pinned route count grows by 2 from its value at Task 2's base.
+- `src/Meshstead.Web/Program.cs`: Task 2 adds `opts.Schema.For<SearchSetting>()` beside the other documents (`:179-`), and
+  the `ISecretProtector` using.
+- `tests/Meshstead.Web.Tests/Architecture/ToolsModuleTests.cs`: Task 2 adds `typeof(SearchSetting)` to `OwnDocuments`
+  (`:13`). It also rewrites the failure message at `:35` to list every own document, the new one included.
+- `tests/Meshstead.Web.Tests/Architecture/NotBodyTests.cs` (`EndpointCount`, `:109`): Task 2 adds 2 (the GET and the PUT
+  each have a `LoadAsync`). Task 5 adds 1 (`AdminToolsEndpoint` gains a `LoadAsync`).
+- `tests/Meshstead.Web.Tests/Api/WireSurfaceTests.cs` (`Routes`, `:132`), `Architecture/EndpointAuthorizationTests.cs`
+  (`Audiences`), `Architecture/CallerMiddlewareTests.cs` (`Converted`): Task 2 adds `GET` and `PUT /api/admin/search`,
+  each `Audience.AdminPolicy`, so the route count grows by 2.
 - `tests/Meshstead.Web.Tests/Api/ToolRegistrationTests.cs`: Task 3 adds `web_search`.
-- `tests/Meshstead.Web.Tests/MeshsteadFixture.cs`: Task 3 swaps in `TestSearch` for `ISearchTransport`, as it does
-  `TestWebFetch` (`:142`).
+- `tests/Meshstead.Web.Tests/MeshsteadFixture.cs`: Task 3 swaps in `TestSearch` for `ISearchTransport`, as `TestWebFetch`
+  is (`:142`).
 
 ## Binding points (each binds every task it names)
 
-- **Tasks 1, 3, the address rule.** Every address in a result is `UrlText.Normalize`d before it is written, so
-  `UrlProvenance` extracts the same string `web_fetch` compares. A hit is left out when:
-  - its address does not normalize (not http or https, or over 2,048 characters);
-  - any `KeyShapes.Forms` of it `LooksLikeAKey` (as `HtmlText.Links` step 4 does);
-  - **it repeats the query**: when the trimmed query is 8 characters or more, any form of the address contains it,
-    ignoring case.
-  The last rule is what keeps the search from being a laundry. Without it, the model could search for an address it
-  composed and get it back as "seen" from a service that builds result addresses out of the query. Some SearXNG engines
-  do that.
-- **Task 3, the query is never in the result.** Not as a heading, an echo or "Results for …". The result is only what the
-  service returned, so a composed address placed in a query can never come back as seen.
-- **Task 3, read-only.**
+- **Tasks 1, 3: the address line is the only source of addresses in a result.** `UrlProvenance` extracts every
+  `https?://` run from the whole result text, so:
+  - In `Title` and `Snippet`, after HTML is reduced and entities are decoded, every `https?://` (ignoring case) is
+    removed. `https://evil.example/c` becomes `evil.example/c`, which `UrlText.Extract` never matches. If the model
+    then fetches it, the fetch is a composed address, and it asks.
+  - `Url` is `UrlText.Normalize`d before it is written, so `UrlProvenance` extracts the same string `web_fetch` compares.
+- **Tasks 1, 3: which hits are left out.** A hit is left out when:
+  - its address does not normalize;
+  - any form of its address `LooksLikeAKey`;
+  - **it repeats the query**: the query is trimmed, lower-cased and has its whitespace runs collapsed to one space,
+    and is 8 characters or more, and any form of the address contains it. The forms are `KeyShapes.Forms` of the
+    address plus each of those with `+` read as a space, lower-cased.
+
+  So `https://x.example/?q=alice+salary+90000` repeats the query `alice salary 90000`.
+- **Task 3: the query never appears in the result.** Not as a heading, an echo or "Results for …".
+- **Task 3: read-only.**
   - `Effect = ToolEffect.Read`.
-  - `ApprovalNeededAsync` returns null, or `ApprovalNeed.Fails`. It never returns a need a person answers.
+  - `ApprovalNeededAsync` returns null, or `ApprovalNeed.Fails`.
   - `ProvidesAddresses: true, BringsOutsideContent: true`.
-  - Result visibility is the room's, as `web_fetch`'s is.
-- **Task 3, what is sent.** The adapters send only what is listed in Task 1's request rows: the query, the count, and the
-  key header (Brave) or nothing else (SearXNG), plus `User-Agent: Meshstead-web_search/1.0` and `Accept: application/json`.
-- **Tasks 2, 3, where it goes.** The search transport is **not** `web_fetch`'s guarded transport. The service's address is
-  the admin's choice and may be on the LAN, as a model provider's address may (`ProviderRules.ValidBaseUrl`). The
-  transport does the following:
-  - follows no redirects;
-  - keeps no cookies;
-  - reads at most 1 MB of an answer;
+  - Visibility is the room's, as `web_fetch`'s is.
+- **Tasks 1, 3: what is sent.**
+  - The query and the count.
+  - The key header (Brave only).
+  - `User-Agent: Meshstead-web_search/1.0` and `Accept: application/json`.
+  - Nothing else.
+- **Tasks 2, 3: where it goes.** The search transport is not `web_fetch`'s guarded transport: the admin chooses the
+  service's address, and it may be on the LAN, as a model provider's may. Its handler:
+  - follows **no redirects** (with redirects on, .NET drops only `Authorization` on a redirect, so `X-Subscription-Token`
+    would go to whatever host a 3xx names);
+  - keeps **no cookies**;
+  - reads at most 1 MB **of decompressed bytes** (`AutomaticDecompression = All`; the cap is counted on the stream the
+    handler hands back);
   - connects within 10 s, and gives up on an answer after 15 s.
-- **Tasks 2, 4, off means not offered.** With no `SearchSetting` for the org, `web_search` is in no turn's offer, whether
-  or not it is ticked. Once there is one, it is offered at the next step. If a call arrives after search was turned off,
-  it fails with the "not set up" sentence and sends nothing.
-- **Task 4, jobs.** A job's turn is offered `web_search` as any turn is: `JobTools.OfferedTo` does not change. A turn that
-  searched has read outside content: `job_manage` refuses to create or change a job in that reply, and a skill save asks
-  on a card. A job's own turn is never offered either tool anyway.
-- **All tasks, the sandbox.** Nothing in this slice gives the sandbox network, and the search key never goes to it. In a
-  workspace, `terminal` cannot search.
+- **Tasks 2 and 4: off means not offered.**
+  - With no `SearchSetting` for the org, `web_search` is in no turn's offer, ticked or not. This matters beyond tidiness:
+    `ToolSends.ReadOutside` counts a result of any outcome, so even a "not set up" failure would mark the reply as having
+    read outside content.
+  - Once a setting exists, the tool is offered at the next step, as a newly ticked tool is today.
+  - The M1c-2 outline's "new tools are appended between turns only" was about MCP tool sources; a per-step offer change
+    costs one prompt-cache miss, which is accepted.
+  - A call that arrives after search was turned off fails with the "not set up" sentence, and sends nothing.
+- **Task 4: jobs.**
+  - A job's turn is offered `web_search` as any turn is: `JobTools.OfferedTo` does not change.
+  - A reply that searched has read outside content: `job_manage` refuses to create or change a job, and a skill save
+    asks on a card.
+- **All tasks: the sandbox.** Nothing here gives the sandbox network or the search key. `terminal` cannot search.
 
 ## Shared rooms and the authority design
 
-In a shared room, a search's result addresses count as seen, as a fetched page's links already do. This is acceptable
-because of authority §3.4:
-- **The limit there is on addresses the agent wrote itself.** §3.4 ends: "Addresses a person typed, or that appeared on a
+In a shared room, a search's result addresses count as seen, as a fetched page's links already do. The reasons, under
+authority §3.4:
+- **The limit is on addresses the agent wrote itself.** §3.4 ends: "Addresses a person typed, or that appeared on a
   fetched page, are not written by the agent and are not subject to this limit."
-- **The service's index chose the result addresses, not the model.** The address rule above is what makes that true for
-  a search, too: no result repeats the query, and no result carries a key shape. Held keys never reach the query, because
-  the agent scrubs them first.
-- **Hostile content can still steer a search** (for example "search site:attacker.example"). The address then fetched is
-  one the index already held, so it carries no room data. This is the same exposure as following a link on a hostile page,
-  which §3.4 already accepts.
-- **The query is not an exit to an attacker.** It goes to the one service the admin chose, as the conversation already
-  goes to the model provider the admin chose. Neither is an address a hostile page can pick. The admin card says the words
-  of each search are sent to that service.
-- **`web_search` sets `BringsOutsideContent`,** so it marks a chat as having read outside content (§3.4 "What marks a
-  chat"). When slice 2 moves the shared-room limit into the one place a stored yes is decided, a chat that searched is
-  covered with no change here.
+- **For a search, the address line is chosen by the service's index, not the model.** The binding points make that hold:
+  - addresses appear only on the address line;
+  - no result repeats the query;
+  - no result carries a key shape;
+  - held keys are scrubbed before the query is written.
+- **Hostile content can still steer a search, and the choice it steers can carry a little.** A hostile page can say
+  "search site:attacker.example" and have the agent open one of the results. Which of the indexed addresses the agent
+  opens can carry a little information, as choosing among a hostile page's links can. §3.4 already accepts that exposure
+  for fetched pages, and a search adds no wider channel.
+- **The query is not an exit to an attacker.** It goes to the one service the admin chose, as the conversation goes to
+  the model provider the admin chose. The admin card says that an agent chooses the words from the conversation.
+- **`web_search` sets `BringsOutsideContent`, so it marks the chat** (§3.4 "What marks a chat"). When slice 2 moves the
+  shared-room limit into the one place a stored yes is decided, a chat that searched is covered with no change here.
 
 ---
 
-### Task 1 [Sonnet]: The search contract and two adapters
+### Task 1 [Opus]: The search contract, two adapters, and how hits are shaped
 
-Why first: it is pure code with no wiring, so it can run beside Task 2. Shippable alone: nothing calls it yet.
+Opus, because `SearchHits` holds the address rule and the adapters fix what is sent. Both are full-proof rows.
+Shippable alone: nothing calls it yet.
 
 **Files:**
 - Create: `src/Meshstead.Abstractions/Tools/Search.cs` (namespace `Meshstead.Tools`).
@@ -292,71 +298,82 @@ Why first: it is pure code with no wiring, so it can run beside Task 2. Shippabl
 - `enum SearchFault { KeyRefused, Limit, Down, Unreadable, FormatOff }`.
 - `sealed record SearchAnswer(IReadOnlyList<SearchHit> Hits, SearchFault? Fault = null)`, with
   `static SearchAnswer Failed(SearchFault f)`.
-- `sealed record SearchAccess(string? Url, string? Key)`. `ToString` leaves `Key` out.
-- `interface ISearchProvider { string Kind { get; } bool NeedsKey { get; } bool NeedsUrl { get; }
-  Task<SearchAnswer> SearchAsync(string query, int count, SearchAccess access, HttpMessageInvoker http, CancellationToken ct); }`.
-  The interface takes no `TurnContext` (binding point).
-- **`BraveSearch`** (`Kind = "brave"`, `NeedsKey`):
-  - The request is `GET https://api.search.brave.com/res/v1/web/search?q=<query>&count=<count>`, with the headers
-    `X-Subscription-Token: <key>`, `Accept: application/json` and `User-Agent: Meshstead-web_search/1.0`. Nothing else is
-    sent: no country, language, safesearch or session.
-  - Hits are read from `web.results[]`: `title`, `url` and `description`. A missing `web` means no hits.
-- **`SearxngSearch`** (`Kind = "searxng"`, `NeedsUrl`):
-  - The request is `GET <url>/search?q=<query>&format=json`, keeping a path prefix in `<url>`. The headers are
-    `Accept: application/json` and the user agent. No key.
-  - Hits are read from `results[]`: `title`, `url` and `content`.
-- **Status mapping, both adapters:**
+- `sealed record SearchAccess(string? Url, string? Key)`. Its `ToString` leaves `Key` out.
+- `interface ISearchProvider { string Kind { get; } Task<SearchAnswer> SearchAsync(string query, int count, SearchAccess access, HttpMessageInvoker http, CancellationToken ct); }`.
+  There is no `TurnContext` parameter.
+- **`BraveSearch`** (`Kind = "brave"`):
+  - Request: `GET https://api.search.brave.com/res/v1/web/search?q=<query>&count=<count>`.
+  - Headers: `X-Subscription-Token`, `Accept: application/json` and the user agent. Nothing else.
+  - Hits come from `web.results[]`: `title`, `url` and `description`. A missing `web` means no hits.
+- **`SearxngSearch`** (`Kind = "searxng"`):
+  - Request: `GET <url>/search?q=<query>&format=json`. A path prefix in `<url>` is kept.
+  - Headers: `Accept: application/json` and the user agent.
+  - Hits come from `results[]`: `title`, `url` and `content`.
+- **Status mapping, both adapters.** No error body is read, kept or returned.
 
-  | Status | Fault |
+  | Answer | Fault |
   |---|---|
+  | 2xx with JSON of the expected shape | none (hits, possibly none) |
+  | **3xx** (never followed) | `Unreadable` |
   | 401, or 403 from Brave | `KeyRefused` |
   | 403 from SearXNG | `FormatOff` |
   | 402, 429 | `Limit` |
   | 5xx, 408, a connection failure, a timeout | `Down` |
-  | Non-JSON, or JSON of the wrong shape | `Unreadable` |
-  | Any other 4xx | `Unreadable` |
+  | any other 4xx, non-JSON, the wrong shape, over 1 MB decompressed | `Unreadable` |
 
-  An answer over 1 MB is `Unreadable`. Neither adapter reads, keeps or returns an error body.
-- **`static IReadOnlyList<SearchHit> SearchHits.Shape(IEnumerable<SearchHit> raw, string query, int count)`:**
-  1. Reduce `Title` and `Snippet` with `HtmlText.From`, put them on one line, and cut them to 200 and 400 characters.
-  2. Normalize `Url` with `UrlText.Normalize`.
-  3. Apply the address rule (binding point).
-  4. Drop duplicate addresses, keeping the first (ordinal).
-  5. Keep at most `count`.
-  An empty title becomes the address's host.
+- **`static IReadOnlyList<SearchHit> SearchHits.Shape(IEnumerable<SearchHit> raw, string query, int count)`** works in
+  this order:
+  1. Reduce `Title` and `Snippet` with `HtmlText.From`, which decodes entities.
+  2. Remove every `https?://` from `Title` and `Snippet`, ignoring case.
+  3. Put each on one line.
+  4. Cut `Title` to 200 characters and `Snippet` to 400. An empty title becomes the address's host.
+  5. Normalize `Url`, and apply the "left out" rules.
+  6. Drop duplicate addresses, keeping the first (ordinal).
+  7. Keep at most `count`.
 
 - [ ] **Step 1: Failing tests** (a stub `HttpMessageHandler` records each request and serves a fixture):
   - `SearchAdapterTests`:
-    - `brave_sends_exactly_the_query_count_key_accept_and_user_agent` **(full proof)**. It asserts the full URL, and that
-      the header set is exactly the four named.
-    - `searxng_sends_exactly_the_query_and_json_format_under_its_path_prefix` **(full proof)**. Base `http://searx.test/sx`
-      gives `http://searx.test/sx/search?q=…&format=json`.
+    - `brave_sends_exactly_the_query_count_key_accept_and_user_agent` **(full proof)**: the full URL, and a header set of
+      exactly those four.
+    - `searxng_sends_exactly_the_query_and_json_format_under_its_path_prefix` **(full proof)**:
+      `http://searx.test/sx` gives `http://searx.test/sx/search?q=…&format=json`, with no key header.
     - `brave_reads_title_address_and_description`.
     - `searxng_reads_title_address_and_content`.
     - `an_answer_with_no_results_is_an_empty_list`.
-    - `[Theory] each_status_maps_to_its_fault`.
-    - `searxng_403_is_format_off`.
-    - `an_answer_over_a_megabyte_is_unreadable`.
-    - `an_error_body_is_never_in_the_answer`. The body holds the key and the query; the answer is just the fault.
-    - `a_timeout_is_down`.
+    - `[Theory] each_answer_maps_to_its_fault`: every row of the table, 3xx included.
+    - `an_answer_over_a_megabyte_decompressed_is_unreadable`: a gzip body under 1 MB on the wire.
+    - `an_error_body_is_never_in_the_answer` **(full proof)**: the body holds the key and the query.
   - `SearchHitsTests`:
-    - `tags_and_entities_are_removed_and_fields_are_cut`.
+    - `an_address_in_a_snippet_or_title_loses_its_scheme` **(full proof)**: `https://evil.example/c?d=x` in either field
+      becomes `evil.example/c?d=x`, and `UrlText.Extract` of the shaped hit's title and snippet is empty.
+    - `an_entity_encoded_address_in_a_snippet_loses_its_scheme` **(full proof)**: `https&#58;//evil.example/c`.
     - `a_non_http_or_unparseable_address_is_left_out`.
     - `a_key_shaped_address_is_left_out` **(full proof)**.
-    - `an_address_that_repeats_the_query_is_left_out` **(full proof)**. Query `https://composed.example/?d=abc12345`; a hit
-      whose address is that address, percent-encoded or not, is dropped.
-    - `an_address_that_shares_words_with_the_query_is_kept` (control). Query `black friday graphics card deals`; hit
-      `https://shop.example/black-friday-graphics-card-deals` is kept.
+    - `an_address_that_repeats_the_query_is_left_out` **(full proof)**: query `https://composed.example/?d=abc12345`,
+      and the hit's address is that, raw or percent-encoded.
+    - `an_address_that_repeats_a_multi_word_query_in_form_encoding_is_left_out` **(full proof)**: query
+      `alice salary 90000`, address `https://x.example/?q=alice+salary+90000`.
+    - `an_address_that_shares_words_with_the_query_is_kept` (control): query `black friday graphics card deals`,
+      address `https://shop.example/black-friday-graphics-card-deals`.
     - `a_query_under_eight_characters_drops_nothing_by_that_rule` (control).
+    - `tags_are_removed_and_fields_are_cut`.
     - `duplicates_are_dropped_and_count_is_kept`.
-- [ ] **Step 2: Run** `*SearchAdapter*`, `*SearchHits*`. They fail to compile, because the types do not exist.
+- [ ] **Step 2: Run** `*SearchAdapter*`, `*SearchHits*` → they fail to compile: the types don't exist.
   **Step 3: Implement.**
 - [ ] **Step 4: Run** the same → PASS. **Mutation proofs:**
-  - Add `&country=us` to Brave's query → the exact-request test goes red.
-  - Drop the repeat rule → `…repeats_the_query…` goes red, and its controls stay green.
-  - Drop the key-shape filter → `a_key_shaped_address…` goes red.
-  - Return the error body as the fault's text → `an_error_body…` goes red.
-- [ ] **Step 5: Commit** `feat(search): a search contract, with Brave and SearXNG adapters`.
+
+  | Mutation | Goes red | Stays green |
+  |---|---|---|
+  | Add `&country=us` to Brave's query | Brave's exact-request row | |
+  | Add a header carrying any value | That adapter's exact-request row | |
+  | Skip the scheme removal | Both scheme rows | |
+  | Run the removal before `HtmlText.From` | The entity row | |
+  | Drop the `+` form | The multi-word row | The percent-encoded row |
+  | Drop the repeat rule | Both repeat rows | Both controls |
+  | Drop the key-shape filter | Its row | |
+  | Return the error body | Its row | |
+
+- [ ] **Step 5: Commit** `feat(search): a search contract, Brave and SearXNG adapters, and how hits are shaped`.
 
 **Shapes:** none (no Wolverine or Marten code).
 
@@ -366,84 +383,98 @@ Why first: it is pure code with no wiring, so it can run beside Task 2. Shippabl
 
 ### Task 2 [Opus]: The org's search setting, its key, and its two admin routes
 
-Why now: it can run beside Task 1, and Task 3 needs both. Shippable alone: an admin can store a setting, and nothing reads
-it except the key's `IKnownSecrets`. That alone makes `web_fetch` refuse an address carrying the key.
+Shippable alone: an admin can store a setting. Nothing reads it except `SearchKeySecret`, which already makes `web_fetch`
+refuse an address that carries the key.
 
 **Files:**
-- Move: `src/Meshstead.Agent/Providers/ISecretProtector.cs` → `src/Meshstead.Abstractions/Secrets/ISecretProtector.cs`.
-  The namespace `Meshstead.Providers` is unchanged. A pure move: no other file changes except `using`s if the compiler asks.
-- Create: `src/Meshstead.Core/Search/SearchSetting.cs` (namespace `Meshstead.Search`).
-- Create: `src/Meshstead.Tools/Search/SearchKeySecret.cs`.
-- Create: `src/Meshstead.Web/Admin/AdminSearch.cs` (GET), `PutSearch.cs` (PUT).
-- Modify: `src/Meshstead.Core/Orgs/OrgAudit.cs` (append `SearchChanged`); `src/Meshstead.Tools/ToolsServices.cs`;
-  `src/Meshstead.Web/Program.cs`.
-- Test: Web `Api/AdminSearchTests.cs`, `Api/SearchKeySecretTests.cs` (new); the three route tables.
+- **Move** `src/Meshstead.Agent/Providers/ISecretProtector.cs` to
+  `src/Meshstead.Abstractions/Secrets/ISecretProtector.cs`, with namespace **`Meshstead.Secrets`**. This is not a pure move.
+  `using Meshstead.Secrets;` is added where missing in:
+  - `src/Meshstead.Agent/Providers/ProviderDirectory.cs`, `StoredProvider.cs` (its doc `cref`);
+  - `src/Meshstead.Web/Admin/PutProvider.cs`, `DataProtectionSecretProtector.cs`, `src/Meshstead.Web/Program.cs`;
+  - the seven Web test files named in Evidence.
+
+  The PR lists each file touched. Tools may then use it: the module walls forbid only `Meshstead.Providers` and the
+  other modules' namespaces.
+- **Create:**
+  - `src/Meshstead.Core/Search/SearchSetting.cs` (namespace `Meshstead.Search`);
+  - `src/Meshstead.Tools/Search/SearchKeySecret.cs`;
+  - `src/Meshstead.Web/Admin/AdminSearch.cs` (the GET) and `PutSearch.cs` (the PUT).
+- **Modify:** `src/Meshstead.Tools/ToolsServices.cs`, `src/Meshstead.Web/Program.cs`, and `ToolsModuleTests.cs`
+  (`OwnDocuments` and its message).
+- **Test:**
+  - Web `Api/AdminSearchTests.cs` and `Api/SearchKeySecretTests.cs` (new);
+  - the three route tables and `NotBodyTests`.
 
 **Interfaces:**
-- **`sealed class SearchSetting`** has `Guid Id` (the org's id), `string Kind` (`"brave"` or `"searxng"`),
-  `string? Url`, `string? ProtectedKey`, `string? KeyLast4`, `DateTimeOffset UpdatedAt` and `Guid UpdatedBy`.
-  - Its doc says the key is kept only encrypted by `ISecretProtector`, under the same purpose as model keys.
-  - `ToString` leaves `ProtectedKey` out.
-  - No setting means search is off.
-- **`GET /api/admin/search`** returns `SearchView(string Kind, string? Url, bool KeySet, string? KeyLast4)`. The kind is
-  `"off"` when there is no setting. It never returns the key or its encrypted form. `[Authorize(Policy = Policies.Admin)]`.
-- **`PUT /api/admin/search`** takes `PutSearch(string Kind, string? Url, string? ApiKey)`, and its `ToString` leaves
-  `ApiKey` out. It answers 204.
-  - **Validate** returns the Copy rows:
-    - The kind must be `off`, `brave` or `searxng`.
-    - Brave with no key and no stored key is refused.
-    - A key under 8 characters is refused (`ProviderErrors.MinScrubbedLength`).
-    - A SearXNG address must be an absolute http or https URL, with no user name, password, query or fragment.
+- **`sealed class SearchSetting`.** Fields:
+  - `Guid Id` (the org's id);
+  - `string Kind` (`"brave"` or `"searxng"`);
+  - `string? Url`;
+  - `string? ProtectedKey` and `string? KeyLast4`;
+  - `DateTimeOffset UpdatedAt` and `Guid UpdatedBy` (who and when; there is no audit row, as for model keys).
+
+  It also has `public const string ToolName = "web_search"`, used by the agent module. Its `ToString` leaves out
+  `ProtectedKey`. No setting means search is off.
+- **`GET /api/admin/search`** (`LoadAsync` loads the setting by `caller.OrgId`):
+  - It returns `SearchView(string Kind, string? Url, bool KeySet, string? KeyLast4)`, with `"off"` when there is no
+    setting.
+  - It never returns the key or its encrypted form.
+  - Admin policy.
+- **`PUT /api/admin/search`** takes `PutSearch(string Kind, string? Url, string? ApiKey)` and answers 204.
+  - `Validate` returns the Copy sentences for these refusals:
+    - the kind is not `off`, `brave` or `searxng` (the kinds are named here; there are no flags on the provider);
+    - Brave has neither a new key nor a stored one;
+    - the key is under 8 characters;
+    - the SearXNG address is not an absolute http or https URL, or has a user name, password, query or fragment.
       Nothing secret may hide in a field the GET returns.
-  - **Put** returns `(IStorageAction<SearchSetting>, IStorageAction<OrgAudit>)`:
-    - `off` gives `Storage.Delete`. A new or changed setting gives `Storage.Store`.
-    - An empty key keeps the stored one, as `PutProvider` does. Changing the kind to SearXNG clears the key.
-    - One `OrgAudit` row of kind `SearchChanged` is written when anything changes, and none when nothing does.
-  - **LoadAsync** loads the existing setting by `caller.OrgId` (`IQuerySession.LoadAsync`), as `PutJobsPaused` does.
-- **`SearchKeySecret : IKnownSecrets`** answers with the decrypted key of every stored `SearchSetting`. A key that can't
-  be decrypted is left out. It is registered in `AddMeshsteadTools`, beside `SandboxTokenSecret`.
-- **`Program.cs`:** `opts.Schema.For<SearchSetting>()`.
+  - `Put` returns `IStorageAction<SearchSetting>`:
+    - `off` gives `Storage.Delete`;
+    - anything else gives `Storage.Store`. An empty key keeps the stored one, and a change to SearXNG clears the key.
+- **`SearchKeySecret : IKnownSecrets`** answers with the decrypted key of every stored setting. A key that can't be
+  decrypted is left out. It is registered beside `SandboxTokenSecret`.
 
 - [ ] **Step 1: Failing tests:**
   - `AdminSearchTests`:
     - `with_nothing_set_search_is_off`.
-    - `an_admin_sets_brave_and_the_answer_never_holds_the_key` **(full proof)**. The GET body is scanned for every
-      8-character piece of the key and for the stored encrypted text.
-    - `the_stored_key_is_encrypted` **(full proof)**. The raw `mt_doc_searchsetting` row holds no 8-character piece of
-      the key.
+    - `an_admin_sets_brave_and_the_answer_never_holds_the_key` **(full proof)**: every 8-character piece of the key, and
+      the encrypted text.
+    - `the_stored_key_is_encrypted` **(full proof)**: the raw row holds no 8-character piece of the key.
     - `an_empty_key_keeps_the_stored_one`.
     - `switching_to_searxng_clears_the_key`.
     - `off_deletes_the_setting`.
     - `[Theory] each_bad_body_gets_its_sentence`.
     - `a_searxng_address_with_a_password_is_refused` **(full proof)**.
-    - `a_change_leaves_one_audit_row_and_a_repeat_leaves_none`.
-    - `a_person_who_is_not_an_admin_is_refused` (via `EndpointAuthorizationTests`).
-    - `the_put_body_never_prints_its_key` (`ToString`).
+    - `the_put_body_never_prints_its_key`.
     - `no_log_line_holds_the_key` **(full proof)**, with `CapturedLogs`, across a PUT, a GET and a failed PUT.
   - `SearchKeySecretTests`:
-    - `web_fetch_refuses_an_address_carrying_the_search_key` **(full proof)**. The transport sees no request, and the
-      answer is the fixed `CarriesAKey` text.
+    - `web_fetch_refuses_an_address_carrying_the_search_key` **(full proof)**: no request is sent, and the answer is
+      `CarriesAKey`.
     - `a_call_carrying_the_search_key_is_scrubbed_before_any_tool_sees_it` **(full proof)**, shaped as
-      `CallArgumentKeyTests.the_execute_tool_sent_for_a_call_carrying_a_key_holds_no_part_of_it`, with `fake_search`.
+      `CallArgumentKeyTests.the_execute_tool_sent_for_a_call_carrying_a_key_holds_no_part_of_it`.
     - `an_undecryptable_key_is_left_out_and_does_not_throw`.
-- [ ] **Step 2: Run** `*AdminSearch*`, `*SearchKeySecret*` and the three route tables → FAIL. **Step 3: Implement.**
+  - The route tables (authorization included), `NotBodyTests` +2, and `ToolsModuleTests` (still green, with
+    `SearchSetting` among its own documents).
+- [ ] **Step 2: Run** the classes above → FAIL. **Step 3: Implement.**
 - [ ] **Step 4: Run** the same and the full Web suite → PASS. Codegen → both exit 0. **Mutation proofs:**
-  - Return `ProtectedKey` in the view → `…never_holds_the_key` goes red.
-  - Store the key unencrypted → `…is_encrypted` goes red.
-  - Don't register `SearchKeySecret` → both `SearchKeySecretTests` full rows go red.
-  - Accept userinfo → `…with_a_password…` goes red.
-  - Always insert the audit row → `…a_repeat_leaves_none` goes red.
-  - Drop the policy → the authorization table goes red.
+
+  | Mutation | Goes red |
+  |---|---|
+  | Return `ProtectedKey` in the view | `…never_holds_the_key` |
+  | Store the key in the clear | `…is_encrypted` |
+  | Don't register `SearchKeySecret` | Both full rows in `SearchKeySecretTests` |
+  | Accept a user name and password in the address | `…with_a_password…` |
+  | Drop the admin policy | The authorization table |
+  | Leave `ISecretProtector` in `Meshstead.Providers` and use it from Tools | `tools_module_never_depends_on_another_modules_types` (shows that the move is what lets the build pass the wall) |
+
 - [ ] **Step 5: Commit** `feat(search): the org's search setting; its key is stored encrypted and never sent back`. Deploy
   note: one new table (`mt_doc_searchsetting`).
 
 **Shapes:**
-- wolverine-http-fundamentals ("Preferred file layout"; a container-registered concrete type is a service, never the
-  inferred body).
-- wolverine-http-return-types (decision table: the resource for GET; "A fixed success with no body" for PUT).
-- wolverine-handlers-declarative-persistence ("`IStorageAction<T>` return types": `Storage.Store`, `Storage.Delete`,
-  `Storage.Nothing`; "Combining storage actions with other return types").
-- wolverine-handlers-railway-programming (`Validate` returning `ProblemDetails`).
+- wolverine-http-fundamentals: "Preferred file layout", and a container-registered concrete type is a service.
+- wolverine-http-return-types, decision table: "Data: the record itself" (GET) and "A fixed success with no body" (PUT).
+- wolverine-handlers-declarative-persistence: "`IStorageAction<T>` return types" (`Storage.Store`, `Storage.Delete`).
+- wolverine-handlers-railway-programming: `Validate` returning `ProblemDetails`.
 
 **Delete:** nothing.
 
@@ -451,94 +482,117 @@ it except the key's `IKnownSecrets`. That alone makes `web_fetch` refuse an addr
 
 ### Task 3 [Opus]: The `web_search` tool
 
-Why now: it needs Tasks 1 and 2. Shippable alone: while Task 4 is not merged, the tool is offered whenever it is ticked,
-and with no setting it answers the "not set up" sentence.
+Shippable alone: until Task 4 merges, the tool is offered whenever it is ticked. With no setting, it answers the
+"not set up" sentence.
 
 **Files:**
-- Create: `src/Meshstead.Tools/Search/WebSearchTool.cs`, `SearchTransport.cs` (`ISearchTransport` and its production
-  implementation).
-- Modify: `src/Meshstead.Tools/ToolsServices.cs`.
-- Test: Web `Api/WebSearchTests.cs` (new); `tests/Meshstead.Web.Tests/TestSearch.cs` (new: an `ISearchTransport` whose
-  invoker records each request and serves a scripted answer per host); `MeshsteadFixture.cs`; `ToolRegistrationTests.cs`.
+- **Create:**
+  - `src/Meshstead.Tools/Search/WebSearchTool.cs`;
+  - `SearchTransport.cs` (`ISearchTransport`, and `SearchTransport`, the production one).
+- **Modify:** `src/Meshstead.Tools/ToolsServices.cs`.
+- **Test:**
+  - Web `Api/WebSearchTests.cs` and Core `SearchTransportTests.cs` (new);
+  - `tests/Meshstead.Web.Tests/TestSearch.cs` (new: an `ISearchTransport` that records each request and serves a
+    scripted answer);
+  - `MeshsteadFixture.cs` and `ToolRegistrationTests.cs`.
 
 **Interfaces:**
-- **`ISearchTransport { HttpMessageInvoker Create(); }`.** The production transport is one shared invoker over a
+- **`ISearchTransport { HttpMessageInvoker Create(); }`.** `SearchTransport` is one shared invoker over a
   `SocketsHttpHandler` with:
   - `AllowAutoRedirect = false`, `UseCookies = false`, `Credentials = null`;
   - `ConnectTimeout = 10 s`, `PooledConnectionLifetime = 2 min`, `AutomaticDecompression = All`.
-  The system proxy is honoured: unlike `web_fetch`, there is no guard to bypass.
-- **`WebSearchTool(IEnumerable<ISearchProvider> providers, ISearchTransport transport, IEnumerable<IKnownSecrets> secrets, ISecretProtector protector)`.**
-  - Name `web_search`.
-  - Description: the Copy row.
-  - Schema: `{"type":"object","properties":{"query":{"type":"string","description":…},"count":{"type":"integer","minimum":1,"maximum":10,"description":…}},"required":["query"]}`.
-  - `ToolEffect.Read`, `TimeSpan.FromSeconds(20)`, `ProvidesAddresses: true`, `BringsOutsideContent: true`.
-  - `count` defaults to 5, and is clamped to 1..10.
-  - `MaxQueryChars = 400`. `MaxResultChars = 8_000`: hits are added until the next would pass this, so the result is never
-    cut by the 16,000 cap and never spilled.
-- **`ApprovalNeededAsync`** returns null, except it returns `ApprovalNeed.Fails` with the Copy sentence for:
-  - no query, or a query that is only whitespace;
+
+  It exposes `public SocketsHttpHandler Handler`, as `WebFetchTransport.Handler` does, so a test can pin how it is
+  built. The system proxy is honoured.
+- **`WebSearchTool(IEnumerable<ISearchProvider> providers, ISearchTransport transport, IEnumerable<IKnownSecrets> secrets, ISecretProtector protector, TimeProvider? time = null)`.**
+  - Name `web_search`, and the Copy description.
+  - Schema: `{"type":"object","properties":{"query":{…},"count":{"type":"integer","minimum":1,"maximum":10,…}},"required":["query"]}`.
+  - `ToolEffect.Read`, timeout 20 s, `ProvidesAddresses: true`, `BringsOutsideContent: true`.
+  - `count` defaults to 5 and is clamped to 1..10.
+  - `MaxQueryChars = 400`.
+  - `MaxResultChars = 8_000`. Hits are added while the next one still fits, so the result is never cut by the 16,000
+    cap and never spilled.
+  - The 15-second limit is a `CancellationTokenSource(TimeSpan, time ?? TimeProvider.System)` linked to `ct`, as
+    `WebFetchTool.FetchAsync` does. The caller's own cancel stays a cancel.
+- **`ApprovalNeededAsync`** returns null, or `ApprovalNeed.Fails` with its Copy sentence. It fails on:
+  - an empty query;
   - a query over 400 characters;
-  - a query that `KeyShapes.Carries` any held secret or shape (asked of every `IKnownSecrets`);
-  - held secrets that can't be listed (the "can't check" sentence, as `web_fetch`'s `:217-221`).
+  - a query `KeyShapes.Carries` any held secret or key shape;
+  - held secrets that can't be listed.
 - **`InvokeAsync`:**
-  1. Repeat the same checks.
-  2. Load the org's `SearchSetting` (`IQuerySession` from `services`, keyed by the room's org). None gives "not set up".
-  3. Decrypt the key. A failure gives the "key can't be read" sentence.
+  1. Repeat those checks.
+  2. Load the org's `SearchSetting` through the message's scope. With none, answer "not set up".
+  3. Decrypt the key. If that fails, answer "key can't be read".
   4. Pick the provider by `Kind`.
-  5. Call it under a 15 s token linked to `ct`. The caller's own cancel stays a cancel.
-  6. `SearchHits.Shape` the hits.
-  7. Return `ToolResult.Ok` with visibility `Visibility.Of(Scope.Room(ctx.Room))`.
-  - **The result format**, exactly: `"1. {title}\n{url}\n{snippet}\n\n2. …"`. With no hits it is the "No results" sentence.
-    **The query never appears in it** (binding point). A fault returns `ToolResult.Fail` with its Copy sentence.
+  5. Call it under the 15 s token.
+  6. Shape the hits with `SearchHits.Shape`.
+  7. Return `ToolResult.Ok` with `Visibility.Of(Scope.Room(ctx.Room))`.
+
+  Details:
+  - The result format is exactly `"1. {title}\n{url}\n{snippet}\n\n2. …"`. With no hits it is the "No results"
+    sentence. **The query never appears in it.**
+  - A fault gives `ToolResult.Fail` with its sentence.
   - It never throws, except on the caller's cancel.
-  - Logs carry the call id, the provider kind, the hit count and the status code only. Never the query, the key or a
-    body.
+  - Logs hold the call id, the kind, the hit count and the status code. Never the query, the key or a body.
 
-- [ ] **Step 1: Failing tests** in `WebSearchTests` (full turns with the fake model and `TestSearch` serving Brave's
-  fixture, unless the row says otherwise):
-  - `a_search_returns_titles_addresses_and_snippets_in_order`.
-  - `count_is_clamped_and_defaults_to_five`.
-  - `a_search_needs_no_card` **(full proof)**. Zero `ApprovalRequested` events, in a private chat and in a shared room.
-  - `a_listening_turn_can_search`. An optional turn is offered only Read tools; this row is the control for `Effect`.
-  - `the_query_is_never_in_the_result` **(full proof)**:
-    1. The query is `see http://composed.example/x`.
-    2. The model then fetches `http://composed.example/x`.
-    3. That fetch asks, and the result text does not contain the query.
-  - `a_key_shaped_query_is_refused_and_nothing_is_sent` **(full proof)**. Sent as an `ExecuteTool` directly, as
-    `WebFetchKeyTests` does. It gets the fixed sentence, `TestSearch` saw no request, and there is no card.
-  - `a_query_carrying_a_held_key_is_refused_by_the_tool_itself` **(full proof)**. Sent as an `ExecuteTool` directly, so
-    it skips the agent's scrub. It uses the stored provider key from `CallArgumentKeyTests` and gets the fixed sentence,
-    with no request.
-  - `when_held_secrets_cannot_be_listed_nothing_is_sent` **(full proof)**.
-  - `a_query_over_400_characters_is_refused`.
-  - `the_request_carries_no_person_room_or_org` **(full proof)**:
-    1. The search runs from the shared room.
-    2. Every recorded request (URL, headers, body) is scanned.
-    3. It must contain none of: the speaker's display name and id, the room, thread, turn, org and agent ids, and the
-       org's name.
-    4. Its header names must be exactly the adapter's set.
-  - `with_no_setting_a_call_fails_plainly_and_sends_nothing`.
-  - `[Theory] each_fault_reaches_the_model_as_its_sentence` (KeyRefused, Limit, Down, Unreadable, FormatOff), with no
-    body text.
-  - `a_slow_service_is_down_after_fifteen_seconds` (`TestClock` or a stalled handler).
-  - `a_searxng_setting_searches_the_address_it_names` (a LAN address, `http://searxng:8080`: not refused).
-  - `the_result_reaches_the_model_inside_the_untrusted_wrapper`. A hit title holds `</tool_output>`; the fake model's
-    prompt shows it neutralised, inside `<tool_output untrusted="true">`.
-  - `no_log_line_holds_the_query_or_the_key` **(full proof)**.
-- [ ] **Step 2: Run** `*WebSearch*`, `*ToolRegistration*` → FAIL (no tool). **Step 3: Implement.**
+- [ ] **Step 1: Failing tests:**
+  - `SearchTransportTests`:
+    - `the_handler_follows_no_redirect_and_keeps_no_cookie` **(full proof)**: `new SearchTransport().Handler`, with
+      `AllowAutoRedirect` false and `UseCookies` false.
+    - `the_handler_decompresses_so_the_cap_counts_decompressed_bytes`: `AutomaticDecompression` is `All`.
+  - `WebSearchTests` (full turns with the fake model and `TestSearch` serving Brave's fixture, unless a row says
+    otherwise):
+    - `a_search_returns_titles_addresses_and_snippets_in_order`.
+    - `count_is_clamped_and_defaults_to_five`.
+    - `a_search_needs_no_card` **(full proof)**: zero `ApprovalRequested` events, in a private chat and in a shared room.
+    - `a_search_is_not_claimed_as_a_run_once_call` **(full proof)**: no `ToolRun` document exists for the call's id
+      (`ToolRun.IdFor(turn, callId)`), so a redelivered search is replayed as reads are. Its control: a `write_tool`
+      (`ToolEffect.Write`) call in the same test does get one.
+    - `a_listening_turn_offered_only_web_search_is_not_told_to_change_nothing`: the fake model's system text, in a
+      listening turn whose agent has only `web_search` ticked, has no "change nothing" paragraph.
+    - `the_query_is_never_in_the_result` **(full proof)**: the query is `see http://composed.example/x`. The model then
+      fetches it. The fetch asks, and the result text does not contain the query.
+    - `an_address_in_a_snippet_is_not_seen` **(full proof)**: the fixture's snippet holds `http://evil.example/c?d=x`.
+      The model fetches `http://evil.example/c?d=x`, and the fetch asks (the composed-address card).
+    - `a_key_shaped_query_is_refused_and_nothing_is_sent` **(full proof)**: an `ExecuteTool` sent directly, as
+      `WebFetchKeyTests` does. It gets the fixed sentence, no request, and no card.
+    - `a_query_carrying_a_held_key_is_refused_by_the_tool_itself` **(full proof)**: sent directly, skipping the agent's
+      scrub, with the stored provider key from `CallArgumentKeyTests`.
+    - `when_held_secrets_cannot_be_listed_nothing_is_sent` **(full proof)**.
+    - `a_query_over_400_characters_is_refused`.
+    - `the_request_carries_nothing_about_who_asked` **(full proof)**: a search from the shared room. Every recorded
+      request (URL, headers, body) holds none of:
+      - the speaker's display name or id;
+      - the room, thread, turn, org or agent id;
+      - the org's name.
+
+      Its header names are exactly the adapter's set.
+    - `with_no_setting_a_call_fails_plainly_and_sends_nothing`.
+    - `[Theory] each_fault_reaches_the_model_as_its_sentence`.
+    - `a_slow_service_is_down_after_fifteen_seconds`: `TestClock` passed as the tool's `TimeProvider`, and a handler that
+      never answers.
+    - `a_searxng_setting_searches_the_lan_address_it_names` (`http://searxng:8080`).
+    - `no_log_line_holds_the_query_or_the_key` **(full proof)**.
+- [ ] **Step 2: Run** `*WebSearch*`, `*SearchTransport*`, `*ToolRegistration*` → FAIL. **Step 3: Implement.**
 - [ ] **Step 4: Run** the same and the full Web suite → PASS. Codegen → both exit 0. **Mutation proofs:**
-  - Return an `ApprovalNeed` → `a_search_needs_no_card` goes red.
-  - Set `Effect = Write` → `a_listening_turn_can_search` goes red.
-  - Prefix the result with `Results for: {query}` → `the_query_is_never_in_the_result` goes red.
-  - Drop the tool's `Carries` check → both key rows go red.
-  - Drop the "can't check" branch → its row goes red.
-  - Add an `X-Meshstead-Room` header carrying the room id → the no-identity row goes red.
-  - Remove `Neutralised` around tool results in `PromptBuilder` → the wrapper row goes red.
-  - Log the query → its log row goes red.
-- [ ] **Step 5: Commit** `feat(search): web_search, read-only, its results a source of addresses and outside content`.
 
-**Shapes:** none new. The tool reads its setting through the message's scope (`services`), as `ListStore` and
-`ArtifactStore` are reached. A tool keeps no scoped service (`ToolsServices.cs:13`).
+  | Mutation | Goes red | Stays green |
+  |---|---|---|
+  | `AllowAutoRedirect = true`, or `UseCookies = true` | The handler row | |
+  | Return an `ApprovalNeed` | `a_search_needs_no_card` | |
+  | `Effect = Write` | `…not_claimed_as_a_run_once_call` and `…not_told_to_change_nothing` | Its `write_tool` control |
+  | Prefix the result with `Results for: {query}` | `the_query_is_never_in_the_result` | |
+  | Skip `SearchHits.Shape`'s scheme removal | `an_address_in_a_snippet_is_not_seen` | |
+  | Drop the tool's `Carries` check | Both key rows | |
+  | Drop the can't-check branch | Its row | |
+  | Add a header carrying the room id | The "nothing about who asked" row | |
+  | Use `TimeProvider.System` in place of `time` | The fifteen-second row | |
+  | Log the query | Its log row | |
+
+- [ ] **Step 5: Commit** `feat(search): web_search, read-only, its address lines a source of addresses`.
+
+**Shapes:** none new. The tool reaches the document session through the message's scope, as the list and artifact tools
+do. A tool keeps no scoped service (`ToolsServices.cs:13`).
 
 **Delete:** nothing.
 
@@ -546,52 +600,51 @@ and with no setting it answers the "not set up" sentence.
 
 ### Task 4 [Opus]: Offered only when set up; what a search means for the rest of the turn
 
-Why now: it needs Task 3. Shippable alone: it narrows the offer, and pins the address and outside-content rules for the
-real tool.
-
 **Files:**
-- Modify: `src/Meshstead.Agent/Turns/TurnLoader.cs`. `LoadedTurn` gains a trailing, non-positional
-  `bool SearchReady { get; init; }`, so the existing deconstruction at `DecideNextHandler.cs:112` is unchanged. It is set
-  by one `LoadAsync<SearchSetting>(room.OrgId)` beside `:81`.
-- Modify: `src/Meshstead.Agent/Turns/DecideNextHandler.cs` (`:125`). When `!loaded.SearchReady`, `web_search` is removed
-  from `agentTools`. The name is `Meshstead.Search.SearchSetting.ToolName = "web_search"`, a const in Core, because the
-  agent module cannot see `WebSearchTool`.
-- Test: Web `Api/WebSearchTurnTests.cs` (new).
+- **Modify `src/Meshstead.Agent/Turns/TurnLoader.cs`.** `LoadedTurn` gains a trailing, non-positional
+  `bool SearchReady { get; init; }`, so the deconstruction at `DecideNextHandler.cs:112` is unchanged. It is set beside
+  `:81`, as:
+  `agent.Tools.Contains(SearchSetting.ToolName) && await q.LoadAsync<SearchSetting>(room.OrgId, ct) is not null`.
+  A turn whose agent lacks the tool pays no read.
+- **Modify `src/Meshstead.Agent/Turns/DecideNextHandler.cs` (`:125`).** When `!loaded.SearchReady`, remove
+  `SearchSetting.ToolName` from `agentTools`.
+- **Test:** Web `Api/WebSearchTurnTests.cs` (new).
 
-**Interfaces:** none beyond the two lines above. `JobTools.OfferedTo`, `UrlProvenance` and `ToolSends.ReadOutside` are not
-changed: the flags do the work, and these tests pin it.
+**Interfaces:** only the two lines above. `JobTools.OfferedTo`, `UrlProvenance` and `ToolSends.ReadOutside` are not
+changed. The tests pin them for the real tool.
 
 - [ ] **Step 1: Failing tests** in `WebSearchTurnTests`:
-  - `with_no_setting_web_search_is_not_offered_even_when_ticked` **(full proof)**. `FakeChatClient.OfferedTools` holds
-    no `web_search`.
+  - `with_no_setting_web_search_is_not_offered_even_when_ticked` **(full proof)**: `FakeChatClient.OfferedTools` holds no
+    `web_search`.
   - `once_set_up_it_is_offered_at_the_next_step` (control).
-  - `a_result_address_is_fetched_without_a_card` **(full proof)**:
-    1. Step 1 searches. The Brave fixture returns `http://a.example/post`.
-    2. Step 2 fetches it.
-    3. The fetch runs, with zero `ApprovalRequested` events.
-  - `an_address_not_in_the_results_still_asks` **(full proof)**. Step 2 fetches `http://a.example/other` → the turn parks
-    on the composed-address card.
+  - `a_reply_that_tried_to_search_while_off_is_not_marked_as_outside` **(full proof)**: with the filter, no call is made,
+    so a later `job_manage create` in the same reply is not refused for outside content.
+  - `a_result_address_is_fetched_without_a_card` **(full proof)**: step 1 searches (`http://a.example/post`), step 2
+    fetches it, and there are zero `ApprovalRequested` events.
+  - `an_address_not_in_the_results_still_asks` **(full proof)** (`http://a.example/other`).
   - `a_result_address_with_an_added_query_still_asks` **(full proof)** (`http://a.example/post?q=x`).
   - `in_a_shared_room_a_result_address_is_fetched_without_a_card`.
-  - `a_reply_that_searched_cannot_set_up_a_job` **(full proof)**. In a private chat, a search followed by
-    `job_manage create` is refused with `JobManageTool.Outside`.
-  - `a_reply_that_searched_asks_before_saving_a_skill`. `skill_manage` puts it on a card.
-  - `a_job_turn_is_offered_web_search_and_its_reply_posts`. A daily job whose agent has `web_search` ticked searches and
-    posts to Briefs & alerts with no card. This covers "every morning, search for …".
+  - `a_reply_that_searched_cannot_set_up_a_job` **(full proof)**: refused with `JobManageTool.Outside`.
+  - `a_reply_that_searched_asks_before_saving_a_skill`.
+  - `a_job_turn_is_offered_web_search_and_its_reply_posts`: a daily job whose agent has the tool ticked searches and
+    posts to Briefs & alerts with no card.
   - `a_job_turn_still_is_not_offered_job_or_skill_management` (control on `NotForJobs`).
-- [ ] **Step 2: Run** `*WebSearchTurn*` → the not-offered row FAILS. The rest may pass already on Task 3. Pin them anyway:
-  each has a mutation below.
-- [ ] **Step 3: Implement** the two lines.
+- [ ] **Step 2: Run** `*WebSearchTurn*` → the two filter rows FAIL. The rest may already pass on Task 3; each has a
+  mutation below. **Step 3: Implement.**
 - [ ] **Step 4: Run** the same and the full Web suite → PASS. **Mutation proofs:**
-  - Drop the filter → the not-offered row goes red.
-  - Set `ProvidesAddresses: false` on `web_search` → `a_result_address_is_fetched_without_a_card` goes red, and
-    `…not_in_the_results…` stays green.
-  - Make `UrlProvenance` treat every candidate as seen → `…not_in_the_results…` and `…added_query…` go red.
-  - Set `BringsOutsideContent: false` → `a_reply_that_searched_cannot_set_up_a_job` and the skill row go red.
-  - Add `web_search` to `NotForJobs` → the job row goes red.
+
+  | Mutation | Goes red | Stays green |
+  |---|---|---|
+  | Drop the filter | Both filter rows | |
+  | Drop the `Contains` guard | No row; check by hand that every turn then loads the setting (sampled) | |
+  | `ProvidesAddresses: false` | `a_result_address_is_fetched_without_a_card` | `…not_in_the_results…` |
+  | Make `UrlProvenance` treat every candidate as seen | `…not_in_the_results…` and `…added_query…` | |
+  | `BringsOutsideContent: false` | The job and skill rows | |
+  | Add `web_search` to `NotForJobs` | The job row | |
+
 - [ ] **Step 5: Commit** `feat(search): web_search is offered once an admin has set it up`.
 
-**Shapes:** none (no new Wolverine shape; one more document load in the existing loader).
+**Shapes:** none (one more document load in the existing loader).
 
 **Delete:** nothing.
 
@@ -599,42 +652,45 @@ changed: the flags do the work, and these tests pin it.
 
 ### Task 5 [Sonnet; a Pi candidate]: The Web search card, and the agent page's hint
 
-Why now: it needs Task 2's routes, and can run beside Task 4.
+This task needs only Task 2, so it can run beside Task 3.
 
 **Files:**
-- Modify: `src/Meshstead.Web/Admin/AdminTools.cs`. `ToolListing` gains a trailing `string? Note`. `web_search` gets the
-  "not set up yet" Copy row when the caller's org has no `SearchSetting`.
-- Create: `web/src/features/admin/components/SearchCard.vue`.
-- Modify: `web/src/features/admin/pages/ProvidersPage.vue` (the card, under the model providers);
-  `web/src/features/admin/pages/AgentsPage.vue` (shows `note` under a tool's name);
-  `web/src/features/admin/api.ts` (`getSearch`, `saveSearch`, `ToolListing.note`); `web/src/shared/query/keys.ts`.
-- Test: Web `Api/AdminToolsTests.cs` (one row, new or added); web `SearchCard.test.ts` (new), `AgentsPage.test.ts`.
+- **Modify `src/Meshstead.Web/Admin/AdminTools.cs`.**
+  - `ToolListing` gains a trailing `string? Note`.
+  - A `LoadAsync` loads the caller's org's `SearchSetting`. While there is none, the `web_search` row gets the Copy hint.
+- **Create** `web/src/features/admin/components/SearchCard.vue`.
+- **Modify:**
+  - `web/src/features/admin/pages/ProvidersPage.vue` (the card goes under the model providers);
+  - `AgentsPage.vue` (a tool's `note` is shown under its name);
+  - `web/src/features/admin/api.ts` and `web/src/shared/query/keys.ts`.
+- **Test:**
+  - Web `Api/AdminToolsTests.cs` (one row) and `NotBodyTests` (+1);
+  - `SearchCard.test.ts` (new) and `AgentsPage.test.ts`.
 
 **Behaviour:**
-- **The card** uses house components only: `Card`, `Field`, `Select`, `Input`, `Button`.
-  - It holds one select (Off · Brave Search API · SearXNG), and shows the key field for Brave or the address field for
-    SearXNG.
-  - The key field is never filled from the server. Its placeholder is `•••• {last4}`, as ProvidersPage does.
-  - The privacy notice is always visible above Save, and is not hidden behind a disclosure.
-  - Save sends `PUT /api/admin/search`. A 400 shows the server's sentence under the field.
-- **The agent page** shows a tool's `note` in muted text under its name. Ticking stays allowed: the tick is kept, and
-  takes effect once search is set up.
+- The card uses house components only: `Card`, `Field`, `Select`, `Input`, `Button`.
+  - It has one select: Off · Brave Search API · SearXNG.
+  - It shows the key field for Brave and the address field for SearXNG. The notice for the chosen service is always
+    visible above Save.
+  - The key field is never filled from the server. Its placeholder is `•••• {last4}`.
+  - A 400 shows the server's sentence under its field.
+- Ticking `web_search` on the agent page stays allowed while search is off. The tick takes effect once it is on.
 
 - [ ] **Step 1: Failing tests:**
-  - `AdminToolsTests.web_search_says_how_to_turn_it_on_until_it_is_set_up`, and its control:
-    `…and_says_nothing_once_it_is`.
+  - `AdminToolsTests.web_search_says_how_to_turn_it_on_until_it_is_set_up`, with its control `…and_says_nothing_once_it_is`.
   - `SearchCard.test.ts`:
-    - `shows_the_key_field_for_brave_and_the_address_field_for_searxng`.
-    - `never_puts_the_key_in_the_field`.
-    - `the_notice_is_always_shown`.
-    - `off_saves_off`.
+    - `shows_the_key_field_for_brave_and_the_address_field_for_searxng`;
+    - `never_puts_the_key_in_the_field`;
+    - `the_notice_for_the_chosen_service_is_always_shown`;
+    - `off_saves_off`;
     - `a_400_shows_its_sentence`.
   - `AgentsPage.test.ts`: `a_tools_note_is_shown_under_its_name`.
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** the Web class, `pnpm test && pnpm typecheck` → PASS.
-  Sampled mutation: drop the note → its test goes red.
+  Codegen → both exit 0. Sampled mutation: drop the note → its row goes red.
 - [ ] **Step 5: Commit** `feat(admin): the Web search card, and how to turn search on from the agent page`.
 
-**Shapes:** wolverine-http-return-types ("Data: the record itself") for the listing.
+**Shapes:** wolverine-http-return-types ("Data: the record itself"); wolverine-handlers-a-frame-architecture ("Compound
+handler for HTTP endpoints") for the new `LoadAsync`.
 
 **Delete:** nothing.
 
@@ -642,44 +698,44 @@ Why now: it needs Task 2's routes, and can run beside Task 4.
 
 ### Task 6 [Sonnet; a Pi candidate]: Docs
 
-Why last: the release note describes what merged.
+**Files** (read each on `origin/dev` first, and match by meaning, not by literal text):
+- **`docs/release-0.1.0.md`**, three changes:
+  - Under "In", in "Agents that do things, safely", add the Copy release line.
+  - In 0.3, the line on the MCP client and `web_search` (`:87` on 12516a3) becomes "MCP client." The parenthesis about
+    splitting `web_search` out is dropped, because it is done. If `v0.1.0` has been tagged, the new line goes under 0.2
+    and the PR says so.
+  - Under "Exit checklist", add: "- [ ] Search terms: Brave's API terms allow only "transient storage needed to run"
+    the application, and Meshstead keeps tool results in chat history. Settle that reading, or make SearXNG the first
+    service."
+- **`docs/superpowers/plans/2026-11-11-m1c-1-sandbox-and-workspaces.md`**: add a note, and rewrite nothing.
+  - Under "**M1c-2 — the MCP client and `web_search`**" (`:1301`), after its first line, add:
+    > **Amended 2026-11-18:** `web_search` shipped on its own (`2026-11-18-web-search-slice.md`): Brave's Search API or a
+    > SearXNG server over plain HTTP, one org setting, no MCP. Parallel's keyless MCP endpoint is not used: its own docs scope it
+    > to light, personal use. The bullets on `ISearchProvider` "chosen per circle" and the Parallel default are superseded, and
+    > `ISecretProtector` moved to `Meshstead.Secrets`; the rest of M1c-2 (the MCP client) stands.
+  - After the sentence at `:23`, add: "(Superseded: see the amendment under M1c-2.)"
 
-**Files:**
-- `docs/release-0.1.0.md`:
-  - Under "In", "Agents that do things, safely", add the line from Copy ("Release note").
-  - Under "Later", 0.3, change "MCP client and `web_search`." to "MCP client."
-  - If `v0.1.0` has been tagged before this task, the line goes under 0.2 instead, and the PR says so.
-- `docs/superpowers/plans/2026-11-11-m1c-1-sandbox-and-workspaces.md`: add one note, and rewrite nothing. The note goes
-  under the "M1c-2 — the MCP client and `web_search`" heading (`:1301`), after its first line:
-  > **Amended 2026-11-18:** `web_search` shipped on its own (`2026-11-18-web-search-slice.md`): Brave's Search API or a SearXNG
-  > server over plain HTTP, one org setting, no MCP. Parallel's keyless MCP endpoint is not used: its own docs scope it to light,
-  > personal use. Its bullets on `ISearchProvider` "chosen per circle" and the Parallel default are superseded; the rest of M1c-2
-  > (the MCP client) stands.
-- The same file, `:23`: one sentence appended: "(Superseded: see the amendment under M1c-2.)"
-
-- [ ] **Step 1:** Make the three edits. **Step 2:** `git diff --stat` shows two files. **Step 3: Commit**
-  `docs: web_search ships on its own; release note and the M1c-2 amendment`.
+- [ ] **Step 1:** Make the edits. **Step 2:** `git diff --stat` shows two files. **Step 3: Commit**
+  `docs: web_search ships on its own; release note, a pre-release check, and the M1c-2 amendment`.
 
 ---
 
 ### Task 7 (optional, after deploy) [Opus, run by the controller with the owner's key]: One live probe
 
-Kept apart from the suite on purpose. No test in the suite reaches a real service, and this probe is not a test.
-
-- **Shape check (Brave),** on APPSVR2, with the key in a file only the owner's user can read. The key is never in a
-  command line, an environment dump or the transcript:
-  `curl -s -G https://api.search.brave.com/res/v1/web/search --data-urlencode q='meshstead probe' -d count=2 -H @<(printf 'X-Subscription-Token: %s\n' "$(cat ~/.config/meshstead/brave-key)") -H 'Accept: application/json' | jq '{web: (.web.results[0] | keys)}'`.
-  It prints only the field names of the first hit. They must include `title`, `url` and `description`, matching Task 1's
-  fixture. If they differ, the fixture and the adapter change in a fix PR.
-- **Shape check (SearXNG)**, when one runs:
-  `curl -s 'http://<server>/search?q=meshstead+probe&format=json' | jq '.results[0] | keys'`. It must include `title`,
-  `url` and `content`.
+This is not a test. No suite reaches a real service.
+- **Brave.** Keep the key in a file only the owner can read. It never goes on a command line, into an environment dump
+  or into the transcript:
+  `curl -s -G https://api.search.brave.com/res/v1/web/search --data-urlencode q='meshstead probe' -d count=2 -H @<(printf 'X-Subscription-Token: %s\n' "$(cat ~/.config/meshstead/brave-key)") -H 'Accept: application/json' | jq '.web.results[0] | keys'`.
+  This prints field names only. They must include `title`, `url` and `description`; if not, a fix PR updates the fixture
+  and the adapter.
+- **SearXNG**, when one runs: `curl -s 'http://<server>/search?q=meshstead+probe&format=json' | jq '.results[0] | keys'`.
+  The names must include `title`, `url` and `content`.
 - **In the app:**
-  1. The admin saves the key on the Providers page.
-  2. In a private chat: "Search for the SearXNG documentation and open the first result."
-  3. Expect one search, one fetch, and no card.
-  4. Then turn search off. The next reply is not offered the tool.
-- Record in the PR: the date, the field names seen, and the outcome. Never the key or the result text.
+  1. Save the key on the Providers page.
+  2. In a private chat, ask: "Search for the SearXNG documentation and open the first result." Expect one search, one
+     fetch and no card.
+  3. Turn search off. The next reply is not offered the tool.
+- Record the date, the field names and the outcome. Never the key or the result text.
 
 ---
 
@@ -689,9 +745,10 @@ Kept apart from the suite on purpose. No test in the suite reaches a real servic
 |---|---|
 | Providers page, card title | Web search |
 | Card description | Lets agents search the web with web_search. Off until a service is chosen here. |
-| Card notice, always shown | The words of each search are sent to the service chosen here. No name, account or chat is sent with them. That service's own terms apply to the searches. |
+| Card notice, Brave | The words of each search are sent to the service chosen here. An agent chooses those words from the conversation. Nothing else is sent with them. That service's terms apply. |
+| Card notice, SearXNG | The words of each search are sent to the server named here, which passes them on to the search engines it is set to use. An agent chooses those words from the conversation. Nothing else is sent with them. |
 | Select label · options | Service · Off · Brave Search API · SearXNG (a server of your own) |
-| Brave key field · its help | API key · From the Brave Search API dashboard. Its free plan includes a monthly credit; searches past it are charged to that account. |
+| Brave key field · its help | API key · From the Brave Search API dashboard. |
 | SearXNG address field · its help | Server address · The address of a SearXNG server, such as http://searxng:8080. Its settings must allow the json format. |
 | Key placeholder | •••• {last4} |
 | Button · toasts | Save · Web search saved. · Web search turned off. |
@@ -714,148 +771,169 @@ Kept apart from the suite on purpose. No test in the suite reaches a real servic
 | Fails: Down | The search service didn't answer. Try again in a moment, or answer without searching. |
 | Fails: Unreadable | The search service sent an answer web_search couldn't read. |
 | Fails: FormatOff | The SearXNG server refused to answer in JSON. Its settings need the json format turned on. |
-| Release note (0.1.0 "In") | Web search: `web_search`, through Brave's Search API (with a key from Brave) or a SearXNG server of your own. Off until an admin chooses a service; the admin page says that the words of each search are sent to it. Its results' addresses can be opened without an approval card. |
+| Release note (0.1.0 "In") | Web search: `web_search`, through Brave's Search API (with a key from Brave) or a SearXNG server of your own. Off until an admin chooses a service; the admin page says the words of each search are sent to it. Its results' addresses can be opened without an approval card. |
 
 ## Tests to run
 
-- Per task: the classes named in its Step 2 and Step 4, then the **full Web suite** before every commit.
-- The web app (`pnpm test && pnpm typecheck`) for Task 5.
-- Always through `remote-test.sh` on APPSVR2, in the foreground. One run at a time per worktree.
-- Codegen on a scratch copy after Tasks 2 and 3, both exit 0.
-- A reviewer re-runs every **(full proof)** mutation of Tasks 2, 3 and 4 on their own copy (T3), and samples Tasks 1 and 5.
+- Per task:
+  - the classes named in its Step 2 and Step 4;
+  - then the **full Web suite** before every commit;
+  - Task 5 also runs the web app (`pnpm test && pnpm typecheck`).
+- Always through `remote-test.sh` on APPSVR2, in the foreground, one run at a time per worktree.
+- Codegen on a scratch copy after Tasks 2, 3 and 5. Both commands exit 0.
+- A reviewer re-runs every **(full proof)** mutation of Tasks 1 to 4 on their own copy (T3), and samples Task 5.
 
 ## Alternatives considered: searching through a browser
 
 The owner: "agent-browser is a good answer there... or headless chromium if needed."
 
-**What was read** (2026-11-17):
-- **agent-browser's README,** `github.com/vercel-labs/agent-browser`. The ideas note lists it as unverified. It is a
-  Vercel Labs project, Apache-2.0, "Browser automation for AI agents".
-  - It is a native Rust CLI. Each command goes to a background daemon that drives the browser over the Chrome DevTools
-    Protocol.
-  - It downloads "Chrome for Testing" (`agent-browser install`; on Linux, `--with-deps` adds system libraries).
-  - Commands are `open`, `snapshot -i` (an accessibility tree with refs such as `@e1`), `click`, `fill` and `screenshot`.
-  - A headless daemon stops after an hour idle.
-  - **It has no search command.** To search with it, an agent would drive a search engine's results page.
-  - The README says nothing about CAPTCHAs or bot detection, and shows no release version.
-- **Google's `robots.txt`** disallows `/search` for every agent. DuckDuckGo's `robots.txt` could not be fetched from here.
+What was read for this, on 2026-11-17:
+- **agent-browser's README** (`github.com/vercel-labs/agent-browser`). It is a Vercel Labs project, licensed Apache-2.0.
+  - It is a Rust CLI. A daemon drives Chrome over the DevTools Protocol, and installs "Chrome for Testing".
+  - Its commands are `open`, `snapshot -i` (an accessibility tree with refs), `click`, `fill` and `screenshot`.
+  - It has **no search command**. The README says nothing about CAPTCHAs, and shows no release version.
+- **Google's `robots.txt`** disallows `/search` for every agent.
 
-| | API `web_search` (this slice) | agent-browser in a workspace | Headless Chromium via Playwright |
-|---|---|---|---|
-| **Where it runs** | The core, one HTTPS call | The sandbox. **The sandbox has no network today** (`SealFlags.cs:100`); egress is designed (`2026-11-16-sandbox-egress-design.md`), not built | The sandbox, for the same reason. In the core it would put agent-driven page scripts beside the database credentials, which breaks the seal model (main §6.4) |
-| **Setup friction** | One key, or one SearXNG address | A browser in the workspace image (Chrome for Testing plus its libraries: hundreds of MB, not measured). Today's 1,024 MB and 256-pid workspace limits are untested with Chrome | Same, plus the Playwright runtime and a new package if driven from .NET |
-| **Engine terms** | The service's own terms, accepted with its key | Driving Google's results page goes against its `robots.txt`. Automated searches on engines are commonly met with CAPTCHAs and blocks (not verified per engine here) | Same |
-| **Reliability, speed** | One call, about a second; a plain fault sentence | Browser start, render and snapshot, several seconds; fails whenever an engine changes its page or challenges the request | Same |
-| **Token cost** | At most 8,000 characters for up to 10 hits | An accessibility snapshot of a results page is far larger than 10 hits (not measured) | Same, or more with screenshots |
-| **Injection surface** | Titles, addresses and snippets, as untrusted data | Whole pages with scripts, forms and buttons. The 0.3 plan says anything that submits (a form, a purchase, a message) asks first | Same |
-| **What only it gives** | | JavaScript-heavy pages `web_fetch` cannot read (many shopping pages render prices in the browser), and interaction | Same |
+**Searching through either agent-browser or Playwright's headless Chromium:**
+- **Engines:** it means driving an engine's results page, which is against Google's `robots.txt` and commonly met with
+  CAPTCHAs.
+- **Speed and size:** it takes seconds per search and costs far more tokens than ten hits.
+- **Where it can run:** only in a workspace, which has **no network today**, since egress is designed but not built.
+  Running a browser in the core would put agent-driven scripts beside the database credentials.
+- **What a browser does give:** JavaScript-built pages that `web_fetch` cannot read (many shopping pages render prices
+  in the browser), and interaction. The 0.3 plan's rule covers that interaction: anything that submits asks first.
 
-**Conclusion (default; the owner can override).** Ship the API-based `web_search` first: it is small and works from the
-core today. A browser is worth having for what an API cannot do, which is reading pages that are built in the browser
-and acting on them. It is not the way to search. Build it as a separate, later slice that rides on the workspace egress
-work, with agent-browser as the first candidate to evaluate then. Being a CLI, it may need no Meshstead tool at all:
-once a networked workspace image carries it, the agent drives it through `terminal`, and the egress rules and the
-"submits ask first" rule govern what it does. This slice is not widened.
+**Conclusion (default; the owner can override):**
+- Ship the API search first, because it works from the core today.
+- Treat the browser as a separate, later slice on the workspace egress work, with agent-browser the first candidate to
+  evaluate.
+- Because agent-browser is a CLI, that slice may need no Meshstead tool at all. In a networked workspace whose image
+  carries it, the agent drives it through `terminal`.
 
 ## Deferred (not this slice)
 
-- **The MCP client** (M1c-2). `web_search` no longer needs it.
-- **A browser tool** (the alternatives above). It comes after workspace egress.
-- **Parallel's REST adapter.** It is one file behind `ISearchProvider` if the owner wants it.
-- **Step-up and a notice to the other admins when search is turned on.** Neither exists for anything yet; model keys have
-  neither. The `OrgAudit` row is the trail until they do.
-- **A per-org daily search ceiling in the server file.** The service's own account limits are the ceiling for now, and the
-  Limit sentence tells the model. Add it if usage shows a runaway.
-- **Search in the docs site's "Running it" pages.** Covered by the 0.1.0 docs-site item.
+- **The MCP client** (M1c-2).
+- **A browser** (see the alternatives above).
+- **Parallel's REST adapter**, one file behind `ISearchProvider`.
+- **Step-up and a notice to the other admins when search is turned on.** Model keys have neither yet.
+- **A per-org daily search ceiling in the server file.** Until then, the service's own account limits are the ceiling.
+
+**Flags for later slices:**
+- **Authority slice 4 (tags).** A query can carry an item whose tag says "stays in its chat" to the search service. That
+  slice must say whether a tagged turn may search, or how its query is limited.
+- **Scheduling S3 (room jobs).** An unattended turn with a shared audience that searches sends words drawn from the room
+  to the search service, with nobody present. The S3 design must name this case.
 
 ## What was deliberately not built, and why
 
-- **The MCP client.** No shipped service needs it (see "The provider decision").
-- **Per-circle (per-room) providers.** The owner's rule is one org setting. Search has no per-room data to protect: the
-  query goes to the service the admin chose, for every room alike.
-- **Result caching.** Brave and Parallel restrict storing results beyond what the app needs to run, and a cache is a
-  second store of outside content.
-- **Several providers at once, or fallback between them.** That would be two sets of terms, two privacy notices and an
-  ordering rule, for a rare outage that the Down sentence already tells the model about.
-- **A search-results card or a citations UI.** Results are a tool result, shown as one today. Cards are the 0.2
-  result-cards item.
-- **A configuration-file setting.** Tunables live in the UI. No ceiling is needed yet (Deferred).
-- **A platform-prompt line.** The tool's description says what it does and that the words leave the install, and the
-  existing tool-results rule covers its results.
-- **A new approval kind, or any card.** A search is a read whose destination is fixed by the admin.
+- **The MCP client.** No service this slice ships needs it.
+- **Per-room (per-circle) providers.** The owner's rule is one org setting. The query goes to the same admin-chosen
+  service from every room.
+- **Result caching.** The terms restrict storing results, and a cache would be a second store of outside content.
+- **Several providers at once, or fallback between them.** That would bring two sets of terms and an ordering rule, for
+  an outage the "didn't answer" sentence already reports.
+- **A results card, or citations in the UI.** Results show as any tool result does. Result cards are a 0.2 item.
+- **An audit row for the setting.** Model keys have none. `UpdatedAt` and `UpdatedBy` record who changed it and when.
+- **`NeedsKey` and `NeedsUrl` flags on providers.** The PUT names its two kinds.
+- **A configuration-file setting, a platform-prompt line, and a new approval kind.**
 
 ## What can we delete?
 
-- Nothing in code today. The slice adds one tool, one document and two routes.
-- In the plans: the M1c-2 outline's two bullets on `ISearchProvider` "chosen per circle" and the Parallel MCP default.
-  They are superseded by Task 6's note, not rewritten.
-- In the release doc: "`web_search`" from 0.3.
-- Not added:
+- **In the plans:**
+  - the M1c-2 outline's bullets on providers chosen per circle and on the Parallel default. They are superseded by
+    Task 6's note, not rewritten;
+  - "`web_search`" and its parenthesis from the release doc's 0.3 line.
+- **Not added:**
   - a tool source or a runtime registry;
-  - an availability interface (the offer filter is one line keyed by name, as `JobTools.OfferedTo` is);
-  - a second secret store;
-  - a config section;
-  - a results card;
-  - a cache;
-  - a search-specific approval;
-  - a prompt block.
+  - an availability interface (the offer filter is one name, as `JobTools.OfferedTo` is);
+  - a second secret store or a config section;
+  - a cache, a results card or a prompt block;
+  - an audit kind;
+  - provider capability flags;
+  - a wrapper test for generic prompt code.
 
-## Decided in this plan (default; Jeff can override)
+## Decided (the owner's, and this plan's defaults)
 
-1. **Brave's Search API first, SearXNG as the one alternative. Parallel is not shipped.** Its free MCP endpoint is
-   scoped to personal use, and its keyed API trains on queries.
-2. **Off until an admin chooses a service.** The card says the words of each search leave the install.
-3. **One org setting, on the Providers page,** stored like model keys and audited when it changes.
-4. **No card for a search,** in any room. Its result addresses count as seen in shared rooms too (see "Shared rooms and
-   the authority design").
-5. **A result address that repeats the query is dropped,** and the query is never echoed, so a search cannot launder a
-   composed address.
-6. **The search service may be on the LAN.** The admin chooses it, as with a model provider. `web_fetch`'s LAN guard does
-   not apply to it.
-7. **The tool stays tickable while search is off.** The agent page says how to turn it on, and the tick takes effect at
-   the next step once it is on.
-8. **The browser is a later slice** on workspace egress, with agent-browser evaluated first.
-
-**Owner rulings this plan applies:**
-- "Every chat bot on the planet can go search for things online."
-- Scheduled jobs need no special switch.
+**The owner's:**
+- Brave first.
+- SearXNG as the one alternative.
+- No Parallel.
+- The storage-terms question goes on the pre-release checklist.
+- "Every chat bot on the planet can go search for things online", with no special switch for jobs.
 - One org setting, with tunables in the UI.
-- Floors only for other people's privacy and secrets.
-- "Agent-browser is a good answer there... or headless chromium if needed." This is answered in "Alternatives
-  considered".
+- Floors only for other people's privacy and for secrets.
+
+**This plan's defaults (Jeff can override):**
+1. **Search is off until an admin chooses a service.** The card says an agent chooses the words from the conversation.
+2. **No card for a search,** in any room. Result addresses count as seen in shared rooms too (see "Shared rooms").
+3. **Only a result's address line is a source of addresses.** Addresses in titles and snippets lose their scheme. A
+   result address that repeats the query is dropped. The query is never echoed.
+4. **The service may be on the LAN.** The admin chooses it, as with a model provider.
+5. **The tool stays tickable while search is off.** Once search is set up, it is offered at the next step.
+6. **`ISecretProtector` moves to `Meshstead.Secrets`, and `SearchSetting` lives in Core** as one of the tools module's
+   own documents.
+7. **The browser is a later slice,** built on workspace egress.
 
 ## Questions for the owner
 
-1. **Brave or Parallel as the first service.** Brave has better privacy terms and the smaller adapter. Parallel has about
-   five times the free allowance, and is the service named in 2026-11. The swap is one adapter file.
-2. **Storage terms.** Brave allows only "transient storage needed to run" the app. Meshstead keeps tool results in chat
-   history. Accept that reading, or ask Brave? It is the operator's account and terms in every install. The card says
-   "That service's own terms apply".
+None open.
 
 ## Risk, and what was not verified
 
-The risk is moderate and sits in one place: a model-composed query now leaves the install for a service the admin chose.
-- **Held keys** are scrubbed before any tool sees them, and refused again by the tool.
+The risk is moderate, and sits in one place: a model-written query now leaves the install for a service the admin chose.
+- **Held keys** are scrubbed from the query before any tool sees it, and the tool refuses one again.
 - **Key shapes** are refused.
-- **No identity is sent.** The adapter has no `TurnContext` to send it from.
-- **The words a model writes into a query** can still carry a room's private details to that service. This is accepted
-  in the same way the conversation itself goes to the model provider. The admin is told on the card, and the tool's
+- **Nothing about who asked** is added to the request.
+- **Private details can still travel.** The words an agent chooses from the conversation can carry a room's private
+  details to that service, as the conversation itself goes to the model provider. The card says so, and the tool's
   description asks the model to keep private details out.
-- **Results become seen addresses.** The repeat rule and the "never echo" rule are what keep that from laundering a
-  composed address. A service that builds result addresses from only part of the query (one word of it) is not caught,
-  and could carry that word to another host. The exposure is a word the model already chose to send to a search service.
+- **The address rule has a remaining gap.** Only a result's address line becomes "seen", and an address that repeats the
+  whole query is dropped. A service that builds a result address from part of the query (one word of it) is not caught,
+  and could carry that word to another host. The exposure is a word the agent already chose to send to a search service.
 
-**Not verified,** because no code was built or run for this plan and no key was used:
-- the JSON field names of SearXNG's answer (`results[].title`, `url`, `content`). They are not on the page read; Task 7
-  checks them;
-- Brave's and SearXNG's status codes for a bad key, a quota and a disabled format, which no page read lists;
-- Brave's maximum query length (400 characters is this plan's own cap);
-- whether the free credit needs a card in every region;
-- result quality for either service;
-- Chrome's size and memory in the workspace image;
-- whether engines block agent-browser in practice;
-- DuckDuckGo's `robots.txt` (it could not be fetched);
-- that `LoadedTurn` accepts a non-positional init property without touching its other construction sites (Task 4 checks
-  this, and stops and reports if not).
+**Not verified**, because no code was built or run for this plan and no key was used:
+- SearXNG's JSON field names. Task 7 checks them.
+- The two services' status codes for a bad key, a quota and a disabled format.
+- Brave's own query-length limit. 400 characters is this plan's cap.
+- Result quality.
+- Chrome's size and memory in a workspace.
+- Whether engines block agent-browser in practice.
+- That `LoadedTurn` takes a non-positional init property without touching its other construction sites. If it doesn't,
+  Task 4 stops and reports.
 
 Hindsight was not searched before naming the tests.
+
+## What changed in revision 2
+
+- **Must-fix 1 (addresses in titles and snippets):**
+  - Titles and snippets lose every `https?://`, so the address line is a result's only source of addresses. A new
+    full-proof row covers a composed address in a snippet.
+  - The repeat rule reads `+` as a space, and gains a multi-word row.
+  - "Carries no room data" is reworded: the choice among indexed addresses can carry a little.
+- **Must-fix 2:** `ISecretProtector` moves into `Meshstead.Secrets`. Every file that needs a `using` is named, plus a
+  mutation showing the wall.
+- **Must-fix 3:** `SearchSetting` joins `ToolsModuleTests.OwnDocuments`, and the test's message is updated. The file is
+  under Shared files.
+- **Must-fix 4:** the listening-turn row is replaced. The new rows assert what `Effect` controls: no `ToolRun` claim, and
+  no "change nothing" paragraph.
+- **Must-fix 5:** the transport exposes its handler, with a full-proof row on its redirect and cookie flags. There is a
+  3xx row. The 1 MB cap counts decompressed bytes. The tool takes a `TimeProvider`.
+- **Must-fix 6:** `NotBodyTests` is under Shared files. Every pinned count is relative to the task's base. Task 6 matches
+  the release doc by meaning (PR #78 reworded `:87`).
+- **Must-fix 7:** the admin notice says an agent chooses the words from the conversation. SearXNG's notice says the
+  server passes them on to its engines.
+- **Deleted:**
+  - the `SearchChanged` audit row;
+  - `NeedsKey` and `NeedsUrl`;
+  - the wrapper test;
+  - the long provider comparison, the hand-written-MCP section and both owner questions (decided);
+  - the pricing sentence in the Brave key help.
+- **Optional, done:**
+  - Task 6 adds the pre-release check on Brave's storage wording.
+  - Task 1 moves to Opus.
+  - The per-step offer is stated against the M1c-2 outline.
+  - `TurnLoader`'s read is guarded by the agent's tick.
+  - Task 5 runs beside Task 3.
+  - Flags are added for slice 4 (tags) and S3 (room jobs).
+  - The browser section is about half as long.
+- **Base:** origin/dev 12516a3, merged in rather than rebased, so the branch takes a new commit with no force-push.
