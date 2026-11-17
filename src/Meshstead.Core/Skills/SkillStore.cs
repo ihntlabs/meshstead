@@ -423,6 +423,298 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// </summary>
     public static SkillChange Erase(SkillActTarget t) => new() { Erased = t.Skill!.Id };
 
+    // ---- what a person reads: the list, a skill, a version, recent changes, a chat's notices ----
+    //
+    // Static, as the acts' gates are: an endpoint's loader calls them with its session. Each reads the skill (or the agent's heads)
+    // and the org first and decides by SkillReach before it reads anything more; what a person may not see reads as nothing at all,
+    // exactly as what does not exist. Content (a body, a note, a file) leaves only on a skill's own page and a version, and a note only
+    // for someone in the skill's own room.
+
+    /// <summary>How many days of changes Recent changes and the unread counts look back over. A request may show fewer.</summary>
+    public const int DigestDays = 30;
+
+    /// <summary>The most changes Recent changes lists: the newest.</summary>
+    public const int DigestChanges = 200;
+
+    /// <summary>The longest a cited message's line is shown, in characters (code points).</summary>
+    public const int CitedLineChars = 120;
+
+    /// <summary>
+    /// The live skills of <paramref name="agent"/> that <paramref name="viewer"/> may see (<see cref="SkillReach.Visible"/>), by name (a
+    /// room's before the agent's own of the same name). For an admin, also how many live skills each room of the org holds that they may
+    /// not see, and whose (Ruling 6): never which. A skill whose room is gone is listed nowhere. And the bundled skills, which everyone
+    /// in the org may use.
+    /// </summary>
+    public static async Task<SkillListing> ListForViewerAsync(IQuerySession q, IBundledSkills bundled, AgentId agent, Person viewer, CancellationToken ct)
+    {
+        var org = await OrgOfAsync(q, viewer, ct);
+        var me = new PersonId(viewer.Id);
+        var live = (await HeadsAsync(q, viewer.OrgId, agent, ct)).Where(s => s.DeletedAt is null).ToList();
+        var seen = live.Where(s => SkillReach.Visible(s, me, org)).ToList();
+        var seenIds = seen.Select(s => s.Id).ToHashSet();
+        var hidden = viewer.Role == OrgRole.Admin
+            ? live.Where(s => !seenIds.Contains(s.Id) && RoomReach(s) is { } room && org.RoomMembers.ContainsKey(new RoomId(room))).ToList()
+            : [];
+        var rooms = await RoomsAsync(q, seen.Concat(hidden), ct);
+        var shared = seen.Where(IsAgentsOwn).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+
+        return new SkillListing(
+            [.. seen.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(IsAgentsOwn).Select(s => Listed(s, RoomOf(rooms, s), shared))],
+            [.. hidden.GroupBy(s => RoomReach(s)!.Value)
+                .Where(g => rooms.ContainsKey(g.Key))
+                .Select(g => Counted(rooms[g.Key], g.ToList()))
+                .OrderByDescending(h => h.LastChangeAt)],
+            SkillReach.BundledUsable(new SkillUse(org.Id, agent, null, new HashSet<PersonId> { me }), org) ? bundled.All : []);
+    }
+
+    /// <summary>
+    /// One live skill <paramref name="viewer"/> may see, for its page: the skill, its current version (its note left empty unless the
+    /// viewer is in the skill's own room) and its history, newest first, with no content. Null for a skill they may not see, a removed
+    /// one, or none: nothing is read past the skill and the org then.
+    /// </summary>
+    public static async Task<ShownSkill?> ForViewerAsync(IQuerySession q, IConversationReader reader, Guid skillId, Person viewer, CancellationToken ct)
+    {
+        var skill = await q.LoadAsync<Skill>(skillId, ct);
+        if (skill is null || skill.OrgId != viewer.OrgId) return null;
+        var org = await OrgOfAsync(q, viewer, ct);
+        var me = new PersonId(viewer.Id);
+        if (!SkillReach.Visible(skill, me, org)) return null;
+
+        var id = skill.Id;
+        var history = await q.Query<SkillVersion>().Where(v => v.SkillId == id).OrderByDescending(v => v.Number).ToListAsync(ct);
+        // A head whose current version is gone shows nothing (as skill_view answers).
+        if (history.FirstOrDefault(v => v.Id == skill.CurrentVersion) is not { } current) return null;
+        if (!InItsOwnRoom(skill, me, org)) current.Note = "";
+
+        var room = await RoomOfAsync(q, skill, ct);
+        var own = IsAgentsOwn(skill) ? null : await LiveHolderAsync(q, skill, SkillReach.Agent.ToString(), skill.Name, ct);
+        var shared = own is not null && SkillReach.Visible(own, me, org) ? new HashSet<string>(StringComparer.Ordinal) { own.Name } : [];
+        var rooms = room is null ? new Dictionary<Guid, Room>() : new Dictionary<Guid, Room> { [room.Id] = room };
+        var changes = await SeenAsync(q, reader, history, new Dictionary<Guid, Skill> { [skill.Id] = skill }, rooms, me, org, ct);
+        return new ShownSkill(Listed(skill, room, shared), current, changes);
+    }
+
+    /// <summary>
+    /// Version <paramref name="number"/> of a live skill <paramref name="viewer"/> may see, in full (its note left empty unless they are in
+    /// the skill's own room), or null: for a skill they may not see no version is read at all.
+    /// </summary>
+    public static async Task<SkillVersion?> VersionForViewerAsync(IQuerySession q, Guid skillId, int number, Person viewer, CancellationToken ct)
+    {
+        var skill = await q.LoadAsync<Skill>(skillId, ct);
+        if (skill is null || skill.OrgId != viewer.OrgId) return null;
+        var org = await OrgOfAsync(q, viewer, ct);
+        var me = new PersonId(viewer.Id);
+        if (!SkillReach.Visible(skill, me, org)) return null;
+
+        var id = skill.Id;
+        var version = await q.Query<SkillVersion>().FirstOrDefaultAsync(v => v.SkillId == id && v.Number == number, ct);
+        if (version is null) return null;
+        if (!InItsOwnRoom(skill, me, org)) version.Note = "";
+        return version;
+    }
+
+    /// <summary>
+    /// What <paramref name="viewer"/> may read of <paramref name="agent"/>'s recent skill changes as of <paramref name="now"/>: every change
+    /// of the last <see cref="DigestDays"/> days to a skill they would see (<see cref="SkillReach.VisibleIfLive"/>, so a removal stays listed,
+    /// with its Undo, to whoever may undo it), newest first, at most <see cref="DigestChanges"/>; the reviewed, clean live skills of a room
+    /// that they may share and a Share would change (<see cref="SkillDigest.Ready"/>); and the reviewed live skills of a room they may see
+    /// that hold specifics (<see cref="SkillDigest.Stays"/>).
+    /// </summary>
+    public static async Task<SkillDigest> DigestForViewerAsync(IQuerySession q, IConversationReader reader, AgentId agent, Person viewer,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        var org = await OrgOfAsync(q, viewer, ct);
+        var me = new PersonId(viewer.Id);
+        var seen = (await HeadsAsync(q, viewer.OrgId, agent, ct)).Where(s => SkillReach.VisibleIfLive(s, me, org)).ToDictionary(s => s.Id);
+        if (seen.Count == 0) return new SkillDigest([], [], []);
+
+        var ids = seen.Keys.ToArray();
+        var orgId = viewer.OrgId;
+        var agentId = agent.Value;
+        var since = now - TimeSpan.FromDays(DigestDays);
+        var versions = await q.Query<SkillVersion>()
+            .Where(v => v.OrgId == orgId && v.Agent == agentId && v.SkillId.IsOneOf(ids) && v.At >= since)
+            .OrderByDescending(v => v.At).ThenByDescending(v => v.Number)
+            .Take(DigestChanges)
+            .ToListAsync(ct);
+        var rooms = await RoomsAsync(q, seen.Values, ct);
+        var changes = await SeenAsync(q, reader, versions, seen, rooms, me, org, ct);
+
+        // What the reviewer has looked at: live skills of a room the viewer may see now.
+        var reviewed = seen.Values
+            .Where(s => s.DeletedAt is null && s.ReviewedAt is not null && RoomReach(s) is not null && SkillReach.Visible(s, me, org))
+            .OrderBy(s => s.Name, StringComparer.Ordinal)
+            .ToList();
+        var stays = reviewed.Where(s => s.FindingKinds.Count > 0).ToList();
+        var mayShare = reviewed.Where(s => s.FindingKinds.Count == 0 && SkillAuthority.MayShare(s, RoomOf(rooms, s), viewer)).ToList();
+        return new SkillDigest(changes, await ReadyAsync(q, mayShare, me, org, ct), stays);
+    }
+
+    /// <summary>
+    /// The changes the agent made in turns of <paramref name="threadId"/> (a chat's in-turn notices, oldest first), of skills
+    /// <paramref name="viewer"/> would see (<see cref="SkillReach.VisibleIfLive"/>: a save that was undone, and the skill removed, keeps its
+    /// notice). Whether the viewer may read the chat at all is the endpoint's gate, asked before this.
+    /// </summary>
+    public static async Task<IReadOnlyList<SeenChange>> ThreadChangesForViewerAsync(IQuerySession q, Guid threadId, Person viewer, CancellationToken ct)
+    {
+        var orgId = viewer.OrgId;
+        var versions = await q.Query<SkillVersion>()
+            .Where(v => v.ThreadId == threadId && v.OrgId == orgId && v.By == SkillAuthor.Agent && v.TurnId != null)
+            .OrderBy(v => v.At).ThenBy(v => v.Number)
+            .ToListAsync(ct);
+        if (versions.Count == 0) return [];
+
+        var org = await OrgOfAsync(q, viewer, ct);
+        var me = new PersonId(viewer.Id);
+        var skills = (await q.LoadManyAsync<Skill>(ct, versions.Select(v => v.SkillId).Distinct()))
+            .Where(s => s.OrgId == orgId && SkillReach.VisibleIfLive(s, me, org))
+            .ToDictionary(s => s.Id);
+        var rooms = await RoomsAsync(q, skills.Values, ct);
+        return [.. versions.Where(v => skills.ContainsKey(v.SkillId))
+            .Select(v => new SeenChange(skills[v.SkillId], Metadata(v), RoomOf(rooms, skills[v.SkillId]), CitedLine: null, ReplacedCorrection: false))];
+    }
+
+    // Of the reviewed, clean skills a person may share, the ones a Share would change something with: an empty note, and not shared as
+    // it is (Ruling 33: decided by the agent's own skill of the name, never by the source's SharedVersion, which an undone share leaves).
+    private static async Task<IReadOnlyList<Skill>> ReadyAsync(IQuerySession q, IReadOnlyList<Skill> mayShare, PersonId me, OrgSnapshot org,
+        CancellationToken ct)
+    {
+        if (mayShare.Count == 0) return [];
+        var current = (await q.LoadManyAsync<SkillVersion>(ct, mayShare.Select(s => s.CurrentVersion))).ToDictionary(v => v.Id);
+        var orgId = mayShare[0].OrgId;
+        var agent = mayShare[0].Agent;
+        var keys = mayShare.Select(s => $"{SkillReach.Agent}|{s.Name}").Distinct().ToArray();
+        var holders = (await q.Query<Skill>().Where(s => s.OrgId == orgId && s.Agent == agent && s.LiveKey.IsOneOf(keys)).ToListAsync(ct))
+            .ToDictionary(s => s.Name, StringComparer.Ordinal);
+        var held = holders.Count == 0
+            ? new Dictionary<Guid, SkillVersion>()
+            : (await q.LoadManyAsync<SkillVersion>(ct, holders.Values.Select(h => h.CurrentVersion))).ToDictionary(v => v.Id);
+
+        return [.. mayShare.Where(s => current.TryGetValue(s.CurrentVersion, out var shown) && shown.SkillId == s.Id && shown.Note.Length == 0
+            && !SharedAsItIs(s, shown, holders.GetValueOrDefault(s.Name), held, me, org))];
+    }
+
+    // Shared as it is: the agent's own skill of the name is live, the person may see it, and it holds this skill's content and every tag
+    // of it: exactly what Share would leave as it is (its "changes nothing" test).
+    private static bool SharedAsItIs(Skill source, SkillVersion shown, Skill? holder, IReadOnlyDictionary<Guid, SkillVersion> held, PersonId me,
+        OrgSnapshot org) =>
+        holder is not null && SkillReach.Visible(holder, me, org)
+        && held.TryGetValue(holder.CurrentVersion, out var now) && now.SkillId == holder.Id
+        && SameContent(shown, now) && source.Tags.All(holder.Tags.Contains);
+
+    // The changes as a person reads them: no content; the cited line only for a reviewer's change backed by a person's message, of a skill
+    // whose own room the viewer is in (as its note is judged), when they may read that message and it is of the change's own chat; and
+    // Ruling 27's mark.
+    private static async Task<List<SeenChange>> SeenAsync(IQuerySession q, IConversationReader reader, IReadOnlyList<SkillVersion> versions,
+        IReadOnlyDictionary<Guid, Skill> skills, IReadOnlyDictionary<Guid, Room> rooms, PersonId me, OrgSnapshot org, CancellationToken ct)
+    {
+        var citing = versions
+            .Where(v => v.By == SkillAuthor.Reviewer && v.Evidence == SkillEvidence.PersonCorrection && v.ThreadId is not null
+                && v.EvidenceMessages.Count > 0 && InItsOwnRoom(skills[v.SkillId], me, org))
+            .Select(v => v.Id)
+            .ToHashSet();
+        var messages = citing.Count == 0
+            ? new Dictionary<Guid, MessageRecord>()
+            : (await reader.ReadByIdsAsync([.. versions.Where(v => citing.Contains(v.Id)).Select(v => v.EvidenceMessages[0])],
+                new HashSet<PersonId> { me }, org, ct)).ToDictionary(m => m.Id);
+        var corrections = await CorrectionsAsync(q, versions, ct);
+
+        return [.. versions.Select(v =>
+        {
+            var skill = skills[v.SkillId];
+            var line = citing.Contains(v.Id) && messages.TryGetValue(v.EvidenceMessages[0], out var cited) && cited.ThreadId == v.ThreadId
+                ? FirstLine(cited.Text)
+                : null;
+            var replaced = v.By == SkillAuthor.Reviewer && v.Evidence != SkillEvidence.PersonCorrection && corrections.Contains((v.SkillId, v.Number - 1));
+            return new SeenChange(skill, Metadata(v), RoomOf(rooms, skill), line, replaced);
+        })];
+    }
+
+    // The (skill, number) of every version backed by a person's correction among these and the versions just before the reviewer's
+    // others (Ruling 27 asks of the version before), read only for those not already here.
+    private static async Task<HashSet<(Guid, int)>> CorrectionsAsync(IQuerySession q, IReadOnlyList<SkillVersion> versions, CancellationToken ct)
+    {
+        var corrections = versions.Where(v => v.Evidence == SkillEvidence.PersonCorrection).Select(v => (v.SkillId, v.Number)).ToHashSet();
+        var here = versions.Select(v => (v.SkillId, v.Number)).ToHashSet();
+        var missing = versions
+            .Where(v => v.By == SkillAuthor.Reviewer && v.Evidence != SkillEvidence.PersonCorrection && v.Number > 1 && !here.Contains((v.SkillId, v.Number - 1)))
+            .Select(v => v.SkillId)
+            .Distinct()
+            .ToArray();
+        if (missing.Length > 0)
+        {
+            var found = await q.Query<SkillVersion>()
+                .Where(v => v.SkillId.IsOneOf(missing) && v.Evidence == SkillEvidence.PersonCorrection)
+                .ToListAsync(ct);
+            corrections.UnionWith(found.Select(v => (v.SkillId, v.Number)));
+        }
+        return corrections;
+    }
+
+    /// <summary>
+    /// The first line of a cited message (up to the first CR, LF, NEL, line or paragraph separator), cut to <see cref="CitedLineChars"/>
+    /// characters, never inside one (a character is a code point).
+    /// </summary>
+    internal static string FirstLine(string text)
+    {
+        var end = text.AsSpan().IndexOfAny(['\r', '\n', '\u0085', '\u2028', '\u2029']);
+        var line = end < 0 ? text : text[..end];
+        var cut = new StringBuilder();
+        var count = 0;
+        foreach (var rune in line.EnumerateRunes())
+        {
+            if (count++ == CitedLineChars) break;
+            cut.Append(rune.ToString());
+        }
+        return cut.ToString();
+    }
+
+    // A change with its content left out (description, body, note, files, findings and the cited ids): what a history row or a
+    // notice shows.
+    private static SkillVersion Metadata(SkillVersion v) => new()
+    {
+        Id = v.Id, SkillId = v.SkillId, OrgId = v.OrgId, Agent = v.Agent, Reach = v.Reach, Number = v.Number, Kind = v.Kind, By = v.By,
+        Person = v.Person, ThreadId = v.ThreadId, TurnId = v.TurnId, CallId = v.CallId, At = v.At, Name = v.Name, UndoneAt = v.UndoneAt,
+        Evidence = v.Evidence,
+    };
+
+    // A skill a person may see, with the version last shared while the agent's own skill of its name is one they may see live.
+    private static ListedSkill Listed(Skill skill, Room? room, IReadOnlySet<string> sharedNames) =>
+        new(skill, room, !IsAgentsOwn(skill) && sharedNames.Contains(skill.Name) ? skill.SharedVersion : null);
+
+    // What an admin is told of a room's skills they may not see: whose (a private room's one person) or which room, how many, how recent.
+    private static HiddenSkills Counted(Room room, IReadOnlyList<Skill> skills) =>
+        new(room.Id, room.Kind == RoomKind.Private && room.People.Count == 1 ? room.People[0] : null,
+            room.Kind == RoomKind.Shared ? room.Name : null, skills.Count, skills.Max(s => s.UpdatedAt));
+
+    // Whether the person is in the skill's own room, as its note is judged (SkillReach.NoteUsable, for that one person): the one rule for
+    // a note on its page or version and for a cited message's line. Never for the agent's own.
+    private static bool InItsOwnRoom(Skill skill, PersonId viewer, OrgSnapshot org) =>
+        AgentId.TryParse(skill.Agent, out var agent) && RoomReach(skill) is { } room
+        && SkillReach.NoteUsable(skill, new SkillUse(org.Id, agent, new RoomId(room), new HashSet<PersonId> { viewer }), org);
+
+    private static Task<OrgSnapshot> OrgOfAsync(IQuerySession q, Person viewer, CancellationToken ct) =>
+        new MartenOrgSnapshotSource(q).GetAsync(new OrgId(viewer.OrgId), ct);
+
+    // Every head of the agent's skills in the org, removed ones included: the query narrows, SkillReach decides.
+    private static async Task<IReadOnlyList<Skill>> HeadsAsync(IQuerySession q, Guid orgId, AgentId agent, CancellationToken ct)
+    {
+        var agentId = agent.Value;
+        return await q.Query<Skill>().Where(s => s.OrgId == orgId && s.Agent == agentId).ToListAsync(ct);
+    }
+
+    private static Guid? RoomReach(Skill skill) =>
+        SkillReach.TryParse(skill.Reach, out var reach) && reach.Kind == SkillReachKind.Room ? reach.Room : null;
+
+    private static async Task<IReadOnlyDictionary<Guid, Room>> RoomsAsync(IQuerySession q, IEnumerable<Skill> skills, CancellationToken ct)
+    {
+        var ids = skills.Select(RoomReach).OfType<Guid>().Distinct().ToArray();
+        return ids.Length == 0 ? new Dictionary<Guid, Room>() : (await q.LoadManyAsync<Room>(ct, ids)).ToDictionary(r => r.Id);
+    }
+
+    private static Room? RoomOf(IReadOnlyDictionary<Guid, Room> rooms, Skill skill) =>
+        RoomReach(skill) is { } id && rooms.TryGetValue(id, out var room) ? room : null;
+
     // A version of `head`'s skill, the next number, by a person, holding `content` (with the given note and findings).
     private static SkillVersion Built(Skill head, SkillChangeKind kind, SkillVersion content, string note, IEnumerable<SpecificFinding> findings,
         Person by, DateTimeOffset now) => new()
