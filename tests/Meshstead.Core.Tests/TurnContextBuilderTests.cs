@@ -124,6 +124,7 @@ public class TurnContextBuilderTests
     [InlineData("an output post")]
     [InlineData("a notice")]
     [InlineData("a job message with no post")]
+    [InlineData("a trigger whose job id does not parse")]
     public void a_job_output_never_starts_a_turn(string what)
     {
         var room = PrivateRoomOf(Owner, Owner);
@@ -131,8 +132,10 @@ public class TurnContextBuilderTests
         {
             "an output post" => new JobPost(JobPart.Output, Owner, "Weekly summary"),
             "a notice" => new JobPost(JobPart.Notice, Owner, "Weekly summary"),
+            "a trigger whose job id does not parse" => new JobPost(JobPart.Trigger, Owner, "Weekly summary"),
             _ => null,
         });
+        if (what == "a trigger whose job id does not parse") message.AuthorId = "not-a-guid";
 
         Should.Throw<InvalidOperationException>(() => TurnContextBuilder.Build(message, room, Snap(), Jules))
             .Message.ShouldBe("A turn can only be triggered by a person's message or a job's trigger.");
@@ -141,21 +144,23 @@ public class TurnContextBuilderTests
     [Fact]
     public void a_person_trigger_is_built_as_today()
     {
-        var shared = TurnContextBuilder.Build(Trigger(AuthorKind.Person, Amanda.ToString()), G, Snap(), Jules);
-        shared.Speaker.ShouldBe(new PersonId(Amanda));
-        shared.Audience.ShouldBe(new HashSet<PersonId> { new(Jeff), new(Amanda) });
-        shared.InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Person, Amanda.ToString())]);
+        var both = new Room { Id = Guid.NewGuid(), OrgId = G.OrgId, Kind = RoomKind.Shared, People = [Owner, Member], Agents = ["jules"] };
+        MessageRecord In(Room room, AuthorKind kind, string author) =>
+            new() { Id = Guid.NewGuid(), ThreadId = Guid.NewGuid(), RoomId = room.Id, AuthorKind = kind, AuthorId = author };
+        var shared = TurnContextBuilder.Build(In(both, AuthorKind.Person, Member.ToString()), both, Snap(), Jules);
+        shared.Speaker.ShouldBe(new PersonId(Member));
+        shared.Audience.ShouldBe(new HashSet<PersonId> { new(Owner), new(Member) });
+        shared.InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Person, Member.ToString())]);
 
         // In the owner's private room, the owner's own message is built as any person's is.
         var room = PrivateRoomOf(Owner, Owner);
-        var own = new MessageRecord { Id = Guid.NewGuid(), ThreadId = Guid.NewGuid(), RoomId = room.Id, AuthorKind = AuthorKind.Person, AuthorId = Owner.ToString() };
-        var ctx = TurnContextBuilder.Build(own, room, Snap(), Jules);
+        var ctx = TurnContextBuilder.Build(In(room, AuthorKind.Person, Owner.ToString()), room, Snap(), Jules);
         ctx.Speaker.ShouldBe(new PersonId(Owner));
         ctx.Audience.ShouldBe(new HashSet<PersonId> { new(Owner) });
         ctx.InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Person, Owner.ToString())]);
 
         // The refusal of an agent's message keeps its meaning, in the reworded sentence.
-        Should.Throw<InvalidOperationException>(() => TurnContextBuilder.Build(Trigger(AuthorKind.Agent, "jules"), G, Snap(), Jules))
+        Should.Throw<InvalidOperationException>(() => TurnContextBuilder.Build(In(both, AuthorKind.Agent, "jules"), both, Snap(), Jules))
             .Message.ShouldBe("A turn can only be triggered by a person's message or a job's trigger.");
     }
 

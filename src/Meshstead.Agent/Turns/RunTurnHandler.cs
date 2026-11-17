@@ -4,6 +4,7 @@ using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Wolverine;
+using Wolverine.Runtime;
 
 namespace Meshstead.Turns;
 
@@ -23,6 +24,7 @@ public static class RunTurnHandler
         TurnWriter writer,
         TurnSettings settings,
         TimeProvider clock,
+        Envelope envelope,
         ILogger<RunTurn> logger,
         CancellationToken ct)
     {
@@ -70,7 +72,7 @@ public static class RunTurnHandler
                 .ToDictionary(a => a.Id, a => a.DisplayName);
         }
 
-        JobSpans.Tag(ctx);
+        JobSpans.Tag(WolverineTracing.MessageActivity(envelope), ctx);
         var lease = TurnSettings.Lease(settings.Timeout);
         var claim = await ThreadClaim.TakeAsync(writer, cmd.ThreadId, ctx.Turn.Value, ClaimKind.Start, cmd, async w =>
         {

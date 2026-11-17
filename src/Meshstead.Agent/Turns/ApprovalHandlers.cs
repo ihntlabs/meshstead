@@ -223,7 +223,9 @@ public static class Approvals
         DateTimeOffset now)
     {
         var callId = approval.CallId;
-        JobSpans.Tag(context);
+        // No envelope here: a person's grant runs in its HTTP request, an allowance's in ToolApprovalNeeded's handler. The current
+        // span is that request's or that message's (nothing in the grant makes another current), and either is the one to tag.
+        JobSpans.Tag(System.Diagnostics.Activity.Current, context);
         // The call's budget was decided with its step and stored on it; the grant copies it and needs no agent.
         var budget = record.OpenCalls.First(o => o.CallId == callId).BudgetSeconds;
         var startBy = now + settings.ToolStartWindow;
@@ -268,6 +270,7 @@ public static class Approvals
     /// it carries what the turn has read, and once the turn has read something private it is only for the turn's audience
     /// (<see cref="TurnOutputs"/>), as a refusal is. The audience is the one the turn was pinned to, so this holds when the
     /// speaker has left; a turn from before that was pinned speaks, here, to its speaker alone.
+    /// Its initiator is the turn's stored one; nothing reads it here yet (TurnOutputs reads only the audience and speaker), so no test pins it.
     /// </summary>
     internal static ToolCallCompleted DeclinedResult(ConversationThread thread, TurnRecord record, OrgSnapshot org, int step,
         string callId, ToolOutcome outcome, string content, DateTimeOffset now)

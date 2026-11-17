@@ -1,5 +1,6 @@
 using Meshstead.Rooms;
 using Meshstead.Turns;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Speaker;
 
@@ -148,5 +149,68 @@ public class SpeakerTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(owner, fam.PJThread, "and now this");
         f.Tools.ContextProbe.Seen.Count.ShouldBe(2);
         f.Tools.ContextProbe.Seen.Last().InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Person, owner.ToString())]);
+    }
+
+    /// <summary>
+    /// Test-only: a job's trigger in <paramref name="thread"/> and its turn already started, as RunTurn would have started it but
+    /// with <paramref name="initiatedBy"/> stored on the turn. Returns the turn's id. A test then sends its first step.
+    /// </summary>
+    private async Task<Guid> StartedJobTurnAsync(Guid thread, Guid owner, Guid job, List<Initiator> initiatedBy)
+    {
+        var trigger = Guid.NewGuid();
+        var turn = TurnIds.ForTrigger(trigger, "jules").Value;
+        await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+        var chat = (await session.LoadAsync<ConversationThread>(thread))!;
+        var now = DateTimeOffset.UtcNow;
+        session.Events.Append(thread,
+            new MessagePosted(trigger, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, job.ToString(), "Tidy up.", $"room:{chat.RoomId}", [], [], false,
+                now, null, Job: new JobPost(JobPart.Trigger, owner, "Weekly summary")),
+            new TurnStarted(turn, owner, "jules", trigger, At: now, Audience: [owner], InitiatedBy: initiatedBy));
+        await session.SaveChangesAsync();
+        return turn;
+    }
+
+    // What the turn stored, which its trigger alone would not give: read back from the turn, never rebuilt from the trigger.
+    private static List<Initiator> StoredBeyondTheTrigger(Guid job) => [new(InitiatorKind.Job, job.ToString()), new(InitiatorKind.Agent, "sage")];
+
+    [Fact]
+    public async Task each_step_of_a_turn_reads_its_initiators_back_from_the_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["context_probe_tool"]);
+        var owner = fam.Jeff;
+        var job = Guid.NewGuid();
+        var turn = await StartedJobTurnAsync(fam.PJThread, owner, job, StoredBeyondTheTrigger(job));
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "context_probe_tool", "{}")]), new FakeStep("done"));
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).SendMessageAndWaitAsync(new DecideNext(fam.PJThread, turn, 1));
+
+        f.Tools.ContextProbe.Seen.ShouldHaveSingleItem().InitiatedBy
+            .ShouldBe([new Initiator(InitiatorKind.Job, job.ToString()), new Initiator(InitiatorKind.Agent, "sage")]);
+    }
+
+    [Fact]
+    public async Task a_grant_reads_its_turns_initiators_back_from_the_turn()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["context_probe_ask_tool"]);
+        var owner = fam.Jeff;
+        var job = Guid.NewGuid();
+        var turn = await StartedJobTurnAsync(fam.PJThread, owner, job, StoredBeyondTheTrigger(job));
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "context_probe_ask_tool", "{}")]));
+        f.Model.Reply = _ => "all done";
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).SendMessageAndWaitAsync(new DecideNext(fam.PJThread, turn, 1));
+        var asked = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        f.Tools.ContextProbeAsk.Seen.ShouldBeEmpty();
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(owner);
+                s.Post.Url($"/api/threads/{fam.PJThread}/approvals/{asked.TurnId}/{asked.CallId}/grant");
+                s.StatusCodeShouldBe(204);
+            })));
+
+        // The call ran once, on the grant, with the context the grant rebuilt.
+        f.Tools.ContextProbeAsk.Seen.ShouldHaveSingleItem().InitiatedBy
+            .ShouldBe([new Initiator(InitiatorKind.Job, job.ToString()), new Initiator(InitiatorKind.Agent, "sage")]);
     }
 }

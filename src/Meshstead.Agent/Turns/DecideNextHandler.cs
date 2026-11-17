@@ -11,6 +11,7 @@ using Meshstead.Secrets;
 using Meshstead.Skills;
 using Meshstead.Tools;
 using Wolverine;
+using Wolverine.Runtime;
 
 namespace Meshstead.Turns;
 
@@ -70,6 +71,7 @@ public static class DecideNextHandler
         IEnumerable<IKnownSecrets> secrets,
         IBundledSkills bundled,
         TimeProvider clock,
+        Envelope envelope,
         ILogger<DecideNext> logger,
         CancellationToken ct)
     {
@@ -107,7 +109,7 @@ public static class DecideNextHandler
         }
 
         var (record, ctx, trigger, agent, org, names, agentNames, timeZones) = loaded;
-        JobSpans.Tag(ctx);
+        JobSpans.Tag(WolverineTracing.MessageActivity(envelope), ctx);
         var mode = record.Mode ?? TurnMode.Required;
         var optional = mode == TurnMode.Optional;
 
