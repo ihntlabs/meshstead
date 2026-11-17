@@ -710,18 +710,46 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
             json = (await q.Json.FindByIdAsync<ThreadDeletion>(thread)).ShouldNotBeNull();
         json.ShouldNotContain("marker-title");
         json.ShouldNotContain("marker-text");
-        var deletion = (await DeletionAsync(thread))!;
-        deletion.Messages.ShouldBe(2);
-        // The turn, and the one the seeded file's part names.
-        deletion.Turns.ShouldBe(2);
-        deletion.RoomId.ShouldBe(fam.G);
+        // No count of the chat's messages or turns is kept: the record is ids, times and two flags (invariant 8).
+        json.ShouldNotContain("messages", Case.Insensitive);
+        json.ShouldNotContain("turns", Case.Insensitive);
+        (await DeletionAsync(thread))!.RoomId.ShouldBe(fam.G);
 
-        // The admin's list of deletions is the record as stored.
+        // The admin's answer is the org's total, and it counts this chat; a member is refused.
         var r = await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url("/api/admin/thread-deletions"); s.StatusCodeShouldBe(200); });
         var listed = await r.ReadAsTextAsync();
-        listed.ShouldContain(thread.ToString());
-        listed.ShouldNotContain("marker-");
+        listed.ShouldBe("{\"days\":30,\"chats\":1}");
         await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Get.Url("/api/admin/thread-deletions"); s.StatusCodeShouldBe(403); });
+    }
+
+    /// <summary>
+    /// A record stored before the message and turn counts were removed still has their two keys in its JSON. It loads, the admin's
+    /// total counts it, and a delete asked for again answers it. Written in the old shape straight into the table, so this does
+    /// not rest on the serializer's defaults alone.
+    /// </summary>
+    [Fact]
+    public async Task a_record_stored_with_the_removed_counts_still_loads_and_is_counted()
+    {
+        var org = await OrgAsync();
+        (await DeleteAsync(org.Starter, org.Thread)).Status.ShouldBe(202);
+        var table = $"{f.Host.DocumentStore().Options.DatabaseSchemaName}.mt_doc_threaddeletion";
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.QueueSqlCommand($"update {table} set data = data || '{{\"messages\": 7, \"turns\": 3, \"Messages\": 7, \"Turns\": 3}}'::jsonb where id = ?", org.Thread);
+            await s.SaveChangesAsync();
+        }
+        await using (var q = f.Query())
+        {
+            var stored = (await q.QueryAsync<string>($"select data::text from {table} where id = ?", org.Thread)).Single();
+            stored.ShouldContain("\"messages\": 7", Case.Insensitive, "the row is in the old shape");
+            stored.ShouldContain("\"turns\": 3", Case.Insensitive);
+        }
+
+        var record = (await DeletionAsync(org.Thread)).ShouldNotBeNull("an old row loads");
+        record.RoomId.ShouldBe(org.Room);
+        var admin = (await f.Host.Scenario(s => { s.AsPerson(org.OtherAdmin); s.Get.Url("/api/admin/thread-deletions"); s.StatusCodeShouldBe(200); }));
+        (await admin.ReadAsTextAsync()).ShouldBe("{\"days\":30,\"chats\":1}");
+        (await DeleteAsync(org.Starter, org.Thread)).Status.ShouldBe(202, "asked for again, the old record is read and answered");
     }
 
     /// <summary>Ends a tracked session at the first failed attempt that is set aside for a retry.</summary>

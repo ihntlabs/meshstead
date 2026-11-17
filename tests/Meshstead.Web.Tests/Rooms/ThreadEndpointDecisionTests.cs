@@ -171,7 +171,7 @@ public class ThreadEndpointDecisionTests
     };
 
     /// <summary>
-    /// The chat delete's asked-again branch decides before it touches the session, the reader or the lock (all null here: reaching one
+    /// The chat delete's asked-again branch decides before it touches the session or the lock (the session is null here: reaching it
     /// would throw; what it writes is returned, for Wolverine to execute). Past the retry budget, it answers 202 with the record as it
     /// stands to the person who asked and to an admin of its org, and 404 to anyone else, and sends the erase again, with when, only
     /// to them, and only while it is unfinished.
@@ -198,7 +198,7 @@ public class ThreadEndpointDecisionTests
             _ => new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin },
         };
 
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, null), caller, null!, null!, new FixedClock(), CancellationToken.None);
+        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, null), caller, null!, new FixedClock(), CancellationToken.None);
 
         if (status == 202)
         {
@@ -246,7 +246,7 @@ public class ThreadEndpointDecisionTests
         var asker = MemberOf(Owner());
         var asked = Deletion(asker, null, requestedAt, resentAt);
 
-        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, null), asker, null!, null!, new FixedClock(), CancellationToken.None);
+        var (answer, sent, resent) = await DeleteThreadEndpoint.Delete(asked.Id, new ThreadDeleteAsk(asked, null), asker, null!, new FixedClock(), CancellationToken.None);
 
         answer.ShouldBeOfType<Accepted<ThreadDeletionView>>().Value.ShouldBe(new ThreadDeletionView(asked.Id, requestedAt, null), when);
         if (sendsTheEraseAgain)
@@ -269,7 +269,7 @@ public class ThreadEndpointDecisionTests
         var shared = SharedRoom(owner, owner.Id);
         var mine = new Room { Id = Guid.NewGuid(), OrgId = owner.OrgId, Kind = RoomKind.Private, People = [owner.Id] };
 
-        // A Validate, after the gate and before the method: the session, the reader and the clock are never in reach of this refusal.
+        // A Validate, after the gate and before the method: the session and the clock are never in reach of this refusal.
         var refused = DeleteThreadEndpoint.Validate(new ThreadDeleteAsk(null, shared), clearWorkspace: true);
         refused.ShouldNotBeSameAs(WolverineContinue.NoProblems);
         refused.Status.ShouldBe(400);

@@ -51,14 +51,14 @@ public static class DeleteRoomHandler
     /// returns, and its messages are returned, so Wolverine puts them in that commit's outbox: a commit that fails sends none
     /// of them. Failures are redacted by <see cref="OnException"/>.
     /// </summary>
-    public static async Task<OutgoingMessages> Handle(DeleteRoom m, IDocumentSession session, IConversationReader reader, TimeProvider clock,
+    public static async Task<OutgoingMessages> Handle(DeleteRoom m, IDocumentSession session, TimeProvider clock,
         CancellationToken ct)
     {
         var roomId = m.RoomId;
         var deletion = await session.LoadAsync<RoomDeletion>(roomId, ct);
         if (deletion is null) return [];
 
-        if (await NextChatAsync(session, roomId, ct) is { } chat) return await RetireAsync(chat, deletion, session, reader, clock, ct);
+        if (await NextChatAsync(session, roomId, ct) is { } chat) return await RetireAsync(chat, deletion, session, clock, ct);
 
         var room = await session.LoadAsync<Room>(roomId, ct);
         var scope = Scope.Room(new RoomId(roomId)).ToString();
@@ -66,7 +66,7 @@ public static class DeleteRoomHandler
         var rules = await session.Query<StandingApprovalRule>().Where(r => r.OrgId == deletion.OrgId && r.Target == scope).ToListAsync(ct);
         var lists = await ListStore.CountInScopeAsync(session, scope, ct);
 
-        if (await NextChatAsync(session, roomId, ct) is { } late) return await RetireAsync(late, deletion, session, reader, clock, ct);
+        if (await NextChatAsync(session, roomId, ct) is { } late) return await RetireAsync(late, deletion, session, clock, ct);
 
         // A sweep that finds the room, its record and its chats all gone has nothing left to do.
         var firstTime = deletion.CompletedAt is null;
@@ -108,7 +108,7 @@ public static class DeleteRoomHandler
     /// also returned, for later.
     /// </summary>
     private static async Task<OutgoingMessages> RetireAsync(ConversationThread chat, RoomDeletion deletion, IDocumentSession session,
-        IConversationReader reader, TimeProvider clock, CancellationToken ct)
+        TimeProvider clock, CancellationToken ct)
     {
         // The chat's lock before its record is read, held until the commit Wolverine makes after this returns. The chat's own
         // delete (DeleteThreadEndpoint) is the other writer that creates a ThreadDeletion, under the same lock, and re-reads
@@ -118,8 +118,7 @@ public static class DeleteRoomHandler
         var now = clock.GetUtcNow();
         var closedNow = ThreadCloser.Close(stream, deletion.RequestedBy, now);
         if (closedNow || await session.LoadAsync<ThreadDeletion>(chat.Id, ct) is null)
-            session.Store(await ThreadDeletions.NewAsync(session, reader, chat.Id, deletion.OrgId, deletion.Id, deletion.RequestedBy, now,
-                clearWorkspace: false, ct));
+            session.Store(ThreadDeletions.New(chat.Id, deletion.OrgId, deletion.Id, deletion.RequestedBy, now, clearWorkspace: false));
         var messages = new OutgoingMessages { new DeleteThread(chat.Id) };
         // After the room's own erase is done, a chat found here is a late one, and its erase will not come back to the room: look again.
         if (!closedNow || deletion.CompletedAt is not null) messages.Add(new DeleteRoom(deletion.Id).DelayedFor(DeleteThreadHandler.SweepDelay));

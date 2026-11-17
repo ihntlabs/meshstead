@@ -8,28 +8,23 @@ using Wolverine.Http;
 namespace Meshstead.Web.Lifecycle;
 
 /// <summary>
-/// One deleted chat as the list answers it: ids, times and counts, never a title or text. A copy of <see cref="ThreadDeletion"/>
-/// that is the wire's own, so a field added to the stored document reaches no client until it is added here.
+/// What an admin learns of deleted chats: how many the org deleted in the last <see cref="AdminThreadDeletionsEndpoint.Days"/> days
+/// and nothing of which, where or by whom (a chat may have been in a private room, which no admin may see into).
 /// </summary>
-public sealed record ThreadDeletionRow(Guid Id, Guid OrgId, Guid RoomId, Guid RequestedBy, DateTimeOffset RequestedAt, DateTimeOffset? CompletedAt,
-    bool ClearedWorkspace, bool ForgotLearned, int Messages, int Turns)
-{
-    public static ThreadDeletionRow Of(ThreadDeletion d) =>
-        new(d.Id, d.OrgId, d.RoomId, d.RequestedBy, d.RequestedAt, d.CompletedAt, d.ClearedWorkspace, d.ForgotLearned, d.Messages, d.Turns);
-}
+public sealed record ThreadDeletionTotal(int Days, int Chats);
 
 public static class AdminThreadDeletionsEndpoint
 {
-    /// <summary>The org's deleted chats, newest first, at most 200: ids, times and counts, never a title or text.</summary>
+    /// <summary>How far back the total counts.</summary>
+    public const int Days = 30;
+
+    /// <summary>The number of chats the caller's org deleted in the last <see cref="Days"/> days: one number, no rows. The caller is the caller middleware's.</summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/thread-deletions")]
-    public static async Task<IReadOnlyList<ThreadDeletionRow>> Get([NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    public static async Task<ThreadDeletionTotal> Get([NotBody] Person caller, IQuerySession session, TimeProvider clock, CancellationToken ct)
     {
-        var deletions = await session.Query<ThreadDeletion>()
-            .Where(d => d.OrgId == caller.OrgId)
-            .OrderByDescending(d => d.RequestedAt)
-            .Take(200)
-            .ToListAsync(ct);
-        return [.. deletions.Select(ThreadDeletionRow.Of)];
+        var since = clock.GetUtcNow().AddDays(-Days);
+        var chats = await session.Query<ThreadDeletion>().CountAsync(d => d.OrgId == caller.OrgId && d.RequestedAt >= since, ct);
+        return new ThreadDeletionTotal(Days, chats);
     }
 }
