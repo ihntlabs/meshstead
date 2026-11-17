@@ -100,10 +100,14 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
         // The symlink is not where python3 lives: it must still find its standard library, and isolated mode must hold.
         var (exit, stdout, stderr) = await ExecAsync(id, SealFlags.User, [$"{Libexec}/meshstead-egress", "-I", "-c", """
             import sys, os, socket, selectors, time, encodings, collections
+            link = "/usr/local/libexec/meshstead/meshstead-egress"
+            print("symlink", os.path.islink(link), os.path.realpath(link).startswith("/usr/bin/python3"))
             print("isolated", sys.flags.isolated, "stdlib", os.path.dirname(os.__file__).startswith("/usr/lib/python3"))
             """]);
         exit.ShouldBe(0, stderr);
-        stdout.Trim().ShouldBe("isolated 1 stdlib True");
+        // Run through the link, and the link is a symlink to python3 (a wrapper script that execs python would find the
+        // library too, and would give the process python's name).
+        stdout.Trim().ShouldBe("symlink True True\nisolated 1 stdlib True");
     }
 
     // ---- what it relays ---------------------------------------------------------------------------------------
