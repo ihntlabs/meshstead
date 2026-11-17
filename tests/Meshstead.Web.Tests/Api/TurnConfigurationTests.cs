@@ -67,6 +67,14 @@ public class TurnConfigurationTests
             .ShouldStartWith("Meshstead:Approvals:ExpireHours is 721; it must be at most 720 (30 days).", Case.Sensitive);
     }
 
+    [Fact]
+    public void an_approval_life_too_long_to_count_is_refused_in_the_same_words()
+    {
+        // Too many hours for a TimeSpan: refused with the setting's own sentence, not an overflow.
+        Should.Throw<InvalidOperationException>(() => TurnConfiguration.Read(Config(("Meshstead:Approvals:ExpireHours", "1e300")))).Message
+            .ShouldStartWith("Meshstead:Approvals:ExpireHours is 1E+300; it must be at most 720 (30 days).", Case.Sensitive);
+    }
+
     /// <summary>The short-card setting was removed: a value left in a deployment's config is not read, even one that once stopped startup.</summary>
     [Fact]
     public void a_leftover_short_card_setting_is_ignored() =>

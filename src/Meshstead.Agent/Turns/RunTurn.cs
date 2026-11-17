@@ -81,9 +81,11 @@ public sealed class TurnSettings
     public string? ApprovalProblem() =>
         ApprovalLifetime <= TimeSpan.Zero
             ? $"Meshstead:Approvals:ExpireHours is {ApprovalLifetime.TotalHours:0.##}; it must be more than 0."
-            : ApprovalLifetime > MaxApprovalLifetime
-                ? $"Meshstead:Approvals:ExpireHours is {ApprovalLifetime.TotalHours:0.##}; it must be at most {MaxApprovalLifetime.TotalHours:0} (30 days)."
-                : null;
+            : ApprovalLifetime > MaxApprovalLifetime ? ApprovalTooLong(ApprovalLifetime.TotalHours) : null;
+
+    /// <summary>The sentence for an approval lifetime over <see cref="MaxApprovalLifetime"/>, naming the setting and the hours it holds.</summary>
+    public static string ApprovalTooLong(double hours) =>
+        $"Meshstead:Approvals:ExpireHours is {hours.ToString("G6", System.Globalization.CultureInfo.InvariantCulture)}; it must be at most {MaxApprovalLifetime.TotalHours:0} (30 days).";
 
     /// <summary>
     /// How long a turn's lease must last: the turn's timeout plus a minute of headroom. It runs from the

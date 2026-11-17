@@ -91,8 +91,9 @@ public static class JobRuns
     /// </list>
     /// </summary>
     /// <paramref name="chat"/> is the turn's chat, read only for a turn that is still queued. A lapsed run older than
-    /// <paramref name="maxRunAge"/> (<see cref="MaxRunAge"/>), measured from when it was due, is closed as failed whatever its turn is
-    /// doing.
+    /// <paramref name="maxRunAge"/> (<see cref="MaxRunAge"/>) is closed as failed whatever its turn is doing. Its age is measured from
+    /// when the run was first claimed (<see cref="JobRun.ClaimedFirstAt"/>, which no lease renewal moves), or from its due time for a
+    /// run stored before that was kept.
     public static (IStorageAction<Job>, OutgoingMessages) Claim(Job job, TurnRecord? turn, ConversationThread? chat, TimeSpan maxRunAge,
         DateTimeOffset now)
     {

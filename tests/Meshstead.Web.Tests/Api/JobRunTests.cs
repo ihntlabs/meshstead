@@ -636,8 +636,14 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         (kept.Run is null, kept.Last).ShouldBe((false, (JobLast?)null));
         var next = await TickAsync(MondayAt8NewYork.AddMinutes(17));
         next.Sent.MessagesOf<RunJob>().ShouldBeEmpty();
+        // A second lease later, and the minute after: each renewal keeps the run's first claim, so the run is still young.
+        await TickAsync(MondayAt8NewYork.AddMinutes(32));
+        await TickAsync(MondayAt8NewYork.AddMinutes(33));
         var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
         (f.Model.Calls.Count, (await f.ThreadEventsAsync(briefs)).OfType<ApprovalRequested>().Count()).ShouldBe((1, 1));
+        var renewed = (await JobAsync(job.Id)).Run.ShouldNotBeNull();
+        (renewed.RunId, renewed.ClaimedFirstAt).ShouldBe((claimed.RunId, claimed.ClaimedFirstAt), "every renewal keeps the first claim");
+        ShouldBeAround(renewed.ClaimedAt, MondayAt8NewYork.AddMinutes(32));
 
         // A day and two leases after the claim, the bound still ends it.
         await TickAsync(MondayAt8NewYork.AddHours(25));
