@@ -68,6 +68,12 @@ export const keys = {
     /** Everyone's rules, for admins. */
     all: () => ['standing-approvals', 'all'] as const,
   },
+  jobs: {
+    /** Every job query. Invalidate this when a job is paused, resumed, run, deleted, or the org's switch is turned. */
+    root: () => ['jobs'] as const,
+    /** The signed-in person's own jobs, with the org's switch and the day's token budget. */
+    mine: () => ['jobs', 'mine'] as const,
+  },
   lifecycle: {
     /** Every lifecycle query. Invalidate this when a chat or room is deleted, archived, or otherwise changed. */
     root: () => ['lifecycle'] as const,

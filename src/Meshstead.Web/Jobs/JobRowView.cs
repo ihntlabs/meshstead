@@ -1,0 +1,43 @@
+using System.Globalization;
+using Meshstead.Jobs;
+
+namespace Meshstead.Web.Jobs;
+
+/// <summary>
+/// What a run last did, as the page shows it: <paramref name="Outcome"/> is one of <see cref="JobOutcomes"/>, <paramref name="LateSeconds"/>
+/// how long after its due time it ran (0 when it was not late), and <paramref name="Reason"/> the plain sentence the engine stored for
+/// a run that did not do its work (never text from a page or a model).
+/// </summary>
+public sealed record JobLastView(string Outcome, DateTimeOffset RanAt, int LateSeconds, string? Reason);
+
+/// <summary>
+/// One job as a person's page shows it. Only what the page shows: never the instruction, the check or its script. <paramref name="State"/>
+/// is <c>on</c>, <c>paused</c> or <c>done</c>; <paramref name="Running"/> says a run is under way. <paramref name="NextRunAt"/> is the stored
+/// next run: for a job that was due when jobs were paused for everyone, and so was given back, it is still the time it was due. The
+/// three <c>Can</c> flags are what the routes would accept for the job as it is now.
+/// </summary>
+public sealed record JobRow(Guid Id, string Name, string Agent, string Schedule, string State, string? PausedWhy, bool Running,
+    DateTimeOffset? NextRunAt, JobLastView? Last, long TokensToday, bool CanPause, bool CanResume, bool CanRunNow);
+
+/// <summary>The caller's jobs, by name, with the org's switch and the day's token budget each job is held to.</summary>
+public sealed record JobRows(bool JobsPaused, long DailyTokens, IReadOnlyList<JobRow> Jobs);
+
+public static class JobRowView
+{
+    public static JobRows Of(IReadOnlyList<Job> jobs, bool jobsPaused, long dailyTokens, DateTimeOffset now) =>
+        new(jobsPaused, dailyTokens, [.. jobs.Select(j => Of(j, jobsPaused, now))]);
+
+    public static JobRow Of(Job job, bool jobsPaused, DateTimeOffset now) => new(
+        job.Id, job.Name, job.Agent, JobTimes.Describe(job.Schedule, job.TimeZone),
+        job.State.ToString().ToLower(CultureInfo.InvariantCulture), job.State == JobState.Paused ? job.PausedWhy : null,
+        Running: job.Run is not null, job.NextRunAt,
+        job.Last is { } last ? new JobLastView(last.Outcome, last.RanAt, Late(last), last.Error) : null,
+        // Only today's, in the job's own zone: yesterday's count is not today's.
+        TokensToday: job.TokensDay == JobRuns.Today(job, now) ? job.TokensToday : 0,
+        // What JobChanges would accept (the endpoint tests hold each flag to its route).
+        CanPause: job.State == JobState.On,
+        CanResume: job.State == JobState.Paused && JobTimes.Next(job.Schedule, job.TimeZone, now) is not null,
+        CanRunNow: !jobsPaused && job.State == JobState.On && job.Run is null);
+
+    private static int Late(JobLast last) => (int)Math.Max(0, (last.RanAt - last.DueAt).TotalSeconds);
+}

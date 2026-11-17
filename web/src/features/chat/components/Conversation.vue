@@ -6,6 +6,7 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import { useSession } from '@/features/auth/store'
 import { groupTimeline } from '../lib/grouping'
 import { sendAwayWithNotice } from '../lib/sendAway'
+import { takePendingDraft } from '../lib/pendingDraft'
 import { starterPrompts } from '../lib/starters'
 import { useChat } from '../store'
 import ApprovalCard from './ApprovalCard.vue'
@@ -39,6 +40,21 @@ function useStarter(text: string) {
   draft.value = text
   void composer.value?.focus()
 }
+
+/**
+ * Words another page left for this room (the Jobs page's "Edit in chat"): typed in as soon as the room is the one open, once,
+ * and the caret waits at the end of them.
+ */
+watch(
+  () => chat.currentRoomId,
+  (room) => {
+    const waiting = takePendingDraft(room)
+    if (waiting === null) return
+    draft.value = waiting
+    void nextTick(() => composer.value?.focus())
+  },
+  { immediate: true },
+)
 
 /** Follow the conversation only when the reader is already near the bottom. */
 function nearBottom() {

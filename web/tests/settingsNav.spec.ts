@@ -75,6 +75,7 @@ describe('the settings space', () => {
     expect(isSettingsPath('/settings')).toBe(true)
     expect(isSettingsPath('/settings/')).toBe(true)
     expect(isSettingsPath('/settings/approvals')).toBe(true)
+    expect(isSettingsPath('/settings/jobs')).toBe(true)
     expect(isSettingsPath('/admin/people')).toBe(true)
     expect(isSettingsPath('/admin/approvals')).toBe(true)
     expect(isSettingsPath('/')).toBe(false)
@@ -89,6 +90,7 @@ describe('the settings space', () => {
     expect(wrapper.text()).not.toContain('Riverside Workshop')
     const hrefs = wrapper.findAll('a').map((a) => a.attributes('href'))
     expect(hrefs).toContain('/settings/approvals')
+    expect(hrefs).toContain('/settings/jobs')
     expect(hrefs).not.toContain('/admin/people')
   })
 
@@ -99,6 +101,7 @@ describe('the settings space', () => {
 
     expect(links.map((a) => a.attributes('href'))).toEqual([
       '/settings/approvals',
+      '/settings/jobs',
       '/admin/people',
       '/admin/agents',
       '/admin/providers',

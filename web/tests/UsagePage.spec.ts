@@ -4,9 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import UsagePage from '@/features/admin/pages/UsagePage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
-async function mountPage(rows: unknown) {
+const jobRows = (jobsPaused: boolean) => ({ jobsPaused, dailyTokens: 100_000, jobs: [] })
+
+async function mountPage(rows: unknown, jobsPaused = false) {
   const stub = stubApi({
     'GET /api/admin/usage': { status: 200, body: rows },
+    // The admin's switch for scheduled jobs reads the org's state from the jobs list.
+    'GET /api/jobs': { status: 200, body: jobRows(jobsPaused) },
+    'PUT /api/admin/jobs-paused': { status: 204 },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -48,6 +53,7 @@ describe('UsagePage', () => {
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
     stubApi({
       'GET /api/admin/usage': { status: 500, body: { title: 'The counts could not be read.' } },
+      'GET /api/jobs': { status: 200, body: jobRows(false) },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
@@ -59,5 +65,35 @@ describe('UsagePage', () => {
 
     expect(wrapper.get('[data-error]').text()).toBe('The counts could not be read.')
     expect(wrapper.text()).not.toContain('No model calls in the last 30 days.')
+  })
+  it('the_jobs_switch_shows_the_orgs_state_and_a_change_is_saved_and_read_back', async () => {
+    const { wrapper, calls, fetchMock } = await mountPage([])
+
+    const card = wrapper.get('[data-jobs-switch]')
+    expect(card.text()).toContain('Pause all scheduled jobs')
+    expect(card.text()).toContain('While this is on, no job runs for anyone.')
+    const box = card.get('button[role=checkbox]')
+    expect(box.attributes('data-state')).toBe('unchecked')
+
+    await box.trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) => init?.method === 'PUT' && String(input).endsWith('/api/admin/jobs-paused'))
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ paused: true })
+    // Read again after the save, so the box shows what the server holds.
+    expect(calls.filter((c) => c === 'GET /api/jobs')).toHaveLength(2)
+  })
+
+  it('the_jobs_switch_shows_on_when_jobs_are_paused_and_turns_them_back_on', async () => {
+    const { wrapper, fetchMock } = await mountPage([], true)
+
+    const box = wrapper.get('[data-jobs-switch] button[role=checkbox]')
+    expect(box.attributes('data-state')).toBe('checked')
+
+    await box.trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) => init?.method === 'PUT' && String(input).endsWith('/api/admin/jobs-paused'))
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ paused: false })
   })
 })

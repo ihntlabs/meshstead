@@ -32,6 +32,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     [
         "DELETE /api/admin/providers/{name}",
         "DELETE /api/admin/standing-approvals/{handle}",
+        "DELETE /api/jobs/{jobId}",
         "DELETE /api/me/standing-approvals/{ruleId}",
         "DELETE /api/rooms/{roomId}",
         "DELETE /api/skills/{skillId}",
@@ -54,6 +55,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/agents/{agentId}/skills",
         "GET /api/agents/{agentId}/skills/changes",
         "GET /api/agents/{id}/platform-prompt",
+        "GET /api/jobs",
         "GET /api/me",
         "GET /api/me/standing-approvals",
         "GET /api/people",
@@ -82,6 +84,9 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/auth/passkey/signin",
         "POST /api/auth/passkey/signin/options",
         "POST /api/auth/signout",
+        "POST /api/jobs/{jobId}/pause",
+        "POST /api/jobs/{jobId}/resume",
+        "POST /api/jobs/{jobId}/run",
         "POST /api/people",
         "POST /api/people/{id}/invite",
         "POST /api/rooms",
@@ -98,6 +103,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/threads/{threadId}/checkpoints/{turnId}/redo",
         "POST /api/threads/{threadId}/checkpoints/{turnId}/undo",
         "POST /api/threads/{threadId}/messages",
+        "PUT /api/admin/jobs-paused",
         "PUT /api/admin/providers/{name}",
         "PUT /api/admin/room-settings",
         "PUT /api/agents/{id}",
@@ -121,7 +127,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(77);
+        Routes.Length.ShouldBe(83);
         actual.ShouldBe(Routes);
     }
 

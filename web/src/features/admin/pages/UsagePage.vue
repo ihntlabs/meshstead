@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { Activity } from '@lucide/vue'
-import { useQuery } from '@tanstack/vue-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed } from 'vue'
+import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
+import { listJobs, setJobsPaused } from '@/features/settings/jobsApi'
 import { keys } from '@/shared/query/keys'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { listUsage, type UsageRow } from '../api'
@@ -12,6 +16,20 @@ import AdminPage from '../components/AdminPage.vue'
 // The server's answer. When a refetch fails, the stale table stays and the error line above it says why.
 const usage = useQuery({ queryKey: keys.usage.all(), queryFn: () => listUsage() })
 const data = computed(() => usage.data.value)
+
+// The org's switch for scheduled jobs. Its state is read from the same list the Jobs page reads, and saved as soon as it is changed;
+// the box shows the server's answer, so a failed save puts it back.
+const queryClient = useQueryClient()
+const jobsQuery = useQuery({ queryKey: keys.jobs.mine(), queryFn: listJobs })
+const jobsPaused = computed(() => jobsQuery.data.value?.jobsPaused ?? false)
+const saveJobsPaused = useMutation({
+  mutationFn: (paused: boolean) => setJobsPaused(paused),
+  onSuccess: () => {
+    void queryClient.invalidateQueries({ queryKey: keys.jobs.root() })
+    toast.success('Saved.')
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The setting was not saved.'),
+})
 
 const error = computed(() => (usage.error.value ? (usage.error.value instanceof ApiError ? usage.error.value.message : 'It could not be loaded.') : null))
 
@@ -24,6 +42,20 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
   <AdminPage title="Usage" description="Tokens your agents used in the last 30 days, by day and model.">
     <!-- Outside the chain below, so a message can never hide the table or the empty state next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
+    <Card v-if="jobsQuery.data.value" data-jobs-switch>
+      <CardHeader>
+        <CardTitle>Scheduled jobs</CardTitle>
+        <CardDescription>
+          While this is on, no job runs for anyone. A run already under way stops at its next step. Jobs that come due meanwhile run once when it is turned off.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
+          <Checkbox :model-value="jobsPaused" :disabled="saveJobsPaused.isPending.value" @update:model-value="(v) => saveJobsPaused.mutate(v === true)" />
+          Pause all scheduled jobs
+        </label>
+      </CardContent>
+    </Card>
     <div v-if="usage.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading usage">
       <Skeleton v-for="n in 5" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
     </div>

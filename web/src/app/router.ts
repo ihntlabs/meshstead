@@ -22,6 +22,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: ChatPage },
       { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue') },
       { path: '/settings/approvals', name: 'settings-approvals', component: () => import('@/features/settings/pages/ApprovalsPage.vue') },
+      { path: '/settings/jobs', name: 'settings-jobs', component: () => import('@/features/settings/pages/JobsPage.vue') },
       { path: '/admin/people', name: 'admin-people', component: () => import('@/features/admin/pages/PeoplePage.vue'), meta: { admin: true } },
       { path: '/admin/agents', name: 'admin-agents', component: () => import('@/features/admin/pages/AgentsPage.vue'), meta: { admin: true } },
       { path: '/admin/providers', name: 'admin-providers', component: () => import('@/features/admin/pages/ProvidersPage.vue'), meta: { admin: true } },
