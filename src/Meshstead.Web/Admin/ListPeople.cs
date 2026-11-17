@@ -1,7 +1,5 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
-using Meshstead.Web.Auth;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
@@ -10,10 +8,10 @@ public sealed record PersonSummary(Guid Id, string DisplayName, OrgRole Role);
 
 public static class ListPeopleEndpoint
 {
+    /// <summary>The org's people, by name. The caller is the caller middleware's (<c>[NotBody] Person caller</c>).</summary>
     [WolverineGet("/api/people")]
-    public static async Task<IReadOnlyList<PersonSummary>> Get(ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
+    public static async Task<IReadOnlyList<PersonSummary>> Get([NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var people = await session.Query<Person>()
             .Where(p => p.OrgId == caller.OrgId)
             .OrderBy(p => p.DisplayName)

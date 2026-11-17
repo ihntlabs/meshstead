@@ -16,7 +16,8 @@ namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
 /// What the HTTP surface looks like from outside, pinned so that a refactor of how the endpoints are written can prove it
-/// changed none of it: the route table, who is refused with what (and with no body), and the writes that change nothing.
+/// changed none of it: the route table, who is refused with what (the fixed RFC problem body since Task 1.3), and the writes that
+/// change nothing.
 /// </summary>
 [Collection("meshstead")]
 public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
@@ -161,25 +162,6 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     private static readonly Route[] MemberWrites =
         [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
 
-    /// <summary>
-    /// The routes Task 1.3's Lifecycle PR converted: their gate refuses with a problem, the fixed RFC body for the status (owner's
-    /// default 1), where every other row still answers an empty body until its folder's PR.
-    /// </summary>
-    private static readonly Route[] LifecycleRoutes =
-    [
-        Route.PutName, Route.PutAgents, Route.PutOwner, Route.PostArchive, Route.PostRestore, Route.DeleteRoom, Route.PostLeave,
-        Route.PutHidden, Route.DeleteHidden, Route.DeleteThread, Route.PostArchiveWithARoomBody,
-    ];
-
-    /// <summary>The routes Task 1.3's Chat PR converted, likewise: the start, the post and the send-away (writes) and the running turns (a read).</summary>
-    private static readonly Route[] ChatRoutes =
-    [
-        Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway,
-        Route.GetRunningTurns,
-    ];
-
-    private static readonly Route[] ConvertedRoutes = [.. LifecycleRoutes, .. ChatRoutes];
-
     public static TheoryData<Route, Caller, int> Refusals()
     {
         var rows = new TheoryData<Route, Caller, int>();
@@ -293,12 +275,10 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             })));
 
         result!.Context.Response.StatusCode.ShouldBe(expected);
-        if (ConvertedRoutes.Contains(route))
-        {
-            (await result.ReadAsTextAsync()).ShouldBe(ProblemBodies.For(expected), "the fixed RFC body: the same for every request with this status, nothing about the room");
-            result.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
-        }
-        else (await result.ReadAsTextAsync()).ShouldBe("");
+        // Every row's gate refuses with a problem since Task 1.3 (Lifecycle, Chat, then Admin: the people and the room create): the
+        // fixed RFC body for the status (owner's default 1), where each answered an empty body before.
+        (await result.ReadAsTextAsync()).ShouldBe(ProblemBodies.For(expected), "the fixed RFC body: the same for every request with this status, nothing about the room");
+        result.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
         (await WorldAsync(room)).ShouldBe(before);
         // A refusal cascades nothing: no notice, no people change, nothing published before a commit that never came.
         tracked.Sent.AllMessages().ShouldBeEmpty();

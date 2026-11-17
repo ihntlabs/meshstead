@@ -402,10 +402,9 @@ public class RoomEndpointDecisionTests
 
         var refused = SetRoomPeopleEndpoint.Validate([owner.Id, member, Guid.NewGuid()], room, owner, IdsOnly(owner.Id, member));
 
-        refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
-        Title(refused).ShouldBe("Every person must be in this organization.");
+        (refused.Status, refused.Title).ShouldBe((400, "Every person must be in this organization."));
         // Control: everyone known.
-        (SetRoomPeopleEndpoint.Validate([owner.Id, member], room, owner, IdsOnly(owner.Id, member)) is WolverineContinue).ShouldBeTrue();
+        SetRoomPeopleEndpoint.Validate([owner.Id, member], room, owner, IdsOnly(owner.Id, member)).ShouldBeSameAs(WolverineContinue.NoProblems);
     }
 
     [Fact]
@@ -419,9 +418,8 @@ public class RoomEndpointDecisionTests
 
         var refused = SetRoomPeopleEndpoint.Validate([owner.Id, member, newcomer], room, owner, org);
 
-        refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
-        Title(refused).ShouldBe(RoomAccess.ArchivedTitle);
-        (SetRoomPeopleEndpoint.Validate([owner.Id], room, owner, org) is WolverineContinue).ShouldBeTrue("control: removing from an archived room");
+        (refused.Status, refused.Title).ShouldBe((409, RoomAccess.ArchivedTitle));
+        SetRoomPeopleEndpoint.Validate([owner.Id], room, owner, org).ShouldBeSameAs(WolverineContinue.NoProblems, "control: removing from an archived room");
     }
 
     [Fact]
@@ -434,14 +432,13 @@ public class RoomEndpointDecisionTests
 
         var refused = SetRoomPeopleEndpoint.Validate([member], room, owner, org);
 
-        refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(409);
-        Title(refused).ShouldBe(SetRoomPeopleEndpoint.HandOnFirstTitle);
-        (SetRoomPeopleEndpoint.Validate([owner.Id, member], room, owner, org) is WolverineContinue).ShouldBeTrue("control: staying in");
+        (refused.Status, refused.Title).ShouldBe((409, SetRoomPeopleEndpoint.HandOnFirstTitle));
+        SetRoomPeopleEndpoint.Validate([owner.Id, member], room, owner, org).ShouldBeSameAs(WolverineContinue.NoProblems, "control: staying in");
 
         // An owner who is an admin outside the room has not left by leaving themselves out of the list.
         var outside = AdminOf(owner);
         room.Owner = outside.Id;
-        (SetRoomPeopleEndpoint.Validate([member], room, outside, org) is WolverineContinue).ShouldBeTrue();
+        SetRoomPeopleEndpoint.Validate([member], room, outside, org).ShouldBeSameAs(WolverineContinue.NoProblems);
     }
 
     [Fact]
@@ -453,11 +450,11 @@ public class RoomEndpointDecisionTests
         var stranger = Guid.NewGuid();
 
         // Someone outside the org AND the owner leaving themselves out: the 400, not the hand-on 409.
-        Title(SetRoomPeopleEndpoint.Validate([member, stranger], room, owner, IdsOnly(owner.Id, member))).ShouldBe("Every person must be in this organization.");
+        SetRoomPeopleEndpoint.Validate([member, stranger], room, owner, IdsOnly(owner.Id, member)).Title.ShouldBe("Every person must be in this organization.");
 
         // Someone outside the org AND an addition to an archived room: the 400, not the archived 409.
         room.ArchivedAt = Now.AddDays(-1);
-        Title(SetRoomPeopleEndpoint.Validate([owner.Id, member, stranger], room, owner, IdsOnly(owner.Id, member))).ShouldBe("Every person must be in this organization.");
+        SetRoomPeopleEndpoint.Validate([owner.Id, member, stranger], room, owner, IdsOnly(owner.Id, member)).Title.ShouldBe("Every person must be in this organization.");
     }
 
     [Fact]
@@ -470,10 +467,10 @@ public class RoomEndpointDecisionTests
         var org = IdsOnly(owner.Id, member, newcomer);
 
         // The owner leaves themselves out AND adds someone to an archived room: the archived 409 comes first.
-        Title(SetRoomPeopleEndpoint.Validate([member, newcomer], room, owner, org)).ShouldBe(RoomAccess.ArchivedTitle);
+        SetRoomPeopleEndpoint.Validate([member, newcomer], room, owner, org).Title.ShouldBe(RoomAccess.ArchivedTitle);
         // Control: on a live room the same list is the hand-on 409.
         room.ArchivedAt = null;
-        Title(SetRoomPeopleEndpoint.Validate([member, newcomer], room, owner, org)).ShouldBe(SetRoomPeopleEndpoint.HandOnFirstTitle);
+        SetRoomPeopleEndpoint.Validate([member, newcomer], room, owner, org).Title.ShouldBe(SetRoomPeopleEndpoint.HandOnFirstTitle);
     }
 
     [Fact]
@@ -538,7 +535,7 @@ public class RoomEndpointDecisionTests
         // No session at all: the guest is refused before anything is read, and before the name is looked at.
         var refused = await CreateSharedRoomEndpoint.ValidateAsync(Create(" ", [Guid.NewGuid()]), guest, null!, CancellationToken.None);
 
-        refused.ShouldBeOfType<StatusCodeHttpResult>().StatusCode.ShouldBe(403);
+        (refused.Status, refused.Title).ShouldBe((403, null), "the fixed RFC 403 (the writer fills in the default title): nothing about the request");
     }
 
     [Theory]
@@ -551,8 +548,7 @@ public class RoomEndpointDecisionTests
 
         var refused = await CreateSharedRoomEndpoint.ValidateAsync(Create(name, [Guid.NewGuid()]), caller, null!, CancellationToken.None);
 
-        refused.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(400);
-        Title(refused).ShouldBe(CreateSharedRoomEndpoint.NameTitle);
+        (refused.Status, refused.Title).ShouldBe((400, CreateSharedRoomEndpoint.NameTitle));
     }
 
     [Fact]
@@ -577,8 +573,7 @@ public class RoomEndpointDecisionTests
         (audit.Kind, audit.Actor, audit.Subject, audit.At, audit.RoomId, audit.OrgId).ShouldBe((RoomEventKind.Created, caller.Id, null, Now, room.Id, caller.OrgId));
         change.Notices.ShouldBeEmpty();
 
-        var created = response.ShouldBeOfType<Created<RoomCreated>>();
-        created.Location.ShouldBe($"/api/rooms/{room.Id}");
-        created.Value.ShouldBe(new RoomCreated(room.Id));
+        response.ShouldBe(new SharedRoomCreated(room.Id));
+        response.Url.ShouldBe($"/api/rooms/{room.Id}", "the location Wolverine writes as the Location header");
     }
 }

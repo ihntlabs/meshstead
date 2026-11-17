@@ -1,8 +1,8 @@
-using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Agents;
+using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Tools;
 using Meshstead.Web.Auth;
@@ -20,11 +20,16 @@ public static class UpdateAgentEndpoint
         ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
         ?? WolverineContinue.NoProblems;
 
+    /// <summary>
+    /// Saves an agent of the caller's org. 204, or an empty 404 for an agent that does not exist or is another org's (not told apart).
+    /// The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
+    /// </summary>
+    // Idiom deviation: the agent is still loaded by hand and refused with an empty IResult 404 (plan 2026-11-16, Task 1.3: this file
+    // gets only the caller here); Task 2.4 moves the load to [Entity] with a Validate for the other org and returns Storage.Update.
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/agents/{id}")]
-    public static async Task<IResult> Put(string id, UpdateAgent cmd, ClaimsPrincipal user, IDocumentSession session, CancellationToken ct)
+    public static async Task<IResult> Put(string id, UpdateAgent cmd, [NotBody] Person caller, IDocumentSession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
         if (agent is null || agent.OrgId != caller.OrgId) return Results.NotFound();
 

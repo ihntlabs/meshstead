@@ -1,12 +1,13 @@
-using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Agents;
+using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Tools;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
@@ -30,12 +31,14 @@ public static class CreateAgentEndpoint
         return WolverineContinue.NoProblems;
     }
 
+    /// <summary>
+    /// Adds an agent to the caller's org (the caller middleware's <c>[NotBody] Person caller</c>), inserted in the endpoint's one commit
+    /// (<see cref="Storage.Insert{T}"/>). 201 with its location and <see cref="AgentCreated"/>.
+    /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/agents")]
-    public static async Task<AgentCreated> Post(CreateAgent cmd, ClaimsPrincipal user, IDocumentSession session, CancellationToken ct)
-    {
-        var caller = await session.LoadCallerAsync(user, ct);
-        session.Insert(new AgentDefinition
+    public static (AgentCreated, Insert<AgentDefinition>) Post(CreateAgent cmd, [NotBody] Person caller) =>
+        (new AgentCreated(cmd.Id), Storage.Insert(new AgentDefinition
         {
             Id = cmd.Id,
             OrgId = caller.OrgId,
@@ -47,7 +50,5 @@ public static class CreateAgentEndpoint
             ContextWindow = cmd.ContextWindow,
             CommandSeconds = cmd.CommandSeconds,
             Role = cmd.Role?.Trim() ?? "",
-        });
-        return new AgentCreated(cmd.Id);
-    }
+        }));
 }

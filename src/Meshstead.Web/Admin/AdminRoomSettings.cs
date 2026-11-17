@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Meshstead.Orgs;
@@ -15,12 +14,11 @@ public sealed record RoomSettings(bool GuestsSeeEarlierFiles);
 
 public static class AdminRoomSettingsEndpoint
 {
-    /// <summary>The org's shared-room settings.</summary>
+    /// <summary>The org's shared-room settings. The caller is the caller middleware's (<c>[NotBody] Person caller</c>).</summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/room-settings")]
-    public static async Task<RoomSettings> Get(ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
+    public static async Task<RoomSettings> Get([NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var org = await session.LoadAsync<Organization>(caller.OrgId, ct)
             ?? throw new InvalidOperationException("The caller's org does not exist.");
         return new RoomSettings(org.GuestsSeeEarlierFiles);

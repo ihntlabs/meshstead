@@ -1,18 +1,19 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Orgs;
-using Meshstead.Web.Auth;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
 
 public static class ListAgentsEndpoint
 {
+    /// <summary>
+    /// The org's agents, by name: an admin sees each one's settings, anyone else its id and name. The caller is the caller
+    /// middleware's (<c>[NotBody] Person caller</c>).
+    /// </summary>
     [WolverineGet("/api/agents")]
-    public static async Task<IReadOnlyList<AgentView>> Get(ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
+    public static async Task<IReadOnlyList<AgentView>> Get([NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var agents = await session.Query<AgentDefinition>()
             .Where(a => a.OrgId == caller.OrgId)
             .OrderBy(a => a.DisplayName)

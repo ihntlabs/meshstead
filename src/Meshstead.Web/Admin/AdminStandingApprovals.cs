@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Meshstead.Orgs;
@@ -24,12 +23,11 @@ public sealed record AdminStandingApprovalView(Guid Id, Guid Owner, string Owner
 
 public static class AdminStandingApprovalsEndpoint
 {
-    /// <summary>Every active standing rule in the org, newest first, with its owner's name.</summary>
+    /// <summary>Every active standing rule in the org, newest first, with its owner's name. The caller is the caller middleware's (<c>[NotBody] Person caller</c>).</summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/standing-approvals")]
-    public static async Task<IReadOnlyList<AdminStandingApprovalView>> Get(ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
+    public static async Task<IReadOnlyList<AdminStandingApprovalView>> Get([NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        var caller = await session.LoadCallerAsync(user, ct);
         var rules = (await session.Query<StandingApprovalRule>().Where(r => r.OrgId == caller.OrgId).ToListAsync(ct))
             .Where(r => r.Active).OrderByDescending(r => r.CreatedAt).ToList();
 
