@@ -244,12 +244,10 @@ public static class Approvals
             SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context, org),
             ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
             ApprovedMode: approvedKey is null ? null : mode,
-            // No step records here, so the reading that fails closed: read. Only skill_manage looks at it, and it asks for approval only
-            // when its turn has read content from outside (skills plan, Ruling 32), so its grant must find that need again to run.
-            // Idiom deviation: a constant, not the turn's fact, because a grant has no step records to read it from and carrying it on
-            // the card would change a stored event's schema for one reader. If a second tool ever reads ReadOutside, carry the fact on
-            // the card the way SeenUrls is carried and drop this constant.
-            ReadOutside: true), longTool: budget is not null);
+            // What the turn had read from outside when it asked, as its card carries it (the grant has no step records to read it from):
+            // skill_manage asks only after outside content and job_manage only without it, and each must find its need again to run. A
+            // card from before it was carried reads as read, the reading that fails closed.
+            ReadOutside: approval.ReadOutside ?? true), longTool: budget is not null);
         return decided;
     }
 
@@ -484,7 +482,8 @@ public static class ToolApprovalNeededHandler
         var builtWithGuest = ToolSends.AudienceHasGuest(ctx, org);
         return new ApprovalRequested(msg.TurnId, msg.Step, msg.CallId, record.Agent, call.Tool, call.ArgumentsJson,
             record.Speaker, msg.Target, [.. ctx.Audience.Select(p => p.Value).Order()], [.. record.SourceTags],
-            msg.Reason, now + settings.ApprovalLifetime, now, builtWithGuest, msg.SeenUrls, msg.TurnKey, msg.StandingKey, msg.StandingLabel, msg.TurnLabel);
+            msg.Reason, now + settings.ApprovalLifetime, now, builtWithGuest, msg.SeenUrls, msg.TurnKey, msg.StandingKey, msg.StandingLabel, msg.TurnLabel,
+            msg.ReadOutside);
     }
 }
 

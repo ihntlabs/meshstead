@@ -42,8 +42,9 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// and "standing-rule"). A key with no mode, or a mode it doesn't know, is refused.
 /// <see cref="ReadOutside"/>: the turn's own steps hold a result of a tool that <see cref="ToolDefinition.BringsOutsideContent"/>, or
 /// the prompt's history holds a job's message that is not the speaker's own instruction (an output post, a notice, or another
-/// person's trigger), so a skill write asks its speaker first (skills plan, Rulings 25 and 32). An approved call's send has no step records and always
-/// says true, the reading that fails closed. A message from before it existed reads it as false: not read.
+/// person's trigger), so a skill write asks its speaker first (skills plan, Rulings 25 and 32) and a job is not made or changed (scheduling
+/// §3). An approved call's send has no step records: it says what the card carries (<see cref="ToolApprovalNeeded.ReadOutside"/>), and true
+/// for a card from before that, the reading that fails closed. A message from before it existed reads it as false: not read.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
@@ -76,11 +77,13 @@ public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string C
 /// "allow for this turn" and "always allow" would cover. A message from before they existed reads them as null, so its card
 /// offers only "approve once" and "don't allow". <see cref="TurnLabel"/> is the need's words for what the turn would cover;
 /// null on a message from before it existed.
+/// <see cref="ReadOutside"/> echoes the call's (<see cref="ExecuteTool.ReadOutside"/>), so the card keeps it and its grant is sent with it;
+/// null on a message from before it existed, which the grant reads as read.
 /// </summary>
 [MessageIdentity("meshstead.tool.approval-needed.v1")]
 public sealed record ToolApprovalNeeded(Guid ThreadId, Guid TurnId, int Step, string CallId, string Reason, string Target,
     List<string>? SeenUrls = null, string? TurnKey = null, string? StandingKey = null, string? StandingLabel = null,
-    string? TurnLabel = null) : IThreadMessage;
+    string? TurnLabel = null, bool? ReadOutside = null) : IThreadMessage;
 
 /// <summary>
 /// Agent → Tools: the turn has ended (completed, failed or passed), so whatever it did to its workspace is done; measure whether

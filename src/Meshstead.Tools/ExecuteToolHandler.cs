@@ -124,8 +124,9 @@ public static class ExecuteToolHandler
             if (!cmd.Approved)
             {
                 if (need is not null)
+                    // What the turn had read from outside goes on the card, so its grant asks the tool the same question.
                     return new ToolApprovalNeeded(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, need.Reason, need.Target.ToString(),
-                        cmd.SeenUrls, need.TurnKey, need.StandingKey, need.StandingLabel, need.TurnLabel);
+                        cmd.SeenUrls, need.TurnKey, need.StandingKey, need.StandingLabel, need.TurnLabel, cmd.ReadOutside);
             }
             else if (need is null || !Scope.TryParse(cmd.ApprovedTarget, out var approved) || approved != need.Target
                      || (cmd.ApprovedKey is { } key && key != KeyOf(need, cmd.ApprovedMode)))
