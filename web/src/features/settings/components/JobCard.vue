@@ -4,6 +4,7 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import type { Job } from '../jobsApi'
+import { lastRunLine, nextRunLine, statePill } from '../jobWords'
 
 /**
  * One job: what it is, when it next runs, what its last run did, and what can be done to it. The server decides what may be done
@@ -18,46 +19,12 @@ const card = useTemplateRef<{ $el: HTMLElement }>('card')
 defineExpose({ focus: () => card.value?.$el.focus() })
 
 const fmt = (n: number) => n.toLocaleString('en-US')
-/** A time in the zone the job's schedule is in, with the zone's name, so "8:00 AM EST" sits beside "Mondays at 8:00 · America/New_York". */
-function when(iso: string) {
-  const options: Intl.DateTimeFormatOptions = { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }
-  try {
-    return new Date(iso).toLocaleString('en-US', { ...options, timeZone: props.job.timeZone })
-  } catch {
-    // A zone this browser does not know: the viewer's own, named, rather than no time at all.
-    return new Date(iso).toLocaleString('en-US', options)
-  }
-}
-
-/** A tick is a minute, so a run within two minutes of its time was on time. */
-const LATE_AFTER = 120
-
-function span(seconds: number) {
-  const minutes = Math.round(seconds / 60)
-  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'}`
-  const hours = Math.round(seconds / 3600)
-  return `${hours} hour${hours === 1 ? '' : 's'}`
-}
-
-const pill = computed(() => {
-  if (props.job.state === 'done') return { label: 'Done', variant: 'secondary' as const }
-  if (props.job.state === 'paused') return { label: 'Paused', variant: 'outline' as const }
-  return props.job.running ? { label: 'Running', variant: 'default' as const } : { label: 'On', variant: 'default' as const }
-})
-
-const OUTCOMES = {
-  posted: 'Posted',
-  'nothing-new': 'Nothing new, so nothing was posted',
-  failed: 'Failed',
-  'over-budget': 'Skipped',
-} as const
+const pill = computed(() => statePill(props.job.state, props.job.running))
 
 /** What the stored last run says, in words; null when it has never run. */
 const last = computed(() => {
   const l = props.job.last
-  if (!l) return null
-  const late = l.lateSeconds >= LATE_AFTER ? ` · ${span(l.lateSeconds)} late` : ''
-  return { line: `${OUTCOMES[l.outcome]} · ${when(l.ranAt)}${late}`, reason: l.reason }
+  return l ? { line: lastRunLine(l, props.job.timeZone), reason: l.reason } : null
 })
 
 /** When it next runs, or what it is waiting for. Null for a job that is done: it has no next run. */
@@ -65,10 +32,7 @@ const next = computed(() => {
   const j = props.job
   if (j.state === 'done') return null
   if (j.state === 'paused') return j.canResume ? "It won't run until it is resumed." : j.resumeRefusal
-  if (j.running) return 'Running now.'
-  if (!j.nextRunAt) return null
-  if (new Date(j.nextRunAt).getTime() > Date.now()) return `Next run: ${when(j.nextRunAt)}`
-  return props.jobsPaused ? `Was due ${when(j.nextRunAt)}. Runs once jobs are turned back on.` : 'Due now.'
+  return nextRunLine(j, props.jobsPaused, Date.now())
 })
 </script>
 

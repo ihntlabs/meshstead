@@ -7,16 +7,35 @@ import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './help
 
 const jobRows = (jobsPaused: boolean) => ({ jobsPaused, dailyTokens: 100_000, jobs: [] })
 
-async function mountPage(rows: unknown, jobsPaused = false, put: Route = { status: 204 }) {
+/** One row of the admin's job table. The server sends no name: there is nothing here to show one from. */
+const adminJob = (over: Record<string, unknown> = {}) => ({
+  id: 'j1',
+  owner: 'p1',
+  ownerName: 'Member A',
+  agent: 'helper',
+  state: 'on',
+  running: false,
+  schedule: 'Mondays at 8:00 · America/New_York',
+  timeZone: 'America/New_York',
+  nextRunAt: '2030-12-02T13:00:00Z',
+  last: { outcome: 'posted', ranAt: '2030-11-25T13:03:00Z', lateSeconds: 180 },
+  tokensToday: 1200,
+  canPause: true,
+  ...over,
+})
+
+async function mountPage(rows: unknown, jobsPaused = false, put: Route = { status: 204 }, adminJobs: unknown[] = []) {
   const stub = stubApi({
     'GET /api/admin/usage': { status: 200, body: rows },
     // The admin's switch for scheduled jobs reads the org's state from the jobs list.
     'GET /api/jobs': { status: 200, body: jobRows(jobsPaused) },
     'PUT /api/admin/jobs-paused': put,
+    // Every job of the org, for the table under the switch.
+    'GET /api/admin/jobs': { status: 200, body: adminJobs },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
-    'GET /api/agents': { status: 200, body: [] },
+    'GET /api/agents': { status: 200, body: [{ id: 'helper', displayName: 'Helper', provider: 'echo', tools: [] }] },
   } satisfies Record<string, Route>)
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -55,6 +74,7 @@ describe('UsagePage', () => {
     stubApi({
       'GET /api/admin/usage': { status: 500, body: { title: 'The counts could not be read.' } },
       'GET /api/jobs': { status: 200, body: jobRows(false) },
+      'GET /api/admin/jobs': { status: 200, body: [] },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
@@ -115,6 +135,7 @@ describe('UsagePage', () => {
     const stub = stubApi({
       'GET /api/admin/usage': { status: 200, body: [] },
       'GET /api/jobs': { status: 500, body: { title: 'The jobs could not be read.' } },
+      'GET /api/admin/jobs': { status: 200, body: [] },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
@@ -135,5 +156,135 @@ describe('UsagePage', () => {
     for (let i = 0; i < 4; i++) await flush()
     attempts = stub.calls.filter((c) => c === 'GET /api/jobs').length
     expect(attempts).toBe(2)
+  })
+  it('the jobs card lists owner, agent, state, schedule, next run, last run and tokens today', async () => {
+    const { wrapper } = await mountPage([], false, { status: 204 }, [
+      adminJob(),
+      adminJob({ id: 'j2', ownerName: 'Member B', state: 'paused', canPause: false, tokensToday: 0, last: null, nextRunAt: null }),
+    ])
+
+    const card = wrapper.get('[data-jobs-table]')
+    expect(card.get('h3, [data-slot=card-title]').text()).toBe('Jobs')
+    expect(card.text()).toContain('What a job does stays with its owner.')
+    expect(card.findAll('thead th').map((c) => c.text())).toEqual(['Owner', 'Agent', 'State', 'Schedule', 'Next run', 'Last run', 'Tokens today'])
+    const first = card.findAll('tbody tr')[0]!.findAll('td').map((c) => c.text())
+    // The last-run line is the owner's card words: outcome, when it ran in the job's zone, how late.
+    expect(first).toEqual([
+      'Member A',
+      'Helper',
+      'On',
+      'Mondays at 8:00 · America/New_York',
+      'Mon, Dec 2, 8:00 AM EST',
+      'Posted · Mon, Nov 25, 8:03 AM EST · 3 minutes late',
+      '1,200',
+    ])
+    const second = card.findAll('tbody tr')[1]!.findAll('td').map((c) => c.text())
+    expect(second.slice(0, 3)).toEqual(['Member B', 'Helper', 'Paused'])
+    expect(second[4]).toBe('—')
+    expect(second[5]).toBe("It hasn't run yet.")
+  })
+
+  it('a job with a run under way says so', async () => {
+    const { wrapper } = await mountPage([], false, { status: 204 }, [adminJob({ running: true })])
+
+    const cells = wrapper.get('[data-job-row="j1"]').findAll('td').map((c) => c.text())
+    expect(cells[2]).toBe('Running')
+    expect(cells[4]).toBe('Running now.')
+  })
+
+  it('it has no column for a job\'s name', async () => {
+    const { wrapper } = await mountPage([], false, { status: 204 }, [adminJob({ name: 'NAMEMARK', instruction: 'INSTRUCTIONMARK' })])
+
+    const headers = wrapper.get('[data-jobs-table]').findAll('thead th').map((c) => c.text())
+    expect(headers).not.toContain('Name')
+    expect(headers).not.toContain('Job')
+    // Whatever else a response carried, the table shows only its columns.
+    expect(wrapper.get('[data-jobs-table]').text()).not.toContain('NAMEMARK')
+    expect(wrapper.get('[data-jobs-table]').text()).not.toContain('INSTRUCTIONMARK')
+  })
+
+  it('it says so when there are no jobs', async () => {
+    const { wrapper } = await mountPage([])
+
+    const card = wrapper.get('[data-jobs-table]')
+    expect(card.text()).toContain('No jobs yet.')
+    expect(card.text()).toContain('When someone sets up a scheduled job, it is listed here.')
+    expect(card.find('table').exists()).toBe(false)
+  })
+
+  it('a failed read of the jobs says so and offers to try again', async () => {
+    const routes: Record<string, Route> = {
+      'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/jobs': { status: 200, body: jobRows(false) },
+      'GET /api/admin/jobs': { status: 500, body: { title: 'Broke.' } },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    }
+    const stub = stubApi(routes)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-jobs-error]').text()).toContain('The jobs could not be loaded.')
+    expect(wrapper.find('[data-jobs-switch]').exists()).toBe(true)
+    // The stub reads its table on every call: the second read succeeds.
+    routes['GET /api/admin/jobs'] = { status: 200, body: [adminJob()] }
+    await wrapper.get('[data-jobs-error] button').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(stub.calls.filter((c) => c === 'GET /api/admin/jobs')).toHaveLength(2)
+    expect(wrapper.find('[data-jobs-error]').exists()).toBe(false)
+    expect(wrapper.find('[data-job-row="j1"]').exists()).toBe(true)
+  })
+
+  it('turning the switch reads the jobs table again', async () => {
+    const { wrapper, calls } = await mountPage([], false, { status: 204 }, [adminJob()])
+
+    await wrapper.get('[data-jobs-switch] button[role=checkbox]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(calls.filter((c) => c === 'GET /api/admin/jobs')).toHaveLength(2)
+  })
+  it('a next run that has passed is worded as the owner\'s page words it, under both states of the switch', async () => {
+    const past = adminJob({ nextRunAt: '2020-01-06T13:00:00Z' })
+
+    const off = await mountPage([], false, { status: 204 }, [past])
+    expect(off.wrapper.get('[data-job-row="j1"] [data-next]').text()).toBe('Due now.')
+    off.wrapper.unmount()
+
+    const on = await mountPage([], true, { status: 204 }, [past])
+    expect(on.wrapper.get('[data-job-row="j1"] [data-next]').text()).toBe('Was due Mon, Jan 6, 8:00 AM EST. Runs once jobs are turned back on.')
+    // A time that is still to come is only the time: the column is headed "Next run".
+    on.wrapper.unmount()
+    const coming = await mountPage([], true, { status: 204 }, [adminJob()])
+    expect(coming.wrapper.get('[data-job-row="j1"] [data-next]').text()).toBe('Mon, Dec 2, 8:00 AM EST')
+  })
+
+  it('a failed re-read of the jobs says so and leaves the older list on screen', async () => {
+    const routes: Record<string, Route> = {
+      'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/jobs': { status: 200, body: jobRows(false) },
+      'GET /api/admin/jobs': { status: 200, body: [adminJob()] },
+      'PUT /api/admin/jobs-paused': { status: 204 },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    }
+    stubApi(routes)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+    expect(wrapper.find('[data-jobs-error]').exists()).toBe(false)
+
+    // Turning the switch re-reads the table; that read fails.
+    routes['GET /api/admin/jobs'] = { status: 500, body: { title: 'Broke.' } }
+    await wrapper.get('[data-jobs-switch] button[role=checkbox]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-jobs-error]').text()).toContain('The jobs could not be loaded.')
+    expect(wrapper.find('[data-job-row="j1"]').exists()).toBe(true)
   })
 })

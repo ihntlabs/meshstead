@@ -73,6 +73,8 @@ export const keys = {
     root: () => ['jobs'] as const,
     /** The signed-in person's own jobs, with the org's switch and the day's token budget. */
     mine: () => ['jobs', 'mine'] as const,
+    /** Every job in the org, for an admin's table. Under `root`, so the org's switch and a pause refresh it. */
+    admin: () => ['jobs', 'admin'] as const,
   },
   lifecycle: {
     /** Every lifecycle query. Invalidate this when a chat or room is deleted, archived, or otherwise changed. */
