@@ -382,6 +382,7 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Put.Json(new[] { w.Admin, w.MemberB }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
 
         (await ReadAsync(w.MemberA)).ShouldBeEmpty("A has left the room: neither the message to A, nor the one shared with A, nor the room's");
+        (await ReadAsync(w.MemberA, w.MemberB)).ShouldNotContain(shared, "the whole audience must be in the room: B is, A no longer is");
         (await ReadAsync(w.MemberB)).ShouldBe([.. new[] { shared, roomWide }.Order()], "control: B, still in it, reads B's and the room's");
     }
 

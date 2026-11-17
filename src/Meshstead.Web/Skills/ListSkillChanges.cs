@@ -5,6 +5,7 @@ using Meshstead.Rooms;
 using Meshstead.Skills;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine.Attributes;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -44,6 +45,10 @@ public static class ListSkillChangesEndpoint
     /// The changes of the days asked for, newest first; the skills ready to share and those that stay; and how much is unread, whatever
     /// the days.
     /// </summary>
+    // A read: the optional [Entity] load of the agent would otherwise make the chain transactional (AutoApplyTransactions treats it as a
+    // persistence dependency), so it would commit its session and flush the outbox (skill wolverine-http-fundamentals, "QUERY and
+    // transactional middleware": a read made transactional is "a footgun to avoid").
+    [NonTransactional]
     [WolverineGet("/api/agents/{agentId}/skills/changes")]
     public static SkillChangesView Get([NotBody] RecentSkillChanges recent, [NotBody] AuthorNames names, [NotBody] Person caller) =>
         SkillViews.Changes(recent.Digest, recent.SeenAt, names, caller, recent.Since);
