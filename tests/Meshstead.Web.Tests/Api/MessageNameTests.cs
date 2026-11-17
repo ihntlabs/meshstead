@@ -29,6 +29,7 @@ public class MessageNameTests
     [InlineData(typeof(ClaimJob), "meshstead.job.claim.v1")]
     [InlineData(typeof(RunJob), "meshstead.job.run.v1")]
     [InlineData(typeof(JobRunEnded), "meshstead.job.run-ended.v1")]
+    [InlineData(typeof(JobPausedByAdmin), "meshstead.job.paused-by-admin.v1")]
     [InlineData(typeof(RunCheck), "meshstead.job.run-check.v1")]
     [InlineData(typeof(CheckDone), "meshstead.job.check-done.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.DeleteRoom), "meshstead.room.delete.v1")]

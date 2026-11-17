@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import UsagePage from '@/features/admin/pages/UsagePage.vue'
-import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 const jobRows = (jobsPaused: boolean) => ({ jobsPaused, dailyTokens: 100_000, jobs: [] })
 
@@ -24,7 +24,7 @@ const adminJob = (over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
-async function mountPage(rows: unknown, jobsPaused = false, put: Route = { status: 204 }, adminJobs: unknown[] = []) {
+async function mountPage(rows: unknown, jobsPaused = false, put: Route = { status: 204 }, adminJobs: unknown[] = [], extra: Record<string, Route> = {}) {
   const stub = stubApi({
     'GET /api/admin/usage': { status: 200, body: rows },
     // The admin's switch for scheduled jobs reads the org's state from the jobs list.
@@ -36,12 +36,19 @@ async function mountPage(rows: unknown, jobsPaused = false, put: Route = { statu
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [{ id: 'helper', displayName: 'Helper', provider: 'echo', tools: [] }] },
+    ...extra,
   } satisfies Record<string, Route>)
   const pinia = createPinia()
   setActivePinia(pinia)
   const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, ...stub }
+}
+
+/** Clicks the Pause button of the row for job `id`, and lets what it set going settle. */
+async function pauseRow(wrapper: Awaited<ReturnType<typeof mountPage>>['wrapper'], id: string) {
+  await wrapper.get(`[data-job-row="${id}"] [data-pause]`).trigger('click')
+  for (let i = 0; i < 4; i++) await flush()
 }
 
 describe('UsagePage', () => {
@@ -166,7 +173,7 @@ describe('UsagePage', () => {
     const card = wrapper.get('[data-jobs-table]')
     expect(card.get('h3, [data-slot=card-title]').text()).toBe('Jobs')
     expect(card.text()).toContain('What a job does stays with its owner.')
-    expect(card.findAll('thead th').map((c) => c.text())).toEqual(['Owner', 'Agent', 'State', 'Schedule', 'Next run', 'Last run', 'Tokens today'])
+    expect(card.findAll('thead th').map((c) => c.text())).toEqual(['Owner', 'Agent', 'State', 'Schedule', 'Next run', 'Last run', 'Tokens today', 'Pause'])
     const first = card.findAll('tbody tr')[0]!.findAll('td').map((c) => c.text())
     // The last-run line is the owner's card words: outcome, when it ran in the job's zone, how late.
     expect(first).toEqual([
@@ -177,6 +184,7 @@ describe('UsagePage', () => {
       'Mon, Dec 2, 8:00 AM EST',
       'Posted · Mon, Nov 25, 8:03 AM EST · 3 minutes late',
       '1,200',
+      'Pause',
     ])
     const second = card.findAll('tbody tr')[1]!.findAll('td').map((c) => c.text())
     expect(second.slice(0, 3)).toEqual(['Member B', 'Helper', 'Paused'])
@@ -286,5 +294,92 @@ describe('UsagePage', () => {
 
     expect(wrapper.get('[data-jobs-error]').text()).toContain('The jobs could not be loaded.')
     expect(wrapper.find('[data-job-row="j1"]').exists()).toBe(true)
+  })
+
+  it('pause sends the row\'s id and refreshes the list', async () => {
+    const success = vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const { wrapper, calls } = await mountPage([], false, { status: 204 }, [adminJob(), adminJob({ id: 'j2', ownerName: 'Member B' })], {
+      'POST /api/admin/jobs/j2/pause': { status: 204 },
+    })
+
+    const button = wrapper.get('[data-job-row="j2"] [data-pause]')
+    expect(button.text()).toBe('Pause')
+    expect(button.attributes('aria-label')).toBe('Pause this job of Member B')
+    await pauseRow(wrapper, 'j2')
+
+    expect(calls.filter((c) => c.startsWith('POST'))).toEqual(['POST /api/admin/jobs/j2/pause'])
+    expect(success).toHaveBeenCalledWith('Paused.')
+    expect(calls.filter((c) => c === 'GET /api/admin/jobs')).toHaveLength(2)
+  })
+
+  it('a pause that is under way disables the pause buttons until it is answered', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const { calls, release } = stubApiDeferred({
+      'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/jobs': { status: 200, body: jobRows(false) },
+      'GET /api/admin/jobs': { status: 200, body: [adminJob(), adminJob({ id: 'j2', ownerName: 'Member B' })] },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    }, 'POST /api/admin/jobs/j1/pause')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+    expect(wrapper.get('[data-job-row="j1"] [data-pause]').attributes('disabled')).toBeUndefined()
+
+    await pauseRow(wrapper, 'j1')
+    expect(calls).toContain('POST /api/admin/jobs/j1/pause')
+    expect(wrapper.get('[data-job-row="j1"] [data-pause]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-job-row="j2"] [data-pause]').attributes('disabled')).toBeDefined()
+
+    release({ status: 204 })
+    for (let i = 0; i < 4; i++) await flush()
+    expect(wrapper.get('[data-job-row="j1"] [data-pause]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('a long owner name is cut short, with all of it in its title', async () => {
+    const long = 'Member B with a much longer display name than fits'
+    const { wrapper } = await mountPage([], false, { status: 204 }, [adminJob({ ownerName: long })])
+
+    const owner = wrapper.get('[data-job-row="j1"] [data-owner]')
+    expect(owner.attributes('title')).toBe(long)
+    expect(owner.classes()).toContain('truncate')
+  })
+
+  it('a paused or done job offers no pause', async () => {
+    const { wrapper } = await mountPage([], false, { status: 204 }, [
+      adminJob(),
+      adminJob({ id: 'paused', state: 'paused', canPause: false }),
+      adminJob({ id: 'done', state: 'done', canPause: false, nextRunAt: null }),
+    ])
+
+    expect(wrapper.find('[data-job-row="j1"] [data-pause]').exists()).toBe(true)
+    expect(wrapper.find('[data-job-row="paused"] [data-pause]').exists()).toBe(false)
+    expect(wrapper.find('[data-job-row="done"] [data-pause]').exists()).toBe(false)
+  })
+
+  it('a pause answered 409 says so and refreshes', async () => {
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const { wrapper, calls } = await mountPage([], false, { status: 204 }, [adminJob()], {
+      'POST /api/admin/jobs/j1/pause': { status: 409, body: { title: 'Conflict', status: 409, detail: 'This changed while it was being saved. Reload and try again.' } },
+    })
+
+    await pauseRow(wrapper, 'j1')
+
+    expect(error).toHaveBeenCalledWith("It couldn't be paused just now: it may have just started a run, or already be paused. The list now shows where it stands.")
+    expect(calls.filter((c) => c === 'GET /api/admin/jobs')).toHaveLength(2)
+  })
+
+  it('a pause answered 404 says so and refreshes', async () => {
+    const error = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const { wrapper, calls } = await mountPage([], false, { status: 204 }, [adminJob()], {
+      'POST /api/admin/jobs/j1/pause': { status: 404, body: { title: 'Not Found', status: 404 } },
+    })
+
+    await pauseRow(wrapper, 'j1')
+
+    expect(error).toHaveBeenCalledWith('That job is no longer there. The list has been updated.')
+    expect(calls.filter((c) => c === 'GET /api/admin/jobs')).toHaveLength(2)
   })
 })

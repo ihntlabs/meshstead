@@ -13,7 +13,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Badge } from '@/shared/ui/badge'
 import { lastRunLine, nextRunLine, statePill } from '@/features/settings/jobWords'
-import { type AdminJob, listAdminJobs, listAgents, listUsage, type UsageRow } from '../api'
+import { type AdminJob, listAdminJobs, listAgents, listUsage, pauseAdminJob, type UsageRow } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
 // The server's answer. When a refetch fails, the stale table stays and the error line above it says why.
@@ -40,6 +40,21 @@ const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents 
 const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === id)?.displayName ?? id
 /** What the next-run column says, in the owner's Jobs page's own words (`jobWords.ts`); a dash for a job that is paused or done. */
 const nextRun = (j: AdminJob) => (j.state === 'on' ? nextRunLine(j, jobsPaused.value, Date.now(), false) : null) ?? '—'
+
+// Pause one job. No confirm: a pause only narrows, and its owner can undo it. Whatever the answer, the list is read again so the row
+// shows what is true now; a refusal is most likely a run claimed in the same moment, or a job already paused or gone. The success says
+// only "Paused.": whether the owner was told (not for the admin's own job, nor when the owner has left their private chat) is the
+// server's to know, not this page's.
+const pause = useMutation({
+  mutationFn: (j: AdminJob) => pauseAdminJob(j.id),
+  onSuccess: () => toast.success('Paused.'),
+  onError: (e) => {
+    if (e instanceof ApiError && e.status === 409) toast.error("It couldn't be paused just now: it may have just started a run, or already be paused. The list now shows where it stands.")
+    else if (e instanceof ApiError && e.status === 404) toast.error('That job is no longer there. The list has been updated.')
+    else toast.error(e instanceof ApiError ? e.message : 'It could not be paused.')
+  },
+  onSettled: () => queryClient.invalidateQueries({ queryKey: keys.jobs.root() }),
+})
 
 const error = computed(() => (usage.error.value ? (usage.error.value instanceof ApiError ? usage.error.value.message : 'It could not be loaded.') : null))
 
@@ -99,24 +114,39 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
           <table class="w-full min-w-[38rem] border-collapse text-sm tabular-nums">
             <thead>
               <tr class="border-b bg-muted/60 text-left text-muted-foreground">
-                <th scope="col" class="px-3 py-2.5 font-semibold">Owner</th>
-                <th scope="col" class="px-3 py-2.5 font-semibold">Agent</th>
-                <th scope="col" class="px-3 py-2.5 font-semibold">State</th>
-                <th scope="col" class="px-3 py-2.5 font-semibold">Schedule</th>
-                <th scope="col" class="px-3 py-2.5 font-semibold">Next run</th>
-                <th scope="col" class="px-3 py-2.5 font-semibold">Last run</th>
-                <th scope="col" class="px-3 py-2.5 text-right font-semibold">Tokens today</th>
+                <th scope="col" class="px-2 py-2.5 font-semibold">Owner</th>
+                <th scope="col" class="px-2 py-2.5 font-semibold">Agent</th>
+                <th scope="col" class="px-2 py-2.5 font-semibold">State</th>
+                <th scope="col" class="px-2 py-2.5 font-semibold">Schedule</th>
+                <th scope="col" class="px-2 py-2.5 font-semibold">Next run</th>
+                <th scope="col" class="px-2 py-2.5 font-semibold">Last run</th>
+                <th scope="col" class="px-2 py-2.5 text-right font-semibold">Tokens today</th>
+                <th scope="col" class="px-2 py-2.5 text-right font-semibold">Pause</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="j in jobs.data.value" :key="j.id" :data-job-row="j.id" class="border-b transition-colors hover:bg-muted/40">
-                <td class="px-3 py-2.5 font-semibold whitespace-nowrap">{{ j.ownerName }}</td>
-                <td class="px-3 py-2.5">{{ agentName(j.agent) }}</td>
-                <td class="px-3 py-2.5"><Badge data-pill :variant="statePill(j.state, j.running).variant">{{ statePill(j.state, j.running).label }}</Badge></td>
-                <td class="px-3 py-2.5">{{ j.schedule }}</td>
-                <td data-next class="px-3 py-2.5">{{ nextRun(j) }}</td>
-                <td data-last class="px-3 py-2.5 text-muted-foreground">{{ j.last ? lastRunLine(j.last, j.timeZone) : "It hasn't run yet." }}</td>
-                <td class="px-3 py-2.5 text-right">{{ fmt(j.tokensToday) }}</td>
+                <!-- A long name is cut short (all of it in the title), so the columns after it still fit at 1280 px. -->
+                <td class="px-2 py-2.5 font-semibold"><span data-owner class="block max-w-[5.5rem] truncate" :title="j.ownerName">{{ j.ownerName }}</span></td>
+                <td class="px-2 py-2.5">{{ agentName(j.agent) }}</td>
+                <td class="px-2 py-2.5"><Badge data-pill :variant="statePill(j.state, j.running).variant">{{ statePill(j.state, j.running).label }}</Badge></td>
+                <td class="px-2 py-2.5">{{ j.schedule }}</td>
+                <td data-next class="px-2 py-2.5">{{ nextRun(j) }}</td>
+                <td data-last class="px-2 py-2.5 text-muted-foreground">{{ j.last ? lastRunLine(j.last, j.timeZone) : "It hasn't run yet." }}</td>
+                <td class="px-2 py-2.5 text-right">{{ fmt(j.tokensToday) }}</td>
+                <td class="px-2 py-2 text-right">
+                  <Button
+                    v-if="j.canPause"
+                    data-pause
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    class="min-h-9 pointer-coarse:min-h-11"
+                    :disabled="pause.isPending.value"
+                    :aria-label="`Pause this job of ${j.ownerName}`"
+                    @click="pause.mutate(j)"
+                  >Pause</Button>
+                </td>
               </tr>
             </tbody>
           </table>

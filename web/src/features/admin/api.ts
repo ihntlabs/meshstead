@@ -50,6 +50,8 @@ export type AdminJob = {
 }
 /** Every job in the org, most tokens today first. */
 export const listAdminJobs = () => api<AdminJob[]>('/api/admin/jobs')
+/** Pauses one job of anyone's in the org (204). Its owner is told, and can turn it back on. 404 when it is gone; 409 when it is not on. */
+export const pauseAdminJob = (jobId: string) => api(`/api/admin/jobs/${encodeURIComponent(jobId)}/pause`, { method: 'POST' })
 
 /** A starter soul template: its picker lines and the soul text it fills into the persona field. */
 export type SoulTemplate = { id: string; title: string; summary: string; suggestedTools: string[]; soul: string }

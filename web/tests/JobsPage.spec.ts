@@ -188,6 +188,20 @@ describe('JobsPage', () => {
     expect(wrapper.findAll('[data-job]')).toHaveLength(0)
   })
 
+  it('a job paused by an admin says so and offers resume', async () => {
+    const { wrapper, calls } = await mountPage(
+      rows([job({ state: 'paused', pausedWhy: 'Paused by an admin.', canPause: false, canResume: true, canRunNow: false })]),
+      { 'POST /api/jobs/j1/resume': { status: 204 } },
+    )
+
+    expect(rowOf(wrapper, 'j1').get('[data-paused-why]').text()).toBe('Paused by an admin.')
+    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Edit in chat', 'Delete'])
+    await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Resume')!.trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(calls.filter((c) => c.startsWith('POST'))).toEqual(['POST /api/jobs/j1/resume'])
+  })
+
   it('pause_resume_and_run_now_call_their_routes_and_read_the_list_again', async () => {
     const { wrapper, calls } = await mountPage(
       rows([job({ id: 'on', name: 'A on' }), job({ id: 'off', name: 'B off', state: 'paused', canPause: false, canResume: true, canRunNow: false })]),

@@ -25,6 +25,18 @@ public static class JobStore
     }
 
     /// <summary>
+    /// The job, only when it is in <paramref name="org"/>; else null. No owner check: for an admin's pause of one job only
+    /// (<c>POST /api/admin/jobs/{jobId}/pause</c>), which acts on any job of the admin's org and can do nothing else to it. Every other
+    /// route or tool that takes a job id a person gave goes through <see cref="OwnedAsync"/>, so the id on an admin's screen opens
+    /// nothing more.
+    /// </summary>
+    public static async Task<Job?> InOrgAsync(IQuerySession session, Guid id, Guid org, CancellationToken ct)
+    {
+        var job = await session.LoadAsync<Job>(id, ct);
+        return job is not null && job.OrgId == org ? job : null;
+    }
+
+    /// <summary>
     /// Every job in the org, in no particular order. For an admin's view of the org's jobs only (<c>GET /api/admin/jobs</c>, which
     /// shows each job's operating facts and none of its content); a person's own request goes through <see cref="OwnedAsync"/> or
     /// <see cref="MineAsync"/>. It reads the org's jobs whole, as the org's own size allows: there is no index on the org for it.

@@ -1,6 +1,10 @@
 using System.Text.Json;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
+using Marten.Services;
+using Meshstead.Rooms;
+using Wolverine;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -294,5 +298,497 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         }
         var anonymous = await f.Host.Scenario(s => { s.Get.Url("/api/admin/jobs"); s.StatusCodeShouldBe(401); });
         (await anonymous.ReadAsTextAsync()).ShouldNotContain("NAMEMARK");
+    }
+
+    // ---------------------------------------------------------------- The pause (Task 7)
+
+    /// <summary>Saturday before <see cref="MondayAt8NewYork"/>: the weekly job is on and not yet due.</summary>
+    private static readonly DateTimeOffset Saturday = MondayAt8NewYork.AddDays(-2);
+
+    private const string RepeatingNotice = "An admin paused Weekly summary. It won't run until it's resumed, which can be done on the Jobs page.";
+    private const string OnceNotice =
+        "An admin paused Reminder. It can be resumed on the Jobs page. If its time passes while it is paused, it won't run; a new one can be made instead.";
+
+    private sealed record Paused(int Status, string Body, string? ContentType, ITrackedSession Tracked);
+
+    /// <summary>The admin's pause of <paramref name="jobId"/>, as <paramref name="person"/>, waiting for everything it set going (the notice).</summary>
+    private async Task<Paused> PauseAsync(Guid person, Guid jobId, bool exceptionsExpected = false)
+    {
+        (int Status, string Body, string? Type) reply = (0, "", null);
+        var tracking = f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout);
+        if (exceptionsExpected) tracking = tracking.DoNotAssertOnExceptionsDetected();
+        var tracked = await tracking.ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+        {
+            var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Post.Url($"/api/admin/jobs/{jobId}/pause"); s.IgnoreStatusCode(); });
+            reply = (r.Context.Response.StatusCode, await r.ReadAsTextAsync(), r.Context.Response.ContentType);
+        }));
+        return new Paused(reply.Status, reply.Body, reply.Type, tracked);
+    }
+
+    private async Task<ITrackedSession> InvokeAsync(object message) =>
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(message);
+
+    /// <summary>Every message stored anywhere, of any author.</summary>
+    private async Task<List<MessageRecord>> AllMessagesAsync()
+    {
+        await using var q = f.Query();
+        return [.. await q.Query<MessageRecord>().ToListAsync()];
+    }
+
+    private async Task<List<MessageRecord>> JobMessagesAsync() => [.. (await AllMessagesAsync()).Where(m => m.AuthorKind == AuthorKind.Job)];
+
+    private async Task<List<OrgAudit>> AuditAsync(Guid org)
+    {
+        await using var q = f.Query();
+        return [.. await q.Query<OrgAudit>().Where(a => a.OrgId == org).ToListAsync()];
+    }
+
+    private async Task<Room> RoomAsync(Guid id)
+    {
+        await using var q = f.Query();
+        return (await q.LoadAsync<Room>(id)).ShouldNotBeNull();
+    }
+
+    private async Task ChangeRoomAsync(Guid id, Action<Room> change)
+    {
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        var room = (await session.LoadAsync<Room>(id)).ShouldNotBeNull();
+        change(room);
+        session.Store(room);
+        await session.SaveChangesAsync();
+    }
+
+    /// <summary>Member A's one-time job "Reminder", due at <paramref name="at"/>.</summary>
+    private static Job Once(SkillWorld w, DateTimeOffset at) => new()
+    {
+        Id = Guid.NewGuid(), OrgId = w.Org, Owner = w.MemberA, Agent = SkillWorld.Agent, Name = "Reminder",
+        Schedule = new JobSchedule(null, at), TimeZone = "America/New_York", Instruction = "Remind me.",
+        State = JobState.On, NextRunAt = at,
+    };
+
+    /// <summary>
+    /// The admin pauses member A's job: 204 with no body; the job is paused by the admin with the fixed sentence; member A's Briefs chat
+    /// gets one notice (a job's notice, scoped to the room, with the job as its author); one audit row says who, whose and which job.
+    /// </summary>
+    [Fact]
+    public async Task an_admin_pauses_a_members_job_and_its_owner_is_told()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var job = JobTestData.Weekly(w);
+        await f.InsertJobsAsync(job);
+
+        var paused = await PauseAsync(w.Admin, job.Id);
+
+        (paused.Status, paused.Body).ShouldBe((204, ""));
+        var after = await f.JobAsync(job.Id);
+        (after.State, after.PausedBy, after.PausedWhy).ShouldBe((JobState.Paused, (Guid?)w.Admin, (string?)"Paused by an admin."));
+        after.NextRunAt.ShouldBe(MondayAt8NewYork, "a pause keeps the schedule");
+
+        var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull("the notice made the owner's Briefs chat");
+        var notice = (await JobMessagesAsync()).ShouldHaveSingleItem();
+        (notice.ThreadId, notice.RoomId, notice.OrgId, notice.AuthorId).ShouldBe((briefs, w.PrivateA, w.Org, job.Id.ToString()));
+        notice.Job.ShouldNotBeNull().Part.ShouldBe(JobPart.Notice);
+        notice.Job.ActsFor.ShouldBe(w.MemberA);
+        notice.Scope.ShouldBe(Scope.Room(new RoomId(w.PrivateA)).ToString());
+        notice.Text.ShouldBe(RepeatingNotice);
+        notice.Id.ShouldBe(JobIds.AdminPauseNoticeId(job.Id, paused.Tracked.Sent.SingleMessage<JobPausedByAdmin>().At));
+
+        var audit = (await AuditAsync(w.Org)).ShouldHaveSingleItem();
+        (audit.Kind, audit.Actor, audit.Subject, audit.JobId).ShouldBe((OrgAuditKind.JobPaused, w.Admin, (Guid?)w.MemberA, (Guid?)job.Id));
+        audit.At.ShouldBe(paused.Tracked.Sent.SingleMessage<JobPausedByAdmin>().At, "the audit row and the notice are of one pause");
+    }
+
+    /// <summary>A repeating job's notice says it waits to be resumed; a one-time job's says that once its time passes it will not run.</summary>
+    [Theory]
+    [InlineData("repeating")]
+    [InlineData("one-time")]
+    public async Task the_notice_is_worded_by_the_kind_of_job(string kind)
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var job = kind == "repeating" ? JobTestData.Weekly(w) : Once(w, MondayAt8NewYork);
+        await f.InsertJobsAsync(job);
+
+        (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204);
+
+        (await JobMessagesAsync()).ShouldHaveSingleItem().Text.ShouldBe(kind == "repeating" ? RepeatingNotice : OnceNotice);
+    }
+
+    /// <summary>
+    /// The notice goes into the owner's private room with the job's agent and nowhere else: into the Briefs chat it already has, or, with
+    /// none, into a new one there. No other room of the org gets a message.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task the_notice_goes_to_the_owners_briefs_chat_and_nowhere_else(bool hasBriefs)
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        Guid? existing = null;
+        if (hasBriefs)
+        {
+            var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA, "Briefs & alerts");
+            await ChangeRoomAsync(w.PrivateA, r => r.BriefsThreadId = thread);
+            existing = thread;
+        }
+        var job = JobTestData.Weekly(w);
+        await f.InsertJobsAsync(job);
+        var before = (await AllMessagesAsync()).Select(m => m.Id).ToHashSet();
+
+        (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204);
+
+        var added = (await AllMessagesAsync()).Where(m => !before.Contains(m.Id)).ToList();
+        var notice = added.ShouldHaveSingleItem("one message, anywhere in the org");
+        notice.RoomId.ShouldBe(w.PrivateA);
+        var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
+        notice.ThreadId.ShouldBe(briefs);
+        if (existing is { } open) briefs.ShouldBe(open, "the Briefs chat it already had");
+    }
+
+    /// <summary>
+    /// The owner is no longer in their private room with the agent (straight into the store): the pause and its audit row still happen,
+    /// and nothing is posted anywhere (a notice goes only where a job may post, JobRuns.WhyPause).
+    /// </summary>
+    [Fact]
+    public async Task a_pause_when_the_owner_has_left_their_private_chat_posts_nothing()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        await ChangeRoomAsync(w.PrivateA, r => r.People.Remove(w.MemberA));
+        var job = JobTestData.Weekly(w);
+        await f.InsertJobsAsync(job);
+        var before = (await AllMessagesAsync()).Count;
+
+        var paused = await PauseAsync(w.Admin, job.Id);
+
+        paused.Status.ShouldBe(204);
+        paused.Tracked.Sent.MessagesOf<JobPausedByAdmin>().ShouldHaveSingleItem("control: the owner was to be told");
+        (await f.JobAsync(job.Id)).State.ShouldBe(JobState.Paused);
+        (await AuditAsync(w.Org)).ShouldHaveSingleItem().Kind.ShouldBe(OrgAuditKind.JobPaused);
+        (await AllMessagesAsync()).Count.ShouldBe(before, "no message anywhere");
+        (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldBeNull("no Briefs chat was made");
+    }
+
+    /// <summary>
+    /// The pause loses its version check: a claim of the job commits first (held until the pause has loaded the job and reached its own
+    /// commit). The answer is the app's 409 for a lost check; the job is as the claim left it; there is no audit row and no notice, because
+    /// the audit row and the message are in the pause's one commit.
+    /// </summary>
+    [Fact]
+    public async Task a_pause_that_loses_the_version_check_changes_nothing()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(MondayAt8NewYork.AddSeconds(5));
+        var job = JobTestData.Weekly(w);
+        await f.InsertJobsAsync(job);
+
+        f.JobSaveGate.Arm();
+        await using var claim = f.Host.DocumentStore().LightweightSession();
+        var claimed = (await claim.LoadAsync<Job>(job.Id)).ShouldNotBeNull();
+        var run = JobChanges.TakeDue(claimed, MondayAt8NewYork.AddSeconds(5));
+        claim.Store(claimed);
+        var claiming = claim.SaveChangesAsync();
+        await f.JobSaveGate.FirstHeld;
+
+        var paused = await PauseAsync(w.Admin, job.Id, exceptionsExpected: true);
+        await claiming;
+
+        f.JobSaveGate.Held.ShouldBe(2, "the pause loaded the job before the claim committed");
+        (paused.Status, paused.ContentType).ShouldBe((409, "application/problem+json"), paused.Body);
+        JsonDocument.Parse(paused.Body).RootElement.GetProperty("detail").GetString().ShouldBe(Refusals.ConcurrencyConflictDetail);
+        var after = await f.JobAsync(job.Id);
+        (after.State, after.PausedBy, after.PausedWhy, after.Run).ShouldBe((JobState.On, (Guid?)null, (string?)null, (JobRun?)run));
+        (await AuditAsync(w.Org)).ShouldBeEmpty();
+        paused.Tracked.Sent.MessagesOf<JobPausedByAdmin>().ShouldBeEmpty();
+        (await JobMessagesAsync()).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// An id that names no job and another org's job are each the fixed 404, byte for byte the same; a job that is not on is a 409 with
+    /// JobChanges' sentence; a member is 403 by the admin policy. None changes a job or leaves an audit row. The admin's pause of an on job
+    /// is the control.
+    /// </summary>
+    [Fact]
+    public async Task an_admin_pause_says_nothing_about_a_job_it_cannot_name()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var elsewhere = JobTestData.Weekly(w);
+        elsewhere.OrgId = Guid.NewGuid();
+        elsewhere.Owner = Guid.NewGuid();
+        var off = JobTestData.Weekly(w);
+        off.State = JobState.Paused;
+        off.PausedBy = w.MemberA;
+        off.PausedWhy = "Paused on the Jobs page.";
+        var on = JobTestData.Weekly(w);
+        await f.InsertJobsAsync(elsewhere, off, on);
+        var before = await f.AllJobsAsync();
+
+        foreach (var (row, id) in new[] { ("no such job", Guid.NewGuid()), ("another org's job", elsewhere.Id) })
+        {
+            var reply = await PauseAsync(w.Admin, id);
+            (reply.Status, reply.Body).ShouldBe((404, ProblemBodies.NotFound), row);
+            reply.ContentType.ShouldNotBeNull().ShouldStartWith(ProblemBodies.ContentType);
+        }
+        var notOn = await PauseAsync(w.Admin, off.Id);
+        notOn.Status.ShouldBe(409, notOn.Body);
+        JsonDocument.Parse(notOn.Body).RootElement.GetProperty("title").GetString().ShouldBe("The job isn't on.");
+        (await PauseAsync(w.MemberB, on.Id)).Status.ShouldBe(403, "a member");
+
+        foreach (var (was, now) in before.Zip(await f.AllJobsAsync()))
+            (now.Id, now.State, now.Version).ShouldBe((was.Id, was.State, was.Version));
+        (await AuditAsync(w.Org)).ShouldBeEmpty();
+        (await AuditAsync(elsewhere.OrgId)).ShouldBeEmpty();
+        (await JobMessagesAsync()).ShouldBeEmpty();
+
+        // Control: the job that is on is paused.
+        (await PauseAsync(w.Admin, on.Id)).Status.ShouldBe(204);
+    }
+
+    /// <summary>An admin who pauses their own job is not told about it; the audit row is still written.</summary>
+    [Fact]
+    public async Task an_admin_pausing_their_own_job_posts_no_notice()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var mine = Owned(JobTestData.Weekly(w), w.Admin);
+        await f.InsertJobsAsync(mine);
+
+        var paused = await PauseAsync(w.Admin, mine.Id);
+
+        paused.Status.ShouldBe(204);
+        var after = await f.JobAsync(mine.Id);
+        (after.State, after.PausedBy, after.PausedWhy).ShouldBe((JobState.Paused, (Guid?)w.Admin, (string?)"Paused by an admin."));
+        var audit = (await AuditAsync(w.Org)).ShouldHaveSingleItem();
+        (audit.Kind, audit.Actor, audit.Subject, audit.JobId).ShouldBe((OrgAuditKind.JobPaused, w.Admin, (Guid?)w.Admin, (Guid?)mine.Id));
+        paused.Tracked.Sent.MessagesOf<JobPausedByAdmin>().ShouldBeEmpty();
+        (await JobMessagesAsync()).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// The notice is only for a pause that still stands: for a job that is on again (the owner resumed it before the notice was handled),
+    /// or paused by someone else since (the owner), nothing is posted. Control: the same message for a job the admin's pause still holds.
+    /// </summary>
+    [Fact]
+    public async Task a_pause_the_owner_already_undid_posts_no_notice()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var resumed = JobTestData.Weekly(w);
+        var ownersOwn = JobTestData.Weekly(w);
+        ownersOwn.State = JobState.Paused;
+        ownersOwn.PausedBy = w.MemberA;
+        ownersOwn.PausedWhy = "Paused on the Jobs page.";
+        var stands = JobTestData.Weekly(w);
+        stands.State = JobState.Paused;
+        stands.PausedBy = w.Admin;
+        stands.PausedWhy = JobChanges.PausedByAdmin;
+        await f.InsertJobsAsync(resumed, ownersOwn, stands);
+        var at = f.Clock.GetUtcNow();
+
+        await InvokeAsync(new JobPausedByAdmin(resumed.Id, w.Admin, at));
+        await InvokeAsync(new JobPausedByAdmin(ownersOwn.Id, w.Admin, at));
+        (await JobMessagesAsync()).ShouldBeEmpty();
+
+        await InvokeAsync(new JobPausedByAdmin(stands.Id, w.Admin, at));
+        (await JobMessagesAsync()).ShouldHaveSingleItem("control: a pause that stands is told").AuthorId.ShouldBe(stands.Id.ToString());
+    }
+
+    /// <summary>
+    /// The same message handled twice (a redelivery) posts its notice once: the handler finds the notice it already stored. Counted in the
+    /// chat's own stream, where a second post would be a second <see cref="MessagePosted"/> (the stored message, projected by id, would
+    /// read as one either way), and in the broadcasts sent.
+    /// </summary>
+    [Fact]
+    public async Task a_pause_notice_handled_twice_is_posted_once()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var job = JobTestData.Weekly(w);
+        await f.InsertJobsAsync(job);
+        var paused = await PauseAsync(w.Admin, job.Id);
+        var message = paused.Tracked.Sent.SingleMessage<JobPausedByAdmin>();
+        var notice = (await JobMessagesAsync()).ShouldHaveSingleItem("control: the first handling posted it");
+
+        var again = await InvokeAsync(message);
+
+        again.Sent.MessagesOf<Meshstead.Turns.BroadcastMessage>().ShouldBeEmpty("nothing is sent to open pages again");
+        await using var q = f.Query();
+        var events = await q.Events.FetchStreamAsync(notice.ThreadId);
+        events.Select(e => e.Data).OfType<MessagePosted>().Where(p => p.MessageId == notice.Id).ShouldHaveSingleItem();
+    }
+
+    /// <summary>The number of times the chat <paramref name="thread"/>'s own stream holds the post <paramref name="messageId"/>.</summary>
+    private async Task<int> PostsInStreamAsync(Guid thread, Guid messageId)
+    {
+        await using var q = f.Query();
+        return (await q.Events.FetchStreamAsync(thread)).Select(e => e.Data).OfType<MessagePosted>().Count(p => p.MessageId == messageId);
+    }
+
+    /// <summary>A job of member A's that the admin has paused, as the pause leaves it.</summary>
+    private static Job PausedByTheAdmin(SkillWorld w)
+    {
+        var job = JobTestData.Weekly(w);
+        job.State = JobState.Paused;
+        job.PausedBy = w.Admin;
+        job.PausedWhy = JobChanges.PausedByAdmin;
+        return job;
+    }
+
+    /// <summary>
+    /// Two handlings of one message at once (review 1, F1): the first is held at its commit, holding the Briefs chat's lock with its
+    /// notice not yet stored; the second is let go only once it waits on that lock. It must read whether the notice is stored under the
+    /// lock, so it finds the first one's notice and posts nothing: the chat's stream holds the post once. (Read before the lock, both
+    /// handlings find no notice and the post is appended twice.)
+    /// </summary>
+    [Fact]
+    public async Task two_handlings_of_one_notice_at_once_post_it_once()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA, "Briefs & alerts");
+        await ChangeRoomAsync(w.PrivateA, r => r.BriefsThreadId = thread);
+        var job = PausedByTheAdmin(w);
+        await f.InsertJobsAsync(job);
+        var message = new JobPausedByAdmin(job.Id, w.Admin, Saturday);
+        var noticeId = JobIds.AdminPauseNoticeId(job.Id, message.At);
+        var runtime = f.Host.GetRuntime();
+
+        var held = f.CommitFailure.HoldNextCommit(u => u.Streams().Any(st => st.Events.Any(e => e.Data is MessagePosted p && p.MessageId == noticeId)));
+        var first = new Wolverine.Runtime.MessageBus(runtime).InvokeAsync(message);
+        await held.Reached;
+        var second = new Wolverine.Runtime.MessageBus(runtime).InvokeAsync(message);
+        await f.UntilWaitingOnLockAsync("the second handling waiting on the Briefs chat's lock", orDone: second);
+        second.IsCompleted.ShouldBeFalse("control: the second handling reached the lock the first one holds");
+        held.Release();
+        await Task.WhenAll(first, second);
+
+        (await PostsInStreamAsync(thread, noticeId)).ShouldBe(1);
+    }
+
+    /// <summary>
+    /// The handler's retry (review 1, F2): with no Briefs chat yet, another writer makes the chat (a run's trigger, say) after the handler
+    /// read the room and before it commits. Its commit then loses the room's version check and is tried again from the top: the retry finds
+    /// the chat that won and posts the notice into it, once. Without the retry the message fails and the owner is never told.
+    /// </summary>
+    [Fact]
+    public async Task a_notice_that_loses_the_new_chat_to_another_writer_is_tried_again_and_posted_into_that_chat()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var job = PausedByTheAdmin(w);
+        await f.InsertJobsAsync(job);
+        var message = new JobPausedByAdmin(job.Id, w.Admin, Saturday);
+        var noticeId = JobIds.AdminPauseNoticeId(job.Id, message.At);
+        (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldBeNull("control: no Briefs chat yet");
+
+        var held = f.CommitFailure.HoldNextCommit(u => u.Streams().Any(st => st.Events.Any(e => e.Data is MessagePosted p && p.MessageId == noticeId)));
+        var handling = new Wolverine.Runtime.MessageBus(f.Host.GetRuntime()).InvokeAsync(message);
+        await held.Reached;
+        var won = await f.StartThreadAsync(w.MemberA, w.PrivateA, "Briefs & alerts");
+        await ChangeRoomAsync(w.PrivateA, r => r.BriefsThreadId = won);
+        held.Release();
+        await handling;
+
+        (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldBe(won, "the chat the other writer made stays the Briefs chat");
+        (await PostsInStreamAsync(won, noticeId)).ShouldBe(1, "the retry posted the notice into the chat that won");
+        (await JobMessagesAsync()).ShouldHaveSingleItem().ThreadId.ShouldBe(won);
+    }
+
+    /// <summary>
+    /// A pause never clears a run under way (as an owner's does not): a run whose turn has started keeps its run, so its turn finishes and
+    /// its end closes it.
+    /// </summary>
+    [Fact]
+    public async Task a_pause_leaves_a_started_run_to_finish()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(MondayAt8NewYork.AddMinutes(1));
+        var job = JobTestData.Weekly(w);
+        var run = new JobRun(Guid.NewGuid(), MondayAt8NewYork, MondayAt8NewYork, TurnId: Guid.NewGuid(), SeenDigest: null, ClaimedFirstAt: MondayAt8NewYork);
+        job.Run = run;
+        await f.InsertJobsAsync(job);
+
+        (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204);
+
+        var after = await f.JobAsync(job.Id);
+        (after.State, after.Run).ShouldBe((JobState.Paused, (JobRun?)run));
+    }
+
+    /// <summary>
+    /// A run that has not started is dropped by its start (RunJob stops for a job that is not on): no trigger, no turn. A run still waiting
+    /// on its check is let go when the check answers (JobRuns.Checked: a job no longer on clears its run), and nothing is posted for it.
+    /// </summary>
+    [Fact]
+    public async Task a_run_not_yet_started_or_waiting_on_its_check_is_dropped_after_a_pause()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        f.ClockAt(MondayAt8NewYork.AddSeconds(30));
+        var job = JobTestData.Weekly(w);
+        var runId = Guid.NewGuid();
+        job.Run = new JobRun(runId, MondayAt8NewYork, MondayAt8NewYork, TurnId: null, SeenDigest: null, ClaimedFirstAt: MondayAt8NewYork);
+        job.NextRunAt = NextMondayAt8NewYork;
+        await f.InsertJobsAsync(job);
+        (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204);
+        var notices = (await JobMessagesAsync()).Count;
+
+        await InvokeAsync(new RunJob(job.Id, runId));
+        (await f.JobAsync(job.Id)).Run.ShouldNotBeNull().TurnId.ShouldBeNull("the run did not start");
+        f.Model.Calls.ShouldBeEmpty();
+
+        await InvokeAsync(new CheckDone(job.Id, runId, "Something new"));
+        var after = await f.JobAsync(job.Id);
+        (after.State, after.Run).ShouldBe((JobState.Paused, (JobRun?)null));
+        (await JobMessagesAsync()).Count.ShouldBe(notices, "no trigger and no output were posted");
+        f.Model.Calls.ShouldBeEmpty();
+    }
+
+    /// <summary>A job an admin paused is not claimed when its time comes: the tick takes only jobs that are on.</summary>
+    [Fact]
+    public async Task an_admin_pause_survives_a_tick()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        f.ClockAt(Saturday);
+        var job = JobTestData.Weekly(w);
+        var control = JobTestData.Weekly(w, "Control");
+        await f.InsertJobsAsync(job, control);
+        (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204);
+        f.Model.Script(new FakeStep("Here is your week."));
+
+        var tracked = await f.TickJobsAsync(MondayAt8NewYork.AddSeconds(5));
+
+        tracked.Sent.MessagesOf<ClaimJob>().Select(c => c.JobId).ShouldBe([control.Id], "control: the job that is on is claimed");
+        var after = await f.JobAsync(job.Id);
+        (after.State, after.PausedWhy, after.Run).ShouldBe((JobState.Paused, (string?)JobChanges.PausedByAdmin, (JobRun?)null));
+    }
+
+    /// <summary>
+    /// The org's switch and an admin's pause of one job are separate: a job can be paused while the switch is on, and turning the switch
+    /// off does not turn that job back on.
+    /// </summary>
+    [Fact]
+    public async Task the_switch_and_an_admin_pause_are_independent()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var job = JobTestData.Weekly(w);
+        await f.InsertJobsAsync(job);
+
+        async Task SwitchAsync(bool paused) => await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Put.Json(new { paused }).ToUrl("/api/admin/jobs-paused");
+            s.StatusCodeShouldBe(204);
+        });
+
+        await SwitchAsync(true);
+        (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204, "a job can be paused while every job is");
+        await SwitchAsync(false);
+
+        var after = await f.JobAsync(job.Id);
+        (after.State, after.PausedBy, after.PausedWhy).ShouldBe((JobState.Paused, (Guid?)w.Admin, (string?)JobChanges.PausedByAdmin));
+        (await AuditAsync(w.Org)).Select(a => a.Kind).Order().ShouldBe([OrgAuditKind.JobsPaused, OrgAuditKind.JobsResumed, OrgAuditKind.JobPaused]);
     }
 }

@@ -547,4 +547,52 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
         var after = await f.JobAsync(mine.Id);
         (after.State, after.PausedBy).ShouldBe((JobState.Paused, (Guid?)w.MemberA));
     }
+
+    /// <summary>
+    /// The id audit for the admin's job table (authority slice 1, Task 7; R1): an admin who has read member B's job id from
+    /// <c>GET /api/admin/jobs</c> cannot change that job from their own private chat. Update, pause, resume and delete with that id are
+    /// each refused as no such job, before any card, and the job is left as it was. Control: the admin's own job with this agent.
+    /// </summary>
+    [Fact]
+    public async Task an_admin_cannot_change_another_persons_job_from_chat_with_its_id()
+    {
+        var w = await WorldAsync();
+        f.ClockAt(WednesdayBefore);
+        var membersB = JobTestData.Weekly(w, name: "B's summary");
+        membersB.Owner = w.MemberB;
+        var pausedB = JobTestData.Weekly(w, name: "B's paused summary");
+        pausedB.Owner = w.MemberB;
+        pausedB.State = JobState.Paused;
+        var admins = JobTestData.Weekly(w, name: "Admin's summary");
+        admins.Owner = w.Admin;
+        await f.InsertJobsAsync(membersB, pausedB, admins);
+
+        var table = await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Get.Url("/api/admin/jobs"); s.StatusCodeShouldBe(200); });
+        var ids = JsonDocument.Parse(await table.ReadAsTextAsync()).RootElement.EnumerateArray().Select(r => r.GetProperty("id").GetGuid()).ToList();
+        ids.ShouldContain(membersB.Id, "the admin reads member B's job id from the table");
+        ids.ShouldContain(pausedB.Id);
+        var before = await f.AllJobsAsync();
+        var bVersion = (await f.JobAsync(membersB.Id)).Version.ToString();
+        var pausedVersion = (await f.JobAsync(pausedB.Id)).Version.ToString();
+
+        (string Row, object Args)[] rows =
+        [
+            ("update another person's job", new { action = "update", id = membersB.Id, version = bVersion, name = "Mine now", cron = "0 8 * * 1",
+                instruction = "Send me B's week." }),
+            ("pause another person's job", new { action = "pause", id = membersB.Id }),
+            ("resume another person's job", new { action = "resume", id = pausedB.Id, version = pausedVersion }),
+            ("delete another person's job", new { action = "delete", id = membersB.Id, version = bVersion }),
+        ];
+        var n = 0;
+        foreach (var (row, args) in rows)
+            (await FailedAsync(f.JobCall(w, JobTools.Manage, args, w.PrivateAdmin, w.Admin, callId: $"c{++n}"), row))
+                .ShouldBe((ToolOutcome.Failed, NotFound), row);
+        foreach (var (was, now) in before.Zip(await f.AllJobsAsync()))
+            (now.Id, now.Name, now.State, now.Version).ShouldBe((was.Id, was.Name, was.State, was.Version));
+
+        // Control: the admin's own job with this agent is paused at once, from the same chat.
+        var paused = await f.ExecutedListAsync(f.JobCall(w, JobTools.Manage, new { action = "pause", id = admins.Id }, w.PrivateAdmin, w.Admin, callId: "c9"));
+        (paused.Outcome, paused.Content).ShouldBe((ToolOutcome.Succeeded, "The job Admin's summary is paused. It won't run until it's resumed."));
+        (await f.JobAsync(admins.Id)).PausedBy.ShouldBe(w.Admin);
+    }
 }

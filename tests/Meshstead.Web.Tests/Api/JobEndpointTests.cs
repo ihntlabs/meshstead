@@ -180,6 +180,41 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         owner.Status.ShouldBe(allowed, owner.Body);
     }
 
+    /// <summary>
+    /// The id audit for the admin's job table (authority slice 1, Task 7; R1: a job's id is now on an admin's screen). The admin owns a job
+    /// of their own and reads member A's job id from <c>GET /api/admin/jobs</c>. Every owner route answers that id with the fixed 404, byte
+    /// for byte, and changes nothing. Control: the same route on the admin's own job succeeds, so the 404 is the owner gate's answer.
+    /// </summary>
+    [Theory]
+    [InlineData(Act.Pause, 204)]
+    [InlineData(Act.Resume, 204)]
+    [InlineData(Act.Run, 202)]
+    [InlineData(Act.Delete, 204)]
+    public async Task an_admin_who_owns_jobs_gets_the_fixed_404_on_another_persons_job_through_every_owner_route(Act act, int allowed)
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var members = Weekly(w);
+        var admins = Weekly(w, w.Admin, "Admin's summary");
+        if (act == Act.Resume) { Pause(members); Pause(admins); }
+        await InsertAsync(members, admins);
+        f.ClockAt(MondayAt8NewYork.AddDays(-2));
+
+        var table = await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Get.Url("/api/admin/jobs"); s.StatusCodeShouldBe(200); });
+        var ids = JsonDocument.Parse(await table.ReadAsTextAsync()).RootElement.EnumerateArray().Select(r => r.GetProperty("id").GetGuid()).ToList();
+        ids.ShouldBe([members.Id, admins.Id], ignoreOrder: true, "the admin reads both ids from the table");
+        var before = await JobsAsJsonAsync();
+
+        var reply = await SendAsync(act, w.Admin, members.Id);
+        (reply.Status, reply.Body).ShouldBe((404, ProblemBodies.NotFound), "the admin is not the owner, whatever they have read");
+        reply.ContentType.ShouldStartWith(ProblemBodies.ContentType);
+        (await JobsAsJsonAsync()).ShouldBe(before, "a refusal changes nothing");
+
+        // Control: the same route on the admin's own job.
+        f.Model.Script(new FakeStep("Here is your week."));
+        var (own, _) = await SendTrackedAsync(act, w.Admin, admins.Id);
+        own.Status.ShouldBe(allowed, own.Body);
+    }
+
     /// <summary>The caller arrives (the middleware ran): a blank caller is in no org and would be told 404 for its own job.</summary>
     [Fact]
     public async Task the_caller_arrives_on_a_jobs_route()
@@ -598,6 +633,51 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await SendAsync(Act.Resume, w.MemberA, ahead.Id)).Status.ShouldBe(204);
         (await JobAsync(ahead.Id)).NextRunAt.ShouldBe(Wednesday.AddDays(3));
+    }
+
+    /// <summary>
+    /// A job an admin paused (authority slice 1, Task 7; decision 5): its owner's page shows "Paused by an admin." and offers Resume, and the
+    /// owner's resume turns it on at once, clearing who paused it and why, as for any pause.
+    /// </summary>
+    [Fact]
+    public async Task the_owner_resumes_an_admin_paused_job_at_once()
+    {
+        var w = await f.SkillWorldAsync();
+        var job = Weekly(w);
+        await InsertAsync(job);
+        f.ClockAt(MondayAt8NewYork.AddDays(-2));
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Post.Url($"/api/admin/jobs/{job.Id}/pause"); s.StatusCodeShouldBe(204); })));
+
+        var row = RowOf(await RowsAsync(w.MemberA), job.Id);
+        (row.GetProperty("state").GetString(), row.GetProperty("pausedWhy").GetString(), row.GetProperty("canResume").GetBoolean())
+            .ShouldBe(("paused", "Paused by an admin.", true));
+
+        (await SendAsync(Act.Resume, w.MemberA, job.Id)).Status.ShouldBe(204);
+        var after = await JobAsync(job.Id);
+        (after.State, after.PausedBy, after.PausedWhy).ShouldBe((JobState.On, (Guid?)null, (string?)null));
+        after.NextRunAt.ShouldBe(MondayAt8NewYork);
+    }
+
+    /// <summary>
+    /// Accepted (R2): a one-time job an admin paused, whose time then passes, cannot be resumed; its owner gets JobChanges' sentence (the
+    /// notice said so in advance).
+    /// </summary>
+    [Fact]
+    public async Task a_paused_one_time_job_whose_time_passed_cannot_be_resumed()
+    {
+        var w = await f.SkillWorldAsync();
+        var once = Once(w, Wednesday);
+        await InsertAsync(once);
+        f.ClockAt(Wednesday.AddDays(-1));
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Post.Url($"/api/admin/jobs/{once.Id}/pause"); s.StatusCodeShouldBe(204); })));
+        f.ClockAt(Wednesday.AddHours(1));
+
+        var refused = await SendAsync(Act.Resume, w.MemberA, once.Id);
+        refused.Status.ShouldBe(409, refused.Body);
+        JsonDocument.Parse(refused.Body).RootElement.GetProperty("title").GetString().ShouldBe(JobChanges.TimePassed);
+        (await JobAsync(once.Id)).State.ShouldBe(JobState.Paused);
     }
 
     // ---------------------------------------------------------------- Delete
