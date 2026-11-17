@@ -198,8 +198,9 @@ public static class DecideNextHandler
             sourceTags = SourceTags(history, steps, context.Summary);
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
             readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, catalog, history, ctx.Speaker);
-            // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
-            seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker);
+            // From exactly what the prompt holds, this turn's earlier steps included; never the summary. And, for a gated job's own turn,
+            // the addresses its trigger carries from the job's check, approved on the job's card: no read, since the trigger is loaded.
+            seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker, trigger, ctx.InitiatedBy);
             // The skills this conversation may use, read at every step (Ruling 8), so a skill saved at one step is in the next
             // step's head. Like the context read above, an index that can't be read fails the step: never an empty index.
             IReadOnlyList<SkillIndexLine>? skills = null;

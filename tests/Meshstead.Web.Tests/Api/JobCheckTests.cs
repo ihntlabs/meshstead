@@ -156,7 +156,9 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
         var events = await f.ThreadEventsAsync(briefs);
         var trigger = events.OfType<MessagePosted>().Single(m => m.AuthorKind == AuthorKind.Job);
-        trigger.Job.ShouldBe(new JobPost(JobPart.Trigger, w.MemberA, "Shop news", Gated: true));
+        // A record holding a list compares it by reference: the list is checked on its own.
+        (trigger.Job! with { Fetch = null }).ShouldBe(new JobPost(JobPart.Trigger, w.MemberA, "Shop news", Gated: true));
+        trigger.Job!.Fetch.ShouldBe([$"http://{Shop}/news"], "a gated trigger carries the check's addresses");
         var first = events.OfType<TurnStepDecided>().Single(s => s.Step == 1);
         (first.Usage, first.Text, first.Calls.ShouldHaveSingleItem().Tool, first.Calls.Single().CallId, first.Calls.Single().ArgumentsJson)
             .ShouldBe(((TokenUsage?)null, (string?)null, "job_check", "job_check_1", "{}"));
