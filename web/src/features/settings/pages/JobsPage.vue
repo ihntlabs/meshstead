@@ -70,8 +70,8 @@ const busy = computed(() => act.isPending.value || edit.isPending.value)
 
 /**
  * What a failure says. The server's refusals for a person ("It's already running.") are shown as they are. A lost version check (the
- * engine wrote the same job in the same moment) comes back as a bare 409 titled "Conflict" whose detail is an internal message, so it
- * gets a sentence of its own: the list has been read again by then.
+ * engine wrote the same job in the same moment) comes back as a 409 titled "Conflict" (whose detail is the app-wide plain sentence), so it
+ * gets a sentence of its own that says what to do on this page: the list has been read again by then.
  */
 const message = (e: unknown, fallback: string) => {
   if (!(e instanceof ApiError)) return fallback

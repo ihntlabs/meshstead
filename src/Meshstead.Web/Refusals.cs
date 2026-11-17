@@ -26,6 +26,20 @@ public static class Refusals
     /// <summary>409 with <paramref name="title"/>: the request is fine, the state it found refuses it (an archived room).</summary>
     public static ProblemDetails Conflict(string title) => new() { Status = StatusCodes.Status409Conflict, Title = title };
 
+    /// <summary>
+    /// What every lost version check and every contended stream lock answers in <c>detail</c> (see <see cref="ConcurrencyConflict"/>): one
+    /// plain sentence, never the exception's text, which names a type and an id.
+    /// </summary>
+    public const string ConcurrencyConflictDetail = "This changed while it was being saved. Reload and try again.";
+
+    /// <summary>
+    /// 409 titled "Conflict" with <see cref="ConcurrencyConflictDetail"/>: the problem the global mapping of Marten's concurrency
+    /// failures answers (<c>Program.cs</c>). The title stays "Conflict" because a page that has its own sentence for it (the Jobs
+    /// page) tells it by that title. The exception is not read: it is not shown.
+    /// </summary>
+    public static ProblemDetails ConcurrencyConflict(Exception _) =>
+        new() { Status = StatusCodes.Status409Conflict, Title = "Conflict", Detail = ConcurrencyConflictDetail };
+
     /// <summary>400 with <paramref name="title"/>: the request itself is wrong.</summary>
     public static ProblemDetails BadRequest(string title) => new() { Status = StatusCodes.Status400BadRequest, Title = title };
 }

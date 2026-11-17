@@ -183,6 +183,12 @@ builder.Services.AddMarten(sp =>
         // Ids only, never a name (see RoomRecords). The audit outlives the room; notices go with it.
         opts.Schema.For<RoomNotice>().Index(n => n.RoomId);
         opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId);
+        // An admin's acts on the org's jobs: ids only, never a name (see OrgAudit). Read by org.
+        opts.Schema.For<OrgAudit>().Index(a => a.OrgId);
+        // Every writer of the org (the jobs switch, the room settings, the tag rules) loads it and stores the whole document. Without a
+        // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
+        // switch back behind the row that says it changed. The loser of a race is a 409 (MapMartenConcurrencyFailuresToConflict).
+        opts.Schema.For<Organization>().UseOptimisticConcurrency(true);
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
@@ -428,7 +434,8 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapGet("/health", () => "ok").AllowAnonymous();
-// A writer that cannot take a thread's lock (or loses an optimistic check) is a 409 ProblemDetails, not a 500.
+// A writer that cannot take a thread's lock (or loses an optimistic check) is a 409 ProblemDetails, not a 500. Its detail is one fixed
+// sentence (Refusals.ConcurrencyConflict), not the exception's message, which names a type and an id and would reach a person's toast.
 // The Marten overload also covers Marten's StreamLockedException, which is not a ConcurrencyException.
 // Explicit filter: the default (IsTransactional) is evaluated before AutoApplyTransactions marks a chain, so it
 // matched nothing here and the lock conflict stayed a 500.
@@ -438,7 +445,7 @@ app.MapGet("/health", () => "ok").AllowAnonymous();
 // endpoint loads one itself (CallerMiddlewareTests).
 app.MapWolverineEndpoints(opts =>
 {
-    opts.MapMartenConcurrencyFailuresToConflict(_ => true);
+    opts.MapMartenConcurrencyFailuresToConflict(_ => true, Refusals.ConcurrencyConflict);
     opts.RejectUnparseableQueryValues = true;
     opts.AddMiddleware(typeof(CallerMiddleware), CallerMiddleware.AppliesTo);
 });

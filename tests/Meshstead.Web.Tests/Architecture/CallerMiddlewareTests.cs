@@ -278,6 +278,7 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         // and the soul templates) take none, so the middleware is on none of them. UpdateAgent, AgentPlatformPrompt and ReissueInvite
         // get only the caller here (their loads are Task 2.4).
         "DELETE /api/admin/standing-approvals/{handle}",   // AdminRevokeStandingApprovalEndpoint
+        "GET /api/admin/org-audit",                        // AdminOrgAuditEndpoint
         "GET /api/admin/room-audit",                       // AdminRoomAuditEndpoint
         "GET /api/admin/room-settings",                    // AdminRoomSettingsEndpoint
         "GET /api/admin/rooms",                            // AdminRoomsEndpoint

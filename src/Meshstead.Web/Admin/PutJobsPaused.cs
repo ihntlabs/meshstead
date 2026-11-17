@@ -34,13 +34,19 @@ public static class PutJobsPausedEndpoint
     /// <summary>
     /// Turns every job of the org off or on, stored in the endpoint's one commit (<see cref="Storage.Store{T}"/>). The tick, a run and
     /// "run now" each check it as it is then, so it takes effect at once; a job that came due while they were off runs once, late, when they
-    /// are turned back on. Admin only. 204.
+    /// are turned back on. When the value changes it also leaves one <see cref="OrgAudit"/> row (who and when, ids only) in the same commit;
+    /// a request that sets it to what it already is changes nothing and leaves none. Admin only. 204.
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/jobs-paused"), EmptyResponse]
-    public static Store<Organization> Put(JobsSwitch setting, [NotBody] Organization org)
+    public static (Store<Organization>, IStorageAction<OrgAudit>) Put(
+        JobsSwitch setting, [NotBody] Organization org, [NotBody] Person caller, TimeProvider clock)
     {
-        org.JobsPaused = setting.Paused!.Value;
-        return Storage.Store(org);
+        var paused = setting.Paused!.Value;
+        var changed = org.JobsPaused != paused;
+        org.JobsPaused = paused;
+        return (Storage.Store(org), changed
+            ? Storage.Insert(OrgAudit.Of(org.Id, paused ? OrgAuditKind.JobsPaused : OrgAuditKind.JobsResumed, caller.Id, clock.GetUtcNow()))
+            : Storage.Nothing<OrgAudit>());
     }
 }
