@@ -1,8 +1,6 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 
@@ -17,20 +15,12 @@ public enum RoomGate { Allowed, Forbidden, NotFound }
 /// exist (404), so room ids don't leak. Changing a shared room goes through <see cref="ManagedRoomAsync"/>, which
 /// never reads its content.
 /// <para>
-/// Each gate a <c>LoadAsync</c> starts with comes in two shapes while the idiom rollout runs (plan 2026-11-16, Tasks 1.3-1.4).
-/// The new one takes the caller the caller middleware loaded and answers with a <see cref="ProblemDetails"/> first:
-/// <see cref="ManagedAsync(IQuerySession, Guid, Person, CancellationToken)"/>,
-/// <see cref="MemberAsync(IQuerySession, Guid, Person, CancellationToken)"/> and
-/// <see cref="MemberOfThreadAsync(IQuerySession, Guid, Person, CancellationToken)"/> (which also hands on the chat), with the
-/// verdict as <see cref="Problem(RoomGate)"/>: <c>WolverineContinue.NoProblems</c>, or a 403/404 problem with the fixed RFC body.
-/// The old one, which converted endpoints leave behind and Task 1.4 deletes, loads the caller from the principal itself and
-/// answers with an <see cref="IResult"/> (<see cref="Answer(RoomGate)"/>, an empty 403/404):
-/// <see cref="ManagedAsync(IQuerySession, Guid, ClaimsPrincipal, CancellationToken)"/>,
-/// <see cref="MemberAsync(IQuerySession, Guid, ClaimsPrincipal, CancellationToken)"/> and
-/// <see cref="MemberOfThreadAsync(IQuerySession, Guid, ClaimsPrincipal, CancellationToken)"/>. Both shapes ask the same three
-/// decisions above, so they cannot disagree; either way the endpoint method runs only for an allowed caller. The two deletes
-/// gate in their own loaders, because an earlier deletion record decides first: the room delete then asks
-/// <see cref="ManagedRoomAsync"/> itself, and the chat delete has rules of its own (<c>ThreadDeleteAuthority</c>).
+/// Each gate a <c>LoadAsync</c> starts with takes the caller the caller middleware loaded and answers with a <see cref="ProblemDetails"/>
+/// first: <see cref="ManagedAsync"/>, <see cref="MemberAsync"/> and <see cref="MemberOfThreadAsync"/> (which also hands on the chat), with
+/// the verdict as <see cref="Problem(RoomGate)"/>: <c>WolverineContinue.NoProblems</c>, or a 403/404 problem with the fixed RFC body. They
+/// ask the three decisions above, so the endpoint method runs only for an allowed caller. The two deletes gate in their own loaders,
+/// because an earlier deletion record decides first: the room delete then asks <see cref="ManagedRoomAsync"/> itself, and the chat
+/// delete has rules of its own (<c>ThreadDeleteAuthority</c>).
 /// </para>
 /// </summary>
 internal static class RoomAccess
@@ -68,45 +58,10 @@ internal static class RoomAccess
         return room.People.Contains(caller.Id) ? (RoomGate.Forbidden, null) : (RoomGate.NotFound, null);
     }
 
-    /// <summary>
-    /// A <c>LoadAsync</c> for an endpoint that changes a shared room: the caller, then <see cref="ManagedRoomAsync"/>. The
-    /// <see cref="IResult"/> is first, so Wolverine stops the request on anything but a continue; the room is null then,
-    /// and the caller is always the one loaded.
-    /// </summary>
-    public static async Task<(IResult, Room?, Person)> ManagedAsync(this IQuerySession session, Guid roomId, ClaimsPrincipal user, CancellationToken ct)
-    {
-        var caller = await session.LoadCallerAsync(user, ct);
-        var (gate, room) = await session.ManagedRoomAsync(roomId, caller, ct);
-        return (gate.Answer(), room, caller);
-    }
-
-    /// <summary>
-    /// A <c>LoadAsync</c> for an endpoint that acts in a room the caller is in (<see cref="MemberRoomAsync"/>): a continue,
-    /// or an empty 404 with a null room.
-    /// </summary>
-    public static async Task<(IResult, Room?, Person)> MemberAsync(this IQuerySession session, Guid roomId, ClaimsPrincipal user, CancellationToken ct)
-    {
-        var caller = await session.LoadCallerAsync(user, ct);
-        var room = await session.MemberRoomAsync(roomId, caller, ct);
-        return ((room is null ? RoomGate.NotFound : RoomGate.Allowed).Answer(), room, caller);
-    }
-
-    /// <summary>
-    /// A <c>LoadAsync</c> for an endpoint that acts in a chat of a room the caller is in (<see cref="MemberThreadAsync"/>): a
-    /// continue, or an empty 404 with a null room. The room is the chat's own.
-    /// </summary>
-    public static async Task<(IResult, Room?, Person)> MemberOfThreadAsync(this IQuerySession session, Guid threadId, ClaimsPrincipal user, CancellationToken ct)
-    {
-        var caller = await session.LoadCallerAsync(user, ct);
-        var found = await session.MemberThreadAsync(threadId, caller, ct);
-        return ((found is null ? RoomGate.NotFound : RoomGate.Allowed).Answer(), found?.Room, caller);
-    }
-
-    // The gates for the caller the caller middleware loaded (Auth/CallerMiddleware): an endpoint's LoadAsync takes
-    // `[NotBody] Person caller` and returns one of these, the ProblemDetails first, so Wolverine stops the request on anything
-    // but WolverineContinue.NoProblems and writes the refusal (skill wolverine-http-return-types, decision table row 1 and
-    // "Verified example"). They read nothing but what the gate needs, the caller never. The ClaimsPrincipal overloads above go
-    // in Task 1.4, once every endpoint has moved to these.
+    // An endpoint's LoadAsync takes `[NotBody] Person caller` (Auth/CallerMiddleware) and returns one of these, the ProblemDetails
+    // first, so Wolverine stops the request on anything but WolverineContinue.NoProblems and writes the refusal (skill
+    // wolverine-http-return-types, decision table row 1 and "Verified example"). They read nothing but what the gate needs, the
+    // caller never.
 
     /// <summary>
     /// A <c>LoadAsync</c> for an endpoint that changes a shared room (<see cref="ManagedRoomAsync"/>): a continue with the room
@@ -150,11 +105,4 @@ internal static class RoomAccess
         RoomGate.Forbidden => Refusals.Forbidden(),
         _ => Refusals.NotFound(),
     };
-
-    /// <summary>What a loader hands Wolverine for a gate: a continue when allowed, otherwise <see cref="Refusal"/>.</summary>
-    public static IResult Answer(this RoomGate gate) => gate == RoomGate.Allowed ? WolverineContinue.Result() : gate.Refusal();
-
-    /// <summary>The answer for a gate that did not allow: 403 or 404.</summary>
-    public static IResult Refusal(this RoomGate gate) =>
-        gate == RoomGate.Forbidden ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.NotFound();
 }

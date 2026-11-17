@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Alba;
 using JasperFx.CodeGeneration;
 using System.Security.Claims;
@@ -49,7 +50,7 @@ public class CallerMiddlewarePredicateTests
     [AllowAnonymous]
     public class AnonymousClass { [WolverinePost("/fixture/anonymous-class")] public void Post([NotBody] Person caller) { } }
 
-    /// <summary>Today's rollout shape: the loader reads the caller itself and hands it on (<c>RoomAccess.ManagedAsync(user)</c>).</summary>
+    /// <summary>The rollout's shape, which Task 1.4 removed with <c>RoomAccess.ManagedAsync(user)</c>: the loader reads the caller itself and hands it on.</summary>
     public class SuppliesItsOwnCallerInATuple
     {
         public static Task<(IResult, Room?, Person)> LoadAsync() => throw new NotSupportedException();
@@ -151,26 +152,49 @@ public class CallerMiddlewarePredicateTests
         CallerMiddleware.AppliesTo(Chain<TakesNoCaller>(x => x.Post())).ShouldBeFalse();
     }
 
+    /// <summary>
+    /// Every method of <paramref name="types"/> Wolverine would run before an endpoint by its name (<c>Before*</c>, <c>Load*</c>,
+    /// <c>Validate*</c>) or its mark (<see cref="WolverineBeforeAttribute"/>) that returns a <see cref="Person"/>: bare, in a
+    /// <see cref="Task{T}"/>/<see cref="ValueTask{T}"/>, or as an element of a tuple (an eighth element carries the rest), as "Type.Method".
+    /// </summary>
+    public static IEnumerable<string> PersonsSupplied(IEnumerable<Type> types) => types
+        .Where(t => t.GetCustomAttribute<CompilerGeneratedAttribute>() is null)
+        .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.Name.StartsWith("Before", StringComparison.Ordinal) || m.Name.StartsWith("Load", StringComparison.Ordinal)
+                || m.Name.StartsWith("Validate", StringComparison.Ordinal) || m.GetCustomAttribute<WolverineBeforeAttribute>() is not null)
+            .Where(m => Elements(Unwrapped(m.ReturnType)).Contains(typeof(Person)))
+            .Select(m => $"{t.Name}.{m.Name}"));
+
+    private static Type Unwrapped(Type t) =>
+        t.IsGenericType && (t.GetGenericTypeDefinition() == typeof(Task<>) || t.GetGenericTypeDefinition() == typeof(ValueTask<>))
+            ? t.GetGenericArguments()[0]
+            : t;
+
+    private static IEnumerable<Type> Elements(Type t) =>
+        t.IsValueType && typeof(ITuple).IsAssignableFrom(t) ? t.GetGenericArguments().SelectMany((e, i) => i == 7 ? Elements(e) : [e]) : [t];
+
+    /// <summary>
+    /// The caller is the caller middleware's alone: no before-method in Meshstead.Web supplies a <see cref="Person"/> of its own. One that
+    /// did would sit in a chain beside the middleware's (the predicate no longer holds such chains back, as the rollout bridge did until
+    /// Task 1.4): two values of one type are two locals of one name, and the chain would not compile (CS0128); or, in a chain the
+    /// middleware is not on, it would be a caller read some other way. The middleware's own <c>LoadAsync</c> is the one reader.
+    /// </summary>
     [Fact]
-    public void during_the_rollout_it_does_not_apply_where_the_chain_supplies_its_own_caller()
+    public void no_before_method_supplies_a_person_of_its_own()
     {
-        // Two values of one type in one chain are two locals of one name: the chain would not compile (CS0128).
-        foreach (var (name, chain) in new[]
-        {
-            ("a tuple from LoadAsync", Chain<SuppliesItsOwnCallerInATuple>(x => x.Post(null!))),
-            ("Task<Person> from LoadAsync", Chain<SuppliesItsOwnCallerAlone>(x => x.Post(null!))),
-            ("Person from Load", Chain<SuppliesItsOwnCallerSync>(x => x.Post(null!))),
-            ("ValueTask<Person> from BeforeAsync", Chain<SuppliesItsOwnCallerInAValueTask>(x => x.Post(null!))),
-            ("the eighth element of a long tuple from Validate", Chain<SuppliesItsOwnCallerInALongTuple>(x => x.Post(null!))),
-            ("a Person? beside a Validate's answer", Chain<SuppliesItsOwnCallerFromValidate>(x => x.Post(null!))),
-            ("a Person from a [WolverineBefore]", Chain<SuppliesItsOwnCallerFromAWolverineBefore>(x => x.Post(null!))),
-        })
-        {
-            CallerMiddleware.TakesTheCaller(chain).ShouldBeTrue($"control, {name}: the method takes the caller");
-            CallerMiddleware.SuppliesItsOwnCaller(chain).ShouldBeTrue(name);
-            CallerMiddleware.AppliesTo(chain).ShouldBeFalse(name);
-        }
-        CallerMiddleware.SuppliesItsOwnCaller(Chain<TakesTheCallerInItsLoader>(x => x.Post())).ShouldBeFalse("control: a loader that takes the caller supplies none");
+        // Control: every shape a loader could hand a Person on in is reported, and a loader that only takes the caller is not.
+        PersonsSupplied([typeof(SuppliesItsOwnCallerInATuple), typeof(SuppliesItsOwnCallerAlone), typeof(SuppliesItsOwnCallerSync),
+                typeof(SuppliesItsOwnCallerInAValueTask), typeof(SuppliesItsOwnCallerInALongTuple), typeof(SuppliesItsOwnCallerFromValidate),
+                typeof(SuppliesItsOwnCallerFromAWolverineBefore), typeof(TakesTheCallerInItsLoader), typeof(TakesTheCallerInItsValidate)])
+            .ShouldBe([
+                "SuppliesItsOwnCallerInATuple.LoadAsync", "SuppliesItsOwnCallerAlone.LoadAsync", "SuppliesItsOwnCallerSync.Load",
+                "SuppliesItsOwnCallerInAValueTask.BeforeAsync", "SuppliesItsOwnCallerInALongTuple.Validate", "SuppliesItsOwnCallerFromValidate.Validate",
+                "SuppliesItsOwnCallerFromAWolverineBefore.Who",
+            ], ignoreOrder: true);
+        PersonsSupplied([typeof(CallerMiddleware)]).ShouldBe(["CallerMiddleware.LoadAsync"], "control: the middleware's own read is seen");
+
+        PersonsSupplied(typeof(Program).Assembly.GetTypes().Where(t => t != typeof(CallerMiddleware))).ToList()
+            .ShouldBeEmpty("these hand on a Person of their own; take the caller middleware's [NotBody] Person caller instead:\n");
     }
 }
 
@@ -182,7 +206,7 @@ public class CallerMiddlewarePredicateTests
 /// silently: a chain that takes a <c>[NotBody] Person</c> nothing supplies compiles, starts and runs with a blank caller
 /// (<c>new Meshstead.Orgs.Person()</c>, empty ids). Wolverine's own view of each chain (the calls it wove, not the predicate's
 /// reflection) must hand every Person taken, no anonymous route may take one, and no generated chain may build one. And the
-/// middleware itself: it reads the caller from the principal only, once, as <see cref="CurrentPerson.LoadCallerAsync"/> always has.
+/// middleware itself: it reads the caller from the principal only, once, as the hand load it replaced always did.
 /// </summary>
 [Collection("meshstead")]
 public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
@@ -191,9 +215,9 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     /// <summary>
-    /// The chains the middleware is on: the files Task 1.3 has converted (their hand <c>LoadCallerAsync</c> gave way to a
-    /// <c>[NotBody] Person</c>). Each folder PR adds its routes here by intent, before it runs this test, never by copying
-    /// what a failure printed.
+    /// The chains the middleware is on: the files Task 1.3 converted (their hand <c>LoadCallerAsync</c> gave way to a
+    /// <c>[NotBody] Person</c>), by folder. A route that starts taking the caller, or stops, is added or removed here by intent, never
+    /// by copying what a failure printed.
     /// </summary>
     private static readonly string[] Converted =
     [
@@ -270,6 +294,11 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "PUT /api/agents/{id}",                            // UpdateAgentEndpoint
         "PUT /api/org/tag-rules",                          // PutTagRulesEndpoint
         "PUT /api/rooms/{roomId}/people",                  // SetRoomPeopleEndpoint
+
+        // Task 1.3, Auth/Setup (every endpoint file in Meshstead.Web/Auth and Meshstead.Web/Setup): the files' routes by intent. Only
+        // GET /api/me is signed in. The other seven are [AllowAnonymous] (sign-out, the two passkey sign-in and two registration routes,
+        // the setup and its status): nobody is signed in to load, so they take no caller and the middleware is on none of them.
+        "GET /api/me",                                     // MeEndpoint
     ];
 
     private sealed record Mapped(HttpChain Chain, bool AnonymousByMetadata)
@@ -440,9 +469,9 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// A chain that still loads its own caller, the shape the rollout bridge holds back: its loader returns the <see cref="Person"/> its
-    /// method takes. ArchiveRoom, then CreateSharedRoom, stood in for it until Task 1.3 converted them; it is a fixture, with nothing
-    /// of the app's, so Task 1.4 can remove the bridge without touching an endpoint.
+    /// A chain that loads its own caller: its loader returns the <see cref="Person"/> its method takes. ArchiveRoom, then
+    /// CreateSharedRoom, had this shape until Task 1.3 converted them; it is a fixture now, with nothing of the app's, for the check
+    /// below that every Person taken is supplied (no app route has the shape: <c>no_before_method_supplies_a_person_of_its_own</c>).
     /// </summary>
     public class LoadsItsOwnCaller
     {
@@ -451,13 +480,11 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public void the_rollout_bridge_holds_back_the_chains_that_still_load_their_own_caller()
+    public void no_chain_carries_the_middleware_beside_a_loader_that_creates_a_person()
     {
-        var own = Fixture<LoadsItsOwnCaller>(x => x.Post(null!));
-        CallerMiddleware.TakesTheCaller(own).ShouldBeTrue("control: the fixture's Post takes the Person its loader hands on");
-        CallerMiddleware.SuppliesItsOwnCaller(own).ShouldBeTrue("the fixture's LoadAsync returns the Person it loads");
-        CallerMiddleware.AppliesTo(own).ShouldBeFalse("a second Person local would not compile");
-        // And in the app: no woven chain carries both the middleware and a loader of its own that creates a Person.
+        // With the rollout bridge gone, the predicate would weave the middleware into a chain whose loader hands on a Person too.
+        CallerMiddleware.AppliesTo(Fixture<LoadsItsOwnCaller>(x => x.Post(null!))).ShouldBeTrue("control: the predicate no longer holds such a chain back");
+        // So in the app: no woven chain carries both the middleware and a woven call of its own that creates a Person.
         Chains().Where(c => c.HasCaller && WovenBefore(c.Chain).Any(m => m.HandlerType != typeof(CallerMiddleware) && m.Creates.Any(v => v.VariableType == typeof(Person))))
             .Select(c => c.Name).ToList().ShouldBeEmpty("these chains would declare two Person locals:\n");
     }
@@ -494,17 +521,18 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         }
         reads.Commands.ShouldBe(2, "one read per call: the caller's person");
 
-        // A person removed after authorization read it: the same failure, with the same words, as LoadCallerAsync.
+        // A person removed after authorization read it: the failure the hand load (CurrentPerson.LoadCallerAsync, folded into the
+        // middleware in Task 1.4) always gave, with the same words.
         await using (var q = f.Query())
         {
             var gone = Principal(Guid.NewGuid());
-            var viaMiddleware = await Should.ThrowAsync<UnauthorizedAccessException>(() => CallerMiddleware.LoadAsync(gone, q, CancellationToken.None));
-            var byHand = await Should.ThrowAsync<UnauthorizedAccessException>(() => q.LoadCallerAsync(gone, CancellationToken.None));
-            viaMiddleware.Message.ShouldBe(byHand.Message);
+            (await Should.ThrowAsync<UnauthorizedAccessException>(() => CallerMiddleware.LoadAsync(gone, q, CancellationToken.None)))
+                .Message.ShouldBe("Caller is not a person in this org.");
 
             // No person claim at all (the name alone, as some sign-ins carry): never anyone.
             var nameOnly = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, member.ToString("N"))], "test"));
-            await Should.ThrowAsync<UnauthorizedAccessException>(() => CallerMiddleware.LoadAsync(nameOnly, q, CancellationToken.None));
+            (await Should.ThrowAsync<UnauthorizedAccessException>(() => CallerMiddleware.LoadAsync(nameOnly, q, CancellationToken.None)))
+                .Message.ShouldBe("No authenticated person.");
         }
     }
 }
