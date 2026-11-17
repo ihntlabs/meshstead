@@ -52,6 +52,17 @@ public sealed partial class JobManageTool : ITool
     internal const string OnceUnreadable = "\"once\" is a date and time on the person's own clock, such as 2026-11-24T07:00.";
     internal const string ActionRule = "\"action\" is one of create, update, pause, resume, delete.";
     internal const string PausedWhy = "Paused from the chat.";
+    // A check (Task 8b): refused before any card on the same rules as a name and an instruction, and on web_fetch's own address checks.
+    internal const string CheckRule = "\"check\" is an object: \"fetch\", a list of 1 to 3 web addresses, and an optional \"script\".";
+    internal const string CheckUrls = "A check fetches 1 to 3 web addresses.";
+    internal const string CheckAddress = "Each address a check fetches must be a full http:// or https:// address of at most 2,048 characters, "
+        + "with nothing in it shaped like a key or token.";
+    internal const string CheckHidden = "A check's addresses and script can't hold invisible characters (such as zero-width or text-direction "
+        + "marks), and an address can't hold a line break or a space. Send them again as plain text.";
+    internal const string ScriptTooLong = "A check's script is at most 8,000 characters. Send a shorter one.";
+    internal const string ScriptPadded = "A check's script can't hold more than 20 blank characters (spaces, tabs and the like) in a row "
+        + "or more than two blank lines in a row, since they can hide what follows on the card. Send it again without them.";
+    internal const string KeysUnchecked = "The check's addresses couldn't be checked for keys, so nothing was set up; ask again.";
 
     internal static string NeedsId(string action) => $"\"{action}\" needs the job's id, as jobs_list shows it.";
     internal static string NeedsVersion(string action) => $"\"{action}\" needs the job's version, as jobs_list shows it.";
@@ -81,10 +92,12 @@ public sealed partial class JobManageTool : ITool
         + "wait for the person to approve a card that shows exactly what will be stored; pause takes effect at once. Give the schedule as "
         + "either cron (five fields: minute hour day-of-month month day-of-week, read in the person's time zone; no more often than every "
         + "5 minutes) or once (a date and time on the person's own clock, such as 2026-11-24T07:00). update sends the whole job as jobs_list "
-        + "shows it, with its id and version, and the fields that change; resume and delete send its id and version; pause sends its id.";
+        + "shows it, with its id and version, and the fields that change; resume and delete send its id and version; pause sends its id. "
+        + "A check (1 to 3 addresses fetched first, and an optional script run on them) wakes the agent only for something new; "
+        + "with no instruction, its output is posted as it is.";
 
     private const string Schema =
-        """{"type":"object","properties":{"action":{"type":"string","enum":["create","update","pause","resume","delete"]},"id":{"type":"string","description":"The job's id, from jobs_list. Not for create."},"version":{"type":"string","description":"The job's version, from jobs_list. For update, resume and delete."},"name":{"type":"string","maxLength":80,"description":"A short name, such as Weekly summary."},"cron":{"type":"string","description":"A repeating schedule: five cron fields in the person's time zone, such as 0 8 * * 1 for Mondays at 8:00."},"once":{"type":"string","description":"One date and time on the person's own clock, with no offset, such as 2026-11-24T07:00."},"instruction":{"type":"string","maxLength":4000,"description":"What to do each time it runs, in the person's words."}},"required":["action"]}""";
+        """{"type":"object","properties":{"action":{"type":"string","enum":["create","update","pause","resume","delete"]},"id":{"type":"string","description":"The job's id, from jobs_list. Not for create."},"version":{"type":"string","description":"The job's version, from jobs_list. For update, resume and delete."},"name":{"type":"string","maxLength":80,"description":"A short name, such as Weekly summary."},"cron":{"type":"string","description":"A repeating schedule: five cron fields in the person's time zone, such as 0 8 * * 1 for Mondays at 8:00."},"once":{"type":"string","description":"One date and time on the person's own clock, with no offset, such as 2026-11-24T07:00."},"instruction":{"type":"string","maxLength":4000,"description":"What to do each time it runs, in the person's words. Optional with a check, whose output is then posted as it is."},"check":{"type":"object","description":"Optional: what to look at before each run, so the agent runs only when something is new.","properties":{"fetch":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":3,"description":"1 to 3 full http:// or https:// addresses."},"script":{"type":"string","maxLength":8000,"description":"Optional: a script run on the fetched pages (input/1.txt…), whose printed output is what is checked. A first line such as #!/usr/bin/env python3 picks the language; bash otherwise."}},"required":["fetch"]}},"required":["action"]}""";
 
     public ToolDefinition Definition { get; } = new(JobTools.Manage, Description, Schema, ToolEffect.Write, TimeSpan.FromSeconds(10));
 
@@ -174,7 +187,20 @@ public sealed partial class JobManageTool : ITool
         if (args!.Action is "create" or "update" && services.GetRequiredService<ToolCallScope>().ReadOutside) return JobPlan.Refused(Outside);
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
-        var facts = new JobFacts(ctx, now, services.GetRequiredService<JobSettings>().DailyTokens);
+        // A check's addresses are checked against the same known secrets web_fetch checks every address against.
+        IReadOnlyList<string> known = [];
+        if (args.Check is not null && args.Action is "create" or "update")
+        {
+            try
+            {
+                known = await services.GetRequiredService<WebFetchTool>().KnownSecretsAsync(ct);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                return JobPlan.Refused(KeysUnchecked);
+            }
+        }
+        var facts = new JobFacts(ctx, now, services.GetRequiredService<JobSettings>().DailyTokens, known);
 
         // A new job is made in its owner's zone as the org has it now; it is stored on the job and never follows a later change.
         if (args.Action == "create")
@@ -187,7 +213,7 @@ public sealed partial class JobManageTool : ITool
     }
 
     /// <summary>What the call can see, beside its arguments.</summary>
-    private sealed record JobFacts(TurnContext Ctx, DateTimeOffset Now, long DailyTokens);
+    private sealed record JobFacts(TurnContext Ctx, DateTimeOffset Now, long DailyTokens, IReadOnlyList<string> Known);
 
     /// <summary>
     /// The decision, pure: from the arguments, the facts, the zone the job's times are read in (the owner's for a create, the job's own
@@ -200,16 +226,16 @@ public sealed partial class JobManageTool : ITool
         {
             case "create":
             {
-                var (d, refusal) = Checked(args, zone, now);
+                var (d, refusal) = Checked(args, zone, now, facts.Known);
                 if (refusal is not null) return JobPlan.Refused(refusal);
                 var next = JobTimes.Next(d!.Schedule, zone, now);
                 var created = new Job
                 {
                     Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Owner = ctx.Speaker.Value, Agent = ctx.Agent.Value, Name = d.Name,
-                    Schedule = d.Schedule, TimeZone = zone, Instruction = d.Instruction, State = JobState.On, NextRunAt = next,
+                    Schedule = d.Schedule, TimeZone = zone, Instruction = d.Instruction, Check = d.Check, State = JobState.On, NextRunAt = next,
                 };
                 return new JobPlan(null, "create", created, default,
-                    JobCard.Create(d.Name, d.Schedule, zone, d.Instruction, JobTimes.NextThree(d.Schedule, zone, now), daily),
+                    JobCard.Create(d.Name, d.Schedule, zone, d.Instruction, JobTimes.NextThree(d.Schedule, zone, now), daily, d.Check),
                     $"The job {d.Name} is set up. Its id is {created.Id}; its next run is {NextRun(next, zone)}.");
             }
             case "update":
@@ -217,17 +243,19 @@ public sealed partial class JobManageTool : ITool
                 if (Bound(args, job) is { } stale) return JobPlan.Refused(stale);
                 var version = job.Version;
                 if (job.State == JobState.Done) return JobPlan.Refused(AlreadyRan);
-                var (d, refusal) = Checked(args, zone, now);
+                var (d, refusal) = Checked(args, zone, now, facts.Known);
                 if (refusal is not null) return JobPlan.Refused(refusal);
-                if (d!.Name == job.Name && d.Schedule == job.Schedule && d.Instruction == job.Instruction) return JobPlan.Refused(NothingChanged);
+                if (d!.Name == job.Name && d.Schedule == job.Schedule && d.Instruction == job.Instruction && JobCard.SameCheck(d.Check, job.Check))
+                    return JobPlan.Refused(NothingChanged);
 
-                var card = JobCard.Update(job, d.Name, d.Schedule, d.Instruction, JobTimes.NextThree(d.Schedule, zone, now), daily);
+                var card = JobCard.Update(job, d.Name, d.Schedule, d.Instruction, JobTimes.NextThree(d.Schedule, zone, now), daily, d.Check);
                 var next = JobTimes.Next(d.Schedule, zone, now);
                 // Its run, if one is under way, is left to end as it would (review 1, I2.3: a cleared run would let the next tick start a second turn
                 // and a second card); a paused job stays paused.
                 job.Name = d.Name;
                 job.Schedule = d.Schedule;
                 job.Instruction = d.Instruction;
+                job.Check = d.Check;
                 job.NextRunAt = next;
                 var done = job.State == JobState.Paused
                     ? $"The job {d.Name} is changed. It stays paused until it's resumed."
@@ -273,23 +301,27 @@ public sealed partial class JobManageTool : ITool
 
     private static string NextRun(DateTimeOffset? next, string zone) => next is { } at ? $"{JobCard.When(at, zone)} ({zone})" : "none: no time is left";
 
-    /// <summary>A job's definition as a create or an update gives it, checked.</summary>
-    private sealed record JobDefinition(string Name, JobSchedule Schedule, string Instruction);
+    /// <summary>A job's definition as a create or an update gives it, checked. With a check, the instruction may be left out.</summary>
+    private sealed record JobDefinition(string Name, JobSchedule Schedule, string? Instruction, JobCheck? Check);
 
     /// <summary>
     /// The name, the instruction and the schedule of a create or an update, each checked: a name of 1 to 80 characters on one line, an
     /// instruction, neither holding a character nobody can see; then the schedule, read in <paramref name="zone"/> by <see cref="JobTimes.Parse"/>
     /// (a <c>once</c> as a clock reading, whatever offset it carries). Both are kept trimmed, exactly as the card shows them.
     /// </summary>
-    private static (JobDefinition? Definition, string? Refusal) Checked(JobArgs args, string zone, DateTimeOffset now)
+    private static (JobDefinition? Definition, string? Refusal) Checked(JobArgs args, string zone, DateTimeOffset now, IReadOnlyList<string> known)
     {
         var name = args.Name?.Trim() ?? "";
         if (name.Length == 0) return (null, NoName);
         if (Hidden(name, lineBreaks: false)) return (null, NameHidden);
         if (name.EnumerateRunes().Count() > MaxNameChars) return (null, NameTooLong);
 
+        var (check, badCheck) = CheckOf(args.Check, known);
+        if (badCheck is not null) return (null, badCheck);
+
         var instruction = args.Instruction?.Trim() ?? "";
-        if (instruction.Length == 0) return (null, NoInstruction);
+        // With a check, a job may have no instruction: it then posts the check's output as it is (spec §2).
+        if (instruction.Length == 0 && check is null) return (null, NoInstruction);
         if (instruction.EnumerateRunes().Count() > MaxInstructionChars) return (null, InstructionTooLong);
         if (Hidden(instruction, lineBreaks: true)) return (null, InstructionHidden);
         if (SpaceRun().IsMatch(instruction) || BlankLines().IsMatch(instruction)) return (null, InstructionPadded);
@@ -303,7 +335,34 @@ public sealed partial class JobManageTool : ITool
             once = reading;
         }
         var (schedule, refusal) = JobTimes.Parse(args.Cron, once, zone, now);
-        return refusal is not null ? (null, refusal) : (new JobDefinition(name, schedule!, instruction), null);
+        return refusal is not null ? (null, refusal) : (new JobDefinition(name, schedule!, instruction.Length == 0 ? null : instruction, check), null);
+    }
+
+    /// <summary>
+    /// A check as it is stored, or why it can't be (Task 8b), before any card: 1 to <see cref="JobLimits.MaxCheckUrls"/> addresses, each
+    /// trimmed, holding no character a card can't show and no blank, and passing <c>web_fetch</c>'s own checks against
+    /// <paramref name="known"/> (<see cref="WebFetchTool.Fetchable"/>; the run checks them again as it fetches); and a script, trimmed (none
+    /// when blank), of at most <see cref="JobLimits.MaxScriptChars"/> characters, held to the instruction's rules for hidden characters and
+    /// padding. Null when the call has no check.
+    /// </summary>
+    private static (JobCheck? Check, string? Refusal) CheckOf(CheckArgs? args, IReadOnlyList<string> known)
+    {
+        if (args is null) return (null, null);
+        if (args.Fetch.Count is 0 or > JobLimits.MaxCheckUrls) return (null, CheckUrls);
+        var urls = new List<string>();
+        foreach (var raw in args.Fetch)
+        {
+            var url = raw.Trim();
+            if (Hidden(url, lineBreaks: false) || url.Any(c => char.IsWhiteSpace(c) || c == '\u2800')) return (null, CheckHidden);
+            if (!WebFetchTool.Fetchable(url, known)) return (null, CheckAddress);
+            urls.Add(url);
+        }
+
+        var script = args.Script?.Trim() ?? "";
+        if (script.EnumerateRunes().Count() > JobLimits.MaxScriptChars) return (null, ScriptTooLong);
+        if (Hidden(script, lineBreaks: true)) return (null, CheckHidden);
+        if (SpaceRun().IsMatch(script) || BlankLines().IsMatch(script)) return (null, ScriptPadded);
+        return (new JobCheck(urls, script.Length == 0 ? null : script), null);
     }
 
     /// <summary>
@@ -405,8 +464,12 @@ public sealed partial class JobManageTool : ITool
         public static JobPlan Refused(string why) => new(why);
     }
 
-    /// <summary>The call's arguments, every one text or absent; any other property is ignored.</summary>
-    private sealed record JobArgs(string Action, string? Id, string? Version, string? Name, string? Cron, string? Once, string? Instruction)
+    /// <summary>A check as the call gives it: its addresses as text, in order, and its script, unchecked.</summary>
+    private sealed record CheckArgs(List<string> Fetch, string? Script);
+
+    /// <summary>The call's arguments, every one text or absent (a check, an object or absent); any other property is ignored.</summary>
+    private sealed record JobArgs(string Action, string? Id, string? Version, string? Name, string? Cron, string? Once, string? Instruction,
+        CheckArgs? Check = null)
     {
         private static readonly string[] Actions = ["create", "update", "pause", "resume", "delete"];
 
@@ -424,9 +487,33 @@ public sealed partial class JobManageTool : ITool
             }
 
             var action = Text("action");
-            var args = new JobArgs(action ?? "", Text("id"), Text("version"), Text("name"), Text("cron"), Text("once"), Text("instruction"));
+            var args = new JobArgs(action ?? "", Text("id"), Text("version"), Text("name"), Text("cron"), Text("once"), Text("instruction"),
+                CheckIn(root, ref bad));
             if (bad is not null) return (null, bad);
             return Actions.Contains(args.Action, StringComparer.Ordinal) ? (args, null) : (null, ActionRule);
+        }
+
+        /// <summary>The <c>check</c> object: absent or null is no check; <c>fetch</c> a list of text, <c>script</c> text or absent.</summary>
+        private static CheckArgs? CheckIn(JsonElement root, ref string? bad)
+        {
+            if (!root.TryGetProperty("check", out var check) || check.ValueKind == JsonValueKind.Null) return null;
+            if (check.ValueKind != JsonValueKind.Object || !check.TryGetProperty("fetch", out var fetch) || fetch.ValueKind != JsonValueKind.Array
+                || fetch.EnumerateArray().Any(u => u.ValueKind != JsonValueKind.String))
+            {
+                bad ??= CheckRule;
+                return null;
+            }
+            string? script = null;
+            if (check.TryGetProperty("script", out var s) && s.ValueKind != JsonValueKind.Null)
+            {
+                if (s.ValueKind != JsonValueKind.String)
+                {
+                    bad ??= CheckRule;
+                    return null;
+                }
+                script = s.GetString();
+            }
+            return new CheckArgs([.. fetch.EnumerateArray().Select(u => u.GetString()!)], script);
         }
     }
 }

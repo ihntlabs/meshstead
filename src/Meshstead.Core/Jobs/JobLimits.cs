@@ -14,6 +14,15 @@ public static class JobLimits
 
     /// <summary>How long a job's check may run.</summary>
     public static readonly TimeSpan CheckTimeout = TimeSpan.FromMinutes(2);
+
+    /// <summary>The most web addresses one check fetches (spec §2).</summary>
+    public const int MaxCheckUrls = 3;
+
+    /// <summary>The longest a check's script may be, in characters (Unicode scalar values): it is read in full on the job's card (spec §3).</summary>
+    public const int MaxScriptChars = 8_000;
+
+    /// <summary>The most of a check's output that is kept, hashed and read, in characters (spec §5).</summary>
+    public const int MaxCheckOutputChars = 16_000;
 }
 
 /// <summary>The one setting jobs have (<c>Meshstead:Jobs:DailyTokens</c>). No startup check: any number is a valid cap.</summary>

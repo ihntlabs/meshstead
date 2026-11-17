@@ -9,22 +9,25 @@ namespace Meshstead.Tools;
 /// posts and its daily budget, and ends with the instruction, in full, as the last thing on it. The only free text before the card's own
 /// lines is the job's name (one visible line of at most 80 characters, which leads each line that names it); the instruction, of any
 /// length up to its limit, never is. Pure: the caller gives the times and the budget.
+/// <para>A job with a check (Task 8b) also says, in the card's own words, which addresses it fetches before each run and that it goes on
+/// only when that finds something new; and its script, when it has one, is the last thing on the card, in full, exactly as it is
+/// stored and run, so what the owner approves is exactly what runs.</para>
 /// </summary>
 public static class JobCard
 {
     /// <summary>
     /// <c>{name}: {schedule}. Next: {three runs}. Posts in Briefs &amp; alerts. Up to {budget} tokens a day.</c>, then the instruction.
     /// </summary>
-    public static string Create(string name, JobSchedule schedule, string zone, string instruction, IReadOnlyList<DateTimeOffset> next,
-        long dailyTokens) =>
-        $"{Summary(name, schedule, zone, next, paused: false, dailyTokens)}\n{Does(instruction)}";
+    public static string Create(string name, JobSchedule schedule, string zone, string? instruction, IReadOnlyList<DateTimeOffset> next,
+        long dailyTokens, JobCheck? check = null) =>
+        Lines(Summary(name, schedule, zone, next, paused: false, dailyTokens), Checks(check), Does(instruction), Script(check));
 
     /// <summary>
     /// An update: the job as it will be, then each field that changes as it was and as it will be, the instruction last. A paused job's
     /// card says it won't run until it is resumed (an update leaves it paused).
     /// </summary>
-    public static string Update(Job before, string name, JobSchedule schedule, string instruction, IReadOnlyList<DateTimeOffset> next,
-        long dailyTokens)
+    public static string Update(Job before, string name, JobSchedule schedule, string? instruction, IReadOnlyList<DateTimeOffset> next,
+        long dailyTokens, JobCheck? check = null)
     {
         var lines = new List<string>
         {
@@ -34,18 +37,26 @@ public static class JobCard
         if (name != before.Name) lines.Add($"Name was {before.Name}, now {name}.");
         if (schedule != before.Schedule)
             lines.Add($"Schedule was {JobTimes.Describe(before.Schedule, before.TimeZone)}, now {JobTimes.Describe(schedule, before.TimeZone)}.");
+        if (!SameCheck(check, before.Check)) lines.Add($"Check was: {Fetches(before.Check)}. Now: {Fetches(check)}.");
+        else if (Checks(check) is { } checks) lines.Add(checks);
         if (instruction != before.Instruction)
         {
             lines.Add($"What it does each time was: {before.Instruction ?? NoInstruction}");
-            lines.Add($"What it does each time now: {instruction}");
+            lines.Add($"What it does each time now: {instruction ?? NoInstruction}");
         }
         else lines.Add(Does(instruction));
+        if (Script(check) is { } script) lines.Add(script);
         return string.Join('\n', lines);
     }
 
+    /// <summary>Whether two checks fetch the same addresses, in the same order, and run the same script (or neither has one).</summary>
+    public static bool SameCheck(JobCheck? a, JobCheck? b) =>
+        a is null || b is null ? a is null && b is null : a.Fetch.SequenceEqual(b.Fetch, StringComparer.Ordinal) && a.Script == b.Script;
+
     /// <summary>A resume: the job as it will run again, from now.</summary>
     public static string Resume(Job job, IReadOnlyList<DateTimeOffset> next, long dailyTokens) =>
-        $"Turn the job {job.Name} back on.\n{Summary(job.Name, job.Schedule, job.TimeZone, next, paused: false, dailyTokens)}\n{Does(job.Instruction)}";
+        Lines($"Turn the job {job.Name} back on.", Summary(job.Name, job.Schedule, job.TimeZone, next, paused: false, dailyTokens), Checks(job.Check),
+            Does(job.Instruction), Script(job.Check));
 
     public static string Delete(Job job) =>
         $"Delete the job {job.Name} ({JobTimes.Describe(job.Schedule, job.TimeZone)}). It won't run again, and this can't be undone.";
@@ -64,6 +75,18 @@ public static class JobCard
     private const string NoInstruction = "posts what its check finds, with no model";
 
     private static string Does(string? instruction) => $"What it does each time: {instruction ?? NoInstruction}";
+
+    private static string Lines(params string?[] lines) => string.Join('\n', lines.Where(l => l is not null));
+
+    /// <summary>What a check does before each run, in the card's own words around the addresses; null for a job with none.</summary>
+    private static string? Checks(JobCheck? check) => check is null ? null
+        : $"Before each run it checks first: it {Fetches(check)}, and goes on only when that finds something new.";
+
+    private static string Fetches(JobCheck? check) => check is null ? "no check"
+        : $"fetches {string.Join(", ", check.Fetch)}" + (check.Script is null ? "" : ", then runs the script shown below on what they return");
+
+    /// <summary>The script, in full, as it is stored and run: the last thing on the card. Null for a check with none, or no check.</summary>
+    private static string? Script(JobCheck? check) => check?.Script is { } script ? $"The check's script, in full:\n{script}" : null;
 
     private static string Summary(string name, JobSchedule schedule, string zone, IReadOnlyList<DateTimeOffset> next, bool paused, long dailyTokens)
     {

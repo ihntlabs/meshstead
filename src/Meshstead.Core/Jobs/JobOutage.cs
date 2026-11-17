@@ -27,8 +27,19 @@ public sealed class JobOutage
     public Guid Version { get; set; }
 }
 
-/// <summary>What an outage is of. S1 has one: a job's turn failed, or its run was lost, for a reason that is not the job's own.</summary>
+/// <summary>
+/// What an outage is of: <see cref="Model"/>, a job's turn failed, or its run was lost (or its check could not be run), for a reason that
+/// is not the job's own; or <see cref="Source"/>, a site a job's check reads did not answer (Task 8b).
+/// </summary>
 public static class JobOutageCauses
 {
     public const string Model = "model";
+
+    /// <summary>A site a check fetches could not be reached or answered with a server error: <c>source:{host}</c>, one outage per host.</summary>
+    public static string Source(string host) => $"{SourcePrefix}{host}";
+
+    /// <summary>The host a <see cref="Source"/> cause names; the cause itself for any other.</summary>
+    public static string HostOf(string cause) => cause.StartsWith(SourcePrefix, StringComparison.Ordinal) ? cause[SourcePrefix.Length..] : cause;
+
+    private const string SourcePrefix = "source:";
 }

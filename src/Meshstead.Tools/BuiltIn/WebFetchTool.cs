@@ -336,6 +336,14 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         }
     }
 
+    /// <summary>
+    /// Whether <paramref name="raw"/> passes the checks <c>web_fetch</c> makes before it sends anything: a full http or https address,
+    /// at most <see cref="UrlText.MaxLength"/> characters, carrying nothing shaped like a key or any of <paramref name="known"/>. Its
+    /// address is checked only when it is fetched (names are not looked up here). For a job's check before its card (Task 8b).
+    /// </summary>
+    internal static bool Fetchable(string raw, IReadOnlyList<string> known) =>
+        Unfetchable(raw) is null && !KeyShapes.Carries(raw, known) && !IsTooLong(raw) && UrlText.Normalize(raw) is not null;
+
     /// <summary>The answer to a call that has no usable address, or none that is http or https; null when it has one.</summary>
     private static string? Unfetchable(string? raw)
     {
@@ -454,8 +462,11 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
             : $"web_fetch couldn't read the page from {url.Host}."));
     }
 
-    /// <summary>Every secret every source holds, asked afresh for each call.</summary>
-    private async Task<IReadOnlyList<string>> KnownSecretsAsync(CancellationToken ct)
+    /// <summary>
+    /// Every secret every source holds, asked afresh for each call. Also what a job's check passes to <see cref="FetchAsync"/>, and what
+    /// <c>job_manage</c> checks a check's addresses against before its card (Task 8b): the same list <c>web_fetch</c> itself uses.
+    /// </summary>
+    internal async Task<IReadOnlyList<string>> KnownSecretsAsync(CancellationToken ct)
     {
         var all = new List<string>();
         foreach (var source in secrets) all.AddRange(await source.ListAsync(ct));

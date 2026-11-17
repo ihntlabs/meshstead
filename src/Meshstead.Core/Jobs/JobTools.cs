@@ -17,6 +17,12 @@ public static class JobTools
     /// <summary>Returns a gated job's stored check output, as the first step of its turn (S1, Task 8b).</summary>
     public const string Check = "job_check";
 
+    /// <summary>
+    /// The id of the one <see cref="Check"/> call a gated job's turn makes at its first step, which the harness decides with no model call.
+    /// Letters, digits and underscores, which every provider takes as a call id.
+    /// </summary>
+    public const string CheckCallId = "job_check_1";
+
     /// <summary>The whole reply, once trimmed, of a job's turn that has nothing to say: nothing is posted.</summary>
     public const string Silent = "[SILENT]";
 
@@ -30,10 +36,23 @@ public static class JobTools
 
     /// <summary>
     /// What a turn may be offered from <paramref name="tools"/>: all of them, unless a job set it going
-    /// (<see cref="Initiators.ByJob"/>, which counts a malformed job initiator too), when <see cref="NotForJobs"/> are taken out.
+    /// (<see cref="Initiators.ByJob"/>, which counts a malformed job initiator too), when <see cref="NotForJobs"/> are taken out; and
+    /// <see cref="Check"/> only to a turn a job's check woke (<paramref name="gated"/>, a job's turn whose trigger is gated), whatever an
+    /// admin ticked, since only that turn has a check output to read.
     /// </summary>
-    public static IReadOnlyList<ToolDefinition> OfferedTo(IReadOnlyList<ToolDefinition> tools, IReadOnlyList<Initiator> initiatedBy) =>
-        Initiators.ByJob(initiatedBy) ? [.. tools.Where(t => !NotForJobs.Contains(t.Name))] : tools;
+    public static IReadOnlyList<ToolDefinition> OfferedTo(IReadOnlyList<ToolDefinition> tools, IReadOnlyList<Initiator> initiatedBy,
+        bool gated = false)
+    {
+        var byJob = Initiators.ByJob(initiatedBy);
+        return [.. tools.Where(t => !(byJob && NotForJobs.Contains(t.Name)) && (t.Name != Check || byJob && gated))];
+    }
+
+    /// <summary>
+    /// Whether a turn is a gated job's (<see cref="OfferedTo"/>'s <c>gated</c>): a job set it going and its trigger is a job's trigger
+    /// posted for news its check found (<c>JobPost.Gated</c>).
+    /// </summary>
+    public static bool IsGated(Meshstead.Rooms.MessageRecord trigger, IReadOnlyList<Initiator> initiatedBy) =>
+        Initiators.ByJob(initiatedBy) && trigger is { AuthorKind: Meshstead.Rooms.AuthorKind.Job, Job: { Part: Meshstead.Rooms.JobPart.Trigger, Gated: true } };
 
     /// <summary>
     /// Whether the turn is in its speaker's own private chat with its agent, heard by them alone: the one place the job tools work (spec §3),

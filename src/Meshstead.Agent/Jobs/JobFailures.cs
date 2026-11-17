@@ -14,17 +14,20 @@ namespace Meshstead.Jobs;
 /// What a run that ends without doing its work can read, and post into: the job's org (its switch), owner, agent and the owner's private
 /// room with the agent, the room's Briefs chat (locked, as every writer of a chat locks it), and the owner's outage with that agent. Read
 /// by the claim (when it may close the run) and the end before they decide (<see cref="LoadAsync"/>); the run's start reads its own.
+/// <see cref="Sources"/> (Task 8b): the owner's outages with the agent of the sites a check reads, read only for a check's answer
+/// (<c>CheckDoneHandler</c>); null everywhere else.
 /// </summary>
 public sealed record JobScene(Organization? Org, Person? Owner, AgentDefinition? Agent, Room? Room, IEventStream<ConversationThread>? Briefs,
-    JobOutage? Outage)
+    JobOutage? Outage, IReadOnlyList<JobOutage>? Sources = null)
 {
     /// <summary>
     /// The job's scene. The documents are read in one round trip (skill wolverine-handlers-a-frame-architecture, "A-Frame with query
     /// specifications"); the room's Briefs chat is then locked, and the outage read under that lock. The outage is the owner's with the
     /// job's agent, whose notices go to that same chat, so every writer of one outage holds that chat's lock (or, with no chat yet, writes
     /// the room's version when its notice makes one). Only the owner's own private room is read, so a notice can go nowhere else.
+    /// With <paramref name="sources"/> (the hosts a check reads), those sites' outages are read too, under the same lock.
     /// </summary>
-    public static async Task<JobScene> LoadAsync(IDocumentSession session, Job job, CancellationToken ct)
+    public static async Task<JobScene> LoadAsync(IDocumentSession session, Job job, CancellationToken ct, IReadOnlyCollection<string>? sources = null)
     {
         var batch = session.CreateBatchQuery();
         var org = batch.Load<Organization>(job.OrgId);
@@ -38,11 +41,20 @@ public sealed record JobScene(Organization? Org, Person? Owner, AgentDefinition?
         // it; it is locked here, as RunJob's Load and PostMessage's Post lock theirs.
         var briefs = place?.BriefsThreadId is { } id ? await session.Events.FetchForExclusiveWriting<ConversationThread>(id, ct) : null;
         // Idiom deviation: the outage's id is derived from the job's owner and agent (JobIds.OutageId), not carried by the message, so
-        // [Entity] cannot name it; it is read by hand, after the lock above.
+        // [Entity] cannot name it; it is read by hand, after the lock above. The sites' outages likewise (their hosts come from the job).
         var outage = await session.LoadAsync<JobOutage>(JobIds.OutageId(job.Owner, job.Agent, JobOutageCauses.Model), ct);
-        return new JobScene(await org, await owner, await agent, place, briefs, outage);
+        IReadOnlyList<JobOutage>? sites = sources is null ? null
+            : await session.LoadManyAsync<JobOutage>(ct, [.. sources.Distinct(StringComparer.Ordinal).Select(h => JobIds.OutageId(job.Owner, job.Agent, JobOutageCauses.Source(h)))]);
+        return new JobScene(await org, await owner, await agent, place, briefs, outage, sites);
     }
 }
+
+/// <summary>
+/// What a job's check said went wrong (Task 8b), for <see cref="JobFailures.Failed"/>: whose fault it was (<see cref="JobFault.Own"/>, or
+/// <see cref="JobFault.Outage"/>), the plain sentence that says what (<paramref name="Problem"/>), and for a site that was down its host
+/// (<paramref name="Source"/>), whose own outage it counts toward. A check that could not be run at all is the owner's outage with the agent.
+/// </summary>
+public sealed record CheckFailure(JobFault Fault, string Problem, string? Source = null);
 
 /// <summary>Whose fault a failed run was, decided from the job's world when the run ends (<see cref="JobFailures.FaultOf"/>).</summary>
 public enum JobFault
@@ -115,11 +127,22 @@ public static class JobFailures
     /// <item>An outage opens, or joins, the owner's <see cref="JobOutage"/> with the job's agent; its opening posts the one notice.</item>
     /// </list>
     /// The last run says what happened and what comes next, true for the job as it now is.
+    /// <para>A check that failed (<paramref name="check"/>, Task 8b) says whose fault it was, unless the job's world says first (the switch,
+    /// or its owner, agent or chat gone): its own fault is counted as any is, with its problem; a site that was down opens or joins that
+    /// site's outage (<see cref="JobOutageCauses.Source"/>), with that site's notice; a check that could not run, the owner's outage.</para>
     /// </summary>
-    public static (List<IMartenOp>, OutgoingMessages) Failed(Job job, string lead, DateTimeOffset ranAt, JobScene scene, DateTimeOffset now)
+    public static (List<IMartenOp>, OutgoingMessages) Failed(Job job, string lead, DateTimeOffset ranAt, JobScene scene, DateTimeOffset now,
+        CheckFailure? check = null)
     {
         var runId = job.Run!.RunId;
         var (fault, problem) = FaultOf(job, scene);
+        if (check is not null && fault == JobFault.Outage)
+        {
+            fault = check.Fault;
+            // The job's own fault names its problem where any own fault does; a site's or the sandbox's goes with the lead.
+            if (fault == JobFault.Own) problem = check.Problem;
+            else lead = $"{lead} {check.Problem}";
+        }
         if (fault == JobFault.Own && ++job.FaultStreak >= PauseAfter)
             JobChanges.Pause(job, by: null, $"Paused after {PauseAfter} failures in a row: {problem} It won't run unless it is resumed.");
 
@@ -171,17 +194,22 @@ public static class JobFailures
         JobRuns.Close(job, JobOutcomes.Failed, ranAt, messageId, error, now);
 
         List<IMartenOp> ops = [];
-        if (fault == JobFault.Outage && Open(job, scene.Outage, now, ops))
-            notices.Insert(0, (JobIds.NoticeId(runId, "outage"), Opened(job.Name)));
+        var site = check?.Source;
+        var cause = site is null ? JobOutageCauses.Model : JobOutageCauses.Source(site);
+        var outage = site is null ? scene.Outage : scene.Sources?.FirstOrDefault(o => o.Cause == cause);
+        if (fault == JobFault.Outage && Open(job, outage, cause, now, ops))
+            notices.Insert(0, (JobIds.NoticeId(runId, "outage"), site is null ? Opened(job.Name) : SiteDown(site, job, now)));
         return Post(job, scene.Owner, scene.Agent, scene.Room, scene.Briefs, notices, ops, now);
     }
 
     /// <summary>
     /// A run that did its work (it posted, or had nothing to say): the job's faults in a row start again, and an open outage that this
     /// job failed in closes, with the one "working again" notice. A job that never failed in it does not close it: the jobs that did may
-    /// still be failing.
+    /// still be failing. With the scene of a check's answer, each site outage this job failed in closes too (<see cref="SitesAnswered"/>).
+    /// <paramref name="output"/> is a job with no instruction's check output (Task 8b), posted before any notice, in the same chat.
     /// </summary>
-    public static (List<IMartenOp>, OutgoingMessages) Worked(Job job, Guid runId, JobScene scene, DateTimeOffset now)
+    public static (List<IMartenOp>, OutgoingMessages) Worked(Job job, Guid runId, JobScene scene, DateTimeOffset now,
+        (Guid Id, string Text)? output = null)
     {
         job.FaultStreak = 0;
         List<IMartenOp> ops = [];
@@ -193,7 +221,34 @@ public static class JobFailures
             ops.Add(MartenOps.Update(open));
             notices.Add((JobIds.NoticeId(runId, "working-again"), $"Scheduled jobs here are working again: {job.Name} ran."));
         }
+        CloseSites(job, runId, scene, ops, notices);
+        return Post(job, scene.Owner, scene.Agent, scene.Room, scene.Briefs, notices, ops, now, output);
+    }
+
+    /// <summary>
+    /// A check that fetched every page it reads (Task 8b), whose run goes on to its turn: each site outage this job failed in closes, with
+    /// its one notice. The run's own end (<see cref="Worked"/> or <see cref="Failed"/>) comes with its turn.
+    /// </summary>
+    public static (List<IMartenOp>, OutgoingMessages) SitesAnswered(Job job, Guid runId, JobScene scene, DateTimeOffset now)
+    {
+        List<IMartenOp> ops = [];
+        List<(Guid, string)> notices = [];
+        CloseSites(job, runId, scene, ops, notices);
         return Post(job, scene.Owner, scene.Agent, scene.Room, scene.Briefs, notices, ops, now);
+    }
+
+    /// <summary>Closes each open site outage of <paramref name="scene"/> that <paramref name="job"/> failed in, with its notice.</summary>
+    private static void CloseSites(Job job, Guid runId, JobScene scene, List<IMartenOp> ops, List<(Guid, string)> notices)
+    {
+        foreach (var site in scene.Sources ?? [])
+        {
+            if (site is not { Since: not null } || !site.Jobs.Contains(job.Id)) continue;
+            site.Since = null;
+            site.Jobs = [];
+            ops.Add(MartenOps.Update(site));
+            var host = JobOutageCauses.HostOf(site.Cause);
+            notices.Add((JobIds.NoticeId(runId, "answers-again:" + host), $"{host} answers again: {job.Name} read it."));
+        }
     }
 
     /// <summary>
@@ -215,6 +270,16 @@ public static class JobFailures
     private static string Opened(string name) =>
         $"Scheduled jobs here couldn't run just now, starting with {name}. Each is tried again at its next time.";
 
+    /// <summary>
+    /// A site's outage opens: the site, since when (on the owner's clock, in the job's zone), and what happens next. Each job that reads
+    /// it is tried again at its own next time, a one-shot on its ladder (its last run says when).
+    /// </summary>
+    private static string SiteDown(string host, Job job, DateTimeOffset now)
+    {
+        var local = TimeZoneInfo.TryFindSystemTimeZoneById(job.TimeZone, out var zone) ? TimeZoneInfo.ConvertTime(now, zone) : now;
+        return $"{host} has been unreachable since {local:HH:mm}, so {job.Name} couldn't check it. Each job that reads it is tried again at its next time.";
+    }
+
     private static string Words(TimeSpan wait) =>
         wait.TotalHours >= 1 ? $"{wait.TotalHours:0} hours" : $"{wait.TotalMinutes:0} minutes";
 
@@ -224,14 +289,14 @@ public static class JobFailures
     /// outage is an insert and every later write a version-checked update; with the chat's lock (<see cref="JobScene.LoadAsync"/>) that
     /// makes one open per outage.
     /// </summary>
-    private static bool Open(Job job, JobOutage? outage, DateTimeOffset now, List<IMartenOp> ops)
+    private static bool Open(Job job, JobOutage? outage, string cause, DateTimeOffset now, List<IMartenOp> ops)
     {
         if (outage is null)
         {
             ops.Add(MartenOps.Insert(new JobOutage
             {
-                Id = JobIds.OutageId(job.Owner, job.Agent, JobOutageCauses.Model), Owner = job.Owner, Agent = job.Agent,
-                Cause = JobOutageCauses.Model, Since = now, Jobs = [job.Id],
+                Id = JobIds.OutageId(job.Owner, job.Agent, cause), Owner = job.Owner, Agent = job.Agent,
+                Cause = cause, Since = now, Jobs = [job.Id],
             }));
             return true;
         }
@@ -254,20 +319,26 @@ public static class JobFailures
     /// Posts <paramref name="notices"/> as the job's notices in its owner's private room with its agent, in the open Briefs chat or a new
     /// one, as the run posts its trigger (<see cref="JobRuns.Start"/>). Nothing is posted when the room is not one the job may post in:
     /// its owner, its agent or the room is gone, its owner or agent has left it, or it is archived (<see cref="JobRuns.WhyPause"/>).
+    /// <paramref name="output"/>, when given, is a job with no instruction's check output (Task 8b), posted first as an output post
+    /// (<see cref="JobPart.Output"/>, outside content wherever it is read), in the same chat.
     /// </summary>
     internal static (List<IMartenOp>, OutgoingMessages) Post(Job job, Person? owner, AgentDefinition? agent, Room? room,
-        IEventStream<ConversationThread>? briefs, IReadOnlyList<(Guid Id, string Text)> notices, List<IMartenOp> ops, DateTimeOffset now)
+        IEventStream<ConversationThread>? briefs, IReadOnlyList<(Guid Id, string Text)> notices, List<IMartenOp> ops, DateTimeOffset now,
+        (Guid Id, string Text)? output = null)
     {
-        if (notices.Count == 0 || JobRuns.WhyPause(job, owner, agent, room) is not null) return (ops, []);
+        List<(Guid Id, string Text, JobPart Part)> all = [];
+        if (output is { } o) all.Add((o.Id, o.Text, JobPart.Output));
+        all.AddRange(notices.Select(n => (n.Id, n.Text, JobPart.Notice)));
+        if (all.Count == 0 || JobRuns.WhyPause(job, owner, agent, room) is not null) return (ops, []);
 
         var place = room!;
         var open = briefs is { Aggregate: { Closed: false } } ? briefs : null;
-        // A new chat is named for the first notice, so a retried write makes the same one and two writers' chats never share an id.
-        var threadId = open?.Id ?? JobIds.BriefsThreadId(notices[0].Id);
+        // A new chat is named for the first post, so a retried write makes the same one and two writers' chats never share an id.
+        var threadId = open?.Id ?? JobIds.BriefsThreadId(all[0].Id);
         object[] posted =
         [
-            .. notices.Select(n => new MessagePosted(n.Id, threadId, place.Id, place.OrgId, AuthorKind.Job, job.Id.ToString(), n.Text,
-                Scope.Room(new RoomId(place.Id)).ToString(), [], [], false, now, null, Job: new JobPost(JobPart.Notice, job.Owner, job.Name))),
+            .. all.Select(n => new MessagePosted(n.Id, threadId, place.Id, place.OrgId, AuthorKind.Job, job.Id.ToString(), n.Text,
+                Scope.Room(new RoomId(place.Id)).ToString(), [], [], false, now, null, Job: new JobPost(n.Part, job.Owner, job.Name))),
         ];
         if (open is not null)
         {
@@ -282,7 +353,7 @@ public static class JobFailures
         }
 
         var messages = new OutgoingMessages();
-        foreach (var (id, _) in notices) messages.Add(new BroadcastMessage(id, threadId));
+        foreach (var (id, _, _) in all) messages.Add(new BroadcastMessage(id, threadId));
         return (ops, messages);
     }
 }
