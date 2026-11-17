@@ -57,7 +57,8 @@ public static class CheckTurnHandler
             agentNames = thread is null ? [] : (await q.Query<AgentDefinition>().Where(a => a.OrgId == thread.OrgId).ToListAsync(ct))
                 .ToDictionary(a => a.Id, a => a.DisplayName);
         }
-        // Announcing needs where the turn was, not who it was for: every send checks the room's members itself.
+        // Announced in the turn's own context: where it was, and who it was for (its pinned audience still in the room). The
+        // failure goes to them alone, as every turn-scoped send does.
         if (await TurnLoader.NoticeContextAsync(store, record, ct) is not { } ctx) return;
 
         await TurnNotices.InterruptedAsync(notifier, logger, [new InterruptedTurn(record.Id, record.Agent)], _ => ctx, agentNames);

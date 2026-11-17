@@ -55,7 +55,7 @@ public static class ListRunningTurnsEndpoint
     /// cards carry those, for the people who may see a card), never words. A 404 problem (from <see cref="LoadAsync"/>) unless the
     /// caller is in the room. The chat is the gate's own read (plan 2026-11-16-idiom-cleanup-2, Task 1.2): it is not read again.
     /// <para>
-    /// A turn is listed only to its audience (<see cref="SpeaksTo"/>), as its hub events are sent (<c>HubTurnNotifier</c>): someone
+    /// A turn is listed only to its audience (<see cref="TurnContextBuilder.Pins"/>), as its hub events are sent (<c>HubTurnNotifier</c>): someone
     /// added to the room while it runs is shown no bubble and no tool for it, and so is left with no bubble that its end, which
     /// they are not sent, would have to clear.
     /// </para>
@@ -68,13 +68,7 @@ public static class ListRunningTurnsEndpoint
         if (ids.Count == 0) return [];
         var now = clock.GetUtcNow();
         var records = await session.LoadManyAsync<TurnRecord>(ct, ids);
-        return RunningTurnView.Running(records.Where(r => SpeaksTo(r, caller.Id)), settings, now);
+        // The gate has found the caller in the room now; the turn's pin is read by the rule its prompt is built with.
+        return RunningTurnView.Running(records.Where(r => TurnContextBuilder.Pins(r.Audience, caller.Id)), settings, now);
     }
-
-    /// <summary>
-    /// Whether the turn's audience holds <paramref name="person"/>, who the gate has already found in the room now: the audience
-    /// pinned when it started (<see cref="TurnRecord.Audience"/>), read as <c>TurnContextBuilder.Build</c> reads it for the turn's
-    /// prompt (the pinned people still in the room; nothing pinned, a turn from before pinning, is the room's people now).
-    /// </summary>
-    private static bool SpeaksTo(TurnRecord record, Guid person) => record.Audience is not { } pinned || pinned.Contains(person);
 }

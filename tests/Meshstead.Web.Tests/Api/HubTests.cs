@@ -384,6 +384,69 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         HubFor(late, turn).ShouldBe(["turnStarted", "turnFailed"]);
     }
 
+    /// <summary>
+    /// The other half of the rule: in the turn's audience <em>and</em> in the room now. A step's context is built when the step
+    /// starts, so someone removed while it runs is still in that context's audience; only the send-time room check stops them.
+    /// The removal goes behind the route's back, so no <c>RoomPeopleChanged</c> drops their connection from the chat's group first.
+    /// </summary>
+    [Fact]
+    public async Task a_person_removed_while_a_step_runs_gets_none_of_its_activity()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["echo_tool"]);
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda); // in the turn's audience when it starts
+        await jeff.JoinAsync(fam.GThread);
+        await amanda.JoinAsync(fam.GThread);
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "echo_tool", """{"text":"hi"}""")]), new FakeStep("done"));
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.HoldCall(f.Model.Calls.Count + 1, reached, release);
+
+        await Post(fam.Jeff, fam.GThread, "@jules go");
+        await reached.Task.WaitAsync(HubClient.Wait);
+        var turn = await NewestTurnAsync(fam.GThread);
+        await amanda.WaitForAsync((n, p) => n == "turnStarted" && Of(p, turn)); // control: she was spoken to
+        await SetPeopleDirectlyAsync(fam.G, fam.Jeff); // removed while step 1 runs; her connection is still in the group
+        amanda.Clear();
+        release.SetResult();
+
+        await jeff.WaitForAsync((n, p) => n == "turnCompleted" && Of(p, turn));
+        await HubClient.SentinelAsync(f, fam.GThread, amanda);
+        // Control: the one still in the room gets the step's tool line.
+        HubFor(jeff, turn).ShouldContain("toolStarted");
+        HubFor(amanda, turn).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_admin_removed_while_a_step_runs_gets_no_failure_detail()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var second = await SecondAdminAsync(fam);
+        await f.SetRoomPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, second);
+        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);     // an admin in the turn's audience, removed mid-step
+        await using var other = await HubClient.ConnectAsync(f, second);      // an admin in the audience who stays
+        await jeff.JoinAsync(fam.GThread);
+        await other.JoinAsync(fam.GThread);
+        f.Model.ThrowAfterChunks = 0; // the held call throws once it is let go
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.HoldCall(f.Model.Calls.Count + 1, reached, release);
+
+        await Post(fam.Amanda, fam.GThread, "@jules hi");
+        await reached.Task.WaitAsync(HubClient.Wait);
+        var turn = await NewestTurnAsync(fam.GThread);
+        await jeff.WaitForAsync((n, p) => n == "turnStarted" && Of(p, turn)); // control: he was spoken to
+        await SetPeopleDirectlyAsync(fam.G, fam.Amanda, second);
+        jeff.Clear();
+        release.SetResult();
+
+        // Control: the admin still in the room gets the provider's own error.
+        var toOther = await other.WaitForAsync((n, p) => n == "turnFailed" && Of(p, turn));
+        toOther.GetProperty("detail").GetString().ShouldNotBeNull().ShouldContain("fake provider exploded");
+        await HubClient.SentinelAsync(f, fam.GThread, jeff);
+        HubFor(jeff, turn).ShouldBeEmpty();
+    }
+
     [Fact]
     public async Task non_member_cannot_join()
     {
