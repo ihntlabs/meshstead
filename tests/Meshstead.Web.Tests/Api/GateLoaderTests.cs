@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using Marten;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -17,8 +16,8 @@ using Wolverine.Http;
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
-/// The <c>LoadAsync</c> of an endpoint that Wolverine runs before it: called directly, against the database, with a principal
-/// carrying a person. A caller who is refused is read nothing more than the gate needs, and what comes back for the endpoint
+/// The <c>LoadAsync</c> of an endpoint that Wolverine runs before it: called directly, against the database, with the caller as the
+/// caller middleware hands it (a <see cref="Person"/> read from the store). A caller who is refused is read nothing more than the gate needs, and what comes back for the endpoint
 /// method holds only that. (What Wolverine does with the answer, and the wire it makes, are pinned in <c>WireSurfaceTests</c>.)
 /// </summary>
 [Collection("meshstead")]
@@ -26,9 +25,6 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 {
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-
-    private static ClaimsPrincipal Principal(Guid person) =>
-        new(new ClaimsIdentity([new Claim(ClaimsPrincipalExtensions.PersonClaim, person.ToString())], "test"));
 
     /// <summary>The caller as the caller middleware hands a converted loader: a <see cref="Person"/> read from the store (the loader reads no caller itself).</summary>
     private async Task<Person> PersonAsync(Guid id)
@@ -139,11 +135,8 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
     private const string PersonTable = "mt_doc_person";
 
-    /// <summary>The commands the managed gate runs for any caller: the caller's person, then the room.</summary>
-    private const int GateCommands = 2;
-
-    /// <summary>The commands a converted managed gate runs: the room alone, since the caller came in as the middleware's Person.</summary>
-    private const int ConvertedGateCommands = GateCommands - 1;
+    /// <summary>The commands a room gate (managed or member) runs: the room alone, since the caller came in as the middleware's Person.</summary>
+    private const int ConvertedGateCommands = 1;
 
     /// <summary>The loader's answer for a hand-over to <paramref name="target"/>, and every command it ran.</summary>
     private async Task<(ProblemDetails Result, Room? Room, TransferTarget Target, QueryCounter Reads)> TransferLoadAsync(Guid room, Guid person, Guid target)
@@ -318,28 +311,30 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         removingReads.StatementsTouching(PersonTable).ShouldBe(2, "the ids, the people");
     }
 
-    /// <summary>The member gate's answer for <paramref name="person"/> asking for <paramref name="room"/>, and every command it ran.</summary>
-    private async Task<(IResult Result, Room? Room, Person Caller, QueryCounter Reads)> MemberLoadAsync(Guid room, Guid person)
+    /// <summary>The member gate's answer for <paramref name="person"/> (as the caller middleware hands it) asking for <paramref name="room"/>, and every command it ran.</summary>
+    private async Task<(ProblemDetails Result, Room? Room, QueryCounter Reads)> MemberLoadAsync(Guid room, Guid person)
     {
+        var caller = await PersonAsync(person);
         var reads = new QueryCounter();
         await using var q = f.Query();
         q.Logger = reads;
-        var (result, loaded, caller) = await q.MemberAsync(room, Principal(person), CancellationToken.None);
-        return (result, loaded, caller, reads);
+        var (result, loaded) = await q.MemberAsync(room, caller, CancellationToken.None);
+        return (result, loaded, reads);
     }
 
-    /// <summary>The chat member gate's answer for <paramref name="person"/> asking for <paramref name="thread"/>, and every command it ran.</summary>
-    private async Task<(IResult Result, Room? Room, Person Caller, QueryCounter Reads)> ThreadMemberLoadAsync(Guid thread, Guid person)
+    /// <summary>The chat member gate's answer for <paramref name="person"/> (as the caller middleware hands it) asking for <paramref name="thread"/>, and every command it ran.</summary>
+    private async Task<(ProblemDetails Result, ConversationThread? Thread, Room? Room, QueryCounter Reads)> ThreadMemberLoadAsync(Guid thread, Guid person)
     {
+        var caller = await PersonAsync(person);
         var reads = new QueryCounter();
         await using var q = f.Query();
         q.Logger = reads;
-        var (result, loaded, caller) = await q.MemberOfThreadAsync(thread, Principal(person), CancellationToken.None);
-        return (result, loaded, caller, reads);
+        var (result, chat, loaded) = await q.MemberOfThreadAsync(thread, caller, CancellationToken.None);
+        return (result, chat, loaded, reads);
     }
 
-    /// <summary>The commands the chat member gate runs for any caller who reaches the room: the caller, the chat, then the room.</summary>
-    private const int ThreadGateCommands = 3;
+    /// <summary>The commands the chat member gate runs for a caller whose chat is open: the chat, then the room (the caller came in as a Person).</summary>
+    private const int ThreadGateCommands = 2;
 
     private const string ThreadTable = ChatTable;
 
@@ -362,7 +357,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_room_member_gate_lets_a_member_in_with_the_room_and_refuses_anyone_else_with_an_empty_404()
+    public async Task the_room_member_gate_lets_a_member_in_with_the_room_and_refuses_anyone_else_with_the_fixed_404()
     {
         var org = await OrgAsync();
         var gone = await f.CreateSharedRoomAsync(org.Owner, "Room being deleted", [org.Owner, org.Member], ["jules"]);
@@ -377,41 +372,31 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Refused: someone in the org but not in the room, a member of a room that is being deleted, a room that does not exist,
         // and someone of another org listed in the room (the org clause alone refuses them).
-        var (outsider, outsiderRoom, outsiderCaller, outsiderReads) = await MemberLoadAsync(org.Room, org.Outsider);
-        var (inGone, goneRoom, goneCaller, goneReads) = await MemberLoadAsync(gone, org.Member);
-        var (missing, missingRoom, missingCaller, missingReads) = await MemberLoadAsync(Guid.NewGuid(), org.Member);
-        var (elsewhere, elsewhereRoom, elsewhereCaller, elsewhereReads) = await MemberLoadAsync(org.Room, stranger);
-
-        foreach (var (result, room, caller, who, reads) in new[]
+        foreach (var (why, roomId, who) in new[]
                  {
-                     (outsider, outsiderRoom, outsiderCaller, org.Outsider, outsiderReads),
-                     (inGone, goneRoom, goneCaller, org.Member, goneReads),
-                     (missing, missingRoom, missingCaller, org.Member, missingReads),
-                     (elsewhere, elsewhereRoom, elsewhereCaller, stranger, elsewhereReads),
+                     ("in the org, not in the room", org.Room, org.Outsider), ("a room being deleted", gone, org.Member),
+                     ("a room that does not exist", Guid.NewGuid(), org.Member), ("another org's person listed in the room", org.Room, stranger),
                  })
         {
-            result.ShouldBeOfType<NotFound>("an empty 404, never a 403: a room the caller is not in is as good as absent");
-            room.ShouldBeNull("a refusal is not handed the room");
-            caller.Id.ShouldBe(who, "the caller is always the one loaded");
-            reads.Bound(who).ShouldBeTrue("the gate reads the caller");
-            reads.Touched(RoomTable).ShouldBeTrue("the gate reads the room");
-            reads.Commands.ShouldBe(GateCommands, "the caller, then the room: nothing else is read for them");
-            reads.StatementsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
-            reads.Touched(ChatTable).ShouldBeFalse();
-            // The room's owner and its other member are not the caller: only a read of them would bind them.
-            foreach (var other in new[] { org.Owner, org.Admin }.Where(p => p != who)) reads.Bound(other).ShouldBeFalse("nobody but the caller is read");
+            var (result, room, reads) = await MemberLoadAsync(roomId, who);
+            result.Status.ShouldBe(404, $"{why}: a 404, never a 403: a room the caller is not in is as good as absent");
+            (await ProblemWire.WriteAsync(f, result)).Body.ShouldBe(ProblemBodies.NotFound, why);
+            room.ShouldBeNull($"{why}: a refusal is not handed the room");
+            reads.Touched(RoomTable).ShouldBeTrue($"{why}: the gate reads the room");
+            reads.Commands.ShouldBe(ConvertedGateCommands, $"{why}: the room, nothing else (the caller came in as a Person)");
+            reads.StatementsTouching(PersonTable).ShouldBe(0, $"{why}: no person is read");
+            reads.Touched(ChatTable).ShouldBeFalse(why);
         }
 
         // A member: let through with the room asked for, and no read beyond the gate's own.
-        var (member, loaded, memberCaller, memberReads) = await MemberLoadAsync(org.Room, org.Member);
-        (member is WolverineContinue).ShouldBeTrue();
+        var (member, loaded, memberReads) = await MemberLoadAsync(org.Room, org.Member);
+        member.ShouldBeSameAs(WolverineContinue.NoProblems);
         loaded.ShouldNotBeNull().Id.ShouldBe(org.Room);
-        memberCaller.Id.ShouldBe(org.Member);
-        memberReads.Commands.ShouldBe(GateCommands);
+        memberReads.Commands.ShouldBe(ConvertedGateCommands);
     }
 
     [Fact]
-    public async Task the_chat_member_gate_hands_a_member_the_chats_own_room_and_refuses_anyone_else_with_an_empty_404()
+    public async Task the_chat_member_gate_hands_a_member_the_chat_and_its_own_room_and_refuses_anyone_else_with_the_fixed_404()
     {
         var org = await OrgAsync();
         // A second room that has only the owner in it, with a chat the owner started there.
@@ -429,45 +414,40 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Refused: an outsider asking for the owner's chat; a member asking for a chat of a room they are not in; someone of
         // another org listed in the chat's room (the org clause alone refuses them); a closed chat; a chat that does not exist.
-        var (outsider, outsiderRoom, outsiderCaller, outsiderReads) = await ThreadMemberLoadAsync(org.OwnerThread, org.Outsider);
-        var (notInRoom, notInRoomRoom, notInRoomCaller, notInRoomReads) = await ThreadMemberLoadAsync(otherThread, org.Member);
-        var (elsewhere, elsewhereRoom, elsewhereCaller, elsewhereReads) = await ThreadMemberLoadAsync(org.OwnerThread, stranger);
-        var (inClosed, closedRoom, closedCaller, closedReads) = await ThreadMemberLoadAsync(closed, org.Member);
-        var (missing, missingRoom, missingCaller, missingReads) = await ThreadMemberLoadAsync(Guid.NewGuid(), org.Member);
-
-        foreach (var (result, room, caller, who, reads, roomRead) in new[]
+        foreach (var (why, threadId, who, roomRead) in new[]
                  {
-                     (outsider, outsiderRoom, outsiderCaller, org.Outsider, outsiderReads, true),
-                     (notInRoom, notInRoomRoom, notInRoomCaller, org.Member, notInRoomReads, true),
-                     (elsewhere, elsewhereRoom, elsewhereCaller, stranger, elsewhereReads, true),
+                     ("an outsider", org.OwnerThread, org.Outsider, true),
+                     ("a member, of another room's chat", otherThread, org.Member, true),
+                     ("another org's person listed in the room", org.OwnerThread, stranger, true),
                      // A chat that is closed, or absent, answers before its room is looked at.
-                     (inClosed, closedRoom, closedCaller, org.Member, closedReads, false),
-                     (missing, missingRoom, missingCaller, org.Member, missingReads, false),
+                     ("a closed chat", closed, org.Member, false),
+                     ("a chat that does not exist", Guid.NewGuid(), org.Member, false),
                  })
         {
-            result.ShouldBeOfType<NotFound>("an empty 404, never a 403");
-            room.ShouldBeNull("a refusal is not handed the room");
-            caller.Id.ShouldBe(who, "the caller is always the one loaded");
-            reads.Bound(who).ShouldBeTrue("the gate reads the caller");
-            reads.Touched(ThreadTable).ShouldBeTrue("the gate reads the chat");
-            reads.Touched(RoomTable).ShouldBe(roomRead);
-            reads.Commands.ShouldBe(roomRead ? ThreadGateCommands : GateCommands, "the caller, the chat and (once it is open) its room: nothing else");
-            reads.StatementsTouching(PersonTable).ShouldBe(1, "only the caller is read as a person");
+            var (result, chat, room, reads) = await ThreadMemberLoadAsync(threadId, who);
+            result.Status.ShouldBe(404, $"{why}: a 404, never a 403");
+            (await ProblemWire.WriteAsync(f, result)).Body.ShouldBe(ProblemBodies.NotFound, why);
+            chat.ShouldBeNull($"{why}: a refusal is not handed the chat");
+            room.ShouldBeNull($"{why}: a refusal is not handed the room");
+            reads.Touched(ThreadTable).ShouldBeTrue($"{why}: the gate reads the chat");
+            reads.Touched(RoomTable).ShouldBe(roomRead, why);
+            reads.Commands.ShouldBe(roomRead ? ThreadGateCommands : ThreadGateCommands - 1, $"{why}: the chat and (once it is open) its room: nothing else");
+            reads.StatementsTouching(PersonTable).ShouldBe(0, $"{why}: no person is read (the caller came in as a Person)");
             // The chat's starter (the owner) is read by nothing here: only a read of the chat's people could bind them.
-            if (who != org.Owner) reads.Bound(org.Owner).ShouldBeFalse("the chat's starter is not read for a refused caller");
+            reads.Bound(org.Owner).ShouldBeFalse($"{why}: the chat's starter is not read for a refused caller");
         }
 
-        // A member of the chat's room: let through with that chat's own room, whichever chat it is.
-        var (member, loaded, memberCaller, memberReads) = await ThreadMemberLoadAsync(org.OwnerThread, org.Member);
-        (member is WolverineContinue).ShouldBeTrue();
+        // A member of the chat's room: let through with the chat and that chat's own room, whichever chat it is.
+        var (member, memberChat, loaded, memberReads) = await ThreadMemberLoadAsync(org.OwnerThread, org.Member);
+        member.ShouldBeSameAs(WolverineContinue.NoProblems);
+        memberChat.ShouldNotBeNull().Id.ShouldBe(org.OwnerThread);
         loaded.ShouldNotBeNull().Id.ShouldBe(org.Room);
-        memberCaller.Id.ShouldBe(org.Member);
         memberReads.Commands.ShouldBe(ThreadGateCommands);
         // The owner is in both rooms: each chat answers with its own room.
-        var (ownerHere, hereRoom, _, _) = await ThreadMemberLoadAsync(org.OwnerThread, org.Owner);
-        var (ownerThere, thereRoom, _, _) = await ThreadMemberLoadAsync(otherThread, org.Owner);
-        (ownerHere is WolverineContinue).ShouldBeTrue();
-        (ownerThere is WolverineContinue).ShouldBeTrue();
+        var (ownerHere, _, hereRoom, _) = await ThreadMemberLoadAsync(org.OwnerThread, org.Owner);
+        var (ownerThere, _, thereRoom, _) = await ThreadMemberLoadAsync(otherThread, org.Owner);
+        ownerHere.ShouldBeSameAs(WolverineContinue.NoProblems);
+        ownerThere.ShouldBeSameAs(WolverineContinue.NoProblems);
         hereRoom.ShouldNotBeNull().Id.ShouldBe(org.Room);
         thereRoom.ShouldNotBeNull().Id.ShouldBe(other);
     }
@@ -499,7 +479,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         (await ProblemWire.WriteAsync(f, outsider)).Body.ShouldBe(ProblemBodies.NotFound);
         outsiderThread.ShouldBeNull("a refusal is not handed the chat");
         outsiderRoom.ShouldBeNull("a refusal is not handed the room");
-        outsiderReads.Commands.ShouldBe(ThreadGateCommands - 1, "the chat and its room: nothing else (the caller came in as a Person)");
+        outsiderReads.Commands.ShouldBe(ThreadGateCommands, "the chat and its room: nothing else (the caller came in as a Person)");
         outsiderReads.StatementsTouching(PersonTable).ShouldBe(0);
         outsiderReads.Touched(ChatTable).ShouldBeTrue("the gate reads the chat");
         outsiderReads.Touched(TurnTable).ShouldBeFalse("a refused outsider is not read the chat's turns");
@@ -507,7 +487,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         member.ShouldBeSameAs(WolverineContinue.NoProblems);
         memberThread.ShouldNotBeNull().Id.ShouldBe(org.OwnerThread);
         memberRoom.ShouldNotBeNull().Id.ShouldBe(org.Room);
-        memberReads.Commands.ShouldBe(ThreadGateCommands - 1);
+        memberReads.Commands.ShouldBe(ThreadGateCommands);
         memberReads.Touched(TurnTable).ShouldBeFalse("the loader reads no turn: the endpoint does, once the gate has let it in");
     }
 
@@ -543,8 +523,8 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
         foreach (var (name, thread, id, person, commands) in new[]
                  {
-                     ("someone in the org, not in the room", org.OwnerThread, file, org.Outsider, ThreadGateCommands - 1),
-                     ("an admin, not in the room", org.OwnerThread, file, org.Admin, ThreadGateCommands - 1),
+                     ("someone in the org, not in the room", org.OwnerThread, file, org.Outsider, ThreadGateCommands),
+                     ("an admin, not in the room", org.OwnerThread, file, org.Admin, ThreadGateCommands),
                      ("a member, of a closed chat", closed, closedFile, org.Member, 1),
                  })
         {
@@ -561,7 +541,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         allowed.ShouldBeSameAs(WolverineContinue.NoProblems);
         served.ShouldNotBeNull().Id.ShouldBe(file);
         allowedReads.Touched(ArtifactTable).ShouldBeTrue("control: the file is looked up once the gate allows");
-        allowedReads.Commands.ShouldBeGreaterThan(ThreadGateCommands - 1);
+        allowedReads.Commands.ShouldBeGreaterThan(ThreadGateCommands);
     }
 
     private const string ArtifactTable = "mt_doc_chatartifact";
