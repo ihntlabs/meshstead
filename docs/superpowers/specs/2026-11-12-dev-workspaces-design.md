@@ -381,9 +381,10 @@ host-to-workspace lookup on each request, cached.
   memory maximum and a low CPU weight, so the core and Postgres keep headroom whatever workspaces do.
   Admission is decided on the sum of limits against that slice. This needs the cpu and io controllers
   delegated to the sandbox user, a host change. *(prove first: P7)*
-- **Checkpoints** exclude dependency directories, and the service does not restore them: after a restore
-  the agent is told to re-run its install command. Declared servers are not checkpoint state; the current
-  list relaunches after a restore.
+- **Checkpoints** keep dependency directories and an undo puts them back (revised 2026-11-16 by the workspace
+  undo design: a deduplicating store makes an unchanged one free, and undo must remove a planted package).
+  Declared services' data in `/workspace/.services` is not checkpoint state and is not restored. Declared
+  servers are not checkpoint state; the current list relaunches after a restore.
 
 **Why.** The spike's dev containers could stay up forever and die silently on restart. Scale-to-zero with
 a visible wake is cheaper and more honest than either.
@@ -498,7 +499,8 @@ The builder's seven questions and three findings from use, folded into the secti
 3. **Dev rooms.** Admins only (members can ask via a card later); reversible; the room's existing volume is
    reused, with ownership normalised to 10001 on start. Caps count as in component 8.
 4. **Write egress and credentials** are out of the home tier and are their own later design (component 6).
-5. **Checkpoints** carry the package set id; they do not carry declared servers or dependency directories.
+5. **Checkpoints** carry the package set id and dependency directories; they do not carry declared servers or
+   `.services` data. (Dependency directories revised 2026-11-16: `2026-11-16-workspace-undo-design.md`.)
 6. **Preview hosting** is by Host header on the core's port, behind the operator's reverse proxy.
 7. **Mounts.** `/workspace` exec; `/tmp` and `/dev/shm` noexec, nosuid, nodev; `HOME=/workspace`.
 8. **Preview hand-off** (owner's test drive): a server-posted `preview` card, not a path typed by the agent.
