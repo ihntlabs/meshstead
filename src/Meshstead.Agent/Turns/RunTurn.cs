@@ -71,13 +71,19 @@ public sealed class TurnSettings
     /// </summary>
     public TimeSpan ApprovalLifetime { get; set; } = DefaultApprovalLifetime;
 
+    /// <summary>The longest an approval may be set to wait: thirty days. Anything longer is a mistake (and would overflow what counts from it).</summary>
+    public static readonly TimeSpan MaxApprovalLifetime = TimeSpan.FromDays(30);
+
     /// <summary>
-    /// Why the approval lifetime cannot hold, as one sentence naming the setting, or null when it can: it must be positive.
+    /// Why the approval lifetime cannot hold, as one sentence naming the setting, or null when it can: it must be positive, and at most
+    /// <see cref="MaxApprovalLifetime"/>.
     /// </summary>
     public string? ApprovalProblem() =>
         ApprovalLifetime <= TimeSpan.Zero
             ? $"Meshstead:Approvals:ExpireHours is {ApprovalLifetime.TotalHours:0.##}; it must be more than 0."
-            : null;
+            : ApprovalLifetime > MaxApprovalLifetime
+                ? $"Meshstead:Approvals:ExpireHours is {ApprovalLifetime.TotalHours:0.##}; it must be at most {MaxApprovalLifetime.TotalHours:0} (30 days)."
+                : null;
 
     /// <summary>
     /// How long a turn's lease must last: the turn's timeout plus a minute of headroom. It runs from the

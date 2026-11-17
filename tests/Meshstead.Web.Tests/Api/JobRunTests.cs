@@ -611,6 +611,77 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Calls.Count.ShouldBe(1);
     }
 
+    /// <summary>
+    /// A frequent job claimed two days late (the app was down) keeps its old due time; its turn asks for a card. The bound counts from
+    /// the claim, not the due time: the run is kept while its card can be answered, no second turn starts beside it, and the bound
+    /// still ends it a day after the claim.
+    /// </summary>
+    [Fact]
+    public async Task a_run_claimed_late_is_bounded_from_its_claim_and_never_runs_twice()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: ["danger_tool"]);
+        var job = Weekly(w, "Price check", "Tell me what changed.");
+        job.Schedule = new JobSchedule("*/10 * * * *", null);
+        job.NextRunAt = MondayAt8NewYork.AddDays(-2);
+        await InsertAsync(job);
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]), new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]));
+
+        await TickAsync(MondayAt8NewYork);
+        var claimed = (await JobAsync(job.Id)).Run.ShouldNotBeNull();
+        claimed.DueAt.ShouldBe(MondayAt8NewYork.AddDays(-2), "precondition: claimed late, due two days ago");
+        ShouldBeAround(claimed.ClaimedFirstAt, MondayAt8NewYork);
+
+        await TickAsync(MondayAt8NewYork.AddMinutes(16));
+        var kept = await JobAsync(job.Id);
+        (kept.Run is null, kept.Last).ShouldBe((false, (JobLast?)null));
+        var next = await TickAsync(MondayAt8NewYork.AddMinutes(17));
+        next.Sent.MessagesOf<RunJob>().ShouldBeEmpty();
+        var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
+        (f.Model.Calls.Count, (await f.ThreadEventsAsync(briefs)).OfType<ApprovalRequested>().Count()).ShouldBe((1, 1));
+
+        // A day and two leases after the claim, the bound still ends it.
+        await TickAsync(MondayAt8NewYork.AddHours(25));
+        var closed = await JobAsync(job.Id);
+        closed.Run.ShouldBeNull();
+        closed.Last.ShouldNotBeNull().Error.ShouldBe("The run didn't finish. The job runs again at its next time.");
+    }
+
+    /// <summary>
+    /// A run given back while jobs were paused for everyone for two days is claimed again, late, with its old due time: the bound counts
+    /// from that new claim, so the old claim's age never carries over.
+    /// </summary>
+    [Fact]
+    public async Task a_run_given_back_after_a_long_pause_is_bounded_from_its_new_claim()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: ["danger_tool"]);
+        var job = Weekly(w);
+        await InsertAsync(job);
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]));
+        await PauseJobsForEveryoneAsync(w.Org);
+        At(MondayAt8NewYork.AddSeconds(5));
+        await SendAsync(new ClaimJob(job.Id));
+        (await JobAsync(job.Id)).Run.ShouldBeNull("precondition: the run gave the job back");
+
+        await using (var session = Store.LightweightSession())
+        {
+            var o = (await session.LoadAsync<Organization>(w.Org)).ShouldNotBeNull();
+            o.JobsPaused = false;
+            session.Store(o);
+            await session.SaveChangesAsync();
+        }
+        var back = MondayAt8NewYork.AddDays(2);
+        await TickAsync(back);
+        var again = (await JobAsync(job.Id)).Run.ShouldNotBeNull();
+        again.DueAt.ShouldBe(MondayAt8NewYork);
+        // The new claim's own time: the give-back let go of the old run, so its age does not carry over.
+        ShouldBeAround(again.ClaimedFirstAt, back);
+
+        await TickAsync(back.AddMinutes(16));
+        var kept = await JobAsync(job.Id);
+        (kept.Run is null, kept.Last).ShouldBe((false, (JobLast?)null));
+        f.Model.Calls.Count.ShouldBe(1);
+    }
+
     [Fact]
     public async Task a_queued_job_turn_in_a_closed_chat_does_not_hold_its_run()
     {
@@ -642,7 +713,7 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
 
         var after = await JobAsync(job.Id);
         (after.State, after.Run).ShouldBe((JobState.Paused, (JobRun?)null));
-        (after.Last.ShouldNotBeNull().Outcome, after.Last.Error).ShouldBe(("failed", (string?)"The run didn't finish. The job is paused."));
+        (after.Last.ShouldNotBeNull().Outcome, after.Last.Error).ShouldBe(("failed", (string?)"The run didn't finish. The job is paused. It runs again once it is resumed."));
     }
 
     /// <summary>

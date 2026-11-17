@@ -39,7 +39,9 @@ public static class JobRuns
     /// only once it is resumed, and any other job runs at its next time.
     /// </summary>
     private static string WhatNext(Job job) =>
-        IsOnce(job) ? OnceIsDone : job.State == JobState.Paused ? "The job is paused." : "The job runs again at its next time.";
+        IsOnce(job) ? OnceIsDone
+        : job.State == JobState.Paused ? "The job is paused. It runs again once it is resumed."
+        : "The job runs again at its next time.";
 
     /// <summary>
     /// A run that was claimed and whose turn never started: its RunJob was lost, or its turn's start was skipped or dead-lettered.
@@ -50,7 +52,7 @@ public static class JobRuns
     public static string DidNotFinish(Job job) => "The run didn't finish. " + WhatNext(job);
 
     /// <summary>
-    /// The oldest a run may be, from the time it was due, before the claim closes it whatever its turn is doing: the longest a card can
+    /// The oldest a run may be, from the time it was first claimed, before the claim closes it whatever its turn is doing: the longest a card can
     /// wait (<paramref name="approvalLifetime"/>, the configured lifetime) and two leases, so a card's own expiry always comes first.
     /// It ends a run that the turn machinery holds and will never let go (a started turn whose runner and watchdog were both lost, a
     /// waiting turn whose backstop was lost). A turn that wakes after it posts with no run: its end is ignored. Decided (default; Jeff
@@ -100,7 +102,7 @@ public static class JobRuns
         {
             if (job.NextRunAt is not { } dueAt || dueAt > now) return (Storage.Nothing<Job>(), []);
             var runId = JobIds.RunId(job, dueAt, job.Attempt);
-            job.Run = new JobRun(runId, dueAt, ClaimedAt: now, TurnId: null, SeenDigest: null);
+            job.Run = new JobRun(runId, dueAt, ClaimedAt: now, TurnId: null, SeenDigest: null, ClaimedFirstAt: now);
             job.NextRunAt = JobTimes.Next(job.Schedule, job.TimeZone, now);
             return (Storage.Update(job), [new RunJob(job.Id, runId)]);
         }
@@ -113,8 +115,10 @@ public static class JobRuns
             return (Storage.Update(job), []);
         }
 
-        // The bound: whatever the turn is doing (still to start, running, waiting for a card), a run this old is let go.
-        if (now - job.Run.DueAt > maxRunAge)
+        // The bound: whatever the turn is doing (still to start, running, waiting for a card), a run this old is let go. Its age counts
+        // from when it was first claimed, never from when it was due (a job claimed late, after downtime or a give-back, keeps its old due
+        // time) and never from its lease (which every claim renews). A run stored before the first claim was kept counts from its due time.
+        if (now - (job.Run.ClaimedFirstAt ?? job.Run.DueAt) > maxRunAge)
         {
             var error = turn is { Status: TurnStatus.Queued } ? NotStarted(job) : DidNotFinish(job);
             Close(job, JobOutcomes.Failed, ranAt: turn?.StartedAt ?? now, messageId: null, error, now);

@@ -58,6 +58,15 @@ public class TurnConfigurationTests
             .ShouldStartWith("Meshstead:Approvals:ExpireHours is 0; it must be more than 0.", Case.Sensitive);
     }
 
+    [Fact]
+    public void an_approval_life_over_thirty_days_stops_startup_naming_its_key()
+    {
+        Should.NotThrow(() => TurnConfiguration.Validate(TurnConfiguration.Read(Config(("Meshstead:Approvals:ExpireHours", "720")))));
+        var turns = TurnConfiguration.Read(Config(("Meshstead:Approvals:ExpireHours", "721")));
+        Should.Throw<InvalidOperationException>(() => TurnConfiguration.Validate(turns)).Message
+            .ShouldStartWith("Meshstead:Approvals:ExpireHours is 721; it must be at most 720 (30 days).", Case.Sensitive);
+    }
+
     /// <summary>The short-card setting was removed: a value left in a deployment's config is not read, even one that once stopped startup.</summary>
     [Fact]
     public void a_leftover_short_card_setting_is_ignored() =>
