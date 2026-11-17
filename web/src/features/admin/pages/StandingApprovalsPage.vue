@@ -32,7 +32,7 @@ const error = computed(() => {
 </script>
 
 <template>
-  <AdminPage title="Always allowed" description="What people have told their agents they may do without asking. You can take any of these back. They are not sent a message: the person sees it under Always allowed in their settings, and their agent asks them again next time.">
+  <AdminPage title="Always allowed" description="What people have told their agents they may do without asking. You can take any of these back. Taking one back does not notify its owner. It appears on their Always allowed page, under “Taken back by an admin”, and the next time that agent needs it, it asks them again.">
     <!-- Outside the chain below, so a message can never hide the table or the empty state next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <div v-if="list.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading standing approvals">
