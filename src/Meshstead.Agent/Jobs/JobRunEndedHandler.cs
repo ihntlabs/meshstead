@@ -22,6 +22,8 @@ public static class JobRunEndedHandler
     /// an outage, or the room naming a new Briefs chat, written first by another run's end (a version taken, or a row inserted first):
     /// the retry finds what won and joins it, so one notice is posted (Task 6). The typed filters match the exception itself or one nested
     /// in it, an AggregateException's included (skill critterstack-troubleshooting-concurrency, "Wolverine error policies for the family").
+    /// An end that writes the outage holds its Briefs chat's lock, so those two outage arms are only reached by an end whose room names no
+    /// live chat; they are kept for that case, which no test drives.
     /// </summary>
     public static void Configure(HandlerChain chain) =>
         chain.OnException<ConcurrencyException>().OrInner<ConcurrencyException>()

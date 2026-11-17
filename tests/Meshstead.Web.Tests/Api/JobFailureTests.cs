@@ -106,7 +106,7 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
         actual.ShouldNotBeNull().ShouldBeInRange(expected, expected + TimeSpan.FromSeconds(30));
 
     private static string Opened(string name) =>
-        $"Scheduled jobs here couldn't run just now, starting with {name}. Each is tried again at its next time, and a note here will say when they're working again.";
+        $"Scheduled jobs here couldn't run just now, starting with {name}. Each is tried again at its next time.";
 
     private static string WorkingAgain(string name) => $"Scheduled jobs here are working again: {name} ran.";
 
@@ -304,7 +304,8 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// A reminder's last try stopped by the org's switch: the switch is no one's fault, so it does not use up the try. Nothing is posted
-    /// while jobs are paused for everyone, and once they are back on the reminder is tried again, and runs.
+    /// while jobs are paused for everyone, and once they are back on the reminder is tried again. That try fails too, so it is posted as
+    /// it was set, counting the five tries it had (the stopped one included).
     /// </summary>
     [Fact]
     public async Task the_switch_on_a_reminders_last_try_does_not_use_it_up()
@@ -337,10 +338,13 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
         (await NoticesAsync()).Select(n => n.Text).ShouldBe([Opened("Defrost")]);
 
         await SetJobsPausedAsync(w.Org, false);
-        f.Model.Reply = _ => "Time to defrost the ham.";
+        f.Model.Script(Down());
         await TickAsync(at.AddMinutes(30));
         var done = await JobAsync(once.Id);
-        (done.State, done.Last.ShouldNotBeNull().Outcome, done.Last.DueAt).ShouldBe((JobState.Done, "posted", T0));
+        (done.State, done.Last.ShouldNotBeNull().DueAt, done.Last.Error).ShouldBe((JobState.Done, T0, (string?)"It couldn't run after 5 tries, so it was posted as it was set."));
+        (await NoticesAsync()).Select(n => n.Text).ShouldBe([Opened("Defrost"),
+            "Defrost couldn't run after 5 tries, so here it is as you set it: Remind me to defrost the ham."]);
+        (await TriggersAsync()).Select(t => t.Id).Distinct().Count().ShouldBe(5);
     }
 
     /// <summary>
@@ -363,6 +367,51 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
         (paused.State, paused.PausedWhy).ShouldBe((JobState.Paused,
             (string?)"Paused because its private chat is archived. A one-time job isn't run again; make a new one to run it."));
         JobChanges.Resume(paused, T0.AddMinutes(7)).Refusal.ShouldNotBeNull("precondition: a reminder whose time has passed can't be resumed");
+    }
+
+    /// <summary>
+    /// A run whose turn posted, but whose end never reached the job (test-only: the turn's events as TurnWriter writes them, and no
+    /// JobRunEnded), is closed by the lease with what the turn did, however old the run: posted, with no outage and no "didn't finish".
+    /// Its run was claimed two days late (an old due time, a young claim), or was itself claimed longer ago than the bound. The bound is
+    /// for turns still under way; an ended turn's own outcome decides.
+    /// </summary>
+    [Theory]
+    [InlineData("claimed-late")]
+    [InlineData("older-than-the-bound")]
+    public async Task a_run_whose_turn_posted_and_whose_end_was_lost_is_closed_as_posted(string age)
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var briefs = await OpenBriefsChatAsync(w.MemberA, w.PrivateA);
+        var due = T0.AddDays(-2);
+        var claimed = age == "claimed-late" ? T0 : due;
+        var job = Weekly(w);
+        var trigger = Guid.NewGuid();
+        var turn = TurnIds.ForTrigger(trigger, SkillWorld.Agent).Value;
+        job.Run = new JobRun(Guid.NewGuid(), due, claimed, turn, null, ClaimedFirstAt: claimed);
+        job.NextRunAt = JobTestData.NextMondayAt8NewYork;
+        await InsertAsync(job);
+        var startedAt = claimed.AddSeconds(3);
+        await using (var session = Store.LightweightSession())
+        {
+            session.Events.Append(briefs,
+                new MessagePosted(trigger, briefs, w.PrivateA, w.Org, AuthorKind.Job, job.Id.ToString(), "Summarise the week.", $"room:{w.PrivateA}",
+                    [], [], false, claimed, null, Job: new JobPost(JobPart.Trigger, w.MemberA, job.Name)),
+                new TurnQueued(turn, SkillWorld.Agent, trigger, TurnMode.Required),
+                new TurnStarted(turn, w.MemberA, SkillWorld.Agent, trigger, At: startedAt, Audience: [w.MemberA],
+                    InitiatedBy: [new Initiator(InitiatorKind.Job, job.Id.ToString())]),
+                new TurnStepDecided(turn, 1, trigger, SkillWorld.Agent, "Here is your week.", [], new TokenUsage("fake", "m", 100, 20, null), [], startedAt),
+                new TurnCompleted(turn));
+            await session.SaveChangesAsync();
+        }
+
+        await TickAsync(claimed.AddMinutes(16) > T0 ? claimed.AddMinutes(16) : T0);
+
+        var closed = await JobAsync(job.Id);
+        closed.Run.ShouldBeNull();
+        closed.Last.ShouldNotBeNull();
+        (closed.Last.DueAt, closed.Last.RanAt, closed.Last.Outcome, closed.Last.Error).ShouldBe((due, startedAt, "posted", (string?)null));
+        (await NoticesAsync()).ShouldBeEmpty();
+        (await OutageAsync(w.MemberA)).ShouldBeNull();
     }
 
     // ---------------------------------------------------------------- An outage is not the job's fault

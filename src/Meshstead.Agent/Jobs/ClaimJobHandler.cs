@@ -52,7 +52,11 @@ public static class ClaimJobHandler
         var now = clock.GetUtcNow();
         var closes = job?.Run is { } run && run.ClaimedAt <= now - JobLimits.Lease
             && !JobRuns.Renews(job, turn, chat, JobRuns.MaxRunAge(turns.ApprovalLifetime), now);
-        var scene = closes ? await JobScene.LoadAsync(session, job!, ct) : null;
+        if (!closes) return (job, turn, chat, null);
+        var scene = await JobScene.LoadAsync(session, job!, ct);
+        // The close is decided from the turn and its chat read again under the chat's lock, so a turn that started meanwhile is seen.
+        turn = job!.Run!.TurnId is { } again ? await session.LoadAsync<TurnRecord>(again, ct) : null;
+        chat = turn is { Status: TurnStatus.Queued } ? await session.LoadAsync<ConversationThread>(turn.ThreadId, ct) : null;
         return (job, turn, chat, scene);
     }
 

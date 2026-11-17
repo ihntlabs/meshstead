@@ -211,8 +211,9 @@ public static class JobFailures
         return Post(job, owner, agent, room, briefs, [(JobIds.NoticeId(runId, "over-budget"), text)], ops, now);
     }
 
+    // No promise of a later note: an outage that nothing closes (its only job finished, or was paused) goes stale without one.
     private static string Opened(string name) =>
-        $"Scheduled jobs here couldn't run just now, starting with {name}. Each is tried again at its next time, and a note here will say when they're working again.";
+        $"Scheduled jobs here couldn't run just now, starting with {name}. Each is tried again at its next time.";
 
     private static string Words(TimeSpan wait) =>
         wait.TotalHours >= 1 ? $"{wait.TotalHours:0} hours" : $"{wait.TotalMinutes:0} minutes";

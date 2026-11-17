@@ -128,10 +128,9 @@ public static class JobRuns
             return (Storage.Update(job), lost, posts);
         }
 
-        // The bound: whatever the turn is doing (still to start, running, waiting for a card), a run this old is let go. Its age counts
-        // from when it was first claimed, never from when it was due (a job claimed late, after downtime or a give-back, keeps its old due
-        // time) and never from its lease (which every claim renews). A run stored before the first claim was kept counts from its due time.
-        if (now - (job.Run.ClaimedFirstAt ?? job.Run.DueAt) > maxRunAge)
+        // A turn still under way here is past the bound (Renews holds the one clock: the run's age from its first claim), so it is let go
+        // whatever it is doing. A turn that ended is closed below with its own outcome, however old its run.
+        if (turn is { Status: TurnStatus.Queued or TurnStatus.Started or TurnStatus.AwaitingApproval })
         {
             var lead = turn is { Status: TurnStatus.Queued } ? JobFailures.NotStarted : JobFailures.NotFinished;
             var (held, posts) = JobFailures.Failed(job, lead, ranAt: turn?.StartedAt ?? now, world, now);
