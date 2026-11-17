@@ -27,6 +27,12 @@ public sealed class Room
     /// <summary>Set when the room's deletion has begun; it is gone to everyone from then.</summary>
     public DateTimeOffset? DeletingAt { get; set; }
 
+    /// <summary>
+    /// The chat the person's scheduled jobs post in ("Briefs &amp; alerts"), set by the first run that creates it. Private rooms only; null
+    /// until a job has run, and again if the chat was deleted (the next run makes a new one).
+    /// </summary>
+    public Guid? BriefsThreadId { get; set; }
+
     public bool Archived => ArchivedAt is not null;
     public bool Gone => DeletingAt is not null;
 

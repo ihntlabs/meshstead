@@ -40,7 +40,7 @@ refresh should be a sweep like this, not a daily chain.
 
 ## 2. The Job record (S1)
 
-One Marten document, with optimistic concurrency and indexes on `(State, NextRunAt)` and `Run.ClaimedAt`:
+One Marten document, with optimistic concurrency and indexes on `Owner` and `(State, NextRunAt)`. The due query, lease arm included, is served by the `(State, NextRunAt)` index; no index on `Run.ClaimedAt` is declared, because Postgres never chose one:
 
 | Field | Meaning |
 |---|---|

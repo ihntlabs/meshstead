@@ -22,6 +22,7 @@ using JasperFx.Events;
 using JasperFx.Events.Projections;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Jobs;
 using Meshstead.Skills;
 using Meshstead.Tools;
 using Meshstead.Turns;
@@ -135,6 +136,11 @@ builder.Services.AddSingleton(_ =>
         Debounce = TimeSpan.FromSeconds(s.GetValue("DebounceSeconds", Meshstead.Addressing.EngagementSettings.DefaultDebounce.TotalSeconds)),
     };
 });
+// The one job setting: the most tokens one job may spend on a day in its owner's zone.
+builder.Services.AddSingleton(_ => new JobSettings
+{
+    DailyTokens = builder.Configuration.GetSection(JobSettings.Section).GetValue("DailyTokens", JobSettings.DefaultDailyTokens),
+});
 builder.Services.AddSignalR()
     .AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton<ConnectionRegistry>();
@@ -224,6 +230,13 @@ builder.Services.AddMarten(sp =>
             .Index(l => l.Scope)
             .UniqueIndex(l => l.OrgId, l => l.Scope, l => l.NameKey)
             .UseOptimisticConcurrency(true);
+
+        // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm
+        // included, on the (state, next run) index by its state prefix, so a Run.ClaimedAt index was dropped: it was never chosen
+        // (IndexUsageTests). Two writers of one job (the tick's claim, a pause, a run ending) must not lose each other's write.
+        // Idiom deviation: a computed index on a DateTimeOffset, as ProviderCallRecord's above. The skill says use .Duplicate(); on
+        // Marten 9.59.0 the computed index works (mt_immutable_timestamptz) and IndexUsageTests pins it.
+        opts.Schema.For<Job>().Index(j => j.Owner).Index(j => new { j.State, j.NextRunAt }).UseOptimisticConcurrency(true);
 
         // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
         opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.OrgId)

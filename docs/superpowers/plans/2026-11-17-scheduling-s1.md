@@ -55,6 +55,7 @@ A card shows exactly what will be stored. Once he approves it, the job runs on t
   - Each is named `[MessageIdentity("meshstead.job.<verb>.v1")]` and pinned in `MessageNameTests`.
   - `IJobMessage { Guid JobId }` is audited as `job.id` (`ForMessagesOfType<IJobMessage>().Audit(x => x.JobId)`; skill wolverine-observability-metrics-and-auditing, "[Audit]").
   - Spans hold ids only.
+- **Names.** Never name a namespace segment `Jobs` for anything other than the `Meshstead.Jobs` folder; the reader is `JobStore`. (A type named like a namespace segment stops resolving in every `Meshstead.*` namespace.) Task 7's `Meshstead.Web.Jobs` is fine because no type is called `Jobs`.
 - **Stored shapes only grow.** Every new field is nullable, or defaults to the old meaning. Names are neutral, and no personal names appear in code or tests.
 - **Review.** Every task gets an Opus review with an **Idiom verdict** in the PR template. Tasks 1, 4, 5, 6 and 8b also get a T3 deep review that re-runs every mutation, because they touch the engine, privacy or concurrency.
 
@@ -66,7 +67,7 @@ A card shows exactly what will be stored. Once he approves it, the job runs on t
   - Task 8b adds the `job-checks` queue and routes `CheckDone`.
 - **`MeshsteadFixture.cs`:** Task 4 pauses `jobs-tick`, and adds `JobSaveGate` (a `SaveGate<Job>`, used as `RoomGate` is).
 - **`TestTools.cs`:** Task 1 adds `ContextProbeTool`, which records the `TurnContext` its call rebuilt from the wire.
-- **`ReadPathTests`:** Task 3 adds the row `Job` → `Jobs`, and adds `Job` to `DeclarativelyGuarded`.
+- **`ReadPathTests`:** Task 3 adds the row `Job` → `JobStore`, and adds `Job` to `DeclarativelyGuarded`.
 - **`MessageNameTests`:** Task 4 adds three names, Task 8b adds two.
 - **`WireSurfaceTests.Routes` and `Architecture/CallerMiddlewareTests.Converted`:** Task 7 adds six routes, by intent.
 - **`NotBodyTests`:** Task 7 is covered by its existing rule; no edit.
@@ -143,7 +144,7 @@ A card shows exactly what will be stored. Once he approves it, the job runs on t
 ### Task 3 [Sonnet]: The `Job` record, its times, its transitions, and who may read it
 
 **Files:**
-- Create: `src/Meshstead.Core/Jobs/{Job,JobSchedule,JobTimes,JobIds,Jobs,JobChanges,JobLimits}.cs`.
+- Create: `src/Meshstead.Core/Jobs/{Job,JobSchedule,JobTimes,JobIds,JobStore,JobChanges,JobLimits}.cs`, all in `namespace Meshstead.Jobs`.
 - Modify: `Meshstead.Core.csproj`: `<PackageReference Include="Cronos" />`; `Directory.Packages.props`: Cronos `0.11.0`, the exact version WolverineFx 6.64.0 already pulls in; `Orgs/Organization.cs`, `Rooms/Room.cs`, `Program.cs`.
 - Test: Core `JobTimesTests`, `JobChangesTests`; Web `JobStoreTests`, `IndexUsageTests`, `ReadPathTests`.
 
@@ -162,17 +163,17 @@ A card shows exactly what will be stored. Once he approves it, the job runs on t
   - `Resume(job, now)` refuses with "The job isn't paused." It sets the next run strictly after now, with no backfill.
   - `RunNow(job, now, orgPaused)` refuses with "Jobs are paused for everyone.", "It's already running." or "Resume it first." It sets `Run` under `ManualRunId`.
 - **`JobIds`:** `RunId(job, dueAt, attempt)`, `ManualRunId(job, requestedAt)`, `TriggerId(run)`, `BriefsThreadId(run)`, `CheckArtifactId(turn)`. All are SHA-256 version-8 GUIDs, built as `TurnIds.ForTrigger` builds them.
-- **`Jobs`, the only reader of `Job`:**
-  - `LoadAsync`.
-  - `OwnedAsync(session, id, owner, org)`: null unless both owner and org match.
+- **`JobStore`, the only reader of `Job`:**
+  - `LoadAsync`: no owner check, for the tick, a run and its end only (they act for the owner already). A person's request goes through `OwnedAsync`.
+  - `OwnedAsync(session, id, owner, org)`: null unless both owner and org match. **It has no agent parameter**, so a caller that must also match the agent (Task 5) checks `job.Agent` itself.
   - `MineAsync(session, owner, org)`.
   - `DueAsync(session, now, IReadOnlyCollection<Guid> pausedOrgs, take)`: jobs that are `On`, not in a paused org (**excluded in the query**), with either no `Run` and `NextRunAt <= now`, or `Run.ClaimedAt <= now - Lease`. Ordered by `NextRunAt`.
 - **Limits.**
   - `JobLimits` constants: `Floor = 5 min`, `Lease = 15 min`, `TickBatch = 100`, `CheckTimeout = 2 min`.
   - Only `JobSettings.DailyTokens` is configured (`Meshstead:Jobs:DailyTokens`, default 100,000). No startup check.
-- **`Program.cs`:** `opts.Schema.For<Job>().Index(j => j.Owner).Index(j => new { j.State, j.NextRunAt }).Index(j => j.Run!.ClaimedAt).UseOptimisticConcurrency(true)`.
+- **`Program.cs`:** `opts.Schema.For<Job>().Index(j => j.Owner).Index(j => new { j.State, j.NextRunAt }).UseOptimisticConcurrency(true)`. There is **no `Run.ClaimedAt` index**: Postgres serves the whole due query, lease arm included, from the `(State, NextRunAt)` index by its state prefix, and never chose a claimed-at index (`IndexUsageTests`). The line carries a `// Idiom deviation:` comment: a computed index on a `DateTimeOffset` (the skill says use `.Duplicate()`; on Marten 9.59.0 it works through `mt_immutable_timestamptz`).
 - **Other new fields:** `Organization.JobsPaused`, and `Room.BriefsThreadId` (`Guid?`, private rooms only).
-- **`ReadPathTests`:** the row `Job` → `Jobs` (`StoreReads.AnyRead`), and `Job` in `DeclarativelyGuarded`.
+- **`ReadPathTests`:** the row `Job` → `JobStore` (`StoreReads.AnyRead`), and `Job` in `DeclarativelyGuarded`.
 
 - [ ] **Step 1: Failing tests.** Core: `monday_at_8_in_new_york_is_13_utc_then_12_utc_after_daylight_saving`; `next_is_strictly_after_now_so_missed_runs_run_once`; `a_cadence_under_five_minutes_is_refused`: `*/4 9-17 * * 1-5` and `0,3 0 1 * *` are refused, and the control `*/5` is accepted; `six_field_cron_and_unknown_zones_are_refused`; `a_past_once_is_refused`; `a_once_in_the_skipped_daylight_hour_is_refused` (02:30 on 2026-03-08, America/New_York); `describe_reads_mondays_at_8`, `describe_falls_back_to_the_expression`; `JobChangesTests`: one row per refusal and per success. Web: `two_writers_of_one_job_conflict` (two sessions; the second throws `ConcurrencyException`); `due_finds_a_due_job_and_an_expired_lease_and_nothing_else`, with paused, done, held and future controls, and **a job in a paused org**; `another_owners_job_is_not_owned`; the two `ReadPathTests` rows, each with a fixture violation it must report; `the_due_query_uses_its_index`.
 - [ ] **Step 2: Run** Core `*JobTimes*`, `*JobChanges*`; Web `*JobStore*`, `*ReadPath*`, `*IndexUsage*` → FAIL. **Step 3: Implement.**
@@ -203,7 +204,7 @@ A card shows exactly what will be stored. Once he approves it, the job runs on t
   - **Deploy note:** the first schedule turns on `CompareByHash` and creates `wolverine_recurring_messages` and `wolverine_deduplication_hashed`.
   - The fixture pauses the tick (`IRecurringScheduleControl.PauseAsync("jobs-tick")`). Tests invoke `JobsTick` under `TestClock`.
 - **`JobsTickHandler.Handle(JobsTick, IQuerySession, TimeProvider) → Task<OutgoingMessages>`** only reads.
-  - It reads the paused orgs' ids, calls `Jobs.DueAsync(…, pausedOrgs, TickBatch)`, and returns one `ClaimJob` per job.
+  - It reads the paused orgs' ids, calls `JobStore.DueAsync(…, pausedOrgs, TickBatch)`, and returns one `ClaimJob` per job.
   - The read is bounded by `CheckTimeout`, because a handler that never returns stops the schedule.
 - **`ClaimJobHandler`** (A-frame): `LoadAsync` reads the job, its org, and its run's `TurnRecord` (by id). It stops when the job or org is missing. `Handle → (IStorageAction<Job>, OutgoingMessages)` is pure (`JobRuns.Claim`):
   - **Due:** `Run = { RunId(job, dueAt, Attempt), dueAt, now }` and `NextRunAt = Next(after: now)`, null for a one-shot. Cascades `RunJob`.
@@ -245,8 +246,8 @@ A card shows exactly what will be stored. Once he approves it, the job runs on t
 
 **Interfaces:**
 - **`jobs_list`** (Read) lists the speaker's jobs with this agent. Each row has the id, `version`, name, `cron` or `once`, instruction, schedule in words, state, next run and last run. That is everything an `update` must send back. Its visibility is `Person(speaker)`.
-- **`job_manage`** (Write) takes `{ action: create|update|pause|resume|delete, id?, version?, name, cron?, once?, instruction }`. An `update` sends `version` (the job's `Guid`, as text) and the whole definition.
-- **Refusals,** all before any card: **Wrong place:** outside the speaker's private chat with this agent (`ctx.Room != Room.PrivateRoomId(speaker, agent)`), or inside a job turn, both tools give `ApprovalNeed.Fails("Ask me in our private chat.")`; **A guest:** "Guests can't set up jobs." A job spends the owner's tokens unattended (spec §2, review M9); **Outside content:** `create` or `update` with `scope.ReadOutside` gets `Fails("This chat read content from outside, so it can't set up a job; ask in a new chat.")`. It says "chat", because a Briefs chat holding an output post never clears with a new message; **Bad input:** a schedule that won't parse or is under the floor, a missing instruction, or a name over 80 characters fails with `JobTimes`' sentence; **Not yours:** `update`, `pause`, `resume` and `delete` refuse any job that `Jobs.OwnedAsync` does not return for the speaker and this agent; **Changed:** `update` refuses `version != job.Version` with "The job changed; ask again." The need is asked again at the grant, so a version that moved while the card waited fails there too.
+- **`job_manage`** (Write) takes `{ action: create|update|pause|resume|delete, id?, version?, name, cron?, once?, instruction }`. **`once` is a date and time on the owner's own clock in the owner's zone; any offset in it is ignored** (`JobTimes.Parse` reads the clock reading), and the card's "Once, on 24 Nov 2026 at 7:00 · America/New_York" shows the reading before approval. An `update` sends `version` (the job's `Guid`, as text) and the whole definition.
+- **Refusals,** all before any card: **Wrong place:** outside the speaker's private chat with this agent (`ctx.Room != Room.PrivateRoomId(speaker, agent)`), or inside a job turn, both tools give `ApprovalNeed.Fails("Ask me in our private chat.")`; **A guest:** "Guests can't set up jobs." A job spends the owner's tokens unattended (spec §2, review M9); **Outside content:** `create` or `update` with `scope.ReadOutside` gets `Fails("This chat read content from outside, so it can't set up a job; ask in a new chat.")`. It says "chat", because a Briefs chat holding an output post never clears with a new message; **Bad input:** a schedule that won't parse or is under the floor, a missing instruction, or a name over 80 characters fails with `JobTimes`' sentence; **Not yours:** `update`, `pause`, `resume` and `delete` refuse any job that `JobStore.OwnedAsync` does not return for the speaker and this agent; **Changed:** `update` refuses `version != job.Version` with "The job changed; ask again." The need is asked again at the grant, so a version that moved while the card waited fails there too.
 - **The card:**
   - `create`, `update`, `resume` and `delete` return `new ApprovalNeed(JobCard.Reason(...), Scope.Person(speaker))`, with no `TurnKey` and no `StandingKey`.
   - **`pause` asks nothing (decided):** it narrows, and the "not yours" refusal still applies to it.
@@ -309,7 +310,7 @@ A card shows exactly what will be stored. Once he approves it, the job runs on t
 - Test: Web `JobEndpointTests`, `WireSurfaceTests`, `Architecture/CallerMiddlewareTests`; `web/tests/JobsPage.spec.ts`.
 
 **Interfaces:**
-- **`JobGate.OwnedAsync(Guid jobId, [NotBody] Person caller, IQuerySession, CancellationToken) → (ProblemDetails, Job?)`** calls `Jobs.OwnedAsync`. Another person's job and a missing job both get `Refusals.NotFound()`, byte for byte.
+- **`JobGate.OwnedAsync(Guid jobId, [NotBody] Person caller, IQuerySession, CancellationToken) → (ProblemDetails, Job?)`** calls `JobStore.OwnedAsync`. Another person's job and a missing job both get `Refusals.NotFound()`, byte for byte.
 - **`GET /api/jobs` → `JobRows`**, the caller's own jobs. Each row has: id, name, agent, and the schedule in words; next run, and last run (lateness, outcome, message); tokens today and a state pill; it never includes the script. Finished one-shots stay until they are deleted (decided).
 - **`POST /api/jobs/{jobId}/pause`** and **`/resume`**: `[EmptyResponse]`, returning `Update<Job>`. `Validate` calls `JobChanges.Pause` or `Resume`, and a refusal becomes `Refusals.Conflict(reason)`.
 - **`POST /api/jobs/{jobId}/run`** → `(JobRunAccepted : AcceptResponse("/api/jobs"), Update<Job>, OutgoingMessages)`, through `JobChanges.RunNow`.

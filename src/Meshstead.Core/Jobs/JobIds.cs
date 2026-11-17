@@ -1,0 +1,37 @@
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Meshstead.Jobs;
+
+/// <summary>
+/// The ids a run is made of, all derived (SHA-256, version 8, as <c>TurnIds.ForTrigger</c> derives a turn's) so that a redelivered or
+/// retried step finds its own earlier work instead of doing it twice. Each kind has its own tag, so two ids made from one value differ.
+/// </summary>
+public static class JobIds
+{
+    /// <summary>A due run: one per job, due time and attempt. A one-shot's retry has a new attempt and so a new run, a new trigger and a new turn.</summary>
+    public static Guid RunId(Job job, DateTimeOffset dueAt, int attempt) =>
+        Derive($"job-run:{job.Id:N}:{dueAt.UtcTicks}:{attempt}");
+
+    /// <summary>A run asked for by a person ("run now"), by when they asked.</summary>
+    public static Guid ManualRunId(Job job, DateTimeOffset requestedAt) =>
+        Derive($"job-run-manual:{job.Id:N}:{requestedAt.UtcTicks}");
+
+    /// <summary>The message a run posts to start its turn.</summary>
+    public static Guid TriggerId(Guid runId) => Derive($"job-trigger:{runId:N}");
+
+    /// <summary>The "Briefs &amp; alerts" chat a run creates when its owner has none open.</summary>
+    public static Guid BriefsThreadId(Guid runId) => Derive($"job-briefs:{runId:N}");
+
+    /// <summary>The file a turn's check output is kept as.</summary>
+    public static Guid CheckArtifactId(TurnId turn) => Derive($"job-check:{turn.Value:N}");
+
+    private static Guid Derive(string name)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:{name}"));
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80); // version 8 (custom), RFC 9562
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // variant
+        return new Guid(bytes);
+    }
+}

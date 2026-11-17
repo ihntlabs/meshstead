@@ -6,9 +6,11 @@
     <ProjectReference Include="..\Meshstead.Abstractions\Meshstead.Abstractions.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Cronos" />
     <PackageReference Include="Marten" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Meshstead.Core.Tests" />
+    <InternalsVisibleTo Include="Meshstead.Web.Tests" />
   </ItemGroup>
 </Project>

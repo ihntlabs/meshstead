@@ -85,12 +85,13 @@ internal sealed record ReadRule(Type Document, Type AllowedReader, IReadOnlyColl
     private bool IsReader(IType caller) =>
         caller.FullName == AllowedReader.FullName || caller.FullName.StartsWith(AllowedReader.FullName + "+", StringComparison.Ordinal);
 
-    private IEnumerable<StoreRead> Reads() =>
-        StoreReads.In(ArchitectureModel.Source.Types, Methods).Where(r => r.Names(Document));
+    // The product assemblies unless a test hands in the types of its own fixtures (to prove the rule reports a violation).
+    private IEnumerable<StoreRead> Reads(IEnumerable<IType>? callers = null) =>
+        StoreReads.In(callers ?? ArchitectureModel.Source.Types, Methods).Where(r => r.Names(Document));
 
     /// <summary>The reader's own reads. Must not be empty, or the rule below would pass by matching nothing.</summary>
     public IReadOnlyList<StoreRead> ReadsByReader() => Reads().Where(r => IsReader(r.Caller)).ToList();
 
-    public IReadOnlyList<string> Violations() =>
-        Reads().Where(r => !IsReader(r.Caller)).Select(r => r.ToString()).Order(StringComparer.Ordinal).ToList();
+    public IReadOnlyList<string> Violations(IEnumerable<IType>? callers = null) =>
+        Reads(callers).Where(r => !IsReader(r.Caller)).Select(r => r.ToString()).Order(StringComparer.Ordinal).ToList();
 }
