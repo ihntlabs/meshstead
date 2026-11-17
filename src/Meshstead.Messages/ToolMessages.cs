@@ -3,15 +3,19 @@ using Wolverine.Attributes;
 
 namespace Meshstead.Messages;
 
-/// <summary>A <see cref="TurnContext"/> in a shape that survives a durable queue.</summary>
-public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Speaker, List<Guid> Audience, string Agent, Guid Turn)
+/// <summary>
+/// A <see cref="TurnContext"/> in a shape that survives a durable queue. <see cref="InitiatedBy"/> is who set the turn going, so the
+/// tools side sees a job's turn as the job's; a message from before it existed reads as null, which was its speaker's message.
+/// </summary>
+public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Speaker, List<Guid> Audience, string Agent, Guid Turn,
+    List<Initiator>? InitiatedBy = null)
 {
     public static TurnContextWire From(TurnContext c) => new(c.Org.Value, c.Room.Value, c.Thread.Value, c.Speaker.Value,
-        c.Audience.Select(p => p.Value).Order().ToList(), c.Agent.Value, c.Turn.Value);
+        c.Audience.Select(p => p.Value).Order().ToList(), c.Agent.Value, c.Turn.Value, [.. c.InitiatedBy]);
 
     public TurnContext ToContext() => new(new OrgId(Org), new RoomId(Room), new ThreadId(Thread), new PersonId(Speaker),
         Audience.Select(a => new PersonId(a)).ToHashSet(), new AgentId(Agent), null,
-        [new Initiator(InitiatorKind.Person, Speaker.ToString())], new TurnId(Turn));
+        Initiators.StoredOr(InitiatedBy, new PersonId(Speaker)), new TurnId(Turn));
 }
 
 /// <summary>

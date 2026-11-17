@@ -40,7 +40,7 @@ public class StepCancellationTests(MeshsteadFixture f) : IAsyncLifetime
             sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<IOrgSnapshotSource>(), sp.GetRequiredService<IConversationReader>(),
             sp.GetRequiredService<IAgentChatClientFactory>(), sp.GetRequiredService<IToolCatalog>(), sp.GetRequiredService<ITurnNotifier>(),
             sp.GetRequiredService<TurnWriter>(), sp.GetRequiredService<TurnSettings>(), sp.GetRequiredService<CompactionSettings>(),
-            sp.GetRequiredService<ContextWindows>(), sp.GetServices<Meshstead.Secrets.IKnownSecrets>(), sp.GetRequiredService<Meshstead.Skills.IBundledSkills>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ContextWindows>(), sp.GetServices<Meshstead.Secrets.IKnownSecrets>(), sp.GetRequiredService<Meshstead.Skills.IBundledSkills>(), sp.GetRequiredService<TimeProvider>(), new Wolverine.Envelope(),
             sp.GetRequiredService<ILogger<DecideNext>>(), ct);
     }
 

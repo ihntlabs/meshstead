@@ -101,6 +101,40 @@ public class TelemetryTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
+    /// A turn that acts for a job is found by the job's id (job.id, an opaque id like thread.id): its start, each of its steps,
+    /// and the grant of a card it asked for, whose request is a person's tap and carries no job of its own.
+    /// </summary>
+    [Fact]
+    public async Task a_job_turns_spans_carry_the_job_id()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["danger_tool"]);
+        var job = Guid.NewGuid();
+        f.Model.Script(Calling(new FakeCall("c1", "danger_tool", "{}")));
+        f.Model.Reply = _ => "all done";
+
+        using var recording = f.Spans.Record();
+        await f.PostJobTriggerAsync(fam.PJThread, fam.Jeff, job, "Tidy up.");
+        var asked = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Jeff);
+                s.Post.Url($"/api/threads/{fam.PJThread}/approvals/{asked.TurnId}/{asked.CallId}/grant");
+                s.StatusCodeShouldBe(204);
+            })));
+        f.Tools.Danger.Runs.ShouldBe(1);
+
+        bool ForTheJob(Activity span) => Tag(span, "job.id") is Guid id && id == job;
+        var run = typeof(RunTurn).ToMessageTypeName();
+        var decide = typeof(DecideNext).ToMessageTypeName();
+        await recording.UntilAsync(
+            s => s.Any(span => MessageType(span) == run && ForTheJob(span))
+                 && s.Count(span => MessageType(span) == decide && ForTheJob(span)) >= 2
+                 && s.Any(span => span.Kind == ActivityKind.Server && (Tag(span, "http.route") as string)?.Contains("approvals") == true && ForTheJob(span)),
+            "the job turn's start, both its steps and the grant's request, each tagged with the job");
+    }
+
+    /// <summary>
     /// A request that fails with an unhandled exception (the store refuses the delete's record, a 500): its span is an error,
     /// with no exception event and none of the exception's message. ASP.NET Core's instrumentation records them only with
     /// <c>RecordException</c>, which stays off.

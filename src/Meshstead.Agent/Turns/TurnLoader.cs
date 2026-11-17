@@ -66,7 +66,7 @@ public static class TurnLoader
         TurnContext ctx;
         try
         {
-            ctx = TurnContextBuilder.Build(trigger, room, org, agentId, record.Audience);
+            ctx = TurnContextBuilder.Build(trigger, room, org, agentId, record.Audience, record.InitiatedBy);
         }
         catch (InvalidOperationException e)
         {
@@ -108,7 +108,8 @@ public static class TurnLoader
     /// <summary>
     /// A context good enough to announce that a turn ended, for a turn whose full context can no longer be
     /// built. Its audience is the turn's pinned audience still in the room, or empty for a turn from before pinning: every
-    /// notifier send checks the room's current members itself.
+    /// notifier send checks the room's current members itself. Who set the turn going is read from its record, so a job's
+    /// turn is announced as the job's.
     /// </summary>
     public static async Task<TurnContext?> NoticeContextAsync(IDocumentStore store, TurnRecord record, CancellationToken ct)
     {
@@ -121,6 +122,6 @@ public static class TurnLoader
             audience = room.People.Where(pinned.Contains).Select(p => new PersonId(p)).ToHashSet();
         return new TurnContext(new OrgId(thread.OrgId), new RoomId(thread.RoomId), new ThreadId(thread.Id), speaker,
             audience, agent, ActingAgent: null,
-            InitiatedBy: [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(record.Id));
+            InitiatedBy: Initiators.StoredOr(record.InitiatedBy, speaker), new TurnId(record.Id));
     }
 }

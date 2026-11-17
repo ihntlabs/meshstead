@@ -4,6 +4,7 @@ using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Wolverine;
+using Wolverine.Runtime;
 
 namespace Meshstead.Turns;
 
@@ -23,6 +24,7 @@ public static class RunTurnHandler
         TurnWriter writer,
         TurnSettings settings,
         TimeProvider clock,
+        Envelope envelope,
         ILogger<RunTurn> logger,
         CancellationToken ct)
     {
@@ -70,13 +72,15 @@ public static class RunTurnHandler
                 .ToDictionary(a => a.Id, a => a.DisplayName);
         }
 
+        JobSpans.Tag(WolverineTracing.MessageActivity(envelope), ctx);
         var lease = TurnSettings.Lease(settings.Timeout);
         var claim = await ThreadClaim.TakeAsync(writer, cmd.ThreadId, ctx.Turn.Value, ClaimKind.Start, cmd, async w =>
         {
             var now = clock.GetUtcNow();
             // The audience is pinned here, when the turn starts: who it speaks to for the rest of its life.
+            // So is who set it going: a job's turn stays the job's, whatever becomes of the job.
             w.Stream.AppendOne(new TurnStarted(ctx.Turn.Value, ctx.Speaker.Value, ctx.Agent.Value, cmd.TriggerMessageId, cmd.Mode, now, cmd.NamedPlainly,
-                [.. ctx.Audience.Select(p => p.Value).Order()]));
+                [.. ctx.Audience.Select(p => p.Value).Order()], [.. ctx.InitiatedBy]));
             await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, ctx.Turn.Value, 1));
             await w.Outbox.ScheduleAsync(new CheckTurn(cmd.ThreadId, ctx.Turn.Value), now + lease);
         }, settings, clock, logger, ct);

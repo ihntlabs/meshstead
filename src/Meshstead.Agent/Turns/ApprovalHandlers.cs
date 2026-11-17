@@ -223,6 +223,9 @@ public static class Approvals
         DateTimeOffset now)
     {
         var callId = approval.CallId;
+        // No envelope here: a person's grant runs in its HTTP request, an allowance's in ToolApprovalNeeded's handler. The current
+        // span is that request's or that message's (nothing in the grant makes another current), and either is the one to tag.
+        JobSpans.Tag(System.Diagnostics.Activity.Current, context);
         // The call's budget was decided with its step and stored on it; the grant copies it and needs no agent.
         var budget = record.OpenCalls.First(o => o.CallId == callId).BudgetSeconds;
         var startBy = now + settings.ToolStartWindow;
@@ -267,6 +270,7 @@ public static class Approvals
     /// it carries what the turn has read, and once the turn has read something private it is only for the turn's audience
     /// (<see cref="TurnOutputs"/>), as a refusal is. The audience is the one the turn was pinned to, so this holds when the
     /// speaker has left; a turn from before that was pinned speaks, here, to its speaker alone.
+    /// Its initiator is the turn's stored one; nothing reads it here yet (TurnOutputs reads only the audience and speaker), so no test pins it.
     /// </summary>
     internal static ToolCallCompleted DeclinedResult(ConversationThread thread, TurnRecord record, OrgSnapshot org, int step,
         string callId, ToolOutcome outcome, string content, DateTimeOffset now)
@@ -280,7 +284,7 @@ public static class Approvals
         {
             var audience = record.Audience is { } pinned ? pinned.Select(p => new PersonId(p)).ToHashSet() : [speaker];
             var ctx = new TurnContext(new OrgId(thread.OrgId), room, new ThreadId(thread.Id), speaker, audience, agent,
-                ActingAgent: null, InitiatedBy: [new Initiator(InitiatorKind.Person, speaker.ToString())], new TurnId(record.Id));
+                ActingAgent: null, InitiatedBy: Initiators.StoredOr(record.InitiatedBy, speaker), new TurnId(record.Id));
             visibility = TurnOutputs.For(Visibility.Of(Scope.Room(room)), ctx, read, readPrivate, org);
         }
         else
@@ -303,7 +307,7 @@ public static class Approvals
         if (trigger is null || trigger.ThreadId != record.ThreadId || !AgentId.TryParse(record.Agent, out var agent)) return null;
         try
         {
-            var ctx = TurnContextBuilder.Build(trigger, room, org, agent, record.Audience);
+            var ctx = TurnContextBuilder.Build(trigger, room, org, agent, record.Audience, record.InitiatedBy);
             return ctx.Turn.Value == record.Id ? ctx : null;
         }
         catch (InvalidOperationException)

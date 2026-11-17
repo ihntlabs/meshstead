@@ -1,6 +1,7 @@
 namespace Meshstead.Rooms;
 
-public enum AuthorKind { Person, Agent }
+/// <summary>Who wrote a message. Stored as a number: new members go at the end. <see cref="Job"/>: a job's message (<see cref="JobPost"/>).</summary>
+public enum AuthorKind { Person, Agent, Job }
 
 public sealed record ThreadStarted(Guid ThreadId, Guid RoomId, Guid OrgId, string Title, Guid StartedBy);
 
@@ -12,9 +13,10 @@ public sealed record ThreadStarted(Guid ThreadId, Guid RoomId, Guid OrgId, strin
 public sealed record ThreadClosed(Guid By, DateTimeOffset At);
 
 /// <summary>
-/// A message in a thread. <see cref="AuthorId"/> is a PersonId (as a guid string) or an AgentId slug,
-/// always taken from the authenticated author, never from the text. An agent's reply carries
-/// <see cref="InReplyTo"/>: the message its turn answered.
+/// A message in a thread. <see cref="AuthorId"/> is a PersonId (as a guid string), an AgentId slug or, for a job's message, the
+/// job's id (as a guid string), always taken from the authenticated author, never from the text. An agent's reply carries
+/// <see cref="InReplyTo"/>: the message its turn answered. A job's message carries <see cref="Job"/>: which of its messages it
+/// is and whom the job acts for; null on every other message, and on every message written before jobs.
 /// </summary>
 public sealed record MessagePosted(
     Guid MessageId,
@@ -30,7 +32,8 @@ public sealed record MessagePosted(
     bool GuestVisible,
     DateTimeOffset At,
     Guid? TurnId,
-    Guid? InReplyTo = null);
+    Guid? InReplyTo = null,
+    JobPost? Job = null);
 
 public enum TurnMode { Required, Optional }
 
@@ -45,10 +48,13 @@ public interface ITurnEvent
 /// events written before turns had a lease, and such a turn counts as expired. <see cref="NamedPlainly"/>:
 /// the agent was named without <c>@</c>, so it may be talked about. <see cref="Audience"/>: the room's people when the
 /// turn started; the turn speaks to them, less anyone who has left since, for its whole life
-/// (TurnContextBuilder, in the agent module). Null on a start written before audiences were pinned.
+/// (TurnContextBuilder, in the agent module). Null on a start written before audiences were pinned. <see cref="Speaker"/> is the
+/// person the turn acts for: its trigger's author, or the owner of the job whose trigger it answers. <see cref="InitiatedBy"/>: who
+/// set the turn going, kept for its whole life and read back from its record; null on a start written before it was stored,
+/// which was a person's message.
 /// </summary>
 public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required, DateTimeOffset? At = null, bool NamedPlainly = false,
-    List<Guid>? Audience = null) : ITurnEvent;
+    List<Guid>? Audience = null, List<Initiator>? InitiatedBy = null) : ITurnEvent;
 
 /// <summary>
 /// A turn found its thread held by another turn and waits for it, in arrival order. It carries everything

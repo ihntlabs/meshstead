@@ -58,4 +58,27 @@ public class ModelLeakTests(MeshsteadFixture f) : IAsyncLifetime
         call.TailText().ShouldContain("You are talking with Jeff. Also here: nobody else.");
         call.TailText().ShouldContain("in America/New_York, Jeff's time zone.");
     }
+
+    /// <summary>
+    /// A job acts for its owner alone, so it runs only in the owner's private chat with the agent, where nobody else speaks. A
+    /// trigger in a shared room starts no turn there: another member's words never reach a job's model.
+    /// </summary>
+    [Fact]
+    public async Task a_job_turn_never_shows_another_members_message()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        var owner = fam.Jeff;
+        var job = Guid.NewGuid();
+        await f.SeedMessageAsync(fam.GThread, fam.Amanda, "a member's words 4242");
+
+        await f.PostJobTriggerAsync(fam.GThread, owner, job, "Summarise the shared room.");
+        await f.PostJobTriggerAsync(fam.PJThread, owner, job, "Summarise the week.");
+
+        // One model call, the private chat's: the shared room's trigger started nothing.
+        var call = f.Model.Calls.ShouldHaveSingleItem();
+        call.Everything().ShouldContain(t => t.Contains("Summarise the week."));
+        call.Everything().ShouldNotContain(t => t.Contains("4242"));
+        call.Everything().ShouldNotContain(t => t.Contains("Summarise the shared room."));
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<Meshstead.Rooms.TurnStarted>().ShouldBeEmpty();
+    }
 }

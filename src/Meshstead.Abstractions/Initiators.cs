@@ -1,0 +1,26 @@
+namespace Meshstead;
+
+/// <summary>
+/// Who set a turn going (<see cref="TurnContext.InitiatedBy"/>): a person's message, or a job that acts for its owner. The list is
+/// stored on the turn when it starts and read back from there, never rebuilt from what started it.
+/// </summary>
+public static class Initiators
+{
+    public static Initiator Person(PersonId person) => new(InitiatorKind.Person, person.ToString());
+
+    public static Initiator Job(Guid job) => new(InitiatorKind.Job, job.ToString());
+
+    /// <summary>The job a turn acts for, or null when no job started it.</summary>
+    public static Guid? JobOf(IReadOnlyList<Initiator>? initiatedBy)
+    {
+        foreach (var initiator in initiatedBy ?? [])
+            if (initiator.Kind == InitiatorKind.Job && Guid.TryParse(initiator.Id, out var job)) return job;
+        return null;
+    }
+
+    /// <summary>
+    /// What a turn stored, or, for a turn (or a wire) from before it was stored, what it meant then: its speaker's message.
+    /// </summary>
+    public static IReadOnlyList<Initiator> StoredOr(IReadOnlyList<Initiator>? stored, PersonId speaker) =>
+        stored is { Count: > 0 } ? stored : [Person(speaker)];
+}

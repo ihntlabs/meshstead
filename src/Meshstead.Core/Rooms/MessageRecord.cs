@@ -19,6 +19,8 @@ public sealed class MessageRecord
     public Guid? TurnId { get; set; }
     /// <summary>For an agent's reply: the message its turn answered.</summary>
     public Guid? InReplyTo { get; set; }
+    /// <summary>For a job's message (<see cref="AuthorKind.Job"/>): which of its messages it is, and whom the job acts for.</summary>
+    public JobPost? Job { get; set; }
     /// <summary>Position in the thread stream; the authoritative order.</summary>
     public long Version { get; set; }
 

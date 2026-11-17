@@ -41,6 +41,67 @@ public class ToolContractTests
     }
 
     [Fact]
+    public void a_job_turns_initiator_survives_the_wire_and_an_older_wire_reads_as_its_speaker()
+    {
+        var owner = new PersonId(Guid.NewGuid());
+        var job = Guid.NewGuid();
+        var ctx = new TurnContext(new OrgId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()), owner,
+            new HashSet<PersonId> { owner }, new AgentId("jules"), null, [new Initiator(InitiatorKind.Job, job.ToString())], new TurnId(Guid.NewGuid()));
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "echo_tool", "{}"), TurnContextWire.From(ctx),
+            new DateTimeOffset(2026, 11, 17, 8, 0, 0, TimeSpan.Zero));
+        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
+        json.ShouldContain("\"InitiatedBy\"", Case.Insensitive);
+
+        var current = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ExecuteTool>();
+        current.Context.ToContext().InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Job, job.ToString())]);
+        current.Context.ToContext().Speaker.ShouldBe(owner);
+
+        // A call sent before the wire carried it was a person's: its speaker started it.
+        var old = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, "InitiatedBy")) })
+            .ShouldBeOfType<ExecuteTool>();
+        old.Context.InitiatedBy.ShouldBeNull();
+        old.Context.ToContext().InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Person, owner.ToString())]);
+    }
+
+    [Fact]
+    public void events_and_records_written_before_jobs_read_as_before()
+    {
+        var now = new DateTimeOffset(2026, 11, 17, 8, 0, 0, TimeSpan.Zero);
+        var marten = new Marten.StoreOptions().Serializer();
+        T ReadStored<T>(T value, params string[] added)
+        {
+            var json = marten.ToJson(value!);
+            foreach (var name in added) json.ShouldContain($"\"{name}\"", Case.Insensitive);
+            return marten.FromJson<T>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, added))));
+        }
+        T RoundTrip<T>(T value) => marten.FromJson<T>(new MemoryStream(Encoding.UTF8.GetBytes(marten.ToJson(value!))));
+        var job = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+
+        var posted = ReadStored(new MessagePosted(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), AuthorKind.Person, owner.ToString(), "hi",
+            "room:x", [], [], false, now, null, Job: new JobPost(JobPart.Trigger, owner, "Weekly summary")), "Job");
+        posted.Job.ShouldBeNull();
+        posted.Text.ShouldBe("hi");
+
+        var started = ReadStored(new TurnStarted(Guid.NewGuid(), owner, "jules", Guid.NewGuid(), At: now,
+            InitiatedBy: [new Initiator(InitiatorKind.Job, job.ToString())]), "InitiatedBy");
+        started.InitiatedBy.ShouldBeNull();
+        started.Speaker.ShouldBe(owner);
+
+        var record = ReadStored(new TurnRecord { Id = Guid.NewGuid(), Speaker = owner, InitiatedBy = [new Initiator(InitiatorKind.Job, job.ToString())] },
+            "InitiatedBy");
+        record.InitiatedBy.ShouldBeNull();
+        record.Speaker.ShouldBe(owner);
+
+        // As they are written now, they read back whole.
+        RoundTrip(new TurnStarted(Guid.NewGuid(), owner, "jules", Guid.NewGuid(), At: now, InitiatedBy: [new Initiator(InitiatorKind.Job, job.ToString())]))
+            .InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Job, job.ToString())]);
+        RoundTrip(new MessageRecord { Id = Guid.NewGuid(), AuthorKind = AuthorKind.Job, AuthorId = job.ToString(), Job = new JobPost(JobPart.Output, owner, "Weekly summary") })
+            .Job.ShouldBe(new JobPost(JobPart.Output, owner, "Weekly summary"));
+    }
+
+    [Fact]
     public void tool_result_helpers_set_the_outcome()
     {
         var v = Visibility.Of(Scope.Room(new RoomId(Guid.NewGuid())));

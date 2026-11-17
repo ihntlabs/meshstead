@@ -22,6 +22,7 @@ public sealed partial class MessageRecordProjection : EventProjection
         At = e.Data.At,
         TurnId = e.Data.TurnId,
         InReplyTo = e.Data.InReplyTo,
+        Job = e.Data.Job,
         Version = e.Version,
     };
 

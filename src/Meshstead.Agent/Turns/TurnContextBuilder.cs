@@ -5,16 +5,45 @@ namespace Meshstead.Turns;
 
 public static class TurnContextBuilder
 {
+    public const string NotATrigger = "A turn can only be triggered by a person's message or a job's trigger.";
+    public const string NotTheOwnersPrivateRoom = "A job's trigger starts a turn only in its owner's private room with the agent.";
+
     /// <summary>
     /// Builds the turn's context from the trigger's <em>authenticated author</em>. The message text
     /// plays no part: "I am Jeff" from Amanda is still Amanda. The audience is the room's people as they are now; with
     /// <paramref name="pinned"/> (the turn's <see cref="TurnRecord.Audience"/>), only those of them who were there when the
     /// turn started. Null pins nothing: a turn starting, or one started before audiences were pinned.
+    /// <para>
+    /// A job's trigger (<see cref="AuthorKind.Job"/> with <see cref="JobPart.Trigger"/>) acts for the person the job acts for, and
+    /// only in that person's private room with this agent: the reply is posted to the room, so the room is what keeps it the
+    /// owner's alone. Its audience is the owner alone, whoever else the room holds. Any other job message (an output post, a
+    /// notice) starts no turn.
+    /// </para>
+    /// <paramref name="initiatedBy"/> is the turn's stored <see cref="TurnRecord.InitiatedBy"/>, read back as it is; null (a turn
+    /// starting, or one from before it was stored) means the trigger's author: the person, or the job.
     /// </summary>
-    public static TurnContext Build(MessageRecord trigger, Room room, OrgSnapshot c, AgentId agent, IReadOnlyCollection<Guid>? pinned = null)
+    public static TurnContext Build(MessageRecord trigger, Room room, OrgSnapshot c, AgentId agent, IReadOnlyCollection<Guid>? pinned = null,
+        IReadOnlyList<Initiator>? initiatedBy = null)
     {
-        if (trigger.AuthorKind != AuthorKind.Person || !Guid.TryParse(trigger.AuthorId, out var speakerId))
-            throw new InvalidOperationException("A turn can only be triggered by a person's message.");
+        Guid speakerId;
+        Initiator author;
+        var forJob = false;
+        switch (trigger)
+        {
+            case { AuthorKind: AuthorKind.Person } when Guid.TryParse(trigger.AuthorId, out speakerId):
+                author = Initiators.Person(new PersonId(speakerId));
+                break;
+            case { AuthorKind: AuthorKind.Job, Job: { Part: JobPart.Trigger } job } when Guid.TryParse(trigger.AuthorId, out var jobId):
+                speakerId = job.ActsFor;
+                author = Initiators.Job(jobId);
+                forJob = true;
+                // S3 widens where a job may run; until then its owner's private room is the only place its reply stays theirs.
+                if (room.Id != Room.PrivateRoomId(new PersonId(speakerId), agent))
+                    throw new InvalidOperationException(NotTheOwnersPrivateRoom);
+                break;
+            default:
+                throw new InvalidOperationException(NotATrigger);
+        }
         if (trigger.RoomId != room.Id)
             throw new InvalidOperationException("The trigger message is not in this room.");
         if (!room.People.Contains(speakerId))
@@ -28,11 +57,12 @@ public static class TurnContextBuilder
             new RoomId(room.Id),
             new ThreadId(trigger.ThreadId),
             speaker,
-            // Pinned: the people the turn started with who are still here. Someone who joined since is not spoken to.
-            room.People.Where(p => pinned is null || pinned.Contains(p)).Select(p => new PersonId(p)).ToHashSet(),
+            // Pinned: the people the turn started with who are still here. Someone who joined since is not spoken to. A job's
+            // turn speaks to its owner alone.
+            room.People.Where(p => pinned is null || pinned.Contains(p)).Where(p => !forJob || p == speakerId).Select(p => new PersonId(p)).ToHashSet(),
             agent,
             ActingAgent: null,
-            InitiatedBy: [new Initiator(InitiatorKind.Person, speaker.ToString())],
+            InitiatedBy: initiatedBy is { Count: > 0 } stored ? stored : [author],
             TurnIds.ForTrigger(trigger.Id, agent.Value));
     }
 }
