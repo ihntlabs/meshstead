@@ -272,6 +272,9 @@ builder.Host.UseWolverine(opts =>
     // The backstop above the longest tool (630 s). It is per message type, so it sits above ordinary tools too: they are
     // held to their own timeout by ExecuteToolHandler's token and wait, not by this.
     opts.Policies.Add(new StepTimeoutPolicy((int)TurnSettings.ToolExecutionLimit.TotalSeconds, typeof(ExecuteTool)));
+    // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
+    // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
+    opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunCheck)));
 
     // One node. Turns are safe on any number of nodes (each claims its thread under the stream lock),
     // but ordering and live updates are not: see the README, "Running more than one instance".
@@ -309,6 +312,8 @@ builder.Host.UseWolverine(opts =>
     // A job's claim, run and end carry the job's id (job.id), so a run is found with the turn it started (which tags its own spans
     // with the job: JobSpans). An opaque id, as thread.id is.
     opts.Policies.ForMessagesOfType<IJobMessage>().Audit(x => x.JobId);
+    // A run's check is not an IJobMessage (that would route it to the jobs queue too), so its job id is audited by name.
+    opts.Policies.ForMessagesOfType<RunCheck>().Audit(x => x.JobId);
     // A failed attempt's span says the exception's type, not its message, which can hold a tool's result or a model's words.
     opts.Tracking.RecordExceptionsOnSpans = false;
     opts.MessagePartitioning
@@ -344,6 +349,12 @@ builder.Host.UseWolverine(opts =>
         x.ToLocalQueue(JobRuns.Queue);
     });
     opts.LocalQueue(JobRuns.Queue).UseDurableInbox().MaximumParallelMessages(4);
+    // A job's check (Task 8b) fetches pages and may run a script for up to two minutes, so it has its own queue, two at a time: checks
+    // waiting for it never hold up a chat's ordinary tool call on "tools" or a job's claim, run or end on "jobs". Durable, so a check
+    // survives a restart. Its answer (CheckDone, an IJobMessage) goes to "jobs" by the rule above. Checked on the live runtime by
+    // JobCheckTests.a_check_runs_on_its_own_queue_and_its_answer_on_the_jobs_queue.
+    opts.PublishMessage<RunCheck>().ToLocalQueue(JobChecks.Queue);
+    opts.LocalQueue(JobChecks.Queue).UseDurableInbox().MaximumParallelMessages(2);
     // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a plain local
     // queue runs its messages side by side. So broadcasts are partitioned by thread: each of the 4 queues sorts what it gets
     // into 5 lanes by thread, and a lane runs one message at a time, so one thread's broadcasts go out in the order they were

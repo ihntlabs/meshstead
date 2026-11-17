@@ -38,6 +38,8 @@ public static class ToolsServices
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SandboxTokenSecret>();
         services.AddSingleton<ITool, CurrentTimeTool>();
         services.AddSingleton<ITool, WebFetchTool>();
+        // A job's check fetches with web_fetch's own path (RunCheckHandler takes it by its type), and job_manage checks a check's addresses with it.
+        services.AddSingleton<WebFetchTool>();
 
         services.AddScoped<ListStore>();
         // Checkpoint records, undo and redo (Task 13): the store needs an ISandboxClient, which is always registered below.
@@ -59,6 +61,8 @@ public static class ToolsServices
         // JobSettings they read is registered by the host.
         services.AddSingleton<ITool, JobsListTool>();
         services.AddSingleton<ITool, JobManageTool>();
+        // job_check (Task 8b): offered only to a turn a job's check woke (JobTools.OfferedTo), which reads that check's output.
+        services.AddSingleton<ITool, JobCheckTool>();
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))

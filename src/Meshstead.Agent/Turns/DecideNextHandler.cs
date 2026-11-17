@@ -119,9 +119,26 @@ public static class DecideNextHandler
         var atLimit = cmd.Step > settings.MaxSteps;
         var ticked = catalog.For(agent.Tools);
         // Offered to every agent, ticked or not: they only read, and only what the turn's audience may see. A job's turn is never
-        // offered job or skill management (JobTools.OfferedTo); a call to a tool not offered is refused below.
-        var agentTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered]), ctx.InitiatedBy);
+        // offered job or skill management (JobTools.OfferedTo); a call to a tool not offered is refused below. A turn a job's check woke
+        // (gated, Task 8b) is offered job_check, ticked or not, and no other turn is.
+        var gated = JobTools.IsGated(trigger, ctx.InitiatedBy);
+        var agentTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. gated ? new[] { JobTools.Check } : []]),
+            ctx.InitiatedBy, gated);
         IReadOnlyList<ToolDefinition> offered = atLimit ? [] : agentTools;
+
+        if (gated && cmd.Step == 1)
+        {
+            // A gated job's first step is decided here, with no model call (scheduling design §4 step 2): one call of job_check, which
+            // returns what the check found as a tool's result, from outside. The prompt is not read, so the step read nothing and costs
+            // nothing (no usage, so no provider call is recorded). The call is sent and answered as any read call is. Its read-outside,
+            // read-private, tags and seen addresses are empty because this step's prompt is never built: they matter only to a call that
+            // asks first or writes, and job_check (Read, no approval) does neither; step 2 works them out from everything, this result included.
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null,
+                [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
+                usage: null, sourceTags: [], readPrivate: false, readOutside: false, seenUrls: new HashSet<string>(), secrets, org,
+                ToolSends.AudienceHasGuest(ctx, org), clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional);
+            return;
+        }
 
         // From here on the step always ends: decided, retried, or the turn failed.
         string? reply = null;
@@ -500,7 +517,7 @@ public static class DecideNextHandler
     /// </para>
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
-        List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage usage,
+        List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
         List<string> sourceTags, bool readPrivate, bool readOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets, OrgSnapshot org,
         bool audienceHasGuest, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional)

@@ -5,14 +5,8 @@ namespace Meshstead.Jobs;
 // Every local queue is durable, so these are stored by name until handled: each carries a versioned alias, so renaming or moving the
 // type does not strand one already queued.
 
-/// <summary>
-/// A message about one job. Its span carries the job's id (<c>job.id</c>, Program.cs's Audit policy), so a run, its turn and its end
-/// are found together. Ids only: nothing else of a job goes on a span.
-/// </summary>
-public interface IJobMessage
-{
-    Guid JobId { get; }
-}
+// IJobMessage, the contract every one of these carries, is in Meshstead.Messages (JobCheckMessages.cs), beside the check's messages,
+// which the tools module sends and so cannot see this assembly.
 
 /// <summary>
 /// The minute's sweep (the recurring schedule <c>jobs-tick</c>). <paramref name="Occurrence"/> is the schedule's occurrence, for the

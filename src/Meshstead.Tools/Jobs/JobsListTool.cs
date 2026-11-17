@@ -15,7 +15,7 @@ namespace Meshstead.Tools;
 public sealed class JobsListTool : ITool
 {
     private const string Description =
-        "Lists the person's scheduled jobs with this agent: each one's id, version, name, schedule, instruction, state, next run and last run. "
+        "Lists the person's scheduled jobs with this agent: each one's id, version, name, schedule, instruction, check, state, next run and last run. "
         + "Only in their private chat with you.";
 
     private const string NoArgs = """{"type":"object","properties":{}}""";
@@ -47,6 +47,8 @@ public sealed class JobsListTool : ITool
         cron = j.Schedule.Cron,
         once = j.Schedule.Once is { } at ? JobCard.Local(at, j.TimeZone).ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture) : null,
         instruction = j.Instruction,
+        // The check as it is stored, script and all: an update sends it back whole (Task 8b).
+        check = j.Check is { } c ? new { fetch = c.Fetch, script = c.Script } : null,
         schedule = JobTimes.Describe(j.Schedule, j.TimeZone),
         state = j.State.ToString().ToLowerInvariant(),
         // Only an on job has a next run: a paused one runs again from when it is resumed, and a done one never.

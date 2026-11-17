@@ -386,7 +386,10 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
         production.Select(t => t.Name).ShouldContain("read_file", "the sandbox tools must be registered, or the list is too short to mean anything");
         production.Select(t => t.Name).ShouldContain(SkillTools.Manage);
 
-        production.Where(t => t.BringsOutsideContent).Select(t => t.Name).ShouldBe(["web_fetch"]);
+        // job_check (scheduling S1, Task 8b) returns a job's check output, a web page or a script's reading of one: outside content,
+        // whose addresses are never seen.
+        production.Where(t => t.BringsOutsideContent).Select(t => t.Name).ShouldBe(["job_check", "web_fetch"]);
+        production.Where(t => t.ProvidesAddresses).Select(t => t.Name).ShouldBe(["web_fetch"]);
 
         // Over both catalogs: a tool that brings addresses in from outside brings content from outside too.
         var host = f.Host.Services.GetRequiredService<IToolCatalog>().All;

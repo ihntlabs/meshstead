@@ -10,9 +10,11 @@ public enum JobPart { Trigger, Output, Notice }
 
 /// <summary>
 /// What a job's message (<see cref="AuthorKind.Job"/>, whose author id is the job's id) carries besides its text: its part, the
-/// person the job acts for, and the job's name when it was posted, so an old post keeps the name it had.
+/// person the job acts for, and the job's name when it was posted, so an old post keeps the name it had. <paramref name="Gated"/>: a
+/// trigger posted because the job's check found something new, whose turn's first step reads that check's output (<c>job_check</c>,
+/// decided with no model call); false on every other post, and on a post from before it was kept.
 /// </summary>
-public sealed record JobPost(JobPart Part, Guid ActsFor, string Name);
+public sealed record JobPost(JobPart Part, Guid ActsFor, string Name, bool Gated = false);
 
 /// <summary>How a job's message is read, decided by its stored <see cref="JobPost.Part"/>, never by its text.</summary>
 public static class JobPosts

@@ -181,28 +181,16 @@ public static class JobRuns
     /// </list>
     /// <paramref name="room"/> must be the owner's private room with the job's agent: the handler loads no other. While
     /// <paramref name="jobsPaused"/> (the org's switch went on after the claim), the run gives the job back instead and reads nothing else.
+    /// <para>A job with a check (Task 8b) first sends its check (<see cref="RunCheck"/>, on its own queue) and posts nothing; the check's
+    /// answer (<see cref="CheckDone"/>) sends this run again once it has kept what the check found (<see cref="JobRun.SeenDigest"/>), and
+    /// only then is the trigger posted, marked gated, so its turn's first step reads the check's output. Every rule above applies to both
+    /// arrivals: the one rule for a run's start.</para>
     /// </summary>
     public static (IEnumerable<IMartenOp>, OutgoingMessages) Start(Job job, bool jobsPaused, Person? owner, AgentDefinition? agent, Room? room,
         IEventStream<ConversationThread>? chat, long dailyTokens, DateTimeOffset now)
     {
         var run = job.Run!;
-        if (jobsPaused)
-        {
-            // Jobs were paused for everyone after this run was claimed. The run gives the job back: it lets go, and the job is due at the
-            // time this run was due, so once the switch is off the missed run runs once, late (as after downtime; the claim then moves the
-            // next run on as it always does). Nothing runs and the last run is unchanged meanwhile. Decided (default; Jeff can override).
-            job.Run = null;
-            job.NextRunAt = job.NextRunAt is { } next && next < run.DueAt ? next : run.DueAt;
-            return ([MartenOps.Update(job)], []);
-        }
-        if (WhyPause(job, owner, agent, room) is { } why)
-        {
-            // A one-shot whose time has passed (a retry on its ladder) cannot be resumed (JobChanges.Resume), so its reason does not say to.
-            JobChanges.Pause(job, by: null, IsSpent(job) ? $"{why[..(why.IndexOf(". ", StringComparison.Ordinal) + 1)]} {OnceIsDone}" : why);
-            // The run ends here, having run nothing: it lets go of the job, and the last run stays what it was.
-            job.Run = null;
-            return ([MartenOps.Update(job)], []);
-        }
+        if (Halted(job, jobsPaused, owner, agent, room) is { } halted) return halted;
 
         if (job.TokensDay == Today(job, now) && job.TokensToday >= dailyTokens)
         {
@@ -215,12 +203,17 @@ public static class JobRuns
         var place = room!;
         var trigger = JobIds.TriggerId(run.RunId);
         var turn = TurnIds.ForTrigger(trigger, job.Agent).Value;
+        // A check not yet run: run it first, and post nothing. Its answer names the turn a woken run will start (the output is kept under
+        // it) unless the job has no instruction, whose output is posted as it is.
+        if (job.Check is { } check && run.SeenDigest is null)
+            return ([], [new RunCheck(job.Id, run.RunId, job.OrgId, JobChecks.OutputScope(job).ToString(), job.Instruction is null ? null : turn, job.Digest, [.. check.Fetch],
+                check.Script)]);
         var open = chat is { Aggregate: { Closed: false } } ? chat : null;
         var threadId = open?.Id ?? JobIds.BriefsThreadId(run.RunId);
         object[] posted =
         [
             new MessagePosted(trigger, threadId, place.Id, place.OrgId, AuthorKind.Job, job.Id.ToString(), job.Instruction ?? "",
-                Scope.Room(new RoomId(place.Id)).ToString(), [], [], false, now, null, Job: new JobPost(JobPart.Trigger, job.Owner, job.Name)),
+                Scope.Room(new RoomId(place.Id)).ToString(), [], [], false, now, null, Job: new JobPost(JobPart.Trigger, job.Owner, job.Name, Gated: run.SeenDigest is not null)),
             new TurnQueued(turn, job.Agent, trigger, TurnMode.Required),
         ];
 
@@ -243,6 +236,34 @@ public static class JobRuns
         return (ops, [new RunTurn(threadId, trigger, job.Agent, TurnMode.Required), new BroadcastMessage(trigger, threadId)]);
     }
 
+    /// <summary>
+    /// Why a run that is to start (or to go on, after its check) stops with nothing run, or null to go on: while the org's jobs are
+    /// paused (<paramref name="jobsPaused"/>) the run gives the job back; when its owner, agent or private chat is not as the job needs
+    /// it (<see cref="WhyPause"/>), the job is paused with the reason. Either way the run lets go and the last run stays what it was.
+    /// </summary>
+    internal static (IEnumerable<IMartenOp>, OutgoingMessages)? Halted(Job job, bool jobsPaused, Person? owner, AgentDefinition? agent, Room? room)
+    {
+        var run = job.Run!;
+        if (jobsPaused)
+        {
+            // Jobs were paused for everyone after this run was claimed. The run gives the job back: it lets go, and the job is due at the
+            // time this run was due, so once the switch is off the missed run runs once, late (as after downtime; the claim then moves the
+            // next run on as it always does). Nothing runs and the last run is unchanged meanwhile. Decided (default; Jeff can override).
+            job.Run = null;
+            job.NextRunAt = job.NextRunAt is { } next && next < run.DueAt ? next : run.DueAt;
+            return ([MartenOps.Update(job)], []);
+        }
+        if (WhyPause(job, owner, agent, room) is { } why)
+        {
+            // A one-shot whose time has passed (a retry on its ladder) cannot be resumed (JobChanges.Resume), so its reason does not say to.
+            JobChanges.Pause(job, by: null, IsSpent(job) ? $"{why[..(why.IndexOf(". ", StringComparison.Ordinal) + 1)]} {OnceIsDone}" : why);
+            // The run ends here, having run nothing: it lets go of the job, and the last run stays what it was.
+            job.Run = null;
+            return ([MartenOps.Update(job)], []);
+        }
+        return null;
+    }
+
     internal static string? WhyPause(Job job, Person? owner, AgentDefinition? agent, Room? room)
     {
         if (owner is null || owner.OrgId != job.OrgId) return OwnerLeft;
@@ -260,9 +281,13 @@ public static class JobRuns
     /// the run lets go of the job, and the turn's tokens (its compactions' included, <see cref="TurnRecord"/>) count toward the day. A
     /// failed turn is closed against <paramref name="scene"/> (<see cref="JobFailures.Failed"/>); a turn that did its work closes its
     /// owner's outage (<see cref="JobFailures.Worked"/>). Returns what else to store and send: the notices and the outage.
+    /// <para>The digest (Task 8b, spec §4 step 4): only a run that ended <see cref="JobEndings.Completed"/> or <see cref="JobEndings.Silent"/>
+    /// accepts what its check saw (<see cref="JobRun.SeenDigest"/> becomes <see cref="Job.Digest"/>); any other end keeps the old digest, so
+    /// the next run sees the same change again. <paramref name="output"/> is a job with no instruction's check output, posted first, in the
+    /// same chat and commit as any notice (CheckDone).</para>
     /// </summary>
     public static (List<IMartenOp>, OutgoingMessages) End(Job job, string ending, TurnRecord? turn, Guid? messageId, JobScene scene,
-        DateTimeOffset now)
+        DateTimeOffset now, (Guid Id, string Text)? output = null)
     {
         var runId = job.Run!.RunId;
         var today = Today(job, now);
@@ -278,8 +303,79 @@ public static class JobRuns
         // A one-shot on its ladder whose run did its work (a run now, which is the only way to jump a rung) is finished: the waiting rung
         // is cancelled, so it is not posted twice.
         if (IsOnce(job) && job.Attempt > 0) job.NextRunAt = null;
+        if (job.Run.SeenDigest is { } seen && seen != job.Digest)
+        {
+            job.Digest = seen;
+            job.DigestAt = now;
+        }
         Close(job, ending == JobEndings.Completed ? JobOutcomes.Posted : JobOutcomes.NothingNew, ranAt, messageId, error: null, now);
-        return JobFailures.Worked(job, runId, scene, now);
+        return JobFailures.Worked(job, runId, scene, now, output);
+    }
+
+    /// <summary>The lead of a run's last result when its check failed (Task 8b); what failed follows it.</summary>
+    internal const string CheckFailed = "The check failed.";
+
+    /// <summary>
+    /// A run's check is done (Task 8b, scheduling design §4 step 2 and §5), under the Briefs chat's lock (<paramref name="scene"/>):
+    /// <list type="bullet">
+    /// <item>A job no longer on (paused while its check ran), or one whose org is gone: the run lets go, nothing is posted, and the last
+    /// run and the digest stay as they were. The org's switch, or an owner, agent or chat that is gone, stops the run as its start would
+    /// (<see cref="Halted"/>).</item>
+    /// <item>A fault: closed as failed (<see cref="JobFailures.Failed"/>), with what the check said. The job's own fault is counted (five in
+    /// a row pause it); a site that was down is that site's outage, never the job's fault; a check that could not run is the owner's outage.
+    /// The digest stays.</item>
+    /// <item>Nothing new (<see cref="JobChecks.NothingNew"/>): closed as nothing new, as a silent turn's end closes a run, with no model and
+    /// no tokens.</item>
+    /// <item>A job with no instruction: its output is posted as it is (an output post), and the run ends as posted, with the digest
+    /// accepted in the same commit (no turn will end it).</item>
+    /// <item>Otherwise the run keeps what its check saw (<see cref="JobRun.SeenDigest"/>), and is sent again (<see cref="RunJob"/>): its
+    /// start posts the trigger, gated, so its turn reads the output first. The digest is accepted only when that turn ends well.</item>
+    /// </list>
+    /// A check that fetched every page closes each site outage this job failed in.
+    /// </summary>
+    public static (IEnumerable<IMartenOp>, OutgoingMessages) Checked(Job job, CheckDone done, JobScene scene, DateTimeOffset now)
+    {
+        var run = job.Run!;
+        if (job.State != JobState.On || scene.Org is null)
+        {
+            job.Run = null;
+            return ([MartenOps.Update(job)], []);
+        }
+        if (Halted(job, scene.Org.JobsPaused, scene.Owner, scene.Agent, scene.Room) is { } halted) return halted;
+
+        if (done.Fault is not null || done.Output is not { } output)
+        {
+            var problem = done.Error ?? "It gave no answer.";
+            var check = done.Fault switch
+            {
+                CheckFaults.Own => new CheckFailure(JobFault.Own, problem),
+                CheckFaults.SourceDown when done.Source is { } site => new CheckFailure(JobFault.Outage, problem, site),
+                _ => new CheckFailure(JobFault.Outage, problem),
+            };
+            var (failed, told) = JobFailures.Failed(job, CheckFailed, ranAt: now, scene, now, check);
+            return ([MartenOps.Update(job), .. failed], told);
+        }
+
+        var digest = JobChecks.Digest(output);
+        // A job with no instruction posts what its check prints, so a check that printed nothing has nothing to post: nothing new.
+        if (JobChecks.NothingNew(output, digest, job.Digest) || job.Instruction is null && string.IsNullOrWhiteSpace(output))
+        {
+            var (ended, told) = End(job, JobEndings.Silent, turn: null, messageId: null, scene, now);
+            return ([MartenOps.Update(job), .. ended], told);
+        }
+        job.Run = run with { SeenDigest = digest };
+        if (job.Instruction is null)
+        {
+            var post = JobIds.OutputId(run.RunId);
+            // The line naming a redirect's host, if any, leads the post as it leads what a woken turn reads; the digest is the output's alone.
+            var (ended, told) = End(job, JobEndings.Completed, turn: null, messageId: post, scene, now,
+                output: (post, done.Note is { } note ? $"{note}\n{output}" : output));
+            return ([MartenOps.Update(job), .. ended], told);
+        }
+
+        var (answered, notices) = JobFailures.SitesAnswered(job, run.RunId, scene, now);
+        notices.Add(new RunJob(job.Id, run.RunId));
+        return ([MartenOps.Update(job), .. answered], notices);
     }
 
     /// <summary>

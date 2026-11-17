@@ -29,6 +29,8 @@ public class MessageNameTests
     [InlineData(typeof(ClaimJob), "meshstead.job.claim.v1")]
     [InlineData(typeof(RunJob), "meshstead.job.run.v1")]
     [InlineData(typeof(JobRunEnded), "meshstead.job.run-ended.v1")]
+    [InlineData(typeof(RunCheck), "meshstead.job.run-check.v1")]
+    [InlineData(typeof(CheckDone), "meshstead.job.check-done.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.DeleteRoom), "meshstead.room.delete.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.DeleteThread), "meshstead.thread.delete.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.RoomArchived), "meshstead.room.archived.v1")]
@@ -82,6 +84,8 @@ public class MessageNameTests
         durable.ShouldContain(typeof(ClaimJob));
         durable.ShouldContain(typeof(RunJob));
         durable.ShouldContain(typeof(JobRunEnded));
+        durable.ShouldContain(typeof(RunCheck));
+        durable.ShouldContain(typeof(CheckDone));
 
         // RunTurn alone keeps its unversioned legacy name (run_turn_carries_its_legacy_name...); every other type is versioned.
         var missing = durable
