@@ -10,15 +10,18 @@ namespace Meshstead.Sandbox.Tests.Seal;
 /// Real installs and toolchains under the pinned seccomp profile, on real Podman: containers made by hand with the
 /// profile file and an ordinary network (no install can run without one), because the profile must not be so tight that
 /// npm, pip, git, apt or dotnet break. Needs the internet and a 929 MB image, so every row is skipped unless
-/// MESHSTEAD_TEST_NETWORK=1 (see the README, "For contributors"). Versions are pinned, so a row changes only when the
-/// profile or the runtime image does. Every row first checks that the profile is applied (<c>unshare -U true</c> is
-/// refused), so no row can pass because the profile was left off.
+/// MESHSTEAD_TEST_NETWORK=1 (see the README, "For contributors"). What is pinned: the npm and PyPI packages that are
+/// named, the NuGet package, and the SDK image (by digest). What is live: the Debian mirror's packages, every
+/// transitive dependency, and the runtime image's base tags. Every row first checks that the profile is applied
+/// (<c>unshare -U true</c> is refused), so no row can pass because the profile was left off. That a 0:0 container
+/// holding SYS_ADMIN still cannot mount is a property of the profile, not of a tool, and is checked with the profile's
+/// own tests, not here.
 /// </summary>
 [Collection("podman")]
 public sealed class ProfileWorkloadTests(PodmanFixture podman) : IAsyncLifetime
 {
     private const string SkipReason =
-        "Needs the internet (npm, PyPI, Debian, NuGet, mcr.microsoft.com) and a 929 MB image; set MESHSTEAD_TEST_NETWORK=1. Required in PRs that change the profile or the runtime image (D0 plan).";
+        "Needs the internet (npm, PyPI, Debian, NuGet, mcr.microsoft.com) and a 929 MB image; set MESHSTEAD_TEST_NETWORK=1. Required in any change to the profile or the runtime image; see the README, \"For contributors\".";
 
     // The SDK image, by digest (pulled by the test when it is not in the store yet).
     private const string SdkImage =
@@ -42,13 +45,22 @@ public sealed class ProfileWorkloadTests(PodmanFixture podman) : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var id in _ids) await RemoveContainerAsync(id);
-        var volumes = await podman.Docker.Volumes.ListAsync(new VolumesListParameters());
-        foreach (var volume in (volumes.Volumes ?? []).Where(v => v.Name.StartsWith(_prefix + "-", StringComparison.Ordinal)))
-            try { await podman.Docker.Volumes.RemoveAsync(volume.Name, force: true); }
-            catch (DockerApiException) { }
+        // Every step runs even when an earlier one failed; failures are collected and thrown at the end.
+        var failures = new List<Exception>();
+        foreach (var id in _ids)
+            try { await RemoveContainerAsync(id); }
+            catch (Exception e) { failures.Add(e); }
+        try
+        {
+            var volumes = await podman.Docker.Volumes.ListAsync(new VolumesListParameters());
+            foreach (var volume in (volumes.Volumes ?? []).Where(v => v.Name.StartsWith(_prefix + "-", StringComparison.Ordinal)))
+                try { await podman.Docker.Volumes.RemoveAsync(volume.Name, force: true); }
+                catch (Exception e) { failures.Add(e); }
+        }
+        catch (Exception e) { failures.Add(e); }
         try { Directory.Delete(_folder, recursive: true); }
-        catch (IOException) { }
+        catch (Exception e) when (e is not DirectoryNotFoundException) { failures.Add(e); }
+        if (failures.Count > 0) throw new AggregateException("Cleaning up the containers, volumes and folder failed.", failures);
     }
 
     /// <summary>
@@ -155,13 +167,17 @@ PY
     [Fact]
     public async Task git_commits_clones_and_packs_under_the_profile()
     {
-        // Offline, but behind the same skip: the class shares one switch.
+        // Offline, but behind the same skip: the class shares one switch. The first three lines are the shell's and
+        // `which`'s access checks (faccessat2): a profile that breaks them leaves `which node` and `[ -x ]` false everywhere.
         Assert.SkipUnless(Environment.GetEnvironmentVariable("MESHSTEAD_TEST_NETWORK") == "1", SkipReason);
         var id = await StartAgentShapeAsync(PodmanFixture.Image);
         await RequireProfileAppliedAsync(id, "10001:10001");
 
         var git = await ExecAgentAsync(id, """
 set -e
+which git sh >/dev/null
+[ -x /usr/bin/git ]
+bash -c '[ -x /usr/bin/git ]'
 git init -q /workspace/r
 cd /workspace/r
 echo a > f
@@ -170,12 +186,11 @@ git -c user.name=tester -c user.email=tester@example.invalid commit -q -m one
 cd /workspace
 git clone -q file:///workspace/r r2
 git -C r2 gc -q
-echo "gc rc=$?"
 git -C r2 log --oneline | wc -l
 ls r2/.git/objects/pack/*.pack | wc -l
 """);
         git.Exit.ShouldBe(0, git.Describe("git commit, clone and gc"));
-        git.Lines.ShouldBe(["gc rc=0", "1", "1"], git.Describe("git commit, clone and gc"));
+        git.Lines.ShouldBe(["1", "1"], git.Describe("git commit, clone and gc"));
     }
 
     [Fact]
@@ -225,32 +240,6 @@ dotnet new console -o app && dotnet add app package Humanizer.Core --version 2.1
         restored.Lines.ShouldContain("2.14.1");
     }
 
-    // Needs no internet, so it is not behind the skip: "whatever the capabilities" is a property of the profile.
-    [Fact]
-    public async Task root_with_sys_admin_mounts_a_tmpfs_under_podmans_default_profile_but_not_under_the_pinned_one()
-    {
-        const string mount = """
-python3 -I - <<'PY'
-import ctypes, errno
-libc = ctypes.CDLL(None, use_errno=True)
-result = libc.mount(b"none", b"/mnt", b"tmpfs", 0, None)
-print("mount tmpfs as 0:0 with SYS_ADMIN: " + ("allowed" if result == 0 else "refused " + errno.errorcode[ctypes.get_errno()]))
-PY
-""";
-        // Neither shape is the product's: the capability exists only to give the call what it would otherwise lack.
-        var pinned = await StartAsync("mount-pinned", PodmanFixture.Image, "0:0", capAdd: ["SYS_ADMIN"], readOnlyRoot: true, SecurityOptions, network: "none");
-        await RequireProfileAppliedAsync(pinned, "0:0");
-        var refused = await ExecAsync(pinned, "0:0", mount);
-        refused.Exit.ShouldBe(0, refused.Describe("mount probe, pinned profile"));
-        refused.Lines.ShouldBe(["mount tmpfs as 0:0 with SYS_ADMIN: refused EPERM"], refused.Describe("mount probe, pinned profile"));
-
-        // Control: the same container under Podman's own default profile (no seccomp entry) mounts it.
-        var control = await StartAsync("mount-default", PodmanFixture.Image, "0:0", capAdd: ["SYS_ADMIN"], readOnlyRoot: true, ["no-new-privileges"], network: "none");
-        var allowed = await ExecAsync(control, "0:0", mount);
-        allowed.Exit.ShouldBe(0, allowed.Describe("mount probe, default profile"));
-        allowed.Lines.ShouldBe(["mount tmpfs as 0:0 with SYS_ADMIN: allowed"], allowed.Describe("mount probe, default profile"));
-    }
-
     // ----------------------------------------------------------------------------------------------- the two shapes
 
     /// <summary>
@@ -266,12 +255,12 @@ PY
             capAdd: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID"], readOnlyRoot: false, SecurityOptions, withWorkspace: false);
 
     private async Task<string> StartAsync(string role, string image, string user, string[] capAdd, bool readOnlyRoot,
-        IList<string> securityOptions, bool withWorkspace = true, string network = "")
+        IList<string> securityOptions, bool withWorkspace = true)
     {
         var name = $"{_prefix}-{role}{_containers++}";
         var host = new HostConfig
         {
-            NetworkMode = network,   // "" is the engine's default network
+            NetworkMode = "",   // the engine's default network
             Privileged = false,
             ReadonlyRootfs = readOnlyRoot,
             CapDrop = ["ALL"],

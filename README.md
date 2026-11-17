@@ -653,4 +653,10 @@ passt`, then `systemctl --user enable --now podman.socket` (on WSL, `[boot] syst
 first). It builds the runtime image on first run (a minute or two). Postgres for the tests still comes from Docker
 or `MESHSTEAD_TEST_PG`, as before.
 
-The profile workload tests are skipped unless `MESHSTEAD_TEST_NETWORK=1`. They need the internet (the npm registry, PyPI, Debian's mirror, NuGet, mcr.microsoft.com) and pull the .NET SDK image once (about 930 MB). Run them in any change to the profile or the runtime image.
+The profile workload tests are skipped unless `MESHSTEAD_TEST_NETWORK=1`. They need the internet (the npm registry, PyPI, Debian's mirror, NuGet, mcr.microsoft.com) and pull the .NET SDK image once (about 930 MB). A change to the seccomp profile (`src/Meshstead.Sandbox/Seccomp/`) or to `deploy/sandbox-runtime.Dockerfile` requires a passing network run:
+
+```
+MESHSTEAD_TEST_NETWORK=1 dotnet test --project tests/Meshstead.Sandbox.Tests --filter-class "*ProfileWorkload*"
+```
+
+Paste the run's summary line (total, failed, succeeded, skipped) into the pull request.
