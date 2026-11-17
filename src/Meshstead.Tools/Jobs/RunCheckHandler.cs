@@ -182,6 +182,6 @@ public static class RunCheckHandler
     {
         if (Encoding.UTF8.GetByteCount(page) <= SandboxLimits.MaxFileBytes) return page;
         var bytes = Encoding.UTF8.GetBytes(page);
-        return Encoding.UTF8.GetString(bytes, 0, SandboxLimits.MaxFileBytes).TrimEnd('�');
+        return Encoding.UTF8.GetString(bytes, 0, SandboxLimits.MaxFileBytes).TrimEnd('\uFFFD');
     }
 }
