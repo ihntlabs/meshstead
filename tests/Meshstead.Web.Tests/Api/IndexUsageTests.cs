@@ -1,13 +1,14 @@
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Rooms;
+using Meshstead.Scheduling;
 using Npgsql;
 
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
-/// The two indexes Program.cs declares for queries that run often: the usage report's time window over provider calls, and an
-/// org's agents (read on every turn step). Each test takes the SQL Marten really generates for the query and has Postgres
+/// The indexes Program.cs declares for queries that run often: the usage report's time window over provider calls, an
+/// org's agents (read on every turn step), and the scheduled jobs a tick finds due and a person lists. Each test takes the SQL Marten really generates for the query and has Postgres
 /// plan it with sequential scans disabled, so a plan that does not use the index is the index being unusable for that SQL
 /// (a table this small would otherwise always be scanned, whatever indexes exist).
 /// </summary>
@@ -36,6 +37,31 @@ public class IndexUsageTests(MeshsteadFixture f)
         var plan = await PlanAsync(q.Query<AgentDefinition>().Where(a => a.OrgId == org).ToCommand());
 
         plan.ShouldMatch(IndexScanOn("mt_doc_agentdefinition_idx_org_id"), plan);
+    }
+
+    [Fact]
+    public async Task the_due_query_uses_its_index()
+    {
+        await using var q = f.Host.DocumentStore().QuerySession();
+
+        // The query of the tick (Jobs.DueAsync): a job that is on and due, or one whose lease lapsed, outside the paused orgs.
+        var plan = await PlanAsync(Jobs.DueQuery(q, DateTimeOffset.UtcNow, [Guid.NewGuid()], JobLimits.TickBatch).ToCommand());
+
+        // On the (state, next run) index by its state prefix, and not the table. The lease arm's own index (Run.ClaimedAt) is not what the
+        // planner picks for this one OR'd query; it is declared for that arm and is not pinned here.
+        plan.ShouldMatch(IndexScanOn("mt_doc_job_idx_statenext_run_at"), plan);
+        plan.ShouldNotContain("Seq Scan", customMessage: plan);
+    }
+
+    [Fact]
+    public async Task a_persons_jobs_are_planned_on_the_owner_index()
+    {
+        await using var q = f.Host.DocumentStore().QuerySession();
+
+        // The query of the Jobs page and of the agent's job tool (Jobs.MineAsync).
+        var plan = await PlanAsync(Jobs.MineQuery(q, Guid.NewGuid(), Guid.NewGuid()).ToCommand());
+
+        plan.ShouldMatch(IndexScanOn("mt_doc_job_idx_owner"), plan);
     }
 
     /// <summary>An index scan or a bitmap index scan on the index (<c>Index Scan using x on t</c>, <c>Bitmap Index Scan on x</c>).</summary>

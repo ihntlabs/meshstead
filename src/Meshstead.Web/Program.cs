@@ -22,6 +22,7 @@ using JasperFx.Events;
 using JasperFx.Events.Projections;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Scheduling;
 using Meshstead.Skills;
 using Meshstead.Tools;
 using Meshstead.Turns;
@@ -135,6 +136,11 @@ builder.Services.AddSingleton(_ =>
         Debounce = TimeSpan.FromSeconds(s.GetValue("DebounceSeconds", Meshstead.Addressing.EngagementSettings.DefaultDebounce.TotalSeconds)),
     };
 });
+// The one job setting: the most tokens one job may spend on a day in its owner's zone.
+builder.Services.AddSingleton(_ => new JobSettings
+{
+    DailyTokens = builder.Configuration.GetSection(JobSettings.Section).GetValue("DailyTokens", JobSettings.DefaultDailyTokens),
+});
 builder.Services.AddSignalR()
     .AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton<ConnectionRegistry>();
@@ -224,6 +230,10 @@ builder.Services.AddMarten(sp =>
             .Index(l => l.Scope)
             .UniqueIndex(l => l.OrgId, l => l.Scope, l => l.NameKey)
             .UseOptimisticConcurrency(true);
+
+        // A scheduled job: found by owner (the Jobs page), and by what is due (the tick: state and next run, or a run whose lease
+        // lapsed). Two writers of one job (the tick's claim, a pause, a run ending) must not lose each other's write.
+        opts.Schema.For<Job>().Index(j => j.Owner).Index(j => new { j.State, j.NextRunAt }).Index(j => j.Run!.ClaimedAt).UseOptimisticConcurrency(true);
 
         // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
         opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.OrgId)

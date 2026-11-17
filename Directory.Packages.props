@@ -12,6 +12,8 @@
     <PackageVersion Include="WolverineFx.Http.Marten" Version="$(WolverineVersion)" />
     <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="$(WolverineVersion)" />
     <PackageVersion Include="Marten" Version="9.59.0" />
+    <!-- Cron expressions for scheduled jobs: the exact version WolverineFx already pulls in -->
+    <PackageVersion Include="Cronos" Version="0.11.0" />
     <!-- Identity / EF Core -->
     <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="$(AspNetCoreVersion)" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="$(AspNetCoreVersion)" />

@@ -19,6 +19,9 @@ public sealed class Organization
 
     /// <summary>Whether no agent reviews its conversations to improve its skills. Off (reviewing) unless an admin turns it off.</summary>
     public bool SkillReviewOff { get; set; }
+
+    /// <summary>Whether no scheduled job runs. Off (jobs run) unless an admin turns it on; the tick, a run and "run now" all check it.</summary>
+    public bool JobsPaused { get; set; }
 }
 
 public sealed class TagRuleDoc

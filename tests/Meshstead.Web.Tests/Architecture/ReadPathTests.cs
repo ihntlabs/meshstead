@@ -1,5 +1,6 @@
 using Meshstead.Artifacts;
 using Meshstead.Rooms;
+using Meshstead.Scheduling;
 using Meshstead.Skills;
 using Meshstead.Tools;
 
@@ -40,6 +41,8 @@ public class ReadPathTests
             "Skills are read only through SkillStore, which applies SkillReach."),
         new(typeof(SkillVersion), typeof(SkillStore), StoreReads.AnyRead,
             "Skills are read only through SkillStore, which applies SkillReach."),
+        new(typeof(Job), typeof(Jobs), StoreReads.AnyRead,
+            "Jobs are read only through Jobs, which applies the owner and the org (and the org's switch, for what is due)."),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));
@@ -76,7 +79,7 @@ public class ReadPathTests
         }
     }
 
-    public static TheoryData<string> DeclarativelyGuarded() => new(typeof(Skill).Name, typeof(SkillVersion).Name);
+    public static TheoryData<string> DeclarativelyGuarded() => new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]
@@ -96,6 +99,32 @@ public class ReadPathTests
         // The control for the check above: a document that IS loaded this way (DeleteProviderEndpoint's [Entity]) is found,
         // so an empty answer for the skills means something.
         WolverineLoadedParameters(typeof(Meshstead.Providers.StoredProvider)).ShouldNotBeEmpty();
+    }
+
+    // The two scans above pass when they find nothing, so each is shown a violation it must report: JobReadViolation, a type of
+    // this assembly (which the product architecture does not load) that reads a Job and has Wolverine load one.
+    private static readonly Lazy<ArchUnitNET.Domain.Architecture> FixtureModel = new(() =>
+        new ArchUnitNET.Loader.ArchLoader().LoadAssemblies(typeof(Job).Assembly, typeof(JobReadViolation).Assembly).Build());
+
+    [Fact]
+    public void the_job_rule_reports_a_read_of_a_job_from_outside_its_reader()
+    {
+        var fixtures = FixtureModel.Value.Types.Where(t => t.FullName.StartsWith(typeof(JobReadViolation).FullName!, StringComparison.Ordinal));
+
+        Rules.Single(r => r.Name == nameof(Job)).Violations(fixtures).ShouldBe(
+        [
+            "Meshstead.Web.Tests.Architecture.JobReadViolation.LoadsById calls LoadAsync<Job>",
+            "Meshstead.Web.Tests.Architecture.JobReadViolation.Queries calls Query<Job>",
+        ]);
+    }
+
+    [Fact]
+    public void the_wolverine_scan_reports_an_entity_load_of_a_job_and_nothing_else()
+    {
+        var found = WolverineLoadedParameters(typeof(Job), [typeof(JobReadViolation).Assembly])
+            .Where(p => p.StartsWith(typeof(JobReadViolation).FullName!, StringComparison.Ordinal));
+
+        found.ShouldBe(["Meshstead.Web.Tests.Architecture.JobReadViolation.LoadedByEntity(job)"]);
     }
 
     [Fact]
@@ -122,8 +151,8 @@ public class ReadPathTests
         attribute.Namespace is { } ns && PersistenceNamespaces.Any(p => ns == p || ns.StartsWith(p + ".", StringComparison.Ordinal));
 
     // The parameters in the product assemblies whose type is, or holds, the document and that carry a Wolverine persistence attribute.
-    private static List<string> WolverineLoadedParameters(Type document) =>
-        ArchitectureModel.Assemblies
+    private static List<string> WolverineLoadedParameters(Type document, IEnumerable<System.Reflection.Assembly>? assemblies = null) =>
+        (assemblies ?? ArchitectureModel.Assemblies)
             .SelectMany(a => a.GetTypes())
             .SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
                 | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
