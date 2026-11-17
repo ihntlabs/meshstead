@@ -147,4 +147,32 @@ public class PromptHistoryTests
 
         Texts(PromptHistory.Weave(PromptHistory.Arrange([now], now), [orphan])).ShouldBe(["now"]);
     }
+
+    // A job's messages (scheduling S1, Task 2): placed by version, as a person's are.
+
+    private static MessageRecord JobSaid(string text, JobPart part = JobPart.Trigger, Guid? job = null) => new()
+    {
+        Id = Guid.NewGuid(), AuthorKind = AuthorKind.Job, AuthorId = (job ?? Guid.NewGuid()).ToString(), Text = text, Version = ++_v,
+        Job = new JobPost(part, Guid.NewGuid(), "A job"),
+    };
+
+    [Fact]
+    public void a_job_message_after_the_trigger_waits_for_its_own_turn()
+    {
+        // Another job's trigger (or a post) landed while this one's turn was starting: this turn answers its own trigger, last.
+        var trigger = JobSaid("summarise the week");
+        var later = JobSaid("check the page");
+        var output = JobSaid("the page changed", JobPart.Output);
+
+        PromptHistory.Arrange([trigger, later, output], trigger).Select(m => m.Text).ShouldBe(["summarise the week"]);
+        // Control: before the trigger, a job's messages stay where they are.
+        var earlier = JobSaid("check the page");
+        var shown = JobSaid("the page changed", JobPart.Output);
+        var next = JobSaid("summarise the week");
+        PromptHistory.Arrange([earlier, shown, next], next).Select(m => m.Text).ShouldBe(["check the page", "the page changed", "summarise the week"]);
+        // A listening turn keeps only its own speaker's later words: a job's are never theirs.
+        var asked = Person("anyone around?");
+        var after = JobSaid("check the page again");
+        PromptHistory.Arrange([asked, after], asked, includeLater: true).Select(m => m.Text).ShouldBe(["anyone around?"]);
+    }
 }

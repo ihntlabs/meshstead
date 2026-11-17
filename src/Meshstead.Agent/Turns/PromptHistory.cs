@@ -15,7 +15,8 @@ public static class PromptHistory
     /// own turn). An optional turn (<paramref name="includeLater"/>) keeps in place the later messages
     /// of the trigger's own author (a "stop" or "also..." in words), and agents' messages; another
     /// person's later message is left out: it is theirs, starts its own turn, and never steers this one,
-    /// which acts on its speaker's authority.
+    /// which acts on its speaker's authority. A job's message is placed by version as a person's is: one that came after the
+    /// trigger is left out (another job's trigger gets its own turn), and a job's turn answers its own trigger, last.
     /// </summary>
     public static IReadOnlyList<MessageRecord> Arrange(IReadOnlyList<MessageRecord> history, MessageRecord trigger, bool includeLater = false)
     {
@@ -30,8 +31,8 @@ public static class PromptHistory
         {
             if (m.Id == trigger.Id && !includeLater) continue;
             if (m.AuthorKind == AuthorKind.Agent && m.InReplyTo is { } q && present.Contains(q)) continue; // placed after its question
-            if (m.AuthorKind == AuthorKind.Person && m.Version > trigger.Version && (!includeLater || m.AuthorId != trigger.AuthorId))
-                continue; // a later turn's message: anyone's for a named turn, another person's for a listening one
+            if ((m.AuthorKind is AuthorKind.Person or AuthorKind.Job) && m.Version > trigger.Version && (!includeLater || m.AuthorId != trigger.AuthorId))
+                continue; // a later turn's message: anyone's for a named turn, another person's (or a job's) for a listening one
             arranged.Add(m);
             arranged.AddRange(repliesTo[m.Id]);
         }

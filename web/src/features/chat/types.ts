@@ -1,6 +1,11 @@
-export type AuthorKind = 'Person' | 'Agent'
+/** `Job`: a scheduled job's message; its `authorName` is "Scheduled · {name}" and `job` says which of its messages it is. */
+export type AuthorKind = 'Person' | 'Agent' | 'Job'
 export type RoomKind = 'Private' | 'Shared'
 
+/** A job's message: its trigger (the instruction it runs), an output post, or a notice, and the job's name when it was posted. */
+export type MessageJob = { part: 'Trigger' | 'Output' | 'Notice'; name: string }
+
+/** `job`: set on a job's message only; absent from an older server. */
 export type ChatMessage = {
   messageId: string
   threadId: string
@@ -10,6 +15,7 @@ export type ChatMessage = {
   text: string
   at: string
   turnId: string | null
+  job?: MessageJob | null
 }
 
 export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner: string | null; canManage: boolean; archivedAt: string | null; archivedBy: string | null }

@@ -132,9 +132,13 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(record.OrgId), CancellationToken.None);
         var visibility = record.ToVisibility();
 
-        var authorName = record.AuthorKind == AuthorKind.Agent
-            ? (await q.LoadAsync<AgentDefinition>(record.AuthorId))?.DisplayName
-            : Guid.TryParse(record.AuthorId, out var pid) ? (await q.LoadAsync<Person>(pid))?.DisplayName : null;
+        var authorName = record.AuthorKind switch
+        {
+            AuthorKind.Agent => (await q.LoadAsync<AgentDefinition>(record.AuthorId))?.DisplayName,
+            // From the name the job's message was posted with, never by loading the job.
+            AuthorKind.Job => JobPosts.Label(record.Job),
+            _ => Guid.TryParse(record.AuthorId, out var pid) ? (await q.LoadAsync<Person>(pid))?.DisplayName : null,
+        };
 
         await SendAsync(record.ThreadId, record.RoomId, p => VisibilityPolicy.CanSee(p, visibility, org), "messagePosted", new
         {
@@ -146,6 +150,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             text = record.Text,
             at = record.At,
             turnId = record.TurnId,
+            job = MessageJob.Of(record),
         });
 
         // An agent's post restarts its idle clock, so clients get the new expiry.

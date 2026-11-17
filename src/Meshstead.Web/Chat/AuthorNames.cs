@@ -25,6 +25,8 @@ public sealed class AuthorNames(Dictionary<Guid, string> people, Dictionary<stri
     {
         AuthorKind.Person when Guid.TryParse(r.AuthorId, out var id) && people.TryGetValue(id, out var n) => n,
         AuthorKind.Agent when agents.TryGetValue(r.AuthorId, out var n) => n,
+        // From the name the job's message was posted with, so an old post keeps its name after the job is gone.
+        AuthorKind.Job => JobPosts.Label(r.Job),
         _ => "Someone",
     };
 }

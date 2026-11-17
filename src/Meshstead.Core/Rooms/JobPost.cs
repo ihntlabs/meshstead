@@ -13,3 +13,26 @@ public enum JobPart { Trigger, Output, Notice }
 /// person the job acts for, and the job's name when it was posted, so an old post keeps the name it had.
 /// </summary>
 public sealed record JobPost(JobPart Part, Guid ActsFor, string Name);
+
+/// <summary>How a job's message is read, decided by its stored <see cref="JobPost.Part"/>, never by its text.</summary>
+public static class JobPosts
+{
+    /// <summary>A job's trigger, whoever it acts for: what a turn answers, as it answers a person's message.</summary>
+    public static bool IsTrigger(MessageRecord m) => m is { AuthorKind: AuthorKind.Job, Job.Part: JobPart.Trigger };
+
+    /// <summary>
+    /// A job's trigger acting for <paramref name="speaker"/>, the person the turn reading it acts for: that person's own instruction,
+    /// as confirmed on the card. A trigger acting for anyone else is not (only a bug could put one in this person's history).
+    /// </summary>
+    public static bool IsInstructionFor(MessageRecord m, PersonId speaker) => IsTrigger(m) && m.Job!.ActsFor == speaker.Value;
+
+    /// <summary>
+    /// A job's message that is not <paramref name="speaker"/>'s own instruction (<see cref="IsInstructionFor"/>): an output post, a
+    /// notice, a job's message whose part is missing, or a trigger acting for someone else. Outside content, never anyone's words.
+    /// When in doubt it is outside.
+    /// </summary>
+    public static bool IsOutsideFor(MessageRecord m, PersonId speaker) => m.AuthorKind == AuthorKind.Job && !IsInstructionFor(m, speaker);
+
+    /// <summary>How a job's message is named to people: "Scheduled · {name}", or "Scheduled" when it has no name.</summary>
+    public static string Label(JobPost? job) => string.IsNullOrWhiteSpace(job?.Name) ? "Scheduled" : $"Scheduled · {job.Name.Trim()}";
+}

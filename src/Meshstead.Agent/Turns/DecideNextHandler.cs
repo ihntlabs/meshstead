@@ -4,6 +4,7 @@ using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Meshstead.Orgs;
+using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Rooms;
@@ -117,8 +118,9 @@ public static class DecideNextHandler
         // an invited agent's turn: it is offered what a named one is.
         var atLimit = cmd.Step > settings.MaxSteps;
         var ticked = catalog.For(agent.Tools);
-        // Offered to every agent, ticked or not: they only read, and only what the turn's audience may see.
-        var agentTools = catalog.For([.. agent.Tools, .. catalog.AlwaysOffered]);
+        // Offered to every agent, ticked or not: they only read, and only what the turn's audience may see. A job's turn is never
+        // offered job or skill management (JobTools.OfferedTo); a call to a tool not offered is refused below.
+        var agentTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered]), ctx.InitiatedBy);
         IReadOnlyList<ToolDefinition> offered = atLimit ? [] : agentTools;
 
         // From here on the step always ends: decided, retried, or the turn failed.
@@ -133,7 +135,8 @@ public static class DecideNextHandler
         List<string> sourceTags;
         // Whether this step's prompt holds a record scoped narrower than (or other than) the room: see TurnOutputs.
         bool readPrivate;
-        // Whether this turn's own steps hold a result of a tool that brings in outside content: its calls then save no skill.
+        // Whether this turn's own steps hold a result of a tool that brings in outside content, or its history holds a job's message
+        // that is not the speaker's own instruction (ToolSends.ReadOutside): its skill saves then wait for the speaker's card.
         var readOutside = false;
         // Every address the prompt shows as coming from a person or from outside: a call's own are checked against it.
         IReadOnlySet<string> seenUrls = new HashSet<string>();
@@ -176,9 +179,9 @@ public static class DecideNextHandler
             // What the step reads includes the summary, so its tags go on the step (and on any approval card it makes).
             sourceTags = SourceTags(history, steps, context.Summary);
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
-            readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, catalog);
+            readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, catalog, history, ctx.Speaker);
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
-            seenUrls = UrlProvenance.Sources(history, steps, catalog);
+            seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker);
             // The skills this conversation may use, read at every step (Ruling 8), so a skill saved at one step is in the next
             // step's head. Like the context read above, an index that can't be read fails the step: never an empty index.
             IReadOnlyList<SkillIndexLine>? skills = null;
@@ -345,12 +348,14 @@ public static class DecideNextHandler
             return;
         }
 
+        // A job's turn that replies exactly [SILENT] has nothing to say: its reply is kept on the step, and nothing is posted.
+        var silent = Initiators.ByJob(ctx.InitiatedBy) && JobTools.IsSilent(reply);
         var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, sourceTags, now,
             UnpostedText: reply is null ? unposted : null, ReadPrivate: readPrivate);
         // The reply carries what the turn has read, as its tool results do (TurnOutputs).
         var said = TurnOutputs.For(Visibility.Of(Scope.Room(ctx.Room)), ctx, ToolSends.SourceTags(record, sourceTags),
             ToolSends.ReadPrivate(record, readPrivate), org);
-        var posted = reply is null ? null : new MessagePosted(
+        var posted = reply is null || silent ? null : new MessagePosted(
             Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Org.Value,
             AuthorKind.Agent, ctx.Agent.Value, reply,
             said.Scope.ToString(), [.. said.Tags.Order(StringComparer.Ordinal)], [.. said.SharedWith.Select(p => p.Value).Order()], said.GuestVisible,
@@ -365,7 +370,7 @@ public static class DecideNextHandler
                 w.Stream.AppendOne(decided);
                 if (posted is null)
                 {
-                    w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value));
+                    w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, silent ? JobTools.SilentReason : null));
                 }
                 else if (w.Stream.Aggregate!.SentAway(w.Record!))
                 {

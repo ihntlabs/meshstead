@@ -59,7 +59,7 @@ public static class CompactionPolicy
 
 /// <summary>
 /// One message or tool step of a prompt, as compaction sees it: its place in the thread, its rough size, and whether
-/// it is a person's message (where an exchange starts, and so where a summary may stop).
+/// it is a person's message or a job's trigger (where an exchange starts, and so where a summary may stop).
 /// </summary>
 public sealed record PromptItem(long Version, int Tokens, bool StartsExchange);
 
@@ -70,8 +70,8 @@ public static class CompactionPlan
     /// The version of the last item to summarise, or null when there is nothing to summarise. The tail is the newest
     /// items within <paramref name="tailBudget"/>, and the trigger (the item at <paramref name="triggerVersion"/>) and
     /// everything after it are always in the tail, whatever their size. The cut falls only immediately before a
-    /// person's message, moving towards the newest when it must, so an agent's steps and reply are never split from
-    /// the question they answer. Items are taken in version order.
+    /// person's message or a job's trigger, moving towards the newest when it must, so an agent's steps and reply are never
+    /// split from the question they answer. Items are taken in version order.
     /// </summary>
     public static long? Boundary(IReadOnlyList<PromptItem> items, long triggerVersion, int tailBudget)
     {
@@ -119,11 +119,16 @@ public static class CompactionInput
         return e => e.Message?.Version ?? (messages.TryGetValue(e.Step!.InReplyTo, out var asked) ? asked : e.Step.Version);
     }
 
-    /// <summary>Each entry as compaction sees it. A person's message starts an exchange; nothing else does.</summary>
+    /// <summary>
+    /// Each entry as compaction sees it. A person's message starts an exchange, and so does a job's trigger, which a turn answers as
+    /// it answers a person's message: a chat of jobs' turns alone can then be summarised. Nothing else does: not an agent's reply or
+    /// step, nor a job's output post or notice.
+    /// </summary>
     public static List<PromptItem> Items(IReadOnlyList<PromptEntry> woven)
     {
         var version = Versions(woven);
-        return woven.Select(e => new PromptItem(version(e), Tokens(e), e.Message is { AuthorKind: AuthorKind.Person })).ToList();
+        return woven.Select(e => new PromptItem(version(e), Tokens(e),
+            e.Message is { AuthorKind: AuthorKind.Person } || (e.Message is { } m && JobPosts.IsTrigger(m)))).ToList();
     }
 
     /// <summary>A rough size of one entry: its text, and for a step every call's arguments and result.</summary>
@@ -165,11 +170,13 @@ public static class CompactionInput
     /// <summary>
     /// The summarizer's input: the summary being folded in, then every entry up to <paramref name="upTo"/> as a
     /// <c>[Name] text</c> line. Tool results are never sent: each call shows as its name and arguments, then
-    /// <see cref="SummaryPrompt.ClearedOutput"/>. When the lines pass <paramref name="maxChars"/>, the oldest go first;
-    /// the summary folded in is kept while it fits, since it stands for everything older.
+    /// <see cref="SummaryPrompt.ClearedOutput"/>; a job's message that is not <paramref name="speaker"/>'s own instruction
+    /// (<see cref="JobPosts.IsOutsideFor"/>; every job message when no speaker is given) shows as its name, then the same. When the
+    /// lines pass <paramref name="maxChars"/>, the oldest go first; the summary folded in is kept while it fits, since it stands for
+    /// everything older.
     /// </summary>
     public static string Lines(IReadOnlyList<PromptEntry> woven, long upTo, string? previous, Func<MessageRecord, string> author,
-        string agentName, int maxChars)
+        string agentName, int maxChars, PersonId? speaker = null)
     {
         var version = Versions(woven);
         // What a step said and asked goes only as far as it would go in a prompt (StepWithholding).
@@ -181,7 +188,10 @@ public static class CompactionInput
         {
             if (entry.Message is { } m)
             {
-                lines.Add($"[{author(m)}] {m.Text}");
+                // A job's message that is not the speaker's own instruction is outside content: like a tool's result, the
+                // summarizer never reads it. With no speaker, no trigger is anyone's instruction.
+                var outside = m.AuthorKind == AuthorKind.Job && (speaker is not { } who || JobPosts.IsOutsideFor(m, who));
+                lines.Add($"[{author(m)}] {(outside ? SummaryPrompt.ClearedOutput : m.Text)}");
                 continue;
             }
             var step = shown[entry.Step!];

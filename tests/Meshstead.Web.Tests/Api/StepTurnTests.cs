@@ -659,4 +659,92 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         // Keyed by thread: many threads spread over the partitions.
         Enumerable.Range(0, 64).Select(_ => DestinationOf(For(type, Guid.NewGuid()))).Distinct().Count().ShouldBeGreaterThan(1);
     }
+
+    // A job's turn (scheduling S1, Task 2): what it is offered, and the reply that says it has nothing to say.
+
+    private static List<string> OfferedNames(IList<Microsoft.Extensions.AI.AITool> tools) => [.. tools.Select(t => t.Name)];
+
+    [Fact]
+    public async Task a_job_turn_is_not_offered_job_or_skill_management()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: ["echo_tool", Meshstead.Skills.SkillTools.View, Meshstead.Skills.SkillTools.Manage]);
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
+        f.Model.Script(new FakeStep("done"), new FakeStep("done"));
+
+        await f.PostJobTriggerAsync(thread, w.MemberA, Guid.NewGuid(), "Summarise the week.", agent: SkillWorld.Agent);
+        // Control: the owner's own message in the same chat is offered every tool.
+        await f.PostAndWaitAsync(w.MemberA, thread, "and now this");
+
+        f.Model.OfferedTools.Count.ShouldBe(2);
+        OfferedNames(f.Model.OfferedTools[0]).ShouldBe(["artifact_read", "echo_tool", "skill_view"], ignoreOrder: true);
+        OfferedNames(f.Model.OfferedTools[1]).ShouldBe(["artifact_read", "echo_tool", "skill_manage", "skill_view"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task a_turn_whose_job_initiator_is_malformed_is_not_offered_skill_management()
+    {
+        // The turn stored a job initiator whose id is not a job's: it is still a job's turn, never a person's.
+        var w = await f.SkillWorldAsync(provider: "fake", tools: ["echo_tool", Meshstead.Skills.SkillTools.View, Meshstead.Skills.SkillTools.Manage]);
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
+        var trigger = Guid.NewGuid();
+        var turn = TurnIds.ForTrigger(trigger, SkillWorld.Agent).Value;
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var chat = (await session.LoadAsync<ConversationThread>(thread))!;
+            var now = DateTimeOffset.UtcNow;
+            session.Events.Append(thread,
+                new MessagePosted(trigger, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, Guid.NewGuid().ToString(), "Tidy up.", $"room:{chat.RoomId}",
+                    [], [], false, now, null, Job: new JobPost(JobPart.Trigger, w.MemberA, "Weekly summary")),
+                new TurnStarted(turn, w.MemberA, SkillWorld.Agent, trigger, At: now, Audience: [w.MemberA],
+                    InitiatedBy: [new Initiator(InitiatorKind.Job, "not-a-job-id")]));
+            await session.SaveChangesAsync();
+        }
+        f.Model.Script(new FakeStep("done"));
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).SendMessageAndWaitAsync(new DecideNext(thread, turn, 1));
+
+        OfferedNames(f.Model.OfferedTools.ShouldHaveSingleItem()).ShouldBe(["artifact_read", "echo_tool", "skill_view"], ignoreOrder: true);
+    }
+
+    [Theory]
+    [InlineData("[SILENT]", true)]
+    [InlineData("[SILENT]\n", true)]
+    [InlineData("[SILENT] x", false)]
+    [InlineData("ok [SILENT]", false)]
+    public async Task a_silent_job_reply_posts_nothing_and_passes(string reply, bool silent)
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
+        f.Model.Reply = _ => reply;
+
+        await f.PostJobTriggerAsync(thread, w.MemberA, Guid.NewGuid(), "Tell me if anything changed.", agent: SkillWorld.Agent);
+
+        var events = await f.ThreadEventsAsync(thread);
+        if (silent)
+        {
+            (await f.AgentMessagesAsync(thread)).ShouldBeEmpty();
+            events.OfType<TurnPassed>().ShouldHaveSingleItem().Reason.ShouldBe("silent");
+            events.OfType<TurnCompleted>().ShouldBeEmpty();
+        }
+        else
+        {
+            (await f.AgentMessagesAsync(thread)).ShouldHaveSingleItem().Text.ShouldBe(reply);
+            events.OfType<TurnPassed>().ShouldBeEmpty();
+            events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+        }
+    }
+
+    [Fact]
+    public async Task a_persons_turn_that_replies_silent_posts_it()
+    {
+        // The rule is a job's: a person's turn is never told it, and its reply is posted as it is.
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
+        f.Model.Reply = _ => "[SILENT]";
+
+        await f.PostAndWaitAsync(w.MemberA, thread, "say [SILENT]");
+
+        (await f.AgentMessagesAsync(thread)).ShouldHaveSingleItem().Text.ShouldBe("[SILENT]");
+        (await f.ThreadEventsAsync(thread)).OfType<TurnPassed>().ShouldBeEmpty();
+    }
 }

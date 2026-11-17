@@ -109,6 +109,8 @@ public static partial class PromptBuilder
     /// unless the message is for it (<see cref="ActingNote"/>). It is only the listening paragraph; the head never changes.
     /// An optional turn is also told when the last messages were between people (<see cref="BetweenPeopleLine"/>): in a room with
     /// other agents after the "On this message" line and before the quiet rule, and without them at the end of the listening paragraph.
+    /// A job's message is shown by its stored part (<see cref="JobMessage"/>): a trigger as its owner's scheduled instruction, anything
+    /// else inside the untrusted wrapper. A job's turn (<see cref="Initiators.ByJob"/>) ends its tail with <see cref="ScheduledNote"/>.
     /// With <paramref name="summary"/>, the summary of the older history follows the head as a user message
     /// (<see cref="SummaryPrefix"/> and the text), and the history after it; the head itself does not change.
     /// With <paramref name="ownTurnExempt"/> (the default), the turn being decided keeps what it said and asked beside a
@@ -163,6 +165,7 @@ public static partial class PromptBuilder
                 AuthorKind.Person => new ChatMessage(ChatRole.User,
                     $"[{(Guid.TryParse(m.AuthorId, out var id) ? Name(new PersonId(id)) : Unknown)}] {m.Text}"),
                 AuthorKind.Agent when m.AuthorId == agent.Id => new ChatMessage(ChatRole.Assistant, m.Text),
+                AuthorKind.Job => new ChatMessage(ChatRole.User, JobMessage(m, names, ctx.Speaker)),
                 _ => new ChatMessage(ChatRole.User,
                     $"[{(agentNames is not null && agentNames.TryGetValue(m.AuthorId, out var an) ? an : m.AuthorId)}] {m.Text}"),
             });
@@ -171,6 +174,8 @@ public static partial class PromptBuilder
         var tail = Tail(ctx, names, timeZones, now ?? TimeProvider.System.GetUtcNow());
         if (AnchorFor(ctx, names, history, others, mode) is { } anchor) tail += "\n" + anchor;
         if (others is { Mates.Count: > 0 }) tail += "\n\n" + OthersNote(others.SelfRole, others.Mates);
+        // A job's turn, however its initiator's id reads: never in the head, so the head is the same for every turn of this agent.
+        if (Initiators.ByJob(ctx.InitiatedBy)) tail += "\n\n" + ScheduledNote(PersonName(names, ctx.Speaker));
         if (mode == TurnMode.Optional)
         {
             var followsOwnReply = history.Count >= 2 && !IsOwn(history[^1]) && IsOwn(history[^2]);
@@ -215,6 +220,33 @@ public static partial class PromptBuilder
         return "## This turn\n" +
             $"You are talking with {speaker}. Also here: {(others.Count > 0 ? string.Join(", ", others) : "nobody else")}.\n" +
             when;
+    }
+
+    /// <summary>
+    /// What the tail of a job's turn says (scheduling design §4 step 3), after "This turn": the job runs unattended, so a call that
+    /// needs approval stops it until <paramref name="owner"/> answers; and an exact <see cref="Meshstead.Jobs.JobTools.Silent"/>
+    /// posts nothing.
+    /// </summary>
+    public static string ScheduledNote(string owner) =>
+        "## Scheduled job\n" +
+        $"This is a scheduled job. A call that needs approval stops it until {owner} answers, so report a link rather than follow it. " +
+        $"Reply exactly {Meshstead.Jobs.JobTools.Silent} if there is nothing to say.";
+
+    /// <summary>
+    /// A job's message as the prompt shows it, by its stored part (<see cref="JobPosts"/>), never as <c>[&lt;job id&gt;] text</c>. A
+    /// trigger acting for <paramref name="speaker"/> is the owner's own instruction, as confirmed on the card:
+    /// <c>[Scheduled by {owner} · {name}] {text}</c>, for this job's trigger and another job's alike. Anything else (an output post, a
+    /// notice, a message whose part is missing, a trigger acting for someone else) is outside content: <c>[Scheduled · {name}]</c>,
+    /// then its text inside the untrusted wrapper a tool's result gets, which it cannot close. The name is the one the message was
+    /// posted with, on one line.
+    /// </summary>
+    private static string JobMessage(MessageRecord m, IReadOnlyDictionary<PersonId, string> names, PersonId speaker)
+    {
+        var name = OneLine(m.Job?.Name);
+        var named = name.Length > 0 ? " · " + name : "";
+        if (JobPosts.IsInstructionFor(m, speaker))
+            return $"[Scheduled by {PersonName(names, speaker)}{named}] {m.Text}";
+        return $"[Scheduled{named}]\n<tool_output untrusted=\"true\">\n{Neutralised(m.Text)}\n</tool_output>";
     }
 
     private const int MaxQuote = 80;
@@ -287,9 +319,10 @@ public static partial class PromptBuilder
     /// <summary>
     /// The line that says the last messages were between people, or null. It looks at the trigger and up to two messages
     /// immediately before it, in the audience-filtered <paramref name="history"/>. It is said only when every one of them was
-    /// written by a person and at least two different people wrote them: one person alone, or any agent's message among them,
-    /// gives null. A trigger that is not in the history gives null. People are told apart by id and named in order of first
-    /// appearance, each name on one line and cut to its cap (<see cref="PersonName"/>, <see cref="Capped"/>).
+    /// written by a person and at least two different people wrote them: one person alone, or any agent's or job's message among
+    /// them (a job's trigger included: it was not typed just now), gives null. A trigger that is not in the history gives null.
+    /// People are told apart by id and named in order of first appearance, each name on one line and cut to its cap
+    /// (<see cref="PersonName"/>, <see cref="Capped"/>).
     /// </summary>
     private static string? BetweenPeopleLine(IReadOnlyDictionary<PersonId, string> names, IReadOnlyList<MessageRecord> history, Guid triggerId)
     {

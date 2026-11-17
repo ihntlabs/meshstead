@@ -6,9 +6,11 @@ namespace Meshstead.Turns;
 
 /// <summary>
 /// Which addresses in a call's arguments the turn had seen, rather than composed. An address is seen when it appears,
-/// after <see cref="UrlText.Normalize"/> on both sides, in a person's message the prompt held, or in the finished, shown
+/// after <see cref="UrlText.Normalize"/> on both sides, in a person's message the prompt held (or a job's trigger acting for the
+/// turn's speaker: their instruction, confirmed on the card), or in the finished, shown
 /// result of a call to a tool whose definition <see cref="ToolDefinition.ProvidesAddresses"/> (exactly the text the model
-/// was shown for it). Nothing else is a source: not the agent's own messages, nor another agent's, nor the thread's
+/// was shown for it). Nothing else is a source: not the agent's own messages, nor another agent's, nor any other job message
+/// (outside content: <see cref="JobPosts.IsOutsideFor"/>), nor the thread's
 /// summary, nor what a tool that only repeats its arguments returned (<c>terminal</c>, <c>read_file</c>,
 /// <c>list_read</c>, <c>artifact_read</c>, a refusal): each of those could turn an address the model wrote into one it
 /// "saw". A failed, refused or denied result is never a source either: its words are Meshstead's, not the outside's.
@@ -21,21 +23,25 @@ public static class UrlProvenance
     /// in the order they appear in the arguments.
     /// </summary>
     public static List<string> Seen(string argumentsJson, IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps,
-        IToolCatalog catalog) =>
-        Seen(argumentsJson, Sources(history, steps, catalog));
+        IToolCatalog catalog, PersonId speaker) =>
+        Seen(argumentsJson, Sources(history, steps, catalog, speaker));
 
     /// <summary>The candidate addresses in <paramref name="argumentsJson"/> that are in <paramref name="sources"/>.</summary>
     public static List<string> Seen(string argumentsJson, IReadOnlySet<string> sources) =>
         [.. Candidates(argumentsJson).Where(sources.Contains)];
 
     /// <summary>Every address the turn has seen: worked out once per step, then asked of each call.</summary>
-    public static IReadOnlySet<string> Sources(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, IToolCatalog catalog)
+    public static IReadOnlySet<string> Sources(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, IToolCatalog catalog,
+        PersonId speaker)
     {
         var providers = catalog.All.Where(t => t.ProvidesAddresses).Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var message in history)
         {
-            if (message.AuthorKind == AuthorKind.Person) seen.UnionWith(UrlText.Extract(message.Text));
+            // A job's trigger acting for the speaker is their instruction, confirmed on the card: its links were seen. Any other job
+            // message is outside content.
+            if (message.AuthorKind == AuthorKind.Person || JobPosts.IsInstructionFor(message, speaker))
+                seen.UnionWith(UrlText.Extract(message.Text));
         }
         foreach (var call in steps.SelectMany(s => s.Calls))
         {
