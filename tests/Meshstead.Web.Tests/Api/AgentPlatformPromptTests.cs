@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Meshstead.Agents;
 using Meshstead.Turns;
+using Meshstead.Web.Admin;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -40,6 +41,10 @@ public class AgentPlatformPromptTests(MeshsteadFixture f) : IAsyncLifetime
         none.GetProperty("blocks").EnumerateArray().Select(b => b.GetProperty("key").GetString()).ShouldBe([PlatformPrompt.CoreKey]);
         Blocks(none).ShouldBe(PlatformPrompt.For([], toolsOffered: false).Select(b => (b.Key, b.Title, b.Text)));
         none.GetProperty("tailExample").GetString().ShouldBe(ExpectedTailExample);
+        // The body has exactly PlatformPromptView's keys: AdminAnswerTests walks that type for what an admin answer may not carry, so a key
+        // that is on the wire and not on the type (or the reverse) would be answered unread.
+        none.EnumerateObject().Select(p => p.Name).ShouldBe(
+            typeof(PlatformPromptView).GetProperties().Select(p => JsonNamingPolicy.CamelCase.ConvertName(p.Name)), ignoreOrder: true);
 
         await f.CreateAgentAsync(family.Jeff, id: "ada", displayName: "Ada", tools: ["terminal", "share_file"]);
         var some = await PromptAsync(family.Jeff, "ada");
