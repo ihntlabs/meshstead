@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Wolverine.Http;
+using SignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -57,10 +58,19 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
     {
         public string? Credential { get; private set; }
 
+        /// <summary>What the sign-in ceremony answers: a result, or a failure thrown.</summary>
+        public Func<Task<SignInResult>> SignIn { get; init; } = () => Task.FromResult(SignInResult.Failed);
+
         public override Task<PasskeyAttestationResult> PerformPasskeyAttestationAsync(string credentialJson)
         {
             Credential = credentialJson;
             return Task.FromResult(result);
+        }
+
+        public override Task<SignInResult> PasskeySignInAsync(string credentialJson)
+        {
+            Credential = credentialJson;
+            return SignIn();
         }
     }
 
@@ -114,5 +124,58 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
         var (verified, handed) = await PasskeyRegisterEndpoint.ValidateAsync(cmd, invite, ours);
         verified.ShouldBeSameAs(WolverineContinue.NoProblems, "control: the invited person's own ceremony goes on");
         handed.ShouldBeSameAs(passkey, "the verified passkey is what the method stores");
+    }
+
+    /// <summary>
+    /// The sign-in's status is the ceremony's: 204 for a sign-in Identity accepts, 401 for one it refuses (a result, not a throw) and 401
+    /// for a credential it throws on, logged. A request cannot reach the refused-result path here (a credential no ceremony made throws),
+    /// so the method is called directly with a faked ceremony.
+    /// </summary>
+    [Fact]
+    public async Task the_sign_in_answers_the_ceremonys_status()
+    {
+        using var scope = f.Host.Services.CreateScope();
+        var cmd = new CompletePasskeySignIn(JsonDocument.Parse("""{"id":"fake"}""").RootElement);
+        var logger = scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>();
+        var none = PasskeyAttestationResult.Fail(new PasskeyException("unused"));
+
+        foreach (var (why, result, status) in new[]
+                 {
+                     ("accepted", SignInResult.Success, 204), ("refused", SignInResult.Failed, 401),
+                     ("locked out", SignInResult.LockedOut, 401), ("not allowed", SignInResult.NotAllowed, 401),
+                 })
+        {
+            var ceremony = new FakeCeremony(scope.ServiceProvider, none) { SignIn = () => Task.FromResult(result) };
+            (await PasskeySignInEndpoint.Post(cmd, ceremony, logger)).ShouldBe(status, why);
+            ceremony.Credential.ShouldBe("""{"id":"fake"}""", why);
+        }
+
+        var throwing = new FakeCeremony(scope.ServiceProvider, none) { SignIn = () => throw new PasskeyException("fake reason") };
+        (await PasskeySignInEndpoint.Post(cmd, throwing, logger)).ShouldBe(401, "a credential Identity throws on");
+        f.Logs.Entries.ShouldContain(e => e.Contains("Passkey sign-in rejected.", StringComparison.Ordinal));
+    }
+
+    /// <summary>A code that is blank is refused before the store is asked: no command runs for it. Control: a real code is looked up.</summary>
+    [Fact]
+    public async Task a_blank_invite_code_is_refused_without_a_read()
+    {
+        foreach (var code in new[] { null, "", "   " })
+        {
+            var reads = new QueryCounter();
+            await using var q = f.Query();
+            q.Logger = reads;
+            var (refused, usable) = await Invites.GateAsync(q, code, DateTimeOffset.UtcNow, CancellationToken.None);
+            refused.Status.ShouldBe(403, $"'{code}'");
+            usable.ShouldBeNull();
+            reads.Commands.ShouldBe(0, $"'{code}': nothing is read for a blank code");
+        }
+
+        var control = new QueryCounter();
+        await using (var q = f.Query())
+        {
+            q.Logger = control;
+            (await Invites.GateAsync(q, "no-such-invite", DateTimeOffset.UtcNow, CancellationToken.None)).Item1.Status.ShouldBe(403);
+        }
+        control.Commands.ShouldBe(1, "control: a code is looked up");
     }
 }
