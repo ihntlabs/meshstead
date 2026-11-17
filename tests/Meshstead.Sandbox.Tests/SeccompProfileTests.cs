@@ -11,7 +11,7 @@ public class SeccompProfileTests
 {
     // Every literal below is written out here on purpose: none is read back from the code or the generator under test.
     const string ReviewedHash = "18d90acc2c03d41c0c4f85573f4c86e5da5011d420547ef2c426e819a8080376";
-    const long CloneNewUser = 0x10000000; // 268435456
+    const string UpstreamHash = "886ae167646b7e5db381ecf7c31e6de720a8e8da15cf3202fe1f67f424af2b75";
 
     static readonly string[] Refused =
     [
@@ -29,9 +29,11 @@ public class SeccompProfileTests
 
     static JsonObject Profile() => (JsonObject)JsonNode.Parse(SeccompProfile.Embedded.Bytes.Span)!;
 
-    static JsonObject Upstream() =>
-        (JsonObject)JsonNode.Parse(File.ReadAllBytes(Path.Combine(
-            PodmanFixture.RepoRoot(), "src", "Meshstead.Sandbox", "Seccomp", "podman-default.json")))!;
+    static byte[] UpstreamBytes() =>
+        File.ReadAllBytes(Path.Combine(
+            PodmanFixture.RepoRoot(), "src", "Meshstead.Sandbox", "Seccomp", "podman-default.json"));
+
+    static JsonObject Upstream() => (JsonObject)JsonNode.Parse(UpstreamBytes())!;
 
     static List<JsonObject> Rules(JsonObject profile) =>
         profile["syscalls"]!.AsArray().Select(r => (JsonObject)r!).ToList();
@@ -45,20 +47,31 @@ public class SeccompProfileTests
         Rules(profile).Select((r, i) => (r, number: i + 1)).Where(x => NamesOf(x.r).Contains(name))
             .Select(x => x.number).ToList();
 
-    static void ShouldHaveNoScope(JsonObject rule, int number)
-    {
-        rule.ContainsKey("includes").ShouldBeFalse($"rule {number} must have no includes");
-        rule.ContainsKey("excludes").ShouldBeFalse($"rule {number} must have no excludes");
-    }
+    // Whole-object comparison. Podman reads `errno` before `errnoRet` and `defaultErrno` before `defaultErrnoRet`, and Go's
+    // encoding/json matches keys without regard to case (`"Action"` overrides `"action"`), so reading the exact keys one by
+    // one is not enough: any extra or differently spelled key must fail the comparison.
+    static void ShouldBeExactly(JsonNode? actual, string expectedJson, string what) =>
+        JsonNode.DeepEquals(actual, JsonNode.Parse(expectedJson))
+            .ShouldBeTrue($"{what} is not exactly {expectedJson}; it is {actual?.ToJsonString()}");
 
     [Fact]
     public void the_embedded_profile_is_the_reviewed_one()
     {
         var bytes = SeccompProfile.Embedded.Bytes.ToArray();
-        const string message = "The profile changed. Update this hash in the same PR, and run the network tests " +
+        const string message = "The profile changed. This pin is a prompt to review the change, not a value to re-hash. " +
+            "Regenerate the file with Seccomp/make-profile.py instead of editing it by hand, and diff the generator's output " +
+            "against the committed seccomp.json. Check the rule-by-rule tests in this class: each must still say what the " +
+            "profile does. Only then update the hash, in the same PR, and run the network tests " +
             "(MESHSTEAD_TEST_NETWORK=1, see the D0 plan) before it merges.";
         Convert.ToHexStringLower(SHA256.HashData(bytes)).ShouldBe(ReviewedHash, message);
         bytes.Length.ShouldBe(19406, message);
+    }
+
+    [Fact]
+    public void the_upstream_input_is_the_pinned_file()
+    {
+        Convert.ToHexStringLower(SHA256.HashData(UpstreamBytes())).ShouldBe(
+            UpstreamHash, "podman-default.json must be containers-common v0.66.0's file");
     }
 
     [Fact]
@@ -80,26 +93,26 @@ public class SeccompProfileTests
     public void the_default_answer_is_not_implemented()
     {
         var profile = Profile();
-        profile["defaultAction"]!.GetValue<string>().ShouldBe("SCMP_ACT_ERRNO");
-        profile["defaultErrnoRet"]!.GetValue<long>().ShouldBe(38);
+        // The key set is pinned: an extra option, or a key spelled in another case, would be read by Podman.
+        profile.Select(kv => kv.Key).ShouldBe(["defaultAction", "defaultErrnoRet", "defaultErrno", "archMap", "syscalls"]);
+        ShouldBeExactly(profile["defaultAction"], "\"SCMP_ACT_ERRNO\"", "defaultAction");
+        ShouldBeExactly(profile["defaultErrnoRet"], "38", "defaultErrnoRet");
+        ShouldBeExactly(profile["defaultErrno"], "\"ENOSYS\"", "defaultErrno");
 
         var upstream = Upstream();
         profile["defaultAction"]!.GetValue<string>().ShouldBe(upstream["defaultAction"]!.GetValue<string>());
         profile["defaultErrnoRet"]!.GetValue<long>().ShouldBe(upstream["defaultErrnoRet"]!.GetValue<long>());
+        profile["defaultErrno"]!.GetValue<string>().ShouldBe(upstream["defaultErrno"]!.GetValue<string>());
     }
 
     [Fact]
     public void the_profile_covers_amd64_and_arm64_only()
     {
         var profile = Profile();
-        var arches = profile["archMap"]!.AsArray().Select(a => (JsonObject)a!).ToList();
-        arches.Count.ShouldBe(2);
-        arches[0]["architecture"]!.GetValue<string>().ShouldBe("SCMP_ARCH_X86_64");
-        arches[0]["subArchitectures"]!.AsArray().Select(s => s!.GetValue<string>())
-            .ShouldBe(["SCMP_ARCH_X86", "SCMP_ARCH_X32"], ignoreOrder: true);
-        arches[1]["architecture"]!.GetValue<string>().ShouldBe("SCMP_ARCH_AARCH64");
-        arches[1]["subArchitectures"]!.AsArray().Select(s => s!.GetValue<string>())
-            .ShouldBe(["SCMP_ARCH_ARM"], ignoreOrder: true);
+        ShouldBeExactly(profile["archMap"], """
+            [{"architecture": "SCMP_ARCH_X86_64", "subArchitectures": ["SCMP_ARCH_X86", "SCMP_ARCH_X32"]},
+             {"architecture": "SCMP_ARCH_AARCH64", "subArchitectures": ["SCMP_ARCH_ARM"]}]
+            """, "archMap");
 
         var rules = Rules(profile);
         for (var i = 0; i < rules.Count; i++)
@@ -138,14 +151,13 @@ public class SeccompProfileTests
     public void the_profile_refuses_exactly_these_calls()
     {
         var profile = Profile();
-        var rules = Rules(profile);
-        var rule = rules[31];
-        rule["action"]!.GetValue<string>().ShouldBe("SCMP_ACT_ERRNO");
-        rule["errnoRet"]!.GetValue<long>().ShouldBe(1);
-        NamesOf(rule).ShouldBe(Refused, ignoreOrder: true);
-        NamesOf(rule).Length.ShouldBe(19);
-        rule["args"]!.AsArray().Count.ShouldBe(0);
-        ShouldHaveNoScope(rule, 32);
+        ShouldBeExactly(Rules(profile)[31], """
+            {"names": ["add_key", "bpf", "fsconfig", "fsmount", "fsopen", "fspick", "keyctl", "mount", "mount_setattr",
+                       "move_mount", "open_by_handle_at", "open_tree", "perf_event_open", "pivot_root", "request_key",
+                       "setns", "umount", "umount2", "userfaultfd"],
+             "action": "SCMP_ACT_ERRNO", "errnoRet": 1, "args": [],
+             "comment": "meshstead: refused whatever the capabilities"}
+            """, "rule 32");
 
         foreach (var name in Refused)
             RuleNumbersNaming(profile, name).ShouldBe([32], $"{name} must be named by rule 32 alone");
@@ -156,43 +168,30 @@ public class SeccompProfileTests
     {
         var profile = Profile();
         var rules = Rules(profile);
-
-        var allow = rules[32];
-        allow["action"]!.GetValue<string>().ShouldBe("SCMP_ACT_ALLOW");
-        NamesOf(allow).ShouldBe(Filtered, ignoreOrder: true);
-        ShouldHaveNoScope(allow, 33);
-        var allowArgs = allow["args"]!.AsArray();
-        allowArgs.Count.ShouldBe(1);
-        allowArgs[0]!["index"]!.GetValue<long>().ShouldBe(0);
-        allowArgs[0]!["value"]!.GetValue<long>().ShouldBe(268435456);
-        allowArgs[0]!["valueTwo"]!.GetValue<long>().ShouldBe(0);
-        allowArgs[0]!["op"]!.GetValue<string>().ShouldBe("SCMP_CMP_MASKED_EQ");
-
-        var deny = rules[33];
-        deny["action"]!.GetValue<string>().ShouldBe("SCMP_ACT_ERRNO");
-        deny["errnoRet"]!.GetValue<long>().ShouldBe(1);
-        NamesOf(deny).ShouldBe(Filtered, ignoreOrder: true);
-        ShouldHaveNoScope(deny, 34);
-        var denyArgs = deny["args"]!.AsArray();
-        denyArgs.Count.ShouldBe(1);
-        denyArgs[0]!["index"]!.GetValue<long>().ShouldBe(0);
-        denyArgs[0]!["value"]!.GetValue<long>().ShouldBe(268435456);
-        denyArgs[0]!["valueTwo"]!.GetValue<long>().ShouldBe(268435456);
-        denyArgs[0]!["op"]!.GetValue<string>().ShouldBe("SCMP_CMP_MASKED_EQ");
+        // 268435456 is CLONE_NEWUSER (0x10000000). Allowed when the flags have it clear, EPERM when set.
+        ShouldBeExactly(rules[32], """
+            {"names": ["clone", "unshare"], "action": "SCMP_ACT_ALLOW",
+             "args": [{"index": 0, "value": 268435456, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}],
+             "comment": "meshstead: allowed without CLONE_NEWUSER"}
+            """, "rule 33");
+        ShouldBeExactly(rules[33], """
+            {"names": ["clone", "unshare"], "action": "SCMP_ACT_ERRNO", "errnoRet": 1,
+             "args": [{"index": 0, "value": 268435456, "valueTwo": 268435456, "op": "SCMP_CMP_MASKED_EQ"}],
+             "comment": "meshstead: no new user namespace"}
+            """, "rule 34");
 
         foreach (var name in Filtered)
             RuleNumbersNaming(profile, name).ShouldBe([33, 34], $"{name} must be named by rules 33 and 34 alone");
-        (268435456L).ShouldBe(CloneNewUser);
     }
 
     [Fact]
     public void clone3_is_not_implemented_so_glibc_falls_back()
     {
         var profile = Profile();
-        var rule = Rules(profile)[34];
-        NamesOf(rule).ShouldBe(["clone3"]);
-        rule["action"]!.GetValue<string>().ShouldBe("SCMP_ACT_ERRNO");
-        rule["errnoRet"]!.GetValue<long>().ShouldBe(38);
+        ShouldBeExactly(Rules(profile)[34], """
+            {"names": ["clone3"], "action": "SCMP_ACT_ERRNO", "errnoRet": 38, "args": [],
+             "comment": "meshstead: glibc falls back to clone"}
+            """, "rule 35");
         RuleNumbersNaming(profile, "clone3").ShouldBe([35]);
     }
 

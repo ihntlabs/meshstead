@@ -7,7 +7,8 @@ namespace Meshstead.Sandbox;
 /// The seccomp profile every container the sandbox starts runs under: Podman's default (containers-common v0.66.0)
 /// with user namespaces, the kernel keyring, bpf, userfaultfd, perf events, the mount calls, setns and
 /// open_by_handle_at refused, made by Seccomp/make-profile.py. Its file name is its hash, so a changed profile has a new name.
-/// Derived from containers/container-libs, Apache-2.0 (https://github.com/containers/container-libs).
+/// Derived from containers/container-libs (https://github.com/containers/container-libs), Apache-2.0: the license text
+/// is Seccomp/LICENSE.
 /// </summary>
 sealed class SeccompProfile
 {

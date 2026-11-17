@@ -6,7 +6,8 @@
 Input: containers/container-libs, tag common/v0.66.0, common/pkg/seccomp/seccomp.json
 (sha256 886ae167646b7e5db381ecf7c31e6de720a8e8da15cf3202fe1f67f424af2b75; the same bytes as
 Ubuntu 26.04's /usr/share/containers/seccomp.json), committed beside this file as podman-default.json.
-Output is deterministic. Derived from containers/container-libs, Apache-2.0; the changes are listed below.
+Output is deterministic. Derived from containers/container-libs, Apache-2.0 (the license text is the LICENSE file
+beside this one); the changes are listed below.
 """
 import hashlib
 import json
