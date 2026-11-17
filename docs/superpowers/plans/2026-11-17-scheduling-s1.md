@@ -59,6 +59,14 @@ A card shows exactly what will be stored. Once he approves it, the job runs on t
 - **Stored shapes only grow.** Every new field is nullable, or defaults to the old meaning. Names are neutral, and no personal names appear in code or tests.
 - **Review.** Every task gets an Opus review with an **Idiom verdict** in the PR template. Tasks 1, 4, 5, 6 and 8b also get a T3 deep review that re-runs every mutation, because they touch the engine, privacy or concurrency.
 
+**Notes from the reviews of Tasks 1 and 3** (both merged; each is binding on the task named):
+- **Task 2:** decide "is this a job turn" for a tool filter or a prompt rule with `ctx.InitiatedBy.Any(i => i.Kind == InitiatorKind.Job)`, never `Initiators.JobOf`. `JobOf` treats a malformed job initiator as "no job", so a filter built on it would offer `job_manage` and `skill_manage` to such a turn.
+- **Task 4:** set `ActsFor = job.Owner` and post only into the owner's private room, with a test; Task 1's builder refuses any other room, so a trigger written elsewhere starts no turn. `JobStore.LoadAsync` does no owner check: the tick, claim and run may use it, a person's request goes through `OwnedAsync`.
+- **Task 5:** a `once` is a date and time on the owner's own clock in the owner's zone, and any offset in it is ignored. `OwnedAsync` has no agent parameter, so Task 5 checks `job.Agent` itself.
+- **Task 6:** `RunTurnHandler.cs:86` announces an interrupted job turn with the interrupting turn's initiator; check the failure notice names the right job.
+- **Task 7:** no Resume button on a spent one-shot (a paused job whose `Schedule.Once` is not after now): `JobChanges.Resume` refuses it ("It can't be resumed because its time has already passed. Make a new job to run it again."). The refusal sentences in `JobTimes` and `JobChanges` are the copy to show.
+- **All tasks:** a job turn's span tag is `job.id`; every sentence a person or the model reads is plain, with no first person.
+
 **Shared files** (merge in task order):
 - **`Program.cs`:**
   - Task 3 adds the `Job` schema and `JobSettings.DailyTokens`.
