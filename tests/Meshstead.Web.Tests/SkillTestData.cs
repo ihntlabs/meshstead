@@ -138,6 +138,58 @@ public static class SkillTestData
         await session.SaveChangesAsync();
     }
 
+    /// <summary>
+    /// Test-only: a change to a stored skill straight into the store, as a later write (the reviewer's, Task 10's, included) leaves
+    /// it: version <c>n + 1</c> holding the current content (or <paramref name="body"/>), made current on the head. The reviewer's own
+    /// changes are seeded this way until the reviewer exists.
+    /// </summary>
+    public static async Task<SkillVersion> SeedChangeAsync(this MeshsteadFixture f, Guid skillId, SkillAuthor by,
+        SkillChangeKind kind = SkillChangeKind.Patched, string? body = null, SkillEvidence evidence = SkillEvidence.Unstated,
+        Guid[]? evidenceMessages = null, Guid? thread = null, Guid? turn = null, string? callId = null, Guid? person = null,
+        DateTimeOffset? at = null, string? note = null)
+    {
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        var head = (await session.LoadAsync<Skill>(skillId))!;
+        var current = (await session.LoadAsync<SkillVersion>(head.CurrentVersion))!;
+        var when = at ?? DateTimeOffset.UtcNow;
+        var version = new SkillVersion
+        {
+            Id = Guid.NewGuid(), SkillId = head.Id, OrgId = head.OrgId, Agent = head.Agent, Reach = head.Reach, Number = head.Version + 1,
+            Kind = kind, By = by, Person = person, ThreadId = thread, TurnId = turn, CallId = callId, At = when, Name = head.Name,
+            Description = head.Description, Body = body ?? current.Body, Note = note ?? current.Note, Files = [.. current.Files],
+            Evidence = evidence, EvidenceMessages = [.. evidenceMessages ?? []],
+        };
+        head.Version = version.Number;
+        head.CurrentVersion = version.Id;
+        head.UpdatedAt = when;
+        session.Update(head);
+        session.Insert(version);
+        await session.SaveChangesAsync();
+        return version;
+    }
+
+    /// <summary>Test-only: changes a stored skill's head in place (its review mark, its findings), as a later write leaves it.</summary>
+    public static async Task<Skill> UpdateSkillAsync(this MeshsteadFixture f, Guid skillId, Action<Skill> change)
+    {
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        var head = (await session.LoadAsync<Skill>(skillId))!;
+        change(head);
+        session.Update(head);
+        await session.SaveChangesAsync();
+        return head;
+    }
+
+    /// <summary>Test-only: records that <paramref name="person"/> last read an agent's recent changes at <paramref name="seenAt"/> (Task 13 writes it).</summary>
+    public static async Task SeenSkillChangesAsync(this MeshsteadFixture f, Guid person, string agent, DateTimeOffset seenAt)
+    {
+        await using var session = f.Host.DocumentStore().LightweightSession();
+        session.Store(new Meshstead.Web.Skills.SkillDigestRead
+        {
+            Id = Meshstead.Web.Skills.SkillDigestRead.IdFor(person, agent), PersonId = person, Agent = agent, SeenAt = seenAt,
+        });
+        await session.SaveChangesAsync();
+    }
+
     /// <summary>A tag rule through the API: records with <paramref name="tag"/> are visible only to <paramref name="visibleOnlyTo"/>.</summary>
     public static async Task TagRuleAsync(this MeshsteadFixture f, Guid admin, string tag, params Guid[] visibleOnlyTo) =>
         await f.Host.Scenario(s =>

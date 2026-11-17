@@ -72,6 +72,9 @@ public sealed class BlippingConversationReader(MartenConversationReader inner, D
         return inner.ReadContextAsync(thread, audience, org, ct, liveTurn);
     }
 
+    public Task<IReadOnlyList<MessageRecord>> ReadByIdsAsync(IReadOnlyCollection<Guid> messageIds, IReadOnlySet<PersonId> audience, OrgSnapshot org,
+        CancellationToken ct) => inner.ReadByIdsAsync(messageIds, audience, org, ct);
+
     public Task<int> CountMessagesAsync(Guid threadId, CancellationToken ct) => inner.CountMessagesAsync(threadId, ct);
 
     public Task<IReadOnlyDictionary<Guid, int>> CountMessagesAsync(IReadOnlyCollection<Guid> threadIds, CancellationToken ct) =>

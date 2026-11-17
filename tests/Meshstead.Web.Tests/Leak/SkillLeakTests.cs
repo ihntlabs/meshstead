@@ -273,6 +273,119 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ViewSkillAsync(stranger, "bundled-one", bundled)).ShouldBeNull();
     }
 
+    /// <summary>
+    /// Every route that takes a skill's, a change's, a chat's or an agent's id answers a real one the caller may not see exactly as it
+    /// answers an id of nothing: the same status, content type and bytes. Hidden two ways: another room's (the caller is not in it),
+    /// and a skill of the caller's own room behind a tag rule they are off. The chat is another room's; the agent another org's.
+    /// </summary>
+    [Theory]
+    [InlineData("page", "another room")]
+    [InlineData("page", "a tag rule")]
+    [InlineData("version", "another room")]
+    [InlineData("version", "a tag rule")]
+    [InlineData("undo", "another room")]
+    [InlineData("undo", "a tag rule")]
+    [InlineData("share", "another room")]
+    [InlineData("share", "a tag rule")]
+    [InlineData("delete", "another room")]
+    [InlineData("delete", "a tag rule")]
+    [InlineData("chat notices", "another room")]
+    [InlineData("agent's skills", "another org")]
+    [InlineData("agent's changes", "another org")]
+    public async Task no_skill_route_tells_a_hidden_skill_from_a_missing_one(string route, string hiddenBy)
+    {
+        var w = await f.SkillWorldAsync();
+        // Member B's room, which member A is not in.
+        var bRoom = await f.CreateSharedRoomAsync(w.Admin, "B's room", [w.MemberB], [SkillWorld.Agent]);
+        if (hiddenBy == "a tag rule") await f.TagRuleAsync(w.Admin, "secret", w.Admin, w.MemberB);
+        var hidden = hiddenBy == "a tag rule"
+            ? await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "secret-steps", "1. Hidden.", tags: ["secret"])
+            : await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(bRoom), "secret-steps", "1. Hidden.");
+        var change = (await f.AllSkillVersionsAsync(hidden.Id)).Single().Id;
+        var bThread = await f.StartThreadAsync(w.MemberB, bRoom);
+        // A person of another org (a second org cannot be set up through the API), for the agent's routes.
+        var stranger = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Store(new Meshstead.Orgs.Person { Id = stranger, OrgId = Guid.NewGuid(), Role = Meshstead.Orgs.OrgRole.Admin, DisplayName = "Stranger" });
+            await s.SaveChangesAsync();
+        }
+        var agentRoute = route.StartsWith("agent", StringComparison.Ordinal);
+        var caller = agentRoute ? stranger : w.MemberA;
+
+        async Task<(int Status, string? ContentType, string Body)> AskAsync(Guid person, string id)
+        {
+            var result = await f.Host.Scenario(s =>
+            {
+                s.AsPerson(person);
+                switch (route)
+                {
+                    case "page": s.Get.Url($"/api/skills/{id}"); break;
+                    case "version": s.Get.Url($"/api/skills/{id}/versions/1"); break;
+                    case "undo": s.Post.Url($"/api/skill-changes/{id}/undo"); break;
+                    case "share": s.Post.Json(new { version = 1 }).ToUrl($"/api/skills/{id}/share"); break;
+                    case "delete": s.Delete.Url($"/api/skills/{id}"); break;
+                    case "chat notices": s.Get.Url($"/api/threads/{id}/skill-changes"); break;
+                    case "agent's skills": s.Get.Url($"/api/agents/{id}/skills"); break;
+                    default: s.Get.Url($"/api/agents/{id}/skills/changes"); break;
+                }
+                s.IgnoreStatusCode();
+            });
+            return (result.Context.Response.StatusCode, result.Context.Response.ContentType, await result.ReadAsTextAsync());
+        }
+        var real = route switch
+        {
+            "undo" => change.ToString(),
+            "chat notices" => bThread.ToString(),
+            _ when agentRoute => SkillWorld.Agent,
+            _ => hidden.Id.ToString(),
+        };
+        var nothing = agentRoute ? "no-such-agent" : Guid.NewGuid().ToString();
+
+        var toHidden = await AskAsync(caller, real);
+        var toNothing = await AskAsync(caller, nothing);
+
+        toHidden.ShouldBe(toNothing, "a real id the caller may not see answers as an id of nothing");
+        (toHidden.Status, toHidden.Body).ShouldBe((404, ProblemBodies.NotFound));
+        // Control: the id is real, and someone who may see it is answered otherwise (whatever they may then do with it).
+        var insider = agentRoute ? w.MemberA : w.MemberB;
+        (await AskAsync(insider, real)).Status.ShouldNotBe(404, "control: the id names something real");
+    }
+
+    /// <summary>
+    /// The by-id message read (the cited line's) reads what the chat would show: a message of a room the whole audience is in now. One
+    /// scoped to a person, or shared with them, is not read once they have left its room, though the policy alone would allow it.
+    /// </summary>
+    [Fact]
+    public async Task the_by_id_message_read_keeps_only_messages_of_a_room_the_whole_audience_is_in_now()
+    {
+        var w = await f.SkillWorldAsync();
+        var room = await f.CreateSharedRoomAsync(w.Admin, "Left room", [w.MemberA, w.MemberB], [SkillWorld.Agent]);
+        var thread = await f.StartThreadAsync(w.MemberA, room);
+        var toA = await f.SeedMessageAsync(thread, w.MemberA, "For A alone", scope: $"person:{w.MemberA}");
+        var shared = await f.SeedMessageAsync(thread, w.MemberB, "Shared with A", scope: $"person:{w.MemberB}", sharedWith: [w.MemberA]);
+        var roomWide = await f.SeedMessageAsync(thread, w.MemberB, "For the room");
+        async Task<Guid[]> ReadAsync(params Guid[] audience)
+        {
+            await using var q = f.Query();
+            var org = await new Meshstead.Orgs.MartenOrgSnapshotSource(q).GetAsync(new OrgId(w.Org), CancellationToken.None);
+            var read = await new MartenConversationReader(q).ReadByIdsAsync([toA, shared, roomWide], audience.Select(p => new PersonId(p)).ToHashSet(), org,
+                CancellationToken.None);
+            return [.. read.Select(m => m.Id).Order()];
+        }
+
+        (await ReadAsync(w.MemberA)).ShouldBe([.. new[] { toA, shared, roomWide }.Order()], "control: in the room, A reads all three");
+        var both = await ReadAsync(w.MemberA, w.MemberB);
+        both.ShouldContain(roomWide);
+        both.ShouldNotContain(toA, "control: an audience reads only what all of it may");
+
+        await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Put.Json(new[] { w.Admin, w.MemberB }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
+
+        (await ReadAsync(w.MemberA)).ShouldBeEmpty("A has left the room: neither the message to A, nor the one shared with A, nor the room's");
+        (await ReadAsync(w.MemberA, w.MemberB)).ShouldNotContain(shared, "the whole audience must be in the room: B is, A no longer is");
+        (await ReadAsync(w.MemberB)).ShouldBe([.. new[] { shared, roomWide }.Order()], "control: B, still in it, reads B's and the room's");
+    }
+
     [Fact]
     public async Task nothing_but_share_writes_the_agent_reach()
     {

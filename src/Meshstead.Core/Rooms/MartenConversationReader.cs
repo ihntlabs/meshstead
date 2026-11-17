@@ -75,6 +75,25 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         return visible;
     }
 
+    public async Task<IReadOnlyList<MessageRecord>> ReadByIdsAsync(IReadOnlyCollection<Guid> messageIds, IReadOnlySet<PersonId> audience,
+        OrgSnapshot org, CancellationToken ct)
+    {
+        var ids = messageIds.Distinct().ToArray();
+        if (ids.Length == 0 || audience.Count == 0) return [];
+
+        var orgId = org.Id.Value;
+        var found = await session.Query<MessageRecord>().Where(m => m.Id.IsOneOf(ids) && m.OrgId == orgId).ToListAsync(ct);
+        if (found.Count == 0) return [];
+        // A deleted chat is closed before its messages are erased: from then on they are no one's to read.
+        var open = (await session.LoadManyAsync<ConversationThread>(ct, found.Select(m => m.ThreadId).Distinct()))
+            .Where(t => !t.Closed).Select(t => t.Id).ToHashSet();
+        // Read here only what the chat would show them: a message of a room the whole audience is in now (the gate every history read
+        // sits behind), so one scoped to a person, or shared with them, stays unread once they have left its room.
+        return [.. found.Where(m => open.Contains(m.ThreadId)
+            && org.RoomMembers.TryGetValue(new RoomId(m.RoomId), out var members) && audience.All(members.Contains)
+            && VisibilityPolicy.UsableFor(audience, m.ToVisibility(), org))];
+    }
+
     public async Task<ConversationContext> ReadContextAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, CancellationToken ct,
         TurnId? liveTurn = null)
     {

@@ -51,6 +51,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/admin/tools",
         "GET /api/admin/usage",
         "GET /api/agents",
+        "GET /api/agents/{agentId}/skills",
+        "GET /api/agents/{agentId}/skills/changes",
         "GET /api/agents/{id}/platform-prompt",
         "GET /api/me",
         "GET /api/me/standing-approvals",
@@ -61,6 +63,9 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/rooms/{roomId}/notices",
         "GET /api/rooms/{roomId}/threads",
         "GET /api/setup/status",
+        "GET /api/skills/unread",
+        "GET /api/skills/{skillId}",
+        "GET /api/skills/{skillId}/versions/{number}",
         "GET /api/threads/{threadId}/approvals",
         "GET /api/threads/{threadId}/artifacts/{id}",
         "GET /api/threads/{threadId}/checkpoints",
@@ -68,6 +73,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/threads/{threadId}/files",
         "GET /api/threads/{threadId}/loss",
         "GET /api/threads/{threadId}/messages",
+        "GET /api/threads/{threadId}/skill-changes",
         "GET /api/threads/{threadId}/turns/running",
         "POST /api/agents",
         "POST /api/agents/{agentId}/private-room",
@@ -115,7 +121,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(71);
+        Routes.Length.ShouldBe(77);
         actual.ShouldBe(Routes);
     }
 
@@ -358,6 +364,53 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         result.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
         (await WorldOfSkillsAsync()).ShouldBe(before);
         tracked.Sent.AllMessages().ShouldBeEmpty();
+    }
+
+    /// <summary>The skill reads a refusal is pinned for: the page, a version, an agent's list and changes, and a chat's notices.</summary>
+    public enum ReadRoute { Page, Version, UnknownAgentsSkills, UnknownAgentsChanges, ChatNotices }
+
+    public static TheoryData<ReadRoute, Caller> ReadRefusals() => new()
+    {
+        { ReadRoute.Page, Caller.Outsider },
+        { ReadRoute.Page, Caller.Guest },
+        { ReadRoute.Version, Caller.Outsider },
+        { ReadRoute.Version, Caller.Guest },
+        { ReadRoute.ChatNotices, Caller.Outsider },
+        { ReadRoute.ChatNotices, Caller.Guest },
+        { ReadRoute.UnknownAgentsSkills, Caller.Member },
+        { ReadRoute.UnknownAgentsChanges, Caller.Member },
+    };
+
+    /// <summary>
+    /// What people read of skills answers a refusal with the fixed RFC 404 body (owner's default 1), whoever asks: a skill, a version or a
+    /// chat's notices of a room the caller is not in, and the lists of an agent that is not the org's.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ReadRefusals))]
+    public async Task a_refused_skill_read_answers_the_fixed_404(ReadRoute route, Caller caller)
+    {
+        var org = await OrgAsync();
+        var orgId = await f.OrgOfAsync(org.Admin);
+        var inRoom = await f.SeedSkillAsync(orgId, "jules", ReachOf(org.Shared), "room-steps", "1. Build.");
+        var person = caller switch { Caller.Member => org.Member, Caller.Outsider => org.Outsider, _ => org.Guest };
+
+        var result = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(person);
+            s.Get.Url(route switch
+            {
+                ReadRoute.Page => $"/api/skills/{inRoom.Id}",
+                ReadRoute.Version => $"/api/skills/{inRoom.Id}/versions/1",
+                ReadRoute.ChatNotices => $"/api/threads/{org.Thread}/skill-changes",
+                ReadRoute.UnknownAgentsSkills => "/api/agents/no-such-agent/skills",
+                _ => "/api/agents/no-such-agent/skills/changes",
+            });
+            s.IgnoreStatusCode();
+        });
+
+        result.Context.Response.StatusCode.ShouldBe(404);
+        (await result.ReadAsTextAsync()).ShouldBe(ProblemBodies.NotFound, "the fixed RFC body: nothing about the skill, the chat or the agent");
+        result.Context.Response.ContentType.ShouldStartWith(ProblemBodies.ContentType);
     }
 
     [Fact]

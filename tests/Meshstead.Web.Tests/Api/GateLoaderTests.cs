@@ -958,6 +958,134 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         inRoomReads.Commands.ShouldBe(1 + SnapshotCommands + 1, "the room's skill reads its room too");
     }
 
+    // ---- what people read of skills: the loaders of the page, a version, the lists and the chat's notices ----
+
+    [Fact]
+    public async Task a_refused_skill_page_or_version_is_read_nothing_beyond_the_skill_and_the_org()
+    {
+        var w = await f.SkillWorldAsync();
+        var skill = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, SkillTestData.ReachOf(w.PrivateA), "a-steps", "1. A.", privateTo: w.MemberA);
+        var other = await PersonAsync(w.MemberB);
+        var owner = await PersonAsync(w.MemberA);
+
+        async Task<(ProblemDetails Result, object? Read, QueryCounter Reads)> PageAsync(Person caller)
+        {
+            var reads = new QueryCounter();
+            await using var q = f.Query();
+            q.Logger = reads;
+            var (result, shown, names) = await GetSkillEndpoint.LoadAsync(skill.Id, caller, q, new MartenConversationReader(q), CancellationToken.None);
+            (shown is null).ShouldBe(names is null);
+            return (result, shown, reads);
+        }
+        async Task<(ProblemDetails Result, object? Read, QueryCounter Reads)> VersionAsync(Person caller)
+        {
+            var reads = new QueryCounter();
+            await using var q = f.Query();
+            q.Logger = reads;
+            var (result, version) = await GetSkillVersionEndpoint.LoadAsync(skill.Id, 1, caller, q, CancellationToken.None);
+            return (result, version, reads);
+        }
+
+        foreach (var (what, refused) in new[] { ("page", await PageAsync(other)), ("version", await VersionAsync(other)) })
+        {
+            await ShouldRefuseAsync(refused.Result, 404, $"the {what}, for a member the skill is hidden from");
+            refused.Read.ShouldBeNull($"a refused {what} is handed nothing");
+            refused.Reads.Touched(SkillTable).ShouldBeTrue("the gate reads the skill");
+            refused.Reads.Touched(SkillVersionTable).ShouldBeFalse($"a refused {what} is read no version");
+            refused.Reads.Commands.ShouldBe(1 + SnapshotCommands, "the skill and the org's: a skill that cannot be seen is not read further");
+        }
+        // Control: its person is let through, and then the versions are read.
+        foreach (var (what, allowed) in new[] { ("page", await PageAsync(owner)), ("version", await VersionAsync(owner)) })
+        {
+            allowed.Result.ShouldBeSameAs(WolverineContinue.NoProblems, what);
+            allowed.Read.ShouldNotBeNull(what);
+            allowed.Reads.Touched(SkillVersionTable).ShouldBeTrue(what);
+        }
+    }
+
+    [Fact]
+    public async Task a_refused_agent_read_is_read_nothing_but_the_agent()
+    {
+        var w = await f.SkillWorldAsync();
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "agent-steps", "1. Everyone.");
+        // A person of another org, stored straight in (a second org cannot be set up through the API).
+        var stranger = new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin, DisplayName = "Stranger" };
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Store(stranger);
+            await s.SaveChangesAsync();
+        }
+        var member = await PersonAsync(w.MemberA);
+        // The agent is Wolverine's load of the route's id ([Entity(Required = false)]), read before the loader runs: as the caller is.
+        Meshstead.Agents.AgentDefinition agent;
+        await using (var q = f.Query()) agent = (await q.LoadAsync<Meshstead.Agents.AgentDefinition>(SkillWorld.Agent)).ShouldNotBeNull();
+
+        async Task<(ProblemDetails Result, bool Handed, QueryCounter Reads)> ListAsync(Meshstead.Agents.AgentDefinition? named, Person caller)
+        {
+            var reads = new QueryCounter();
+            await using var q = f.Query();
+            q.Logger = reads;
+            var (result, listing, names) = await ListSkillsEndpoint.LoadAsync(named, caller, q, new NoBundledSkills(), CancellationToken.None);
+            return (result, listing is not null || names is not null, reads);
+        }
+        async Task<(ProblemDetails Result, bool Handed, QueryCounter Reads)> ChangesAsync(Meshstead.Agents.AgentDefinition? named, Person caller)
+        {
+            var reads = new QueryCounter();
+            await using var q = f.Query();
+            q.Logger = reads;
+            var (result, recent, names) = await ListSkillChangesEndpoint.LoadAsync(named, caller, q, new MartenConversationReader(q),
+                TimeProvider.System, CancellationToken.None);
+            return (result, recent is not null || names is not null, reads);
+        }
+
+        foreach (var (what, refused) in new[]
+                 {
+                     ("list, another org's agent", await ListAsync(agent, stranger)), ("changes, another org's agent", await ChangesAsync(agent, stranger)),
+                     ("list, no agent", await ListAsync(null, member)), ("changes, no agent", await ChangesAsync(null, member)),
+                 })
+        {
+            await ShouldRefuseAsync(refused.Result, 404, $"the {what}");
+            refused.Handed.ShouldBeFalse($"a refused {what} is handed nothing");
+            refused.Reads.Commands.ShouldBe(0, $"the {what}: nothing past the agent, which Wolverine loaded");
+        }
+        foreach (var (what, allowed) in new[] { ("list", await ListAsync(agent, member)), ("changes", await ChangesAsync(agent, member)) })
+        {
+            allowed.Result.ShouldBeSameAs(WolverineContinue.NoProblems, what);
+            allowed.Handed.ShouldBeTrue(what);
+            allowed.Reads.Touched(SkillTable).ShouldBeTrue(what);
+        }
+    }
+
+    [Fact]
+    public async Task a_refused_read_of_a_chats_notices_is_read_no_skill()
+    {
+        var w = await f.SkillWorldAsync();
+        var thread = await f.StartThreadAsync(w.MemberA, w.Shared);
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, SkillTestData.ReachOf(w.Shared), "room-steps", "1. Build.");
+
+        async Task<(ProblemDetails Result, object? Read, QueryCounter Reads)> LoadAsync(Guid person)
+        {
+            var caller = await PersonAsync(person);
+            var reads = new QueryCounter();
+            await using var q = f.Query();
+            q.Logger = reads;
+            var (result, changes) = await ListThreadSkillChangesEndpoint.LoadAsync(thread, caller, q, CancellationToken.None);
+            return (result, changes, reads);
+        }
+
+        var refused = await LoadAsync(w.Guest);
+        await ShouldRefuseAsync(refused.Result, 404, "a guest outside the chat's room");
+        refused.Read.ShouldBeNull("a refusal is handed nothing");
+        refused.Reads.Commands.ShouldBe(2, "the chat and its room");
+        refused.Reads.Touched(SkillTable).ShouldBeFalse();
+        refused.Reads.Touched(SkillVersionTable).ShouldBeFalse();
+
+        var allowed = await LoadAsync(w.MemberA);
+        allowed.Result.ShouldBeSameAs(WolverineContinue.NoProblems);
+        allowed.Read.ShouldNotBeNull();
+        allowed.Reads.Touched(SkillVersionTable).ShouldBeTrue("control: once allowed, the chat's changes are read");
+    }
+
     /// <summary>What the old <see cref="IResult"/> answer wrote, with the test host's services: the bytes a skill act sent before.</summary>
     private async Task<ProblemWire.Written> OldWireAsync(IResult result)
     {
