@@ -1,17 +1,18 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'vue-sonner'
 import UsagePage from '@/features/admin/pages/UsagePage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 const jobRows = (jobsPaused: boolean) => ({ jobsPaused, dailyTokens: 100_000, jobs: [] })
 
-async function mountPage(rows: unknown, jobsPaused = false) {
+async function mountPage(rows: unknown, jobsPaused = false, put: Route = { status: 204 }) {
   const stub = stubApi({
     'GET /api/admin/usage': { status: 200, body: rows },
     // The admin's switch for scheduled jobs reads the org's state from the jobs list.
     'GET /api/jobs': { status: 200, body: jobRows(jobsPaused) },
-    'PUT /api/admin/jobs-paused': { status: 204 },
+    'PUT /api/admin/jobs-paused': put,
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -96,6 +97,19 @@ describe('UsagePage', () => {
     const put = fetchMock.mock.calls.find(([input, init]) => init?.method === 'PUT' && String(input).endsWith('/api/admin/jobs-paused'))
     expect(JSON.parse(put![1]!.body as string)).toEqual({ paused: false })
   })
+  it('a_switch_save_that_lost_a_race_shows_the_servers_plain_sentence_and_nothing_internal', async () => {
+    vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const { wrapper } = await mountPage([], false, {
+      status: 409,
+      body: { title: 'Conflict', status: 409, detail: 'This changed while it was being saved. Reload and try again.' },
+    })
+
+    await wrapper.get('[data-jobs-switch] button[role=checkbox]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(toast.error).toHaveBeenCalledWith('This changed while it was being saved. Reload and try again.')
+  })
+
   it('a_failed_read_of_the_jobs_switch_says_so_and_offers_to_try_again', async () => {
     let attempts = 0
     const stub = stubApi({

@@ -226,7 +226,7 @@ describe('JobsPage', () => {
     const { wrapper } = await mountPage(rows([job()]), {
       'POST /api/jobs/j1/pause': {
         status: 409,
-        body: { title: 'Conflict', status: 409, detail: 'Optimistic concurrency check failed for Meshstead.Jobs.Job #9ab9c1e2-0000-0000-0000-000000000001' },
+        body: { title: 'Conflict', status: 409, detail: 'This changed while it was being saved. Reload and try again.' },
       },
     })
 
@@ -234,7 +234,7 @@ describe('JobsPage', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     expect(wrapper.get('[data-error]').text()).toBe('The job changed while you were clicking. The list has been reloaded; try again.')
-    expect(wrapper.get('[data-error]').text()).not.toContain('Optimistic')
+    expect(wrapper.get('[data-error]').text()).not.toContain('changed while it was being saved')
   })
 
   it('focus_goes_to_the_card_after_an_action_and_to_the_list_after_a_delete', async () => {

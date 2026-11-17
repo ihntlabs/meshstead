@@ -183,6 +183,18 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     expect(calls.filter((c) => c === 'GET /api/admin/room-settings')).toHaveLength(2)
   })
 
+  it('a_setting_save_that_lost_a_race_shows_the_servers_plain_sentence_and_nothing_internal', async () => {
+    const { wrapper } = await mountPage([], undefined, false, {
+      extra: { 'PUT /api/admin/room-settings': { status: 409, body: { title: 'Conflict', status: 409, detail: 'This changed while it was being saved. Reload and try again.' } } },
+    })
+
+    await wrapper.get('[data-room-settings] button[role=checkbox]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(toast.error).toHaveBeenCalledWith('This changed while it was being saved. Reload and try again.')
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
   it('the_guest_files_option_shows_on_when_the_server_says_so', async () => {
     const { wrapper } = await mountPage([], undefined, true)
     expect(wrapper.get('[data-room-settings] button[role=checkbox]').attributes('data-state')).toBe('checked')

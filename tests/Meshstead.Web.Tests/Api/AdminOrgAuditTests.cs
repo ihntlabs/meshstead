@@ -166,6 +166,35 @@ public class AdminOrgAuditTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
+    /// A lost version check answers one fixed sentence, never the exception's text (which names the document's type and its id and would
+    /// reach a person's toast). The title stays "Conflict": the Jobs page tells a lost race by it. The sentence is pinned here as a
+    /// literal, so a change to it is a decision.
+    /// </summary>
+    [Fact]
+    public async Task a_lost_version_check_answers_one_fixed_sentence_with_no_type_name_or_id()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var orgId = await f.OrgOfAsync(admin);
+        f.OrgGate.Arm();
+
+        var first = PutAsync(admin, "/api/admin/jobs-paused", new { paused = true });
+        await f.OrgGate.FirstHeld;
+        var second = PutAsync(admin, "/api/admin/jobs-paused", new { paused = true });
+        await first;
+        var (status, body) = await second;
+
+        status.ShouldBe(409, body);
+        using var json = JsonDocument.Parse(body);
+        json.RootElement.GetProperty("title").GetString().ShouldBe("Conflict");
+        json.RootElement.GetProperty("status").GetInt32().ShouldBe(409);
+        json.RootElement.GetProperty("detail").GetString().ShouldBe("This changed while it was being saved. Reload and try again.");
+        body.ShouldNotContain("Organization");
+        body.ShouldNotContain("Meshstead");
+        body.ShouldNotContain("Optimistic");
+        body.ShouldNotContain(orgId.ToString());
+    }
+
+    /// <summary>
     /// A save of another org setting that loaded the org before the switch was turned off cannot write the old value back over it:
     /// the audit's last row would then say "paused" while jobs run. Its stale save is a 409 and the switch stays as the row says.
     /// </summary>
