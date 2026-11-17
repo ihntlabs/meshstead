@@ -44,6 +44,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public SaveGate<Meshstead.Skills.Skill> SkillGate { get; } = new();
     /// <summary>Holds two job saves so that they collide (two claims of one job, say). Disarmed unless a test arms it.</summary>
     public SaveGate<Meshstead.Jobs.Job> JobSaveGate { get; } = new();
+    /// <summary>Holds two outage saves so that they collide (two jobs opening one outage at once). Disarmed unless a test arms it.</summary>
+    public SaveGate<Meshstead.Jobs.JobOutage> OutageGate { get; } = new();
     /// <summary>Fails one matching commit, once (see <see cref="CommitFailure"/>). Disarmed unless a test arms it.</summary>
     public CommitFailure CommitFailure { get; } = new();
     /// <summary>Fails one provider lookup or prompt read of a turn, as a database blip would. Disarmed unless a test arms it.</summary>
@@ -133,6 +135,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.AddScoped<TestTools.ScopeProbe>();
                 services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(Secrets);
                 services.ConfigureMarten(o => { o.Listeners.Add(ListGate); o.Listeners.Add(RoomGate); o.Listeners.Add(SkillGate); o.Listeners.Add(JobSaveGate); o.Listeners.Add(CommitFailure); });
+                services.ConfigureMarten(o => o.Listeners.Add(OutageGate));
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
                 services.AddSingleton<ISandboxClient>(Sandbox);
@@ -214,6 +217,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         RoomGate.Disarm();
         SkillGate.Disarm();
         JobSaveGate.Disarm();
+        OutageGate.Disarm();
         CommitFailure.Disarm();
         Blips.Reset();
         Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;

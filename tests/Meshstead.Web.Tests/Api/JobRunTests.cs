@@ -207,8 +207,9 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         (after.State, after.Run, after.NextRunAt).ShouldBe((JobState.On, (JobRun?)null, (DateTimeOffset?)NextMondayAt8NewYork));
     }
 
+    /// <summary>A failed one-shot is not done: it goes on its ladder (Task 6), tried again five minutes later as a new run.</summary>
     [Fact]
-    public async Task a_failed_one_shot_is_done_and_says_it_is_not_run_again()
+    public async Task a_failed_one_shot_is_tried_again_in_five_minutes()
     {
         var w = await f.SkillWorldAsync(provider: "fake");
         var once = Weekly(w, "Defrost", "Remind me to defrost the ham.");
@@ -219,10 +220,10 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         await TickAsync(MondayAt8NewYork.AddSeconds(5));
 
         var after = await JobAsync(once.Id);
-        (after.State, after.Run).ShouldBe((JobState.Done, (JobRun?)null));
+        (after.State, after.Run, after.Attempt).ShouldBe((JobState.On, (JobRun?)null, 1));
+        ShouldBeAround(after.NextRunAt, MondayAt8NewYork.AddSeconds(5).AddMinutes(5));
         after.Last.ShouldNotBeNull();
-        (after.Last.Outcome, after.Last.Error).ShouldBe(("failed",
-            (string?)"The run didn't finish. A one-time job isn't run again; make a new one to run it."));
+        (after.Last.Outcome, after.Last.Error).ShouldBe(("failed", (string?)"The run didn't finish. It will be tried again in 5 minutes."));
     }
 
     [Fact]
@@ -392,9 +393,11 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         w1.Last.ShouldNotBeNull();
         (w1.Last.DueAt, w1.Last.Outcome, w1.Last.Error).ShouldBe((MondayAt8NewYork, "failed", (string?)"The run didn't start. The job runs again at its next time."));
         (w1.State, w1.NextRunAt).ShouldBe((JobState.On, (DateTimeOffset?)NextMondayAt8NewYork));
+        // A one-shot goes on its ladder (Task 6): tried again five minutes later.
         var o1 = await JobAsync(once.Id);
-        (o1.State, o1.Run).ShouldBe((JobState.Done, (JobRun?)null));
-        o1.Last.ShouldNotBeNull().Error.ShouldBe("The run didn't start. A one-time job isn't run again; make a new one to run it.");
+        (o1.State, o1.Run, o1.Attempt).ShouldBe((JobState.On, (JobRun?)null, 1));
+        ShouldBeAround(o1.NextRunAt, MondayAt8NewYork.AddMinutes(20).AddSeconds(5));
+        o1.Last.ShouldNotBeNull().Error.ShouldBe("The run didn't start. It will be tried again in 5 minutes.");
         f.Model.Calls.ShouldBeEmpty();
     }
 
@@ -769,13 +772,15 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>
     /// Between the run's commit and its turn's start, the room is archived (and later restored), the owner leaves the private room, or
     /// the agent is deleted: the turn's start is skipped and it never runs. The lease closes the run, and the job runs at its next
-    /// time. Nothing holds the run lease after lease.
+    /// time. Nothing holds the run lease after lease. When the lease closes it, an owner who is still out of the room or an agent still
+    /// gone is the job's own fault (Task 6): the sentence says so, and that the job is paused at its next time if it is still so. The
+    /// restored room is not.
     /// </summary>
     [Theory]
-    [InlineData("archived")]
-    [InlineData("owner-left")]
-    [InlineData("agent-deleted")]
-    public async Task a_job_turn_that_never_starts_does_not_hold_its_run(string change)
+    [InlineData("archived", "The run didn't start. The job runs again at its next time.")]
+    [InlineData("owner-left", "The run didn't start. The person it runs for is no longer in its private chat with the agent. If that is still so at its next time, the job is paused.")]
+    [InlineData("agent-deleted", "The run didn't start. Its agent is no longer in the private chat. If that is still so at its next time, the job is paused.")]
+    public async Task a_job_turn_that_never_starts_does_not_hold_its_run(string change, string error)
     {
         var w = await f.SkillWorldAsync(provider: "fake");
         await OpenBriefsChatAsync(w);
@@ -814,8 +819,7 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         var closed = await JobAsync(job.Id);
         closed.Run.ShouldBeNull();
         closed.Last.ShouldNotBeNull();
-        (closed.Last.DueAt, closed.Last.Outcome, closed.Last.Error).ShouldBe(
-            (MondayAt8NewYork, "failed", (string?)"The run didn't start. The job runs again at its next time."));
+        (closed.Last.DueAt, closed.Last.Outcome, closed.Last.Error).ShouldBe((MondayAt8NewYork, "failed", (string?)error));
         (closed.State, closed.NextRunAt).ShouldBe((JobState.On, (DateTimeOffset?)NextMondayAt8NewYork));
 
         // Later sweeps find nothing to take back.
@@ -840,11 +844,11 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
 
         await TickAsync(MondayAt8NewYork.AddMinutes(16));
 
+        // A one-shot goes on its ladder (Task 6).
         var closed = await JobAsync(once.Id);
-        (closed.State, closed.Run).ShouldBe((JobState.Done, (JobRun?)null));
+        (closed.State, closed.Run, closed.Attempt).ShouldBe((JobState.On, (JobRun?)null, 1));
         closed.Last.ShouldNotBeNull();
-        (closed.Last.Outcome, closed.Last.Error).ShouldBe(("failed",
-            (string?)"The run didn't start. A one-time job isn't run again; make a new one to run it."));
+        (closed.Last.Outcome, closed.Last.Error).ShouldBe(("failed", (string?)"The run didn't start. It will be tried again in 5 minutes."));
         f.Model.Calls.ShouldBeEmpty();
     }
 
@@ -874,6 +878,8 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await f.SkillWorldAsync(provider: "fake");
         var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA, "Briefs & alerts");
+        // The room names the chat, as the runs that posted there left it (a close's notice goes to it, Task 6).
+        await ChangeRoomAsync(w.PrivateA, r => r.BriefsThreadId = thread);
         // Three runs whose turns ended without their JobRunEnded reaching the job: one posted, one was silent, one failed.
         var posted = Weekly(w, "Posted");
         var silent = Weekly(w, "Silent");
@@ -1077,7 +1083,8 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         (over.Last.DueAt, over.Last.Outcome, over.Last.MessageId, over.Last.Error).ShouldBe(
             (MondayAt8NewYork, "over-budget", (Guid?)null, (string?)"It's over today's budget of 100,000 tokens, so this run was skipped."));
         (over.State, over.NextRunAt, over.TokensToday).ShouldBe((JobState.On, (DateTimeOffset?)NextMondayAt8NewYork, 100_000L));
-        (await JobMessagesAsync()).ShouldHaveSingleItem().AuthorId.ShouldBe(yesterday.Id.ToString());
+        // One trigger, the control's; the spent job posts only its budget notice (Task 6).
+        (await JobMessagesAsync()).Where(m => m.Job?.Part == JobPart.Trigger).ShouldHaveSingleItem().AuthorId.ShouldBe(yesterday.Id.ToString());
         f.Model.Calls.Count.ShouldBe(1);
         (await JobAsync(yesterday.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
     }
