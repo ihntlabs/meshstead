@@ -91,6 +91,19 @@ public class QueryValueTests(MeshsteadFixture f) : IAsyncLifetime
         (await AskAsync(fam.Jeff, "GET", "/api/admin/usage?days=7")).Status.ShouldBe(200);
     }
 
+    // ---- days (int): GET /api/agents/{id}/skills/changes
+
+    [Fact]
+    public async Task an_unparseable_skill_changes_days_is_a_400_not_the_default_of_seven()
+    {
+        var fam = await f.FamilyAsync();
+
+        ShouldBeBadQuery(await AskAsync(fam.Jeff, "GET", "/api/agents/jules/skills/changes?days=x"), "days", "x", "int");
+        // Control: missing or valid, the route answers (the window itself is pinned in SkillPagesTests).
+        (await AskAsync(fam.Jeff, "GET", "/api/agents/jules/skills/changes")).Status.ShouldBe(200);
+        (await AskAsync(fam.Jeff, "GET", "/api/agents/jules/skills/changes?days=30")).Status.ShouldBe(200);
+    }
+
     // ---- hidden (bool): GET /api/rooms/{id}/threads
 
     [Fact]

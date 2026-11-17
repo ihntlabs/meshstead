@@ -215,6 +215,9 @@ builder.Services.AddMarten(sp =>
             .UniqueIndex(UniqueIndexType.Computed, SkillStore.LiveKeyIndex, s => s.OrgId, s => s.Agent, s => s.LiveKey)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<SkillVersion>().Index(v => v.SkillId).Index(v => v.ThreadId).Index(v => v.Reach);
+        // When a person last read an agent's recent skill changes: loaded by its id (person and agent), so it needs no index. Registered
+        // as every document is, so its table is made with the others at startup rather than on its first use.
+        opts.Schema.For<Meshstead.Web.Skills.SkillDigestRead>();
         // Lists are found by owner (Scope) and name. One owner never has two lists of one name, which is also what
         // turns two first adds at the same moment into one list; and two writes to one list can't lose an item.
         opts.Schema.For<SharedList>()

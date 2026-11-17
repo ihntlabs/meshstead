@@ -5,7 +5,11 @@ using Meshstead.Rooms;
 
 namespace Meshstead.Web.Chat;
 
-internal sealed class AuthorNames(Dictionary<Guid, string> people, Dictionary<string, string> agents)
+/// <summary>
+/// The display names of one org's people and agents, read once for a page of rows. Public so that a loader can hand it to its endpoint
+/// method as a loaded value (the skill pages' <c>LoadAsync</c>s do).
+/// </summary>
+public sealed class AuthorNames(Dictionary<Guid, string> people, Dictionary<string, string> agents)
 {
     public static async Task<AuthorNames> LoadAsync(IQuerySession session, Guid orgId, CancellationToken ct)
     {
