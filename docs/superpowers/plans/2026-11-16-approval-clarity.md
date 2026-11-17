@@ -34,7 +34,7 @@
 - **Card copy** (Task 2, client strings, `{agent}` = the card's agent name):
   - title `{agent} needs your OK`;
   - the server's `reason` follows as the lead sentence, unchanged;
-  - details summary `Details` then the tool name in mono;
+  - details summary `Details` then the tool name in mono; closed, except the skill-save card (`skill_manage`), whose text Ruling 32 says a person reads before approving: open;
   - the turn line `{turnLabel}, without asking you again.`;
   - the always line unchanged;
   - the listening line `{agent} is listening in and wasn't named.` with the button `Send away {agent}` (the word the chips and bubble use).

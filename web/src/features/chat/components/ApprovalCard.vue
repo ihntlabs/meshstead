@@ -84,8 +84,8 @@ const argumentsBlock =
     </details>
     <!-- The two plain choices weigh the same: neither is the solid, strongest button. Side by side, even on a phone. -->
     <div v-if="approval.canApprove || approval.canDeny" data-decision class="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(2,max-content)]">
-      <Button v-if="approval.canApprove" data-approve type="button" size="lg" variant="outline" class="min-w-0 px-3 sm:px-5" :disabled="busy" @click="$emit('approve')">Approve once</Button>
-      <Button v-if="approval.canDeny" data-deny type="button" size="lg" variant="outline" class="min-w-0 px-3 sm:px-5" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
+      <Button v-if="approval.canApprove" data-approve type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('approve')">Approve once</Button>
+      <Button v-if="approval.canDeny" data-deny type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
     </div>
     <!-- A wider grant is quieter, and says what it covers on the line directly beneath it. -->
     <div v-if="turnOffered" class="flex min-w-0 flex-col gap-1.5">

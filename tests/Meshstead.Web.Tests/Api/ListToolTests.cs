@@ -123,8 +123,12 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.AllListsAsync()).ShouldBeEmpty();
     }
 
+    /// <summary>
+    /// Every built-in destructive tool names the scope of what it would change, and is approved once: "Allow for this reply" is
+    /// only offered where the same card can come back within one reply (a composed address, one danger rule), and "always" never.
+    /// </summary>
     [Fact]
-    public async Task every_built_in_destructive_tool_declares_its_target()
+    public async Task every_built_in_destructive_tool_declares_its_target_and_is_approved_once_only()
     {
         await FamilyAsync();
         var shopping = await f.SeedListAsync(_org, GScope, "Shopping", _fam.Amanda, "milk");
@@ -150,35 +154,6 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
                 var need = await tool.ApprovalNeededAsync(new ToolCall("c1", name, args), Private.Context(), scope.ServiceProvider, CancellationToken.None);
                 need.ShouldNotBeNull(name).Failure.ShouldBeNull(name);
                 need.Target.ToString().ShouldBe(target, name);
-            }
-        }
-    }
-
-    /// <summary>
-    /// A destructive call is approved once. "Allow for this reply" is only offered where the same card can come back within one
-    /// reply (a composed address, one danger rule in a workspace), never for a deletion, and "always" never for one either.
-    /// </summary>
-    [Fact]
-    public async Task no_destructive_tool_offers_more_than_once()
-    {
-        await FamilyAsync();
-        var shopping = await f.SeedListAsync(_org, GScope, "Shopping", _fam.Amanda, "milk");
-        var todo = await f.SeedListAsync(_org, JeffScope, "Todo", _fam.Jeff, "a");
-        var cases = new Dictionary<string, string[]> { ["list_clear"] = [Args(new { name = shopping.Name }), Args(new { name = todo.Name })] };
-
-        var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
-        var testTools = f.Tools.All.Select(t => t.Definition.Name).ToHashSet();
-        var destructive = registry.All.Where(d => d.Effect == ToolEffect.Destructive && !testTools.Contains(d.Name)).Select(d => d.Name).ToList();
-        destructive.Order().ShouldBe(cases.Keys.Order(), "every built-in destructive tool needs a case here");
-
-        foreach (var name in destructive)
-        {
-            registry.TryGet(name, out var tool).ShouldBeTrue();
-            foreach (var args in cases[name])
-            {
-                await using var scope = f.Host.Services.CreateAsyncScope();
-                var need = await tool.ApprovalNeededAsync(new ToolCall("c1", name, args), Private.Context(), scope.ServiceProvider, CancellationToken.None);
-                need.ShouldNotBeNull(name);
                 (need.TurnKey, need.TurnLabel, need.StandingKey, need.StandingLabel).ShouldBe((null, null, null, null), name);
             }
         }

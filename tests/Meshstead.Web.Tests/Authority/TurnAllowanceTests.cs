@@ -308,6 +308,41 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_grant_under_a_key_the_tool_no_longer_offers_runs_nothing()
+    {
+        var fam = await FamilyAsync();
+        var org = await f.OrgOfAsync(fam.Jeff);
+        await f.SeedListAsync(org, $"person:{fam.Jeff}", "One", fam.Jeff, "an item");
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Clear it, fill it, clear it.",
+            new FakeStep(Calls: [Clear("c1", "One")]),
+            new FakeStep(Calls: [new FakeCall("c2", "list_add", JsonSerializer.Serialize(new { name = "One", items = new[] { "again" } }))]),
+            new FakeStep(Calls: [Clear("c3", "one")]));
+        var asked = Asked(events, "c1");
+        // The card as it was stored before a deploy that took its key away: it still offers the reply.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var thread = (await session.LoadAsync<ConversationThread>(fam.PJThread))!;
+            var stored = thread.PendingApprovals.Values.Single();
+            (stored.TurnKey, stored.TurnLabel).ShouldBe((null, null));
+            stored.TurnKey = "destructive:list_clear:one";
+            stored.TurnLabel = "Delete a list named “One” again, for the rest of this reply";
+            session.Store(thread);
+            await session.SaveChangesAsync();
+        }
+
+        // The grant is accepted, because the stored card offers it; the tool no longer finds that key, so nothing is deleted.
+        (await DecideAsync(fam.Jeff, fam.PJThread, asked, mode: "turn")).ShouldBe(204);
+
+        var after = await f.ThreadEventsAsync(fam.PJThread);
+        var refused = after.OfType<ToolCallCompleted>().Single(c => c.CallId == "c1");
+        (refused.Outcome, refused.Content).ShouldBe((ToolOutcome.Refused, "What this would change is no longer what was approved. Ask again."));
+        (await f.AllListsAsync()).Select(l => l.Name).ShouldBe(["One"]);
+        // The allowance recorded under the old key covers nothing later in the turn: c3 is asked about, with no key.
+        var pending = (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem();
+        (pending.CallId, pending.TurnKey).ShouldBe(("c3", null));
+    }
+
+    [Fact]
     public async Task someone_who_may_not_approve_is_refused_403_whatever_the_mode()
     {
         var fam = await FamilyAsync();

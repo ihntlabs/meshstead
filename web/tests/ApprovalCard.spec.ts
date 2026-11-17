@@ -1,4 +1,5 @@
 import { mount } from '@vue/test-utils'
+import { h } from 'vue'
 import { describe, expect, it } from 'vitest'
 import ApprovalCard from '@/features/chat/components/ApprovalCard.vue'
 import { textSize, visible } from '@/features/chat/lib/approvalArguments'
@@ -144,6 +145,32 @@ describe('ApprovalCard', () => {
       props: { approval: { ...a, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a list', listening: true }, agentName: 'Jules' },
     })
     for (const b of wide.findAll('button')) expect(b.classes()).not.toContain('bg-primary')
+  })
+
+  it('both_decision_buttons_grow_and_wrap_for_larger_text', () => {
+    // With a large root font the labels must wrap inside their column, not overlap: a fixed height with no-wrap text overflows.
+    const w = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
+    for (const sel of ['[data-approve]', '[data-deny]']) {
+      const classes = w.get(sel).classes()
+      for (const c of ['h-auto', 'min-h-11', 'py-2', 'whitespace-normal']) expect(classes, `${sel} ${c}`).toContain(c)
+      for (const c of ['h-11', 'whitespace-nowrap']) expect(classes, `${sel} ${c}`).not.toContain(c)
+    }
+  })
+
+  it('two_cards_in_one_conversation_never_share_a_described_by_id', () => {
+    const wide = { ...a, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a list' }
+    const w = mount({ render: () => h('div', [h(ApprovalCard, { approval: wide, agentName: 'Jules' }), h(ApprovalCard, { approval: { ...wide, callId: 'c2' }, agentName: 'Jules' })]) })
+    const lines = w.findAll('[data-turn-label], [data-always-label]')
+    expect(lines).toHaveLength(4)
+    const ids = lines.map((l) => l.attributes('id'))
+    expect(new Set(ids).size).toBe(4)
+    // Each grant describes itself with the line beside it, never the other card's.
+    for (const card of w.findAllComponents(ApprovalCard)) {
+      const turn = card.get('[data-turn-label]').attributes('id')
+      const always = card.get('[data-always-label]').attributes('id')
+      expect(card.get('[data-approve-turn]').attributes('aria-describedby')).toBe(turn)
+      expect(card.get('[data-approve-always]').attributes('aria-describedby')).toBe(always)
+    }
   })
 
   it('a_card_that_offers_only_once_has_exactly_two_buttons', () => {
