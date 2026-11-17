@@ -57,6 +57,25 @@ public sealed class WebFetchTransport : IWebFetchTransport, IDisposable
 }
 
 /// <summary>
+/// Whose fault a failed fetch is. <see cref="Own"/>: the address, or what is at it, can't be fetched as asked (a 4xx, a
+/// redirect loop, a refused address, a key in the address, content that isn't text); asking again changes nothing.
+/// <see cref="SourceDown"/>: the site could not be reached or did not answer well (a connection failure, a timeout, a
+/// 5xx); it may be fine on the next try.
+/// </summary>
+public enum FetchFault { Own, SourceDown }
+
+/// <summary>
+/// What <see cref="WebFetchTool.FetchAsync"/> found: <paramref name="Text"/> for a page that loaded (and then no fault and
+/// no error), or <paramref name="Fault"/> with <paramref name="Error"/>, the words that name the host and nothing it
+/// resolved to.
+/// </summary>
+public sealed record FetchAnswer(string? Text, FetchFault? Fault, string? Error)
+{
+    public static FetchAnswer Page(string text) => new(text, null, null);
+    public static FetchAnswer Failed(FetchFault fault, string error) => new(null, fault, error);
+}
+
+/// <summary>
 /// <c>web_fetch</c>: reads one web page and gives its text. Only http and https; only public addresses (see
 /// <see cref="GuardedConnector"/>), checked again for every redirect, of which it follows at most five; at most
 /// 2 MB is read. HTML is reduced to text by <see cref="HtmlText.From"/>; other text is given as it is, and anything
@@ -76,7 +95,7 @@ public sealed class WebFetchTransport : IWebFetchTransport, IDisposable
 /// <see cref="UrlText.MaxLength"/> characters fails before any card.
 /// </para>
 /// </summary>
-public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnownSecrets> secrets) : ITool
+public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnownSecrets> secrets, TimeProvider? time = null) : ITool
 {
     public const string Name = "web_fetch";
 
@@ -207,8 +226,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     {
         var room = Visibility.Of(Scope.Room(ctx.Room));
         var raw = ReadRawUrl(call.ArgumentsJson);
-        if (raw is null || ToUri(raw) is not { } parsed) return ToolResult.Fail(NeedsUrl, room);
-        if (!IsHttp(parsed)) return ToolResult.Fail(OnlyHttp, room);
+        if (Unfetchable(raw) is { } unfetchable) return ToolResult.Fail(unfetchable, room);
 
         IReadOnlyList<string> known;
         try
@@ -220,19 +238,50 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
             // Without the list, nothing can be shown not to carry a key, so nothing is fetched.
             return ToolResult.Fail(CantCheck, room);
         }
-        if (KeyShapes.Carries(raw, known)) return ToolResult.Fail(CarriesAKey, room);
-        if (IsTooLong(raw)) return ToolResult.Fail(TooLong, room);
-        // The string compared with the turn's seen addresses is the string fetched: never the model's own spelling.
-        if (UrlText.Normalize(raw) is not { } normalized) return ToolResult.Fail(NeedsUrl, room);
-        var url = new Uri(normalized);
 
-        var first = url.Host;
-        var redirects = 0;
         // Approved under a host's standing key (always allowed, or by its rule): the call stays on that host.
         var approvedKey = services.GetService<ToolCallScope>()?.ApprovedKey;
         var onlyHost = approvedKey is not null && approvedKey.StartsWith(ComposedHostKeyPrefix, StringComparison.Ordinal)
             ? approvedKey[ComposedHostKeyPrefix.Length..]
             : null;
+        var answer = await FetchCoreAsync(raw!, known, onlyHost, ct);
+        return answer.Error is { } error ? ToolResult.Fail(error, room) : ToolResult.Ok(answer.Text!, room);
+    }
+
+    /// <summary>
+    /// Fetches one page: the same transport, redirect guard, key checks and 2 MB cap as <c>web_fetch</c>, with no turn
+    /// around it. <paramref name="known"/> is every secret the caller's sources hold (<see cref="KeyShapes.Carries"/>).
+    /// It never throws for a refusal or a failure (see <see cref="FetchAnswer"/>); it throws only when
+    /// <paramref name="ct"/> is cancelled. Having no tool runner around it, it bounds itself: a site that has not finished
+    /// answering within the tool's own time (<see cref="ToolDefinition.Timeout"/>, 30 s) is <see cref="FetchFault.SourceDown"/>,
+    /// where the caller's own cancel is still a cancel.
+    /// </summary>
+    public async Task<FetchAnswer> FetchAsync(string url, IReadOnlyList<string> known, CancellationToken ct)
+    {
+        using var stalled = new CancellationTokenSource(Definition.Timeout, time ?? TimeProvider.System);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, stalled.Token);
+        try
+        {
+            return await FetchCoreAsync(url, known, onlyHost: null, either.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && stalled.IsCancellationRequested)
+        {
+            var host = ToUri(url)?.Host ?? "The site";
+            return FetchAnswer.Failed(FetchFault.SourceDown, $"{host} didn't answer within {(int)Definition.Timeout.TotalSeconds} seconds.");
+        }
+    }
+
+    private async Task<FetchAnswer> FetchCoreAsync(string raw, IReadOnlyList<string> known, string? onlyHost, CancellationToken ct)
+    {
+        if (Unfetchable(raw) is { } unfetchable) return FetchAnswer.Failed(FetchFault.Own, unfetchable);
+        if (KeyShapes.Carries(raw, known)) return FetchAnswer.Failed(FetchFault.Own, CarriesAKey);
+        if (IsTooLong(raw)) return FetchAnswer.Failed(FetchFault.Own, TooLong);
+        // The string compared with the turn's seen addresses is the string fetched: never the model's own spelling.
+        if (UrlText.Normalize(raw) is not { } normalized) return FetchAnswer.Failed(FetchFault.Own, NeedsUrl);
+        var url = new Uri(normalized);
+
+        var first = url.Host;
+        var redirects = 0;
         try
         {
             var invoker = transport.Create();
@@ -253,25 +302,26 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
                 if (IsRedirect(response.StatusCode))
                 {
                     if (redirects == MaxRedirects)
-                        return ToolResult.Fail($"The page at {first} redirected more than {MaxRedirects} times, so web_fetch stopped.", room);
+                        return FetchAnswer.Failed(FetchFault.Own, $"The page at {first} redirected more than {MaxRedirects} times, so web_fetch stopped.");
                     if (NextUrl(url, response) is not { } hop)
-                        return ToolResult.Fail($"{url.Host} answered with a redirect but didn't say where to.", room);
+                        return FetchAnswer.Failed(FetchFault.Own, $"{url.Host} answered with a redirect but didn't say where to.");
                     var (location, next) = hop;
                     // Checked again at every hop: the scheme and any key here, the address when its connection is opened.
-                    if (!IsHttp(next)) return ToolResult.Fail(RedirectScheme, room);
+                    if (!IsHttp(next)) return FetchAnswer.Failed(FetchFault.Own, RedirectScheme);
                     if (KeyShapes.Carries(location, known) || KeyShapes.Carries(next.AbsoluteUri, known))
-                        return ToolResult.Fail(CarriesAKey, room);
+                        return FetchAnswer.Failed(FetchFault.Own, CarriesAKey);
                     if (onlyHost is not null && !string.Equals(next.IdnHost, onlyHost, StringComparison.OrdinalIgnoreCase))
-                        return ToolResult.Fail(RedirectedOffHost(next.IdnHost.ToLowerInvariant()), room);
+                        return FetchAnswer.Failed(FetchFault.Own, RedirectedOffHost(next.IdnHost.ToLowerInvariant()));
                     url = next;
                     redirects++;
                     continue;
                 }
 
                 if (!response.IsSuccessStatusCode)
-                    return ToolResult.Fail($"{url.Host} answered with status {(int)response.StatusCode}.", room);
+                    return FetchAnswer.Failed(IsTheSourcesSide(response.StatusCode) ? FetchFault.SourceDown : FetchFault.Own,
+                        $"{url.Host} answered with status {(int)response.StatusCode}.");
 
-                return await ReadAsync(url, response, room, ct);
+                return await ReadAsync(url, response, ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -281,17 +331,25 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         }
         catch (Exception e)
         {
-            return ToolResult.Fail(Failure(e, url, redirects > 0), room);
+            var (fault, error) = Failure(e, url, redirects > 0);
+            return FetchAnswer.Failed(fault, error);
         }
     }
 
-    private static async Task<ToolResult> ReadAsync(Uri url, HttpResponseMessage response, Visibility room, CancellationToken ct)
+    /// <summary>The answer to a call that has no usable address, or none that is http or https; null when it has one.</summary>
+    private static string? Unfetchable(string? raw)
+    {
+        if (raw is null || ToUri(raw) is not { } parsed) return NeedsUrl;
+        return IsHttp(parsed) ? null : OnlyHttp;
+    }
+
+    private static async Task<FetchAnswer> ReadAsync(Uri url, HttpResponseMessage response, CancellationToken ct)
     {
         var contentType = response.Content.Headers.ContentType;
         var media = contentType?.MediaType?.ToLowerInvariant();
         var kind = KindOf(media);
         if (kind == Kind.Other)
-            return ToolResult.Fail($"{url.Host} sent {media}, which isn't text, so web_fetch can't read it.", room);
+            return FetchAnswer.Failed(FetchFault.Own, $"{url.Host} sent {media}, which isn't text, so web_fetch can't read it.");
 
         var buffer = ArrayPool<byte>.Shared.Rent(MaxBytes);
         try
@@ -309,7 +367,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
 
             var bytes = buffer.AsSpan(0, total);
             if (media is null && bytes.Contains((byte)0))
-                return ToolResult.Fail($"{url.Host} sent something that isn't text, so web_fetch can't read it.", room);
+                return FetchAnswer.Failed(FetchFault.Own, $"{url.Host} sent something that isn't text, so web_fetch can't read it.");
 
             var text = EncodingOf(contentType).GetString(bytes).TrimStart('﻿');
             if (kind == Kind.Html)
@@ -324,7 +382,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
                 else text = HtmlText.From(text);
             }
             if (text.Length == 0) text = "(The page has no text.)";
-            return ToolResult.Ok(cut ? CutNotice + text : text, room);
+            return FetchAnswer.Page(cut ? CutNotice + text : text);
         }
         finally
         {
@@ -377,19 +435,23 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         }
     }
 
-    /// <summary>What went wrong, in words that name the host and nothing it resolved to. No exception text goes out.</summary>
-    private static string Failure(Exception e, Uri url, bool redirected)
+    /// <summary>
+    /// What went wrong, in words that name the host and nothing it resolved to. No exception text goes out. A refused
+    /// address is the caller's own fault; anything else (no such host, a name with no address, a failed connection, a
+    /// timeout, a broken read) is the site not being reachable.
+    /// </summary>
+    private static (FetchFault Fault, string Error) Failure(Exception e, Uri url, bool redirected)
     {
         var prefix = redirected ? "The page redirected to another address. " : "";
         for (var inner = e; inner is not null; inner = inner.InnerException)
         {
-            if (inner is FetchRefusedException refused) return prefix + refused.Message;
+            if (inner is FetchRefusedException refused) return (refused.Unreachable ? FetchFault.SourceDown : FetchFault.Own, prefix + refused.Message);
             if (inner is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData })
-                return prefix + $"web_fetch couldn't find {url.Host}.";
+                return (FetchFault.SourceDown, prefix + $"web_fetch couldn't find {url.Host}.");
         }
-        return prefix + (e is HttpRequestException
+        return (FetchFault.SourceDown, prefix + (e is HttpRequestException
             ? $"web_fetch couldn't get the page from {url.Host}: the connection failed."
-            : $"web_fetch couldn't read the page from {url.Host}.");
+            : $"web_fetch couldn't read the page from {url.Host}."));
     }
 
     /// <summary>Every secret every source holds, asked afresh for each call.</summary>
@@ -423,6 +485,9 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     private static Uri? ToUri(string raw) => Uri.TryCreate(raw, UriKind.Absolute, out var url) ? url : null;
 
     private static bool IsHttp(Uri url) => url.IsAbsoluteUri && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
+
+    /// <summary>A 5xx, or a 408 or 429: the site's side, and fine on a later try. Any other non-success is about the address.</summary>
+    private static bool IsTheSourcesSide(HttpStatusCode status) => (int)status >= 500 || status is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests;
 
     private static bool IsRedirect(HttpStatusCode status) => status is HttpStatusCode.MovedPermanently or HttpStatusCode.Found
         or HttpStatusCode.SeeOther or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect;

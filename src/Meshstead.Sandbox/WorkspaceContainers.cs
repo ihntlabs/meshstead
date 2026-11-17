@@ -28,8 +28,11 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
 
     public const string PreemptFailed = "The workspace's container could not be removed, so nothing was done in its place.";
 
-    /// <summary>One entry per workspace key used since the service started (a few fields each; never removed, so a key always has one lock).</summary>
+    /// <summary>One entry per workspace key used since the service started (a few fields each; never removed, so a key always has one lock), except a scratch key's, which <see cref="ForgetScratch"/> drops once its workspace is gone.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Workspace> _workspaces = new(StringComparer.Ordinal);
+
+    /// <summary>How many workspace keys have an entry (tests look at it).</summary>
+    internal int TrackedWorkspaces => _workspaces.Count;
 
     /// <summary>
     /// Under the key's lock, makes sure the container is there and counts this command in flight; then, outside the
@@ -178,6 +181,9 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             }
         }
         if (reaped > 0) log.LogInformation("Reaped {Count} idle workspace containers", reaped);
+        // A scratch workspace is meant to be gone with its run. When the run never came, its container has just gone idle; its
+        // files (and those of any scratch key left without a container) go in this pass too.
+        await SweepScratchVolumesAsync(ct, onlyStray: true);
         return reaped;
     }
 
@@ -196,6 +202,102 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             if (await TryRemoveAsync(container.ID, key)) removed++;
         }
         if (removed > 0) log.LogInformation("Removed {Count} containers left by an earlier start", removed);
+        // No scratch run survives a restart: whatever it left, with a container or without one, goes.
+        await SweepScratchVolumesAsync(ct, onlyStray: false);
+    }
+
+    /// <summary>The bound of removing one scratch workspace's two volumes.</summary>
+    private static readonly TimeSpan ScratchVolumeTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Removes the volumes of this prefix that belong to a scratch workspace. <paramref name="onlyStray"/>: only those whose
+    /// key has no container, nothing in flight and no one holding the key's lock (the idle reaper's pass; a volume with a
+    /// container is its container's business). Otherwise every one (the start-up pass, when no key can be in use). A pass that
+    /// fails is logged and does not stop the caller: the next one tries again.
+    /// </summary>
+    private async Task SweepScratchVolumesAsync(CancellationToken ct, bool onlyStray)
+    {
+        var removed = 0;
+        try
+        {
+            foreach (var key in await ScratchVolumeKeysAsync(ct))
+            {
+                if (!onlyStray)
+                {
+                    if (await TryRemoveScratchVolumesAsync(key)) removed++;
+                    continue;
+                }
+                var w = For(key);
+                if (!await w.Container.WaitAsync(TimeSpan.Zero, ct)) continue;
+                var swept = false;
+                try
+                {
+                    bool busy;
+                    lock (w) busy = w.InFlight > 0 || w.HoldingOut > 0;
+                    if (busy || await InspectAsync(SandboxNames.Container(settings.Prefix, key), ct) is not null) continue;
+                    swept = await TryRemoveScratchVolumesAsync(key);
+                    if (swept) removed++;
+                }
+                finally
+                {
+                    w.Container.Release();
+                }
+                if (swept) ForgetScratch(key);
+            }
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("Sweeping scratch volumes failed: {ExceptionType}", e.GetType().Name);
+        }
+        if (removed > 0) log.LogInformation("Removed the volumes of {Count} scratch workspaces", removed);
+    }
+
+    /// <summary>The scratch keys of the volumes this prefix owns (a volume's workspace label names its key).</summary>
+    private async Task<IReadOnlyList<string>> ScratchVolumeKeysAsync(CancellationToken ct)
+    {
+        var listed = await docker.Volumes.ListAsync(new VolumesListParameters
+        {
+            Filters = new Dictionary<string, IDictionary<string, bool>>
+            {
+                ["label"] = new Dictionary<string, bool> { [$"{SealFlags.OwnerLabel}={settings.Prefix}"] = true },
+            },
+        }, ct);
+        return (listed.Volumes ?? [])
+            .Where(v => v.Labels is not null
+                && v.Labels.TryGetValue(SealFlags.OwnerLabel, out var owner) && owner == settings.Prefix
+                && v.Labels.TryGetValue(SealFlags.WorkspaceLabel, out var key) && WorkspaceKey.IsScratch(key))
+            .Select(v => v.Labels[SealFlags.WorkspaceLabel])
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+    }
+
+    /// <summary>
+    /// Removes a scratch workspace's two volumes, each within <see cref="ScratchVolumeTimeout"/>. True when both are gone; a
+    /// failure is logged (the key and the exception type) and left for the next pass.
+    /// </summary>
+    private async Task<bool> TryRemoveScratchVolumesAsync(string key)
+    {
+        try
+        {
+            using var bound = new CancellationTokenSource(ScratchVolumeTimeout, time);
+            await RemoveVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, key), bound.Token);
+            await RemoveVolumeAsync(SandboxNames.CheckpointVolume(settings.Prefix, key), bound.Token);
+            return true;
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("Could not remove the volumes of the scratch workspace {Workspace}: {ExceptionType}", key, e.GetType().Name);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Drops a scratch key's entry. A scratch key is used for one run and then deleted, so its lock has no later use; the
+    /// table would otherwise gain an entry for every scratch run for the life of the process.
+    /// </summary>
+    public void ForgetScratch(string workspace)
+    {
+        if (WorkspaceKey.IsScratch(workspace)) _workspaces.TryRemove(workspace, out _);
     }
 
     /// <summary>

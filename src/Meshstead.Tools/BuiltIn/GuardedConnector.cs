@@ -21,7 +21,11 @@ public sealed class DnsHostResolver : IHostResolver
 /// The guard would not connect to a host. The message names the host as it was asked for, never an address it
 /// resolved to, so a refusal does not tell anyone what is on the network.
 /// </summary>
-public sealed class FetchRefusedException(string message) : Exception(message);
+public sealed class FetchRefusedException(string message, bool unreachable = false) : Exception(message)
+{
+    /// <summary>True when the host could not be reached (a name with no address), not because the guard turned it away.</summary>
+    public bool Unreachable { get; } = unreachable;
+}
 
 /// <summary>
 /// Opens the connections <c>web_fetch</c> makes, and only to public addresses. It looks the host up once, refuses
@@ -76,7 +80,7 @@ public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string
             : await resolver.ResolveAsync(name, ct);
 
         if (addresses.Length == 0)
-            throw new FetchRefusedException($"{host} has no address, so web_fetch can't connect to it.");
+            throw new FetchRefusedException($"{host} has no address, so web_fetch can't connect to it.", unreachable: true);
         var allowed = NormaliseHost(name) is { } normal && _allowHosts.Contains(normal);
         if (!allowed && !addresses.All(UrlGuard.IsPublic))
             throw new FetchRefusedException($"{host} is on the local network or is a special address, so web_fetch won't connect to it.");
