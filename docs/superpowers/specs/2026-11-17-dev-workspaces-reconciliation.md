@@ -280,16 +280,25 @@ their checks P1, P2, …; from here on dev's are **DP1–DP7** and undo's **UP1�
        to `clone` and threads fail; the `io_uring_*` calls keep `ENOSYS` as today (revision 1's draft had changed
        them to `EPERM`; callers such as libuv fall back on `ENOSYS`); `setns`, `bpf`, `userfaultfd`, `keyctl`,
        `add_key`, `request_key`, `perf_event_open` and the mount family answer `EPERM`.
+       **Revision 3 (D0 plan, `2026-11-17-d0-seccomp-profile.md`, probed):** C8.1 was silent on which errno a new
+       user namespace gets, and revision 2 answered `ENOSYS` (the default action, probe below); revision 3 chooses
+       `EPERM`, with a second rule. It also refuses `open_by_handle_at` (Podman's default allows it to a container
+       holding `CAP_DAC_READ_SEARCH`, which every checkpoint helper holds), and keeps only amd64 and arm64 (on
+       s390x `clone`'s flags are argument 1, so the argument-0 filter would be wrong there).
      - **Delivery, no host step.** The profile is a file in the repository, embedded in the sandbox service. At
-       start the service writes it to a directory it shares with the host (E1's egress directory parent, or until
-       then the mounted Podman directory) as `seccomp-<sha256 prefix>.json`, and passes that host path (the compat
-       API refuses inline JSON: "file name too long"). The seal checks the exact name in `SecurityOpt`, so a
-       changed profile has a new name and replaces containers. Existing sealed containers are replaced once when
-       the seal changes; with the five-minute idle reap that is harmless.
+       start the service writes it to the folder that holds Podman's socket (already mounted read-write at
+       `/run/podman`; it stays there, nothing moves at E1) as `seccomp-<sha256 prefix>.json`, and passes that
+       folder's host path (the compat API refuses inline JSON: "file name too long"). The seal compares the whole
+       `seccomp=<host path>` entry in `SecurityOpt`, which Podman reports as passed, so a changed profile has a new
+       name and replaces containers. On an upgrade the service's start already removes every container of its
+       prefix (`IdleReaper.cs`, `WorkspaceContainers.ReapOrphansAsync`); the seal check is the backstop for one
+       that removal could not reach.
      - **Workload evidence.** Under revision 2: `npm install express@4.21.2` ("added 69 packages"), `pip install
        requests==2.32.3` in a venv, and a root `apt-get install jq` with the six capabilities all succeed; node
-       workers, fork, threads and subprocesses work. **Still to run before D0 ships:** the existing seal suite under
-       the profile and a `dotnet build` (the runtime image has no .NET SDK).
+       workers, fork, threads and subprocesses work. The `jq` install installed nothing: `jq` is already in the
+       runtime image (`sandbox-runtime.Dockerfile:17`). The D0 plan re-ran it with `tree`, `sqlite3` and `file`,
+       which are not. **Both remaining runs have now been made** (D0 plan, Evidence): the existing seal suite with
+       the profile wired into both builders, and `dotnet new`, a NuGet restore, a build and a run in the SDK image.
   2. **AppArmor is dropped** from step 11 and from dev §5: rootless cannot use it. Seccomp plus the runtime option
      carry that layer.
   3. **The runtime option is gVisor only**, from the distribution's `runsc`, when DP5 passes; krun is dropped until a
@@ -355,7 +364,7 @@ workspace profile and seal, toggles, the startup-file rule. **Undo M1** (undo 19
 
 | Slice | What an agent (or person) can do that it cannot today | Contents | Needs |
 |---|---|---|---|
-| **D0** | Nothing new: today's sealed and E1's workspace containers can no longer make user namespaces or call `keyctl` | The pinned profile (C8.1), embedded and written by the service; seal checks its hashed name | a host-visible directory the service can write; the seal suite and a `dotnet build` under the profile |
+| **D0** | Nothing new: today's sealed and E1's workspace containers can no longer make user namespaces or call `keyctl` | The pinned profile (C8.1), embedded and written by the service; seal checks its hashed name | nothing new: the Podman socket's folder is already shared read-write; the two runs are done (D0 plan) |
 | **D1 Dev room, installs by name** | `apt-get install -y ffmpeg` works and the package is there next time; the agent is never root | Admin "Turn on dev" (with C2.2's acknowledgement), its audit event and notice to the other admins (as egress 31-32 does for its switches), and "Turn off dev"; how the dev image reaches the sandbox user's store (today the operator builds the runtime image by hand, README 554-569, and there is one `Image` setting, `SandboxSettings.cs:13`); dev profile (C10) with the two exec shapes, the required user argument and the self-check (C6.1); an image with no 10001-writable directory outside `/workspace`, `/tmp`, `/dev/shm` (probe found `/var/tmp`, `/run/lock`); pinned toolchains; `control.sock`; install tool and `apt`/`apt-get`/`sudo` shims; names validated; package set owned by the core and sent with each run (C3.1); **a layer per workspace built in the sealed helper if DP8 passes, otherwise a replay from the core's set, said in the first command's result**; helpers on the base image (C3.2); the command-side floor if undo M1 has not shipped it (C4.1); limit tunables (C6.3); storage warning on Admin → Sandbox (C7); prompt dev block (C2.4) | E1, undo M1, D0, DP8 |
 | **D2 Undo at dev scale** | Undo works on a 10 GB project, so a planted package or file goes with its turn; the person chooses when undo cannot be made | Undo M2 (restic, take-ahead) and the carry-on-or-stop card (C10) | UP1-UP5; D1 |
 | **D3 Servers that stay up** | Start a named server, or a database with its data under `/workspace/.services`, that survives between turns, container replacement, a sandbox restart and an undo; read its log | Declared servers, `.services` left out of undo, relaunch after restore (undo M4), idle-means-unused and maximum age, servers count as in flight with their attribution (C2.3), org concurrency cap without a queue (C6.4), room panel Stop and server list | D1 (D2 for the undo half) |
@@ -371,7 +380,7 @@ the package drift report, and a wildcard domain required for non-local installs.
 
 **The first slice worth building is D1**, planned once egress is edited and E1's plan fixes the workspace profile and
 socket it reuses. **D0 is the first to ship**: a small profile and seal change with no dependency on E1, and it
-closes a gap in today's sealed containers; it can go now (after its two remaining runs) or inside E1. **D2 follows D1
+closes a gap in today's sealed containers; it can go now (its two remaining runs are done, see the D0 plan) or inside E1. **D2 follows D1
 directly**: until restic, a dev workspace past about 0.9 GB has no undo on any reply, so C3.1's package rollback and
 egress's remedy do nothing in dev rooms. D3 then D4 deliver the design's first goal (dev 35); D4 may not ship before
 D3's declared ports exist (dev 331-332). **Run DP8 as soon as E1 exists**: if it passes, D1 ships layers and no
@@ -384,7 +393,7 @@ replay, and D5 shrinks to sharing and collection.
 | Probe | Status | Result in one line |
 |---|---|---|
 | DP0 capabilities (dev 445-447) | **Run**, working variant re-run in full | Fails as designed (10001 holds the six); with container user `0:0` and exec as 10001: all four sets zero, `NoNewPrivs` 1, a setuid-root binary gains nothing; an exec naming no user is root with six |
-| DP2 seccomp | **Run**, revision 2 profile | Default allows userns and `keyctl`; revision 2 refuses both, keeps `io_uring_*` at `ENOSYS`; `npm install`, `pip install` and root `apt-get install` work |
+| DP2 seccomp | **Run**, revision 2 profile | Default allows userns and `keyctl`; revision 2 refuses both, keeps `io_uring_*` at `ENOSYS`; `npm install`, `pip install` and root `apt-get install` work (the `apt-get` row installed nothing new: `jq` is in the image; re-run in the D0 plan) |
 | DP3 nomap | **Run** (fresh volume only) | Accepted through the compat API; root lands on host uid 100000. The unprobed case (C6.2) is a future probe |
 | DP4 AppArmor | **Run** | Unavailable rootless; no host change needed to know it |
 | DP6 transport | **Run** | Read-only bind connect works as 10001; re-created socket seen; `EROFS`; only `lo`; `ENETUNREACH`; another host user refused |
@@ -393,7 +402,7 @@ replay, and D5 shrinks to sharing and collection.
 | DP8 layer commit, timing | **Run** (ordinary network) | install 38 s, commit 2 s, start from layer 3.5 s |
 | H4 Docker-made socket (egress verify 1) | **Run** | A socket made by uid 1002 in a Docker container is reached by 10001 in a rootless Podman container; re-created, seen without a restart; removed, fails at once |
 | H5 reads (egress verify 6) | **Run** | Core on three bridges (172.20/16, 172.22/16, 172.23/16); no IPv6 but loopback; `postgres`, `sandbox`, `core` resolve to bridge addresses; `host.docker.internal` does not resolve; the host's LAN address absent |
-| D0's remaining runs | Can run now | the seal suite with the profile path; a `dotnet build` in an image with the SDK |
+| D0's remaining runs | **Run** (D0 plan, Evidence) | the seal suite passes with the profile in both builders; `dotnet` restore, build and run pass in the SDK image |
 | DP8 through the socket | Right after E1 | container-only |
 | DP6 egress items 2-5 with the real forwarder (egress 182-184) | At E1 build | container-only |
 | UP1-UP5 (restic) | Can run now | container-only in a throwaway volume, as undo 168-176 says; not run here |
@@ -597,6 +606,9 @@ $ podman run --rm --cap-drop ALL --cap-add CHOWN,DAC_OVERRIDE,FOWNER,FSETID,SETU
 apt-get install rc=0
 jq-1.7
 ```
+
+(`jq` is already in the runtime image, so this install was a no-op; the D0 plan's Evidence E4 installs packages that
+are not.)
 
 (A `chown 10001:10001 /workspace` run before the installs, as root with every capability dropped, printed
 "Operation not permitted"; the installs worked anyway because the new volume took its owner from the image's
@@ -853,7 +865,7 @@ sockets), 86-87 (network off as refusal plus cut relays, no reseal), 111-113 (th
 the mount allowed by `nothing_of_the_host_or_the_core_is_mounted` in the workspace profile), the "What Jeff accepts"
 list (egress 220-231) and the shared-room acknowledgement (egress 24-25) for C2.3, and the prompt head (egress
 133-139) for C2.4. Then: dev 59-63 (the sealed profile changes, C1.3), 109-111 and 138-139 (the two exec shapes and
-the self-check, C6.1), 165-167 (C9), 172 (C3.1), 228-244 (C8, and nomap's tier), 256-259 and 462 (C2.1), 278-290
+the self-check, C6.1), 165-167 (C9), 172 (C3.1), 228-249 (C8, nomap's tier, and dev 247's `io_uring_setup` test, which stays `ENOSYS`), 256-259 and 462 (C2.1), 278-290
 (C1), 326-327 (C11), 376-383 (C6.4), 409-416 (C5), 437-447 (DP numbering and results), 451-475 (this build order),
 483-487 and 496-510 (owner and settled points touched by C2, C5, C6 and Q4), 521 (C3.1), and "home" / "workplace"
 tier throughout; undo 121-122 (C3.2) and 140-144 (C10: decided 2 is reversed until D2). No README or code edit
