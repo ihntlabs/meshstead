@@ -2,38 +2,45 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development (or superpowers:executing-plans). Steps use checkbox (`- [ ]`) syntax. Paste Block 1 of `/home/jeff/source/porchlight/.superpowers/briefs/idiom-gate.md` into every implementer brief and Block 2 into every review prompt.
 
-Revision 1, on `origin/dev` **550e7f2**.
+Revision 2, on `origin/dev` **550e7f2**. It applies the Fable review of revision 1 (verdict: sound with changes) and the owner's
+rulings R1 to R3 of 2026-11-18 (see "What changed in revision 2" at the end).
 
 **Goal:** An admin runs the org without reading it. The four admin views that show more than org-level totals are cut down to
-them, and an admin gets one narrow table of every job in the org: owner, agent, state, runs per day and tokens, with Pause and
-nothing else. The owner of a job an admin paused sees "Paused by an admin." on the job and a notice in Briefs & alerts, and can
+them, and an admin gets one narrow table of every job in the org with its operating facts (owner, agent, state, schedule in words,
+next run, last run's outcome, tokens today) and none of its content, with Pause and nothing else. The owner of a job an admin paused sees "Paused by an admin." on the job and a notice in Briefs & alerts, and can
 resume it at once. The org's switch for all jobs and an admin's pause of one job each leave one audit row.
+
+**Threat model (owner, R1).** This slice protects against the **admin role in the web app**: what an admin can learn or do through
+its routes and pages. It does not protect against a person with host or database access, who can read everything, because nothing
+is encrypted at rest and there are no separate keys. So nothing here hides data from the server itself; the floors are on what the
+app answers.
 
 **Evidence:**
 - **Sources.** The spec is `docs/superpowers/specs/2026-11-18-authority-and-audience-design.md`: §0 invariant 8, §1.3 F1, §3.1
   invariant 8, §3.7 (the admin job view), §3.10 example 1, §4.3 (the admin-route test), §4.4 (audit), §5 "Slice 1, the four
-  fixes", §8 decisions 5, 6 and 12. Decisions 11 and 13 belong to slices 3 and 4 and are **not** built here.
+  fixes", §7, §8 decisions 5, 6 and 12. Decisions 11 and 13 belong to slices 3 and 4 and are **not** built here. This PR also edits
+  the spec: §3.1 invariant 8 and §7 gain the operator statement, §7 gains the groups paragraph, and §3.7 names a job's row by its id.
 - **Read on `origin/dev` 550e7f2.** Every path, line and symbol below was read there. The spec's citations (made on 93f8bcf) for
   this slice all still hold: `Web/Lifecycle/AdminRoomThreads.cs:13,40`, `AdminThreadDeletions.cs:14-15,28-32`,
   `Core/Skills/SkillStore.cs:455-466`, `Web/Skills/SkillViews.cs:17,67`, `Web/Chat/HubTurnNotifier.cs:25-28,53-58,90-105`,
-  `Web/Admin/PutJobsPaused.cs:39-40`, `Web/Admin/AdminStandingApprovals.cs:11-20`.
+  `Web/Admin/PutJobsPaused.cs:39-40`.
 - **Found while planning** (not in the spec):
   - The batch `IConversationReader.CountMessagesAsync(IReadOnlyCollection<Guid>, …)` has one caller, the admin chat list. It goes.
   - `ThreadDeletion.Messages` and `.Turns` (`Core/Rooms/ThreadDeletion.cs:22-23`) are read by nothing but the admin row. They go.
   - `SkillViews.List` takes `AuthorNames` only for the hidden rows' person names, so `ListSkillsEndpoint.LoadAsync` stops loading them.
   - The web client has no screen for the deleted-chats list or for the skills list's hidden rows (grep of `web/src`). Only
     `RoomChats.vue` shows an admin row that changes.
-  - `JobIds` derives a job's trigger, Briefs chat, output and notice ids from the job's id (`Core/Jobs/JobIds.cs:13-33`). That is
-    why the admin table must never carry the job id: with it, an admin could compute the ids of the owner's private messages.
+  - `JobFailures.Post` (`Agent/Jobs/JobFailures.cs:337-372`) is **not** idempotent on a notice's id: it appends a `MessagePosted` each
+    time it is called. So Task 7's handler checks for the stored notice itself.
 
 **Architecture:**
 - **Four views become totals.** The admin's list of a room's chats keeps id and start time (decision 12). The deleted-chats list
   becomes one number for the org's last 30 days. The skills list tells an admin one count per agent of skills in places they
   are not in. Turn activity and failure detail go to the turn's audience, not to whoever is in the room now.
-- **The job table** is a new admin route that reads the org's jobs through a new `JobStore` method. That method selects only the
-  figures (member accesses only, so Marten builds them in SQL), so a job's name, instruction, check, last result and digest never
-  leave the database for this read. The row is named by a handle: a one-way hash of the job's random id, never the id.
-- **The pause** is a second admin route. It finds the job by its handle in the caller's org, applies the one rule for a pause
+- **The job table** is a new admin route. It reads the org's jobs through one new `JobStore` method and maps each to a row of six
+  figures. The row carries the job's own id: every route that acts on a job by id still answers only its owner (Task 7 restates the
+  test), so the id gives an admin nothing more.
+- **The pause** is a second admin route. It loads the job by id in the caller's org, applies the one rule for a pause
   (`JobChanges.Pause`, with the admin as `PausedBy` and the fixed `PausedWhy` "Paused by an admin."), stores it version-checked,
   writes an audit row, and cascades `JobPausedByAdmin`. A handler on the `jobs` queue posts the notice into the owner's
   Briefs & alerts chat through the existing `JobFailures.Post`, under that chat's lock.
@@ -49,7 +56,13 @@ Vue 3 + Vitest, shadcn-vue components in `web/src/shared/ui`.
 - **Branches.**
   - Each task gets a worktree from a freshly fetched `origin/dev`, created once its dependencies have merged. Branch
     `feat/authority-s1-<n>`; the PR goes to `dev`. Never stack branches, never push `dev`/`main`, never merge.
-  - **Order:** {1, 2, 3, 4, 5, 6} are independent and may run in parallel → 7 (needs 1 and 6) → 8 (needs 2, 3, 6 and 7).
+  - **Order** (the edges are shared files, named in each task):
+    - **1 → 6 → 7 → 8.** Tasks 1 and 6 share the three route tables (each would write the pinned route count as 84);
+      Task 7 needs Task 1's record and Task 6's route and card.
+    - **2 → 3 → 8.** Tasks 2 and 3 share `IConversationReader.cs`, `MartenConversationReader.cs`, `DatabaseBlips.cs`,
+      `AdminRoomListsTests.cs` and `LifecycleCallerTests.cs`, and Task 3 removes the overload Task 2 leaves.
+    - **4 and 5** share no file with any other task and may run alongside anything.
+    - Task 8 starts once 3 and 7 have merged.
   - Every task ships alone: each leaves the app working and no admin view wider than before.
 - **Tests first, with named mutation proofs.**
   - Watch each test fail for the stated reason before writing the code.
@@ -75,42 +88,41 @@ Vue 3 + Vitest, shadcn-vue components in `web/src/shared/ui`.
   - **No `IResult`.** A diff that touches `ReturnTypeTests`' allowlist is a review finding.
   - **No `[Entity]` on `Job`** (`ReadPathTests.DeclarativelyGuarded`). Every read of a job goes through `JobStore`.
 - **Messages.** The one new message is `[MessageIdentity("meshstead.job.paused-by-admin.v1")]`, an `IJobMessage` (so it is
-  audited as `job.id` and routed to `jobs` by `Program.cs:345-351`), and is pinned in `MessageNameTests`.
-- **Stored shapes.** One new document (`OrgAudit`), one new index (`Job.OrgId`), and two fields removed from `ThreadDeletion`
-  (Task 3, argued there). Enum members are only ever appended. No personal names in code, tests or comments; new tests use the
-  existing fixtures (`FamilyAsync`, `SkillWorldAsync`, `SetupOrgAsync`) and add no new names.
+  audited as `job.id`, `Program.cs:314`, and routed to `jobs`, `Program.cs:345-351`), and is pinned in `MessageNameTests`.
+- **Stored shapes.** One new document (`OrgAudit`) and two fields removed from `ThreadDeletion` (Task 3, argued there). Enum
+  members are only ever appended. No personal names in code, tests or comments; new tests use the existing fixtures
+  (`FamilyAsync`, `SkillWorldAsync`, `SetupOrgAsync`) and add no new names.
 - **Product copy.** Neutral words (org, room, person, team, admin, owner), never "household", no first person, plain sentences.
   Every new sentence is listed under "Copy" below; a task may not invent another without adding it there.
-- **Review.** Every task gets an Opus review with an **Idiom verdict** in the PR template. Tasks 3, 5, 6 and 7 also get a T3 deep
-  review that re-runs every mutation (Task 3 removes stored fields; 5, 6 and 7 are privacy rows; 7 adds a handler that writes under a
-  chat's lock). Green CI is not review.
+- **Review.** Every task gets an Opus review with an **Idiom verdict** in the PR template. Tasks 5 and 7 also get a T3 deep review
+  that re-runs every mutation (5 changes who receives a turn's events; 7 adds a handler that writes under a chat's lock and a route
+  that pauses another person's job). Green CI is not review.
 - **Who implements.** As marked. Pi is not used: every row needs full mutation proofs run on APPSVR2, which a reviewer re-runs.
 
 **Shared files** (merge in task order):
 - **`src/Meshstead.Web/Program.cs`:** Task 1 adds `opts.Schema.For<OrgAudit>().Index(a => a.OrgId);` beside `RoomAudit` (`:185`).
-  Task 6 adds `.Index(j => j.OrgId)` to the `Job` line (`:239`).
 - **`tests/Meshstead.Web.Tests/Api/WireSurfaceTests.cs`** (`Routes`, count pinned at `:130`, 83 today): Task 1 adds
-  `GET /api/admin/org-audit` (84), Task 6 `GET /api/admin/jobs` (85), Task 7 `POST /api/admin/jobs/{handle}/pause` (86).
+  `GET /api/admin/org-audit` (84), Task 6 `GET /api/admin/jobs` (85), Task 7 `POST /api/admin/jobs/{jobId}/pause` (86).
 - **`tests/Meshstead.Web.Tests/Architecture/EndpointAuthorizationTests.cs`** (`Audiences`): the same three routes, each
   `Audience.AdminPolicy`. The two changed routes keep their rows (`:67`, `:71`).
 - **`tests/Meshstead.Web.Tests/Architecture/CallerMiddlewareTests.cs`** (`Converted`, `:222`): the same three routes.
 - **`tests/Meshstead.Web.Tests/Api/MessageNameTests.cs`:** Task 7 adds one row.
-- **`tests/Meshstead.Web.Tests/Api/IndexUsageTests.cs`:** Task 6 adds one row.
 - **`web/src/features/admin/api.ts`:** Task 2 changes `AdminThreadRow` (`:51`); Task 6 adds the job list; Task 7 adds the pause.
 - **`web/src/features/admin/pages/UsagePage.vue`:** Task 6 adds the Jobs card; Task 7 adds its Pause button.
 
 ## Binding points (each binds every task it names)
 
-- **Tasks 6, 7:** the job's id never reaches an admin: not in a row, a body, a header, a log line or an audit row. The handle is
-  `JobIds.AdminHandle(job.Id)`, and nothing maps a handle back except `JobStore.ByAdminHandleAsync`, which searches the caller's
-  org only.
-- **Tasks 6, 7:** the admin table's read never loads `Name`, `Instruction`, `Check`, `Last`, `Digest`, `PausedWhy` or `Run`. The
-  pause loads the whole job in the server (it must store it version-checked), but answers only 204, 404 or 409.
-- **Task 7:** a pause goes through `JobChanges.Pause` and nothing else, so the owner's resume (`JobChanges.Resume`, `:109-122`)
-  clears it exactly as it clears an owner's pause. **An owner can resume an admin's pause at once.** This is decision 5 and spec §3.7,
-  accepted: an admin's pause does not hold against an unwilling owner; the org's switch does (`PutJobsPaused.cs:39-40`).
-- **Task 7:** a pause never clears `Run` (as `JobChanges.Pause` already does not, `:95-103`): a run under way finishes. The switch is
-  the hard stop, and the Usage page says so.
+- **Tasks 6, 7:** an admin route never answers a job's name, schedule, instruction, check, output, last result or reason. It may
+  carry the job's id: the owner routes and tools answer only the owner whatever id they are given (Task 7's audit of every route
+  that takes a job id). The threat model is the admin role in the app (R1); what the server holds in memory is not a floor.
+- **Task 7:** a pause goes through `JobChanges.Pause` (`Core/Jobs/JobChanges.cs:14-22`) and nothing else, so the owner's resume
+  (`JobChanges.Resume`, `:28-41`) clears it exactly as it clears an owner's pause. **An owner can resume an admin's pause at once.**
+  This is decision 5 and spec §3.7, accepted: an admin's pause does not hold against an unwilling owner; the org's switch does
+  (`PutJobsPaused.cs:39-40`).
+- **Task 7:** a pause never clears `Run` (as `JobChanges.Pause` does not). What that means for a run under way depends on where it
+  is: a run whose turn has started finishes; a run not yet started is stopped by `RunJob`'s load, which stops for a job that is not
+  on (`Agent/Jobs/RunJobHandler.cs:16-17`); a run still waiting on its check is dropped when the check answers
+  (`JobRuns.Checked`, `Agent/Jobs/JobRuns.cs:339-345`: a job no longer on clears its run). The switch is the hard stop.
 - **Task 7:** the owner's notice is posted only by `JobFailures.Post` (`Agent/Jobs/JobFailures.cs:337-372`), which posts only into the
   owner's private room with the job's agent, and only when the room is one the job may post in (`JobRuns.WhyPause`).
 - **Task 5:** a turn-scoped hub send reaches a connection only when its person is in the room now **and** in the turn's audience
@@ -123,7 +135,8 @@ Vue 3 + Vitest, shadcn-vue components in `web/src/shared/ui`.
 ### Task 1 [Sonnet]: One audit for an admin's job acts, starting with the switch
 
 Why first: the switch has no audit trail today (`PutJobsPaused.cs:41-45` stores the org and nothing else), and Task 7's pause needs
-the same record. Shippable alone: it adds a record and a read route, and changes no answer.
+the same record. Shippable alone: it adds a record and a read route, and changes no answer. Task 6 starts after it (they share the
+three route tables, and each would otherwise write the pinned route count as 84).
 
 **Files:**
 - Create: `src/Meshstead.Core/Orgs/OrgAudit.cs` (namespace `Meshstead.Orgs`).
@@ -133,26 +146,28 @@ the same record. Shippable alone: it adds a record and a read route, and changes
 
 **Interfaces:**
 - **`enum OrgAuditKind { JobsPaused, JobsResumed, JobPaused }`**, stored as a number; members only appended.
-- **`sealed class OrgAudit { Guid Id; Guid OrgId; OrgAuditKind Kind; Guid Actor; Guid? Subject; Guid? Handle; DateTimeOffset At; }`.**
-  Its doc says: ids only, never a name, a title or text; `Subject` is whose thing it was done to (a job's owner); `Handle` is the
-  job's admin handle (Task 6), never its id. Kept after a person leaves. A static `OrgAudit.Of(orgId, kind, actor, at, subject = null,
-  handle = null)` builds one with `Guid.NewGuid()` as its id, as `RoomRecords.For` does (`Core/Rooms/RoomRecords.cs:47-51`).
+- **`sealed class OrgAudit { Guid Id; Guid OrgId; OrgAuditKind Kind; Guid Actor; Guid? Subject; Guid? JobId; DateTimeOffset At; }`.**
+  Its doc says: ids only, never a name, a title or text; `Subject` is whose thing it was done to (a job's owner); `JobId` is the job
+  acted on. Kept after a person leaves. A static `OrgAudit.Of(orgId, kind, actor, at, subject = null, jobId = null)` builds one with
+  `Guid.NewGuid()` as its id, as `RoomRecords.For` does (`Core/Rooms/RoomRecords.cs:47-51`).
+  **Rule for later kinds,** in the doc too: `Subject` and `JobId` are used by one kind (`JobPaused`). A later kind reuses `Subject`
+  for whom it touched and adds no more nullable columns; a kind that needs other ids gets its own record.
 - **`PutJobsPausedEndpoint.Put(JobsSwitch setting, [NotBody] Organization org, [NotBody] Person caller, TimeProvider clock)
   → (Store<Organization>, IStorageAction<OrgAudit>)`**, still `[EmptyResponse]`, still 204. When the value changes it returns
   `Storage.Insert(OrgAudit.Of(org.Id, paused ? JobsPaused : JobsResumed, caller.Id, now))`; when it is set to what it already is,
   `Storage.Nothing<OrgAudit>()`. `Validate` is unchanged.
 - **`GET /api/admin/org-audit`** (`AdminOrgAuditEndpoint.Get([NotBody] Person caller, IQuerySession, CancellationToken)`):
   `[Authorize(Policy = Policies.Admin)]`, the caller's org's rows, newest first, at most 200, as
-  `OrgAuditRow(Guid Id, OrgAuditKind Kind, Guid Actor, Guid? Subject, Guid? Handle, DateTimeOffset At)`: the wire's own copy, so a field
+  `OrgAuditRow(Guid Id, OrgAuditKind Kind, Guid Actor, Guid? Subject, Guid? JobId, DateTimeOffset At)`: the wire's own copy, so a field
   added to the document reaches no client until it is added here (as `RoomAuditRow`, `Web/Admin/AdminRoomAudit.cs:14-17`). No web screen,
   as the room audit has none.
 
 - [ ] **Step 1: Failing tests** in `AdminOrgAuditTests`:
   - `turning_jobs_off_for_everyone_and_on_again_leaves_two_audit_rows_with_who_and_when`: two PUTs under `TestClock`; rows newest first,
-    kinds `JobsResumed` then `JobsPaused`, actor the admin, `At` the clock's time, `Subject` and `Handle` null.
+    kinds `JobsResumed` then `JobsPaused`, actor the admin, `At` the clock's time, `Subject` and `JobId` null.
   - `setting_the_switch_to_what_it_already_is_leaves_no_row` (control for the change check).
   - `the_org_audit_is_the_callers_org_alone_and_keeps_its_json`: a row of another org is left out; each row has exactly the properties
-    `["id","kind","actor","subject","handle","at"]` in that order; `kind` is written as its name (`"JobsPaused"`), a time as ISO 8601
+    `["id","kind","actor","subject","jobId","at"]` in that order; `kind` is written as its name (`"JobsPaused"`), a time as ISO 8601
     with its offset (as `AdminRoomListsTests.the_audit_list_keeps_its_json`, `:209-244`).
 - [ ] **Step 2: Run** `*AdminOrgAudit*`, `*WireSurface*`, `*EndpointAuthorization*`, `*CallerMiddleware*` → FAIL. **Step 3: Implement.**
 - [ ] **Step 4: Run** the same and the full Web suite → PASS. Codegen → both exit 0. **Mutation proofs:** return `Storage.Nothing`
@@ -214,6 +229,10 @@ newest first. No starter, no message count. The gate and its answers are unchang
 ---
 
 ### Task 3 [Sonnet]: Deleted chats: one org total
+
+Starts after Task 2 has merged: both edit `IConversationReader.cs`, `MartenConversationReader.cs`, `DatabaseBlips.cs`,
+`AdminRoomListsTests.cs` and `LifecycleCallerTests.cs`, and the removal of the last `CountMessagesAsync` below assumes Task 2 already
+removed the batch one.
 
 **Files:**
 - Modify: `src/Meshstead.Web/Lifecycle/AdminThreadDeletions.cs`; `src/Meshstead.Core/Rooms/ThreadDeletion.cs` (`:22-23`);
@@ -321,6 +340,10 @@ turn-scoped sends go to the turn's audience who are still in the room.
   - `a_person_added_before_a_turn_sees_it_as_anyone_does` (control against "never send to someone who joined"): the next turn, started
     after the join, reaches the added admin with `turnStarted` and, when it fails, `turnFailed` with `detail`.
   - `turn_failure_detail_reaches_admins_only` (`:194`) stays green unchanged.
+- [ ] **Web check (no code change expected):** a person added mid-turn still gets that turn's reply as `messagePosted`, with a
+  `turnId` whose `turnStarted` they never saw (the reply's own visibility decides, `HubTurnNotifier.cs:129-154`). Read how the chat store
+  handles a `messagePosted` whose turn it has no bubble for (`web/src/features/chat/store.ts`): it must show the message and leave no
+  bubble or "working" state behind. If it does not, add a `chatStore.spec.ts` row and the fix in this task; either way say which in the PR.
 - [ ] **Step 2: Run** `*Hub*` → FAIL. **Step 3: Implement.**
 - [ ] **Step 4: Run** `*Hub*`, `*EngagedWork*`, `*OptionalTurn*`, `*ProviderKey*`, `*ToolTurn*`, `*Listening*` and the full Web suite → PASS.
   Codegen → both exit 0. **Mutation proofs:** drop the audience from `TurnFailed`'s admin arm → `…no_failure_detail` red; drop it from
@@ -334,134 +357,145 @@ turn-scoped sends go to the turn's audience who are still in the room.
 
 ---
 
-### Task 6 [Opus]: The admin's job table, read only
+### Task 6 [Sonnet]: The admin's job table, read only
+
+Starts after Task 1 has merged (the three route tables and their pinned count).
 
 **Files:**
-- Modify: `src/Meshstead.Core/Jobs/JobIds.cs` (`AdminHandle`); `src/Meshstead.Core/Jobs/JobTimes.cs` (`RunsPerDay`);
-  `src/Meshstead.Core/Jobs/JobStore.cs` (`JobFigures`, `FiguresAsync`, `FiguresQuery`); `src/Meshstead.Agent/Jobs/JobRuns.cs` (`:398-402`,
-  a `Today(string timeZone, DateTimeOffset now)` overload the existing one calls); `src/Meshstead.Web/Program.cs` (`:239`).
+- Modify: `src/Meshstead.Core/Jobs/JobStore.cs` (`InOrgAsync`).
 - Create: `src/Meshstead.Web/Admin/AdminJobs.cs` (the endpoint); `src/Meshstead.Web/Admin/AdminJobView.cs` (the rows, pure).
-- Modify (web): `web/src/features/admin/api.ts`; `web/src/shared/query/keys.ts` (`jobs.admin()`, under `jobs.root()` so the switch's
-  invalidation at `UsagePage.vue:29` refreshes it); `web/src/features/admin/pages/UsagePage.vue`.
-- Test: Core `Jobs/JobTimesTests` (rows); Web `Api/AdminJobTests.cs` (new), `Api/IndexUsageTests.cs`, the three route tables;
-  `web/tests/UsagePage.spec.ts`.
+- Create (web): `web/src/features/settings/jobWords.ts`, holding `when`, `span`, `LATE_AFTER` and `OUTCOMES`, moved out of
+  `web/src/features/settings/components/JobCard.vue` (`:22-53`) unchanged except that `when` takes the zone as an argument.
+- Modify (web): `JobCard.vue` (imports them); `web/src/features/admin/api.ts`; `web/src/shared/query/keys.ts` (`jobs.admin()`, under
+  `jobs.root()` so the switch's invalidation at `UsagePage.vue:29` refreshes it); `web/src/features/admin/pages/UsagePage.vue`.
+- Test: Web `Api/AdminJobTests.cs` (new), the three route tables; `web/tests/UsagePage.spec.ts`; `web/tests/JobsPage.spec.ts` stays green
+  unchanged (it pins the moved words).
 
-**Behaviour:** `GET /api/admin/jobs` lists every job in the caller's org: whose it is, its agent, `on`/`paused`/`done`, runs per day,
-tokens today, and whether it can be paused. Most tokens today first, then most runs per day, then by handle. Nothing else: no name,
-schedule, instruction, check, output, last result, reason, next run, chat or job id. The Usage page shows it as a "Jobs" card under
-the switch, read only until Task 7.
+**Behaviour:** `GET /api/admin/jobs` lists every job in the caller's org with its operating facts (decision 5, revised by the owner
+2026-11-17): whose it is, its agent, its state (on, paused or done, and whether a run is under way), its schedule in words, its next
+run, its last run (outcome, when, how late), its tokens today, and whether it can be paused. Never its name, instruction, check,
+script, output, the reason it last failed or paused, or which chat it posts in. Most tokens today first, then by owner name, then by
+id. The Usage page shows it as a "Jobs" card under the switch, read only until Task 7.
 
 **Interfaces:**
-- **`JobIds.AdminHandle(Guid jobId) → Guid`** = `Derive($"job-admin-handle:{jobId:N}")`. A job's id is random (`Guid.NewGuid()`,
-  `Tools/Jobs/JobManageTool.cs:237`) and never shown to an admin, so the handle is random to them and cannot be turned back into the
-  id. It is stable, so a row keeps its key, and nothing is stored (see "Decided" 1).
-- **`JobTimes.RunsPerDay(JobSchedule schedule, string timeZone, DateTimeOffset now) → double`**: the runs `Next` gives in the seven days
-  after `now`, divided by seven, rounded to one decimal place. A five-minute job is 288, daily 1, weekly 0.1; a one-shot is 0.1 when its
-  time is within the week, else 0. A week, not a day, so a weekly job's day is not shown (see "Decided" 2). Bounded: at the five-minute
-  floor (`JobLimits.Floor`) the count stops at 2,016.
-- **`JobStore`:**
-  - `sealed class JobFigures { Guid Id; Guid Owner; string Agent; JobState State; JobSchedule Schedule; string TimeZone; long TokensToday; DateOnly? TokensDay; }`
-    (init-only properties).
-  - `internal static IQueryable<JobFigures> FiguresQuery(IQuerySession session, Guid org)` =
-    `session.Query<Job>().Where(j => j.OrgId == org).Select(j => new JobFigures { Id = j.Id, Owner = j.Owner, … })`: **member accesses
-    only**. Anything else in the projection (a method call, a conditional, arithmetic) makes Marten deserialise each whole job and run the
-    lambda in the process (skill critterstack-troubleshooting-linq, the Marten line under "Select"), which would read the name and the
-    instruction into memory. The test below pins the SQL.
-  - `FiguresAsync(IQuerySession, Guid org, CancellationToken) → Task<IReadOnlyList<JobFigures>>`.
-  - The doc of `JobStore` (`:5-9`) adds: an admin's read of the org's jobs is figures only; nothing that says what a job does.
-- **`Program.cs:239`:** `.Index(j => j.OrgId)` beside the two indexes there. Deploy note: one new index on `mt_doc_job`.
+- **`JobStore.InOrgAsync(IQuerySession, Guid org, CancellationToken) → Task<IReadOnlyList<Job>>`**: the org's jobs. Its doc says it is
+  for an admin's view of the org only; a person's own request goes through `OwnedAsync` or `MineAsync`. It is the one new read, so
+  `ReadPathTests` still holds (`Job` → `JobStore`).
+- **`AdminJobRow(Guid Id, Guid Owner, string OwnerName, string Agent, string State, bool Running, string Schedule, string TimeZone,
+  DateTimeOffset? NextRunAt, AdminJobLast? Last, long TokensToday, bool CanPause)`** and
+  **`AdminJobLast(string Outcome, DateTimeOffset RanAt, int LateSeconds)`**.
+- **`AdminJobView.Of(Job job, string ownerName, DateTimeOffset now) → AdminJobRow`** is built from **`JobRowView.Of(job, jobsPaused:
+  false, now)`** (`Web/Jobs/JobRowView.cs:32-43`), the owner page's own row, so the schedule in words (`JobTimes.Describe`), the state,
+  "running", today's tokens and `CanPause` come from the one place that already computes them. It copies those fields and drops
+  `Name`, `PausedWhy`, `ResumeRefusal`, `CanResume`, `CanRunNow` and `Last.Reason` (a stored sentence that can name the job). No second
+  formatter. (`jobsPaused` only feeds `CanRunNow`, which the admin row does not carry.)
 - **The route** (`AdminJobsEndpoint`, `[Authorize(Policy = Policies.Admin)]`, `[WolverineGet("/api/admin/jobs")]`):
-  - `LoadAsync([NotBody] Person caller, IQuerySession, CancellationToken) → (IReadOnlyList<JobFigures>, IReadOnlyDictionary<Guid, string>)`:
-    the figures, then the owners' names in one `LoadManyAsync<Person>` (as `AdminStandingApprovals.cs:37-39`), "Someone" for a person who is gone.
-  - `Get([NotBody] IReadOnlyList<JobFigures>, [NotBody] IReadOnlyDictionary<Guid, string>, TimeProvider clock) → IReadOnlyList<AdminJobRow>`:
-    pure, through `AdminJobView.Rows(figures, names, now)`.
-  - `AdminJobRow(Guid Handle, Guid Owner, string OwnerName, string Agent, string State, double RunsPerDay, long TokensToday, bool CanPause)`.
-    `Agent` is the agent's id (the page shows its name, as the Jobs page does, `jobsApi.ts:20-21`). `TokensToday` is the job's count only
-    when `TokensDay == JobRuns.Today(timeZone, now)`, else 0 (as `JobRowView.cs:38`). `CanPause` is `State == On`. `RunsPerDay` is 0 for a
-    `Done` job.
+  - `LoadAsync([NotBody] Person caller, IQuerySession, CancellationToken) → (IReadOnlyList<Job>, IReadOnlyDictionary<Guid, string>)`:
+    `JobStore.InOrgAsync`, then the owners' names in one `LoadManyAsync<Person>` (as `AdminStandingApprovals.cs:37-39`), "Someone" for
+    a person who is gone. `// Idiom deviation:` the jobs are read through `JobStore`, never `[Entity]`/`[All]` (`ReadPathTests`, as
+    `JobGate.cs:30-32` explains).
+  - `Get([NotBody] IReadOnlyList<Job>, [NotBody] IReadOnlyDictionary<Guid, string>, TimeProvider clock) → IReadOnlyList<AdminJobRow>`:
+    pure, through `AdminJobView`.
 - **The page:** a `Card` (`@/shared/ui/card`) titled "Jobs" after the switch's card, with the description in "Copy", a table in the
-  Usage table's own markup (`UsagePage.vue:76-108`: the scrolling region, `tabular-nums`, header row on `bg-muted/60`), columns Owner,
-  Agent, State (a `Badge`, as `JobCard.vue:80`), Runs a day, Tokens today. A `Skeleton` while loading, an `Empty` when there are no jobs,
-  and a `role="alert"` line with Try again when the read fails (as the switch's, `:47-50`). Agent names come from `listAgents`.
+  Usage table's own markup (`UsagePage.vue:76-108`: the scrolling region, `tabular-nums`, header row on `bg-muted/60`). Columns:
+  Owner, Agent, State (a `Badge`, worded as `JobCard.vue:42-46`), Schedule, Next run, Last run, Tokens today. Times and the last-run
+  line use the moved `when`, `span` and `OUTCOMES`, in the job's zone, exactly as the owner's card shows them. A `Skeleton` while
+  loading, an `Empty` when there are no jobs, and a `role="alert"` line with Try again when the read fails (as the switch's, `:47-50`).
+  Agent names come from `listAgents`.
 
-- [ ] **Step 1: Failing tests:**
-  - Core `JobTimesTests`: `runs_per_day_is_a_weeks_runs_over_seven`, rows `*/5 * * * *` → 288, `0 8 * * *` → 1, `0 8 * * 1` → 0.1, a once
-    in three days → 0.1, a once in ten days → 0, a spent once → 0; a row in `America/New_York` across the November clock change → 1.
-  - Web `AdminJobTests`:
-    - `the_admin_job_list_holds_owner_agent_state_runs_and_tokens_and_nothing_else`: a five-minute job and a done one-shot; each row has
-      exactly `["handle","owner","ownerName","agent","state","runsPerDay","tokensToday","canPause"]`; values 288 / 1,200 tokens / on /
-      can pause, and 0 / done / cannot.
-    - `the_admin_job_list_never_holds_what_a_job_is_or_when_it_runs`: markers in the job's name, instruction, check URL and script,
-      `PausedWhy` and `Last.Error`; none is in the body, and neither is the job's id, its cron expression or its zone.
-    - `the_admin_job_read_selects_only_the_figures`: `JobStore.FiguresQuery(q, org).ToCommand().CommandText` builds its row with
-      `jsonb_build_object` and names none of `Name`, `Instruction`, `Check`, `Last`, `Digest`, `PausedWhy`, `Run`; and does not select the
-      document whole (the shape `IndexUsageTests.cs:48` already reads a command from).
-    - `tokens_from_another_day_read_as_none` (`TokensDay` yesterday in the job's zone → 0).
-    - `the_admin_job_list_is_the_callers_org_alone`.
-    - `the_handle_is_not_the_job_id_and_is_the_same_on_every_read`.
-    - `the_list_is_ordered_by_tokens_then_runs`.
-  - `IndexUsageTests.the_admin_job_figures_query_uses_the_org_index`.
-  - Web app (`UsagePage.spec.ts`): `the jobs card lists owner, agent, state, runs a day and tokens today`; `it has no column for what a job is`;
+- [ ] **Step 1: Failing tests** in `AdminJobTests` (jobs seeded with `JobTestData.Weekly` and `InsertJobsAsync`, the clock with
+  `ClockAt`):
+  - `the_admin_job_list_holds_the_operating_facts_and_nothing_else`: a weekly job with a last run 3 minutes late, and a done one-shot;
+    each row has exactly `["id","owner","ownerName","agent","state","running","schedule","timeZone","nextRunAt","last","tokensToday","canPause"]`
+    and `last` exactly `["outcome","ranAt","lateSeconds"]`; `schedule` equals what `GET /api/jobs` gives the owner for the same job
+    (one formatter); values on / can pause / 1,200 tokens, and done / cannot pause / `nextRunAt` null.
+  - `the_admin_job_list_never_holds_what_a_job_is`: markers in the job's name, instruction, check URL and script, `PausedWhy` and
+    `Last.Error`; none is in the body, and neither is the id of the Briefs chat or of the last run's message (`Last.MessageId`).
+  - `tokens_from_another_day_read_as_none` (`TokensDay` yesterday in the job's zone → 0).
+  - `the_admin_job_list_is_the_callers_org_alone`.
+  - `the_list_is_ordered_by_tokens_then_owner`.
+  - Web app (`UsagePage.spec.ts`): `the jobs card lists owner, agent, state, schedule, next run, last run and tokens today`, with the
+    last-run line as the owner's card words it (`Posted · … · 3 minutes late`); `it has no column for a job's name`;
     `it says so when there are no jobs`.
-- [ ] **Step 2: Run** Core `*JobTimes*`; Web `*AdminJob*`, `*IndexUsage*`, `*WireSurface*`, `*EndpointAuthorization*`, `*CallerMiddleware*`,
-  `*ReadPath*`, `*Layout*`, `*ReturnType*`; `pnpm test` → FAIL. **Step 3: Implement.**
-- [ ] **Step 4: Run** the same, `*Job*`, the full Core and Web suites, `pnpm test && pnpm typecheck` → PASS. Codegen → both exit 0. Take
-  Playwright screenshots of the Usage page at 360 px and 1280 px, light and dark, for the PR. **Mutation proofs:** read whole jobs and map
-  in memory (`ToListAsync()` then `Select`) → `…selects_only_the_figures` red; a non-member projection (`State.ToString()` inside the
-  `Select`) → the same test red; add `Name` to the row → `…nothing_else` and `…never_holds…` red; drop the org filter → `…callers_org_alone`
-  red; handle = job id → `…not_the_job_id…` red and `…never_holds…` red; count one day, not seven → the weekly row red; drop the day check
-  on tokens → `tokens_from_another_day…` red; drop the policy → `EndpointAuthorizationTests` red.
-- [ ] **Step 5: Commit** `feat(admin): a table of every job in the org: owner, agent, state, runs a day, tokens; nothing it says`
+- [ ] **Step 2: Run** `*AdminJob*`, `*WireSurface*`, `*EndpointAuthorization*`, `*CallerMiddleware*`, `*ReadPath*`, `*Layout*`,
+  `*ReturnType*`; `pnpm test` → FAIL. **Step 3: Implement.**
+- [ ] **Step 4: Run** the same, `*Job*`, the full Web suite, `pnpm test && pnpm typecheck` → PASS. Codegen → both exit 0. Take Playwright
+  screenshots of the Usage page at 360 px and 1280 px, light and dark, for the PR. **Mutation proofs:** add `Name` to the row →
+  `…nothing_else` and `…never_holds…` red; copy `Last.Reason` into `AdminJobLast` → `…never_holds…` red (the error marker); drop the org
+  filter in `InOrgAsync` → `…callers_org_alone` red; word the schedule separately from `JobRowView` (say, the raw cron) → the
+  "equals what the owner gets" check red; drop the day check on tokens → `tokens_from_another_day…` red; drop the policy →
+  `EndpointAuthorizationTests` red.
+- [ ] **Step 5: Commit** `feat(admin): a table of every job in the org: its operating facts, none of its content`
 
 **Shapes:** wolverine-handlers-a-frame-architecture ("Compound handler for HTTP endpoints"; "Passing loaded values through the pipeline");
-wolverine-handlers-pure-functions (`AdminJobView.Rows`); marten-advanced-indexes-and-query-optimization (the index; "`Select()` projections —
-fetch only needed fields"); critterstack-troubleshooting-linq (server-side projection). `// Idiom deviation:` at `LoadAsync`: the jobs are
-read through `JobStore`, never `[Entity]`/`[All]` (`ReadPathTests`, as `JobGate.cs:30-32` explains).
+wolverine-handlers-pure-functions (`AdminJobView`).
 
-**Delete:** nothing.
+**Delete:** nothing. The words in `JobCard.vue` move, they are not copied.
 
 ---
 
 ### Task 7 [Opus]: An admin pauses a job; its owner is told and can resume at once
 
+Starts after Tasks 1 and 6 have merged.
+
 **Files:**
-- Modify: `src/Meshstead.Core/Jobs/JobChanges.cs` (a constant); `src/Meshstead.Core/Jobs/JobStore.cs` (`ByAdminHandleAsync`);
-  `src/Meshstead.Core/Jobs/JobIds.cs` (`AdminPauseNoticeId`); `src/Meshstead.Agent/Jobs/JobMessages.cs`.
+- Modify: `src/Meshstead.Core/Jobs/JobChanges.cs` (a constant); `src/Meshstead.Core/Jobs/JobStore.cs` (`InOrgAsync` by id);
+  `src/Meshstead.Core/Jobs/JobIds.cs` (`AdminPauseNoticeId`); `src/Meshstead.Agent/Jobs/JobMessages.cs`; `src/Meshstead.Web/Jobs/JobGate.cs`
+  (doc only, `:9-15`).
 - Create: `src/Meshstead.Agent/Jobs/JobPausedByAdminHandler.cs`; `src/Meshstead.Web/Admin/AdminPauseJob.cs`.
 - Modify (web): `web/src/features/admin/api.ts`; `web/src/features/admin/pages/UsagePage.vue`.
-- Test: Web `Api/AdminJobTests.cs`, `Api/JobEndpointTests.cs`, `Api/JobRunTests.cs` (`the_job_messages_run_on_the_jobs_queue`, `:1265`),
-  `Api/MessageNameTests.cs`, the three route tables; `web/tests/UsagePage.spec.ts`, `web/tests/JobsPage.spec.ts`.
+- Test: Web `Api/AdminJobTests.cs`, `Api/JobEndpointTests.cs`, `Api/JobToolTests.cs`, `Api/JobRunTests.cs`
+  (`the_job_messages_run_on_the_jobs_queue`, `:1265`), `Api/MessageNameTests.cs`, the three route tables; `web/tests/UsagePage.spec.ts`,
+  `web/tests/JobsPage.spec.ts`.
 
 **Behaviour:**
-- `POST /api/admin/jobs/{handle}/pause` pauses that job: 204 with no body. A handle that names no job in the caller's org is the fixed
-  404, byte for byte the same as a job of another org or a job id sent as a handle. A job that is not on is a 409 with
-  "The job isn't on." (the existing sentence, `JobChanges.cs:97`), which says no more than the state the admin already sees.
+- `POST /api/admin/jobs/{jobId}/pause` pauses that job: 204 with no body. An id that names no job in the caller's org is the fixed
+  404, byte for byte the same as a job of another org. A job that is not on is a 409 with "The job isn't on." (the existing sentence,
+  `JobChanges.cs:16`). A write that loses the version check (a claim or the owner's change committed first) is the app's 409 for a
+  lost check (`Program.cs:431-441`, `MapMartenConcurrencyFailuresToConflict`), with no audit row and no notice.
 - The job is `Paused`, `PausedBy` the admin, `PausedWhy` "Paused by an admin.". The owner's Jobs page shows that sentence on the job
   (`JobCard.vue:86` already shows `pausedWhy`), with its Resume button as for any paused job.
-- The owner's Briefs & alerts chat gets one notice: "An admin paused {name}. It won't run until it's resumed, which can be done on the
-  Jobs page." No notice when the admin paused their own job.
-- One `OrgAudit` row: `JobPaused`, actor the admin, subject the owner, handle the job's handle.
+- The owner's Briefs & alerts chat gets one notice, worded by the job's kind (R2):
+  - a repeating job: "An admin paused {name}. It won't run until it's resumed, which can be done on the Jobs page."
+  - a one-time job (`Schedule.Once` set): "An admin paused {name}. It can be resumed on the Jobs page. If its time passes while it is
+    paused, it won't run; a new one can be made instead."
+  No notice when the admin paused their own job, and none when the owner's private chat is not one a job may post in (the owner left
+  it, the room is archived: `JobRuns.WhyPause`); the pause and its audit row still happen.
+- One `OrgAudit` row: `JobPaused`, actor the admin, subject the owner, `JobId` the job.
 - **How it differs from an owner's pause, in the data model:** only in who is in `PausedBy` and the `PausedWhy` sentence. An owner's
   pause stores the owner (`PauseJob.cs:28`, `JobManageTool.cs:272`); a system pause stores null (`JobRuns.cs:259`, `JobFailures.cs:151`);
   an admin's stores the admin. No new field: "paused by an admin" is shown from `PausedWhy`, and nothing decides by it.
 - **The owner resumes at once** through the existing routes (`POST /api/jobs/{jobId}/resume`, or `job_manage` resume on its card).
   `JobChanges.Resume` clears `PausedBy` and `PausedWhy`. Accepted (decision 5).
+- **Accepted (R2):** a one-time job an admin paused, whose time then passes, cannot be resumed: `JobChanges.Resume` refuses with
+  `JobChanges.TimePassed` (`:11`, `:31-32`). The one-time notice says so in advance.
+
+**Every route that takes a job id (R1: the id is now on an admin's screen):**
+
+| Route or tool | How it finds the job | Who it answers |
+|---|---|---|
+| `POST /api/jobs/{jobId}/pause`, `/resume`, `/run`; `DELETE /api/jobs/{jobId}` | `JobGate.OwnedAsync` → `JobStore.OwnedAsync` (`Web/Jobs/JobGate.cs:33-40`, `Core/Jobs/JobStore.cs:21-25`) | Its owner in its org; everyone else, an admin included, the fixed 404 |
+| `job_manage` update, pause, resume, delete | `JobStore.OwnedAsync` plus the agent (`Tools/Jobs/JobManageTool.cs:214-215`) | Its owner with this agent; anyone else "no such job" |
+| `jobs_list` | `JobStore.MineAsync` (`Tools/Jobs/JobsListTool.cs:38`) | Takes no id |
+| `ClaimJob`, `RunJob`, `JobRunEnded`, `CheckDone` | `JobStore.LoadAsync` from an id the system holds (`ClaimJobHandler.cs:47`, `RunJobHandler.cs:36`, `JobRunEndedHandler.cs:38`, `CheckDoneHandler.cs:34`) | No person sends these |
+| `GET /api/admin/jobs`, `POST /api/admin/jobs/{jobId}/pause` (new) | `JobStore.InOrgAsync` | An admin of the job's org; the pause only |
+
+`job_check` takes no job id (it reads the turn's own artifact). Nothing else in `src/` reads a `Job` (`ReadPathTests`).
 
 **Interfaces:**
 - `JobChanges.PausedByAdmin = "Paused by an admin."`.
-- `JobStore.ByAdminHandleAsync(IQuerySession, Guid handle, Guid org, CancellationToken) → Task<Job?>`: the org's job ids
-  (`Where(j => j.OrgId == org).Select(j => j.Id)`, on Task 6's index), the one whose `AdminHandle` matches, then `LoadAsync`. Null for no
-  match. It never matches on the id itself. The scan is the org's job ids; an org's jobs are bounded by its people.
+- `JobStore.InOrgAsync(IQuerySession, Guid id, Guid org, CancellationToken) → Task<Job?>`: the job when it is in `org`, else null; no
+  owner check, for an admin's pause only (its doc says so, beside `OwnedAsync`).
 - `JobIds.AdminPauseNoticeId(Guid jobId, DateTimeOffset at)` = `Derive($"job-admin-pause:{jobId:N}:{at.UtcTicks}")`.
 - **`[MessageIdentity("meshstead.job.paused-by-admin.v1")] sealed record JobPausedByAdmin(Guid JobId, Guid By, DateTimeOffset At) : IJobMessage`.**
-- **`AdminPauseJobEndpoint`** (`[Authorize(Policy = Policies.Admin)]`, `[WolverinePost("/api/admin/jobs/{handle}/pause"), EmptyResponse]`):
-  - `LoadAsync(Guid handle, [NotBody] Person caller, IQuerySession, CancellationToken) → (ProblemDetails, Job?)`: `JobStore.ByAdminHandleAsync`,
+- **`AdminPauseJobEndpoint`** (`[Authorize(Policy = Policies.Admin)]`, `[WolverinePost("/api/admin/jobs/{jobId}/pause"), EmptyResponse]`):
+  - `LoadAsync(Guid jobId, [NotBody] Person caller, IQuerySession, CancellationToken) → (ProblemDetails, Job?)`: `JobStore.InOrgAsync`,
     `Refusals.NotFound()` when null. `// Idiom deviation:` as `JobGate.cs:30-32` (no `[Entity]` on `Job`).
   - `Validate([NotBody] Job job, [NotBody] Person caller) → ProblemDetails`: `JobChanges.Pause(job, caller.Id, JobChanges.PausedByAdmin)`;
     a refusal is `Refusals.Conflict(refusal)`. `// Idiom deviation:` Validate applies the transition, for the reason at `PauseJob.cs:23-25`.
-  - `Post(Guid handle, [NotBody] Job job, [NotBody] Person caller, TimeProvider clock) → (Update<Job>, Insert<OrgAudit>, OutgoingMessages)`:
-    the version-checked update (a claim that won meanwhile makes it a 409, as `PauseJob.cs:32`), the audit row, and
-    `JobPausedByAdmin(job.Id, caller.Id, now)` unless `job.Owner == caller.Id` (as `AdminRevokeStandingApproval.cs:63`).
+  - `Post([NotBody] Job job, [NotBody] Person caller, TimeProvider clock) → (Update<Job>, Insert<OrgAudit>, OutgoingMessages)`: the
+    version-checked update, the audit row, and `JobPausedByAdmin(job.Id, caller.Id, now)` unless `job.Owner == caller.Id` (as
+    `AdminRevokeStandingApproval.cs:63`). All three commit together or not at all (the outbox).
 - **`JobPausedByAdminHandler`** (A-frame, in `Meshstead.Jobs`, on the `jobs` queue by `Program.cs:345-351`):
   - `Configure(HandlerChain)`: retry `ConcurrencyException` and `DocumentAlreadyExistsException` (and inner) three times, as
     `JobRunEndedHandler.Configure` (`:28-31`): the retry finds the Briefs chat another writer made.
@@ -469,40 +503,60 @@ read through `JobStore`, never `[Entity]`/`[All]` (`ReadPathTests`, as `JobGate.
     `JobStore.LoadAsync` (it acts for the owner already, from an id it holds); the notice's record by id (`AdminPauseNoticeId`; a load by id,
     which `ReadPathTests` allows for `MessageRecord`); and, only when it will go on, `JobScene.LoadAsync`, which locks the Briefs chat.
   - `Validate → HandlerContinuation`: go on only when the job exists, is `Paused`, `PausedBy == m.By`, and the notice is not already
-    stored. So a pause the owner already resumed, or a redelivered message, posts nothing.
+    stored (`JobFailures.Post` would append it again: it is not idempotent on the id). So a pause the owner already resumed, or a
+    message handled twice, posts nothing.
   - `Handle(JobPausedByAdmin m, Job job, JobScene scene, TimeProvider clock) → (IEnumerable<IMartenOp>, OutgoingMessages)` =
-    `JobFailures.Post(job, scene.Owner, scene.Agent, scene.Room, scene.Briefs, [(AdminPauseNoticeId(m.JobId, m.At), text)], [], now)`.
-    It never writes the job.
-- **Web:** `pauseAdminJob(handle)` in `api.ts`; on the Jobs card, rows with `canPause` get an outline `Button` (size `sm`) "Pause", with
-  an `aria-label` naming the owner; while it runs it is disabled; on success the toast in "Copy" and the list refetches (`keys.jobs.root()`).
-  No confirm step: a pause only narrows and the owner can undo it.
+    `JobFailures.Post(job, scene.Owner, scene.Agent, scene.Room, scene.Briefs, [(AdminPauseNoticeId(m.JobId, m.At), text)], [], now)`,
+    `text` worded by `job.Schedule.Once is null`. It never writes the job.
+- **Web:** `pauseAdminJob(jobId)` in `api.ts`; on the Jobs card, rows with `canPause` get an outline `Button` (size `sm`) "Pause", with
+  an `aria-label` naming the owner; disabled while it runs. On 204 the toast in "Copy" and a refetch (`keys.jobs.root()`). On 409 (most
+  likely a five-minute job whose run was claimed in the same moment, or a job already paused) and on 404, the failure toasts in
+  "Copy", and a refetch so the row shows what is true now. No confirm step: a pause only narrows and the owner can undo it.
 
-- [ ] **Step 1: Failing tests** in `AdminJobTests` (jobs seeded with `JobTestData.Weekly` and `InsertJobsAsync`; messages tracked with
-  `TrackActivity`, as `JobRunTests`):
+- [ ] **Step 1: Failing tests** in `AdminJobTests` (messages tracked with `TrackActivity`, as `JobRunTests`):
   - `an_admin_pauses_a_members_job_and_its_owner_is_told`: 204 with an empty body; the job is `Paused` with `PausedBy` the admin and
     `PausedWhy` exactly "Paused by an admin."; the owner's Briefs chat holds exactly one new `Notice` post (`AuthorKind.Job`, `JobPost.Part ==
-    Notice`, the room's scope) with exactly the notice sentence; one `OrgAudit` row (`JobPaused`, actor, subject, handle).
-  - `the_notice_goes_to_the_owners_briefs_chat_and_nowhere_else`: no message appears in any other room of the org; with no Briefs chat yet,
-    one is made in the owner's private room.
-  - `the_owner_resumes_an_admin_paused_job_at_once` (in `JobEndpointTests`): `POST /api/jobs/{id}/resume` is 204; the job is `On`, `PausedBy`
-    and `PausedWhy` null; the Jobs page row showed `pausedWhy` "Paused by an admin." and `canResume` true before.
-  - `an_admin_pause_says_nothing_about_a_job_it_cannot_name`: an unknown handle, another org's job's handle, and the job's own id sent as a
-    handle are each 404 with `ProblemBodies.NotFound`; a paused job is 409 "The job isn't on."; a member is 403.
+    Notice`, the room's scope); one `OrgAudit` row (`JobPaused`, actor, subject, job id).
+  - `the_notice_is_worded_by_the_kind_of_job` (Theory): a weekly job gets the repeating sentence, a one-shot the one-time sentence, each
+    exactly.
+  - `the_notice_goes_to_the_owners_briefs_chat_and_nowhere_else`: no message appears in any other room of the org; with no Briefs chat
+    yet, one is made in the owner's private room.
+  - `a_pause_when_the_owner_has_left_their_private_chat_posts_nothing`: the owner is no longer in their private room (straight into the
+    store, as `JobRunTests.an_owner_who_left_the_room_pauses_the_job_with_the_reason`); 204, paused, one audit row, no message anywhere.
+  - `a_pause_that_loses_the_version_check_changes_nothing`: `f.JobSaveGate` holds the pause's commit while another write of the job
+    commits; the answer is 409, the job is as the other write left it, there is no audit row and no notice.
+  - `an_admin_pause_says_nothing_about_a_job_it_cannot_name`: an unknown id and another org's job are each 404 with
+    `ProblemBodies.NotFound`; a paused job is 409 "The job isn't on."; a member is 403.
   - `an_admin_pausing_their_own_job_posts_no_notice` (the audit row is still written).
   - `a_pause_the_owner_already_undid_posts_no_notice`: `JobPausedByAdmin` invoked for a job that is on.
   - `a_pause_notice_handled_twice_is_posted_once`: the same message invoked twice.
-  - `a_pause_leaves_a_run_under_way_to_finish`: a job with `Run` set keeps it.
+  - `a_pause_leaves_a_started_run_to_finish`: a job whose run has a turn keeps its `Run`.
+  - `the_owner_resumes_an_admin_paused_job_at_once` (in `JobEndpointTests`): `POST /api/jobs/{id}/resume` is 204; the job is `On`,
+    `PausedBy` and `PausedWhy` null; the Jobs page row showed `pausedWhy` "Paused by an admin." and `canResume` true before.
+  - `a_paused_one_time_job_whose_time_passed_cannot_be_resumed` (in `JobEndpointTests`, accepted, R2): 409 with `JobChanges.TimePassed`.
+  - **The id audit, restated beside the new routes:**
+    - `an_admin_who_owns_jobs_gets_the_fixed_404_on_another_persons_job_through_every_owner_route` (in `JobEndpointTests`, a Theory over
+      pause, resume, run and delete): the admin owns a job of their own and reads the member's job id from `GET /api/admin/jobs`; every
+      owner route answers the fixed 404 for it and changes nothing; control: the same route on the admin's own job succeeds. (The existing
+      `another_persons_job_is_a_404_with_the_fixed_body`, `:152`, already has an admin row, but that admin owns no job and never saw the id.)
+    - `an_admin_cannot_change_another_persons_job_from_chat_with_its_id` (in `JobToolTests`, beside
+      `pausing_another_persons_job_is_refused`): in the admin's own private chat, `job_manage` update, pause, resume and delete with the
+      member's id are refused as no such job, before any card; control: the admin's own job.
   - `the_job_messages_run_on_the_jobs_queue` gains a `JobPausedByAdmin` row; `MessageNameTests` gains its name.
-  - Web app: `UsagePage.spec.ts`: `pause sends the row's handle and refreshes the list`; `a paused or done job offers no pause`.
-    `JobsPage.spec.ts`: `a job paused by an admin says so and offers resume`.
-- [ ] **Step 2: Run** `*AdminJob*`, `*JobEndpoint*`, `*JobRun*`, `*MessageName*`, the route tables; `pnpm test` → FAIL. **Step 3: Implement.**
+  - Web app: `UsagePage.spec.ts`: `pause sends the row's id and refreshes the list`; `a paused or done job offers no pause`;
+    `a pause answered 409 says so and refreshes`; `a pause answered 404 says so and refreshes`. `JobsPage.spec.ts`:
+    `a job paused by an admin says so and offers resume`.
+- [ ] **Step 2: Run** `*AdminJob*`, `*JobEndpoint*`, `*JobTool*`, `*JobRun*`, `*MessageName*`, the route tables; `pnpm test` → FAIL.
+  **Step 3: Implement.**
 - [ ] **Step 4: Run** the same, `*Job*`, `*Leak*`, the full Web suite, `pnpm test && pnpm typecheck` → PASS. Codegen → both exit 0. Routing is
-  checked on the live runtime (the queue test above), never with `describe-routing`. Screenshots as Task 6. **Mutation proofs:** match the
-  handle against the job id too → `…cannot_name` red (the id row); drop the org filter in `ByAdminHandleAsync` → `…cannot_name` red (another
-  org's row); a `PausedWhy` other than the constant → `…its_owner_is_told` red; drop the audit → the same test red; send the notice for the
-  admin's own job → `…own_job_posts_no_notice` red; drop `State == Paused` from `Validate` → `…already_undid…` red; drop the stored-notice
-  check → `…handled_twice…` red; clear `Run` on pause → `…run_under_way…` red; a resume that refuses an admin's pause (any check on
-  `PausedBy`) → `…resumes…at_once` red.
+  checked on the live runtime (the queue test above), never with `describe-routing`. Screenshots as Task 6. **Mutation proofs:** drop the
+  org check in `InOrgAsync` → `…cannot_name` red (another org's row); `JobGate` reads through `InOrgAsync` instead of `OwnedAsync` →
+  `an_admin_who_owns_jobs_gets_the_fixed_404…` red; `JobManageTool` drops its owner check → `an_admin_cannot_change…from_chat…` red; a
+  `PausedWhy` other than the constant → `…its_owner_is_told` red; drop the audit → the same test red; word every notice as the repeating
+  one → `…worded_by_the_kind_of_job` red (the one-shot row); send the notice for the admin's own job → `…own_job_posts_no_notice` red;
+  write the audit row in a separate commit → `…loses_the_version_check…` red; drop `State == Paused` from `Validate` → `…already_undid…`
+  red; drop the stored-notice check → `…handled_twice…` red; clear `Run` on pause → `…started_run_to_finish` red; a resume that refuses an
+  admin's pause (any check on `PausedBy`) → `…resumes…at_once` red.
 - [ ] **Step 5: Commit** `feat(admin): an admin can pause one job; its owner is told and can resume it`
 
 **Shapes:** wolverine-http-return-types (decision table: refusals from `LoadAsync`/`Validate`, "A fixed success with no body",
@@ -512,40 +566,43 @@ read through `JobStore`, never `[Entity]`/`[All]` (`ReadPathTests`, as `JobGate.
 (the Briefs chat's lock, deviation already explained at `JobFailures.cs:40-41`).
 
 **Delete:** nothing. `JobGate`'s doc (`Web/Jobs/JobGate.cs:9-15`) adds one line: an admin's routes are `Web/Admin/AdminJobs.cs` and
-`AdminPauseJob.cs`, by handle, and the owner's routes stay the owner's alone.
+`AdminPauseJob.cs`, and the owner's routes stay the owner's alone whatever id they are given.
 
 ---
 
 ### Task 8 [Sonnet]: A guard: no admin answer carries content or a per-chat count
 
 Spec §4.3, last row. After this task a field like the ones Tasks 2 and 3 removed cannot come back without a reviewed allowlist entry.
+Starts after Tasks 3 and 7 have merged.
 
 **Files:**
 - Create: `tests/Meshstead.Web.Tests/Architecture/AdminAnswerTests.cs`.
 
 **Interfaces:**
-- **Which routes:** every route `EndpointAuthorizationTests.Audiences` classes as `Audience.AdminPolicy` (24 today, 27 after Tasks 1, 6
-  and 7), each resolved to its Wolverine chain's method from the app's endpoint metadata. **Vacuity check:** every one of those routes
-  resolves to a method, and the count is pinned.
+- **Which methods:** found by reflection over `Meshstead.Web`, as `ReturnTypeTests` finds endpoint methods (`IsEndpoint`,
+  `Architecture/ReturnTypeTests.cs:69`: a method carrying a `WolverineHttpMethodAttribute`), kept when the method or its class carries
+  `[Authorize(Policy = Policies.Admin)]`. **Vacuity check:** the count is pinned and equals the `Audience.AdminPolicy` rows of
+  `EndpointAuthorizationTests.Audiences` (24 today, 27 after Tasks 1, 6 and 7), so the two lists cannot drift apart.
 - **What is walked:** the method's return type, through `Task<>`, tuples, lists, dictionaries' values and nested records and classes of
   Meshstead's assemblies. Side-effect types are skipped (`IStorageAction<>`, `IMartenOp`, `OutgoingMessages`, messages cascaded from a tuple
-  after the first element). An `IResult` cannot be walked: those routes are listed by name (`AgentPlatformPromptEndpoint.Get`,
+  after the first element). An `IResult` cannot be walked: those methods are listed by name (`AgentPlatformPromptEndpoint.Get`,
   `UpdateAgentEndpoint.Put`, the two `ReturnTypeTests` already allows), with "its own tests pin its body".
-- **The rule:** no property named (case-insensitive) `Title`, `Text`, `Body`, `Note`, `Instruction`, `Schedule`, `Cron`, `Once`, `Check`,
-  `Script`, `FileName`, `Path`, `Messages` or `Turns`.
+- **The rule:** no property named (case-insensitive) `Title`, `Text`, `Body`, `Note`, `Instruction`, `Cron`, `Once`, `Check`, `Script`,
+  `Reason`, `FileName`, `Path`, `Messages` or `Turns`. (`Schedule` is allowed: the admin job row carries the schedule in words, decision 5
+  as revised; `Reason` is listed because the owner's row carries a stored sentence under that name.)
 - **The allowlist:** `(type, property, reason)`, exact both ways (an entry that no longer matches fails, as `ReturnTypeTests.Allowed`
   does). Expected entries, each to be confirmed by reading the type: `SoulTemplate.Title` (a template shipped with the product,
   `Web/Admin/SoulTemplates.cs:8`). Anything else found is either removed from the answer or listed with its reason in the PR for review.
 
-- [ ] **Step 1: Write the test.** On `origin/dev` after Tasks 2, 3, 6 and 7 it must pass with the allowlist; check it is not vacuous by
+- [ ] **Step 1: Write the test.** On `origin/dev` after Tasks 3 and 7 it must pass with the allowlist; check it is not vacuous by
   temporarily putting `Messages` back on `AdminThreadRow`.
 - [ ] **Step 2: Run** `*AdminAnswer*`, then the full Web suite → PASS.
-- [ ] **Step 3: Mutation proofs:** add `int Messages` to `AdminThreadRow` → red; add `string Schedule` to `AdminJobRow` → red; give
-  `OrgAuditRow` a nested record with a `Text` property → red (the walk goes into nested types); resolve no routes → the vacuity check red;
-  leave a stale allowlist entry → red.
-- [ ] **Step 4: Commit** `test(admin): no admin answer carries a title, text, schedule or per-chat count`
+- [ ] **Step 3: Mutation proofs:** add `int Messages` to `AdminThreadRow` → red; add `string Instruction` to `AdminJobRow` → red; add
+  `string? Reason` to `AdminJobLast` → red (the walk goes into nested types); find no methods → the vacuity check red; leave a stale
+  allowlist entry → red.
+- [ ] **Step 4: Commit** `test(admin): no admin answer carries a title, text, a job's content or a per-chat count`
 
-**Shapes:** none (reflection over the built app, as `EndpointAuthorizationTests` and `ReturnTypeTests` read it).
+**Shapes:** none (reflection over the compiled assembly, as `ReturnTypeTests` reads it).
 
 **Delete:** nothing.
 
@@ -556,32 +613,36 @@ Spec §4.3, last row. After this task a field like the ones Tasks 2 and 3 remove
 | Where | Text |
 |---|---|
 | `Job.PausedWhy`, shown on the owner's Jobs page | Paused by an admin. |
-| Notice in the owner's Briefs & alerts chat | An admin paused {name}. It won't run until it's resumed, which can be done on the Jobs page. |
+| Notice in the owner's Briefs & alerts chat, a repeating job | An admin paused {name}. It won't run until it's resumed, which can be done on the Jobs page. |
+| Notice in the owner's Briefs & alerts chat, a one-time job | An admin paused {name}. It can be resumed on the Jobs page. If its time passes while it is paused, it won't run; a new one can be made instead. |
 | Usage page, Jobs card title | Jobs |
-| Usage page, Jobs card description | Every job in the organization: whose it is, its agent, whether it is on, how often it runs and the tokens it used today. What a job does and when it runs stay with its owner. Pausing a job tells its owner, who can turn it back on. To stop every job, use the switch above. |
-| Columns | Owner · Agent · State · Runs a day · Tokens today |
-| State badge | On · Paused · Done |
+| Usage page, Jobs card description | Every job in the organization: whose it is, its agent, when it runs and how its last run went, and the tokens it used today. What a job does stays with its owner. Pausing a job tells its owner, who can turn it back on. To stop every job, use the switch above. |
+| Columns | Owner · Agent · State · Schedule · Next run · Last run · Tokens today |
+| State badge, next-run and last-run words | As the owner's Jobs page words them (`JobCard.vue:42-74`, moved to `jobWords.ts`) |
 | Button, and its label for screen readers | Pause · "Pause this job of {owner}" |
 | Toast after a pause | Paused. Its owner has been told. |
 | Toast after a pause of the admin's own job | Paused. |
+| Toast after a 409 | It couldn't be paused just now: it may have just started a run, or already be paused. The list now shows where it stands. |
+| Toast after a 404 | That job is no longer there. The list has been updated. |
 | Empty state | No jobs yet. / When someone sets up a scheduled job, it is listed here. |
 | Read failure | The jobs could not be loaded. [Try again] |
 | Admin's room chat line | Started {date}, {time} |
 
 ## Tests to run
 
-- Per task: the classes named in its Step 2 and Step 4, then the **full Web suite** before every commit. Core for Task 6. The web app
+- Per task: the classes named in its Step 2 and Step 4, then the **full Web suite** before every commit. The web app
   (`pnpm test && pnpm typecheck`) for Tasks 2, 6 and 7.
 - Always through `remote-test.sh` on APPSVR2, in the foreground. One run at a time per worktree; never start a second copy while one
   is going (check with `ps` before starting, as the "subagents run foreground only" note warns).
 - Codegen (`codegen write`, then `codegen test`) on a scratch copy after Tasks 1 to 7, both exit 0.
-- A reviewer re-runs every mutation of Tasks 3, 5, 6 and 7 on the reviewer's own copy.
+- A reviewer re-runs every mutation of Tasks 5 and 7 on the reviewer's own copy (T3), and samples the others.
 
 ## Deferred (not this slice)
 
 - A web screen for the org audit and the room audit. Both are read routes only.
 - Decision 11 (remove `GuestsSeeEarlierFiles`): slice 3. Decision 13 (agent tagging on by default): slice 4.
-- The tag rules screen and admin's job view of room jobs (slice 5 changes `Job`; the figures read gains readers then).
+- The tag rules screen, and the admin's view of room jobs (slice 5 changes `Job`).
+- Groups (spec §7): no slice; new slices take lists of people rather than hard-coding them.
 - Hub delta's one-second membership cache (spec §1.3, accepted in code).
 
 ## What can we delete?
@@ -590,25 +651,23 @@ Spec §4.3, last row. After this task a field like the ones Tasks 2 and 3 remove
 - `ThreadDeletionRow`, `ThreadDeletion.Messages` and `.Turns`, two count queries per deleted chat, and the last `CountMessagesAsync` (Task 3).
 - `HiddenSkills`, `HiddenSkillsRow`, `SkillStore.Counted`, and the `AuthorNames` load on the skills list (Task 4).
 - `RoomChats.vue`'s `people` prop.
-- Not added: a stored handle field and its backfill, a run table for "runs per day", a delete or edit for admins, a second pause type.
+- Not added: a handle for jobs, a projection or an index for the admin read, a runs-per-day figure, a second schedule formatter, a run
+  table, a delete or edit for admins, a second pause type.
 
 ## Decided in this plan (default; Jeff can override)
 
-1. **The handle is a one-way hash of the job's random id,** not a stored random value. To an admin it is random: the id it is made
-   from is random and never shown to them. Nothing is stored, so existing jobs need no backfill. The cost is that the pause route
-   finds a job by scanning the org's job ids. The alternative, a stored `Guid` set at create, needs a nullable field and a one-time
-   backfill of every job made before it.
-2. **Runs per day is a week's runs over seven,** so 288 for every five minutes and 0.1 for weekly. A count for the next 24 hours would
-   show the day a weekly job runs.
-3. **The job table is on the Usage page,** under the switch: one place for what is spending tokens and how to stop it.
-4. **Most tokens today first,** so a runaway job is at the top.
-5. **One `OrgAudit` document with one read route,** shaped as the room audit, ids only, no web screen yet.
-6. **`ThreadDeletion` keeps no counts** (Task 3), because nothing reads them after the list goes.
-7. **An admin pausing their own job posts no notice** (as an admin taking back their own standing rule tells nobody).
-8. **A pause leaves a run under way to finish,** as an owner's pause does. The switch is the hard stop, and the card says so.
-9. **All six turn-scoped hub sends go to the audience** (Task 5), not only failure detail and tool activity, so a person added mid-turn
+1. **The job table is on the Usage page,** under the switch: one place for what is spending tokens and how to stop it.
+2. **Most tokens today first,** so a runaway job is at the top.
+3. **One `OrgAudit` document with one read route,** shaped as the room audit, ids only, no web screen yet.
+4. **`ThreadDeletion` keeps no counts** (Task 3), because nothing reads them after the list goes.
+5. **An admin pausing their own job posts no notice** (as an admin taking back their own standing rule tells nobody).
+6. **A pause leaves a started run to finish,** as an owner's pause does. The switch is the hard stop, and the card says so.
+7. **All six turn-scoped hub sends go to the audience** (Task 5), not only failure detail and tool activity, so a person added mid-turn
    never sees a bubble for a turn that was not speaking to them.
-10. **Accepted, from decision 5:** an owner can resume an admin's pause at once. An admin's pause is a signal and a brake, not a hold.
+
+**Owner rulings this plan applies:** decision 5 as revised 2026-11-17 (operating facts, not content); R1 (the admin role in the app is
+the threat model; the plain job id); R2 (a paused one-time job whose time passes is not resumed; the notice says so); R3 (the operator
+statement and the groups paragraph in the spec); and, from decision 5, that an owner can resume an admin's pause at once.
 
 ## Questions for the owner
 
@@ -616,14 +675,30 @@ None open.
 
 ## Risk, and what was not verified
 
-The risk is low and sits in three places. Task 6 depends on Marten turning a member-init `Select` into SQL; if it does not, the job's
-name and instruction would be read into the server for an admin's request (never sent), and `the_admin_job_read_selects_only_the_figures`
-is written to catch exactly that before merge. Task 7 adds a handler that writes into the owner's Briefs chat under its lock; it reuses
-`JobScene.LoadAsync` and `JobFailures.Post` unchanged, and its retry and stored-notice check mirror `JobRunEndedHandler`. Task 3 removes
-two stored fields. Not verified, because no code was built or run for this plan: that Marten 9.59.0 translates the member-init projection
-into a class (the troubleshooting-linq skill says member-only projections are built in SQL; the class form was not run); that
-Wolverine.HTTP 6.64.0 accepts a three-element side-effect tuple under `[EmptyResponse]` (the repo has two-element ones,
-`SetRoomPeople.cs:77`); that old `ThreadDeletion` rows with the two removed keys load (System.Text.Json's default, not run here); and
-that Task 8 can resolve each admin route's method from endpoint metadata. The web client was read only where it shows a changed row
-(`RoomChats.vue`, `UsagePage.vue`, `JobCard.vue`, `jobsApi.ts`); a grep found no other consumer of the changed answers. Hindsight was
-not searched before naming the tests: its tools were not available in the session that wrote this plan.
+The risk is low and sits in two places. Task 7 adds a route that pauses another person's job and a handler that writes into the
+owner's Briefs chat under its lock; it reuses `JobChanges.Pause`, `JobScene.LoadAsync` and `JobFailures.Post` unchanged, its retry and
+stored-notice check mirror `JobRunEndedHandler`, and the job ids now on an admin's screen are covered by the restated owner-route and
+tool tests. Task 3 removes two stored fields. The job view shows a job's schedule, next run and outcome to admins and none of its
+content; a one-time job's date is therefore visible to admins, which is accepted. Not verified, because no code was built or run for
+this plan: that Wolverine.HTTP 6.64.0 accepts a three-element side-effect tuple under `[EmptyResponse]` (the repo has two-element ones,
+`SetRoomPeople.cs:77`), and that old `ThreadDeletion` rows with the two removed keys load (System.Text.Json's default, not run here).
+The web client was read only where it shows a changed row (`RoomChats.vue`, `UsagePage.vue`, `JobCard.vue`, `jobsApi.ts`) and where
+a hub message lands (`chat/store.ts`, for Task 5's check); a grep found no other consumer of the changed answers. Hindsight was not
+searched before naming the tests: its tools were not available in the sessions that wrote this plan.
+
+## What changed in revision 2
+
+- **Threat model (R1):** stated at the top. Removed: the figures-only SQL projection and its test, the `Job.OrgId` index and its
+  `IndexUsageTests` row, the one-way handle and its scan, and the "not in a log line" binding (job messages already tag spans with
+  `job.id`, `Program.cs:314`). The admin rows and the pause use the plain job id; Task 7 audits every route that takes one and restates
+  the 404 test for an admin who owns jobs. Task 6 is now Sonnet. T3 review is for Tasks 5 and 7 only.
+- **Decision 5, revised by the owner 2026-11-17:** the admin row shows the schedule in words, next run and last run (outcome and
+  lateness) in place of runs per day, built from the owner page's own row (`JobRowView.Of`) and words (`jobWords.ts`). Runs per day is gone.
+- **R2:** the one-time notice wording, its test row, and the accepted `TimePassed` row.
+- **Order:** 1 → 6 → 7 and 2 → 3, with 8 last; 4 and 5 run alongside anything.
+- **Citations:** `JobChanges.cs` lines corrected (`:14-22`, `:28-41`, `:16`); what happens to a run under way, by where it is.
+- **Tests added:** a pause that loses the version check; a pause when the owner has left their private chat; failed-pause web rows and copy.
+- **Task 8** finds admin methods by reflection, as `ReturnTypeTests` does, not through endpoint metadata.
+- **Task 1:** `OrgAudit.Handle` is `JobId`, with the rule that later kinds add no more nullable columns.
+- **Task 5:** a web check for a reply whose turn a late joiner never saw start.
+- **Spec:** §0 and §3.1 invariant 8, §3.7's table and id line, §3.10 example 1, §4.3, §6, §7 item 10 and the groups paragraph, §8 decision 5.

@@ -59,8 +59,8 @@ because it was never in the model's context. There is no "the model is told to s
    room, once the chat has read outside content, "always" and yolo do not cover an address the agent wrote itself.
 7. **Existence.** Someone who may not read a thing gets the same answer as if it did not exist. One stated exception:
    a name that is already taken in a place the person may write to.
-8. **Floors.** Admins operate without reading: they see org-level totals and, per job, who and how much; they can
-   pause. Nobody reads a secret back.
+8. **Floors.** Admins operate without reading: they see org-level totals and, per job, its operating facts (who,
+   when, how it went, how much) and never its content; they can pause. Nobody reads a secret back.
 
 **Fixed floors, not dials:** invariants 2, 3 and 7 (other people's privacy), invariant 6 in shared rooms (other
 people's words; no yolo or "always" passes it), and invariant 8. Everything else is the owner's own risk and is a
@@ -370,8 +370,10 @@ labels at the exit.
    is covered by "allow for this reply" for that one site, and by nothing stored.
 7. **Existence.** A read that finds nothing the caller may read answers exactly as an empty read. Exception: a name
    already taken in a place the caller may write to.
-8. **Floors.** An admin route returns no title, text, file name or schedule, and no count per chat, per room or per
-   person's private room.
+8. **Floors.** An admin route returns no title, text or file name, none of a job's content, and no count per chat, per
+   room or per person's private room. A job's schedule in words, next run and last outcome are operating facts, not
+   content (decision 5, revised). The floors bind the admin role in the app; a person with host or database access
+   can read everything, because nothing is encrypted at rest and there are no separate keys.
 
 ### 3.2 How every feature maps
 
@@ -563,9 +565,9 @@ A room that is archived pauses its jobs. A room that is deleted deletes them.
 
 | An admin sees, per job | An admin never sees | An admin can |
 |---|---|---|
-| Owner, agent, state, runs per day, tokens | Name, schedule, instruction, check, output, which chat | Pause |
+| Owner, agent, state, the schedule in words (as the owner's Jobs page words it), next run, last run with its outcome and lateness (no error text), tokens today | Name, instruction, check, script, output, which chat | Pause |
 
-The row is named by a random handle, as standing rules are for an admin (`Web/Admin/AdminStandingApprovals.cs:11-20`).
+The row carries the job's id; every route that acts on a job by id answers only its owner (`Web/Jobs/JobGate.cs:33-40`).
 There is no delete. The owner is told "paused by an admin". The owner can resume at once, so an admin's pause does
 not hold against an unwilling owner; the org's switch for all jobs does (`Web/Admin/PutJobsPaused.cs:39-40`).
 
@@ -594,8 +596,8 @@ recalled memory joins the turn's read set. Forgetting is narrowing.
 
 ### 3.10 Worked examples
 
-**1. An admin pauses a member's runaway job.** The admin's list shows: owner A, the agent, running, 288 runs per
-day, 480,000 tokens today. No name, no schedule, no chat. The admin pauses it. A sees "paused by an admin" on the
+**1. An admin pauses a member's runaway job.** The admin's list shows: owner A, the agent, running, "every 5
+minutes", next run in two minutes, last run posted, 480,000 tokens today. No name, no instruction, no chat. The admin pauses it. A sees "paused by an admin" on the
 job. A may resume it; if A does and it is still a problem, the admin's remaining tool is the switch for all jobs.
 The admin never learned what it was for.
 
@@ -674,7 +676,7 @@ each inherited tag. No new label type.
 - **A leak test per store** for invariant 3: a turn that read something narrower writes to the store; without a
   granted card nothing is written.
 - **A guest test per kind** in section 3.6, including a turn that began before the guest joined and wrote after.
-- **An admin-route test:** no admin response type has a text, title, name, schedule or per-chat count field.
+- **An admin-route test:** no admin response type has a text, title, instruction, check or per-chat count field.
 
 **Fail closed.** A missing label reads as nobody (`VisibilityPolicy.cs:48-49`, `ExecuteToolHandler.cs:260-265`). A
 missing join time reads as "nothing earlier". An empty people list on a tag rule reads as nobody. An unclassified
@@ -776,7 +778,7 @@ and the tools' place refusal.
 - A new card type and endpoint for sharing. The `Label` type. A block-reason catalogue as a slice of its own.
 - The rule "no stored yes ever covers a send when others are listening". The owner's narrower limit replaces it.
 - A stored "always post this job's results to this room".
-- Delete, name and schedule in the admin job view.
+- Delete and name in the admin job view.
 - **The reclassify card in a turn that does not act for the item's author.**
 - **Removing a tag from a reply or any other derived thing.** Only the original is reclassified.
 - **A card for carrying a tagged item out of its chat.** It is refused; the way out is reclassification.
@@ -826,6 +828,15 @@ checks, and lose two special cases in slice 5 and three admin row types in slice
    or place; or handling that differs by category beyond two switches (which model provider may see it, how long it
    is kept, who is told when it is read). The third is the likely one for a company. The extension point is the tag
    rule: one more effect per tag. It is not built now.
+10. **The floors bind the admin role in the app, not the operator.** A person with host or database access can read
+    everything, because nothing is encrypted at rest and there are no separate keys. The admin job view shows a job's
+    schedule, next run and outcome and none of its content, so a one-time job's date is visible to admins; this is
+    accepted.
+
+**Groups (an extension point, not built).** A group is a named set of people; a department is a group, and groups
+nest only when a real org asks. The one place groups plug in is anywhere the code takes a list of people: room
+membership, a tag's visibility, agent access, admin scope. New slices must not hard-code person lists. A group is not
+a room.
 
 ---
 
@@ -840,7 +851,10 @@ checks, and lose two special cases in slice 5 and three admin row types in slice
 4. Two layers against injected sends: the prompt, and in shared rooms a structural limit on "always" and yolo for
    agent-written addresses after outside content was read in that chat. "Allow this reply" stays. Private chats are
    the owner's dial, and a "stays in its chat" tag does not change that.
-5. The admin job view: owner, agent, state, runs per day, tokens; pause only; the owner is told.
+5. The admin job view shows operating facts, not content: owner, agent, state, the schedule in words, next run, last
+   run with its outcome and lateness, tokens today; never name, instruction, check, script, output or chat. Pause
+   only; the owner is told "paused by an admin" and can resume at once. (Revised by the owner on 2026-11-17; it
+   first listed runs per day in place of the schedule, next run and last run.)
 6. Fix the admin breaches by reducing to org-level totals.
 7. S3: room jobs get readers and a home; the card sits in the room; the creator leaving pauses the job and the
    room's owner or an admin can take it over; "remind me" stays personal.
