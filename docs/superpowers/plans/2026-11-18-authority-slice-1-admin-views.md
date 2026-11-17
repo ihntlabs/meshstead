@@ -621,8 +621,7 @@ Starts after Tasks 3 and 7 have merged.
 | Columns | Owner · Agent · State · Schedule · Next run · Last run · Tokens today |
 | State badge, next-run and last-run words | As the owner's Jobs page words them (`JobCard.vue:42-74`, moved to `jobWords.ts`) |
 | Button, and its label for screen readers | Pause · "Pause this job of {owner}" |
-| Toast after a pause | Paused. Its owner has been told. |
-| Toast after a pause of the admin's own job | Paused. |
+| Toast after a pause (any job; whether its owner was told is the server's to know: not when the owner has left their private chat or it is archived; revised in review 1, F5) | Paused. |
 | Toast after a 409 | It couldn't be paused just now: it may have just started a run, or already be paused. The list now shows where it stands. |
 | Toast after a 404 | That job is no longer there. The list has been updated. |
 | Toast after any other failed pause (Task 7) | The server's own sentence, or, with none: It could not be paused. |

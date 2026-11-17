@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
+using Marten.Services;
 using Meshstead.Rooms;
 using Wolverine;
 using Wolverine.Tracking;
@@ -617,6 +618,83 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         await using var q = f.Query();
         var events = await q.Events.FetchStreamAsync(notice.ThreadId);
         events.Select(e => e.Data).OfType<MessagePosted>().Where(p => p.MessageId == notice.Id).ShouldHaveSingleItem();
+    }
+
+    /// <summary>The number of times the chat <paramref name="thread"/>'s own stream holds the post <paramref name="messageId"/>.</summary>
+    private async Task<int> PostsInStreamAsync(Guid thread, Guid messageId)
+    {
+        await using var q = f.Query();
+        return (await q.Events.FetchStreamAsync(thread)).Select(e => e.Data).OfType<MessagePosted>().Count(p => p.MessageId == messageId);
+    }
+
+    /// <summary>A job of member A's that the admin has paused, as the pause leaves it.</summary>
+    private static Job PausedByTheAdmin(SkillWorld w)
+    {
+        var job = JobTestData.Weekly(w);
+        job.State = JobState.Paused;
+        job.PausedBy = w.Admin;
+        job.PausedWhy = JobChanges.PausedByAdmin;
+        return job;
+    }
+
+    /// <summary>
+    /// Two handlings of one message at once (review 1, F1): the first is held at its commit, holding the Briefs chat's lock with its
+    /// notice not yet stored; the second is let go only once it waits on that lock. It must read whether the notice is stored under the
+    /// lock, so it finds the first one's notice and posts nothing: the chat's stream holds the post once. (Read before the lock, both
+    /// handlings find no notice and the post is appended twice.)
+    /// </summary>
+    [Fact]
+    public async Task two_handlings_of_one_notice_at_once_post_it_once()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA, "Briefs & alerts");
+        await ChangeRoomAsync(w.PrivateA, r => r.BriefsThreadId = thread);
+        var job = PausedByTheAdmin(w);
+        await f.InsertJobsAsync(job);
+        var message = new JobPausedByAdmin(job.Id, w.Admin, Saturday);
+        var noticeId = JobIds.AdminPauseNoticeId(job.Id, message.At);
+        var runtime = f.Host.GetRuntime();
+
+        var held = f.CommitFailure.HoldNextCommit(u => u.Streams().Any(st => st.Events.Any(e => e.Data is MessagePosted p && p.MessageId == noticeId)));
+        var first = new Wolverine.Runtime.MessageBus(runtime).InvokeAsync(message);
+        await held.Reached;
+        var second = new Wolverine.Runtime.MessageBus(runtime).InvokeAsync(message);
+        await f.UntilWaitingOnLockAsync("the second handling waiting on the Briefs chat's lock", orDone: second);
+        second.IsCompleted.ShouldBeFalse("control: the second handling reached the lock the first one holds");
+        held.Release();
+        await Task.WhenAll(first, second);
+
+        (await PostsInStreamAsync(thread, noticeId)).ShouldBe(1);
+    }
+
+    /// <summary>
+    /// The handler's retry (review 1, F2): with no Briefs chat yet, another writer makes the chat (a run's trigger, say) after the handler
+    /// read the room and before it commits. Its commit then loses the room's version check and is tried again from the top: the retry finds
+    /// the chat that won and posts the notice into it, once. Without the retry the message fails and the owner is never told.
+    /// </summary>
+    [Fact]
+    public async Task a_notice_that_loses_the_new_chat_to_another_writer_is_tried_again_and_posted_into_that_chat()
+    {
+        var w = await f.SkillWorldAsync();
+        f.ClockAt(Saturday);
+        var job = PausedByTheAdmin(w);
+        await f.InsertJobsAsync(job);
+        var message = new JobPausedByAdmin(job.Id, w.Admin, Saturday);
+        var noticeId = JobIds.AdminPauseNoticeId(job.Id, message.At);
+        (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldBeNull("control: no Briefs chat yet");
+
+        var held = f.CommitFailure.HoldNextCommit(u => u.Streams().Any(st => st.Events.Any(e => e.Data is MessagePosted p && p.MessageId == noticeId)));
+        var handling = new Wolverine.Runtime.MessageBus(f.Host.GetRuntime()).InvokeAsync(message);
+        await held.Reached;
+        var won = await f.StartThreadAsync(w.MemberA, w.PrivateA, "Briefs & alerts");
+        await ChangeRoomAsync(w.PrivateA, r => r.BriefsThreadId = won);
+        held.Release();
+        await handling;
+
+        (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldBe(won, "the chat the other writer made stays the Briefs chat");
+        (await PostsInStreamAsync(won, noticeId)).ShouldBe(1, "the retry posted the notice into the chat that won");
+        (await JobMessagesAsync()).ShouldHaveSingleItem().ThreadId.ShouldBe(won);
     }
 
     /// <summary>

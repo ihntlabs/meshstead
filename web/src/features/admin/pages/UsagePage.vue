@@ -13,7 +13,6 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Badge } from '@/shared/ui/badge'
 import { lastRunLine, nextRunLine, statePill } from '@/features/settings/jobWords'
-import { useSession } from '@/features/auth/store'
 import { type AdminJob, listAdminJobs, listAgents, listUsage, pauseAdminJob, type UsageRow } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
@@ -43,11 +42,12 @@ const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === i
 const nextRun = (j: AdminJob) => (j.state === 'on' ? nextRunLine(j, jobsPaused.value, Date.now(), false) : null) ?? '—'
 
 // Pause one job. No confirm: a pause only narrows, and its owner can undo it. Whatever the answer, the list is read again so the row
-// shows what is true now; a refusal is most likely a run claimed in the same moment, or a job already paused or gone.
-const session = useSession()
+// shows what is true now; a refusal is most likely a run claimed in the same moment, or a job already paused or gone. The success says
+// only "Paused.": whether the owner was told (not for the admin's own job, nor when the owner has left their private chat) is the
+// server's to know, not this page's.
 const pause = useMutation({
   mutationFn: (j: AdminJob) => pauseAdminJob(j.id),
-  onSuccess: (_data, j) => toast.success(j.owner === session.me?.personId ? 'Paused.' : 'Paused. Its owner has been told.'),
+  onSuccess: () => toast.success('Paused.'),
   onError: (e) => {
     if (e instanceof ApiError && e.status === 409) toast.error("It couldn't be paused just now: it may have just started a run, or already be paused. The list now shows where it stands.")
     else if (e instanceof ApiError && e.status === 404) toast.error('That job is no longer there. The list has been updated.')
@@ -126,7 +126,8 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
             </thead>
             <tbody>
               <tr v-for="j in jobs.data.value" :key="j.id" :data-job-row="j.id" class="border-b transition-colors hover:bg-muted/40">
-                <td class="px-2 py-2.5 font-semibold whitespace-nowrap">{{ j.ownerName }}</td>
+                <!-- A long name is cut short (all of it in the title), so the columns after it still fit at 1280 px. -->
+                <td class="px-2 py-2.5 font-semibold"><span data-owner class="block max-w-[5.5rem] truncate" :title="j.ownerName">{{ j.ownerName }}</span></td>
                 <td class="px-2 py-2.5">{{ agentName(j.agent) }}</td>
                 <td class="px-2 py-2.5"><Badge data-pill :variant="statePill(j.state, j.running).variant">{{ statePill(j.state, j.running).label }}</Badge></td>
                 <td class="px-2 py-2.5">{{ j.schedule }}</td>

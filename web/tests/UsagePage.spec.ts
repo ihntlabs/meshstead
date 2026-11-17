@@ -3,13 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
 import UsagePage from '@/features/admin/pages/UsagePage.vue'
-import { useSession } from '@/features/auth/store'
-import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
-
-// A signed-in admin's chat store connects its hub; these specs are about the page, so the hub is a stand-in.
-vi.mock('@/shared/realtime/hub', () => ({
-  createHub: vi.fn(() => ({ start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) })),
-}))
+import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 const jobRows = (jobsPaused: boolean) => ({ jobsPaused, dailyTokens: 100_000, jobs: [] })
 
@@ -46,8 +40,6 @@ async function mountPage(rows: unknown, jobsPaused = false, put: Route = { statu
   } satisfies Record<string, Route>)
   const pinia = createPinia()
   setActivePinia(pinia)
-  // The signed-in admin, who owns none of the jobs unless a row says so.
-  useSession().me = { personId: 'admin', displayName: 'Admin', role: 'Admin', orgName: 'Test Org' }
   const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, ...stub }
@@ -316,19 +308,43 @@ describe('UsagePage', () => {
     await pauseRow(wrapper, 'j2')
 
     expect(calls.filter((c) => c.startsWith('POST'))).toEqual(['POST /api/admin/jobs/j2/pause'])
-    expect(success).toHaveBeenCalledWith('Paused. Its owner has been told.')
+    expect(success).toHaveBeenCalledWith('Paused.')
     expect(calls.filter((c) => c === 'GET /api/admin/jobs')).toHaveLength(2)
   })
 
-  it('pausing the admin\'s own job says only that it is paused', async () => {
-    const success = vi.spyOn(toast, 'success').mockImplementation(() => '')
-    const { wrapper } = await mountPage([], false, { status: 204 }, [adminJob({ owner: 'admin', ownerName: 'Admin' })], {
-      'POST /api/admin/jobs/j1/pause': { status: 204 },
-    })
+  it('a pause that is under way disables the pause buttons until it is answered', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const { calls, release } = stubApiDeferred({
+      'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/jobs': { status: 200, body: jobRows(false) },
+      'GET /api/admin/jobs': { status: 200, body: [adminJob(), adminJob({ id: 'j2', ownerName: 'Member B' })] },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    }, 'POST /api/admin/jobs/j1/pause')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+    expect(wrapper.get('[data-job-row="j1"] [data-pause]').attributes('disabled')).toBeUndefined()
 
     await pauseRow(wrapper, 'j1')
+    expect(calls).toContain('POST /api/admin/jobs/j1/pause')
+    expect(wrapper.get('[data-job-row="j1"] [data-pause]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-job-row="j2"] [data-pause]').attributes('disabled')).toBeDefined()
 
-    expect(success).toHaveBeenCalledWith('Paused.')
+    release({ status: 204 })
+    for (let i = 0; i < 4; i++) await flush()
+    expect(wrapper.get('[data-job-row="j1"] [data-pause]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('a long owner name is cut short, with all of it in its title', async () => {
+    const long = 'Member B with a much longer display name than fits'
+    const { wrapper } = await mountPage([], false, { status: 204 }, [adminJob({ ownerName: long })])
+
+    const owner = wrapper.get('[data-job-row="j1"] [data-owner]')
+    expect(owner.attributes('title')).toBe(long)
+    expect(owner.classes()).toContain('truncate')
   })
 
   it('a paused or done job offers no pause', async () => {
