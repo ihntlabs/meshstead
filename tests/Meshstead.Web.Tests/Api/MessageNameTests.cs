@@ -1,4 +1,5 @@
 using System.Reflection;
+using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Turns;
 using Wolverine.Attributes;
@@ -19,11 +20,15 @@ public class MessageNameTests
     [InlineData(typeof(ResumeTurn), "meshstead.turn.resume.v1")]
     [InlineData(typeof(ExpireApproval), "meshstead.approval.expire.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.RoomPeopleChanged), "meshstead.room.people-changed.v1")]
-    [InlineData(typeof(Meshstead.Web.Chat.BroadcastMessage), "meshstead.chat.broadcast-message.v1")]
+    [InlineData(typeof(BroadcastMessage), "meshstead.chat.broadcast-message.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.EngagementChanged), "meshstead.thread.engagement-changed.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.LifecycleNotice), "meshstead.lifecycle.notice.v1")]
     [InlineData(typeof(Meshstead.Web.Chat.StandingApprovalTakenBackNotice), "meshstead.standing-approval.taken-back.v1")]
     [InlineData(typeof(SettleCheckpoint), "meshstead.turn.settle-checkpoint.v1")]
+    [InlineData(typeof(JobsTick), "meshstead.job.tick.v1")]
+    [InlineData(typeof(ClaimJob), "meshstead.job.claim.v1")]
+    [InlineData(typeof(RunJob), "meshstead.job.run.v1")]
+    [InlineData(typeof(JobRunEnded), "meshstead.job.run-ended.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.DeleteRoom), "meshstead.room.delete.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.DeleteThread), "meshstead.thread.delete.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.RoomArchived), "meshstead.room.archived.v1")]
@@ -68,11 +73,15 @@ public class MessageNameTests
         durable.ShouldContain(typeof(ResumeTurn));
         durable.ShouldContain(typeof(ExpireApproval));
         durable.ShouldContain(typeof(Meshstead.Web.Chat.RoomPeopleChanged));
-        durable.ShouldContain(typeof(Meshstead.Web.Chat.BroadcastMessage));
+        durable.ShouldContain(typeof(BroadcastMessage));
         durable.ShouldContain(typeof(Meshstead.Web.Chat.EngagementChanged));
         durable.ShouldNotContain(typeof(Meshstead.Web.Auth.OrgPersonRequirement));
 
         durable.ShouldContain(typeof(RunTurn));
+        durable.ShouldContain(typeof(JobsTick));
+        durable.ShouldContain(typeof(ClaimJob));
+        durable.ShouldContain(typeof(RunJob));
+        durable.ShouldContain(typeof(JobRunEnded));
 
         // RunTurn alone keeps its unversioned legacy name (run_turn_carries_its_legacy_name...); every other type is versioned.
         var missing = durable

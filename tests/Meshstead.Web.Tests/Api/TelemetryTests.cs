@@ -77,7 +77,7 @@ public class TelemetryTests(MeshsteadFixture f) : IAsyncLifetime
 
         // The person's message is also broadcast to open pages (BroadcastMessage, partitioned by thread, not a thread message).
         string[] expected = [typeof(RunTurn).ToMessageTypeName(), typeof(DecideNext).ToMessageTypeName(), typeof(ToolExecuted).ToMessageTypeName(),
-            typeof(Meshstead.Web.Chat.BroadcastMessage).ToMessageTypeName()];
+            typeof(BroadcastMessage).ToMessageTypeName()];
         // Both DecideNext steps: the reply comes from the second, so its span must be among those scanned.
         var decide = typeof(DecideNext).ToMessageTypeName();
         var spans = await recording.UntilAsync(

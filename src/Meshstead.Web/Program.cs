@@ -303,6 +303,9 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.ForMessagesOfType<IThreadMessage>().Audit(x => x.ThreadId);
     // Broadcasts carry their thread too (it partitions them), but are not thread messages: those would go to the turns queues.
     opts.Policies.ForMessagesOfType<BroadcastMessage>().Audit(x => x.ThreadId);
+    // A job's claim, run and end carry the job's id (job.id), so a run is found with the turn it started (which tags its own spans
+    // with the job: JobSpans). An opaque id, as thread.id is.
+    opts.Policies.ForMessagesOfType<IJobMessage>().Audit(x => x.JobId);
     // A failed attempt's span says the exception's type, not its message, which can hold a tool's result or a model's words.
     opts.Tracking.RecordExceptionsOnSpans = false;
     opts.MessagePartitioning
@@ -317,6 +320,24 @@ builder.Host.UseWolverine(opts =>
     // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
     // window. Their calls are sent to it by name, in the same outbox (ToolSends); nothing routes to it by type.
     opts.LocalQueue(ToolSends.LongQueue).UseDurableInbox().MaximumParallelMessages(8);
+
+    // Scheduled jobs (scheduling design §1). One static schedule sweeps the jobs every minute; the jobs keep their own next run, so a
+    // missed minute costs a minute and never ends a job. On the timer agent (its cadence is under TimerThreshold, and SkipWhileRunning
+    // implies it), which under Solo this node starts; SkipWhileRunning invokes each occurrence inline and skips any that comes due
+    // while one runs (skill wolverine-messaging-recurring-schedules, "Two execution paths"; WolverineFx 6.64.0's XML docs for
+    // RecurringMessage.SkipWhileRunning). Deploy note: this first schedule turns on CompareByHash deduplication and creates
+    // wolverine_recurring_messages and wolverine_deduplication_hashed.
+    opts.Schedules.ScheduleRecurring(JobRuns.TickSchedule, "* * * * *", occurrence => new JobsTick(occurrence)).SkipWhileRunning();
+    // The claims, runs and ends: durable, and off the turns partitions, so a busy chat holds up no job and a job holds up no chat. A
+    // manual trigger of the schedule publishes its tick here too. A cascade with no route goes nowhere (skill
+    // wolverine-messaging-scheduled-messages, "A scheduled message is a publish"): `describe-routing RunJob` names this queue.
+    opts.Publish(x =>
+    {
+        x.MessagesImplementing<IJobMessage>();
+        x.Message<JobsTick>();
+        x.ToLocalQueue(JobRuns.Queue);
+    });
+    opts.LocalQueue(JobRuns.Queue).UseDurableInbox().MaximumParallelMessages(4);
     // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a plain local
     // queue runs its messages side by side. So broadcasts are partitioned by thread: each of the 4 queues sorts what it gets
     // into 5 lanes by thread, and a lane runs one message at a time, so one thread's broadcasts go out in the order they were

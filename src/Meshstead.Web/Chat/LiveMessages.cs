@@ -11,13 +11,6 @@ namespace Meshstead.Web.Chat;
 // Every local queue is durable, so these are stored by name until handled: each carries a versioned alias, so renaming
 // or moving the type does not strand one already queued.
 
-/// <summary>
-/// Broadcast a stored person's message, after its transaction committed (cascaded through the outbox). <c>ThreadId</c> is the
-/// message's thread, which partitions the broadcasts; one queued before it was added has an empty one.
-/// </summary>
-[MessageIdentity("meshstead.chat.broadcast-message.v1")]
-public sealed record BroadcastMessage(Guid MessageId, Guid ThreadId);
-
 /// <summary>A thread's listening agents changed (engaged, sent away, idle, drift).</summary>
 [MessageIdentity("meshstead.thread.engagement-changed.v1")]
 public sealed record EngagementChanged(Guid ThreadId);

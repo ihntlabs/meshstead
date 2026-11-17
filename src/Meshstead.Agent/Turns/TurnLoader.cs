@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 
@@ -42,8 +43,8 @@ public static class TurnLoader
     /// <summary>
     /// Null when the turn has no record (nothing to do). Throws <see cref="TurnCannotRunException"/>,
     /// with a reason fit for <c>TurnFailed</c>, when the turn exists but can no longer run: its trigger,
-    /// room or agent is gone, the room is archived (<see cref="Approvals.RoomArchivedReason"/>), or the speaker or agent has
-    /// left the room.
+    /// room or agent is gone, the room is archived (<see cref="Approvals.RoomArchivedReason"/>), the speaker or agent has
+    /// left the room, or a job set it going and the org's jobs are paused (<see cref="JobRuns.PausedReason"/>).
     /// </summary>
     public static async Task<LoadedTurn?> LoadAsync(IDocumentStore store, IOrgSnapshotSource snapshots, Guid threadId, Guid turnId, CancellationToken ct)
     {
@@ -75,6 +76,11 @@ public static class TurnLoader
         }
         if (ctx.Turn.Value != turnId)
             throw new TurnCannotRunException("The turn does not belong to its trigger.");
+        // The org's switch stops a job's turn at its next step, as an archived room stops any turn. Asked of every job initiator
+        // (Initiators.ByJob), a malformed one included, so no initiator a job wrote can carry its turn past the switch.
+        var organization = await q.LoadAsync<Organization>(room.OrgId, ct);
+        if (organization is { JobsPaused: true } && Initiators.ByJob(ctx.InitiatedBy))
+            throw new TurnCannotRunException(JobRuns.PausedReason);
 
         var people = await q.Query<Person>().Where(p => p.OrgId == room.OrgId).ToListAsync(ct);
         var names = people.ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
@@ -96,7 +102,7 @@ public static class TurnLoader
             onTrigger = (await q.LoadManyAsync<TurnRecord>(ct, roomAgents.Select(a => TurnIds.ForTrigger(trigger.Id, a.Id).Value)))
                 .Where(r => r.ThreadId == threadId && r.TriggerMessageId == trigger.Id)
                 .ToDictionary(r => r.Agent, r => r.Status);
-        var orgName = (await q.LoadAsync<Organization>(room.OrgId, ct))?.Name ?? "";
+        var orgName = organization?.Name ?? "";
         return new LoadedTurn(record, ctx, trigger, agent, org, names, agentNames, timeZones)
         {
             OrgName = orgName,

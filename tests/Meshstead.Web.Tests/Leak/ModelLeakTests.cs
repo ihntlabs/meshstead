@@ -1,3 +1,5 @@
+using static Meshstead.Web.Tests.SkillTestData;
+
 namespace Meshstead.Web.Tests.Leak;
 
 /// <summary>Leak suite, model layer: what the model sees obeys the visibility rule for the whole audience.</summary>
@@ -80,5 +82,29 @@ public class ModelLeakTests(MeshsteadFixture f) : IAsyncLifetime
         call.Everything().ShouldNotContain(t => t.Contains("4242"));
         call.Everything().ShouldNotContain(t => t.Contains("Summarise the shared room."));
         (await f.ThreadEventsAsync(fam.GThread)).OfType<Meshstead.Rooms.TurnStarted>().ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// A job runs in its owner's private room, so it uses that room's skills and the agent's own, never a skill of a room it is not in
+    /// (skills design §4; moved here from skills Task 10). Its owner is a member of the shared room whose skill it must not see.
+    /// </summary>
+    [Fact]
+    public async Task a_room_skill_is_unseen_by_a_background_job_of_another_room()
+    {
+        // skill_view ticked, so the turn's head lists the skills it may use.
+        var w = await f.SkillWorldAsync(provider: "fake", tools: ["skill_view"]);
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "shared-room-steps", "the shared room's steps", description: "Marker: heron");
+        // Controls: the agent's own skill, and one of the owner's private room.
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "agent-steps", "the agent's steps", description: "Marker: otter");
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "own-room-steps", "the owner's steps", description: "Marker: badger",
+            privateTo: w.MemberA);
+        await f.InsertJobsAsync(JobTestData.Weekly(w));
+
+        await f.TickJobsAsync(JobTestData.MondayAt8NewYork.AddSeconds(5));
+
+        var call = f.Model.Calls.ShouldHaveSingleItem();
+        call.Everything().ShouldContain(t => t.Contains("agent-steps") && t.Contains("Marker: otter"));
+        call.Everything().ShouldContain(t => t.Contains("own-room-steps") && t.Contains("Marker: badger"));
+        call.Everything().ShouldNotContain(t => t.Contains("shared-room-steps") || t.Contains("Marker: heron"));
     }
 }
