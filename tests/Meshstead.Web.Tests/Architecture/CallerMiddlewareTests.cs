@@ -263,6 +263,11 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "PUT /api/agents/{id}",                            // UpdateAgentEndpoint
         "PUT /api/org/tag-rules",                          // PutTagRulesEndpoint
         "PUT /api/rooms/{roomId}/people",                  // SetRoomPeopleEndpoint
+
+        // Task 1.3, Auth/Setup (every endpoint file in Meshstead.Web/Auth and Meshstead.Web/Setup): the files' routes by intent. Only
+        // GET /api/me is signed in. The other seven are [AllowAnonymous] (sign-out, the two passkey sign-in and two registration routes,
+        // the setup and its status): nobody is signed in to load, so they take no caller and the middleware is on none of them.
+        "GET /api/me",                                     // MeEndpoint
     ];
 
     private sealed record Mapped(HttpChain Chain, bool AnonymousByMetadata)
