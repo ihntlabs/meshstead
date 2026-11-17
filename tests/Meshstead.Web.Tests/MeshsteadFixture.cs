@@ -42,6 +42,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public SaveGate<Meshstead.Rooms.Room> RoomGate { get; } = new();
     /// <summary>Holds two skill saves so that they collide. Disarmed unless a test arms it.</summary>
     public SaveGate<Meshstead.Skills.Skill> SkillGate { get; } = new();
+    /// <summary>Holds two job saves so that they collide (two claims of one job, say). Disarmed unless a test arms it.</summary>
+    public SaveGate<Meshstead.Jobs.Job> JobSaveGate { get; } = new();
     /// <summary>Fails one matching commit, once (see <see cref="CommitFailure"/>). Disarmed unless a test arms it.</summary>
     public CommitFailure CommitFailure { get; } = new();
     /// <summary>Fails one provider lookup or prompt read of a turn, as a database blip would. Disarmed unless a test arms it.</summary>
@@ -130,7 +132,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 foreach (var tool in Tools.All) services.AddSingleton(tool);
                 services.AddScoped<TestTools.ScopeProbe>();
                 services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(Secrets);
-                services.ConfigureMarten(o => { o.Listeners.Add(ListGate); o.Listeners.Add(RoomGate); o.Listeners.Add(SkillGate); o.Listeners.Add(CommitFailure); });
+                services.ConfigureMarten(o => { o.Listeners.Add(ListGate); o.Listeners.Add(RoomGate); o.Listeners.Add(SkillGate); o.Listeners.Add(JobSaveGate); o.Listeners.Add(CommitFailure); });
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
                 services.AddSingleton<ISandboxClient>(Sandbox);
@@ -147,7 +149,16 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                     .AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
             });
         });
+        await PauseTheJobsTickAsync();
     }
+
+    /// <summary>
+    /// The jobs tick runs every minute on real time; a test sweeps the jobs itself, by invoking <see cref="Meshstead.Jobs.JobsTick"/>
+    /// under <see cref="Clock"/>, so the schedule is paused. Asked again after each reset wipes Wolverine's storage, which holds the
+    /// pause's mark; the call is idempotent.
+    /// </summary>
+    private Task PauseTheJobsTickAsync() =>
+        Host.Services.GetRequiredService<Wolverine.Runtime.Recurring.IRecurringScheduleControl>().PauseAsync(Meshstead.Jobs.JobRuns.TickSchedule);
 
     /// <summary>The longest <see cref="ResetAsync"/> waits for work an earlier test left running to finish.</summary>
     private static readonly TimeSpan SettleTimeout = TimeSpan.FromSeconds(30);
@@ -202,6 +213,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         ListGate.Disarm();
         RoomGate.Disarm();
         SkillGate.Disarm();
+        JobSaveGate.Disarm();
         CommitFailure.Disarm();
         Blips.Reset();
         Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = new ToolSettings().MaxResultChars;
@@ -253,6 +265,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         // And Wolverine's persisted envelopes: a watchdog or backstop scheduled by an earlier test must not
         // come due inside a later test's tracked session.
         await Host.GetRuntime().Storage.Admin.ClearAllAsync();
+        await PauseTheJobsTickAsync();
 
         await using var scope = Host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IdentityDb>();

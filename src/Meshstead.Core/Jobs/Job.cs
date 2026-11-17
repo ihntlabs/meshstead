@@ -20,8 +20,12 @@ public static class JobOutcomes
 /// The overlap lock and the run lease: set when a tick claims the job, cleared when the run ends. <paramref name="RunId"/> is
 /// <see cref="JobIds.RunId"/> (or <see cref="JobIds.ManualRunId"/>); <paramref name="DueAt"/> is the time the run was due for, which a
 /// one-shot's retries keep; <paramref name="SeenDigest"/> is the check's output hash, held until the run is accepted.
+/// <paramref name="ClaimedAt"/> moves on with every lease; <paramref name="ClaimedFirstAt"/> is when this run was claimed and never
+/// moves, so a run's age is counted from it (a job claimed late keeps its old due time). Null on a run stored before it was kept, whose
+/// age is then counted from <paramref name="DueAt"/>.
 /// </summary>
-public sealed record JobRun(Guid RunId, DateTimeOffset DueAt, DateTimeOffset ClaimedAt, Guid? TurnId, string? SeenDigest);
+public sealed record JobRun(Guid RunId, DateTimeOffset DueAt, DateTimeOffset ClaimedAt, Guid? TurnId, string? SeenDigest,
+    DateTimeOffset? ClaimedFirstAt = null);
 
 /// <summary>The last run's result. <paramref name="Error"/> is a fixed sentence from code, never text from a page or a model.</summary>
 public sealed record JobLast(DateTimeOffset DueAt, DateTimeOffset RanAt, string Outcome, Guid? MessageId, string? Error);

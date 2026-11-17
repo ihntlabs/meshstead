@@ -44,7 +44,8 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_job_round_trips_every_field()
     {
         var id = Guid.Parse("c0000000-0000-0000-0000-000000000001");
-        var run = new JobRun(Guid.Parse("c0000000-0000-0000-0000-000000000002"), Now.AddMinutes(-3), Now, Guid.Parse("c0000000-0000-0000-0000-000000000003"), "abc123");
+        var run = new JobRun(Guid.Parse("c0000000-0000-0000-0000-000000000002"), Now.AddMinutes(-3), Now, Guid.Parse("c0000000-0000-0000-0000-000000000003"), "abc123",
+            ClaimedFirstAt: Now.AddMinutes(-2));
         var job = new Job
         {
             Id = id, OrgId = Org, Owner = Owner, Agent = "helper", Name = "Price page",

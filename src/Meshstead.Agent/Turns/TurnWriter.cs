@@ -1,5 +1,6 @@
 using Marten;
 using JasperFx.Events;
+using Meshstead.Jobs;
 using Meshstead.Rooms;
 using Meshstead.Messages;
 using Microsoft.Extensions.DependencyInjection;
@@ -84,8 +85,12 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             var before = stream.Aggregate;
             await write(new TurnWrite(stream, record, outbox));
             // A turn that ended may have changed its workspace: its files are measured once it is over.
-            foreach (var ended in Settled(stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList()))
+            var settled = Settled(stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList());
+            foreach (var ended in settled)
                 await outbox.PublishAsync(new SettleCheckpoint(threadId, ended));
+            // A job's turn that ended tells its job, in the same commit, so the run's end is never lost between the two.
+            foreach (var ended in await JobRunsEndedAsync(session, record, stream.Events.Select(e => e.Data).ToList(), settled, ct))
+                await outbox.PublishAsync(ended);
             if (NextInLine(before, stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList()) is { } next)
             {
                 if (next.Resume) await outbox.PublishAsync(new ResumeTurn(threadId, next.TurnId));
@@ -104,6 +109,42 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
     /// </summary>
     internal static IReadOnlyList<Guid> Settled(IReadOnlyList<ITurnEvent> appended) =>
         appended.Where(e => e is TurnCompleted or TurnFailed or TurnPassed).Select(e => e.TurnId).Distinct().ToList();
+
+    /// <summary>
+    /// A <see cref="JobRunEnded"/> for each of <paramref name="settled"/> that a job set going: its stored
+    /// <see cref="TurnRecord.InitiatedBy"/> names the job (<see cref="Initiators.JobOf"/>, the id the end is addressed to; a malformed
+    /// job initiator names no job to tell, and only a run's own turn is ever acted on). The records are <paramref name="guarded"/>, the
+    /// one this write read under the lock, and one batched read for any other (an interrupted turn closed by another's claim). How the
+    /// turn ended is read from the event this write appended for it: <see cref="TurnCompleted"/> posted its reply (the appended
+    /// <see cref="MessagePosted"/> of that turn is the run's message), <see cref="TurnPassed"/> is a job's <c>[SILENT]</c> (a job's
+    /// turn is a named one, and a named turn passes no other way: DecideNextHandler), and <see cref="TurnFailed"/> failed.
+    /// </summary>
+    private static async Task<IReadOnlyList<JobRunEnded>> JobRunsEndedAsync(IDocumentSession session, TurnRecord? guarded,
+        IReadOnlyList<object> appended, IReadOnlyList<Guid> settled, CancellationToken ct)
+    {
+        if (settled.Count == 0) return [];
+        var records = new Dictionary<Guid, TurnRecord>();
+        if (guarded is not null && settled.Contains(guarded.Id)) records[guarded.Id] = guarded;
+        var others = settled.Where(t => !records.ContainsKey(t)).ToList();
+        if (others.Count > 0)
+            foreach (var r in await session.LoadManyAsync<TurnRecord>(ct, others))
+                records[r.Id] = r;
+
+        var ends = new List<JobRunEnded>();
+        foreach (var turn in settled)
+        {
+            if (!records.TryGetValue(turn, out var r) || Initiators.JobOf(r.InitiatedBy) is not { } job) continue;
+            var ending = appended.OfType<ITurnEvent>().Last(e => e.TurnId == turn && e is TurnCompleted or TurnFailed or TurnPassed) switch
+            {
+                TurnCompleted => JobEndings.Completed,
+                TurnPassed => JobEndings.Silent,
+                _ => JobEndings.Failed,
+            };
+            var reply = appended.OfType<MessagePosted>().LastOrDefault(m => m.TurnId == turn && m.AuthorKind == AuthorKind.Agent);
+            ends.Add(new JobRunEnded(job, turn, ending, ending == JobEndings.Completed ? reply?.MessageId : null));
+        }
+        return ends;
+    }
 
     /// <summary>
     /// The waiting turn to hand the thread to after <paramref name="appended"/>, or null. Decided from the

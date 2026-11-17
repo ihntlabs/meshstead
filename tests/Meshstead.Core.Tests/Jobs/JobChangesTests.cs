@@ -122,6 +122,7 @@ public class JobChangesTests
         job.Run.RunId.ShouldNotBe(JobIds.RunId(job, Now, 0));
         job.Run.DueAt.ShouldBe(Now);
         job.Run.ClaimedAt.ShouldBe(Now);
+        job.Run.ClaimedFirstAt.ShouldBe(Now);
         job.Run.TurnId.ShouldBeNull();
         job.NextRunAt.ShouldBe(Utc(2026, 3, 9, 12));
         job.State.ShouldBe(JobState.On);

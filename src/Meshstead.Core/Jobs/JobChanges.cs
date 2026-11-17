@@ -48,7 +48,7 @@ public static class JobChanges
         if (job.State == JobState.Paused) return (null, "Resume it first.");
         if (job.State == JobState.Done) return (null, "That job has already run. Make a new one to run it again.");
 
-        job.Run = new JobRun(JobIds.ManualRunId(job, now), DueAt: now, ClaimedAt: now, TurnId: null, SeenDigest: null);
+        job.Run = new JobRun(JobIds.ManualRunId(job, now), DueAt: now, ClaimedAt: now, TurnId: null, SeenDigest: null, ClaimedFirstAt: now);
         return (job, null);
     }
 }
