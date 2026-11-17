@@ -26,9 +26,10 @@ public interface IConversationReader
         TurnId? liveTurn = null);
 
     /// <summary>
-    /// The messages with these ids that the whole <paramref name="audience"/> may see, as <see cref="ReadAsync"/> decides each one
-    /// (<see cref="VisibilityPolicy.UsableFor"/>), of this org and of a chat that is not deleted (a closed chat is gone to everyone, its
-    /// messages with it). In no order; an id of nothing, or of a message the audience may not see, is left out.
+    /// The messages with these ids that the whole <paramref name="audience"/> may read in their chat now: of this org, of a chat that is
+    /// not deleted (a closed chat is gone to everyone, its messages with it), of a room the whole audience is in now (the gate every
+    /// history read sits behind), and usable by them as <see cref="ReadAsync"/> decides each one (<see cref="VisibilityPolicy.UsableFor"/>).
+    /// In no order; an id of nothing, or of a message the audience may not read, is left out.
     /// </summary>
     Task<IReadOnlyList<MessageRecord>> ReadByIdsAsync(IReadOnlyCollection<Guid> messageIds, IReadOnlySet<PersonId> audience, OrgSnapshot org,
         CancellationToken ct);

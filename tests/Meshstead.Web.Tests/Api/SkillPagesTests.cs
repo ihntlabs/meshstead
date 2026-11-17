@@ -182,6 +182,30 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task an_admin_is_counted_what_a_tag_rule_hides_in_a_room_they_are_in()
+    {
+        var w = await f.SkillWorldAsync();
+        // The admin's own room, with member A; a rule shows "secret" to member A alone.
+        var adminsRoom = await f.CreateSharedRoomAsync(w.Admin, "Admin's room", [w.MemberA], [Agent]);
+        await f.TagRuleAsync(w.Admin, "secret", w.MemberA);
+        await f.SeedSkillAsync(w.Org, Agent, ReachOf(adminsRoom), "hush-steps", "1. Hush.", description: "quiet lantern", tags: ["secret"]);
+        await f.SeedSkillAsync(w.Org, Agent, ReachOf(adminsRoom), "open-steps", "1. Open.");
+
+        var list = await GetAsync(w.Admin, $"/api/agents/{Agent}/skills");
+
+        // Decided (Task 8 review 1, M1): an admin is told how many a room holds that they may not see, in a room they are in as well.
+        Names(list.Json.GetProperty("skills")).ShouldBe(["open-steps"]);
+        list.Json.GetProperty("hidden").EnumerateArray().Select(h => (h.GetProperty("roomId").GetGuid(), h.GetProperty("count").GetInt32()))
+            .ShouldBe([(adminsRoom, 1)]);
+        list.Body.ShouldNotContain("hush-steps");
+        list.Body.ShouldNotContain("quiet lantern");
+        // A member off the rule in the same room is told nothing of it.
+        var b = await f.CreateSharedRoomAsync(w.Admin, "B's room", [w.MemberB], [Agent]);
+        await f.SeedSkillAsync(w.Org, Agent, ReachOf(b), "b-hush-steps", "1. Hush.", tags: ["secret"]);
+        (await ListAsync(w.MemberB)).GetProperty("hidden").GetArrayLength().ShouldBe(0);
+    }
+
+    [Fact]
     public async Task an_agent_of_another_org_and_an_agent_that_does_not_exist_read_alike()
     {
         var w = await f.SkillWorldAsync();
@@ -479,6 +503,41 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         (await OkAsync(w.MemberB, $"/api/threads/{thread}/skill-changes")).GetArrayLength().ShouldBe(1, "control: a member of the room is shown it");
     }
 
+    [Fact]
+    public async Task a_removed_skill_is_listed_only_to_whoever_would_see_it_live()
+    {
+        var w = await f.SkillWorldAsync();
+        // Behind a tag rule: a skill of the shared room that a rule shows to member A alone, changed in a turn of the room's chat, removed.
+        await f.TagRuleAsync(w.Admin, "secret", w.MemberA);
+        var thread = await f.StartThreadAsync(w.MemberA, w.Shared);
+        var hushed = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "hush-steps", "1. Hush.", tags: ["secret"]);
+        var inTurn = await f.SeedChangeAsync(hushed.Id, SkillAuthor.Agent, thread: thread, turn: Guid.NewGuid(), callId: "c1", person: w.MemberA);
+        // In another room: a skill of member B's room (A is not in it), changed by the reviewer, removed.
+        var bRoom = await f.CreateSharedRoomAsync(w.Admin, "B's room", [w.MemberB], [Agent]);
+        var bOnly = await f.SeedSkillAsync(w.Org, Agent, ReachOf(bRoom), "b-room-steps", "1. B's room.");
+        var reviewed = await f.SeedChangeAsync(bOnly.Id, SkillAuthor.Reviewer);
+        foreach (var skill in new[] { hushed, bOnly }) await f.DeleteSkillAsync(skill);
+
+        // Member B is off the rule: neither the chat's notices nor Recent changes name the removed skill.
+        (await GetAsync(w.MemberB, $"/api/threads/{thread}/skill-changes")).ShouldBe(new Reply(200, "[]"));
+        var bChanges = (await ChangesAsync(w.MemberB)).GetRawText();
+        bChanges.ShouldNotContain("hush-steps");
+        bChanges.ShouldNotContain(inTurn.Id.ToString());
+        // Member A is not in B's room: Recent changes does not name its removed skill, nor count its change.
+        var aChanges = await ChangesAsync(w.MemberA);
+        aChanges.GetRawText().ShouldNotContain("b-room-steps");
+        aChanges.GetRawText().ShouldNotContain(reviewed.Id.ToString());
+        Unread(aChanges).ShouldBe(0);
+
+        // Controls: whoever would see each one live is still shown its removal, with Undo.
+        var notices = (await OkAsync(w.MemberA, $"/api/threads/{thread}/skill-changes")).EnumerateArray().ToList();
+        notices.Select(n => (n.GetProperty("changeId").GetGuid(), n.GetProperty("canUndo").GetBoolean())).ShouldBe([(inTurn.Id, true)]);
+        Change(aChanges, inTurn.Id).GetProperty("canUndo").GetBoolean().ShouldBeTrue();
+        var theirs = await ChangesAsync(w.MemberB);
+        Change(theirs, reviewed.Id).GetProperty("canUndo").GetBoolean().ShouldBeTrue();
+        Unread(theirs).ShouldBe(1);
+    }
+
     // ---- the unread counts ----
 
     [Fact]
@@ -581,6 +640,28 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
 
         Change(changes, cites.Id).GetProperty("citedLine").GetString().ShouldBe(new string('x', 119) + emoji);
         Change(changes, citesCr.Id).GetProperty("citedLine").GetString().ShouldBe("first");
+    }
+
+    [Fact]
+    public async Task a_cited_line_is_never_read_from_a_room_the_reader_has_left()
+    {
+        var w = await f.SkillWorldAsync();
+        // A room member A has since left, whose chat holds a message scoped to A alone (as an agent's reply after a private read is).
+        var room = await f.CreateSharedRoomAsync(w.Admin, "Left room", [w.MemberA, w.MemberB], [Agent]);
+        var thread = await f.StartThreadAsync(w.MemberA, room);
+        var said = await f.SeedMessageAsync(thread, w.MemberA, "Left-room words: the garage code", scope: $"person:{w.MemberA}");
+        // A reviewer version of A's private skill citing it (no write path makes one: the reader's room gate is what holds).
+        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "a-steps", "1. A.", privateTo: w.MemberA);
+        var cites = await f.SeedChangeAsync(skill.Id, SkillAuthor.Reviewer, evidence: SkillEvidence.PersonCorrection, evidenceMessages: [said], thread: thread);
+        Change(await ChangesAsync(w.MemberA), cites.Id).GetProperty("citedLine").GetString()
+            .ShouldBe("Left-room words: the garage code", "control: while A is in the room, A reads it");
+
+        await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Put.Json(new[] { w.Admin, w.MemberB }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
+        (await GetAsync(w.MemberA, $"/api/threads/{thread}/messages")).Status.ShouldBe(404, "control: A may no longer read that chat");
+
+        var after = await ChangesAsync(w.MemberA);
+        Change(after, cites.Id).GetProperty("citedLine").ValueKind.ShouldBe(JsonValueKind.Null);
+        after.GetRawText().ShouldNotContain("garage code");
     }
 
     [Fact]

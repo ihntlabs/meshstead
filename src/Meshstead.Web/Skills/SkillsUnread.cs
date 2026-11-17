@@ -19,7 +19,7 @@ public static class SkillsUnreadEndpoint
     /// each. No gate: every person of the org has a count, of what they may see. The caller is the caller middleware's.
     /// </summary>
     public static async Task<IReadOnlyList<AgentDigest>> LoadAsync([NotBody] Person caller, IQuerySession session, IConversationReader reader,
-        TimeProvider clock, CancellationToken ct)
+        IOrgSnapshotSource snapshots, TimeProvider clock, CancellationToken ct)
     {
         var orgId = caller.OrgId;
         var agents = (await session.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToListAsync(ct))
@@ -29,11 +29,13 @@ public static class SkillsUnreadEndpoint
         var seen = (await session.LoadManyAsync<SkillDigestRead>(ct, agents.Select(a => SkillDigestRead.IdFor(caller.Id, a.Id))))
             .Where(r => r.PersonId == caller.Id)
             .ToDictionary(r => r.Agent, StringComparer.Ordinal);
+        // The org once, for every agent's digest.
+        var org = await snapshots.GetAsync(new OrgId(orgId), ct);
         var now = clock.GetUtcNow();
         var digests = new List<AgentDigest>(agents.Count);
         foreach (var agent in agents)
             if (AgentId.TryParse(agent.Id, out var id))
-                digests.Add(new AgentDigest(agent, await SkillStore.DigestForViewerAsync(session, reader, id, caller, now, ct),
+                digests.Add(new AgentDigest(agent, await SkillStore.DigestForViewerAsync(session, reader, id, caller, org, now, ct),
                     seen.TryGetValue(agent.Id, out var read) ? read.SeenAt : null));
         return digests;
     }

@@ -1,12 +1,20 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Skills;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Skills;
+
+/// <summary>
+/// What the caller may read of an agent's recent skill changes (the 30-day digest), the start of the days they asked to see (all read
+/// at one instant), and when they last read the agent's changes (null: never).
+/// </summary>
+public sealed record RecentSkillChanges(SkillDigest Digest, DateTimeOffset Since, DateTimeOffset? SeenAt);
 
 public static class ListSkillChangesEndpoint
 {
@@ -14,26 +22,29 @@ public static class ListSkillChangesEndpoint
     public const int DefaultDays = 7;
 
     /// <summary>
-    /// The gate, then the reads (A-frame: the method below only maps and filters). An agent that is not one of the caller's org is a 404
-    /// problem with the fixed RFC body, read nothing past the agent (<see cref="SkillAgentGate"/>). Otherwise what the caller may read of
-    /// the agent's last <see cref="SkillStore.DigestDays"/> days of changes (<see cref="SkillStore.DigestForViewerAsync"/>), when they last
-    /// read them (none, never), and the org's names. The caller is the caller middleware's.
+    /// The gate, then the reads (A-frame: the method below only maps). The agent is Wolverine's optional load of the route's id
+    /// (<c>[Entity(Required = false)]</c>): one that does not exist and one of another org are the same 404 problem with the fixed RFC
+    /// body, and nothing else is read. Otherwise, as of one reading of the clock: what the caller may read of the agent's last
+    /// <see cref="SkillStore.DigestDays"/> days of changes (<see cref="SkillStore.DigestForViewerAsync(IQuerySession, IConversationReader, AgentId, Person, DateTimeOffset, CancellationToken)"/>),
+    /// the start of the <paramref name="days"/> they asked to see (1 to <see cref="SkillStore.DigestDays"/>; default
+    /// <see cref="DefaultDays"/>), when they last read them, and the org's names. The caller is the caller middleware's.
     /// </summary>
-    public static async Task<(ProblemDetails, SkillDigest?, SkillDigestRead?, AuthorNames?)> LoadAsync(string agentId, [NotBody] Person caller,
-        IQuerySession session, IConversationReader reader, TimeProvider clock, CancellationToken ct)
+    public static async Task<(ProblemDetails, RecentSkillChanges?, AuthorNames?)> LoadAsync([Entity("agentId", Required = false)] AgentDefinition? agent,
+        [NotBody] Person caller, IQuerySession session, IConversationReader reader, TimeProvider clock, CancellationToken ct, int days = DefaultDays)
     {
-        if (await SkillAgentGate.OfCallersOrgAsync(session, agentId, caller, ct) is not { } agent) return (Refusals.NotFound(), null, null, null);
-        var digest = await SkillStore.DigestForViewerAsync(session, reader, agent, caller, clock.GetUtcNow(), ct);
-        var seen = await session.LoadAsync<SkillDigestRead>(SkillDigestRead.IdFor(caller.Id, agent.Value), ct);
-        return (WolverineContinue.NoProblems, digest, seen, await AuthorNames.LoadAsync(session, caller.OrgId, ct));
+        if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
+        var now = clock.GetUtcNow();
+        var digest = await SkillStore.DigestForViewerAsync(session, reader, new AgentId(agent.Id), caller, now, ct);
+        var seen = await session.LoadAsync<SkillDigestRead>(SkillDigestRead.IdFor(caller.Id, agent.Id), ct);
+        var since = now - TimeSpan.FromDays(Math.Clamp(days, 1, SkillStore.DigestDays));
+        return (WolverineContinue.NoProblems, new RecentSkillChanges(digest, since, seen?.SeenAt), await AuthorNames.LoadAsync(session, caller.OrgId, ct));
     }
 
     /// <summary>
-    /// The changes of the last <paramref name="days"/> days (1 to <see cref="SkillStore.DigestDays"/>; default
-    /// <see cref="DefaultDays"/>), newest first; the skills ready to share and those that stay; and how much is unread, whatever the days.
+    /// The changes of the days asked for, newest first; the skills ready to share and those that stay; and how much is unread, whatever
+    /// the days.
     /// </summary>
     [WolverineGet("/api/agents/{agentId}/skills/changes")]
-    public static SkillChangesView Get([NotBody] SkillDigest digest, [NotBody] SkillDigestRead? seen, [NotBody] AuthorNames names,
-        [NotBody] Person caller, TimeProvider clock, int days = DefaultDays) =>
-        SkillViews.Changes(digest, seen?.SeenAt, names, caller, clock.GetUtcNow(), Math.Clamp(days, 1, SkillStore.DigestDays));
+    public static SkillChangesView Get([NotBody] RecentSkillChanges recent, [NotBody] AuthorNames names, [NotBody] Person caller) =>
+        SkillViews.Changes(recent.Digest, recent.SeenAt, names, caller, recent.Since);
 }

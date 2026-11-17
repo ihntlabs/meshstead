@@ -521,9 +521,17 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// that hold specifics (<see cref="SkillDigest.Stays"/>).
     /// </summary>
     public static async Task<SkillDigest> DigestForViewerAsync(IQuerySession q, IConversationReader reader, AgentId agent, Person viewer,
-        DateTimeOffset now, CancellationToken ct)
+        DateTimeOffset now, CancellationToken ct) =>
+        await DigestForViewerAsync(q, reader, agent, viewer, await OrgOfAsync(q, viewer, ct), now, ct);
+
+    /// <summary>
+    /// <see cref="DigestForViewerAsync(IQuerySession, IConversationReader, AgentId, Person, DateTimeOffset, CancellationToken)"/> against
+    /// the viewer's org as already read, for a caller that asks for several agents at once. (Another org's snapshot fails closed: every skill
+    /// read is of the viewer's org, and <see cref="SkillReach"/> holds none of them usable against another's.)
+    /// </summary>
+    public static async Task<SkillDigest> DigestForViewerAsync(IQuerySession q, IConversationReader reader, AgentId agent, Person viewer,
+        OrgSnapshot org, DateTimeOffset now, CancellationToken ct)
     {
-        var org = await OrgOfAsync(q, viewer, ct);
         var me = new PersonId(viewer.Id);
         var seen = (await HeadsAsync(q, viewer.OrgId, agent, ct)).Where(s => SkillReach.VisibleIfLive(s, me, org)).ToDictionary(s => s.Id);
         if (seen.Count == 0) return new SkillDigest([], [], []);
@@ -540,7 +548,9 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var rooms = await RoomsAsync(q, seen.Values, ct);
         var changes = await SeenAsync(q, reader, versions, seen, rooms, me, org, ct);
 
-        // What the reviewer has looked at: live skills of a room the viewer may see now.
+        // What the reviewer has looked at: live skills of a room the viewer may see now. (`seen` already holds only what they would see
+        // live, so Visible adds nothing today; it is kept so that Ready and Stays, which show a name to share, never rest on that filter
+        // staying as it is.)
         var reviewed = seen.Values
             .Where(s => s.DeletedAt is null && s.ReviewedAt is not null && RoomReach(s) is not null && SkillReach.Visible(s, me, org))
             .OrderBy(s => s.Name, StringComparer.Ordinal)
@@ -559,7 +569,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     {
         var orgId = viewer.OrgId;
         var versions = await q.Query<SkillVersion>()
-            .Where(v => v.ThreadId == threadId && v.OrgId == orgId && v.By == SkillAuthor.Agent && v.TurnId != null)
+            // Only a turn's write carries a turn id (the reviewer's, Share's and Undo's never do), so this is "the agent, in a turn".
+            .Where(v => v.ThreadId == threadId && v.OrgId == orgId && v.TurnId != null)
             .OrderBy(v => v.At).ThenBy(v => v.Number)
             .ToListAsync(ct);
         if (versions.Count == 0) return [];

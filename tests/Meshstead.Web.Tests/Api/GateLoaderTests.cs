@@ -980,8 +980,6 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
     // ---- what people read of skills: the loaders of the page, a version, the lists and the chat's notices ----
 
-    private const string AgentTable = "mt_doc_agentdefinition";
-
     [Fact]
     public async Task a_refused_skill_page_or_version_is_read_nothing_beyond_the_skill_and_the_org()
     {
@@ -1038,34 +1036,39 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
         var member = await PersonAsync(w.MemberA);
+        // The agent is Wolverine's load of the route's id ([Entity(Required = false)]), read before the loader runs: as the caller is.
+        Meshstead.Agents.AgentDefinition agent;
+        await using (var q = f.Query()) agent = (await q.LoadAsync<Meshstead.Agents.AgentDefinition>(SkillWorld.Agent)).ShouldNotBeNull();
 
-        async Task<(ProblemDetails Result, bool Handed, QueryCounter Reads)> ListAsync(Person caller)
+        async Task<(ProblemDetails Result, bool Handed, QueryCounter Reads)> ListAsync(Meshstead.Agents.AgentDefinition? named, Person caller)
         {
             var reads = new QueryCounter();
             await using var q = f.Query();
             q.Logger = reads;
-            var (result, listing, names) = await ListSkillsEndpoint.LoadAsync(SkillWorld.Agent, caller, q, new NoBundledSkills(), CancellationToken.None);
+            var (result, listing, names) = await ListSkillsEndpoint.LoadAsync(named, caller, q, new NoBundledSkills(), CancellationToken.None);
             return (result, listing is not null || names is not null, reads);
         }
-        async Task<(ProblemDetails Result, bool Handed, QueryCounter Reads)> ChangesAsync(Person caller)
+        async Task<(ProblemDetails Result, bool Handed, QueryCounter Reads)> ChangesAsync(Meshstead.Agents.AgentDefinition? named, Person caller)
         {
             var reads = new QueryCounter();
             await using var q = f.Query();
             q.Logger = reads;
-            var (result, digest, seen, names) = await ListSkillChangesEndpoint.LoadAsync(SkillWorld.Agent, caller, q, new MartenConversationReader(q),
+            var (result, recent, names) = await ListSkillChangesEndpoint.LoadAsync(named, caller, q, new MartenConversationReader(q),
                 TimeProvider.System, CancellationToken.None);
-            return (result, digest is not null || seen is not null || names is not null, reads);
+            return (result, recent is not null || names is not null, reads);
         }
 
-        foreach (var (what, refused) in new[] { ("list", await ListAsync(stranger)), ("changes", await ChangesAsync(stranger)) })
+        foreach (var (what, refused) in new[]
+                 {
+                     ("list, another org's agent", await ListAsync(agent, stranger)), ("changes, another org's agent", await ChangesAsync(agent, stranger)),
+                     ("list, no agent", await ListAsync(null, member)), ("changes, no agent", await ChangesAsync(null, member)),
+                 })
         {
-            await ShouldRefuseAsync(refused.Result, 404, $"the {what}, for a person of another org");
+            await ShouldRefuseAsync(refused.Result, 404, $"the {what}");
             refused.Handed.ShouldBeFalse($"a refused {what} is handed nothing");
-            refused.Reads.Commands.ShouldBe(1, "the agent alone");
-            refused.Reads.Touched(AgentTable).ShouldBeTrue();
-            refused.Reads.Touched(SkillTable).ShouldBeFalse($"a refused {what} is read no skill");
+            refused.Reads.Commands.ShouldBe(0, $"the {what}: nothing past the agent, which Wolverine loaded");
         }
-        foreach (var (what, allowed) in new[] { ("list", await ListAsync(member)), ("changes", await ChangesAsync(member)) })
+        foreach (var (what, allowed) in new[] { ("list", await ListAsync(agent, member)), ("changes", await ChangesAsync(agent, member)) })
         {
             allowed.Result.ShouldBeSameAs(WolverineContinue.NoProblems, what);
             allowed.Handed.ShouldBeTrue(what);

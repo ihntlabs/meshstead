@@ -90,17 +90,14 @@ internal static class SkillViews
         c.Change.Number, c.Change.UndoneAt is not null, SkillAuthority.MayUndo(c.Skill, c.Change, c.Room, caller), c.Change.Evidence, c.CitedLine,
         c.ReplacedCorrection);
 
-    /// <summary>The changes of the last <paramref name="days"/> days before <paramref name="now"/>; the unread count is the whole digest's.</summary>
-    public static SkillChangesView Changes(SkillDigest digest, DateTimeOffset? seenAt, AuthorNames names, Person caller, DateTimeOffset now, int days)
-    {
-        var since = now - TimeSpan.FromDays(days);
-        return new SkillChangesView(
+    /// <summary>The changes from <paramref name="since"/> on; the unread count is the whole digest's.</summary>
+    public static SkillChangesView Changes(SkillDigest digest, DateTimeOffset? seenAt, AuthorNames names, Person caller, DateTimeOffset since) =>
+        new(
             [.. digest.Changes.Where(c => c.Change.At >= since).Select(c => Change(c, names, caller))],
             [.. digest.Ready.Select(s => new ReadyToShare(s.Id, s.Name, s.Version))],
             [.. digest.Stays.Select(s => new StaysHere(s.Id, s.Name, SkillSpecifics.Words(s.FindingKinds)))],
             digest.Unread(seenAt),
             seenAt);
-    }
 
     public static ThreadSkillChange Notice(SeenChange c, Person caller) => new(
         c.Change.Id, c.Change.TurnId ?? Guid.Empty, c.Change.CallId, c.Change.At, c.Change.SkillId, c.Change.Name,
