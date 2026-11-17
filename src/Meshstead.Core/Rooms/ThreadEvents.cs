@@ -3,7 +3,12 @@ namespace Meshstead.Rooms;
 /// <summary>Who wrote a message. Stored as a number: new members go at the end. <see cref="Job"/>: a job's message (<see cref="JobPost"/>).</summary>
 public enum AuthorKind { Person, Agent, Job }
 
-public sealed record ThreadStarted(Guid ThreadId, Guid RoomId, Guid OrgId, string Title, Guid StartedBy);
+/// <summary>
+/// A chat began. <see cref="OutsideTracked"/>: the chat keeps its mark of having read outside content
+/// (<see cref="ConversationThread.ReadOutsideAt"/>); every start passes true. False only on a chat started before the mark was kept: such
+/// a chat reads as marked, because what it read then cannot be known from its events.
+/// </summary>
+public sealed record ThreadStarted(Guid ThreadId, Guid RoomId, Guid OrgId, string Title, Guid StartedBy, bool OutsideTracked = false);
 
 /// <summary>
 /// The chat was deleted (stored name <c>thread_closed</c>). Nothing writes to a closed thread: a post, a queued turn, a late

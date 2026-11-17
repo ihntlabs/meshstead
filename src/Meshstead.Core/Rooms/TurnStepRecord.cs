@@ -24,6 +24,11 @@ public sealed class StepCall
     public List<Guid> SharedWith { get; set; } = [];
     public bool GuestVisible { get; set; }
     public bool Truncated { get; set; }
+    /// <summary>
+    /// The result came from outside the org (<see cref="ToolCallCompleted.Outside"/>): this reply has read outside content. False until
+    /// the call is done, and on every record projected before it existed (its tool's name still counts, <c>ToolSends.ReadOutside</c>).
+    /// </summary>
+    public bool Outside { get; set; }
     /// <summary>The result is kept from a reader who may not see it. Set by whoever withholds it, never by the projection.</summary>
     public bool Withheld { get; set; }
     /// <summary>
@@ -109,6 +114,7 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                 done.SharedWith = [.. c.SharedWith];
                 done.GuestVisible = c.GuestVisible;
                 done.Truncated = c.Truncated;
+                done.Outside = c.Outside;
                 break;
             case ApprovalRequested r when snapshot?.Calls.Find(x => x.CallId == r.CallId) is { } asked:
                 asked.State = StepCallState.AwaitingApproval;

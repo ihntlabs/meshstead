@@ -233,7 +233,7 @@ public static class JobRuns
             // No open chat (none yet, or the one there was is deleted): a new one, named for the run so a retry makes the same one. Two
             // runs that both find none both write the room; its version check lets one win, and the other is retried and finds it.
             ops.Add(MartenOps.StartStream<ConversationThread>(threadId,
-                [new ThreadStarted(threadId, place.Id, place.OrgId, BriefsTitle, job.Owner), .. posted]));
+                [new ThreadStarted(threadId, place.Id, place.OrgId, BriefsTitle, job.Owner, OutsideTracked: true), .. posted]));
             place.BriefsThreadId = threadId;
             ops.Add(MartenOps.Update(place));
         }

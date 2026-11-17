@@ -39,6 +39,20 @@ public sealed class ConversationThread
     public List<QueuedTurn> Waiting { get; set; } = [];
     /// <summary>The input size of each agent's latest model call, by agent id; compaction forgets them.</summary>
     public Dictionary<string, long> LastInputTokens { get; set; } = [];
+    /// <summary>
+    /// When the chat first recorded outside content: a result from outside (<see cref="ToolCallCompleted.Outside"/>), or a job's post
+    /// that is not a trigger. Set once and never cleared, not by compaction nor by anything else; a new chat starts clean. Null on a
+    /// snapshot stored before it was kept (which <see cref="OutsideTracked"/> then reads as marked).
+    /// </summary>
+    public DateTimeOffset? ReadOutsideAt { get; set; }
+    /// <summary>The chat was started keeping its mark (<see cref="ThreadStarted.OutsideTracked"/>); false on a chat, or a snapshot, from before.</summary>
+    public bool OutsideTracked { get; set; }
+
+    /// <summary>
+    /// The chat has read outside content: a result from outside, or a job's post that is not a trigger, recorded in it; or it was
+    /// started before this was kept. Never cleared; a new chat starts clean. The one definition of the chat's mark.
+    /// </summary>
+    public bool ReadOutside => ReadOutsideAt is not null || !OutsideTracked;
 
     /// <summary>
     /// The one stop rule: <paramref name="turn"/> is a listening (Optional) turn whose agent a person sent away: the agent is in
@@ -61,6 +75,7 @@ public sealed class ConversationThread
         Title = e.Data.Title,
         StartedAt = e.Timestamp,
         StartedBy = e.Data.StartedBy,
+        OutsideTracked = e.Data.OutsideTracked,
     };
 
     public void Apply(ThreadClosed e)
@@ -110,6 +125,12 @@ public sealed class ConversationThread
 
     public void Apply(ThreadCompacted e) => LastInputTokens.Clear();
 
+    /// <summary>A result from outside marks the chat, the first time only (<see cref="ReadOutsideAt"/>).</summary>
+    public void Apply(ToolCallCompleted e)
+    {
+        if (e.Outside) ReadOutsideAt ??= e.At;
+    }
+
     public void Apply(ApprovalRequested e) =>
         PendingApprovals[TurnStepRecord.CallKey(e.TurnId, e.CallId)] = PendingApproval.From(e);
 
@@ -142,10 +163,12 @@ public sealed class ConversationThread
 
     /// <summary>
     /// People's messages count towards drift; the agent's own post resets it and the idle clock. A job's post does neither: no person
-    /// spoke, and no listening agent did.
+    /// spoke, and no listening agent did. A job's post that is not its trigger (an output post, a notice, or one whose part is missing:
+    /// when in doubt it is outside) marks the chat (<see cref="ReadOutsideAt"/>); a trigger is its owner's confirmed instruction.
     /// </summary>
     public void Apply(MessagePosted e)
     {
+        if (e.AuthorKind == AuthorKind.Job && e.Job?.Part != JobPart.Trigger) ReadOutsideAt ??= e.At;
         if (e.AuthorKind == AuthorKind.Job) return;
         if (e.AuthorKind == AuthorKind.Person)
         {

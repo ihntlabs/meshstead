@@ -51,6 +51,13 @@ public sealed record ToolResult(ToolOutcome Outcome, string Content, Visibility 
     /// </summary>
     public IReadOnlyList<ToolOutput> Outputs { get; init; } = [];
 
+    /// <summary>
+    /// This result came from outside the org although the tool does not always bring outside content
+    /// (<see cref="ToolDefinition.BringsOutsideContent"/>): a store a marked chat wrote, a command run with the network on. A tool
+    /// sets it; it never unsets what the definition says. The chat that records the result is marked as having read outside content.
+    /// </summary>
+    public bool FromOutside { get; init; }
+
     public static ToolResult Ok(string content, Visibility visibility) => new(ToolOutcome.Succeeded, content, visibility);
     public static ToolResult Fail(string message, Visibility visibility) => new(ToolOutcome.Failed, message, visibility);
 }

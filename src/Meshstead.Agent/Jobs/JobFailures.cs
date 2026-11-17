@@ -361,7 +361,7 @@ public static class JobFailures
         else
         {
             ops.Add(MartenOps.StartStream<ConversationThread>(threadId,
-                [new ThreadStarted(threadId, place.Id, place.OrgId, JobRuns.BriefsTitle, job.Owner), .. posted]));
+                [new ThreadStarted(threadId, place.Id, place.OrgId, JobRuns.BriefsTitle, job.Owner, OutsideTracked: true), .. posted]));
             place.BriefsThreadId = threadId;
             ops.Add(MartenOps.Update(place));
         }
