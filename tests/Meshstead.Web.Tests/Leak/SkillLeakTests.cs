@@ -386,6 +386,75 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await ReadAsync(w.MemberB)).ShouldBe([.. new[] { shared, roomWide }.Order()], "control: B, still in it, reads B's and the room's");
     }
 
+    /// <summary>
+    /// A one-step turn by <paramref name="person"/> in <paramref name="room"/> that replies <paramref name="reply"/>: its thread, its head,
+    /// the step's source tags and the reply as stored.
+    /// </summary>
+    private async Task<(Guid Thread, string Head, List<string> StepTags, MessageRecord Reply)> ReplyAsync(Guid person, Guid room, string reply)
+    {
+        var thread = await f.StartThreadAsync(person, room);
+        var first = f.Model.Calls.Count;
+        f.Model.Script(new FakeStep(reply));
+        await f.PostAndWaitAsync(person, thread, "@helper hello");
+        f.Model.Calls.Count.ShouldBe(first + 1, "one model call");
+        var step = (await f.ThreadEventsAsync(thread)).OfType<TurnStepDecided>().ShouldHaveSingleItem();
+        var posted = (await f.AgentMessagesAsync(thread)).ShouldHaveSingleItem();
+        posted.Text.ShouldBe(reply);
+        return (thread, f.Model.Calls[first][0].Text, step.SourceTags, posted);
+    }
+
+    /// <summary>
+    /// F8 (review 1's I2): the skills index puts a skill's name and description in the head, so what the head shows counts as read. A
+    /// room skill tagged <c>work</c> (no rule: the whole room may read it) is in the head, so the step's source tags and the reply hold it.
+    /// </summary>
+    [Fact]
+    public async Task a_reply_written_with_a_tagged_skill_in_its_head_carries_the_tag()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: [SkillTools.View]);
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "work-steps", "1. Go.", description: "The room's work steps",
+            tags: ["work"]);
+
+        var (_, head, stepTags, reply) = await ReplyAsync(w.MemberA, w.Shared, "With the skill in the head.");
+
+        head.ShouldContain("\nwork-steps — The room's work steps", Case.Sensitive, "the skill is in the head's index");
+        stepTags.ShouldBe(["work"]);
+        reply.Tags.ShouldBe(["work"]);
+    }
+
+    /// <summary>
+    /// What F8 risks: a stored rule <c>work</c> lists the room's members, so its skill is usable there and named in the head. A person
+    /// added to the room later is not on the rule, so they read the chat without the reply written from that head.
+    /// </summary>
+    [Fact]
+    public async Task a_later_member_outside_the_rule_does_not_read_that_reply()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: [SkillTools.View]);
+        // A room of member A (its creator, joined to it) and member B; the rule lists exactly them.
+        var room = await f.CreateSharedRoomAsync(w.MemberA, "A's room", [w.MemberB], [SkillWorld.Agent]);
+        await f.TagRuleAsync(w.Admin, "work", w.MemberA, w.MemberB);
+        // Control: a reply written before the tagged skill exists, so with no tagged skill in its head.
+        var (before, beforeHead, _, _) = await ReplyAsync(w.MemberA, room, "Before the skill.");
+        beforeHead.ShouldNotContain("work-steps");
+
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(room), "work-steps", "1. Go.", description: "The room's work steps",
+            tags: ["work"]);
+        var (after, head, _, _) = await ReplyAsync(w.MemberA, room, "With the skill in the head.");
+        head.ShouldContain("\nwork-steps — The room's work steps", Case.Sensitive, "everyone listening is on the rule, so it is in the head");
+        (await f.MessagesAsync(w.MemberB, after)).Texts().ShouldContain("With the skill in the head.", "control: B, on the rule, reads it");
+
+        // The admin joins the room later, and is not on the rule.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Put.Json(new[] { w.MemberA, w.MemberB, w.Admin }).ToUrl($"/api/rooms/{room}/people");
+            s.StatusCodeShouldBe(204);
+        });
+
+        (await f.MessagesAsync(w.Admin, before)).Texts().ShouldBe(["@helper hello", "Before the skill."],
+            "control: the reply written with no tagged skill in its head is readable by them");
+        (await f.MessagesAsync(w.Admin, after)).Texts().ShouldBe(["@helper hello"], "the person's message, and not the reply");
+    }
+
     [Fact]
     public async Task nothing_but_share_writes_the_agent_reach()
     {
