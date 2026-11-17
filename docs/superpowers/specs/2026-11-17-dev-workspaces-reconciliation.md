@@ -870,3 +870,8 @@ the self-check, C6.1), 165-167 (C9), 172 (C3.1), 228-249 (C8, nomap's tier, and 
 483-487 and 496-510 (owner and settled points touched by C2, C5, C6 and Q4), 521 (C3.1), and "home" / "workplace"
 tier throughout; undo 121-122 (C3.2) and 140-144 (C10: decided 2 is reversed until D2). No README or code edit
 (C6.5).
+
+**Status, 2026-11-18:** the "first, before E1" edits to egress are made (egress revision 3, each marked with its conflict), and E1
+is planned in `docs/superpowers/plans/2026-11-18-egress-e1.md`. The plan departs from this document in one place. C1.3
+removes `egress.sock` when network goes off. The plan keeps the socket and has the core refuse at once instead, which fails as
+fast. The edits to dev and undo listed above are still to be made, before D1 is planned.
