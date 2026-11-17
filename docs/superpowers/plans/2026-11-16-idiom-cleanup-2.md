@@ -211,6 +211,14 @@ their comment and the shared refusal bytes.
   parameter outside `CallerMiddleware` and the anonymous routes. Mutation: put `IResult` on `RenameRoom.Validate`, and
   the test goes red.
 - Then amend `2026-11-13-wolverine-idiom-cleanup.md` (below).
+- **Amended by Task 1.4 (2026-11-16, with Task 1.3's Auth/Setup PR; for review).** `CurrentPerson.LoadCallerAsync` had no caller left
+  but the middleware, so its read was folded into `CallerMiddleware.LoadAsync` (the same two exceptions, word for word) and the file
+  deleted; `ClaimsPrincipalExtensions` stays (the authorization handler, the claims factory and `ChatHub` use it). `RoomAccess.Answer` and
+  `Refusal` went with the `(IResult, …)` overloads. The "no `Person` from a before-method" test is
+  `CallerMiddlewareTests.no_before_method_supplies_a_person_of_its_own` (every Meshstead.Web type, by name or `[WolverineBefore]`, the
+  middleware's own `LoadAsync` aside). `ReturnTypeTests`' allow list holds 16 endpoint files, by endpoint type, each checked for its
+  comment; it treats any type that is an `IResult` (a `TypedResults` type too) as one. The principal rule reads the types with a
+  `[Wolverine*]` method; `ChatHub` (SignalR) has none. Template note 28 below is note 54 in the old plan: 28 was taken.
 
 ## Tier 2: mechanical cleanups (one task each; can run in parallel once Tier 1 is merged)
 
@@ -321,7 +329,7 @@ so run 2.3 first, then 2.2. 2.4 goes after Task 1.3's Admin and Chat PRs. Within
 
 ## Amending `2026-11-13-wolverine-idiom-cleanup.md` (Task 1.4)
 
-Add as Template note 28:
+Add as Template note 28 (**done in Task 1.4, as note 54**: note 28 was taken; the lines below are marked superseded in place):
 
 > **28. Return types and the caller (owner, 2026-11-16; supersedes the `IResult` template).** Gates, loaders and
 > `Validate` return `ProblemDetails` (`WolverineContinue.NoProblems` to go on, by reference; refusals from `Refusals`,
