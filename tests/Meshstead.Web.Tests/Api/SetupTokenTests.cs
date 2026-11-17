@@ -1,7 +1,9 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using ArchUnitNET.Domain.Dependencies;
 using Meshstead.Web.Setup;
+using Meshstead.Web.Tests.Architecture;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -193,5 +195,24 @@ public class SetupTokenTests
         factory.RegisterCommands(typeof(SetupLinkCommand).Assembly);
         factory.AllCommandTypes().ShouldContain(typeof(SetupLinkCommand));
         JasperFx.CommandLine.CommandFactory.CommandNameFor(typeof(SetupLinkCommand)).ShouldBe("setup-link");
+    }
+
+    /// <summary>
+    /// The token is compared in fixed time: <see cref="SetupToken.Matches"/> calls
+    /// <see cref="System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>, and no
+    /// string comparison that returns at the first differing character. No request can see the difference (both answer the same 403),
+    /// so the calls the compiled method makes are what is read (ArchUnitNET, as <c>ArchitectureModel</c> loads the app).
+    /// </summary>
+    [Fact]
+    public void the_token_is_compared_in_fixed_time()
+    {
+        var matches = ArchitectureModel.Find(typeof(SetupToken)).Members.Single(m => m.Name.StartsWith("Matches(", StringComparison.Ordinal));
+        var calls = matches.Dependencies.OfType<MethodCallDependency>()
+            .Select(c => $"{c.TargetMember.DeclaringType.FullName}.{c.TargetMember.Name.Split('(')[0]}").ToList();
+
+        calls.ShouldContain("System.Security.Cryptography.CryptographicOperations.FixedTimeEquals");
+        calls.Where(c => c.StartsWith("System.String.", StringComparison.Ordinal) && !c.EndsWith(".IsNullOrEmpty", StringComparison.Ordinal)
+                || c.StartsWith("System.MemoryExtensions.", StringComparison.Ordinal) || c.StartsWith("System.Linq.", StringComparison.Ordinal))
+            .ToList().ShouldBeEmpty("an early-out comparison of the token");
     }
 }
