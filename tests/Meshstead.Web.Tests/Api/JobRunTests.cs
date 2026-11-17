@@ -203,8 +203,26 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
 
         var after = await JobAsync(job.Id);
         after.Last.ShouldNotBeNull();
-        (after.Last.Outcome, after.Last.Error).ShouldBe(("failed", (string?)"The run didn't finish."));
+        (after.Last.Outcome, after.Last.Error).ShouldBe(("failed", (string?)"The run didn't finish. The job runs again at its next time."));
         (after.State, after.Run, after.NextRunAt).ShouldBe((JobState.On, (JobRun?)null, (DateTimeOffset?)NextMondayAt8NewYork));
+    }
+
+    [Fact]
+    public async Task a_failed_one_shot_is_done_and_says_it_is_not_run_again()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var once = Weekly(w, "Defrost", "Remind me to defrost the ham.");
+        once.Schedule = new JobSchedule(null, MondayAt8NewYork);
+        await InsertAsync(once);
+        f.Model.Script(new FakeStep(Throw: new InvalidOperationException("the model is down")));
+
+        await TickAsync(MondayAt8NewYork.AddSeconds(5));
+
+        var after = await JobAsync(once.Id);
+        (after.State, after.Run).ShouldBe((JobState.Done, (JobRun?)null));
+        after.Last.ShouldNotBeNull();
+        (after.Last.Outcome, after.Last.Error).ShouldBe(("failed",
+            (string?)"The run didn't finish. A one-time job isn't run again; make a new one to run it."));
     }
 
     [Fact]
@@ -372,11 +390,11 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         var w1 = await JobAsync(weekly.Id);
         w1.Run.ShouldBeNull();
         w1.Last.ShouldNotBeNull();
-        (w1.Last.DueAt, w1.Last.Outcome, w1.Last.Error).ShouldBe((MondayAt8NewYork, "failed", (string?)"The run was lost; it will be tried again."));
+        (w1.Last.DueAt, w1.Last.Outcome, w1.Last.Error).ShouldBe((MondayAt8NewYork, "failed", (string?)"The run didn't start. The job runs again at its next time."));
         (w1.State, w1.NextRunAt).ShouldBe((JobState.On, (DateTimeOffset?)NextMondayAt8NewYork));
         var o1 = await JobAsync(once.Id);
         (o1.State, o1.Run).ShouldBe((JobState.Done, (JobRun?)null));
-        o1.Last.ShouldNotBeNull().Error.ShouldBe("The run was lost. A one-time job isn't run again; make a new one to run it.");
+        o1.Last.ShouldNotBeNull().Error.ShouldBe("The run didn't start. A one-time job isn't run again; make a new one to run it.");
         f.Model.Calls.ShouldBeEmpty();
     }
 
@@ -407,34 +425,197 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Calls.Count.ShouldBe(1);
     }
 
+    /// <summary>
+    /// The owner's own turn holds the Briefs chat (its model call has not answered), so the job's turn waits behind it, not yet in the
+    /// chat's waiting line (its start is queued behind that turn's step). Past the lease the run is kept for it, and it then runs.
+    /// </summary>
     [Fact]
-    public async Task a_job_turn_queued_behind_others_keeps_its_run()
+    public async Task a_job_turn_queued_behind_a_running_turn_keeps_its_run()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var briefs = await OpenBriefsChatAsync(w);
+        var job = Weekly(w);
+        await InsertAsync(job);
+        At(MondayAt8NewYork);
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.HoldCall(1, reached, release);
+        f.Model.Reply = n => n == 1 ? "Yes, here." : "Here is your week.";
+        try
+        {
+            await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Post.Json(new { text = "Are you there?" }).ToUrl($"/api/threads/{briefs}/messages"); s.StatusCodeShouldBe(202); });
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+            // The tick runs the job: its trigger is posted, and its turn queues behind the owner's.
+            await using (var scope = f.Host.Services.CreateAsyncScope())
+                await scope.ServiceProvider.GetRequiredService<IMessageBus>().InvokeAsync(new JobsTick(f.Clock.GetUtcNow()));
+            var run = (await JobWhenAsync(job.Id, j => j.Run?.TurnId is not null)).Run!;
+            await using (var q = Store.QuerySession())
+            {
+                var chat = (await q.LoadAsync<ConversationThread>(briefs)).ShouldNotBeNull();
+                chat.ActiveTurn.ShouldNotBeNull().ShouldNotBe(run.TurnId!.Value, "precondition: the owner's turn holds the chat");
+                chat.Waiting.ShouldNotContain(t => t.TurnId == run.TurnId, "precondition: the job's start has not been handled yet");
+                (await q.LoadAsync<TurnRecord>(run.TurnId!.Value)).ShouldNotBeNull().Status.ShouldBe(TurnStatus.Queued);
+            }
+
+            var later = MondayAt8NewYork.AddMinutes(16);
+            var tick = await TickAsync(later);
+            tick.Sent.MessagesOf<RunJob>().ShouldBeEmpty();
+            var kept = await JobAsync(job.Id);
+            (kept.Run.ShouldNotBeNull().RunId, kept.Run.TurnId).ShouldBe((run.RunId, run.TurnId));
+            ShouldBeAround(kept.Run.ClaimedAt, later);
+            kept.Last.ShouldBeNull();
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+
+        // The owner's turn answers, and the job's turn runs after it.
+        var ended = await JobWhenAsync(job.Id, j => j.Last is not null);
+        (ended.Last!.DueAt, ended.Last.Outcome, ended.Run).ShouldBe((MondayAt8NewYork, "posted", (JobRun?)null));
+    }
+
+    /// <summary>
+    /// The job's turn is in the chat's waiting line with nothing holding the chat: the turn ahead has just ended, and its hand-on (or
+    /// the waiting turn's own backstop) will start it. Seeded, because that moment cannot be held in a running host.
+    /// </summary>
+    [Fact]
+    public async Task a_job_turn_in_the_chats_waiting_line_keeps_its_run()
     {
         var w = await f.SkillWorldAsync(provider: "fake");
         var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA, "Briefs & alerts");
         var job = Weekly(w);
-        var (trigger, turn) = (Guid.NewGuid(), Guid.Empty);
-        turn = TurnIds.ForTrigger(trigger, SkillWorld.Agent).Value;
+        var trigger = Guid.NewGuid();
+        var turn = TurnIds.ForTrigger(trigger, SkillWorld.Agent).Value;
         job.Run = new JobRun(Guid.NewGuid(), MondayAt8NewYork, MondayAt8NewYork, turn, null);
         await InsertAsync(job);
-        // Its trigger was posted and its turn queued; other turns hold the chat, so it has not started.
         await using (var session = Store.LightweightSession())
         {
             session.Events.Append(thread,
                 new MessagePosted(trigger, thread, w.PrivateA, w.Org, AuthorKind.Job, job.Id.ToString(), "Summarise the week.", $"room:{w.PrivateA}",
                     [], [], false, MondayAt8NewYork, null, Job: new JobPost(JobPart.Trigger, w.MemberA, job.Name)),
-                new TurnQueued(turn, SkillWorld.Agent, trigger, TurnMode.Required));
+                new TurnQueued(turn, SkillWorld.Agent, trigger, TurnMode.Required),
+                new TurnWaiting(turn, trigger, SkillWorld.Agent, TurnMode.Required, false, MondayAt8NewYork));
             await session.SaveChangesAsync();
+        }
+        await using (var q = Store.QuerySession())
+        {
+            var chat = (await q.LoadAsync<ConversationThread>(thread)).ShouldNotBeNull();
+            chat.ActiveTurn.ShouldBeNull("precondition: nothing holds the chat");
+            chat.Waiting.ShouldContain(t => t.TurnId == turn);
         }
 
         var later = MondayAt8NewYork.AddMinutes(16);
-        var tick = await TickAsync(later);
+        await TickAsync(later);
 
-        tick.Sent.MessagesOf<RunJob>().ShouldBeEmpty();
         var after = await JobAsync(job.Id);
         after.Run.ShouldNotBeNull().TurnId.ShouldBe(turn);
         ShouldBeAround(after.Run.ClaimedAt, later);
         after.Last.ShouldBeNull();
+    }
+
+    /// <summary>
+    /// Between the run's commit and its turn's start, the room is archived (and later restored), the owner leaves the private room, or
+    /// the agent is deleted: the turn's start is skipped and it never runs. The lease closes the run, and the job runs at its next
+    /// time. Nothing holds the run lease after lease.
+    /// </summary>
+    [Theory]
+    [InlineData("archived")]
+    [InlineData("owner-left")]
+    [InlineData("agent-deleted")]
+    public async Task a_job_turn_that_never_starts_does_not_hold_its_run(string change)
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        await OpenBriefsChatAsync(w);
+        var job = Weekly(w);
+        await InsertAsync(job);
+        // The run's commit (its trigger, its queued turn and its turn id) waits while the change lands.
+        var held = f.CommitFailure.HoldNextCommit(u => u.UpdatesFor<Job>().Any(j => j.Id == job.Id && j.Run?.TurnId is not null));
+        var ticking = TickAsync(MondayAt8NewYork.AddSeconds(5));
+        await held.Reached;
+        switch (change)
+        {
+            case "archived":
+                await ChangeRoomAsync(w.PrivateA, r => (r.ArchivedAt, r.ArchivedBy) = (MondayAt8NewYork, w.MemberA));
+                break;
+            case "owner-left":
+                await ChangeRoomAsync(w.PrivateA, r => r.People.Remove(w.MemberA));
+                break;
+            case "agent-deleted":
+                await using (var session = Store.LightweightSession())
+                {
+                    session.Delete<Meshstead.Agents.AgentDefinition>(SkillWorld.Agent);
+                    await session.SaveChangesAsync();
+                }
+                break;
+        }
+        held.Release();
+        await ticking;
+        var turn = (await JobAsync(job.Id)).Run.ShouldNotBeNull().TurnId.ShouldNotBeNull();
+        await using (var q = Store.QuerySession())
+            (await q.LoadAsync<TurnRecord>(turn)).ShouldNotBeNull().Status.ShouldBe(TurnStatus.Queued, "precondition: its start was skipped");
+        if (change == "archived")
+            await ChangeRoomAsync(w.PrivateA, r => (r.ArchivedAt, r.ArchivedBy) = (null, null));
+
+        await TickAsync(MondayAt8NewYork.AddMinutes(16));
+
+        var closed = await JobAsync(job.Id);
+        closed.Run.ShouldBeNull();
+        closed.Last.ShouldNotBeNull();
+        (closed.Last.DueAt, closed.Last.Outcome, closed.Last.Error).ShouldBe(
+            (MondayAt8NewYork, "failed", (string?)"The run didn't start. The job runs again at its next time."));
+        (closed.State, closed.NextRunAt).ShouldBe((JobState.On, (DateTimeOffset?)NextMondayAt8NewYork));
+
+        // Later sweeps find nothing to take back.
+        await TickAsync(MondayAt8NewYork.AddMinutes(32));
+        await TickAsync(MondayAt8NewYork.AddMinutes(48));
+        (await JobAsync(job.Id)).Version.ShouldBe(closed.Version);
+        f.Model.Calls.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_job_turn_whose_start_was_dead_lettered_does_not_hold_its_run()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var once = Weekly(w, "Defrost", "Remind me to defrost the ham.");
+        once.Schedule = new JobSchedule(null, MondayAt8NewYork);
+        await InsertAsync(once);
+        // The turn's start cannot be stored, with an error that is not a passing fault: its RunTurn goes to the error queue.
+        f.CommitFailure.Arm(e => e is TurnStarted s && s.Speaker == w.MemberA, () => new InvalidOperationException("Test: the start could not be stored."));
+
+        var tick = await TickAsync(MondayAt8NewYork.AddSeconds(5), exceptionsExpected: true);
+        tick.MovedToErrorQueue.MessagesOf<RunTurn>().ShouldHaveSingleItem();
+
+        await TickAsync(MondayAt8NewYork.AddMinutes(16));
+
+        var closed = await JobAsync(once.Id);
+        (closed.State, closed.Run).ShouldBe((JobState.Done, (JobRun?)null));
+        closed.Last.ShouldNotBeNull();
+        (closed.Last.Outcome, closed.Last.Error).ShouldBe(("failed",
+            (string?)"The run didn't start. A one-time job isn't run again; make a new one to run it."));
+        f.Model.Calls.ShouldBeEmpty();
+    }
+
+    /// <summary>The room's Briefs chat as a first run leaves it: a chat in the owner's private room, named on the room.</summary>
+    private async Task<Guid> OpenBriefsChatAsync(SkillWorld w)
+    {
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA, "Briefs & alerts");
+        await ChangeRoomAsync(w.PrivateA, r => r.BriefsThreadId = thread);
+        return thread;
+    }
+
+    /// <summary>The job once <paramref name="until"/> holds, read every 50 ms for up to 30 s.</summary>
+    private async Task<Job> JobWhenAsync(Guid id, Func<Job, bool> until)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (true)
+        {
+            var job = await JobAsync(id);
+            if (until(job)) return job;
+            if (DateTime.UtcNow > deadline) throw new TimeoutException($"Job {id} never reached the state the test waits for.");
+            await Task.Delay(50);
+        }
     }
 
     [Fact]
@@ -477,7 +658,7 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
 
         await TickAsync(MondayAt8NewYork.AddMinutes(15).AddSeconds(5));
 
-        foreach (var (id, outcome, error) in new[] { (posted.Id, "posted", (string?)null), (silent.Id, "nothing-new", null), (failed.Id, "failed", "The run didn't finish.") })
+        foreach (var (id, outcome, error) in new[] { (posted.Id, "posted", (string?)null), (silent.Id, "nothing-new", null), (failed.Id, "failed", "The run didn't finish. The job runs again at its next time.") })
         {
             var after = await JobAsync(id);
             after.Run.ShouldBeNull();
@@ -560,7 +741,7 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
 
         var after = await JobAsync(job.Id);
         (after.State, after.PausedBy, after.PausedWhy, after.Run).ShouldBe((JobState.Paused, (Guid?)null,
-            (string?)"Paused because its private chat with the agent is gone. It won't run unless it is resumed.", (JobRun?)null));
+            (string?)"Paused because the person it runs for is no longer in its private chat with the agent. It won't run unless it is resumed.", (JobRun?)null));
         (await JobMessagesAsync()).ShouldBeEmpty();
         f.Model.Calls.ShouldBeEmpty();
     }
@@ -643,14 +824,122 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         over.Run.ShouldBeNull();
         over.Last.ShouldNotBeNull();
         (over.Last.DueAt, over.Last.Outcome, over.Last.MessageId, over.Last.Error).ShouldBe(
-            (MondayAt8NewYork, "over-budget", (Guid?)null, (string?)"It's over today's budget of 100,000 tokens, so it runs again tomorrow."));
+            (MondayAt8NewYork, "over-budget", (Guid?)null, (string?)"It's over today's budget of 100,000 tokens, so this run was skipped."));
         (over.State, over.NextRunAt, over.TokensToday).ShouldBe((JobState.On, (DateTimeOffset?)NextMondayAt8NewYork, 100_000L));
         (await JobMessagesAsync()).ShouldHaveSingleItem().AuthorId.ShouldBe(yesterday.Id.ToString());
         f.Model.Calls.Count.ShouldBe(1);
         (await JobAsync(yesterday.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
     }
 
+    [Fact]
+    public async Task a_one_shot_over_the_cap_is_done_and_says_it_did_not_run()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var once = Weekly(w, "Defrost", "Remind me to defrost the ham.");
+        once.Schedule = new JobSchedule(null, MondayAt8NewYork);
+        (once.TokensToday, once.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        await InsertAsync(once);
+
+        await TickAsync(MondayAt8NewYork.AddSeconds(5));
+
+        var after = await JobAsync(once.Id);
+        (after.State, after.Run).ShouldBe((JobState.Done, (JobRun?)null));
+        after.Last.ShouldNotBeNull();
+        (after.Last.Outcome, after.Last.Error).ShouldBe(("over-budget",
+            (string?)"It's over today's budget of 100,000 tokens, so it didn't run. A one-time job isn't run again; make a new one to run it."));
+        f.Model.Calls.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task the_days_count_is_the_owners_day_not_utcs()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        // 22:00 on Monday in New York is already Tuesday in UTC: the count spent earlier that Monday still holds.
+        var late = Weekly(w, "Late");
+        late.Schedule = new JobSchedule("0 22 * * 1", null);
+        var at = new DateTimeOffset(2030, 11, 26, 3, 0, 0, TimeSpan.Zero);
+        late.NextRunAt = at;
+        (late.TokensToday, late.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        await InsertAsync(late);
+
+        await TickAsync(at.AddSeconds(5));
+
+        var after = await JobAsync(late.Id);
+        after.Last.ShouldNotBeNull().Outcome.ShouldBe("over-budget");
+        (after.TokensToday, after.TokensDay).ShouldBe((100_000L, (DateOnly?)new DateOnly(2030, 11, 25)));
+        f.Model.Calls.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task the_first_run_of_a_day_starts_its_count_afresh()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var job = Weekly(w);
+        (job.TokensToday, job.TokensDay) = (50_000, new DateOnly(2030, 11, 24));
+        await InsertAsync(job);
+        f.Model.Script(new FakeStep("Here is your week.", InputTokens: 1200, OutputTokens: 300));
+
+        await TickAsync(MondayAt8NewYork.AddSeconds(5));
+
+        var after = await JobAsync(job.Id);
+        (after.TokensToday, after.TokensDay).ShouldBe((1500L, (DateOnly?)new DateOnly(2030, 11, 25)));
+    }
+
+    [Fact]
+    public async Task a_run_end_that_loses_to_a_pause_is_retried_and_keeps_its_reply()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var job = Weekly(w);
+        var turn = Guid.NewGuid();
+        var reply = Guid.NewGuid();
+        job.Run = new JobRun(Guid.NewGuid(), MondayAt8NewYork, MondayAt8NewYork, turn, null);
+        await InsertAsync(job);
+        At(MondayAt8NewYork.AddMinutes(1));
+
+        // The owner pauses the job while its run ends: the pause is held until the end has loaded the job and reached its commit.
+        f.JobSaveGate.Arm();
+        await using var person = Store.LightweightSession();
+        var mine = (await person.LoadAsync<Job>(job.Id)).ShouldNotBeNull();
+        JobChanges.Pause(mine, w.MemberA, "On holiday.").Refusal.ShouldBeNull();
+        person.Store(mine);
+        var pausing = person.SaveChangesAsync();
+        await f.JobSaveGate.FirstHeld;
+
+        var tracked = await SendAsync(new JobRunEnded(job.Id, turn, JobEndings.Completed, reply), exceptionsExpected: true);
+        await pausing;
+
+        f.JobSaveGate.Held.ShouldBe(2, "the end loaded the job before the pause committed");
+        tracked.MovedToErrorQueue.Envelopes().ShouldBeEmpty();
+        var after = await JobAsync(job.Id);
+        (after.State, after.PausedWhy, after.Run).ShouldBe((JobState.Paused, (string?)"On holiday.", (JobRun?)null));
+        after.Last.ShouldNotBeNull();
+        (after.Last.Outcome, after.Last.MessageId).ShouldBe(("posted", (Guid?)reply));
+    }
+
     // ---------------------------------------------------------------- The chat
+
+    [Fact]
+    public async Task a_closed_briefs_chat_is_not_posted_in()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var closed = await OpenBriefsChatAsync(w);
+        // Deleted, and not yet erased: the chat is closed and its events are still there.
+        await using (var session = Store.LightweightSession())
+        {
+            session.Events.Append(closed, new ThreadClosed(w.MemberA, MondayAt8NewYork.AddDays(-1)));
+            await session.SaveChangesAsync();
+        }
+        var job = Weekly(w);
+        await InsertAsync(job);
+
+        await TickAsync(MondayAt8NewYork.AddSeconds(5));
+
+        var fresh = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
+        fresh.ShouldNotBe(closed);
+        (await JobMessagesAsync()).ShouldHaveSingleItem().ThreadId.ShouldBe(fresh);
+        (await JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
+    }
+
 
     [Fact]
     public async Task two_jobs_of_one_agent_share_one_briefs_chat()

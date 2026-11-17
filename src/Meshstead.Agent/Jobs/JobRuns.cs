@@ -31,24 +31,35 @@ public static class JobRuns
     /// <summary>Why a job's turn stops at its next step while the org's jobs are paused (TurnLoader).</summary>
     public const string PausedReason = "Jobs are paused for everyone, so this run stopped before it finished.";
 
-    /// <summary>A recurring job's run that was claimed and never started. Its next time is another try.</summary>
-    public const string Lost = "The run was lost; it will be tried again.";
+    // What a one-shot's last run says when it ends without having done its work: it has no next time, so it is done.
+    private const string OnceIsDone = "A one-time job isn't run again; make a new one to run it.";
 
-    /// <summary>A one-shot's run that was claimed and never started. A one-shot has no next time.</summary>
-    public const string LostOnce = "The run was lost. A one-time job isn't run again; make a new one to run it.";
+    /// <summary>
+    /// A run that was claimed and whose turn never started: its RunJob was lost, or its turn's start was skipped or dead-lettered.
+    /// <see cref="NotStartedOnce"/> for a one-shot.
+    /// </summary>
+    public const string NotStarted = "The run didn't start. The job runs again at its next time.";
+    public const string NotStartedOnce = "The run didn't start. " + OnceIsDone;
 
-    /// <summary>A run whose turn failed.</summary>
-    public const string DidNotFinish = "The run didn't finish.";
+    /// <summary>A run whose turn failed. <see cref="DidNotFinishOnce"/> for a one-shot.</summary>
+    public const string DidNotFinish = "The run didn't finish. The job runs again at its next time.";
+    public const string DidNotFinishOnce = "The run didn't finish. " + OnceIsDone;
 
-    /// <summary>Why a run did not call the model: the job spent its day's tokens.</summary>
-    public static string OverBudget(long cap) =>
-        $"It's over today's budget of {cap.ToString("N0", CultureInfo.InvariantCulture)} tokens, so it runs again tomorrow.";
+    /// <summary>Why a run did not call the model: the job spent the day's tokens (<paramref name="cap"/>, the configured budget).</summary>
+    public static string OverBudget(Job job, long cap)
+    {
+        var budget = $"It's over today's budget of {cap.ToString("N0", CultureInfo.InvariantCulture)} tokens";
+        return IsOnce(job) ? $"{budget}, so it didn't run. {OnceIsDone}" : $"{budget}, so this run was skipped.";
+    }
+
+    private static bool IsOnce(Job job) => job.Schedule.Once is not null;
 
     // Why the run paused the job instead of running it (scheduling design §3, lifecycle). Shown on the Jobs page.
     public const string OwnerLeft = "Paused because the person it runs for is no longer in this organization. It won't run unless it is resumed.";
     public const string OwnerIsGuest = "Paused because the person it runs for is now a guest, and guests can't have jobs. It won't run unless it is resumed.";
     public const string AgentLeft = "Paused because its agent is no longer in the private chat. It won't run unless it is resumed.";
     public const string RoomLeft = "Paused because its private chat with the agent is gone. It won't run unless it is resumed.";
+    public const string OwnerLeftRoom = "Paused because the person it runs for is no longer in its private chat with the agent. It won't run unless it is resumed.";
     public const string RoomArchived = "Paused because its private chat is archived. Restore the chat, then resume the job.";
 
     /// <summary>
@@ -56,14 +67,16 @@ public static class JobRuns
     /// <list type="bullet">
     /// <item>Due, with no run: the run is set (<see cref="JobIds.RunId"/> from the due time and attempt), the next run moves to the
     /// first time strictly after <paramref name="now"/> (so a job missed while the app was down runs once), and the run is sent.</item>
-    /// <item>A run whose lease has lapsed, with a turn that has not ended (queued behind others, running, or waiting for a card):
+    /// <item>A run whose lease has lapsed, with a turn that is running, waiting for a card, or still to start (<see cref="StillToStart"/>):
     /// the lease moves on, and nothing is sent, so there is no second turn and no second card.</item>
     /// <item>A lapsed run whose turn has ended: closed with that turn's outcome, as its <see cref="JobRunEnded"/> would have.</item>
-    /// <item>A lapsed run with no turn (its <see cref="RunJob"/> was lost): closed as failed.</item>
+    /// <item>A lapsed run whose turn never started (its <see cref="RunJob"/> was lost, or its turn's start was skipped or
+    /// dead-lettered, which leaves the turn queued with nothing to start it): closed as failed.</item>
     /// <item>Anything else (not on, not due, a lease still running): nothing.</item>
     /// </list>
     /// </summary>
-    public static (IStorageAction<Job>, OutgoingMessages) Claim(Job job, TurnRecord? turn, DateTimeOffset now)
+    /// <paramref name="chat"/> is the turn's chat, read only for a turn that is still queued.
+    public static (IStorageAction<Job>, OutgoingMessages) Claim(Job job, TurnRecord? turn, ConversationThread? chat, DateTimeOffset now)
     {
         if (job.State != JobState.On) return (Storage.Nothing<Job>(), []);
 
@@ -78,9 +91,9 @@ public static class JobRuns
 
         if (job.Run.ClaimedAt > now - JobLimits.Lease) return (Storage.Nothing<Job>(), []);
 
-        if (job.Run.TurnId is null)
+        if (job.Run.TurnId is null || turn is { Status: TurnStatus.Queued } && !StillToStart(turn, chat))
         {
-            Close(job, JobOutcomes.Failed, ranAt: now, messageId: null, error: job.Schedule.Once is null ? Lost : LostOnce, now);
+            Close(job, JobOutcomes.Failed, ranAt: now, messageId: null, error: IsOnce(job) ? NotStartedOnce : NotStarted, now);
             return (Storage.Update(job), []);
         }
 
@@ -95,6 +108,15 @@ public static class JobRuns
         End(job, EndingOf(turn), turn, messageId: null, now);
         return (Storage.Update(job), []);
     }
+
+    /// <summary>
+    /// Whether a queued turn will still start: its chat is open, and either a turn holds the chat (this turn's start waits behind it,
+    /// or will join the waiting line) or this turn is in the waiting line, where the turn ahead hands it the chat or its own backstop
+    /// retry starts it. A queued turn with neither was skipped before it started (its room archived, its agent or owner gone) or its
+    /// start was dead-lettered, and nothing will ever start it.
+    /// </summary>
+    private static bool StillToStart(TurnRecord turn, ConversationThread? chat) =>
+        chat is { Closed: false } && (chat.ActiveTurn is not null || chat.Waiting.Any(q => q.TurnId == turn.Id));
 
     /// <summary>How a turn that is no longer running ended, read from its record: posted, silent (passed) or failed.</summary>
     private static string EndingOf(TurnRecord? turn) => turn?.Status switch
@@ -131,7 +153,7 @@ public static class JobRuns
 
         if (job.TokensDay == Today(job, now) && job.TokensToday >= dailyTokens)
         {
-            Close(job, JobOutcomes.OverBudget, ranAt: now, messageId: null, error: OverBudget(dailyTokens), now);
+            Close(job, JobOutcomes.OverBudget, ranAt: now, messageId: null, error: OverBudget(job, dailyTokens), now);
             return ([MartenOps.Update(job)], []);
         }
 
@@ -171,7 +193,8 @@ public static class JobRuns
         if (owner is null || owner.OrgId != job.OrgId) return OwnerLeft;
         if (owner.Role == OrgRole.Guest) return OwnerIsGuest;
         if (agent is null || agent.OrgId != job.OrgId) return AgentLeft;
-        if (room is null || room.Gone || room.OrgId != job.OrgId || !room.People.Contains(job.Owner)) return RoomLeft;
+        if (room is null || room.Gone || room.OrgId != job.OrgId) return RoomLeft;
+        if (!room.People.Contains(job.Owner)) return OwnerLeftRoom;
         if (!room.Agents.Contains(job.Agent)) return AgentLeft;
         if (room.Archived) return RoomArchived;
         return null;
@@ -187,7 +210,7 @@ public static class JobRuns
         {
             JobEndings.Completed => (JobOutcomes.Posted, (string?)null),
             JobEndings.Silent => (JobOutcomes.NothingNew, null),
-            _ => (JobOutcomes.Failed, DidNotFinish),
+            _ => (JobOutcomes.Failed, IsOnce(job) ? DidNotFinishOnce : DidNotFinish),
         };
         var today = Today(job, now);
         if (job.TokensDay != today)

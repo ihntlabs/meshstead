@@ -21,17 +21,15 @@ public static class JobRunEndedHandler
     /// </summary>
     public static void Configure(HandlerChain chain) => chain.OnException<ConcurrencyException>().RetryTimes(3);
 
-    public static async Task<(Job?, TurnRecord?)> LoadAsync(JobRunEnded ended, IDocumentSession session, CancellationToken ct)
-    {
-        // Acts for the job's owner already, by the id the turn stored: no owner check (JobStore.LoadAsync).
-        var job = await JobStore.LoadAsync(session, ended.JobId, ct);
-        var turn = job is null ? null : await session.LoadAsync<TurnRecord>(ended.TurnId, ct);
-        return (job, turn);
-    }
+    // Acts for the job's owner already, by the id the turn stored: no owner check (JobStore.LoadAsync). The job is read by hand, as
+    // every read of a job is (ReadPathTests.DeclarativelyGuarded); the turn is the message's own id, so Wolverine loads it.
+    public static Task<Job?> LoadAsync(JobRunEnded ended, IDocumentSession session, CancellationToken ct) =>
+        JobStore.LoadAsync(session, ended.JobId, ct);
 
     public static HandlerContinuation Validate(JobRunEnded ended, Job? job) =>
         job?.Run?.TurnId == ended.TurnId ? HandlerContinuation.Continue : HandlerContinuation.Stop;
 
-    public static Update<Job> Handle(JobRunEnded ended, Job job, TurnRecord? turn, TimeProvider clock) =>
+    public static Update<Job> Handle(JobRunEnded ended, Job job, [Entity(nameof(JobRunEnded.TurnId), Required = false)] TurnRecord? turn,
+        TimeProvider clock) =>
         Storage.Update(JobRuns.End(job, ended.Ending, turn, ended.MessageId, clock.GetUtcNow()));
 }

@@ -330,7 +330,10 @@ builder.Host.UseWolverine(opts =>
     opts.Schedules.ScheduleRecurring(JobRuns.TickSchedule, "* * * * *", occurrence => new JobsTick(occurrence)).SkipWhileRunning();
     // The claims, runs and ends: durable, and off the turns partitions, so a busy chat holds up no job and a job holds up no chat. A
     // manual trigger of the schedule publishes its tick here too. A cascade with no route goes nowhere (skill
-    // wolverine-messaging-scheduled-messages, "A scheduled message is a publish"): `describe-routing RunJob` names this queue.
+    // wolverine-messaging-scheduled-messages, "A scheduled message is a publish"). The routing is checked on the live runtime by
+    // JobRunTests.the_job_messages_run_on_the_jobs_queue (skill wolverine-observability-command-line-diagnostics, "Live-runtime
+    // verification"): `describe` and `describe-routing` do not start on this app while a recurring schedule is registered (they run in
+    // MediatorOnly mode, which refuses one).
     opts.Publish(x =>
     {
         x.MessagesImplementing<IJobMessage>();
