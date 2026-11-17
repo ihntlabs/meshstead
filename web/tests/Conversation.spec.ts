@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Conversation from '@/features/chat/components/Conversation.vue'
+import { setPendingDraft } from '@/features/chat/lib/pendingDraft'
 import { useChat } from '@/features/chat/store'
 import { flush, stubApi, stubApiDeferred } from './helpers'
 
@@ -96,6 +97,30 @@ describe('Conversation', () => {
 
     expect(button(wrapper, 'Approve once').attributes('disabled')).toBeDefined()
     expect(button(wrapper, "Don't allow").attributes('disabled')).toBeDefined()
+  })
+
+  it('words_left_for_the_open_room_are_typed_into_the_composer_once_and_only_there', async () => {
+    const { pinia, chat } = withStore([])
+    chat.currentRoomId = 'other-room'
+    setPendingDraft('room-1', "Change the job 'Weekly summary': ")
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    await flush()
+    const box = () => wrapper.get('textarea').element as HTMLTextAreaElement
+
+    // Another room is open: nothing is typed.
+    expect(box().value).toBe('')
+
+    // The room it was left for opens: the words are there, once.
+    chat.currentRoomId = 'room-1'
+    await flush()
+    expect(box().value).toBe("Change the job 'Weekly summary': ")
+    box().value = ''
+    box().dispatchEvent(new Event('input'))
+    chat.currentRoomId = 'other-room'
+    await flush()
+    chat.currentRoomId = 'room-1'
+    await flush()
+    expect(box().value).toBe('')
   })
 
   it('pressing_it_sends_the_agent_away', async () => {

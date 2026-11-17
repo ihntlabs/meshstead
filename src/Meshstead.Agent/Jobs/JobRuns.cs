@@ -105,12 +105,9 @@ public static class JobRuns
         if (job.Run is null)
         {
             if (job.NextRunAt is not { } nextAt || nextAt > now) return (Storage.Nothing<Job>(), [], []);
-            // A retry on a one-shot's ladder is due when the one-shot was, so its lateness is shown from that; its attempt makes it new.
-            var dueAt = job.Attempt > 0 && job.Schedule.Once is { } once ? once : nextAt;
-            var runId = JobIds.RunId(job, dueAt, job.Attempt);
-            job.Run = new JobRun(runId, dueAt, ClaimedAt: now, TurnId: null, SeenDigest: null, ClaimedFirstAt: now);
-            job.NextRunAt = JobTimes.Next(job.Schedule, job.TimeZone, now);
-            return (Storage.Update(job), [], [new RunJob(job.Id, runId)]);
+            // The due run, by the one rule "run now" uses too (JobChanges.TakeDue): a ladder retry keeps its one-shot's own due time.
+            var run = JobChanges.TakeDue(job, now);
+            return (Storage.Update(job), [], [new RunJob(job.Id, run.RunId)]);
         }
 
         if (job.Run.ClaimedAt > now - JobLimits.Lease) return (Storage.Nothing<Job>(), [], []);

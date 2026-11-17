@@ -7,6 +7,9 @@ namespace Meshstead.Jobs;
 /// </summary>
 public static class JobChanges
 {
+    /// <summary>What <see cref="Resume"/> says to a paused one-shot whose time has passed. The Jobs page shows it as it is, from the row.</summary>
+    public const string TimePassed = "It can't be resumed because its time has already passed. Make a new job to run it again.";
+
     /// <summary>Turns an on job off. <paramref name="by"/> is the person, or null when the system pauses it (the owner left).</summary>
     public static (Job? Job, string? Refusal) Pause(Job job, Guid? by, string why)
     {
@@ -26,7 +29,7 @@ public static class JobChanges
     {
         if (job.State != JobState.Paused) return (null, "The job isn't paused.");
         if (JobTimes.Next(job.Schedule, job.TimeZone, now) is not { } next)
-            return (null, "It can't be resumed because its time has already passed. Make a new job to run it again.");
+            return (null, TimePassed);
 
         job.State = JobState.On;
         job.PausedBy = null;
@@ -38,8 +41,10 @@ public static class JobChanges
     }
 
     /// <summary>
-    /// Claims a run now, under a run id of its own, without touching the schedule. The caller sends the run. Refused for
-    /// everyone while the org's jobs are paused, while a run is under way, and unless the job is on.
+    /// Claims a run now. The caller sends the run. Refused for everyone while the org's jobs are paused, while a run is under way, and
+    /// unless the job is on. A job that is not due keeps its schedule and runs under a run id of its own. A job that is due takes its
+    /// due run (<see cref="IsDue"/>, <see cref="TakeDue"/>), the one rule the tick's claim uses too, so the tick finds nothing left
+    /// due and the job does not run twice.
     /// </summary>
     public static (Job? Job, string? Refusal) RunNow(Job job, DateTimeOffset now, bool orgPaused)
     {
@@ -48,7 +53,36 @@ public static class JobChanges
         if (job.State == JobState.Paused) return (null, "Resume it first.");
         if (job.State == JobState.Done) return (null, "That job has already run. Make a new one to run it again.");
 
+        if (IsDue(job, now))
+        {
+            TakeDue(job, now);
+            return (job, null);
+        }
+
         job.Run = new JobRun(JobIds.ManualRunId(job, now), DueAt: now, ClaimedAt: now, TurnId: null, SeenDigest: null, ClaimedFirstAt: now);
         return (job, null);
+    }
+
+    /// <summary>
+    /// Whether the job has a run to take now: its next run has come, or it is a one-shot whose own time has passed (a one-shot that
+    /// failed and waits on its retry is still the same reminder, so running it now is the retry, not a second post).
+    /// </summary>
+    public static bool IsDue(Job job, DateTimeOffset now) =>
+        job.NextRunAt is { } next && (next <= now || job.Schedule.Once is { } once && once <= now);
+
+    /// <summary>
+    /// Takes the run that is due, and is the one rule for it: the tick's claim and "run now" both call this. The run is
+    /// <see cref="JobIds.RunId"/> from the due time and the attempt, claimed now (its first claim too). The due time is the next run's,
+    /// except for a retry on a one-shot's ladder (<see cref="Job.Attempt"/> above 0), which keeps the one-shot's own time so its
+    /// lateness is shown from that; its attempt makes the run new. The next run moves to the first time strictly after now, so a job
+    /// missed while the app was down runs once (none for a one-shot, which has nothing left). Needs a job that has a next run.
+    /// </summary>
+    public static JobRun TakeDue(Job job, DateTimeOffset now)
+    {
+        var next = job.NextRunAt ?? throw new InvalidOperationException("The job has no run to take.");
+        var dueAt = job.Attempt > 0 && job.Schedule.Once is { } once ? once : next;
+        job.Run = new JobRun(JobIds.RunId(job, dueAt, job.Attempt), dueAt, ClaimedAt: now, TurnId: null, SeenDigest: null, ClaimedFirstAt: now);
+        job.NextRunAt = JobTimes.Next(job.Schedule, job.TimeZone, now);
+        return job.Run;
     }
 }

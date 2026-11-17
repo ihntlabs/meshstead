@@ -1,0 +1,51 @@
+import { api } from '@/shared/api/client'
+
+/** What a run last did. `reason` is a plain sentence from the server for a run that did not do its work. */
+export type JobLast = {
+  outcome: 'posted' | 'nothing-new' | 'failed' | 'over-budget'
+  ranAt: string
+  /** How long after its due time it ran, in seconds (0 when it was not late). */
+  lateSeconds: number
+  reason: string | null
+}
+
+/**
+ * One of the signed-in person's jobs, as the Jobs page shows it. The `can` flags are what the server would accept for the job as it
+ * is now: the page offers an action only when its flag is true, so it never has to guess a rule (a paused one-shot whose time has
+ * passed cannot be resumed, and says so by `canResume` being false).
+ */
+export type Job = {
+  id: string
+  name: string
+  /** The agent's id; the page shows its name. */
+  agent: string
+  /** The schedule in words, ending with its time zone. */
+  schedule: string
+  /** The zone the schedule is in (an IANA id): the page shows the job's times in it, so a time and its schedule agree. */
+  timeZone: string
+  state: 'on' | 'paused' | 'done'
+  pausedWhy: string | null
+  running: boolean
+  nextRunAt: string | null
+  last: JobLast | null
+  tokensToday: number
+  canPause: boolean
+  canResume: boolean
+  /** Why a paused job cannot be resumed (its one-time moment has passed), in the server's own words; null when it can. */
+  resumeRefusal: string | null
+  canRunNow: boolean
+}
+
+/** The person's jobs, whether the org's admin has paused every job, and the tokens one job may use in a day. */
+export type JobRows = { jobsPaused: boolean; dailyTokens: number; jobs: Job[] }
+
+const job = (id: string) => `/api/jobs/${encodeURIComponent(id)}`
+
+export const listJobs = () => api<JobRows>('/api/jobs')
+export const pauseJob = (id: string) => api(`${job(id)}/pause`, { method: 'POST' })
+export const resumeJob = (id: string) => api(`${job(id)}/resume`, { method: 'POST' })
+export const runJobNow = (id: string) => api(`${job(id)}/run`, { method: 'POST' })
+export const deleteJob = (id: string) => api(job(id), { method: 'DELETE' })
+
+/** An admin's switch: every job of the org is held (or let go) at once. */
+export const setJobsPaused = (paused: boolean) => api('/api/admin/jobs-paused', { method: 'PUT', body: { paused } })

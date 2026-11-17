@@ -73,6 +73,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/admin/usage"] = Audience.AdminPolicy,
         ["PUT /api/admin/providers/{name}"] = Audience.AdminPolicy,
         ["PUT /api/admin/room-settings"] = Audience.AdminPolicy,
+        ["PUT /api/admin/jobs-paused"] = Audience.AdminPolicy,
         ["GET /api/agents/{id}/platform-prompt"] = Audience.AdminPolicy,
         ["POST /api/agents"] = Audience.AdminPolicy,
         ["PUT /api/agents/{id}"] = Audience.AdminPolicy,
@@ -100,6 +101,14 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/threads/{threadId}/checkpoints/{turnId}/redo"] = Audience.InlineGate,
         // RevokeStandingApprovalEndpoint: only the rule's owner (any other caller is told 404).
         ["DELETE /api/me/standing-approvals/{ruleId}"] = Audience.InlineGate,
+
+        // A person's own jobs (JobGate, behind JobStore.OwnedAsync): never a guest (403), and only the owner's job: another person's, the
+        // admin's view of a member's, another org's and a missing one are the same 404.
+        ["GET /api/jobs"] = Audience.InlineGate,
+        ["POST /api/jobs/{jobId}/pause"] = Audience.InlineGate,
+        ["POST /api/jobs/{jobId}/resume"] = Audience.InlineGate,
+        ["POST /api/jobs/{jobId}/run"] = Audience.InlineGate,
+        ["DELETE /api/jobs/{jobId}"] = Audience.InlineGate,
 
         // The skill acts: the fallback policy, and the loader's gate answers (SkillAuthority, behind SkillStore.ActTargetAsync /
         // ChangeTargetAsync): a skill the caller may not see is a 404, one they may see and not act on a 403.

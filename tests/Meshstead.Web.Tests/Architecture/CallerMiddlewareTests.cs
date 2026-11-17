@@ -295,6 +295,15 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "PUT /api/org/tag-rules",                          // PutTagRulesEndpoint
         "PUT /api/rooms/{roomId}/people",                  // SetRoomPeopleEndpoint
 
+        // Scheduling S1 Task 7 (a person's Jobs page and the admin's switch; written with the middleware from the start): the files' routes by
+        // intent. The five job routes take the caller for the owner gate; the switch takes it in its loader, as PutRoomSettingsEndpoint does.
+        "DELETE /api/jobs/{jobId}",                        // DeleteJobEndpoint
+        "GET /api/jobs",                                   // ListJobsEndpoint
+        "POST /api/jobs/{jobId}/pause",                    // PauseJobEndpoint
+        "POST /api/jobs/{jobId}/resume",                   // ResumeJobEndpoint
+        "POST /api/jobs/{jobId}/run",                      // RunJobNowEndpoint
+        "PUT /api/admin/jobs-paused",                      // PutJobsPausedEndpoint
+
         // Task 1.3, Auth/Setup (every endpoint file in Meshstead.Web/Auth and Meshstead.Web/Setup): the files' routes by intent. Only
         // GET /api/me is signed in. The other seven are [AllowAnonymous] (sign-out, the two passkey sign-in and two registration routes,
         // the setup and its status): nobody is signed in to load, so they take no caller and the middleware is on none of them.
