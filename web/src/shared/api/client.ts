@@ -1,11 +1,17 @@
-/** An HTTP failure from the Meshstead API, carrying the status and the server's problem title. */
+/**
+ * An HTTP failure from the Meshstead API, carrying the status and the server's problem message. `title` is the problem's own title,
+ * which `message` prefers over (a problem with a `detail` reads as its detail), so a caller that must tell a refusal the server
+ * wrote for a person ("It's already running.") from a generic one ("Conflict") can.
+ */
 export class ApiError extends Error {
   readonly status: number
+  readonly title: string | undefined
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, title?: string) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.title = title
   }
 }
 
@@ -21,13 +27,15 @@ export async function api<T = void>(path: string, { method = 'GET', body }: Opti
 
   if (!response.ok) {
     let message = response.statusText || `Request failed (${response.status})`
+    let title: string | undefined
     try {
       const problem = (await response.json()) as { title?: string; detail?: string }
+      title = problem.title
       message = problem.detail || problem.title || message
     } catch {
       // no JSON body
     }
-    throw new ApiError(response.status, message)
+    throw new ApiError(response.status, message, title)
   }
 
   if (response.status === 204) return undefined as T

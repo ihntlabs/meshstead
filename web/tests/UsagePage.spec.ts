@@ -96,4 +96,30 @@ describe('UsagePage', () => {
     const put = fetchMock.mock.calls.find(([input, init]) => init?.method === 'PUT' && String(input).endsWith('/api/admin/jobs-paused'))
     expect(JSON.parse(put![1]!.body as string)).toEqual({ paused: false })
   })
+  it('a_failed_read_of_the_jobs_switch_says_so_and_offers_to_try_again', async () => {
+    let attempts = 0
+    const stub = stubApi({
+      'GET /api/admin/usage': { status: 200, body: [] },
+      'GET /api/jobs': { status: 500, body: { title: 'The jobs could not be read.' } },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    } satisfies Record<string, Route>)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(UsagePage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    // The switch does not vanish: its place says what happened, and the usage table is still there.
+    expect(wrapper.find('[data-jobs-switch]').exists()).toBe(false)
+    expect(wrapper.get('[data-jobs-switch-error]').text()).toContain('The setting for scheduled jobs could not be loaded.')
+    expect(wrapper.text()).toContain('No model calls in the last 30 days.')
+
+    const retry = wrapper.get('[data-jobs-switch-error] button')
+    expect(retry.text()).toBe('Try again')
+    await retry.trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    attempts = stub.calls.filter((c) => c === 'GET /api/jobs').length
+    expect(attempts).toBe(2)
+  })
 })

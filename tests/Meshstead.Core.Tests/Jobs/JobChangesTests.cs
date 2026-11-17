@@ -113,6 +113,7 @@ public class JobChangesTests
     public void run_now_sets_the_run_under_the_manual_id_and_leaves_the_schedule_alone()
     {
         var before = AJob();
+        before.NextRunAt = Utc(2026, 3, 23, 12); // Monday, not yet due: only a job that is not due keeps its schedule untouched
 
         var (job, refusal) = JobChanges.RunNow(before, Now, orgPaused: false);
 
@@ -124,8 +125,37 @@ public class JobChangesTests
         job.Run.ClaimedAt.ShouldBe(Now);
         job.Run.ClaimedFirstAt.ShouldBe(Now);
         job.Run.TurnId.ShouldBeNull();
-        job.NextRunAt.ShouldBe(Utc(2026, 3, 9, 12));
+        job.NextRunAt.ShouldBe(Utc(2026, 3, 23, 12));
         job.State.ShouldBe(JobState.On);
+    }
+
+    [Fact]
+    public void run_now_on_a_due_job_takes_the_due_run_as_a_claim_would_and_moves_the_next_run_on()
+    {
+        var due = AJob(); // due Monday 9 March 12:00 UTC, never claimed
+
+        var (job, refusal) = JobChanges.RunNow(due, Now, orgPaused: false);
+
+        refusal.ShouldBeNull();
+        job!.Run.ShouldNotBeNull();
+        job.Run!.RunId.ShouldBe(JobIds.RunId(job, Utc(2026, 3, 9, 12), 0), "the id the tick's claim would have given the same due run");
+        job.Run.DueAt.ShouldBe(Utc(2026, 3, 9, 12));
+        job.Run.ClaimedAt.ShouldBe(Now);
+        job.Run.ClaimedFirstAt.ShouldBe(Now);
+        job.NextRunAt.ShouldBe(Utc(2026, 3, 23, 12), "the Monday after now, as a claim would set it");
+    }
+
+    [Fact]
+    public void run_now_on_a_due_one_shot_takes_its_run_and_leaves_it_no_next_time()
+    {
+        var once = AJob();
+        once.Schedule = new JobSchedule(null, Utc(2026, 3, 9, 12));
+
+        var (job, refusal) = JobChanges.RunNow(once, Now, orgPaused: false);
+
+        refusal.ShouldBeNull();
+        job!.NextRunAt.ShouldBeNull("a one-shot whose run is taken has no time left");
+        job.Run!.RunId.ShouldBe(JobIds.RunId(job, Utc(2026, 3, 9, 12), 0));
     }
 
     [Fact]

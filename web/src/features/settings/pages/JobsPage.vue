@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { CalendarClock } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { listAgents } from '@/features/admin/api'
@@ -29,18 +29,32 @@ const data = computed(() => jobsQuery.data.value)
 const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === id)?.displayName ?? id
 
 // Every action changes what the list says, and one the server refuses means the page was out of date: either way it reads the list
-// again, and a refusal's own sentence is shown as it is.
+// again, and a refusal's own sentence is shown as it is. Afterwards focus goes back to the job it was for (the button pressed may be
+// gone), or to the list when that job was deleted.
+const cards = new Map<string, InstanceType<typeof JobCard>>()
+function keepCard(id: string, el: unknown) {
+  if (el) cards.set(id, el as InstanceType<typeof JobCard>)
+  else cards.delete(id)
+}
+const region = useTemplateRef<HTMLElement>('region')
 const act = useMutation({
-  mutationFn: (run: () => Promise<unknown>) => run(),
-  onSettled: () => queryClient.invalidateQueries({ queryKey: keys.jobs.root() }),
+  mutationFn: ({ run }: { run: () => Promise<unknown>; focusId: string | null }) => run(),
+  onSettled: async (_data, _error, { focusId }) => {
+    await queryClient.invalidateQueries({ queryKey: keys.jobs.root() })
+    await nextTick()
+    const card = focusId ? cards.get(focusId) : undefined
+    if (card) card.focus()
+    else region.value?.focus()
+  },
 })
+const doing = (id: string, run: () => Promise<unknown>) => act.mutate({ run, focusId: id })
 
 const deleting = ref<Job | null>(null)
 function confirmDelete() {
   const job = deleting.value
   if (!job) return
   deleting.value = null
-  act.mutate(() => deleteJob(job.id))
+  act.mutate({ run: () => deleteJob(job.id), focusId: null })
 }
 
 /** Opens a new chat in the person's private room with the agent, with the start of the sentence already typed. */
@@ -54,7 +68,16 @@ const edit = useMutation({
 
 const busy = computed(() => act.isPending.value || edit.isPending.value)
 
-const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback)
+/**
+ * What a failure says. The server's refusals for a person ("It's already running.") are shown as they are. A lost version check (the
+ * engine wrote the same job in the same moment) comes back as a bare 409 titled "Conflict" whose detail is an internal message, so it
+ * gets a sentence of its own: the list has been read again by then.
+ */
+const message = (e: unknown, fallback: string) => {
+  if (!(e instanceof ApiError)) return fallback
+  if (e.status === 409 && e.title === 'Conflict') return 'The job changed while you were clicking. The list has been reloaded; try again.'
+  return e.message
+}
 const error = computed(() => {
   if (act.error.value) return message(act.error.value, 'That could not be done.')
   if (edit.error.value) return message(edit.error.value, 'The chat could not be opened.')
@@ -72,6 +95,7 @@ const error = computed(() => {
       <span class="font-semibold">Jobs are paused for everyone.</span> Nothing runs until an admin turns them back on.
     </p>
 
+    <div ref="region" data-jobs-region tabindex="-1" class="flex flex-col gap-4 outline-none">
     <div v-if="jobsQuery.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading your jobs">
       <Skeleton v-for="n in 3" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
     </div>
@@ -85,19 +109,21 @@ const error = computed(() => {
     <ul v-else-if="data" class="flex flex-col gap-4">
       <li v-for="job in data.jobs" :key="job.id">
         <JobCard
+          :ref="(el) => keepCard(job.id, el)"
           :job="job"
           :agent-name="agentName(job.agent)"
           :jobs-paused="data.jobsPaused"
           :daily-tokens="data.dailyTokens"
           :busy="busy"
-          @pause="act.mutate(() => pauseJob(job.id))"
-          @resume="act.mutate(() => resumeJob(job.id))"
-          @run="act.mutate(() => runJobNow(job.id))"
+          @pause="doing(job.id, () => pauseJob(job.id))"
+          @resume="doing(job.id, () => resumeJob(job.id))"
+          @run="doing(job.id, () => runJobNow(job.id))"
           @edit="edit.mutate(job)"
           @delete="deleting = job"
         />
       </li>
     </ul>
+    </div>
 
     <Dialog :open="deleting !== null" @update:open="(open) => { if (!open) deleting = null }">
       <DialogContent class="sm:max-w-md" :show-close-button="false">

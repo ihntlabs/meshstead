@@ -14,6 +14,7 @@ const job = (over: Partial<Job> = {}): Job => ({
   name: 'Weekly summary',
   agent: 'helper',
   schedule: 'Mondays at 8:00 · America/New_York',
+  timeZone: 'America/New_York',
   state: 'on',
   pausedWhy: null,
   running: false,
@@ -22,6 +23,7 @@ const job = (over: Partial<Job> = {}): Job => ({
   tokensToday: 0,
   canPause: true,
   canResume: false,
+  resumeRefusal: null,
   canRunNow: true,
   ...over,
 })
@@ -73,7 +75,7 @@ describe('JobsPage', () => {
         job({ id: 'running', name: 'B running', running: true, canRunNow: false }),
         job({ id: 'paused', name: 'C paused', state: 'paused', pausedWhy: 'Paused on the Jobs page.', canPause: false, canResume: true, canRunNow: false }),
         // A paused one-shot whose time has passed: the server says it cannot be resumed, so there is no Resume.
-        job({ id: 'spent', name: 'D spent', state: 'paused', pausedWhy: 'Paused on the Jobs page.', canPause: false, canResume: false, canRunNow: false, schedule: 'Once, on 20 Nov 2030 at 8:00 · America/New_York' }),
+        job({ id: 'spent', name: 'D spent', state: 'paused', pausedWhy: 'Paused on the Jobs page.', canPause: false, canResume: false, resumeRefusal: 'The server says why, in its own words.', canRunNow: false, schedule: 'Once, on 20 Nov 2030 at 8:00 · America/New_York' }),
         job({ id: 'done', name: 'E done', state: 'done', nextRunAt: null, canPause: false, canRunNow: false }),
       ]),
     )
@@ -92,6 +94,10 @@ describe('JobsPage', () => {
     expect(text).toContain('Mondays at 8:00 · America/New_York')
     expect(rowOf(wrapper, 'paused').text()).toContain('Paused on the Jobs page.')
     expect(rowOf(wrapper, 'done').text()).not.toContain('Next run')
+    expect(rowOf(wrapper, 'running').get('[data-next]').text()).toBe('Running now.')
+    // What cannot be resumed, and why, is the server's own sentence: the page holds none of its own.
+    expect(rowOf(wrapper, 'spent').get('[data-next]').text()).toBe('The server says why, in its own words.')
+    expect(rowOf(wrapper, 'paused').get('[data-next]').text()).toBe("It won't run until it is resumed.")
   })
 
   it('shows_what_really_happened_on_the_last_run', async () => {
@@ -143,6 +149,30 @@ describe('JobsPage', () => {
     expect(labels(rowOf(live.wrapper, 'j1'))).toContain('Run now')
   })
 
+  it('times_are_shown_in_the_zone_the_schedule_is_in_with_its_name', async () => {
+    const { wrapper } = await mountPage(
+      rows([
+        job({ id: 'ny', name: 'A ny' }),
+        job({ id: 'tokyo', name: 'B tokyo', timeZone: 'Asia/Tokyo', schedule: 'Every day at 22:00 · Asia/Tokyo', nextRunAt: '2030-12-02T13:00:00Z' }),
+      ]),
+    )
+
+    // 13:00 UTC is 8:00 in New York and 22:00 in Tokyo: each next to its own schedule, whatever zone the viewer is in.
+    expect(rowOf(wrapper, 'ny').get('[data-next]').text()).toContain('8:00 AM EST')
+    expect(rowOf(wrapper, 'tokyo').get('[data-next]').text()).toContain('10:00 PM GMT+9')
+  })
+
+  it('each_button_names_its_job', async () => {
+    const { wrapper } = await mountPage(rows([job({ name: 'Weekly summary' })]))
+
+    expect(rowOf(wrapper, 'j1').findAll('button').map((b) => b.attributes('aria-label'))).toEqual([
+      'Pause Weekly summary',
+      'Run now Weekly summary',
+      'Edit in chat Weekly summary',
+      'Delete Weekly summary',
+    ])
+  })
+
   it('says_so_when_there_are_no_jobs_and_what_to_do', async () => {
     const { wrapper } = await mountPage(rows([]))
 
@@ -183,6 +213,38 @@ describe('JobsPage', () => {
 
     expect(wrapper.get('[data-error]').text()).toBe("It's already running.")
     expect(calls.filter((c) => c === 'GET /api/jobs')).toHaveLength(2)
+  })
+
+  it('a_lost_race_with_the_engine_is_a_plain_sentence_not_the_servers_internal_message', async () => {
+    const { wrapper } = await mountPage(rows([job()]), {
+      'POST /api/jobs/j1/pause': {
+        status: 409,
+        body: { title: 'Conflict', status: 409, detail: 'Optimistic concurrency check failed for Meshstead.Jobs.Job #9ab9c1e2-0000-0000-0000-000000000001' },
+      },
+    })
+
+    await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Pause')!.trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-error]').text()).toBe('The job changed while you were clicking. The list has been reloaded; try again.')
+    expect(wrapper.get('[data-error]').text()).not.toContain('Optimistic')
+  })
+
+  it('focus_goes_to_the_card_after_an_action_and_to_the_list_after_a_delete', async () => {
+    const { wrapper } = await mountPage(rows([job({ id: 'on', name: 'A on' }), job({ id: 'two', name: 'B two' })]), {
+      'POST /api/jobs/on/pause': { status: 204 },
+      'DELETE /api/jobs/two': { status: 204 },
+    })
+
+    await rowOf(wrapper, 'on').findAll('button').find((b) => b.text() === 'Pause')!.trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(document.activeElement).toBe(rowOf(wrapper, 'on').element)
+
+    await rowOf(wrapper, 'two').findAll('button').find((b) => b.text() === 'Delete')!.trigger('click')
+    await flushPromises()
+    dialogButton('Delete job').click()
+    for (let i = 0; i < 4; i++) await flush()
+    expect(document.activeElement).toBe(wrapper.get('[data-jobs-region]').element)
   })
 
   it('delete_asks_before_it_deletes', async () => {

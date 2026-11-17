@@ -254,6 +254,64 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         (await OrgPausedAsync(w.Org)).ShouldBeFalse();
     }
 
+    private async Task<(Guid Org, Guid Admin)> OtherOrgAsync()
+    {
+        var (org, admin) = (Guid.NewGuid(), Guid.NewGuid());
+        await using var session = Store.LightweightSession();
+        session.Store(new Organization { Id = org, Name = "Other org" });
+        session.Store(new Person { Id = admin, OrgId = org, Role = OrgRole.Admin, DisplayName = "Other admin" });
+        await session.SaveChangesAsync();
+        return (org, admin);
+    }
+
+    private async Task<Reply> PutSwitchAsync(Guid person, object body)
+    {
+        var result = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(person);
+            s.Put.Json(body).ToUrl("/api/admin/jobs-paused");
+            s.IgnoreStatusCode();
+        });
+        return new Reply(result.Context.Response.StatusCode, await result.ReadAsTextAsync(), result.Context.Response.ContentType, null);
+    }
+
+    /// <summary>The switch is the caller's own org's: another org's admin pauses only their org, and cannot turn this one off.</summary>
+    [Fact]
+    public async Task the_switch_is_the_callers_own_orgs_only()
+    {
+        var w = await f.SkillWorldAsync();
+        var (otherOrg, otherAdmin) = await OtherOrgAsync();
+
+        (await PutSwitchAsync(otherAdmin, new { paused = true })).Status.ShouldBe(204);
+        (await OrgPausedAsync(otherOrg)).ShouldBeTrue("their own org is paused");
+        (await OrgPausedAsync(w.Org)).ShouldBeFalse("this org is not");
+
+        (await PutSwitchAsync(w.Admin, new { paused = true })).Status.ShouldBe(204);
+        (await PutSwitchAsync(otherAdmin, new { paused = false })).Status.ShouldBe(204);
+        (await OrgPausedAsync(w.Org)).ShouldBeTrue("another org's admin cannot turn this org's jobs back on");
+        (await OrgPausedAsync(otherOrg)).ShouldBeFalse();
+    }
+
+    /// <summary>A body that does not say whether is refused (a missing value must not read as "off"): the switch is left as it was.</summary>
+    [Fact]
+    public async Task a_switch_request_that_does_not_say_which_way_is_refused_and_changes_nothing()
+    {
+        var w = await f.SkillWorldAsync();
+        (await PutSwitchAsync(w.Admin, new { paused = true })).Status.ShouldBe(204);
+
+        foreach (var body in new object[] { new { }, new { paused = (bool?)null } })
+        {
+            var reply = await PutSwitchAsync(w.Admin, body);
+            reply.Status.ShouldBe(400, reply.Body);
+            JsonDocument.Parse(reply.Body).RootElement.GetProperty("title").GetString().ShouldBe("Say whether jobs are paused.");
+            (await OrgPausedAsync(w.Org)).ShouldBeTrue("a refusal leaves the switch as it was");
+        }
+
+        // Control: saying so is accepted, either way.
+        (await PutSwitchAsync(w.Admin, new { paused = false })).Status.ShouldBe(204);
+        (await OrgPausedAsync(w.Org)).ShouldBeFalse();
+    }
+
     /// <summary>The org's switch refuses a run now with the sentence from <see cref="JobChanges"/>, and nothing is sent.</summary>
     [Fact]
     public async Task a_paused_org_refuses_run_now()
@@ -365,6 +423,58 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         RowOf(rows, finished.Id).GetProperty("canRunNow").GetBoolean().ShouldBeFalse();
     }
 
+    /// <summary>
+    /// A job that is "Due now" (its time has come and no tick has claimed it) is run now by taking its due run, as a claim would: one
+    /// run in all, not the manual one and then the tick's. A one-shot is then done; a recurring job's next run moves on.
+    /// </summary>
+    [Fact]
+    public async Task run_now_on_a_job_that_is_due_takes_the_due_run_so_a_tick_does_not_run_it_again()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var reminder = Once(w, MondayAt8NewYork, "Due reminder");
+        var weekly = Weekly(w, name: "Given back summary"); // due Monday 8:00 and never claimed, as a job given back under the switch is
+        await InsertAsync(reminder, weekly);
+        f.ClockAt(MondayAt8NewYork.AddSeconds(20));
+        f.Model.Script(new FakeStep("Remember."), new FakeStep("Here is your week."), new FakeStep("A second run that must not happen."));
+
+        (await SendTrackedAsync(Act.Run, w.MemberA, reminder.Id)).Reply.Status.ShouldBe(202);
+        (await SendTrackedAsync(Act.Run, w.MemberA, weekly.Id)).Reply.Status.ShouldBe(202);
+        f.Model.Calls.Count.ShouldBe(2, "one run each");
+
+        await f.TickJobsAsync(MondayAt8NewYork.AddSeconds(50));
+
+        f.Model.Calls.Count.ShouldBe(2, "the tick found nothing left due: the due run was the one run now took");
+        var done = await JobAsync(reminder.Id);
+        (done.State, done.NextRunAt, done.Last!.Outcome).ShouldBe((JobState.Done, null, JobOutcomes.Posted));
+        var again = await JobAsync(weekly.Id);
+        (again.State, again.NextRunAt, again.Last!.Outcome).ShouldBe((JobState.On, NextMondayAt8NewYork, JobOutcomes.Posted));
+    }
+
+    /// <summary>
+    /// A one-shot still ahead, over today's budget, run now: the stored reason must not say it is not run again, because it is: it
+    /// stays On and runs at its own time. EXPECTED RED on this branch until Task 6's fix to <c>JobRuns.WhatNext</c>/<c>IsOnce</c> (a one-shot
+    /// is "not run again" only when its <c>NextRunAt</c> is null) merges: Task 7 must merge after Task 6. Review 1, I2.
+    /// </summary>
+    [Fact]
+    public async Task over_budget_run_now_on_a_one_shot_still_ahead_does_not_say_it_is_not_run_again()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var ahead = Once(w, MondayAt8NewYork);
+        ahead.TokensDay = new DateOnly(2030, 11, 23);
+        ahead.TokensToday = 100_000;
+        await InsertAsync(ahead);
+        f.ClockAt(MondayAt8NewYork.AddDays(-2)); // Saturday 23 November in New York
+
+        var (accepted, _) = await SendTrackedAsync(Act.Run, w.MemberA, ahead.Id);
+
+        accepted.Status.ShouldBe(202, accepted.Body);
+        var after = await JobAsync(ahead.Id);
+        (after.State, after.NextRunAt).ShouldBe((JobState.On, (DateTimeOffset?)MondayAt8NewYork), "it is still ahead, so it is still on");
+        after.Last.ShouldNotBeNull().Outcome.ShouldBe(JobOutcomes.OverBudget);
+        after.Last!.Error.ShouldNotBeNull().ShouldNotContain("isn't run again", Case.Insensitive, "it will run at its own time");
+        (await ListAsync(w.MemberA)).Body.ShouldNotContain("isn't run again", Case.Insensitive);
+    }
+
     // ---------------------------------------------------------------- Pause and resume
 
     [Fact]
@@ -424,7 +534,10 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
 
         var rows = await RowsAsync(w.MemberA);
         RowOf(rows, spent.Id).GetProperty("canResume").GetBoolean().ShouldBeFalse();
+        RowOf(rows, spent.Id).GetProperty("resumeRefusal").GetString()
+            .ShouldBe("It can't be resumed because its time has already passed. Make a new job to run it again.", "the page shows the server's own sentence");
         RowOf(rows, ahead.Id).GetProperty("canResume").GetBoolean().ShouldBeTrue();
+        RowOf(rows, ahead.Id).GetProperty("resumeRefusal").ValueKind.ShouldBe(JsonValueKind.Null);
 
         var before = await JobAsync(spent.Id);
         var refused = await SendAsync(Act.Resume, w.MemberA, spent.Id);
@@ -535,6 +648,7 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
 
         var p = RowOf(rows, posted.Id);
         p.GetProperty("agent").GetString().ShouldBe(SkillWorld.Agent);
+        p.GetProperty("timeZone").GetString().ShouldBe("America/New_York", "the zone its schedule and its times are read in");
         p.GetProperty("schedule").GetString().ShouldBe("Mondays at 8:00 · America/New_York");
         (p.GetProperty("state").GetString(), p.GetProperty("running").GetBoolean()).ShouldBe(("on", false));
         p.GetProperty("last").GetProperty("outcome").GetString().ShouldBe("posted");
@@ -561,6 +675,7 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         s.GetProperty("state").GetString().ShouldBe("paused");
         s.GetProperty("pausedWhy").GetString().ShouldBe(paused.PausedWhy);
         (s.GetProperty("canPause").GetBoolean(), s.GetProperty("canResume").GetBoolean(), s.GetProperty("canRunNow").GetBoolean()).ShouldBe((false, true, false));
+        s.GetProperty("resumeRefusal").ValueKind.ShouldBe(JsonValueKind.Null, "a job that can be resumed has nothing to say about it");
 
         var d = RowOf(rows, done.Id);
         d.GetProperty("state").GetString().ShouldBe("done");
@@ -577,8 +692,7 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// What a row offers is what its route does: for every kind of job, a flag that is true is a success, and one that is false is a
-    /// 409 with a sentence, never the other way about. (Run now is proved for a flag that is false here; a true one runs the job, which
-    /// <see cref="run_now_runs_the_job_and_leaves_its_schedule_alone"/> proves.)
+    /// 409 with a sentence, never the other way about. A Run now that is offered is sent, and must be accepted (202).
     /// </summary>
     [Fact]
     public async Task the_rows_flags_match_what_the_routes_do()
@@ -615,8 +729,10 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
             foreach (var job in jobs)
             {
                 var offered = RowOf(rows, job.Id).GetProperty(flag).GetBoolean();
-                if (act == Act.Run && offered) continue; // a run now that is accepted starts a turn: proved by its own test
-                var reply = await SendAsync(act, w.MemberA, job.Id);
+                // A run now that is offered is sent for real (it starts a turn, so the model is scripted and the run waited for): an
+                // offer the route then refuses is the one case this test exists for.
+                if (act == Act.Run && offered) f.Model.Script(new FakeStep("Here it is."));
+                var reply = act == Act.Run ? (await SendTrackedAsync(act, w.MemberA, job.Id)).Reply : await SendAsync(act, w.MemberA, job.Id);
                 (reply.Status is 204 or 202).ShouldBe(offered, $"{job.Name}: {flag} is {offered}, the route answered {reply.Status} {reply.Body}");
                 if (!offered) reply.Status.ShouldBe(409, job.Name);
                 checks++;

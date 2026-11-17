@@ -21,6 +21,8 @@ export type Job = {
   agent: string
   /** The schedule in words, ending with its time zone. */
   schedule: string
+  /** The zone the schedule is in (an IANA id): the page shows the job's times in it, so a time and its schedule agree. */
+  timeZone: string
   state: 'on' | 'paused' | 'done'
   pausedWhy: string | null
   running: boolean
@@ -29,6 +31,8 @@ export type Job = {
   tokensToday: number
   canPause: boolean
   canResume: boolean
+  /** Why a paused job cannot be resumed (its one-time moment has passed), in the server's own words; null when it can. */
+  resumeRefusal: string | null
   canRunNow: boolean
 }
 

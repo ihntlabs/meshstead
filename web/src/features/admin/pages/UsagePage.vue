@@ -6,6 +6,7 @@ import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { listJobs, setJobsPaused } from '@/features/settings/jobsApi'
 import { keys } from '@/shared/query/keys'
+import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
@@ -42,6 +43,11 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
   <AdminPage title="Usage" description="Tokens your agents used in the last 30 days, by day and model.">
     <!-- Outside the chain below, so a message can never hide the table or the empty state next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
+    <!-- The switch never just goes missing: when it cannot be read, its place says so and offers another try. -->
+    <p v-if="jobsQuery.error.value && !jobsQuery.data.value" data-jobs-switch-error role="alert" class="flex flex-wrap items-center gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
+      The setting for scheduled jobs could not be loaded.
+      <Button type="button" variant="outline" size="sm" @click="jobsQuery.refetch()">Try again</Button>
+    </p>
     <Card v-if="jobsQuery.data.value" data-jobs-switch>
       <CardHeader>
         <CardTitle>Scheduled jobs</CardTitle>
