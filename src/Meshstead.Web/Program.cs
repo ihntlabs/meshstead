@@ -183,6 +183,8 @@ builder.Services.AddMarten(sp =>
         // Ids only, never a name (see RoomRecords). The audit outlives the room; notices go with it.
         opts.Schema.For<RoomNotice>().Index(n => n.RoomId);
         opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId);
+        // An admin's acts on the org's jobs: ids only, never a name (see OrgAudit). Read by org.
+        opts.Schema.For<OrgAudit>().Index(a => a.OrgId);
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
