@@ -10,13 +10,10 @@ namespace Meshstead.Skills;
 public sealed record ListedSkill(Skill Skill, Room? Room, int? SharedVersion);
 
 /// <summary>
-/// What an admin is told of a room's live skills they may not see: whose private chats (<see cref="PrivateTo"/>) or which shared room
-/// (<see cref="RoomName"/>), how many, and when the newest changed. Never a name, a description or content (Ruling 6).
+/// What a person may see of one agent's skills: the skills, by name; for an admin, how many live skills of the agent sit in rooms of the
+/// org they may not see (<see cref="HiddenCount"/>: one total, never which room, whose, or when); the bundled ones.
 /// </summary>
-public sealed record HiddenSkills(Guid RoomId, Guid? PrivateTo, string? RoomName, int Count, DateTimeOffset LastChangeAt);
-
-/// <summary>What a person may see of one agent's skills: the skills, by name; for an admin, the rooms' others as counts; the bundled ones.</summary>
-public sealed record SkillListing(IReadOnlyList<ListedSkill> Skills, IReadOnlyList<HiddenSkills> Hidden, IReadOnlyList<BundledSkill> Bundled);
+public sealed record SkillListing(IReadOnlyList<ListedSkill> Skills, int HiddenCount, IReadOnlyList<BundledSkill> Bundled);
 
 /// <summary>
 /// One change as a person may read it: its skill and the skill's room, the change with its content left out (its name, kind, author,

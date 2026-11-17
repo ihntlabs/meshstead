@@ -441,9 +441,9 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
     /// <summary>
     /// The live skills of <paramref name="agent"/> that <paramref name="viewer"/> may see (<see cref="SkillReach.Visible"/>), by name (a
-    /// room's before the agent's own of the same name). For an admin, also how many live skills each room of the org holds that they may
-    /// not see, and whose (Ruling 6): never which. A skill whose room is gone is listed nowhere. And the bundled skills, which everyone
-    /// in the org may use.
+    /// room's before the agent's own of the same name). For an admin, also how many live skills of the agent sit in rooms of the org that
+    /// they may not see: how many, never where or whose. A skill whose room is gone, or is being deleted, is listed and counted nowhere
+    /// (the org's snapshot leaves such a room out). And the bundled skills, which everyone in the org may use.
     /// </summary>
     public static async Task<SkillListing> ListForViewerAsync(IQuerySession q, IBundledSkills bundled, AgentId agent, Person viewer, CancellationToken ct)
     {
@@ -455,15 +455,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var hidden = viewer.Role == OrgRole.Admin
             ? live.Where(s => !seenIds.Contains(s.Id) && RoomReach(s) is { } room && org.RoomMembers.ContainsKey(new RoomId(room))).ToList()
             : [];
-        var rooms = await RoomsAsync(q, seen.Concat(hidden), ct);
+        var rooms = await RoomsAsync(q, seen, ct);
         var shared = seen.Where(IsAgentsOwn).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
 
         return new SkillListing(
             [.. seen.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(IsAgentsOwn).Select(s => Listed(s, RoomOf(rooms, s), shared))],
-            [.. hidden.GroupBy(s => RoomReach(s)!.Value)
-                .Where(g => rooms.ContainsKey(g.Key))
-                .Select(g => Counted(rooms[g.Key], g.ToList()))
-                .OrderByDescending(h => h.LastChangeAt)],
+            hidden.Count,
             SkillReach.BundledUsable(new SkillUse(org.Id, agent, null, new HashSet<PersonId> { me }), org) ? bundled.All : []);
     }
 
@@ -692,11 +689,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     // A skill a person may see, with the version last shared while the agent's own skill of its name is one they may see live.
     private static ListedSkill Listed(Skill skill, Room? room, IReadOnlySet<string> sharedNames) =>
         new(skill, room, !IsAgentsOwn(skill) && sharedNames.Contains(skill.Name) ? skill.SharedVersion : null);
-
-    // What an admin is told of a room's skills they may not see: whose (a private room's one person) or which room, how many, how recent.
-    private static HiddenSkills Counted(Room room, IReadOnlyList<Skill> skills) =>
-        new(room.Id, room.Kind == RoomKind.Private && room.People.Count == 1 ? room.People[0] : null,
-            room.Kind == RoomKind.Shared ? room.Name : null, skills.Count, skills.Max(s => s.UpdatedAt));
 
     // Whether the person is in the skill's own room, as its note is judged (SkillReach.NoteUsable, for that one person): the one rule for
     // a note on its page or version and for a cited message's line. Never for the agent's own.
