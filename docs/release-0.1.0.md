@@ -8,6 +8,8 @@ harness themselves and are comfortable with Docker. It is deliberately small: ev
 
 **People and agents together**
 - Private chats (one person, one agent) and shared rooms (any mix of people and agents).
+- Deleting a chat or a room: its creator owns its lifecycle; the workspace goes with it, and a backup keeps it
+  only for the backup retention period.
 - Addressing in shared rooms: `@agent` engages an agent; engaged agents listen and answer when a message is for
   them, or stay quiet, and can do the work an untagged follow-up asks for (their approval cards go to its author).
   Send away stops work an untagged or bare-name message started, from the agent's chip, its working bubble or its approval
@@ -29,6 +31,11 @@ harness themselves and are comfortable with Docker. It is deliberately small: ev
   workspace.
 - Long commands (up to ten minutes) keep their turn alive; a stopped command ends with its children, except a child
   that left its process group (one that calls `setsid`, say), which runs until the workspace's idle stop.
+
+**Skills and scheduled jobs**
+- Skills (`SKILL.md`, an index in the prompt): an agent saves what it learned as a skill, used in the
+  conversation it was written in until a person shares it.
+- Scheduled jobs: an agent runs work on a schedule it was asked for in chat, owned by the person who asked.
 
 **Running it**
 - Docker Compose: core, Postgres, and the optional sandbox service. Without the sandbox, the app runs and
@@ -56,8 +63,8 @@ Every item is required before tagging `v0.1.0`.
 - [ ] Docs contain no personal details or one deployment's specifics; design history that does is moved
       out of the public tree.
 - [ ] Git history scanned for personal data and secrets.
-- [ ] CI on every pull request: build, core and web tests, front-end tests; the seal suite where a runner
-      with rootless Podman is available.
+- [ ] Tests run on the dev host before every merge: build, core and web tests, front-end tests; the seal suite
+      where a host with rootless Podman is available. CI is not used for now (the repo has no workflows).
 - [ ] Licence and project name confirmed; a `CONTRIBUTING.md` and a security policy (how to report).
 - [ ] Event store: archived-stream partitioning switched on while stores are small (a flag and a migration
       that is cheap only on a near-empty table).
@@ -67,7 +74,6 @@ Every item is required before tagging `v0.1.0`.
 
 **0.2 — easier to run, more reach**
 - An installer (`meshstead install`) and `meshstead doctor` for the host steps.
-- Minimal skills (SKILL.md, an index in the prompt).
 - Bundled skills that ship with Meshstead, weather first (Open-Meteo, no key; the person's place from their
   profile), so common asks get current data instead of improvised scripts.
 - Result cards: a tool may return structured data with a declared type (weather first), and the chat draws
@@ -75,10 +81,10 @@ Every item is required before tagging `v0.1.0`.
 - Images agents make are shared through Meshstead (served by the core), never hotlinked.
 - Agents on your own machine over SSH, as their own unprivileged user, with background jobs.
   This also gives a basic browser: the agent can run Playwright and headless Chromium on its machine.
-- Per-turn event streams, and "delete this chat" (the chat's creator owns its lifecycle).
+- Per-turn event streams.
 
 **0.3 — extending it**
-- MCP client and `web_search`.
+- MCP client and `web_search`. (`web_search` is being split out and planned earlier than the MCP client.)
 - A browser tool (over MCP, e.g. Playwright's server): navigate, read, fill forms, with screenshots in the
   chat; anything that submits (a form, a purchase, a message) asks first; per-person browser profiles, so
   logged-in sessions are used only where their owner may see the result, and saved logins never enter a
@@ -95,7 +101,7 @@ Every item is required before tagging `v0.1.0`.
   audience.
 - The out-of-process channel protocol, with a reference adapter and a conformance suite; a first chat
   channel (Telegram).
-- Scheduling and delivery to people; themes.
+- Delivery to people; themes.
 
 **1.0 and after**
 - Self-update: an agent proposes a change to itself; an admin approves; a separate updater builds, tests

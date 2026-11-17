@@ -1,3 +1,4 @@
+using Marten;
 using Microsoft.Extensions.Logging;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -80,15 +81,23 @@ public static class TurnNotices
     }
 
     /// <summary>
-    /// Announces turns closed as interrupted, as every failure is. <paramref name="contextFor"/> gives the context to announce each one in.
+    /// Announces turns closed as interrupted, as every failure is, each from its own record: to its pinned audience still in the
+    /// room (<see cref="TurnLoader.NoticeContextAsync"/>), never to the audience of the turn that closed it. A turn with no record,
+    /// or with none pinned (from before audiences were pinned), is announced to nobody.
     /// </summary>
-    public static async Task InterruptedAsync(ITurnNotifier notifier, ILogger logger, IEnumerable<InterruptedTurn> closed,
-        Func<InterruptedTurn, TurnContext> contextFor, IReadOnlyDictionary<string, string> agentNames)
+    public static async Task InterruptedAsync(IDocumentStore store, ITurnNotifier notifier, ILogger logger, IEnumerable<InterruptedTurn> closed,
+        IReadOnlyDictionary<string, string> agentNames, CancellationToken ct)
     {
         foreach (var turn in closed)
         {
             var who = agentNames.TryGetValue(turn.Agent ?? "", out var name) ? name : "The agent";
-            await NotifyAsync(logger, () => notifier.TurnFailed(contextFor(turn), FailureMessage(who), "interrupted"));
+            await NotifyAsync(logger, async () =>
+            {
+                TurnRecord? record;
+                await using (var q = store.QuerySession()) record = await q.LoadAsync<TurnRecord>(turn.TurnId, ct);
+                if (record is null || await TurnLoader.NoticeContextAsync(store, record, ct) is not { } ctx) return;
+                await notifier.TurnFailed(ctx, FailureMessage(who), "interrupted");
+            });
         }
     }
 }

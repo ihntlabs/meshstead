@@ -125,7 +125,7 @@ public static class TurnLoader
         var speaker = new PersonId(record.Speaker);
         var audience = new HashSet<PersonId>();
         if (record.Audience is { } pinned && await q.LoadAsync<Room>(thread.RoomId, ct) is { } room)
-            audience = room.People.Where(pinned.Contains).Select(p => new PersonId(p)).ToHashSet();
+            audience = room.People.Where(p => TurnContextBuilder.Pins(pinned, p)).Select(p => new PersonId(p)).ToHashSet();
         return new TurnContext(new OrgId(thread.OrgId), new RoomId(thread.RoomId), new ThreadId(thread.Id), speaker,
             audience, agent, ActingAgent: null,
             InitiatedBy: Initiators.StoredOr(record.InitiatedBy, speaker), new TurnId(record.Id));

@@ -1,7 +1,7 @@
 /**
  * The words the screen uses for Meshstead's own things, in one place.
  *
- * Code names are not copy: the code says Organization (OrgId) and RoomKind 'Shared', but a household and a
+ * Code names are not copy: the code says Organization (OrgId) and RoomKind 'Shared', but a circle and a
  * workplace call those different things. A skin overrides these; nothing else on screen should spell them out. Where
  * the org's own name reads naturally (the account menu's "Admin in <name>"), use the name and fall back to these.
  */
