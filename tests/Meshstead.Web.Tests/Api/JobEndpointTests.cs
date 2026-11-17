@@ -292,6 +292,27 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         (await OrgPausedAsync(otherOrg)).ShouldBeFalse();
     }
 
+    /// <summary>The JSON literal <c>null</c> is a body that does not say either: a plain 400, never a failure of the endpoint (a 500).</summary>
+    [Fact]
+    public async Task a_null_body_to_the_switch_is_the_same_plain_400()
+    {
+        var w = await f.SkillWorldAsync();
+        (await PutSwitchAsync(w.Admin, new { paused = true })).Status.ShouldBe(204);
+
+        var result = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Put.Text("null").ToUrl("/api/admin/jobs-paused");
+            s.ConfigureHttpContext(c => c.Request.ContentType = "application/json");
+            s.IgnoreStatusCode();
+        });
+        var body = await result.ReadAsTextAsync();
+
+        result.Context.Response.StatusCode.ShouldBe(400, body);
+        JsonDocument.Parse(body).RootElement.GetProperty("title").GetString().ShouldBe("Say whether jobs are paused.");
+        (await OrgPausedAsync(w.Org)).ShouldBeTrue("a refusal leaves the switch as it was");
+    }
+
     /// <summary>A body that does not say whether is refused (a missing value must not read as "off"): the switch is left as it was.</summary>
     [Fact]
     public async Task a_switch_request_that_does_not_say_which_way_is_refused_and_changes_nothing()
@@ -473,6 +494,35 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         after.Last.ShouldNotBeNull().Outcome.ShouldBe(JobOutcomes.OverBudget);
         after.Last!.Error.ShouldNotBeNull().ShouldNotContain("isn't run again", Case.Insensitive, "it will run at its own time");
         (await ListAsync(w.MemberA)).Body.ShouldNotContain("isn't run again", Case.Insensitive);
+    }
+
+    /// <summary>
+    /// A one-shot that failed and is waiting on its retry rung (due 13:00, retry 13:05) is run now at 13:02: that IS the retry. It runs
+    /// once, as the one-shot's own run (due 13:00), and is then Done; the rung's time finds nothing left to run (review 1, R-I1).
+    /// </summary>
+    [Fact]
+    public async Task run_now_on_a_one_shot_waiting_on_its_retry_is_the_retry_and_it_runs_once()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var ladder = Once(w, MondayAt8NewYork, "Reminder on its ladder");
+        ladder.Attempt = 1;
+        ladder.NextRunAt = MondayAt8NewYork.AddMinutes(5);
+        ladder.Last = new JobLast(MondayAt8NewYork, MondayAt8NewYork, JobOutcomes.Failed, null, "The run didn't finish.");
+        await InsertAsync(ladder);
+        f.ClockAt(MondayAt8NewYork.AddMinutes(2));
+        f.Model.Script(new FakeStep("Remember."), new FakeStep("A second post that must not happen."));
+
+        var (accepted, _) = await SendTrackedAsync(Act.Run, w.MemberA, ladder.Id);
+
+        accepted.Status.ShouldBe(202, accepted.Body);
+        f.Model.Calls.Count.ShouldBe(1);
+        var after = await JobAsync(ladder.Id);
+        (after.State, after.NextRunAt, after.Last!.Outcome, after.Last.DueAt).ShouldBe((JobState.Done, null, JobOutcomes.Posted, MondayAt8NewYork),
+            "done, and its lateness is from its own time");
+
+        await f.TickJobsAsync(MondayAt8NewYork.AddMinutes(5).AddSeconds(10));
+
+        f.Model.Calls.Count.ShouldBe(1, "the rung's time found nothing to retry");
     }
 
     // ---------------------------------------------------------------- Pause and resume

@@ -162,6 +162,13 @@ describe('JobsPage', () => {
     expect(rowOf(wrapper, 'tokyo').get('[data-next]').text()).toContain('10:00 PM GMT+9')
   })
 
+  it('a_zone_the_browser_does_not_know_still_shows_the_time_with_a_zone_name', async () => {
+    const { wrapper } = await mountPage(rows([job({ id: 'mars', name: 'A mars', timeZone: 'Mars/Olympus', nextRunAt: '2030-12-02T13:00:00Z' })]))
+
+    // The viewer's own zone, named, rather than a page that fails to draw.
+    expect(rowOf(wrapper, 'mars').get('[data-next]').text()).toMatch(/^Next run: \w{3}, Dec 2, \d{1,2}:\d{2} [AP]M \S+$/)
+  })
+
   it('each_button_names_its_job', async () => {
     const { wrapper } = await mountPage(rows([job({ name: 'Weekly summary' })]))
 

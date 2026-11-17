@@ -28,8 +28,8 @@ public static class PutJobsPausedEndpoint
     /// A body that does not say which way is a 400 problem with a plain sentence: a missing value must never read as "off", which
     /// would turn every job back on (skill wolverine-http-fundamentals, "ProblemDetails as validation guards").
     /// </summary>
-    public static ProblemDetails Validate(JobsSwitch setting) =>
-        setting.Paused is null ? Refusals.BadRequest("Say whether jobs are paused.") : WolverineContinue.NoProblems;
+    public static ProblemDetails Validate(JobsSwitch? setting) =>
+        setting?.Paused is null ? Refusals.BadRequest("Say whether jobs are paused.") : WolverineContinue.NoProblems;
 
     /// <summary>
     /// Turns every job of the org off or on, stored in the endpoint's one commit (<see cref="Storage.Store{T}"/>). The tick, a run and
