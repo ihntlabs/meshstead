@@ -265,7 +265,10 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         (host.CapAdd ?? []).ShouldBeEmpty();
         // Podman reports a drop of ALL as every capability of its default set, by name.
         (host.CapDrop.Contains("ALL") || SealFlags.PodmanDefaultCapabilities.All(host.CapDrop.Contains)).ShouldBeTrue(string.Join(",", host.CapDrop));
-        host.SecurityOpt.ShouldContain("no-new-privileges");
+        // No new privileges, and the pinned seccomp profile at its path in the Podman socket's folder (the runner's default,
+        // and the same path as Podman sees it when the service does not run in a container).
+        var folder = Path.GetDirectoryName(new Uri(podman.Endpoint).LocalPath);
+        host.SecurityOpt.ShouldBe(["no-new-privileges", "seccomp=" + Path.Join(folder, SeccompProfile.Embedded.FileName)]);
         config.User.ShouldBe("10001:10001");
         host.Init.ShouldBe(true);
         config.Cmd.ShouldBe(["tail", "-f", "/dev/null"]);
@@ -298,15 +301,17 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         var seal = _runner.Seal;
         seal.Matches(inspect, key).ShouldBeTrue();
         seal.Matches(inspect, PodmanFixture.NewKey()).ShouldBeFalse("another workspace's key");
-        foreach (var (name, change) in Tampered(volume))
+        // Every row is tried, so a failure names each difference the seal let through.
+        var letThrough = Tampered(volume, folder).Where(row =>
         {
             var copy = Copy(inspect);
-            change(copy);
-            seal.Matches(copy, key).ShouldBeFalse(name);
-        }
+            row.Item2(copy);
+            return seal.Matches(copy, key);
+        }).Select(row => row.Item1).ToList();
+        letThrough.ShouldBeEmpty("the seal let these differences through");
     }
 
-    private static IEnumerable<(string, Action<ContainerInspectResponse>)> Tampered(string volume) =>
+    private static IEnumerable<(string, Action<ContainerInspectResponse>)> Tampered(string volume, string folder) =>
     [
         ("image", i => i.Config.Image = "docker.io/library/debian:bookworm-slim"),
         ("owner label", i => i.Config.Labels["meshstead.sandbox.owner"] = "someone-else"),
@@ -319,6 +324,14 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         ("no capability dropped", i => i.HostConfig.CapDrop = []),
         ("one capability kept", i => i.HostConfig.CapDrop = i.HostConfig.CapDrop.Where(c => c != "SETUID").ToList()),
         ("no no-new-privileges", i => i.HostConfig.SecurityOpt = []),
+        // A container made before the profile (today's code) carries no seccomp entry at all.
+        ("no seccomp profile", i => i.HostConfig.SecurityOpt = ["no-new-privileges"]),
+        ("another seccomp profile", i => i.HostConfig.SecurityOpt = ["no-new-privileges", $"seccomp={folder}/seccomp-0000000000000000.json"]),
+        ("the same file name in another folder",
+            i => i.HostConfig.SecurityOpt = ["no-new-privileges", "seccomp=/elsewhere/" + SeccompProfile.Embedded.FileName]),
+        ("seccomp unconfined", i => i.HostConfig.SecurityOpt = ["no-new-privileges", "seccomp=unconfined"]),
+        ("two seccomp profiles",
+            i => i.HostConfig.SecurityOpt = [.. i.HostConfig.SecurityOpt, $"seccomp={folder}/seccomp-0000000000000000.json"]),
         ("root user", i => i.Config.User = "0:0"),
         ("no user", i => i.Config.User = ""),
         ("no init", i => i.HostConfig.Init = false),

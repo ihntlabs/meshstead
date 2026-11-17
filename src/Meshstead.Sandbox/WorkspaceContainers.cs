@@ -393,7 +393,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         }
 
         await EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
-        var created = await docker.Containers.CreateContainerAsync(seal.For(workspace, await ImagePathAsync(ct)), ct);
+        var created = await seal.Profile.CreateContainerAsync(docker, seal.For(workspace, await ImagePathAsync(ct)), ct);
         try
         {
             await docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters(), ct);

@@ -617,6 +617,12 @@ the container after five idle minutes. There is no network inside a workspace ye
 do not work; that arrives with admin-granted capabilities. Sharing a file out of a workspace (the `share_file` tool's
 export) runs inside the workspace container and follows no links.
 
+Every workspace and helper container runs under Meshstead's own seccomp profile, which ships with the sandbox: no user
+namespaces, no kernel keyring, no `bpf`, `userfaultfd`, perf events or mount calls. The service writes it into the
+Podman socket's folder as `seccomp-<hash>.json` when it starts; there is nothing to install. Tools that sandbox
+themselves with user namespaces (a browser's own sandbox, `bwrap`) need their no-sandbox option; rootless Podman or
+Docker inside a workspace does not work.
+
 **Undo and the danger check:** before a turn first changes a workspace, a copy is kept (the newest 10, for 7 days)
 where the agent cannot reach it, and the person can undo that turn's changes from the conversation, and redo them.
 Undoing an older turn also undoes the later ones, which are named first; in a shared room, undoing past someone

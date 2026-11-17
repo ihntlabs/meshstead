@@ -10,6 +10,16 @@ public sealed class SandboxSettings
     public string Token { get; set; } = "";
     /// <summary>The engine's API socket, e.g. <c>unix:///run/podman/podman.sock</c>.</summary>
     public string Endpoint { get; set; } = "";
+    /// <summary>
+    /// The folder the service writes its seccomp profile into, as the service sees it. Empty: the folder of
+    /// <see cref="Endpoint"/>'s unix socket (in Docker Compose, <c>/run/podman</c>). Required when Endpoint is not a unix socket.
+    /// </summary>
+    public string SharedDirectory { get; set; } = "";
+    /// <summary>
+    /// The same folder as Podman sees it: the host path when the service runs in a container (Compose sets it from
+    /// <c>MESHSTEAD_PODMAN_DIR</c>). A full path. Empty: <see cref="SharedDirectory"/>.
+    /// </summary>
+    public string SharedDirectoryOnHost { get; set; } = "";
     public string Image { get; set; } = "localhost/meshstead-sandbox-runtime:local";
     public string Prefix { get; set; } = "meshstead-ws";
     public int IdleSeconds { get; set; } = 300;

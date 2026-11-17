@@ -86,6 +86,23 @@ public sealed class ComposeSealTests
     }
 
     [Fact]
+    public void the_sandbox_is_told_its_podman_folder_on_the_host()
+    {
+        // The seccomp profile is written into the mounted folder and passed to Podman by its host path: the same text as
+        // the mount's source, so under Compose the two cannot disagree.
+        var source = _compose.Mounts("sandbox").ShouldHaveSingleItem().Source;
+        source.ShouldBe("${MESHSTEAD_PODMAN_DIR:?set MESHSTEAD_PODMAN_DIR in .env}");
+        _compose.Environment("sandbox").ShouldContainKeyAndValue("Sandbox__SharedDirectoryOnHost", source);
+    }
+
+    [Fact]
+    public void the_podman_folder_is_mounted_writable()
+    {
+        // The service writes its seccomp profile there at start.
+        _compose.Mounts("sandbox").ShouldHaveSingleItem().ReadOnly.ShouldBeFalse();
+    }
+
+    [Fact]
     public void the_sandbox_reaches_podman_through_that_mount()
     {
         _compose.Environment("sandbox").ShouldContainKeyAndValue("Sandbox__Endpoint", $"unix://{PodmanDirTarget}/podman.sock");
@@ -253,10 +270,39 @@ public sealed class ComposeSealTests
                       create_host_path: false
             """);
         compose.Mounts("s").ShouldBe([
-            new ComposeFile.Mount("${SOCK:?set SOCK}", "/run/x.sock", CreatesHostPath: true),
-            new ComposeFile.Mount("data", "/data", CreatesHostPath: true),
-            new ComposeFile.Mount("/var/run/docker.sock", "/var/run/docker.sock", CreatesHostPath: true),
-            new ComposeFile.Mount("/srv", "/srv", CreatesHostPath: false),
+            new ComposeFile.Mount("${SOCK:?set SOCK}", "/run/x.sock", CreatesHostPath: true, ReadOnly: true),
+            new ComposeFile.Mount("data", "/data", CreatesHostPath: true, ReadOnly: false),
+            new ComposeFile.Mount("/var/run/docker.sock", "/var/run/docker.sock", CreatesHostPath: true, ReadOnly: false),
+            new ComposeFile.Mount("/srv", "/srv", CreatesHostPath: false, ReadOnly: false),
+        ]);
+    }
+
+    [Fact]
+    public void the_helper_reads_both_forms_of_read_only()
+    {
+        var compose = ComposeFile.Parse("""
+            services:
+              s:
+                image: x
+                volumes:
+                  - /a:/a:ro
+                  - /b:/b:ro,z
+                  - type: bind
+                    source: /c
+                    target: /c
+                    read_only: true
+                  - /d:/d
+                  - /e:/e:rw
+                  - type: bind
+                    source: /f
+                    target: /f
+                    read_only: false
+                  - type: bind
+                    source: /g
+                    target: /g
+            """);
+        compose.Mounts("s").Select(m => (m.Target, m.ReadOnly)).ShouldBe([
+            ("/a", true), ("/b", true), ("/c", true), ("/d", false), ("/e", false), ("/f", false), ("/g", false),
         ]);
     }
 
@@ -318,8 +364,11 @@ public sealed class ComposeSealTests
 /// <summary>A Compose file as written, read the way Compose reads it where these tests need it.</summary>
 internal sealed partial class ComposeFile
 {
-    /// <summary>CreatesHostPath: Compose makes a missing source directory, which the short form always implies.</summary>
-    public sealed record Mount(string Source, string Target, bool CreatesHostPath);
+    /// <summary>
+    /// CreatesHostPath: Compose makes a missing source directory, which the short form always implies. ReadOnly: long form
+    /// <c>read_only: true</c>, or short form whose mode holds <c>ro</c>.
+    /// </summary>
+    public sealed record Mount(string Source, string Target, bool CreatesHostPath, bool ReadOnly);
 
     private readonly YamlMappingNode _root;
 
@@ -391,7 +440,8 @@ internal sealed partial class ComposeFile
                 map.Children.TryGetValue("source", out var s) ? Text(s) : "",
                 map.Children.TryGetValue("target", out var t) ? Text(t) : "",
                 CreatesHostPath: !(map.Children.TryGetValue("bind", out var bind) && bind is YamlMappingNode b
-                    && b.Children.TryGetValue("create_host_path", out var create) && Text(create) == "false")),
+                    && b.Children.TryGetValue("create_host_path", out var create) && Text(create) == "false"),
+                ReadOnly: map.Children.TryGetValue("read_only", out var readOnly) && Text(readOnly) == "true"),
             _ => ShortMount(Text(v)),
         }).ToList();
     }
@@ -442,7 +492,10 @@ internal sealed partial class ComposeFile
     private static Mount ShortMount(string spec)
     {
         var parts = SplitOutsideBraces(spec);
-        return parts.Count == 1 ? new Mount("", parts[0], CreatesHostPath: true) : new Mount(parts[0], parts[1], CreatesHostPath: true);
+        var readOnly = parts.Count > 2 && parts[2].Split(',').Contains("ro");
+        return parts.Count == 1
+            ? new Mount("", parts[0], CreatesHostPath: true, ReadOnly: false)
+            : new Mount(parts[0], parts[1], CreatesHostPath: true, ReadOnly: readOnly);
     }
 
     private static List<string> SplitOutsideBraces(string text)

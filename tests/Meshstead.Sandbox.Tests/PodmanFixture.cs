@@ -70,13 +70,13 @@ public sealed class PodmanFixture : IAsyncLifetime
 
     /// <summary>A runner with its startup checks run against the real engine.</summary>
     internal async Task<PodmanSandboxRunner> StartRunnerAsync(string prefix, IRunnerDelays? delays = null, IDockerClient? docker = null,
-        TimeProvider? time = null, Action<SandboxSettings>? configure = null)
+        TimeProvider? time = null, Action<SandboxSettings>? configure = null, ILogger<PodmanSandboxRunner>? log = null)
     {
         var configured = Settings(prefix);
         configure?.Invoke(configured);
         var settings = Options.Create(configured);
         var runner = new PodmanSandboxRunner(docker ?? Docker, settings, new PodmanEngineInfo(settings), delays ?? new NoRunnerDelays(),
-            time ?? TimeProvider.System, NullLogger<PodmanSandboxRunner>.Instance);
+            time ?? TimeProvider.System, log ?? NullLogger<PodmanSandboxRunner>.Instance);
         await runner.StartAsync(CancellationToken.None);
         return runner;
     }
