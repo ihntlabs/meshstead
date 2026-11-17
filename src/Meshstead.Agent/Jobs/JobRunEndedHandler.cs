@@ -18,15 +18,15 @@ public static class JobRunEndedHandler
 {
     /// <summary>
     /// A version check lost to a claim's lease move or a person's pause is retried, from the top: the end must not be lost while its
-    /// run is still the job's (skill wolverine-messaging-resiliency-policies). If it were, the lease would close the run later.
+    /// run is still the job's (skill wolverine-messaging-resiliency-policies). If it were, the lease would close the run later. Likewise
+    /// an outage, or the room naming a new Briefs chat, written first by another run's end (a version taken, or a row inserted first):
+    /// the retry finds what won and joins it, so one notice is posted (Task 6). The typed filters match the exception itself or one nested
+    /// in it, an AggregateException's included (skill critterstack-troubleshooting-concurrency, "Wolverine error policies for the family").
     /// </summary>
-    public static void Configure(HandlerChain chain)
-    {
-        chain.OnException<ConcurrencyException>().RetryTimes(3);
-        // Likewise an end that lost its outage write to another run's end (it inserted the outage first, or both failed together): the
-        // retry finds the outage that won and joins it, so one notice is posted (Task 6).
-        chain.OnException(JobFailures.LostRace, "a lost outage or chat write").RetryTimes(3);
-    }
+    public static void Configure(HandlerChain chain) =>
+        chain.OnException<ConcurrencyException>().OrInner<ConcurrencyException>()
+            .Or<DocumentAlreadyExistsException>().OrInner<DocumentAlreadyExistsException>()
+            .RetryTimes(3);
 
     // Acts for the job's owner already, by the id the turn stored: no owner check (JobStore.LoadAsync). The job is read by hand, as
     // every read of a job is (ReadPathTests.DeclarativelyGuarded); the turn is the message's own id, so Wolverine loads it. Only the run's

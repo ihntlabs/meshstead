@@ -95,19 +95,20 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
     private Task<List<MessageRecord>> NoticesAsync() => JobMessagesAsync(JobPart.Notice);
     private Task<List<MessageRecord>> TriggersAsync() => JobMessagesAsync(JobPart.Trigger);
 
-    private async Task<JobOutage?> OutageAsync(Guid owner)
+    /// <summary>The owner's outage with <paramref name="agent"/>: read by its owner and agent, so a second one for them would fail the read.</summary>
+    private async Task<JobOutage?> OutageAsync(Guid owner, string agent = SkillWorld.Agent)
     {
         await using var q = Store.QuerySession();
-        return await q.LoadAsync<JobOutage>(JobIds.OutageId(owner, "model"));
+        return await q.Query<JobOutage>().Where(o => o.Owner == owner && o.Agent == agent).SingleOrDefaultAsync();
     }
 
     private static void ShouldBeAround(DateTimeOffset? actual, DateTimeOffset expected) =>
         actual.ShouldNotBeNull().ShouldBeInRange(expected, expected + TimeSpan.FromSeconds(30));
 
     private static string Opened(string name) =>
-        $"Scheduled jobs couldn't run just now, {name} among them. Each is tried again at its next time, and a note here will say when they're working again.";
+        $"Scheduled jobs here couldn't run just now, starting with {name}. Each is tried again at its next time, and a note here will say when they're working again.";
 
-    private static string WorkingAgain(string name) => $"Scheduled jobs are working again: {name} just ran.";
+    private static string WorkingAgain(string name) => $"Scheduled jobs here are working again: {name} ran.";
 
     private static FakeStep Down() => new(Throw: new InvalidOperationException("the model is down"));
 
@@ -267,6 +268,103 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.AgentMessagesAsync(briefs)).ShouldHaveSingleItem().Text.ShouldBe("Time to defrost the ham.");
     }
 
+    /// <summary>
+    /// A reminder on its ladder (its first try failed, and its last run says it will be tried again in 5 minutes) that its owner runs now,
+    /// and that run posts: the reminder is done, and the waiting rung is cancelled, so it is not posted a second time.
+    /// </summary>
+    [Fact]
+    public async Task a_run_now_that_posts_a_reminder_on_its_ladder_ends_the_ladder()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var once = Once(w, T0);
+        await InsertAsync(once);
+        f.Model.Script(Down());
+        await TickAsync(T0.AddSeconds(5));
+        var waiting = await JobAsync(once.Id);
+        (waiting.Attempt, waiting.Last.ShouldNotBeNull().Error).ShouldBe((1, (string?)"The run didn't finish. It will be tried again in 5 minutes."));
+
+        await using (var session = Store.LightweightSession())
+        {
+            var job = (await JobStore.LoadAsync(session, once.Id, CancellationToken.None)).ShouldNotBeNull();
+            f.ClockAt(T0.AddMinutes(2));
+            JobChanges.RunNow(job, T0.AddMinutes(2), orgPaused: false).Refusal.ShouldBeNull();
+            session.Update(job);
+            await session.SaveChangesAsync();
+        }
+        f.Model.Reply = _ => "Time to defrost the ham.";
+        await SendAsync(new RunJob(once.Id, (await JobAsync(once.Id)).Run.ShouldNotBeNull().RunId));
+
+        var done = await JobAsync(once.Id);
+        (done.State, done.NextRunAt, done.Last.ShouldNotBeNull().Outcome).ShouldBe((JobState.Done, (DateTimeOffset?)null, "posted"));
+        (await TickAsync(T0.AddMinutes(10))).Sent.MessagesOf<ClaimJob>().ShouldBeEmpty();
+        f.Model.Calls.Count.ShouldBe(2);
+        var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
+        (await f.AgentMessagesAsync(briefs)).ShouldHaveSingleItem().Text.ShouldBe("Time to defrost the ham.");
+    }
+
+    /// <summary>
+    /// A reminder's last try stopped by the org's switch: the switch is no one's fault, so it does not use up the try. Nothing is posted
+    /// while jobs are paused for everyone, and once they are back on the reminder is tried again, and runs.
+    /// </summary>
+    [Fact]
+    public async Task the_switch_on_a_reminders_last_try_does_not_use_it_up()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake", tools: ["danger_tool"]);
+        var once = Once(w, T0);
+        await InsertAsync(once);
+        f.Model.Script(Down(), Down(), Down(), new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]));
+        var at = T0.AddSeconds(5);
+        foreach (var wait in new[] { 5, 30, 120 })
+        {
+            await TickAsync(at);
+            at = at.AddMinutes(wait + 1);
+        }
+        await TickAsync(at);
+        var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
+        var asked = (await f.ThreadEventsAsync(briefs)).OfType<ApprovalRequested>().ShouldHaveSingleItem("precondition: the last try waits on a card");
+        await SetJobsPausedAsync(w.Org, true);
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(w.MemberA);
+                s.Post.Url($"/api/threads/{briefs}/approvals/{asked.TurnId}/{asked.CallId}/grant");
+                s.StatusCodeShouldBe(204);
+            })));
+
+        var stopped = await JobAsync(once.Id);
+        (stopped.State, stopped.Run).ShouldBe((JobState.On, (JobRun?)null));
+        stopped.Last.ShouldNotBeNull().Error.ShouldBe("The run didn't finish. Jobs are paused for everyone. It will be tried again after they are turned back on.");
+        (await NoticesAsync()).Select(n => n.Text).ShouldBe([Opened("Defrost")]);
+
+        await SetJobsPausedAsync(w.Org, false);
+        f.Model.Reply = _ => "Time to defrost the ham.";
+        await TickAsync(at.AddMinutes(30));
+        var done = await JobAsync(once.Id);
+        (done.State, done.Last.ShouldNotBeNull().Outcome, done.Last.DueAt).ShouldBe((JobState.Done, "posted", T0));
+    }
+
+    /// <summary>
+    /// A reminder whose private chat is archived when its retry comes is paused, and its time has passed, so it cannot be resumed: the
+    /// reason says it isn't run again, not "resume the job".
+    /// </summary>
+    [Fact]
+    public async Task a_reminder_paused_at_a_retry_says_it_is_not_run_again()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var once = Once(w, T0);
+        await InsertAsync(once);
+        f.Model.Script(Down());
+        await TickAsync(T0.AddSeconds(5));
+        await ChangeRoomAsync(w.PrivateA, r => (r.ArchivedAt, r.ArchivedBy) = (T0.AddMinutes(1), w.MemberA));
+
+        await TickAsync(T0.AddMinutes(6));
+
+        var paused = await JobAsync(once.Id);
+        (paused.State, paused.PausedWhy).ShouldBe((JobState.Paused,
+            (string?)"Paused because its private chat is archived. A one-time job isn't run again; make a new one to run it."));
+        JobChanges.Resume(paused, T0.AddMinutes(7)).Refusal.ShouldNotBeNull("precondition: a reminder whose time has passed can't be resumed");
+    }
+
     // ---------------------------------------------------------------- An outage is not the job's fault
 
     [Fact]
@@ -312,64 +410,141 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// Two jobs with two agents (two Briefs chats, so nothing else orders them) fail at the same moment. The first's outage write is held
-    /// until the second has read that there is no outage and reached its own write: one of them opens the outage, the other joins it
-    /// after its insert loses, and only one notice is posted.
+    /// One owner's two agents (two private chats, two models) fail at the same moment: each agent's outage is its own, told once in its
+    /// own chat, naming its own job.
     /// </summary>
     [Fact]
-    public async Task two_jobs_failing_at_once_open_one_outage()
+    public async Task two_agents_failing_at_once_each_open_their_own_outage()
     {
         var w = await f.SkillWorldAsync(provider: "fake");
         await f.CreateAgentAsync(w.Admin, SkillWorld.OtherAgent, provider: "fake", displayName: "Other helper", soul: "# Other helper");
-        await f.PrivateRoomAsync(w.MemberA, SkillWorld.OtherAgent);
+        var privateOther = await f.PrivateRoomAsync(w.MemberA, SkillWorld.OtherAgent);
         var first = Weekly(w, "First");
         var second = Weekly(w, "Second");
         second.Agent = SkillWorld.OtherAgent;
         await InsertAsync(first, second);
         f.Model.Script(Down(), Down());
-        f.OutageGate.Arm();
 
         var tick = await TickAsync(T0.AddSeconds(5), exceptionsExpected: true);
 
-        f.OutageGate.Held.ShouldBe(2, "both ends read no outage and reached their write");
         tick.MovedToErrorQueue.Envelopes().ShouldBeEmpty();
-        (await NoticesAsync()).ShouldHaveSingleItem().Text.ShouldBeOneOf(Opened("First"), Opened("Second"));
-        (await OutageAsync(w.MemberA)).ShouldNotBeNull().Jobs.Order().ShouldBe(new[] { first.Id, second.Id }.Order());
-        foreach (var id in new[] { first.Id, second.Id })
-            (await JobAsync(id)).Last.ShouldNotBeNull().Outcome.ShouldBe("failed");
+        var notices = await NoticesAsync();
+        notices.Count.ShouldBe(2);
+        notices.Single(n => n.RoomId == w.PrivateA).Text.ShouldBe(Opened("First"));
+        notices.Single(n => n.RoomId == privateOther).Text.ShouldBe(Opened("Second"));
+        (await OutageAsync(w.MemberA)).ShouldNotBeNull().Jobs.ShouldBe([first.Id]);
+        (await OutageAsync(w.MemberA, SkillWorld.OtherAgent)).ShouldNotBeNull().Jobs.ShouldBe([second.Id]);
     }
 
     /// <summary>
-    /// The outage is open, and two jobs with two agents (two Briefs chats) work again at the same moment: the first's close of the outage
-    /// is held until the second has read it open and reached its own close. The second's version check fails, it is tried again, finds
-    /// the outage closed, and says nothing: one "working again".
+    /// One agent's model is down for good and another's works, both every ten minutes. The failing agent's outage is told once, in its
+    /// own chat; the other agent's working runs are not the ones that failed, so they never say "working again". When the failing job
+    /// works again, its own chat says so, once.
     /// </summary>
     [Fact]
-    public async Task two_jobs_working_again_at_once_say_so_once()
+    public async Task one_agent_down_and_another_up_tell_the_outage_once_and_only_its_own_job_closes_it()
     {
         var w = await f.SkillWorldAsync(provider: "fake");
         await f.CreateAgentAsync(w.Admin, SkillWorld.OtherAgent, provider: "fake", displayName: "Other helper", soul: "# Other helper");
         await f.PrivateRoomAsync(w.MemberA, SkillWorld.OtherAgent);
-        var first = Every(w, "*/10 * * * *", "First");
-        var second = Every(w, "*/10 * * * *", "Second");
-        second.Agent = SkillWorld.OtherAgent;
-        await InsertAsync(first, second);
-        f.Model.Script(Down(), Down());
-        await TickAsync(T0.AddSeconds(5));
-        (await OutageAsync(w.MemberA)).ShouldNotBeNull().Since.ShouldNotBeNull("precondition: the outage is open");
+        var down = Every(w, "*/10 * * * *", "Alpha", "Check the alpha page.");
+        var up = Every(w, "*/10 * * * *", "Beta", "Check the beta page.");
+        up.Agent = SkillWorld.OtherAgent;
+        await InsertAsync(down, up);
+        var alphaDown = true;
+        f.Model.Reply = n =>
+            alphaDown && f.Model.Calls[n - 1].Any(m => (m.Text ?? "").Contains("alpha page")) ? throw new InvalidOperationException("the model is down") : "All quiet.";
 
-        f.Model.Reply = _ => "All quiet.";
-        f.OutageGate.Arm();
-        var tick = await TickAsync(T0.AddMinutes(10).AddSeconds(5), exceptionsExpected: true);
+        for (var run = 0; run < 3; run++)
+        {
+            await TickAsync(T0.AddMinutes(10 * run).AddSeconds(5), exceptionsExpected: true);
+            (await JobAsync(down.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("failed");
+            (await JobAsync(up.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
+        }
 
-        f.OutageGate.Held.ShouldBe(2, "both ends read the outage open and reached their close");
-        tick.MovedToErrorQueue.Envelopes().ShouldBeEmpty();
+        var alphaChat = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
+        var opened = (await NoticesAsync()).ShouldHaveSingleItem();
+        (opened.Text, opened.ThreadId).ShouldBe((Opened("Alpha"), alphaChat));
+
+        alphaDown = false;
+        await TickAsync(T0.AddMinutes(30).AddSeconds(5));
         var notices = await NoticesAsync();
-        notices.Count.ShouldBe(2);
-        notices[1].Text.ShouldBeOneOf(WorkingAgain("First"), WorkingAgain("Second"));
+        notices.Select(n => n.Text).ShouldBe([Opened("Alpha"), WorkingAgain("Alpha")]);
+        notices[1].ThreadId.ShouldBe(alphaChat);
+    }
+
+    /// <summary>
+    /// An outage that nothing closed (its only job, a reminder, ran out its ladder and is done) is not open for good: a week later the
+    /// owner's next failure with that agent opens a new one, with its own notice and its own start.
+    /// </summary>
+    [Fact]
+    public async Task an_outage_left_open_for_over_a_day_does_not_silence_the_next()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var once = Once(w, T0);
+        await InsertAsync(once);
+        f.Model.Script(Down(), Down(), Down(), Down());
+        var at = T0.AddSeconds(5);
+        foreach (var wait in new[] { 5, 30, 120 })
+        {
+            await TickAsync(at);
+            at = at.AddMinutes(wait + 1);
+        }
+        await TickAsync(at);
+        (await JobAsync(once.Id)).State.ShouldBe(JobState.Done, "precondition: the ladder ran out");
+        (await OutageAsync(w.MemberA)).ShouldNotBeNull().Since.ShouldNotBeNull("precondition: nothing closed the outage");
+
+        var weekly = Weekly(w);
+        weekly.NextRunAt = JobTestData.NextMondayAt8NewYork;
+        await InsertAsync(weekly);
+        f.Model.Script(Down());
+        await TickAsync(JobTestData.NextMondayAt8NewYork.AddSeconds(5));
+
+        (await NoticesAsync()).Where(n => n.Text.StartsWith("Scheduled jobs here couldn't run")).Select(n => n.Text)
+            .ShouldBe([Opened("Defrost"), Opened("Weekly summary")]);
+        var reopened = (await OutageAsync(w.MemberA)).ShouldNotBeNull();
+        ShouldBeAround(reopened.Since, JobTestData.NextMondayAt8NewYork.AddSeconds(5));
+        reopened.Jobs.ShouldBe([weekly.Id]);
+    }
+
+    /// <summary>
+    /// The outage is open for a job; that job's next run works, but by the time its end is handled its private chat is archived, or its
+    /// owner has left it. The outage closes, and nothing is posted into a room the job may not post in.
+    /// </summary>
+    [Theory]
+    [InlineData("archived")]
+    [InlineData("owner-left")]
+    public async Task working_again_is_never_posted_into_a_room_the_job_may_not_post_in(string change)
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var job = Weekly(w);
+        await InsertAsync(job);
+        f.Model.Script(Down());
+        await TickAsync(T0.AddSeconds(5));
+        (await NoticesAsync()).ShouldHaveSingleItem().Text.ShouldBe(Opened("Weekly summary"));
+
+        // Its next run's turn worked (test-only: the run and its end, as TurnWriter would send it), and meanwhile the room changed.
+        var turn = Guid.NewGuid();
+        await using (var session = Store.LightweightSession())
+        {
+            var stored = (await session.LoadAsync<Job>(job.Id)).ShouldNotBeNull();
+            stored.Run = new JobRun(Guid.NewGuid(), JobTestData.NextMondayAt8NewYork, JobTestData.NextMondayAt8NewYork, turn, null,
+                ClaimedFirstAt: JobTestData.NextMondayAt8NewYork);
+            session.Store(stored);
+            await session.SaveChangesAsync();
+        }
+        await ChangeRoomAsync(w.PrivateA, r =>
+        {
+            if (change == "archived") (r.ArchivedAt, r.ArchivedBy) = (T0, w.MemberA);
+            else r.People.Remove(w.MemberA);
+        });
+        f.ClockAt(JobTestData.NextMondayAt8NewYork.AddMinutes(1));
+
+        await SendAsync(new JobRunEnded(job.Id, turn, JobEndings.Completed));
+
+        (await JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
+        (await NoticesAsync()).Select(n => n.Text).ShouldBe([Opened("Weekly summary")]);
         (await OutageAsync(w.MemberA)).ShouldNotBeNull().Since.ShouldBeNull();
-        foreach (var id in new[] { first.Id, second.Id })
-            (await JobAsync(id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
     }
 
     /// <summary>
@@ -468,7 +643,9 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
         (failed.Run, failed.Last.ShouldNotBeNull().Outcome, failed.Last.Error).ShouldBe(
             ((JobRun?)null, "failed", (string?)"The run didn't finish. The job runs again at its next time."));
         (await JobAsync(runs.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
-        (await NoticesAsync()).Select(n => n.Text).ShouldBe([Opened("First"), WorkingAgain("Second")]);
+        // The job that ran was not one that failed, so it does not close the outage: it is still open, for the job that failed.
+        (await NoticesAsync()).Select(n => n.Text).ShouldBe([Opened("First")]);
+        (await OutageAsync(w.MemberA)).ShouldNotBeNull().Jobs.ShouldBe([interrupted.Id]);
         f.Model.Calls.Count.ShouldBe(1);
     }
 
@@ -678,6 +855,24 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Calls.Count.ShouldBe(1);
         var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
         (await NoticesAsync()).ShouldAllBe(n => n.ThreadId == briefs && n.Job!.Part == JobPart.Notice);
+    }
+
+    /// <summary>The once-a-day budget notice counts the owner's day: 18:00 and 20:00 in New York are one day there and two in UTC.</summary>
+    [Fact]
+    public async Task the_budget_notice_day_is_the_owners_not_utcs()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        var job = Every(w, "0 */2 * * *", "Price check");
+        var six = new DateTimeOffset(2030, 11, 25, 23, 0, 0, TimeSpan.Zero); // 18:00 on Monday in New York
+        job.NextRunAt = six;
+        (job.TokensToday, job.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        await InsertAsync(job);
+
+        await TickAsync(six.AddSeconds(5));
+        await TickAsync(six.AddHours(2).AddSeconds(5)); // 20:00 on Monday in New York, Tuesday in UTC
+
+        (await JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("over-budget");
+        (await NoticesAsync()).ShouldHaveSingleItem().Text.ShouldBe("Price check is over today's budget of 100,000 tokens, so this run was skipped.");
     }
 
     [Fact]

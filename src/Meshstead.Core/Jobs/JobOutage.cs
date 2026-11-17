@@ -3,16 +3,19 @@ using Marten.Schema;
 namespace Meshstead.Jobs;
 
 /// <summary>
-/// One person's jobs failing for a reason that is not the jobs' own (scheduling design §6): one notice when it opens, one when it
-/// closes, however many of the person's jobs fail meanwhile. Its id is <see cref="JobIds.OutageId"/> of the owner and the cause, so
-/// there is one per owner and cause. It is open while <see cref="Since"/> is set; closing clears it and keeps the document, so the
-/// next outage writes over the same row under its version (two closes of one outage, or two opens of the next, cannot both win).
-/// Optimistic: every write is version-checked (Program.cs), and the first open is an insert, which only one writer can make.
+/// One person's jobs with one agent failing for a reason that is not the jobs' own (scheduling design §6): one notice when it opens, one
+/// when a job that failed in it works again, however many of those jobs fail meanwhile, both in that agent's Briefs chat with the person.
+/// Its id is <see cref="JobIds.OutageId"/> of the owner, the agent and the cause. It is open while <see cref="Since"/> is set, and counts
+/// as closed once older than a day or so (JobFailures.OutageGoesStale); closing clears it and keeps the document, so the next outage writes
+/// over the same row under its version. Optimistic: every write is version-checked (Program.cs), and the first open is an insert.
+/// Stored shape: new with S1 Task 6 (no rows exist anywhere yet), so <see cref="Agent"/> needs no migration.
 /// </summary>
 public sealed class JobOutage
 {
     public Guid Id { get; set; }
     public Guid Owner { get; set; }
+    /// <summary>The <see cref="AgentId"/> whose jobs failed: its model, and its Briefs chat, where the outage's notices go.</summary>
+    public string Agent { get; set; } = "";
     /// <summary>One of <see cref="JobOutageCauses"/>.</summary>
     public string Cause { get; set; } = "";
     /// <summary>When it opened; null while it is closed.</summary>

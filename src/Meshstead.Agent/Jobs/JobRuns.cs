@@ -45,14 +45,6 @@ public static class JobRuns
         : "The job runs again at its next time.";
 
     /// <summary>
-    /// A run that was claimed and whose turn never started: its RunJob was lost, or its turn's start was skipped or dead-lettered.
-    /// </summary>
-    public static string NotStarted(Job job) => "The run didn't start. " + WhatNext(job);
-
-    /// <summary>A run whose turn failed, or that was held past <see cref="MaxRunAge"/>.</summary>
-    public static string DidNotFinish(Job job) => "The run didn't finish. " + WhatNext(job);
-
-    /// <summary>
     /// The oldest a run may be, from the time it was first claimed, before the claim closes it whatever its turn is doing: the longest a card can
     /// wait (<paramref name="approvalLifetime"/>, the configured lifetime) and two leases, so a card's own expiry always comes first.
     /// It ends a run that the turn machinery holds and will never let go (a started turn whose runner and watchdog were both lost, a
@@ -122,7 +114,13 @@ public static class JobRuns
         }
 
         if (job.Run.ClaimedAt > now - JobLimits.Lease) return (Storage.Nothing<Job>(), [], []);
-        var world = scene ?? throw new InvalidOperationException("A claim of a run under way reads the job's scene first (ClaimJobHandler).");
+
+        if (Renews(job, turn, chat, maxRunAge, now))
+        {
+            job.Run = job.Run with { ClaimedAt = now };
+            return (Storage.Update(job), [], []);
+        }
+        var world = scene ?? throw new InvalidOperationException("A claim that may close a run reads the job's scene first (ClaimJobHandler).");
 
         if (job.Run.TurnId is null || turn is { Status: TurnStatus.Queued } && !StillToStart(turn, chat))
         {
@@ -140,17 +138,22 @@ public static class JobRuns
             return (Storage.Update(job), held, posts);
         }
 
-        if (turn is { Status: TurnStatus.Queued or TurnStatus.Started or TurnStatus.AwaitingApproval })
-        {
-            job.Run = job.Run with { ClaimedAt = now };
-            return (Storage.Update(job), [], []);
-        }
-
         // Ended (or gone with its chat): closed with what it did. A turn that ended without a JobRunEnded reaching the job (a lost
         // message, or one that failed before it started) is closed here, so a run never sticks.
         var (ended, told) = End(job, EndingOf(turn), turn, messageId: null, world, now);
         return (Storage.Update(job), ended, told);
     }
+
+    /// <summary>
+    /// Whether a claim of a run under way only renews its lease: its lease has lapsed, its turn is still to start, running, or waiting for
+    /// a card, and it is younger than <paramref name="maxRunAge"/>. Every other lapsed run is closed (and may post a notice). One function,
+    /// so the claim's Load (which reads the job's scene and locks its chat only for a close) and its decision never disagree.
+    /// </summary>
+    public static bool Renews(Job job, TurnRecord? turn, ConversationThread? chat, TimeSpan maxRunAge, DateTimeOffset now) =>
+        job is { State: JobState.On, Run: { TurnId: not null } run } && run.ClaimedAt <= now - JobLimits.Lease
+        && turn is { Status: TurnStatus.Queued or TurnStatus.Started or TurnStatus.AwaitingApproval }
+        && (turn.Status != TurnStatus.Queued || StillToStart(turn, chat))
+        && now - (run.ClaimedFirstAt ?? run.DueAt) <= maxRunAge;
 
     /// <summary>
     /// Whether a queued turn will still start: its chat is open, and either a turn holds the chat (this turn's start waits behind it,
@@ -198,7 +201,8 @@ public static class JobRuns
         }
         if (WhyPause(job, owner, agent, room) is { } why)
         {
-            JobChanges.Pause(job, by: null, why);
+            // A one-shot whose time has passed (a retry on its ladder) cannot be resumed (JobChanges.Resume), so its reason does not say to.
+            JobChanges.Pause(job, by: null, IsSpent(job) ? $"{why[..(why.IndexOf(". ", StringComparison.Ordinal) + 1)]} {OnceIsDone}" : why);
             // The run ends here, having run nothing: it lets go of the job, and the last run stays what it was.
             job.Run = null;
             return ([MartenOps.Update(job)], []);
@@ -209,8 +213,7 @@ public static class JobRuns
             var before = job.Last;
             Close(job, JobOutcomes.OverBudget, ranAt: now, messageId: null, error: OverBudget(job, dailyTokens), now);
             // One notice a day, in the open Briefs chat or a new one (Task 6): the room was checked just above.
-            return JobFailures.OverBudget(job, before, run.RunId, dailyTokens, new JobScene(null, owner, agent, room, chat, null),
-                [MartenOps.Update(job)], now);
+            return JobFailures.OverBudget(job, before, run.RunId, dailyTokens, owner, agent, room, chat, [MartenOps.Update(job)], now);
         }
 
         var place = room!;
@@ -276,6 +279,9 @@ public static class JobRuns
         var ranAt = turn?.StartedAt ?? now;
         if (ending is not (JobEndings.Completed or JobEndings.Silent)) return JobFailures.Failed(job, JobFailures.NotFinished, ranAt, scene, now);
 
+        // A one-shot on its ladder whose run did its work (a run now, which is the only way to jump a rung) is finished: the waiting rung
+        // is cancelled, so it is not posted twice.
+        if (IsOnce(job) && job.Attempt > 0) job.NextRunAt = null;
         Close(job, ending == JobEndings.Completed ? JobOutcomes.Posted : JobOutcomes.NothingNew, ranAt, messageId, error: null, now);
         return JobFailures.Worked(job, runId, scene, now);
     }
