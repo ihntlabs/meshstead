@@ -128,20 +128,36 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_command_with_two_dangers_names_both_and_offers_no_widening()
+    public async Task a_command_with_two_dangers_names_both_and_is_widened_only_in_a_persons_own_workspace_when_neither_is_a_floor_rule()
     {
         var fam = await FamilyAsync();
         const string command = "rm -rf . && git push --force";
+        var own = await ContextAsync(fam.PJThread, fam.Jeff, fam.Jeff);
 
         var asked = (await AskAsync(fam.Jeff, fam.PJThread, Command(command))).ShouldNotBeNull();
 
         asked.Reason.ShouldBe($"{DeleteAll}\n{ForcePush}\n\n{command}");
         Sandbox.Runs.ShouldBeEmpty();
-        var need = (await NeedAsync(await ContextAsync(fam.PJThread, fam.Jeff, fam.Jeff), Command(command))).ShouldNotBeNull();
-        need.Reason.ShouldBe(asked.Reason);
-        need.TurnKey.ShouldBeNull();
-        need.StandingKey.ShouldBeNull();
-        need.StandingLabel.ShouldBeNull();
+        // delete-all and force-push never share an allowance with another rule: once, as before.
+        var floor = (await NeedAsync(own, Command(command))).ShouldNotBeNull();
+        (floor.TurnKey, floor.StandingKey).ShouldBe((null, null));
+
+        (await DecideAsync(fam.Jeff, fam.PJThread, asked, "deny")).ShouldBe(204);
+
+        Sandbox.Runs.ShouldBeEmpty();
+        var events = await f.ThreadEventsAsync(fam.PJThread);
+        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Denied);
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+
+        // Two ordinary dangers in his own workspace: the card offers what a one-danger card does, for the two together.
+        const string tidy = "git reset --hard && git clean -fd";
+        var together = (await NeedAsync(own, Command(tidy))).ShouldNotBeNull();
+        (together.TurnKey, together.StandingKey).ShouldBe(("danger:clean+danger:reset-hard", "danger:clean+danger:reset-hard"));
+        together.TurnLabel.ShouldNotBeNull();
+        together.StandingLabel.ShouldBe("This throws away uncommitted changes. This deletes untracked files. (all together, in your own workspaces, with any agent)");
+        // In a room's workspace they are still approved once.
+        var inRoom = (await NeedAsync(await ContextAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda), Command(tidy))).ShouldNotBeNull();
+        (inRoom.TurnKey, inRoom.StandingKey).ShouldBe((null, null));
     }
 
     [Fact]
