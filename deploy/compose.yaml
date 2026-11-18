@@ -24,6 +24,9 @@ services:
       - /tmp
     volumes:
       - core-data:/data
+      # The secrets key (deploy/keys.sh init), from a host folder outside the data volume and every backup, read-only.
+      # Short syntax on purpose: a missing host folder is made (empty), and core starts with connections off.
+      - ${MESHSTEAD_KEY_DIR:-/etc/meshstead/keys}:/run/meshstead-keys:ro
     env_file: .env
     networks: [default, db, sandbox]
     environment:

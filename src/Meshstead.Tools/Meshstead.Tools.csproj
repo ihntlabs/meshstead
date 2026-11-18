@@ -10,4 +10,8 @@
   <ItemGroup>
     <PackageReference Include="WolverineFx.Marten" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- SecretKey.Bytes and SecretBox.UnwrapForTest are internal: the secrets key's bytes leave the module only for its tests. -->
+    <InternalsVisibleTo Include="Meshstead.Web.Tests" />
+  </ItemGroup>
 </Project>

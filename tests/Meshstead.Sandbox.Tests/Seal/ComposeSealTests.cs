@@ -21,6 +21,11 @@ public sealed class ComposeSealTests
     private const string PodmanDirVariable = "MESHSTEAD_PODMAN_DIR";
     private const string PodmanDirTarget = "/run/podman";
 
+    // The secrets key's folder (deploy/keys.sh, README "Connections and the secrets key"): the one other host path given by
+    // a variable, mounted into the core alone, read-only, at this target and nowhere else.
+    private const string KeyDirSource = "${MESHSTEAD_KEY_DIR:-/etc/meshstead/keys}";
+    private const string KeyDirTarget = "/run/meshstead-keys";
+
     private readonly ComposeFile _compose = ComposeFile.Load(Path.Combine(RepoRoot(), "deploy", "compose.yaml"));
 
     [Fact]
@@ -121,13 +126,30 @@ public sealed class ComposeSealTests
     [Fact]
     public void nothing_mounts_the_host_root_or_its_runtime_directories()
     {
-        // A host path given by a variable can't be checked here, so the only one allowed is the sandbox's Podman directory.
+        // A host path given by a variable can't be checked here, so the only ones allowed are the sandbox's Podman directory
+        // and the core's read-only secrets key folder.
         var offending = _compose.ServiceNames
-            .SelectMany(s => _compose.Mounts(s).Select(m => (Service: s, m.Source)))
+            .SelectMany(s => _compose.Mounts(s).Select(m => (Service: s, m.Source, m.Target, m.ReadOnly)))
             .Where(m => IsHostRuntimePath(m.Source)
-                || (m.Source.Contains("${", StringComparison.Ordinal) && !(m.Service == "sandbox" && m.Source.StartsWith("${" + PodmanDirVariable + ":?", StringComparison.Ordinal))))
+                || (m.Source.Contains("${", StringComparison.Ordinal)
+                    && !(m.Service == "sandbox" && m.Source.StartsWith("${" + PodmanDirVariable + ":?", StringComparison.Ordinal))
+                    && !(m.Service == "core" && m.Source == KeyDirSource && m.Target == KeyDirTarget && m.ReadOnly)))
             .Select(m => $"{m.Service}: {m.Source}");
         offending.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void only_the_core_gets_the_secrets_key_and_only_to_read()
+    {
+        var keyMounts = _compose.ServiceNames
+            .SelectMany(s => _compose.Mounts(s).Select(m => (Service: s, Mount: m)))
+            .Where(m => m.Mount.Source.Contains("MESHSTEAD_KEY_DIR", StringComparison.Ordinal) || m.Mount.Target == KeyDirTarget)
+            .ToList();
+        var key = keyMounts.ShouldHaveSingleItem();
+        key.Service.ShouldBe("core");
+        key.Mount.Source.ShouldBe(KeyDirSource);
+        key.Mount.Target.ShouldBe(KeyDirTarget);
+        key.Mount.ReadOnly.ShouldBeTrue();
     }
 
     [Fact]
