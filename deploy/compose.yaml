@@ -40,6 +40,7 @@ services:
       # The connector floor (web_fetch refuses these): the core's own interfaces, which inside this container are the compose
       # bridges, and the machine's own addresses, from MESHSTEAD_HOST_ADDRESSES (README). Empty is accepted, and then the
       # machine's own addresses are not refused by name; a malformed entry stops the core at start. Core only.
+      # Set MESHSTEAD_HOST_ADDRESSES: a Meshstead__Egress__HostAddresses line in .env is overridden by the value below.
       Meshstead__Egress__FloorFromInterfaces: "true"
       Meshstead__Egress__HostAddresses: "${MESHSTEAD_HOST_ADDRESSES:-}"
       ConnectionStrings__Meshstead: "Host=postgres;Port=5432;Database=${MESHSTEAD_DB:-meshstead};Username=${MESHSTEAD_DB_USER:-meshstead};Password=${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
