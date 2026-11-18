@@ -1,11 +1,18 @@
 using Marten;
+using Meshstead.Orgs;
 using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Tools;
 
 /// <summary>
-/// The one place <see cref="NetworkUse"/> is written (and, when its read lands, read): a command's record, with the label of its
-/// result, inserted once; and the prune of what is older than <see cref="Retention"/>. A singleton: it opens its own sessions, and
+/// What <see cref="NetworkUseStore.ListAsync"/> found: the rows a person may read, newest first (at most
+/// <see cref="NetworkUseStore.PageSize"/>), and whether more visible rows exist beyond them.
+/// </summary>
+public sealed record NetworkUsePage(IReadOnlyList<NetworkUse> Rows, bool Capped);
+
+/// <summary>
+/// The one place <see cref="NetworkUse"/> is written and read: a command's record, with the label of its
+/// result, inserted once; the page of rows a person may read; and the prune of what is older than <see cref="Retention"/>. A singleton: it opens its own sessions, and
 /// holds the time of the last prune, so that the prune runs at most once an hour in this process (the one core process holds the
 /// windows, egress Decided 17; the delete is idempotent in any case).
 /// </summary>
@@ -40,6 +47,54 @@ public sealed class NetworkUseStore(IDocumentStore store, TimeProvider clock, IL
         }
         await PruneAsync(now, ct);
     }
+
+    /// <summary>How many visible rows one page holds.</summary>
+    public const int PageSize = 200;
+
+    /// <summary>How many rows one read of the database brings in; <see cref="ListAsync"/> reads batches until a page is full.</summary>
+    internal const int BatchSize = 100;
+
+    /// <summary>
+    /// The page of network use <paramref name="viewer"/> may read, newest first, against <paramref name="org"/> as it is now: the only
+    /// reader of <see cref="NetworkUse"/>. The query holds the org, the last <see cref="Retention"/> (so "kept 30 days" is true when
+    /// nobody writes and no prune has run) and the scope arm: rows whose scope is the viewer's own person scope, or a room the viewer is in
+    /// now. Then each row passes <see cref="VisibilityPolicy.CanSee"/> on the label it was written with, which adds the tags: that is the
+    /// floor, the arm only narrows what is read. Rows are read in batches until <see cref="PageSize"/> visible rows are held and one more
+    /// visible row proves there are more; rows that are not visible shorten no page and set no <see cref="NetworkUsePage.Capped"/>
+    /// (invariant 7: no one is told that something was left out). No admin arm: an admin reads what they would as a member.
+    /// <para>
+    /// A person-scoped row made in a shared room by a one-person audience belongs to that person, so it stays readable to them after they
+    /// leave the room, and after the room is deleted until the chat's sweep or the prune removes it. Rows up to the time the read began
+    /// only, so a command that ends while a page is being read cannot shift a batch and repeat a row.
+    /// </para>
+    /// </summary>
+    public async Task<NetworkUsePage> ListAsync(PersonId viewer, OrgSnapshot org, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var since = now - Retention;
+        var orgId = org.Id.Value;
+        var scopes = new List<string> { Scope.Person(viewer).ToString() };
+        scopes.AddRange(org.RoomMembers.Where(r => r.Value.Contains(viewer)).Select(r => Scope.Room(r.Key).ToString()));
+
+        await using var session = store.QuerySession();
+        var visible = new List<NetworkUse>();
+        for (var skip = 0; visible.Count <= PageSize; skip += BatchSize)
+        {
+            var batch = await session.Query<NetworkUse>()
+                .Where(n => n.OrgId == orgId && n.ClosedAt >= since && n.ClosedAt <= now && scopes.Contains(n.Scope))
+                .OrderByDescending(n => n.ClosedAt).ThenBy(n => n.Id)
+                .Skip(skip).Take(BatchSize)
+                .ToListAsync(ct);
+            visible.AddRange(batch.Where(n => CanSee(viewer, n, org)));
+            if (batch.Count < BatchSize) break;
+        }
+        return new NetworkUsePage([.. visible.Take(PageSize)], Capped: visible.Count > PageSize);
+    }
+
+    /// <summary>Whether <paramref name="viewer"/> may read the row: its own label (scope and tags) through the one visibility rule. A scope that cannot be read is no one's.</summary>
+    private static bool CanSee(PersonId viewer, NetworkUse row, OrgSnapshot org) =>
+        Scope.TryParse(row.Scope, out var scope)
+        && VisibilityPolicy.CanSee(viewer, new Visibility(scope, row.Tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>()), org);
 
     /// <summary>
     /// The row for a command: the record as it is, its host as the record keeps it (a name carrying a key is null, on the row's verdict

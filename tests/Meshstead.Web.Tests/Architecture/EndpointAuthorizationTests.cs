@@ -134,6 +134,9 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
 
         ["GET /api/me"] = Audience.Member,
         ["GET /api/me/standing-approvals"] = Audience.Member,
+        // ListNetworkActivityEndpoint: the fallback policy, and NetworkUseStore.ListAsync answers only the caller's own workspaces and the rooms the
+        // caller is in; there is no admin arm, so an admin reads what a member would.
+        ["GET /api/network-activity"] = Audience.Member,
         ["GET /api/people"] = Audience.Member,
         ["GET /api/agents"] = Audience.Member,
         ["POST /api/agents/{agentId}/private-room"] = Audience.Member,
