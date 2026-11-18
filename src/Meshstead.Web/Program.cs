@@ -130,6 +130,9 @@ builder.Services.AddSingleton<ContextWindows>();
 builder.Services.AddMeshsteadTools(builder.Configuration);
 // The plugins in the box, each named here once and nowhere else in the core.
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin());
+// The egress gate reads the org's switch and the room's kind from the store: AddSingleton, so it replaces the tools module's closed
+// default (which TryAdd'ed one that reads everything as off). A singleton with a query session of its own per read.
+builder.Services.AddSingleton<IEgressPolicySource, Meshstead.Web.Egress.MartenEgressPolicySource>();
 builder.Services.AddSingleton(_ =>
 {
     var s = builder.Configuration.GetSection("Meshstead:Engagement");

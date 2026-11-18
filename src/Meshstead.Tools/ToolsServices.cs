@@ -28,8 +28,11 @@ public static class ToolsServices
     /// <c>skill_view</c> and <c>skill_manage</c>, always; their <c>SkillStore</c> comes from the host. And <see cref="InternalDestinations"/>,
     /// scoped, the one reader of the org's internal destinations, which needs a Marten session from the host. And the connections core: the
     /// <see cref="SecretKey"/> (loaded when the host starts), the <see cref="ConnectionStore"/> and <see cref="ConnectionSecrets"/>, which need a Marten store from the host.
-    /// And the egress gate's <see cref="EgressWindows"/>, always, with <see cref="EgressOptions"/> from <c>Meshstead:Egress</c>; its
+    /// And the egress gate's <see cref="EgressWindows"/>, always, with <see cref="EgressOptions"/> from <c>Meshstead:Egress</c> (checked at
+    /// start by <see cref="EgressOptionsCheck"/>) and the egress token as a known secret (<see cref="EgressTokenSecret"/>); its
     /// <see cref="IEgressPolicySource"/> is the host's, and <see cref="NoEgressPolicySource"/> (everything off) when the host registers none.
+    /// With both a sandbox <c>Url</c> and <c>Meshstead:Egress:Token</c>, the gate's <see cref="EgressListener"/> too, dialling through
+    /// <see cref="EgressDial.Tcp"/>.
     /// Binds <see cref="SandboxOptions"/> from <c>Meshstead:Sandbox</c>. With a <c>Url</c> there, <see cref="ISandboxClient"/>
     /// is a <see cref="SandboxClient"/> and the sandbox tools (<c>terminal</c>, <c>execute_code</c>, <c>read_file</c>, <c>write_file</c>, <c>list_files</c>, <c>share_file</c>) are registered; without one it is a client that says the
     /// sandbox isn't set up, and no sandbox tool exists for an admin to tick.
@@ -88,9 +91,20 @@ public static class ToolsServices
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ConnectionSecrets>();
 
         // The egress gate's windows. A host that registers no policy source gets one that reads everything as off: missing is closed.
-        services.AddOptions<EgressOptions>().BindConfiguration(EgressOptions.Section);
+        // A setting the gate cannot use stops the host at start; the egress token is a secret no request may carry, always.
+        services.AddOptions<EgressOptions>().BindConfiguration(EgressOptions.Section).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<EgressOptions>, EgressOptionsCheck>();
         services.TryAddSingleton<IEgressPolicySource, NoEgressPolicySource>();
         services.AddSingleton<EgressWindows>();
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, EgressTokenSecret>();
+        // The gate's listener, only with a sandbox to serve and a token to check: without both it does not listen at all.
+        if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"])
+            && !string.IsNullOrWhiteSpace(config[$"{EgressOptions.Section}:{nameof(EgressOptions.Token)}"]))
+        {
+            services.TryAddSingleton(EgressDial.Tcp);
+            services.AddSingleton<EgressListener>();
+            services.AddHostedService(sp => sp.GetRequiredService<EgressListener>());
+        }
 
         services.AddScoped<ArtifactStore>();
         services.AddSingleton<ITool, ArtifactReadTool>();
