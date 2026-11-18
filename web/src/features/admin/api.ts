@@ -63,8 +63,12 @@ export type PromptBlock = { key: string; title: string; text: string }
 export type PlatformPromptView = { nameLine: string; blocks: PromptBlock[]; tailExample: string; listeningExample: string }
 export const getPlatformPrompt = (id: string) => api<PlatformPromptView>(`/api/agents/${encodeURIComponent(id)}/platform-prompt`)
 
-export type SandboxView = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null }
+/** `since` and `byName` come from the latest change, and are null while the switch has never been touched. `byName` is a display name. */
+export type WorkspaceNetworkView = { on: boolean; since: string | null; byName: string | null }
+export type SandboxView = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network: WorkspaceNetworkView }
 export const getSandbox = () => api<SandboxView>('/api/admin/sandbox')
+/** Turns workspace network on or off for the org (204). A body without `on` is a 400 with one plain sentence; 409 when the org was saved by something else at the same moment. */
+export const setWorkspaceNetwork = (on: boolean) => api('/api/admin/workspace-network', { method: 'PUT', body: { on } })
 
 /** `label` is null for a rule on something the admin can't see; `where` then says so in words. */
 export type AdminStandingApproval = { id: string; ownerName: string; tool: string; label: string | null; where: string; createdAt: string }
