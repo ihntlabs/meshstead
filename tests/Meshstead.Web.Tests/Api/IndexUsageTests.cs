@@ -2,6 +2,7 @@ using Marten;
 using Meshstead.Agents;
 using Meshstead.Rooms;
 using Meshstead.Jobs;
+using Meshstead.Tools;
 using Npgsql;
 
 namespace Meshstead.Web.Tests.Api;
@@ -62,6 +63,23 @@ public class IndexUsageTests(MeshsteadFixture f)
         var plan = await PlanAsync(JobStore.MineQuery(q, Guid.NewGuid(), Guid.NewGuid()).ToCommand());
 
         plan.ShouldMatch(IndexScanOn("mt_doc_job_idx_owner"), plan);
+    }
+
+    [Fact]
+    public async Task an_orgs_internal_destinations_are_planned_on_the_org_host_port_index()
+    {
+        await using var q = f.Host.DocumentStore().QuerySession();
+        var org = Guid.NewGuid();
+        var host = "10.0.0.20";
+        var port = 8123;
+
+        // The two queries of InternalDestinations (FindAsync, ListAsync), written as it writes them: both on the unique index, which
+        // leads with the org, so no index of the org alone is declared.
+        var find = await PlanAsync(q.Query<InternalDestination>().Where(d => d.OrgId == org && d.Host == host && d.Port == port).ToCommand());
+        var list = await PlanAsync(q.Query<InternalDestination>().Where(d => d.OrgId == org).ToCommand());
+
+        find.ShouldMatch(IndexScanOn(InternalDestinations.UniqueIndex), find);
+        list.ShouldMatch(IndexScanOn(InternalDestinations.UniqueIndex), list);
     }
 
     /// <summary>An index scan or a bitmap index scan on the index (<c>Index Scan using x on t</c>, <c>Bitmap Index Scan on x</c>).</summary>

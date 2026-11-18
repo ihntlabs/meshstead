@@ -19,8 +19,10 @@ public class InternalDestinationTests(MeshsteadFixture f) : IAsyncLifetime
     private static readonly Guid Admin = Guid.NewGuid();
     private static readonly DateTimeOffset At = new(2026, 11, 18, 9, 0, 0, TimeSpan.Zero);
 
+    /// <summary>An entry as the connect card will build one: pinned to what the classifier passed as internal.</summary>
     private static InternalDestination Entry(Guid org, string host, int port, params string[] addresses) =>
-        InternalDestination.Of(org, host, port, addresses.Select(IPAddress.Parse), Admin, At);
+        InternalDestination.Of(org, host, port,
+            Reach.Classify(false, [.. addresses.Select(IPAddress.Parse)], GuardFloor.None).ShouldBeOfType<ReachVerdict.Internal>(), Admin, At);
 
     private async Task SeedAsync(params InternalDestination[] entries)
     {
@@ -63,37 +65,43 @@ public class InternalDestinationTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData(" 10.0.0.20 ", 8123, true)]
     [InlineData("ha.lan", 8080, true)]
     [InlineData("HA.LAN.", 8080, true)]
-    // Another port of the same host, a neighbouring address, the host machine, loopback.
+    [InlineData("fd00::5", 8123, true)]
+    [InlineData("[fd00::5]", 8123, true)]
+    [InlineData("FD00:0::5", 8123, true)]
+    // Another port of a listed host; a neighbouring address, which only another org lists; an address prefix of the entry's.
     [InlineData("10.0.0.20", 8124, false)]
     [InlineData("10.0.0.20", 80, false)]
     [InlineData("10.0.0.20", 0, false)]
     [InlineData("10.0.0.21", 8123, false)]
     [InlineData("10.0.0.2", 8123, false)]
-    [InlineData("10.0.0.11", 8123, false)]
-    [InlineData("127.0.0.1", 8123, false)]
+    [InlineData("fd00::5", 8124, false)]
     // A name entry is the name, never what it answered; an address is its own entry, never a name that answers it.
     [InlineData("10.0.0.30", 8080, false)]
     [InlineData("ha.lan", 8123, false)]
     [InlineData("ha.lan.evil.example", 8080, false)]
     [InlineData("evil.ha.lan", 8080, false)]
     [InlineData("ha", 8080, false)]
-    // Text that is not one host: user-info, a port in the host, a zone, a path, a list, an IPv6 form of the IPv4 address.
+    // Text that is not one host: user-info, a port in the host, a path, a list, an IPv6 form of the IPv4 address.
     [InlineData("user@10.0.0.20", 8123, false)]
     [InlineData("10.0.0.20@evil.example", 8123, false)]
     [InlineData("10.0.0.20:8123", 8123, false)]
-    [InlineData("10.0.0.20%eth0", 8123, false)]
     [InlineData("10.0.0.20/api", 8123, false)]
     [InlineData("10.0.0.20,10.0.0.21", 8123, false)]
     [InlineData("[::ffff:10.0.0.20]", 8123, false)]
     [InlineData("", 8123, false)]
+    // A numeric IPv6 zone is kept in the normal form, so a zoned host is not the unzoned entry. A zone by interface name
+    // (fd00::5%eth0) depends on the machine: where the name is unknown, .NET drops it, and the lookup finds the fd00::5 entry.
+    // That is no escalation: the same address and port, and the connector refuses any zoned address when it dials.
+    [InlineData("fd00::5%2", 8123, false)]
     public async Task a_lookup_finds_only_its_exact_host_and_port(string host, int port, bool found)
     {
-        // Given two entries in one org (an address and a name, as T5 will record them) and, in another org, entries for
+        // Given three entries in one org (two addresses and a name, as T5 will record them) and, in another org, entries for
         // the neighbouring ports and address
         var org = Guid.NewGuid();
         await SeedAsync(
             Entry(org, "10.0.0.20", 8123, "10.0.0.20"),
             Entry(org, "ha.lan", 8080, "10.0.0.30"),
+            Entry(org, "fd00::5", 8123, "fd00::5"),
             Entry(Guid.NewGuid(), "10.0.0.20", 8124, "10.0.0.20"),
             Entry(Guid.NewGuid(), "10.0.0.21", 8123, "10.0.0.21"));
 

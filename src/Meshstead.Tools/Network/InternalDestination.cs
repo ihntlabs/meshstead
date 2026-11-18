@@ -32,20 +32,21 @@ public sealed class InternalDestination
     public Guid? FromThread { get; set; }
 
     /// <summary>
-    /// An entry, built and not stored, with a fresh id: <paramref name="host"/> normalised and <paramref name="addresses"/> in standard
-    /// form. Throws when the host is not a host, the port is not one, or there is no address to pin.
+    /// An entry, built and not stored, with a fresh id, for <paramref name="host"/> (normalised) on <paramref name="port"/>, pinned to
+    /// what <see cref="Reach.Classify"/> passed as internal for it (<paramref name="reach"/>). A literal address answers itself, so its
+    /// pin must be exactly that address. Throws when the host is not a host, the port is not one, or a literal's pin is anything else.
     /// </summary>
-    public static InternalDestination Of(Guid orgId, string host, int port, IEnumerable<IPAddress> addresses, Guid allowedBy, DateTimeOffset at,
+    public static InternalDestination Of(Guid orgId, string host, int port, ReachVerdict.Internal reach, Guid allowedBy, DateTimeOffset at,
         Guid? fromThread = null)
     {
         var normal = GuardedConnector.NormaliseHost(host) ?? throw new ArgumentException("An internal destination needs a host.", nameof(host));
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), port, "An internal destination needs a port from 1 to 65535.");
-        ArgumentNullException.ThrowIfNull(addresses);
-        List<string> pinned = [.. addresses.Select(a => Reach.Standard(a).ToString()).Distinct(StringComparer.Ordinal)];
-        if (pinned.Count == 0) throw new ArgumentException("An internal destination pins at least one address.", nameof(addresses));
+        ArgumentNullException.ThrowIfNull(reach);
+        if (IPAddress.TryParse(normal, out var literal) && !reach.Addresses.SequenceEqual([Reach.Standard(literal)]))
+            throw new ArgumentException("A literal address is pinned to itself and nothing else.", nameof(reach));
         return new()
         {
-            Id = Guid.NewGuid(), OrgId = orgId, Host = normal, Port = port, Addresses = pinned,
+            Id = Guid.NewGuid(), OrgId = orgId, Host = normal, Port = port, Addresses = [.. reach.Addresses.Select(a => a.ToString())],
             AllowedBy = allowedBy, AllowedAt = at, FromThread = fromThread,
         };
     }

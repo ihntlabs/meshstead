@@ -29,8 +29,14 @@ public abstract record ReachVerdict
     /// <summary>
     /// Every address is on the local network (not public) and none is in the floor: listable as an internal destination, pinned
     /// to <see cref="Addresses"/>, each in its standard form (an IPv4-mapped address as the IPv4 address it carries), once each.
+    /// Only <see cref="Reach.Classify"/> makes one, so an entry (<see cref="InternalDestination.Of"/>) pins only what it passed.
     /// </summary>
-    public sealed record Internal(IReadOnlyList<IPAddress> Addresses) : ReachVerdict;
+    public sealed record Internal : ReachVerdict
+    {
+        internal Internal(IReadOnlyList<IPAddress> addresses) => Addresses = addresses;
+
+        public IReadOnlyList<IPAddress> Addresses { get; }
+    }
 
     /// <summary>Not reached, for <see cref="Why"/>.</summary>
     public sealed record Refused(ReachRefusal Why) : ReachVerdict;
