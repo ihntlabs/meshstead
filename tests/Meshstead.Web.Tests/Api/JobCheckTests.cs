@@ -707,6 +707,28 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
+    /// A KNOWN REGRESSION that page-reader Task B changes on purpose. web_fetch now says a 403 in its own sentence ("{host} refused
+    /// web_fetch (status 403). ..."), and that sentence names the tool, so <c>Fetchless</c> swaps it for the check's generic "can't fetch
+    /// its address" line, which wrongly suggests the address is at fault; the status-only line it showed before is gone. Task B gives a
+    /// job check a status-only line for a refusal (design section 9). This pins what is shown until then.
+    /// </summary>
+    [Fact]
+    public async Task a_403_site_shows_the_generic_cant_fetch_sentence_until_task_b()
+    {
+        var w = await f.SkillWorldAsync(provider: "fake");
+        f.WebFetch.Resolver.Answer(Shop, "93.184.216.34");
+        f.WebFetch.Web.Status(Shop, "/refused", "403 Forbidden");
+        var job = Watch(w, "Refused page", Watching, null, $"http://{Shop}/refused");
+        await f.InsertJobsAsync(job);
+
+        await TickAsync(T0.AddSeconds(5));
+
+        var after = await JobAsync(job.Id);
+        after.Last.ShouldNotBeNull().Error.ShouldBe(
+            $"The check failed. The check can't fetch its address on {Shop} as it is. That is its first failure in a row; at 5 in a row the job is paused.");
+    }
+
+    /// <summary>
     /// A one-time job whose check fails as its own fault is tried again on its ladder, and its last run says when and which try it was
     /// (a one-time job has at most four tries, so never "five in a row").
     /// </summary>

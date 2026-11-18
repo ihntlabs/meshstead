@@ -249,6 +249,7 @@ Every new sentence a person or the model reads. A task may not invent another wi
 | `web_fetch`: connect failed or timed out | web_fetch couldn't reach {host}: the connection failed. |
 | `web_fetch`: bad certificate | web_fetch couldn't open a secure connection to {host}: its certificate wasn't accepted. |
 | Hint after the first three, while no reader is set up | An admin can set up a page reader on the Providers page to read pages like this one. |
+| Job check, a site that refuses with 403 (Task B) | {host} answered with status 403. The check shows the status, as it did before Task A, and never "can't fetch its address". A job check's other failures are unchanged. |
 | Success, live read (first line) | [Read through the page reader (Exa), because {host} refuses automated readers.] |
 | Success, stored copy (first line) | [Read from the page reader's stored copy (Exa), because {host} refuses automated readers. The copy may be older than the page is now.] |
 | `NeedsAdmin` (and a key that can't be decrypted) | {host} refused web_fetch, and the page reader can't be used. An admin needs to check it on the Providers page. |
@@ -353,7 +354,7 @@ mutation proofs. Every PR gets an Opus review. B also gets a T3 deep review that
 |---|---|---|---|
 | 0 | **The live probe, first.** The coordinator runs it on APPSVR2. The owner supplies the key out of band | Opus (coordinator) | Minutes |
 | A | `web_fetch`'s sentences (section 5, the first five rows), from `HttpRequestError` and the 15 s answer wait. Useful with no reader | Sonnet | S |
-| B | `IPageReader`, `ExaReader`, `ReaderTransport` and the fallback in `FetchCoreAsync`, with every floor in 3.2, the success lines, the hint and the card clause | Opus | M |
+| B | `IPageReader`, `ExaReader`, `ReaderTransport` and the fallback in `FetchCoreAsync`, with every floor in 3.2, the success lines, the hint and the card clause, and what a scheduled job check shows for a refusing site (a status-only line for the 403 refusal, so a check never says its address is at fault; section 5 has a row for it) | Opus | M |
 | C | `ReaderSetting`, `ReaderKeySecret`, the two routes, the Providers card (a mirror of search), the release note | Sonnet; the card can go to Pi | S |
 
 Order: 0 → A → B → C. B and C share only `ToolsServices.cs`, so C may run beside B once A has merged.
@@ -406,6 +407,9 @@ about 15 test rows, no new NuGet or npm package, and one new table (`mt_doc_read
   covered.
 - Whether a page Exa reads live for one customer enters its shared copy. If it does, the capability-link risk in 3.1
   would need a floor.
+- **The certificate sentence may blame the wrong thing.** `HttpRequestError.SecureConnectionError` covers any failed secure
+  connection (a protocol or cipher mismatch, or a peer that hangs up mid-handshake, as a blocking CDN might), not only a bad
+  certificate. The sentence in section 5 still says "its certificate wasn't accepted". Task A follows the spec as written.
 - That the handler's connect timeout surfaces as `HttpRequestError.ConnectionError` and never as the 15 s wait. The
   connect-timeout control row in section 6 pins it.
 - Firecrawl's user agent on a single scrape, and Tavily Extract's.

@@ -394,7 +394,8 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
 
     [Theory]
     [InlineData("404 Not Found", 404)]
-    [InlineData("403 Forbidden", 403)]
+    [InlineData("401 Unauthorized", 401)]
+    [InlineData("451 Unavailable For Legal Reasons", 451)]
     public async Task fetch_async_calls_a_4xx_the_jobs_own_fault(string status, int code)
     {
         Net.Resolver.Answer("ok.example", "93.184.216.34");
@@ -444,23 +445,134 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task fetch_async_calls_a_source_that_never_answers_the_sources_being_down_at_thirty_seconds()
+    public async Task fetch_async_calls_a_source_that_stalls_after_answering_the_sources_being_down_at_thirty_seconds()
+    {
+        // The site answered at once, so the 15 second wait for an answer is over; what is left of the 30 seconds is the body's.
+        var clock = new ManualClock();
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tool = new WebFetchTool(new StubTransport((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new StallingStream(reading)) { Headers = { ContentType = new("text/plain") } },
+        })), [], clock);
+
+        var fetching = tool.FetchAsync("http://slow.example/page", [], CancellationToken.None);
+        await reading.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        clock.Advance(TimeSpan.FromSeconds(15));
+        clock.Advance(TimeSpan.FromSeconds(14));
+        await StillRunningAsync(fetching, "a site that had answered was cut off before thirty seconds");
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        var answer = await fetching.WaitAsync(TimeSpan.FromSeconds(10));
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "slow.example didn't answer within 30 seconds."));
+    }
+
+    [Fact]
+    public async Task a_site_that_accepts_the_connection_and_never_answers_gets_the_blocks_automated_readers_sentence_at_fifteen_seconds()
     {
         var clock = new ManualClock();
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var tool = new WebFetchTool(new StubTransport(async (_, ct) =>
         {
+            asked.TrySetResult();
             await Task.Delay(Timeout.Infinite, ct);
             return null!;
         }), [], clock);
 
         var fetching = tool.FetchAsync("http://slow.example/page", [], CancellationToken.None);
-        await clock.WaitForTimerAsync();
-        clock.Advance(TimeSpan.FromSeconds(29));
-        fetching.IsCompleted.ShouldBeFalse("it gave up before thirty seconds");
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        clock.Advance(TimeSpan.FromSeconds(14));
+        await StillRunningAsync(fetching, "it gave up before fifteen seconds");
         clock.Advance(TimeSpan.FromSeconds(1));
 
         var answer = await fetching.WaitAsync(TimeSpan.FromSeconds(10));
-        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "slow.example didn't answer within 30 seconds."));
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown,
+            "slow.example accepted the connection but never answered, which usually means it blocks automated readers."));
+    }
+
+    [Fact]
+    public async Task a_connect_that_times_out_in_the_handler_is_a_failed_connection_and_not_a_silent_site()
+    {
+        // The real handler's own connect timeout (10 s in production, short here) must come out as the connection failing,
+        // never as the 15 second silence: the two sentences name different faults. Real clock; the silence wait is 15 s.
+        using var handler = new SocketsHttpHandler
+        {
+            ConnectTimeout = TimeSpan.FromMilliseconds(300),
+            ConnectCallback = async (_, ct) =>
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+                return null!;
+            },
+        };
+        var tool = new WebFetchTool(new FixedTransport(new HttpMessageInvoker(handler)), []);
+
+        var answer = await tool.FetchAsync("http://ok.example/", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "web_fetch couldn't reach ok.example: the connection failed."));
+    }
+
+    [Fact]
+    public async Task a_403_is_told_as_a_refusal_with_its_status_and_stays_the_jobs_own_fault()
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Web.Status("ok.example", "/page", "403 Forbidden");
+
+        var answer = await Fetcher.FetchAsync("http://ok.example/page", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.Own, "ok.example refused web_fetch (status 403). Sites often refuse automated readers."));
+    }
+
+    [Fact]
+    public async Task a_site_that_closes_the_connection_without_answering_gets_the_blocks_automated_readers_sentence()
+    {
+        // The real handler, against a server that reads the request and hangs up: the error is the handler's own.
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Web.Close("ok.example", "/page");
+
+        var answer = await Fetcher.FetchAsync("http://ok.example/page", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown,
+            "ok.example closed the connection without answering, which usually means it blocks automated readers."));
+        Net.Web.Requests.ShouldNotBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_site_that_answers_and_then_closes_mid_body_is_not_said_to_block_automated_readers()
+    {
+        // Control for the closing sentence: this site answered, so it did not refuse.
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Web.CutShort("ok.example", "/page", "text/plain", "half a page");
+
+        var answer = await Fetcher.FetchAsync("http://ok.example/page", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "web_fetch couldn't read the page from ok.example."));
+    }
+
+    [Theory]
+    [InlineData(HttpRequestError.ConnectionError, "web_fetch couldn't reach ok.example: the connection failed.")]
+    [InlineData(HttpRequestError.SecureConnectionError, "web_fetch couldn't open a secure connection to ok.example: its certificate wasn't accepted.")]
+    [InlineData(HttpRequestError.ResponseEnded, "ok.example closed the connection without answering, which usually means it blocks automated readers.")]
+    public async Task each_kind_of_http_request_error_is_told_in_its_own_sentence_without_the_details(HttpRequestError error, string sentence)
+    {
+        var tool = new WebFetchTool(new StubTransport((_, _) => throw new HttpRequestException(error, "socket said no (10.1.2.3)")), []);
+
+        var answer = await tool.FetchAsync("http://ok.example/", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, sentence));
+        answer.Error!.ShouldNotContain("10.1.2.3");
+    }
+
+    [Fact]
+    public async Task an_error_after_a_redirect_keeps_the_redirect_note_before_its_sentence()
+    {
+        Net.Resolver.Answer("ok.example", "93.184.216.34");
+        Net.Resolver.Answer("other.example", "93.184.216.35");
+        Net.Web.Redirect("ok.example", "/page", "http://other.example/gone");
+        Net.Web.Close("other.example", "/gone");
+
+        var answer = await Fetcher.FetchAsync("http://ok.example/page", [], CancellationToken.None);
+
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown,
+            "The page redirected to another address. other.example closed the connection without answering, which usually means it blocks automated readers."));
     }
 
     [Fact]
@@ -542,12 +654,17 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task fetch_async_calls_a_connect_timeout_the_sources_being_down_but_a_cancel_still_throws()
     {
-        // The handler's own timeout is a cancellation the caller did not ask for.
+        // The handler's own timeout is a cancellation the caller did not ask for: the connection failing, as the handler's connect timeout is.
         var timedOut = new WebFetchTool(new StubTransport((_, _) => throw new TaskCanceledException("timed out", new TimeoutException())), []);
 
         var answer = await timedOut.FetchAsync("http://ok.example/", [], CancellationToken.None);
 
-        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "web_fetch couldn't read the page from ok.example."));
+        answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "web_fetch couldn't reach ok.example: the connection failed."));
+
+        // Control: a cancellation that is no timeout is not a failed connection.
+        var other = new WebFetchTool(new StubTransport((_, _) => throw new TaskCanceledException("gone")), []);
+        (await other.FetchAsync("http://ok.example/", [], CancellationToken.None))
+            .ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "web_fetch couldn't read the page from ok.example."));
 
         // The caller's own cancel is not an answer: it throws, as a stop must.
         using var stop = new CancellationTokenSource();
@@ -561,6 +678,51 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
         var answer = await Fetcher.FetchAsync("http://nowhere.example/", [], CancellationToken.None);
 
         answer.ShouldBe(new FetchAnswer(null, FetchFault.SourceDown, "web_fetch couldn't find nowhere.example."));
+    }
+
+    /// <summary>
+    /// Fails when <paramref name="running"/> is over. A cancel the clock just caused finishes the call a moment later on another
+    /// thread, so a look at <c>IsCompleted</c> straight after the jump can miss it: wait a little in real time.
+    /// </summary>
+    private static async Task StillRunningAsync(Task running, string because)
+    {
+        try
+        {
+            await running.WaitAsync(TimeSpan.FromMilliseconds(500));
+        }
+        catch (TimeoutException)
+        {
+            return;
+        }
+        Assert.Fail(because);
+    }
+
+    private sealed class FixedTransport(HttpMessageInvoker invoker) : IWebFetchTransport
+    {
+        public HttpMessageInvoker Create() => invoker;
+    }
+
+    /// <summary>A body that has begun and never ends: it tells when it was first read, then waits for the call to stop.</summary>
+    private sealed class StallingStream(TaskCompletionSource reading) : Stream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            reading.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     private sealed class StubTransport(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send) : IWebFetchTransport
