@@ -21,6 +21,8 @@ dotnet test                 # starts pgvector/pgvector:pg17 via Testcontainers
 # or: MESHSTEAD_TEST_PG="Host=localhost;Port=5432;Database=meshstead_test;Username=postgres;Password=postgres" dotnet test
 ```
 
+How the tests are written, and when a test is a Bobcat specification (Given / When / Then), is in `docs/testing.md`.
+
 `dotnet run -- describe` and `wolverine-diagnostics describe-routing` do not start on this app while a recurring schedule (the jobs
 tick) is registered: Wolverine 6.64 runs them in MediatorOnly mode, which refuses one. `codegen write` and `codegen test` still work;
 routing is checked by tests on the live runtime (for example `JobRunTests.the_job_messages_run_on_the_jobs_queue`).
