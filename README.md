@@ -608,13 +608,14 @@ stopped after five idle minutes.
 
 4. Build the image agents run in — Debian 13 + Node 24 (`node:24-trixie-slim`) — into that user's Podman storage.
    The user can't read `deploy/` (below), and its Podman can't read a pipe from your shell, so copy the Dockerfile
-   into a temporary folder the user owns and build from there (it has no COPY from its context). From the
+   and the forwarder script it copies into a temporary folder the user owns and build from there. From the
    repository folder:
 
    ```bash
    cd /tmp
    ctx=$(sudo -u meshstead-sandbox mktemp -d)
    sudo -u meshstead-sandbox tee "$ctx/Dockerfile" > /dev/null < /srv/meshstead/deploy/sandbox-runtime.Dockerfile
+   sudo -u meshstead-sandbox tee "$ctx/egress-forwarder.py" > /dev/null < /srv/meshstead/deploy/egress-forwarder.py
    sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/$(id -u meshstead-sandbox) \
      podman build -t meshstead-sandbox-runtime:local -f "$ctx/Dockerfile" "$ctx"
    sudo -u meshstead-sandbox rm -rf "$ctx"
