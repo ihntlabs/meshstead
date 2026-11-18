@@ -1,14 +1,19 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { toast } from 'vue-sonner'
 import SandboxPage from '@/features/admin/pages/SandboxPage.vue'
-import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
-type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null }
+type Network = { on: boolean; since: string | null; byName: string | null }
+type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network }
+
+// Never touched: on, with nobody and no time named.
+const untouched: Network = { on: true, since: null, byName: null }
 
 async function mountPage(view: View) {
   const stub = stubApi({
-    'GET /api/admin/sandbox': { status: 200, body: view },
+    'GET /api/admin/sandbox': { status: 200, body: { network: untouched, ...view } },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -21,8 +26,38 @@ async function mountPage(view: View) {
   return { wrapper, ...stub }
 }
 
+const PUT = 'PUT /api/admin/workspace-network'
+const GET = 'GET /api/admin/sandbox'
+const healthy = { configured: true, reachable: true, imagePresent: true, warnings: [], problem: null }
+
+/** Mounts the page with the switch as given; the next read of the sandbox view answers `after`, and the PUT answers `put`. */
+async function mountSwitch(network: Network, put: Route, after: Network = network) {
+  let reads = 0
+  const stub = stubApi({ 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, [PUT]: put })
+  const base = stub.fetchMock.getMockImplementation()!
+  stub.fetchMock.mockImplementation(async (input, init) => {
+    const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+    if ((init?.method ?? 'GET') === 'GET' && url.pathname === '/api/admin/sandbox') {
+      const body = { ...healthy, network: reads++ === 0 ? network : after }
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    return base(input, init)
+  })
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const wrapper = mount(SandboxPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+  for (let i = 0; i < 4; i++) await flush()
+  return { wrapper, ...stub, reads: () => reads }
+}
+const puts = (fetchMock: ReturnType<typeof stubApi>['fetchMock']) => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')
+const toggle = (wrapper: ReturnType<typeof mount>) => wrapper.get('[data-network-toggle]')
+
 describe('SandboxPage', () => {
+  beforeEach(() => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+  })
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
 
@@ -78,5 +113,91 @@ describe('SandboxPage', () => {
 
     expect(wrapper.get('[data-error]').text()).toBe('The status could not be read.')
     expect(wrapper.find('[data-status]').exists()).toBe(false)
+  })
+
+  it('shows_on_by_default', async () => {
+    const { wrapper } = await mountPage(healthy)
+
+    expect(wrapper.get('[data-network] h2').text()).toBe('Workspace network')
+    expect(wrapper.get('[data-network-state]').text()).toBe('On (the default)')
+    expect(wrapper.get('[data-network-about]').text()).toBe('Commands an agent runs in a private chat can reach the public internet. Shared rooms stay off.')
+    expect(toggle(wrapper).text()).toBe('Turn off')
+    expect(wrapper.get('[data-network]').text()).toContain('Turning it off closes every open connection at once.')
+  })
+
+  it.each([
+    ['on', true, 'On since 11/3/2026, by Ada', 'Turn off'],
+    ['off', false, 'Off since 11/3/2026, by Ada', 'Turn on'],
+  ])('names_who_and_when_it_was_last_turned_%s', async (_name, on, line, label) => {
+    const { wrapper } = await mountPage({ ...healthy, network: { on, since: '2026-11-03T15:00:00Z', byName: 'Ada' } })
+
+    expect(wrapper.get('[data-network-state]').text()).toBe(line)
+    expect(toggle(wrapper).text()).toBe(label)
+    expect(wrapper.get('[data-network-about]').text()).toBe(
+      on
+        ? 'Commands an agent runs in a private chat can reach the public internet. Shared rooms stay off.'
+        : "Commands in agents' workspaces can't reach the internet. Agents can still read public web pages with their fetch tool.",
+    )
+  })
+
+  it('turning_off_sends_off_and_the_view_is_read_again', async () => {
+    const { wrapper, fetchMock, reads } = await mountSwitch(untouched, { status: 204 }, { on: false, since: '2026-11-03T15:00:00Z', byName: 'Ada' })
+
+    await toggle(wrapper).trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(puts(fetchMock).map(([, init]) => JSON.parse(init!.body as string))).toEqual([{ on: false }])
+    expect(reads()).toBe(2)
+    expect(wrapper.get('[data-network-state]').text()).toBe('Off since 11/3/2026, by Ada')
+    expect(toggle(wrapper).text()).toBe('Turn on')
+    expect(toast.success).toHaveBeenCalledWith('Workspace network is off. Open connections were closed.')
+    // A disabled button drops focus, so the card puts it back on the button it just changed.
+    expect(document.activeElement).toBe(toggle(wrapper).element)
+  })
+
+  it('turning_on_sends_on', async () => {
+    const { wrapper, fetchMock } = await mountSwitch({ on: false, since: '2026-11-03T15:00:00Z', byName: 'Ada' }, { status: 204 }, untouched)
+
+    await toggle(wrapper).trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(puts(fetchMock).map(([, init]) => JSON.parse(init!.body as string))).toEqual([{ on: true }])
+    expect(toast.success).toHaveBeenCalledWith('Workspace network is on.')
+  })
+
+  it('the_button_is_disabled_while_the_request_is_pending', async () => {
+    const stub = stubApiDeferred(
+      { [GET]: { status: 200, body: { ...healthy, network: untouched } }, 'GET /api/rooms': { status: 200, body: [] }, 'GET /api/people': { status: 200, body: [] }, 'GET /api/agents': { status: 200, body: [] }, [PUT]: { status: 204 } },
+      PUT,
+    )
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(SandboxPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    await toggle(wrapper).trigger('click')
+    await flush()
+    expect((toggle(wrapper).element as HTMLButtonElement).disabled).toBe(true)
+    await toggle(wrapper).trigger('click')
+    expect(stub.calls.filter((c) => c === PUT)).toHaveLength(1)
+
+    stub.release({ status: 204 })
+    for (let i = 0; i < 4; i++) await flush()
+    expect((toggle(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it.each([
+    ['a_refusal_is_shown_as_the_server_wrote_it', 400, { title: 'Say whether workspace network is on.' }, 'Say whether workspace network is on.'],
+    ['a_change_by_another_admin_at_the_same_moment_says_so', 409, { title: 'Conflict', detail: 'This changed while it was being saved. Reload and try again.' }, 'Another admin changed this at the same moment. The card now shows where it stands.'],
+  ])('%s', async (_name, status, body, sentence) => {
+    const { wrapper } = await mountSwitch(untouched, { status, body })
+
+    await toggle(wrapper).trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-network-error]').text()).toBe(sentence)
+    expect(toast.success).not.toHaveBeenCalled()
+    // Not stuck: the button can be pressed again.
+    expect((toggle(wrapper).element as HTMLButtonElement).disabled).toBe(false)
   })
 })
