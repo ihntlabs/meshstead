@@ -30,6 +30,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>Every <c>[WolverineGet|Post|Put|Delete("...")]</c> in <c>src</c>, as "VERB /route", sorted ordinally.</summary>
     private static readonly string[] Routes =
     [
+        "DELETE /api/admin/network/{destinationId}",
         "DELETE /api/admin/providers/{name}",
         "DELETE /api/admin/standing-approvals/{handle}",
         "DELETE /api/jobs/{jobId}",
@@ -39,6 +40,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "DELETE /api/threads/{threadId}",
         "DELETE /api/threads/{threadId}/hidden",
         "GET /api/admin/jobs",
+        "GET /api/admin/network",
         "GET /api/admin/org-audit",
         "GET /api/admin/provider-settings",
         "GET /api/admin/providers",
@@ -132,7 +134,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(88);
+        Routes.Length.ShouldBe(90);
         actual.ShouldBe(Routes);
     }
 

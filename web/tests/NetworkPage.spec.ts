@@ -1,0 +1,143 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import NetworkPage from '@/features/admin/pages/NetworkPage.vue'
+import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+
+type Row = { id: string; host: string; port: number; addresses: string[]; allowedBy: string; allowedAt: string }
+
+const row = (over: Partial<Row> = {}): Row => ({
+  id: 'd1',
+  host: '10.0.0.20',
+  port: 8123,
+  addresses: ['10.0.0.20'],
+  allowedBy: 'Dana',
+  allowedAt: '2026-11-18T09:30:00Z',
+  ...over,
+})
+
+const mounted: VueWrapper[] = []
+
+async function mountPage(listing: Route, extra: Record<string, Route> = {}) {
+  const stub = stubApi({
+    'GET /api/admin/network': listing,
+    // The page sits inside the app shell, which loads the room directory.
+    'GET /api/rooms': { status: 200, body: [] },
+    'GET /api/people': { status: 200, body: [] },
+    'GET /api/agents': { status: 200, body: [] },
+    ...extra,
+  } satisfies Record<string, Route>)
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+  await router.push('/admin/network')
+  const wrapper = mount(NetworkPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
+  mounted.push(wrapper)
+  for (let i = 0; i < 4; i++) await flush()
+  return { wrapper, ...stub }
+}
+
+const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
+const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
+const removeButton = (wrapper: VueWrapper, id: string) => wrapper.get(`[data-entry="${id}"] [data-remove]`)
+
+describe('NetworkPage', () => {
+  afterEach(() => {
+    while (mounted.length) mounted.pop()!.unmount()
+    document.body.innerHTML = ''
+    vi.unstubAllGlobals()
+  })
+
+  it('lists_each_address_with_who_allowed_it_and_when', async () => {
+    const { wrapper } = await mountPage({ status: 200, body: [row(), row({ id: 'd2', host: '10.0.0.30', port: 8080, allowedBy: 'Robin', allowedAt: '2026-11-19T09:30:00Z' })] })
+
+    const [first, second] = wrapper.findAll('tr[data-entry]')
+    expect(first!.get('[data-address]').text()).toBe('10.0.0.20:8123')
+    expect(first!.text()).toContain('Dana')
+    expect(first!.text()).toContain(new Date('2026-11-18T09:30:00Z').toLocaleDateString('en-US'))
+    expect(second!.get('[data-address]').text()).toBe('10.0.0.30:8080')
+    expect(second!.text()).toContain('Robin')
+  })
+
+  it('shows_what_a_name_was_pinned_to_and_nothing_extra_for_an_address', async () => {
+    const { wrapper } = await mountPage({ status: 200, body: [row(), row({ id: 'd2', host: 'ha.lan', port: 8080, addresses: ['10.0.0.30', '10.0.0.31'] })] })
+
+    expect(wrapper.find('[data-entry="d1"] [data-pinned]').exists()).toBe(false)
+    expect(wrapper.get('[data-entry="d2"] [data-pinned]').text()).toBe('10.0.0.30, 10.0.0.31')
+  })
+
+  it('says_so_when_there_are_none', async () => {
+    const { wrapper } = await mountPage({ status: 200, body: [] })
+
+    expect(wrapper.get('[data-empty]').text()).toBe('None yet.')
+    expect(wrapper.text()).toContain('Connecting something on your network adds its address here.')
+    expect(wrapper.findAll('tr[data-entry]')).toHaveLength(0)
+  })
+
+  it('remove_asks_before_it_removes_then_removes_and_reads_the_list_again', async () => {
+    const { wrapper, calls } = await mountPage({ status: 200, body: [row()] }, { 'DELETE /api/admin/network/d1': { status: 204 } })
+
+    await removeButton(wrapper, 'd1').trigger('click')
+    await flushPromises()
+
+    // The question is on screen, names the address, and nothing has been removed.
+    expect(dialog()).not.toBeNull()
+    expect(dialog()!.textContent).toContain('Remove 10.0.0.20:8123?')
+    expect(dialog()!.textContent).toContain('Connections that use it stop working until an admin connects them again.')
+    expect(calls.some((c) => c.startsWith('DELETE'))).toBe(false)
+
+    // Cancel leaves it as it was.
+    dialogButton('Cancel').click()
+    await flushPromises()
+    expect(dialog()).toBeNull()
+    expect(calls.some((c) => c.startsWith('DELETE'))).toBe(false)
+
+    // Asked again and confirmed, it is removed and the list is read again.
+    await removeButton(wrapper, 'd1').trigger('click')
+    await flushPromises()
+    dialogButton('Remove').click()
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /api/admin/network/d1'])
+    expect(calls.filter((c) => c === 'GET /api/admin/network')).toHaveLength(2)
+  })
+
+  it('the_row_goes_after_the_server_removes_it', async () => {
+    const { wrapper } = await mountPage({ status: 200, body: [row(), row({ id: 'd2', host: '10.0.0.30', port: 8080 })] }, { 'DELETE /api/admin/network/d1': { status: 204 } })
+    // The list as the server answers it after the removal.
+    stubApi({
+      'GET /api/admin/network': { status: 200, body: [row({ id: 'd2', host: '10.0.0.30', port: 8080 })] },
+      'DELETE /api/admin/network/d1': { status: 204 },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    })
+
+    await removeButton(wrapper, 'd1').trigger('click')
+    await flushPromises()
+    dialogButton('Remove').click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.find('[data-entry="d1"]').exists()).toBe(false)
+    expect(wrapper.find('[data-entry="d2"]').exists()).toBe(true)
+  })
+
+  it('a_refused_removal_keeps_the_row_and_shows_why', async () => {
+    const { wrapper } = await mountPage({ status: 200, body: [row()] }, { 'DELETE /api/admin/network/d1': { status: 404, body: { title: 'Not Found' } } })
+
+    await removeButton(wrapper, 'd1').trigger('click')
+    await flushPromises()
+    dialogButton('Remove').click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-error]').text()).toBe('Not Found')
+    expect(wrapper.findAll('tr[data-entry]')).toHaveLength(1)
+  })
+
+  it('a_failed_load_says_so_instead_of_claiming_there_are_none', async () => {
+    const { wrapper } = await mountPage({ status: 500, body: { title: 'The list could not be read.' } })
+
+    expect(wrapper.get('[data-error]').text()).toBe('The list could not be read.')
+    expect(wrapper.find('[data-empty]').exists()).toBe(false)
+  })
+})
