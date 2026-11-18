@@ -128,6 +128,19 @@ public sealed class TestWebFetch : IWebFetchTransport, IAsyncDisposable
         public void Status(string host, string path, string status) =>
             _routes[host + " " + path] = (s, ct) => WriteHeadAsync(s, status, "text/plain", 0, ct);
 
+        /// <summary>A site that accepts the connection, reads the request and closes it without a word.</summary>
+        public void Close(string host, string path) =>
+            _routes[host + " " + path] = (_, _) => Task.CompletedTask;
+
+        /// <summary>A site that answers 200 and promises more body than it sends, then closes: it did answer.</summary>
+        public void CutShort(string host, string path, string contentType, string body) =>
+            _routes[host + " " + path] = async (s, ct) =>
+            {
+                var bytes = Encoding.UTF8.GetBytes(body);
+                await WriteHeadAsync(s, "200 OK", contentType, bytes.Length + 1_000, ct);
+                await s.WriteAsync(bytes, ct);
+            };
+
         public void Redirect(string host, string path, string location, int status = 302) =>
             _routes[host + " " + path] = (s, ct) => WriteHeadAsync(s, $"{status} Redirect", null, 0, ct, $"Location: {location}\r\n");
 

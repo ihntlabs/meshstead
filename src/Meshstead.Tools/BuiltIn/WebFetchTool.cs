@@ -111,6 +111,13 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     /// <summary>Put before a page's text when the page was longer than <see cref="MaxBytes"/>.</summary>
     public const string CutNotice = "[Only the first 2 MB of this page was read.]\n";
 
+    /// <summary>
+    /// The longest one request waits for the site to start answering (its response headers). A site that accepted the
+    /// connection and says nothing for this long is told as that, not as a stall of the whole call. Once it has answered,
+    /// its body may use what is left of <see cref="ToolDefinition.Timeout"/>.
+    /// </summary>
+    public static readonly TimeSpan AnswerWait = TimeSpan.FromSeconds(15);
+
     /// <summary>The most links of one page that go in the result.</summary>
     public const int MaxLinks = 100;
 
@@ -317,7 +324,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
                 request.Headers.UserAgent.ParseAdd("Meshstead-web_fetch/1.0");
                 request.Headers.Accept.ParseAdd("text/html, text/plain;q=0.9, */*;q=0.1");
 
-                using var response = await invoker.SendAsync(request, ct);
+                using var response = await SendAsync(invoker, request, ct);
 
                 if (IsRedirect(response.StatusCode))
                 {
@@ -339,7 +346,9 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
 
                 if (!response.IsSuccessStatusCode)
                     return FetchAnswer.Failed(IsTheSourcesSide(response.StatusCode) ? FetchFault.SourceDown : FetchFault.Own,
-                        $"{url.Host} answered with status {(int)response.StatusCode}.");
+                        response.StatusCode == HttpStatusCode.Forbidden
+                            ? $"{url.Host} refused web_fetch (status 403). Sites often refuse automated readers."
+                            : $"{url.Host} answered with status {(int)response.StatusCode}.");
 
                 landedOn?.Invoke(url.IdnHost.ToLowerInvariant());
                 return await ReadAsync(url, response, ct);
@@ -356,6 +365,28 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
             return FetchAnswer.Failed(fault, error);
         }
     }
+
+    /// <summary>
+    /// Sends one request and waits for its response headers for at most <see cref="AnswerWait"/>. The wait covers the headers only:
+    /// the timer is gone by the time the body is read. Running out is <see cref="NoAnswerException"/>; the caller's own cancel is
+    /// still a cancel.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendAsync(HttpMessageInvoker invoker, HttpRequestMessage request, CancellationToken ct)
+    {
+        using var silent = new CancellationTokenSource(AnswerWait, time ?? TimeProvider.System);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, silent.Token);
+        try
+        {
+            return await invoker.SendAsync(request, either.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && silent.IsCancellationRequested)
+        {
+            throw new NoAnswerException();
+        }
+    }
+
+    /// <summary>The site took the connection and sent no answer within <see cref="AnswerWait"/>.</summary>
+    private sealed class NoAnswerException : Exception;
 
     /// <summary>
     /// Whether <paramref name="raw"/> passes the checks <c>web_fetch</c> makes before it sends anything: a full http or https address,
@@ -467,7 +498,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     /// <summary>
     /// What went wrong, in words that name the host and nothing it resolved to. No exception text goes out. A refused
     /// address is the caller's own fault; anything else (no such host, a name with no address, a failed connection, a
-    /// timeout, a broken read) is the site not being reachable.
+    /// timeout, a broken read) is the site not being reachable. A failed connection, a bad certificate, a site that hung up
+    /// before answering and one that never answered each have their own sentence.
     /// </summary>
     private static (FetchFault Fault, string Error) Failure(Exception e, Uri url, bool redirected)
     {
@@ -478,9 +510,21 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
             if (inner is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData })
                 return (FetchFault.SourceDown, prefix + $"web_fetch couldn't find {url.Host}.");
         }
-        return (FetchFault.SourceDown, prefix + (e is HttpRequestException
-            ? $"web_fetch couldn't get the page from {url.Host}: the connection failed."
-            : $"web_fetch couldn't read the page from {url.Host}."));
+        // What the handler says went wrong, where it says: a site that accepted the connection and went quiet, or hung up before
+        // answering, usually blocks automated readers. Any other error keeps the general sentences below.
+        return (FetchFault.SourceDown, prefix + e switch
+        {
+            NoAnswerException => $"{url.Host} accepted the connection but never answered, which usually means it blocks automated readers.",
+            HttpRequestException { HttpRequestError: HttpRequestError.ResponseEnded } =>
+                $"{url.Host} closed the connection without answering, which usually means it blocks automated readers.",
+            // The handler's connect timeout reaches here as a cancellation that holds a TimeoutException, not as an HttpRequestException.
+            HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError } or OperationCanceledException { InnerException: TimeoutException } =>
+                $"web_fetch couldn't reach {url.Host}: the connection failed.",
+            HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } =>
+                $"web_fetch couldn't open a secure connection to {url.Host}: its certificate wasn't accepted.",
+            HttpRequestException => $"web_fetch couldn't get the page from {url.Host}: the connection failed.",
+            _ => $"web_fetch couldn't read the page from {url.Host}.",
+        });
     }
 
     /// <summary>
