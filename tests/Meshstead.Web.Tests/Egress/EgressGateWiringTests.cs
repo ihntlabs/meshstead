@@ -77,27 +77,33 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
         resolver.Lookups.ShouldBe(["self.test", "pypi.test"]);
     }
 
+    /// <summary>
+    /// The org's switch, for a private chat and a shared room alike (the room's kind is not read); a room that is missing, of another org
+    /// or being deleted, and a missing org, read as off.
+    /// </summary>
     [Theory]
-    [InlineData("an org stored before the switch existed, a private chat", true, true)]
-    [InlineData("an org as an admin set it up, a private chat", true, true)]
-    [InlineData("an org whose admin turned network off", false, true)]
-    [InlineData("a shared room", true, false)]
-    [InlineData("a missing room", false, false)]
-    [InlineData("a missing org", false, false)]
-    [InlineData("a room of another org", false, false)]
-    [InlineData("a room being deleted", false, false)]
-    public async Task the_policy_is_read_from_the_stored_org_and_room(string row, bool orgOn, bool privateRoom)
+    [InlineData("an org stored before the switch existed, a private chat", true)]
+    [InlineData("an org as an admin set it up, a private chat", true)]
+    [InlineData("an org whose admin turned network off", false)]
+    [InlineData("a shared room", true)]
+    [InlineData("a shared room of an org whose admin turned network off", false)]
+    [InlineData("a missing room", false)]
+    [InlineData("a missing org", false)]
+    [InlineData("a room of another org", false)]
+    [InlineData("a shared room being deleted", false)]
+    public async Task the_policy_is_read_from_the_stored_org_and_room(string row, bool orgOn)
     {
         var store = f.Host.DocumentStore();
-        var (org, room) = await StoreAsync(store, row == "a shared room" ? RoomKind.Shared : RoomKind.Private,
-            deleting: row == "a room being deleted");
+        var (org, room) = await StoreAsync(store, row.StartsWith("a shared room", StringComparison.Ordinal) ? RoomKind.Shared : RoomKind.Private,
+            deleting: row == "a shared room being deleted");
         var source = f.Host.Services.GetRequiredService<IEgressPolicySource>();
-        if (row == "an org whose admin turned network off") (await source.ReadAsync(org, room, default)).OrgOn.ShouldBeTrue();
+        var turnedOff = row.EndsWith("whose admin turned network off", StringComparison.Ordinal);
+        if (turnedOff) (await source.ReadAsync(org, room, default)).OrgOn.ShouldBeTrue("the row's premise: on before the admin turns it off");
         await using (var s = store.LightweightSession())
         {
             if (row.StartsWith("an org stored before", StringComparison.Ordinal))
                 s.QueueSqlCommand($"update {store.Options.DatabaseSchemaName}.mt_doc_organization set data = data - 'WorkspaceNetworkOff' - 'workspaceNetworkOff' where id = ?", org.Value);
-            if (row == "an org whose admin turned network off" && await s.LoadAsync<Organization>(org.Value) is { } off)
+            if (turnedOff && await s.LoadAsync<Organization>(org.Value) is { } off)
             {
                 off.WorkspaceNetworkOff = true;
                 s.Store(off);
@@ -118,7 +124,7 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
 
         var policy = await f.Host.Services.GetRequiredService<IEgressPolicySource>().ReadAsync(org, room, default);
 
-        policy.ShouldBe(new EgressPolicy(orgOn, privateRoom, RoomOn: false), row);
+        policy.ShouldBe(new EgressPolicy(orgOn), row);
     }
 
     [Fact]

@@ -8,13 +8,16 @@ namespace Meshstead.Core.Tests.Egress;
 /// <summary>The gate's listener, over loopback, as the sandbox service reaches it: the preamble, the decision, the dial and the relay.</summary>
 public class EgressGateTests
 {
-    private static readonly EgressPolicy Off = new(OrgOn: false, PrivateRoom: true, RoomOn: false);
-    private static readonly EgressPolicy SharedRoom = new(OrgOn: true, PrivateRoom: false, RoomOn: false);
+    private static readonly EgressPolicy Off = new(OrgOn: false);
 
+    /// <summary>
+    /// Every refusal the gate makes before the connector is answered with nothing resolved and nothing dialled. Both controls are let
+    /// through to the lookup and the dial: a private chat's command, and a shared room's in the room's own workspace (one switch for both).
+    /// </summary>
     [Theory]
     [InlineData("network off")]
     [InlineData("no command running")]
-    [InlineData("a shared room")]
+    [InlineData("a shared room's command (allowed)")]
     [InlineData("a closed port")]
     [InlineData("over the attempt rate")]
     [InlineData("a name carrying the egress token")]
@@ -22,9 +25,10 @@ public class EgressGateTests
     public async Task a_refused_connection_resolves_nothing(string row)
     {
         await using var gate = await EgressHarness.StartAsync(o => (o.AttemptsPerSecond, o.AttemptBurst) = (1, 1), new ManualTime());
-        gate.Policies.ByRoom[EgressHarness.Shared] = SharedRoom;
         if (row == "network off") gate.Policies.Policy = Off;
-        using var window = row == "no command running" ? null : await gate.OpenAsync(room: row == "a shared room" ? EgressHarness.Shared : null);
+        var room = row == "a shared room's command (allowed)";
+        var key = room ? EgressHarness.Room : EgressHarness.Person;
+        using var window = row == "no command running" ? null : await gate.OpenAsync(key, room ? EgressHarness.Shared : null);
         if (row == "over the attempt rate")
             (await gate.AskAsync("pypi.test", port: 22)).Answer.ShouldBe("NO Port 22"); // takes the workspace's one attempt
 
@@ -32,20 +36,19 @@ public class EgressGateTests
         {
             "a closed port" => await gate.AskAsync("pypi.test", port: 80),
             "a name carrying the egress token" => await gate.AskAsync(EgressHarness.Token + ".pypi.test"),
-            _ => await gate.AskAsync("pypi.test"),
+            _ => await gate.AskAsync("pypi.test", key: key),
         };
 
         asked.Answer.ShouldBe(row switch
         {
             "network off" => "NO Off",
             "no command running" => "NO NoCommand",
-            "a shared room" => "NO SharedRoom",
             "a closed port" => "NO Port 80",
             "over the attempt rate" => "NO TooFast",
             "a name carrying the egress token" => "NO CarriesKey",
             _ => "OK",
         });
-        if (row == "allowed (control)")
+        if (row is "allowed (control)" or "a shared room's command (allowed)")
         {
             gate.Resolver.Lookups.ShouldBe(["pypi.test"]);
             gate.Dial.Calls.ShouldBe([new IPEndPoint(EgressHarness.Public, 443)]);
@@ -61,36 +64,39 @@ public class EgressGateTests
     /// <summary>
     /// Every internal target a command could name through the proxy, each refused by the connector's floor with nothing dialled. The two
     /// numeric spellings are not seeded in the strict resolver: .NET reads each as the literal 127.0.0.1, so it is refused with no lookup.
-    /// The wire's host rule is a character set, not a grammar: a name no resolver can answer is refused as having no address.
+    /// The wire's host rule is a character set, not a grammar: a name no resolver can answer is refused as having no address. The floor holds
+    /// for a shared room's command as for a private chat's: the rows marked <c>Room</c> ask from the room's own workspace, under its window.
     /// </summary>
     [Theory]
-    [InlineData("postgres", "172.22.0.3", "NO Local", true)]
-    [InlineData("core", "172.20.0.2", "NO Local", true)]
-    [InlineData("sandbox", "172.23.0.2", "NO Local", true)]
-    [InlineData("localhost", "127.0.0.1", "NO Local", true)]
-    [InlineData("localhost.", "127.0.0.1", "NO Local", true)]
-    [InlineData("127.0.0.1", null, "NO Local", false)]
-    [InlineData("[::1]", null, "NO Local", false)]
-    [InlineData("0.0.0.0", null, "NO Local", false)]
-    [InlineData("[::ffff:127.0.0.1]", null, "NO Local", false)]
-    [InlineData("169.254.169.254", null, "NO Local", false)]
-    [InlineData("172.20.0.1", null, "NO Local", false)]
-    [InlineData("192.168.1.20", null, "NO Local", false)]
-    [InlineData("nas.test", "192.168.1.50", "NO Local", true)]
-    [InlineData("self.test", "93.184.216.40", "NO Local", true)]
-    [InlineData("[2606:2800:220:1:248:1893:25c8:1946]", null, "NO IPv6", false)]
-    [InlineData("v6only.test", "2606:2800:220:1:248:1893:25c8:1946", "NO IPv6", true)]
-    [InlineData("2130706433", null, "NO Local", false)]
-    [InlineData("0x7f.1", null, "NO Local", false)]
-    [InlineData("a]b:c", null, "NO NoAddress", true)]
-    [InlineData("pypi.test", "93.184.216.34", "OK", true)]
-    public async Task a_networked_run_cannot_reach_internal_targets_through_the_proxy(string host, string? seeded, string expected, bool looksUp)
+    [InlineData("postgres", "172.22.0.3", "NO Local", true, "Person")]
+    [InlineData("core", "172.20.0.2", "NO Local", true, "Room")]
+    [InlineData("sandbox", "172.23.0.2", "NO Local", true, "Person")]
+    [InlineData("localhost", "127.0.0.1", "NO Local", true, "Room")]
+    [InlineData("localhost.", "127.0.0.1", "NO Local", true, "Person")]
+    [InlineData("127.0.0.1", null, "NO Local", false, "Room")]
+    [InlineData("[::1]", null, "NO Local", false, "Room")]
+    [InlineData("0.0.0.0", null, "NO Local", false, "Person")]
+    [InlineData("[::ffff:127.0.0.1]", null, "NO Local", false, "Room")]
+    [InlineData("169.254.169.254", null, "NO Local", false, "Room")]
+    [InlineData("172.20.0.1", null, "NO Local", false, "Person")]
+    [InlineData("192.168.1.20", null, "NO Local", false, "Room")]
+    [InlineData("nas.test", "192.168.1.50", "NO Local", true, "Room")]
+    [InlineData("self.test", "93.184.216.40", "NO Local", true, "Person")]
+    [InlineData("[2606:2800:220:1:248:1893:25c8:1946]", null, "NO IPv6", false, "Person")]
+    [InlineData("v6only.test", "2606:2800:220:1:248:1893:25c8:1946", "NO IPv6", true, "Room")]
+    [InlineData("2130706433", null, "NO Local", false, "Person")]
+    [InlineData("0x7f.1", null, "NO Local", false, "Room")]
+    [InlineData("a]b:c", null, "NO NoAddress", true, "Person")]
+    [InlineData("pypi.test", "93.184.216.34", "OK", true, "Person")]
+    public async Task a_networked_run_cannot_reach_internal_targets_through_the_proxy(string host, string? seeded, string expected, bool looksUp,
+        string workspace)
     {
         await using var gate = await EgressHarness.StartAsync();
         if (seeded is not null) gate.Resolver.Seed(host, IPAddress.Parse(seeded));
-        using var window = await gate.OpenAsync();
+        var (key, room) = workspace == "Room" ? (EgressHarness.Room, EgressHarness.Shared) : (EgressHarness.Person, EgressHarness.Private);
+        using var window = await gate.OpenAsync(key, room);
 
-        using var asked = expected == "OK" ? await gate.SendAsync(EgressHarness.Preamble(EgressHarness.Person, host) + "ping\n") : await gate.AskAsync(host);
+        using var asked = expected == "OK" ? await gate.SendAsync(EgressHarness.Preamble(key, host) + "ping\n") : await gate.AskAsync(host, key: key);
 
         asked.Answer.ShouldBe(expected);
         gate.Resolver.Lookups.ShouldBe(looksUp ? [host] : []);

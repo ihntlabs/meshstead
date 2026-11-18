@@ -37,12 +37,12 @@ const networkLine = (n: WorkspaceNetworkView) => {
 }
 /** Under the description while it is off: what turning it on means, and what it accepts. Text only; the button is the whole control. */
 const MEANS =
-  'When this is on, commands an agent runs in a private chat can reach the public internet: package installs (pip, npm, NuGet), git over https, downloads and public APIs, with no card for each request. Shared rooms stay off, even with only one person in them. Machines on the local network, this server and its services stay out of reach.'
+  'When this is on, commands an agent runs in a private chat or a shared room can reach the public internet: package installs (pip, npm, NuGet), git over https, downloads and public APIs, with no card for each request. Machines on the local network, this server and its services stay out of reach.'
 const ACCEPTS =
-  'An agent that reads a hostile page can be made to send anything in that chat or its workspace to any site on the internet, be driven remotely while a command runs, and act from this server\'s internet address.'
+  'An agent that reads a hostile page can be made to send anything in that conversation or its workspace (in a shared room, other people\'s words too) to any site on the internet, be driven remotely while a command runs, and act from this server\'s internet address.'
 const networkAbout = (on: boolean) =>
   on
-    ? 'Commands an agent runs in a private chat can reach the public internet. Shared rooms stay off.'
+    ? 'Commands an agent runs in a private chat or a shared room can reach the public internet.'
     : "Commands in agents' workspaces can't reach the internet. Agents can still read public web pages with their fetch tool."
 
 // One button, one request. While it is under way the button is disabled (a second press would send the same value, so this only stops a duplicate request). Whatever the

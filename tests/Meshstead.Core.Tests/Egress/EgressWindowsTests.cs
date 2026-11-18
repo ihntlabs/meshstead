@@ -7,7 +7,6 @@ public class EgressWindowsTests
 {
     private static readonly string Third = WorkspaceKey.ForPerson(Guid.Parse("0a000000-0000-0000-0000-000000000003"), "helper");
     private static readonly RoomId PrivateOff = new(Guid.Parse("0e000000-0000-0000-0000-000000000003"));
-    private static readonly RoomId PrivateToo = new(Guid.Parse("0e000000-0000-0000-0000-000000000004"));
 
     /// <summary>A connection let through and opened, as the listener does after a dial that the windows still allow.</summary>
     private static EgressConnection Opened(EgressWindows windows, string key)
@@ -64,6 +63,9 @@ public class EgressWindowsTests
         var reading = policies.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var opening = windows.OpenAsync(EgressHarness.OtherPerson, EgressHarness.Org, EgressHarness.Private, default);
         policies.Hold = null;
+        // A shared room's command of the org, in the room's own workspace, with a tunnel open.
+        using var roomCommand = await windows.OpenAsync(EgressHarness.Room, EgressHarness.Org, EgressHarness.Shared, default);
+        var roomTunnel = Opened(windows, EgressHarness.Room);
         // Another org's workspace with a tunnel open.
         using var elsewhere = await windows.OpenAsync(Third, EgressHarness.OtherOrg, EgressHarness.Private, default);
         var theirs = Opened(windows, Third);
@@ -85,6 +87,10 @@ public class EgressWindowsTests
         Decided(windows, EgressHarness.Person).ShouldBe(EgressAnswer.No(EgressRefusal.Off));
         late.Policy.ShouldBe(EgressPolicy.Off);
         Decided(windows, EgressHarness.OtherPerson).ShouldBe(EgressAnswer.No(EgressRefusal.Off));
+        // The room's tunnel is cut as turned off, and its next connection is refused as off: one switch for private chats and rooms.
+        roomTunnel.End.ShouldBe(EgressEnd.SwitchedOff);
+        roomCommand.Policy.ShouldBe(EgressPolicy.Off);
+        Decided(windows, EgressHarness.Room).ShouldBe(EgressAnswer.No(EgressRefusal.Off));
         // Nothing of the other org.
         theirs.Cut.IsCancellationRequested.ShouldBeFalse();
         elsewhere.Policy.ShouldBe(policies.Policy);
@@ -137,6 +143,22 @@ public class EgressWindowsTests
         public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) => throw new InvalidOperationException("blip");
     }
 
+    /// <summary>
+    /// A window is its workspace key's alone: a shared room's command lets through only connections on the room's own key (the socket each
+    /// arrived on), never another room's, nor a member's own workspace, nor a scratch run's.
+    /// </summary>
+    [Fact]
+    public async Task a_rooms_command_lets_through_only_its_own_workspaces_connections()
+    {
+        var windows = new EgressWindows(new Policies());
+        using var command = await windows.OpenAsync(EgressHarness.Room, EgressHarness.Org, EgressHarness.Shared, default);
+
+        Decided(windows, EgressHarness.Room).ShouldBeNull();
+        Decided(windows, WorkspaceKey.ForRoom(Guid.Parse("0e000000-0000-0000-0000-000000000009"))).ShouldBe(EgressAnswer.No(EgressRefusal.NoCommand));
+        Decided(windows, EgressHarness.Person).ShouldBe(EgressAnswer.No(EgressRefusal.NoCommand));
+        Decided(windows, WorkspaceKey.ForScratch(EgressHarness.Shared.Value)).ShouldBe(EgressAnswer.No(EgressRefusal.NoCommand));
+    }
+
     /// <summary>The open limit counts the workspace's connections dialling or open, whichever command they came in under.</summary>
     [Fact]
     public async Task the_65th_open_connection_of_a_workspace_is_refused()
@@ -154,19 +176,20 @@ public class EgressWindowsTests
         Decided(windows, EgressHarness.Person).ShouldBeNull();
     }
 
-    /// <summary>One workspace serves two commands at once (a person's workspace also serves a shared room with one person in it).</summary>
+    /// <summary>
+    /// One workspace serves two commands at once (a person's workspace also serves a shared room with one person in it): a connection is let
+    /// through only when every command it counts for is on. A room whose policy reads off (its org switched off, or the room gone) refuses it.
+    /// </summary>
     [Theory]
-    [InlineData("two private chats (control)", null)]
-    [InlineData("a private chat and a shared room", EgressRefusal.SharedRoom)]
-    [InlineData("a private chat and one whose org is off", EgressRefusal.Off)]
+    [InlineData("two commands that are on (control)", null)]
+    [InlineData("one command that is on and one that is off", EgressRefusal.Off)]
     public async Task a_connection_is_allowed_only_when_every_command_it_counts_for_allows_it(string row, EgressRefusal? expected)
     {
         var policies = new Policies();
-        policies.ByRoom[EgressHarness.Shared] = new EgressPolicy(OrgOn: true, PrivateRoom: false, RoomOn: false);
-        policies.ByRoom[PrivateOff] = new EgressPolicy(OrgOn: false, PrivateRoom: true, RoomOn: false);
+        policies.ByRoom[PrivateOff] = EgressPolicy.Off;
         var windows = new EgressWindows(policies);
         using var a = await windows.OpenAsync(EgressHarness.Person, EgressHarness.Org, EgressHarness.Private, default);
-        var other = row switch { "a private chat and a shared room" => EgressHarness.Shared, "a private chat and one whose org is off" => PrivateOff, _ => PrivateToo };
+        var other = row == "one command that is on and one that is off" ? PrivateOff : EgressHarness.Shared;
         using var b = await windows.OpenAsync(EgressHarness.Person, EgressHarness.Org, other, default);
 
         (Decided(windows, EgressHarness.Person)?.Refused).ShouldBe(expected);

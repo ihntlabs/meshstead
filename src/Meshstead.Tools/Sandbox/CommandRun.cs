@@ -103,14 +103,10 @@ internal static class CommandRun
     /// change to the workspace shows, and whatever else is checked by name (a path, say), go through the same words and keys.
     /// </summary>
     /// <paramref name="what"/> names what the turn would cover, in the card's words ("any command").
-    /// In a person's own workspace a script piped from the network into a shell (<see cref="DangerousCommands.PipeToShellId"/>) is
-    /// not asked about: there the card stops nothing (<c>| sudo sh</c>, <c>bash &lt;(curl …)</c> and an install's own scripts run
-    /// without it), so it asks only in a room's workspace.
     public static ApprovalNeed? Need(TurnContext ctx, IReadOnlyList<DangerFinding> findings, string shown, string what = "any command")
     {
         var workspace = Workspaces.For(ctx);
         var own = workspace.Scope.Kind == ScopeKind.Person;
-        if (own) findings = [.. findings.Where(f => f.Id != DangerousCommands.PipeToShellId)];
         if (findings.Count == 0) return null;
         var reason = string.Join("\n", findings.Select(f => f.Reason)) + "\n\n" + shown;
         if (findings.Count > 1) return new ApprovalNeed(reason, workspace.Scope);
@@ -137,8 +133,8 @@ internal static class CommandRun
     /// (<see cref="NetworkLine"/>), the line right after the one that says how the command ended (<see cref="Describe"/>), before
     /// anything the command printed: a <c>Network:</c> line the command prints can only come after the real one, and cutting a long
     /// result for the model, which keeps its head, never drops it. The sandbox-down failure carries it too, after its sentence.
-    /// In milestone 1 a command does not set <see cref="ToolResult.FromOutside"/> for the connections it made (one-workspace plan, Cut 4):
-    /// network is on only for a private chat's command in a person's own workspace, on the owner's own dial. The store mark (a workspace
+    /// A command does not set <see cref="ToolResult.FromOutside"/> for the connections it made (one-workspace plan, Cut 4), in a private
+    /// chat or a shared room: the org's one switch is the owner's dial for both (owner ruling, 2026-11-18). The store mark (a workspace
     /// a marked chat wrote, authority slice 2 Task 1b) still applies to commands.
     /// </para>
     /// </summary>

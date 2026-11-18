@@ -51,9 +51,9 @@ async function mountSwitch(network: Network, put: Route, after: Network = networ
 }
 // The Copy table's sentences, written out here so a change to the card's words fails a spec.
 const MEANS =
-  'When this is on, commands an agent runs in a private chat can reach the public internet: package installs (pip, npm, NuGet), git over https, downloads and public APIs, with no card for each request. Shared rooms stay off, even with only one person in them. Machines on the local network, this server and its services stay out of reach.'
+  'When this is on, commands an agent runs in a private chat or a shared room can reach the public internet: package installs (pip, npm, NuGet), git over https, downloads and public APIs, with no card for each request. Machines on the local network, this server and its services stay out of reach.'
 const ACCEPTS =
-  "An agent that reads a hostile page can be made to send anything in that chat or its workspace to any site on the internet, be driven remotely while a command runs, and act from this server's internet address."
+  "An agent that reads a hostile page can be made to send anything in that conversation or its workspace (in a shared room, other people's words too) to any site on the internet, be driven remotely while a command runs, and act from this server's internet address."
 const puts = (fetchMock: ReturnType<typeof stubApi>['fetchMock']) => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')
 const toggle = (wrapper: ReturnType<typeof mount>) => wrapper.get('[data-network-toggle]')
 
@@ -139,7 +139,7 @@ describe('SandboxPage', () => {
 
     expect(wrapper.get('[data-network] h2').text()).toBe('Workspace network')
     expect(wrapper.get('[data-network-state]').text()).toBe('On (the default)')
-    expect(wrapper.get('[data-network-about]').text()).toBe('Commands an agent runs in a private chat can reach the public internet. Shared rooms stay off.')
+    expect(wrapper.get('[data-network-about]').text()).toBe('Commands an agent runs in a private chat or a shared room can reach the public internet.')
     expect(toggle(wrapper).text()).toBe('Turn off')
     expect(wrapper.get('[data-network]').text()).toContain('Turning it off closes every open connection at once.')
   })

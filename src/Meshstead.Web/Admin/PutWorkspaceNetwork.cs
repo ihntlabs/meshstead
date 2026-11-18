@@ -11,8 +11,8 @@ using Wolverine.Persistence;
 namespace Meshstead.Web.Admin;
 
 /// <summary>
-/// The org's switch for workspace network: <paramref name="On"/> lets commands an agent runs in a private chat reach the internet (and
-/// turns it back on), false closes it. Nullable so that a body that does not say is told apart from "off"
+/// The org's switch for workspace network: <paramref name="On"/> lets commands an agent runs in a private chat or a shared room reach
+/// the internet (and turns it back on), false closes it. Nullable so that a body that does not say is told apart from "off"
 /// (<see cref="PutWorkspaceNetworkEndpoint.Validate"/>).
 /// </summary>
 public sealed record NetworkSwitch(bool? On);

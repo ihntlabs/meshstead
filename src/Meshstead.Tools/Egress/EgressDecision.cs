@@ -33,13 +33,14 @@ public static class EgressDecision
     /// <item>a name carrying a key: <see cref="EgressRefusal.CarriesKey"/>, before every rule that would keep the host on a record, so a
     /// name carrying a key is never written down under any other verdict;</item>
     /// <item>over the attempt rate: <see cref="EgressRefusal.TooFast"/>;</item>
-    /// <item>the org's switch off, or a key that is not a person's or a room's (a scratch run's): <see cref="EgressRefusal.Off"/>;</item>
-    /// <item>not a private chat, or a room's workspace (shared in milestone 1, whatever its member count): <see cref="EgressRefusal.SharedRoom"/>;</item>
+    /// <item>the org's switch off, or a key that is not a person's or a room's (a scratch run's): <see cref="EgressRefusal.Off"/>. The
+    /// switch governs a private chat's commands and a shared room's alike: a room's workspace (<c>r-</c>), and a person's workspace serving a
+    /// shared room, pass this rule exactly as a private chat's command does;</item>
     /// <item>plain http: <see cref="EgressRefusal.HttpNotOpen"/>;</item>
     /// <item>a port other than 443: <see cref="EgressRefusal.Port"/>;</item>
     /// <item><paramref name="maxOpen"/> already dialling or open: <see cref="EgressRefusal.TooMany"/>.</item>
     /// </list>
-    /// <paramref name="internalDestinations"/> is always empty in milestone 1. An exact listed host and port passes rules 6 and 7 and
+    /// <paramref name="internalDestinations"/> is always empty in milestone 1. An exact listed host and port passes rules 5 and 6 and
     /// no other, and the connector's floor still holds for it.
     /// </summary>
     public static EgressAnswer? Decide(EgressAsk ask, EgressPolicy? window, int maxOpen, IReadOnlySet<(string Host, int Port)> internalDestinations)
@@ -49,12 +50,10 @@ public static class EgressDecision
         if (window is null) return EgressAnswer.No(EgressRefusal.NoCommand);
         if (ask.CarriesKey) return EgressAnswer.No(EgressRefusal.CarriesKey);
         if (ask.OverRate) return EgressAnswer.No(EgressRefusal.TooFast);
-        // Allow-listed by prefix: a person's workspace, and (refused as shared below until rooms have a switch) a room's.
+        // Allow-listed by prefix: a person's workspace and a room's; a scratch run's never has network.
         var person = ask.Key.StartsWith("p-", StringComparison.Ordinal);
         var room = ask.Key.StartsWith("r-", StringComparison.Ordinal);
         if (!window.OrgOn || !(person || room)) return EgressAnswer.No(EgressRefusal.Off);
-        // The room's kind, read when the window opened, not the key: a person's workspace also serves a shared room with one person.
-        if (!window.PrivateRoom || room) return EgressAnswer.No(EgressRefusal.SharedRoom);
         var listed = internalDestinations.Contains((ask.Host, ask.Port));
         if (ask.Kind != EgressKind.Connect && !listed) return EgressAnswer.No(EgressRefusal.HttpNotOpen);
         if (ask.Port != HttpsPort && !listed) return EgressAnswer.No(EgressRefusal.Port, ask.Port);
