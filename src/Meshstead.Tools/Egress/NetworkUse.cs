@@ -4,7 +4,8 @@ namespace Meshstead.Tools;
 /// What one command's connections did, kept for 30 days (<see cref="NetworkUseStore.Retention"/>): one document per command window that
 /// had at least one connection, allowed or refused, written once and never changed. It is the same <see cref="EgressRecord"/> the
 /// model's Network line is made from, with the label the command's result got: <see cref="Scope"/> and <see cref="Tags"/> are that
-/// result's <see cref="Visibility"/>, so whoever may read the result may read what it connected to, and no one else.
+/// result's <see cref="Visibility"/>, so whoever may read the result may read what it connected to, and no one else, except that a person
+/// keeps the rows of their own person-scope commands after leaving the room the command ran in (egress design 3.2).
 /// <para>
 /// Never kept: a URL, path, query, header or body (the gate cannot see them under CONNECT), a chat's title, the workspace's key, any
 /// of the command's text or output, and a host name that carries a key (<see cref="NetworkUseRow.Host"/> is null for one). Read and

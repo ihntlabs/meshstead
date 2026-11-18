@@ -58,7 +58,7 @@ public sealed class NetworkUseStore(IDocumentStore store, TimeProvider clock, IL
     /// The page of network use <paramref name="viewer"/> may read, newest first, against <paramref name="org"/> as it is now: the only
     /// reader of <see cref="NetworkUse"/>. The query holds the org, the last <see cref="Retention"/> (so "kept 30 days" is true when
     /// nobody writes and no prune has run) and the scope arm: rows whose scope is the viewer's own person scope, or a room the viewer is in
-    /// now. Then each row passes <see cref="VisibilityPolicy.CanSee"/> on the label it was written with, which adds the tags: that is the
+    /// now, and no tag the viewer's rules hide (<see cref="ListQuery"/>). Then each row passes <see cref="VisibilityPolicy.CanSee"/> on the label it was written with, which adds the tags: that is the
     /// floor, the arm only narrows what is read. Rows are read in batches until <see cref="PageSize"/> visible rows are held and one more
     /// visible row proves there are more; rows that are not visible shorten no page and set no <see cref="NetworkUsePage.Capped"/>
     /// (invariant 7: no one is told that something was left out). No admin arm: an admin reads what they would as a member.
@@ -70,25 +70,46 @@ public sealed class NetworkUseStore(IDocumentStore store, TimeProvider clock, IL
     /// </summary>
     public async Task<NetworkUsePage> ListAsync(PersonId viewer, OrgSnapshot org, CancellationToken ct)
     {
+        await using var session = store.QuerySession();
+        return await ListAsync(session, viewer, org, ct);
+    }
+
+    /// <summary>As <see cref="ListAsync(PersonId, OrgSnapshot, CancellationToken)"/>, on the session given (a test counts its round trips).</summary>
+    internal async Task<NetworkUsePage> ListAsync(IQuerySession session, PersonId viewer, OrgSnapshot org, CancellationToken ct)
+    {
         var now = clock.GetUtcNow();
         var since = now - Retention;
-        var orgId = org.Id.Value;
         var scopes = new List<string> { Scope.Person(viewer).ToString() };
         scopes.AddRange(org.RoomMembers.Where(r => r.Value.Contains(viewer)).Select(r => Scope.Room(r.Key).ToString()));
+        // The tags whose rule leaves this viewer out: rows carrying one are never read (CanSee would drop them, so this only spares the
+        // read, and a viewer whose rooms hold many rows tagged against them is not walked through all of them, 100 at a time).
+        var hidden = org.TagRules.Where(r => !r.VisibleOnlyTo.Contains(viewer)).Select(r => r.Tag).Distinct(StringComparer.Ordinal).ToList();
 
-        await using var session = store.QuerySession();
         var visible = new List<NetworkUse>();
         for (var skip = 0; visible.Count <= PageSize; skip += BatchSize)
         {
-            var batch = await session.Query<NetworkUse>()
-                .Where(n => n.OrgId == orgId && n.ClosedAt >= since && n.ClosedAt <= now && scopes.Contains(n.Scope))
-                .OrderByDescending(n => n.ClosedAt).ThenBy(n => n.Id)
-                .Skip(skip).Take(BatchSize)
-                .ToListAsync(ct);
+            var batch = await ListQuery(session, org.Id.Value, since, now, scopes, hidden, skip).ToListAsync(ct);
             visible.AddRange(batch.Where(n => CanSee(viewer, n, org)));
             if (batch.Count < BatchSize) break;
         }
         return new NetworkUsePage([.. visible.Take(PageSize)], Capped: visible.Count > PageSize);
+    }
+
+    /// <summary>
+    /// One batch of the list's read: the org, the last <see cref="Retention"/> up to <paramref name="now"/>, the scope arm, and (when
+    /// there are any) not carrying a tag in <paramref name="hiddenTags"/>, newest first from <paramref name="skip"/>. Shared with the index
+    /// test, so the query planned is the query run. A tag in a different case slips past the SQL and
+    /// <see cref="VisibilityPolicy.CanSee"/> drops it: the floor does not depend on this query.
+    /// </summary>
+    internal static IQueryable<NetworkUse> ListQuery(IQuerySession session, Guid org, DateTimeOffset since, DateTimeOffset now,
+        IReadOnlyCollection<string> scopes, IReadOnlyCollection<string> hiddenTags, int skip)
+    {
+        var scopeList = scopes.ToArray();
+        var hidden = hiddenTags.ToArray();
+        var rows = session.Query<NetworkUse>()
+            .Where(n => n.OrgId == org && n.ClosedAt >= since && n.ClosedAt <= now && scopeList.Contains(n.Scope));
+        if (hidden.Length > 0) rows = rows.Where(n => !n.Tags.Any(t => hidden.Contains(t)));
+        return rows.OrderByDescending(n => n.ClosedAt).ThenBy(n => n.Id).Skip(skip).Take(BatchSize);
     }
 
     /// <summary>Whether <paramref name="viewer"/> may read the row: its own label (scope and tags) through the one visibility rule. A scope that cannot be read is no one's.</summary>

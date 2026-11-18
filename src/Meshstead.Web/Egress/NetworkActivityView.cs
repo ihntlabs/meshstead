@@ -41,9 +41,13 @@ public static class NetworkActivityView
 
     /// <summary>
     /// The rule of <see cref="EgressRow.HostHidden"/>, on the stored names: the verdict's, not only a missing host, so a row stored with a
-    /// host on a name that carried a key still never shows it.
+    /// host on a name that carried a key still never shows it. A refusal this build does not know (a row written by a later build) hides it
+    /// too: it could be that one, and failing closed costs a host name on a row that is refused anyway.
     /// </summary>
-    private static bool HostHidden(NetworkUseRow row) => row.Host is null || row.Refusal == nameof(EgressRefusal.CarriesKey);
+    private static bool HostHidden(NetworkUseRow row) =>
+        row.Host is null || row.Refusal == nameof(EgressRefusal.CarriesKey) || (row.Refusal is not null && !KnownRefusal(row.Refusal, out _));
+
+    private static bool KnownRefusal(string name, out EgressRefusal why) => Enum.TryParse(name, out why) && Enum.IsDefined(why);
 
     /// <summary>
     /// The sentence for a stored refusal; "refused" for a name this build does not know or a figure that does not fit it (a stored row
@@ -52,7 +56,7 @@ public static class NetworkActivityView
     private static string? Refusal(NetworkUseRow row)
     {
         if (row.Refusal is null) return null;
-        if (!Enum.TryParse<EgressRefusal>(row.Refusal, out var why) || !Enum.IsDefined(why)) return "refused";
+        if (!KnownRefusal(row.Refusal, out var why)) return "refused";
         try { return EgressWire.Says(why, row.Figure ?? 0); }
         catch (ArgumentOutOfRangeException) { return "refused"; }
     }

@@ -36,7 +36,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [BobcatTheory]
     [BobcatExamples("""
         | who                          | reads                                    |
-        | A, who made all four         | r4.test, r3.test, r2.test, r1.test       |
+        | A, who made all four         | r4.test, r3.test private, r2.test, r1.test private |
         | B, who joined S afterwards   | r2.test                                  |
         | C, in the org and not in S   | nothing                                  |
         | the admin, who is not in S   | nothing                                  |
@@ -95,6 +95,34 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         TheCapLineIs(capLine == "shown");
     }
 
+    // ---------------------------------------------------------------- F1c: hidden rows are not walked
+
+    /// <summary>
+    /// Floor (F1c): a viewer whose room holds many rows tagged against them is not walked through those rows 100 at a time. 250 rows of room S
+    /// newer than one older row carry tag T, which only A may read: B reads the one row, no cap line, and the read is ONE query of the
+    /// rows (without the tag condition in the query it is three, since two full batches of hidden rows come first). The page is the same
+    /// either way (CanSee is the floor); the round trips are what this pins.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_viewer_is_not_walked_through_the_rows_their_tag_rules_hide()
+    {
+        // Given an org with A and B, and a shared room S of both
+        await AnOrgWithAAndBInASharedRoom();
+        // And only A may read tag T
+        await OnlyAMayReadTagT();
+        // And 250 rows of S tagged T, each newer than one older row of S with no tag
+        await RowsOfSTaggedTNewerThanOneOlderRow(250);
+
+        // When B's page is read from the store, counting its round trips
+        await BsPageIsReadFromTheStoreCounting();
+
+        // Then they read the one older row and there is no cap line
+        TheyReadAgents("older");
+        TheCapLineInThePageIs(false);
+        // And the read took one query of the rows
+        TheReadTookQueries(1);
+    }
+
     // ---------------------------------------------------------------- Retention on the read
 
     /// <summary>
@@ -136,8 +164,8 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
         // Then the one block names A's private chat by id, says Private, and holds the rows as the Network line words them
         TheOneBlockReads();
-        // And neither the chat's title nor a room's name is anywhere in the answer
-        NeitherTheTitleNorTheRoomNameIsInTheAnswer("Secret plans");
+        // And the chat's title is nowhere in the answer (no room name either: the block's property list is pinned above, and has no name)
+        TheTitleIsNowhereInTheAnswer("Secret plans");
     }
 
     // ---------------------------------------------------------------- F2: a name carrying a key
@@ -152,16 +180,17 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     {
         // Given an org with A
         await AnOrgWithPeople();
-        // And a row of A's with a name carrying a key stored with no host, one stored with the host kept, and an ordinary host
+        // And a row of A's with a name carrying a key stored with no host, one stored with the host kept, one stored with the host kept and a refusal this build does not know, and an ordinary host
         await ARowWithNamesThatCarriedAKey();
 
         // When A reads their network activity
         await ThePersonReads("A");
 
-        // Then the hosts are exactly the hidden name twice and pypi.test
-        TheHostsAre("(a name carrying a key)", "(a name carrying a key)", "pypi.test");
-        // And no piece of the host that was kept is in the answer
+        // Then the hosts are exactly the hidden name three times and pypi.test
+        TheHostsAre("(a name carrying a key)", "(a name carrying a key)", "(a name carrying a key)", "pypi.test");
+        // And no piece of the hosts that were kept is in the answer
         NoPieceOfTheKeptHostIsInTheAnswer("leaky.example");
+        NoPieceOfTheKeptHostIsInTheAnswer("unknown-kind.example");
     }
 
     // ---------------------------------------------------------------- Steps: the people
@@ -222,6 +251,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         F.Host.Scenario(s =>
         {
             s.AsPerson(_admin);
+            // The rule store keeps a tag in lower case, so rows are tagged "t" (a row tagged in another case is dropped by CanSee, not by the query).
             s.Put.Json(new[] { new { tag = "T", visibleOnlyTo = new[] { _a } } }).ToUrl("/api/org/tag-rules");
             s.StatusCodeShouldBe(204);
         });
@@ -239,7 +269,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         {
             // R2 made the room workspace's record (a first change always leaves one): it takes the tag.
             var taint = (await session.LoadAsync<WorkspaceTaint>(WorkspaceKey.ForRoom(_room))).ShouldNotBeNull();
-            taint.Tags = ["T"];
+            taint.Tags = ["t"];
             session.Update(taint);
             await session.SaveChangesAsync();
         }
@@ -283,7 +313,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await using var session = F.Host.DocumentStore().LightweightSession();
         session.Insert(Stored("older", $"room:{_room}", now.AddHours(-1), room: _room));
         for (var i = 1; i <= tagged; i++)
-            session.Insert(Stored($"tagged-{i}", $"room:{_room}", now.AddSeconds(-i), room: _room, tags: ["T"]));
+            session.Insert(Stored($"tagged-{i}", $"room:{_room}", now.AddSeconds(-i), room: _room, tags: ["t"]));
         await session.SaveChangesAsync();
     }
 
@@ -323,15 +353,17 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await StoreAsync(row);
     }
 
-    [Given("a row of A's with a name carrying a key stored with no host, one stored with the host kept, and an ordinary host")]
+    [Given("a row of A's with a name carrying a key stored with no host, one stored with the host kept, one stored with the host kept and a refusal this build does not know, and an ordinary host")]
     public async Task ARowWithNamesThatCarriedAKey()
     {
         var row = Stored("jules", $"person:{_a}", F.Clock.GetUtcNow().AddMinutes(-1));
-        row.Refused = 2;
+        row.Refused = 3;
         row.Rows =
         [
             new NetworkUseRow { Host = null, Port = 443, Refusal = "CarriesKey", Count = 1 },
             new NetworkUseRow { Host = "leaky.example", Port = 443, Refusal = "CarriesKey", Count = 1 },
+            // After a rollback across a new refusal kind: the kind could be the key one, so the host is not shown (fails closed).
+            new NetworkUseRow { Host = "unknown-kind.example", Port = 443, Refusal = "FromABuildToCome", Count = 1 },
             new NetworkUseRow { Host = "pypi.test", Port = 443, Count = 1, Up = 1, Down = 2 },
         ];
         await StoreAsync(row);
@@ -361,16 +393,46 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     // ---------------------------------------------------------------- Steps: the read
 
     [When("{who} reads their network activity")]
-    public Task ThePersonReads(string who) =>
-        WhenRequested($"{who} reads their network activity", _people[who.Split(',')[0]], s => s.Get.Url("/api/network-activity"), answers: 200);
+    public async Task ThePersonReads(string who)
+    {
+        await WhenRequested($"{who} reads their network activity", _people[who.Split(',')[0]], s => s.Get.Url("/api/network-activity"), answers: 200);
+        // Read once: the text for the "nothing in it" claims, and the parsed answer (cloned, so the document can be disposed here).
+        _text = Answered!.ReadAsText();
+        using var document = JsonDocument.Parse(_text);
+        Body = document.RootElement.Clone();
+    }
 
-    private JsonElement Body => JsonDocument.Parse(Answered!.ReadAsText()).RootElement;
+    private string _text = "";
+    private JsonElement Body { get; set; }
 
     private List<JsonElement> Blocks => [.. Body.GetProperty("blocks").EnumerateArray()];
 
+    /// <summary>Each block is its first host, then " private" when the block says it ran in the person's own workspace (R1 and R3, not R2 and R4).</summary>
+    private NetworkUsePage? _page;
+    private QueryCounter? _reads;
+
+    [When("B's page is read from the store, counting its round trips")]
+    public async Task BsPageIsReadFromTheStoreCounting()
+    {
+        _reads = new QueryCounter();
+        await using var session = F.Query();
+        session.Logger = _reads;
+        await using var scope = F.Host.Services.CreateAsyncScope();
+        var org = await scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>().GetAsync(new OrgId(_org), CancellationToken.None);
+        _page = await F.Host.Services.GetRequiredService<NetworkUseStore>().ListAsync(session, new PersonId(_b), org, CancellationToken.None);
+    }
+
+    [Then("the cap line is shown in the page: {shown}")]
+    public void TheCapLineInThePageIs(bool shown) => ClaimEqual("capped", _page!.Capped, shown);
+
+    [Then("the read took {queries} query of the rows")]
+    public void TheReadTookQueries(int queries) =>
+        ClaimEqual("queries of the rows", _reads!.StatementsTouching("mt_doc_networkuse"), queries);
+
     [Then("they read exactly {reads}")]
     public void TheyReadExactly(string reads) =>
-        ThenExactly("hosts read, newest first", Blocks.Select(b => b.GetProperty("rows")[0].GetProperty("host").GetString()!),
+        ThenExactly("hosts read, newest first",
+            Blocks.Select(b => b.GetProperty("rows")[0].GetProperty("host").GetString()! + (b.GetProperty("private").GetBoolean() ? " private" : "")),
             reads == "nothing" ? [] : [.. reads.Split(", ")]);
 
     [Then("they read {reads}")]
@@ -382,7 +444,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     [Then("they read exactly the rows of {agents}")]
     public void TheyReadAgents(params string[] agents) =>
-        ThenExactly("rows read, newest first", Blocks.Select(b => b.GetProperty("agent").GetString()!), agents);
+        ThenExactly("rows read, newest first", _page is { } page ? page.Rows.Select(r => r.Agent) : Blocks.Select(b => b.GetProperty("agent").GetString()!), agents);
 
     [Then("the cap line is shown: {shown}")]
     public void TheCapLineIs(bool shown) => ClaimEqual("the cap line", Body.GetProperty("capped").GetBoolean(), shown);
@@ -404,14 +466,14 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
                 $"up {r.GetProperty("up").GetInt64()} down {r.GetProperty("down").GetInt64()} " +
                 $"refused [{r.GetProperty("refused").GetString()}] cut [{r.GetProperty("cut").GetString()}]")),
             "pypi.test:443 x4 up 9000 down 3100000 refused [] cut [] | ssh.test:22 x1 up 0 down 0 refused [port 22 is closed] cut [] | " +
-            "cdn.test:443 x1 up 5 down 6 refused [] cut [cut when the command ended] | new.test:443 x1 up 0 down 0 refused [refused] cut []");
+            "cdn.test:443 x1 up 5 down 6 refused [] cut [cut when the command ended] | (a name carrying a key):443 x1 up 0 down 0 refused [refused] cut []");
         ClaimEqual("the block's own properties", string.Join(",", b.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal)),
             "agent,closedAt,id,more,moreDown,moreUp,private,refused,roomId,rows,threadId");
     }
 
-    [Then("neither the chat's title nor a room's name is anywhere in the answer")]
-    public void NeitherTheTitleNorTheRoomNameIsInTheAnswer(string title) =>
-        Claim(!Answered!.ReadAsText().Contains(title, StringComparison.OrdinalIgnoreCase), "the chat's title is in the answer");
+    [Then("the chat's title is nowhere in the answer")]
+    public void TheTitleIsNowhereInTheAnswer(string title) =>
+        Claim(!_text.Contains(title, StringComparison.OrdinalIgnoreCase), "the chat's title is in the answer");
 
     [Then("the hosts are exactly {hosts}")]
     public void TheHostsAre(params string[] hosts) =>
@@ -420,7 +482,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [Then("no piece of the host that was kept is in the answer")]
     public void NoPieceOfTheKeptHostIsInTheAnswer(string host)
     {
-        var text = Answered!.ReadAsText();
+        var text = _text;
         foreach (var piece in new[] { host, "leaky", "example" })
             Claim(!text.Contains(piece, StringComparison.OrdinalIgnoreCase), $"{piece} is in the answer");
     }
