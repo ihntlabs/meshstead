@@ -225,9 +225,10 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // And answers kept to 10,000 characters and cut at 4,000
         AnswersAreKeptTo(10_000);
         AnswersAreCutAt(4_000);
-        // And a private chat whose agent will run a command that prints a private key, then the token over and over across the scan's end
+        // And a private chat whose agent will run a command that prints a private key, then the token over and over from 9,900 characters
+        // to past 14,600: across the 10,000 kept, and across any end of the scan up to a 4,600-character margin
         var pem = "-----BEGIN RSA PRIVATE KEY-----\n" + string.Concat(Enumerable.Repeat(new string('Q', 63) + "\n", 94)) + "-----END RSA PRIVATE KEY-----\n";
-        await TheAgentWillRunACommandThatPrints(pem + new string('a', 13_000 - pem.Length) + string.Concat(Enumerable.Repeat(Token + " ", 60))
+        await TheAgentWillRunACommandThatPrints(pem + new string('a', 9_900 - pem.Length) + string.Concat(Enumerable.Repeat(Token + " ", 110))
             + new string('b', 2_000));
 
         // When the admin asks the agent in their private chat

@@ -633,41 +633,59 @@ Home Assistant long-lived token (a JWT, already a `KeyShapes` shape at `KeyShape
 checked for placeholders) stands. Commit as release-1.
 
 **As built (P1 "secrets out of tool results and model inputs", the widened T6, owner ruling 2026-11-18: the protections Hermes has,
-mask don't refuse, no new card):**
-- **One place for a tool's answer:** `ExecuteToolHandler.CleanAsync`, on the answer's text (a failure's message too) before it is cut,
-  stored as the write's run, spilled to an artifact or sent back. It lists every `IKnownSecrets` source after the tool ran (so a secret
-  saved or opened during the call is in the list; a connection's secret opened for a use is the same record and blob that
-  `ConnectionStore.AllSecretsAsync` opens), takes each held secret of 20+ characters out in every `SecretForms` spelling
-  (`SecretForms.ScrubContent`, `ContentMinLength = 20`), then masks key shapes (`KeyShapes.Mask`). Only the first
-  `MaxArtifactChars` + 4,096 characters are scanned and kept (nothing past `MaxArtifactChars` was ever kept); the artifact still records
-  the answer's whole length. A listing or scan failure makes the text `SecretForms.Unchecked` and keeps the outcome: the arguments' rule.
-- **One place for a prompt:** `SecretScrubbingChatClient`, wrapped round every client a turn (`DecideNextHandler`) or a summary
-  (`CompactThreadHandler`) calls. Before each call it lists the held secrets and hands the provider a copy of the messages with each
-  20+ character secret taken out of every text, tool result and call's arguments. A listing failure sends nothing: the turn fails with
-  `SecretForms.PromptNotChecked` (Copy). Behaviour change: before, only that step's calls were refused.
-- **Masking, not refusing:** `KeyShapes.Mask`, six regexes with `RegexOptions.NonBacktracking` (no lookaround; a boundary is matched as a
-  character), run in turn: private-key blocks (PEM, PGP, PuTTY private lines, a PEM key in base64), well-known key prefixes (every
-  `LooksLikeAKey` shape, plus Stripe `sk_`/`rk_` live and test, Slack `xapp-`, `npm_`, `AGE-SECRET-KEY-1`, a JWT with its signature),
-  credential headers (`Authorization` / `Proxy-Authorization` after a known scheme word or 16+ characters, the API-key header family,
-  `Cookie` / `Set-Cookie`; quoted-name JSON only with a quoted value), user-info passwords and bare 16+ character tokens in any
-  `scheme://`, connection-string passwords (only on a line that also names a host, user, database or port), and credential query or
-  fragment parameters (8+ characters). Each is anchored on a prefix or a name and a length: no entropy guessing. 1 MB of hostile input
-  is masked in 7 to 95 ms on APPSVR2. The address check (`LooksLikeAKey`, `Carries`) is unchanged.
-- **Logs:** a count (held secrets, key shapes) and an error's type only, never a value or an exception.
-- **Not built here:** the paste check (`PostMessage`, release-1 Ruling 9) is not in P1's scope; a pasted held secret never reaches a model
-  (the prompt is cleaned), but the message is stored as written. Key-shape masking is not applied to prompts (a person's own words).
-  `AllSecretsAsync` is not cached: measured (see the task report), it costs a few milliseconds a call.
-- **Tests:** `KeyShapeMaskTests` and the `ScrubContent` rows of `SecretFormsTests` (Core); `SecretScrubSpecs` (Bobcat: a command printing
-  a held token and a fresh `ghp_` key, each spelling, a secret saved between two commands of a turn, a long answer across the cut, an
-  answer whose secrets can't be listed, a failing tool's message, a call and answer stored before their secret was saved, a seeded
-  message, the summarizer, a prompt whose secrets can't be listed) and `ConnectionAccessSpecs.a_token_the_service_sends_back_is_not_in_the_tools_answer`
-  (Web). The first spec scans recorded spans for real (`SpansSeen > 0`): the span half of `SecretScan` no longer rests on its control alone.
+mask don't refuse, no new card; revised after deep review 1):**
+- **One cleaning, `AnswerText.Clean(text, held)`:** ANSI escapes out, then every held secret in every spelling
+  (`SecretForms.ScrubContent`), then key shapes masked (`KeyShapes.Mask`). In that order, so a held secret that holds a key shape goes
+  whole. Used for a tool's answer and for a job's check output.
+- **A tool's answer:** `ExecuteToolHandler.CleanAsync`, on the answer's text and a thrown tool's message, before either is cut, stored as
+  the write's run, spilled, logged or sent back. It lists every `IKnownSecrets` source after the tool ran (a secret saved or opened
+  during the call is included; a connection's secret opened for a use is the same record and blob `ConnectionStore.AllSecretsAsync`
+  opens). Only a window is scanned: `MaxArtifactChars` and a margin (4,096, or the longest held spelling, every byte %-encoded). When
+  the window was cut, the clean text's last margin characters go too (a secret across the window's end was scanned only in part), and
+  the answer is spilled with its cut notice. A listing or scan failure makes the text `SecretForms.Unchecked` and keeps the outcome: the
+  arguments' rule. A thrown message is logged as its type and its clean text; the handler's other log lines carry types only.
+- **A job's check output:** `RunCheckHandler` cleans each fetched page (or a script's stdout) with the same `AnswerText.Clean` before it is
+  cut, hashed, kept as the check artifact or posted (a no-instruction job's output post). Listing failure is the existing `KeysUnchecked`.
+- **A prompt:** `SecretScrubbingChatClient`, wrapped round every client a turn (`DecideNextHandler`) or a summary (`CompactThreadHandler`)
+  makes; an architecture test (`PromptCheckTests`) fails a new caller of the factory that forgets the wrap. Before each call it lists
+  the held secrets once (`HeldSecrets`) and hands the provider a copy of the messages with them taken out of every text, reasoning text,
+  tool result and call's arguments. A listing failure sends nothing: a transient database fault is retried as a provider's blip is,
+  anything else fails the turn with `SecretForms.PromptNotChecked` (Copy). A secret a source can't open is skipped by the source.
+- **Floors, per source (`IKnownSecrets.ContentFloor`):** the provider directory's keys from 20 characters (placeholders such as
+  `sk-local`); every other source (connections, search keys, tokens) from 8, as for arguments. A secret of 20 or more is found in any case.
+- **Spellings and views (`HeldSecrets`):** raw, %-encoded, hex (any case), base64 and base64url at three alignments, prepared once per
+  listing and found in one `SearchValues` pass. A text that holds one only in another view is replaced whole: %-decoded (up to 3 times),
+  JSON-unescaped, HTML-decoded, whitespace removed (wrapped base64 or hex), ANSI removed. Out of scope, and not reachable by a model that
+  never holds a held secret: gzip, base64 of base64, reversed or interleaved text, a secret split across two answers or messages, any
+  encryption. Measured: 600 messages of 2 KB against 200 secrets 16 to 21 ms (was 482); one 64 KB secret 15 ms (was 226).
+- **Masking, not refusing:** `KeyShapes.Mask`, eight regexes with `RegexOptions.NonBacktracking`, run in turn: private-key blocks (PEM,
+  PGP, SSH2, PuTTY, base64 PEM), well-known key prefixes (every `LooksLikeAKey` shape, plus Stripe, Slack `xapp-`, `npm_`, age, `ASIA`,
+  Google `ya29.`, Telegram bot tokens, a JWT with its signature), credential headers (`Authorization` after a scheme word, or 16+ opaque
+  characters; the API-key header family; `Cookie`; quoted and JSON-escaped names only with a quoted value), credential fields
+  (`access_token`, `client_secret`, `aws_secret_access_key`, `password`, `auth` and the rest, in JSON, YAML, INI or code), UPPER_SNAKE env
+  lines whose name says secret, token, password, API key, access key, private key or credential, user-info passwords, connection-string
+  passwords (quoted too; only with a host, user, database or port on the line), Azure `AccountKey`, and credential query parameters (a
+  password at any length, an OAuth `code` from 16, others from 8). Spared: a marker, a placeholder (`YOUR_API_KEY`, `********`), a number,
+  and for the looser rules a plain word, an address or code; an unanchored value must be opaque (a 16-character run mixing letters and
+  digits or cases). 1 MB of hostile input: 12 to 350 ms on APPSVR2 (40,000 connection-string matches is the slowest). The address check
+  (`LooksLikeAKey`, `Carries`) is unchanged.
+- **Logs:** counts (held secrets, key shapes) and error types only.
+- **Not built here, accepted:** the paste check (release-1 Ruling 9); the model's own reply, deltas and unposted text are not cleaned (it
+  can only repeat what it saw, which was cleaned); prompts are not key-shape masked, and tool results stored before P1 stay as stored;
+  bytes of files a tool shares (`share_file`) are not scanned (follow-up card: mask text files at share time). `AllSecretsAsync` is not
+  cached (a few milliseconds a listing), so nothing outlives a secret change or a delete.
+- **Tests:** `KeyShapeMaskTests` and `SecretFormsTests` (Core); `SecretScrubSpecs` (Bobcat) and
+  `ConnectionAccessSpecs.a_token_the_service_sends_back_is_not_in_the_tools_answer`, `PromptCheckTests` (Web). The first spec scans recorded
+  spans for real (`SpansSeen > 0`).
 
 ---
 
 ### Task T5 [Opus]: The secret card (server), its address, and the destination it adds
 
 Needs T3, T4 and D1. **Brief: release-1 Task 4 without Ruling 12** (that is R12), with these deltas.
+
+- **From P1 (review 1, F4/F12):** the card refuses a secret over a size cap (64 KB is far more than any token; every held secret is searched
+  for in every answer and prompt, so its size is a cost on every step).
 
 **Files (added):** none beyond Task 4's; `ConnectionStore.SaveAsync` gains the destination parameter.
 
