@@ -102,6 +102,7 @@ describe('the settings space', () => {
     expect(links.map((a) => a.attributes('href'))).toEqual([
       '/settings/approvals',
       '/settings/jobs',
+      '/settings/network',
       '/admin/people',
       '/admin/agents',
       '/admin/providers',

@@ -1,3 +1,5 @@
+import { api } from '@/shared/api/client'
+
 /**
  * What one command's connections to one host and port did. `host` is the name, or "(a name carrying a key)" for a name that carried a
  * key (the server writes it; never render anything else for that row). `refused` is the refusal's own sentence from the server (the
@@ -35,3 +37,5 @@ export type NetworkActivityBlock = {
 
 /** The blocks the person may read, newest first. `capped`: more exist beyond these, so the page says "Showing the newest 200." */
 export type NetworkActivity = { blocks: NetworkActivityBlock[]; capped: boolean }
+
+export const listNetworkActivity = () => api<NetworkActivity>('/api/network-activity')
