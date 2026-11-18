@@ -117,7 +117,7 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
         Send(HttpMethod.Get, "v1/status", null, Status, ReadBody<SandboxStatus>, ct);
 
     /// <summary>
-    /// The sandbox's answer to a file in <c>outputs/</c>: headers within <see cref="ExportHeaders"/>, then the body as a
+    /// The sandbox's answer to a file in the workspace: headers within <see cref="ExportHeaders"/>, then the body as a
     /// stream the caller reads, bounded by the caller's own limits and disposes. A 404 titled "nothing there" is null; any
     /// other 404 is a sandbox that has no export route, which says it is older than the core. A 400 is the sandbox's own
     /// title. The size is the <c>Content-Length</c>, and an answer without one, or larger than asked for, is refused.
@@ -128,9 +128,9 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// waits for ever. The caller must bound the read by time (its own token) and count the bytes it reads against
     /// <see cref="SandboxExport.Size"/>, since the size is only what the sandbox said.
     /// </remarks>
-    public Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct) =>
+    public Task<SandboxExport?> ExportAsync(string workspace, string path, long maxBytes, CancellationToken ct) =>
         Send(HttpMethod.Get,
-            $"v1/workspaces/{Segment(workspace)}/exports?{ExportQuery.Path}={Segment(pathInOutputs)}&{ExportQuery.Max}={maxBytes.ToString(CultureInfo.InvariantCulture)}",
+            $"v1/workspaces/{Segment(workspace)}/exports?{ExportQuery.Path}={Segment(path)}&{ExportQuery.Max}={maxBytes.ToString(CultureInfo.InvariantCulture)}",
             null, ExportHeaders,
             async (response, token) =>
             {
@@ -335,7 +335,7 @@ internal sealed class NoSandboxClient : ISandboxClient
     public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) => Fail<FileListing?>();
     public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct) => Fail<bool>();
     public Task<SandboxStatus> StatusAsync(CancellationToken ct) => Fail<SandboxStatus>();
-    public Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct) => Fail<SandboxExport?>();
+    public Task<SandboxExport?> ExportAsync(string workspace, string path, long maxBytes, CancellationToken ct) => Fail<SandboxExport?>();
     public Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct) => Fail<WorkspaceUsage>();
     public Task<SandboxZip> ZipAsync(string workspace, CancellationToken ct) => Fail<SandboxZip>();
     public Task StopAsync(string workspace, CancellationToken ct) => Fail<bool>();

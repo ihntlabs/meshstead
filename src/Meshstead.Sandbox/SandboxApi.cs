@@ -252,7 +252,7 @@ static class SandboxApi
     }
 
     /// <summary>
-    /// Copies one regular file out of the workspace's <c>outputs/</c> folder, as bytes, through <see cref="ExportArgv"/>:
+    /// Copies one regular file out of the workspace, as bytes, through <see cref="ExportArgv"/>:
     /// a command in the workspace's container, never a read of the service's own filesystem. A link anywhere in the path
     /// is refused, not followed. The body is exactly the file's bytes, or there is no body.
     /// </summary>

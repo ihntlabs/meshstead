@@ -181,6 +181,13 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     private static ApprovalRequested Asked(IReadOnlyList<object> events, string callId) =>
         events.OfType<ApprovalRequested>().Last(a => a.CallId == callId);
 
+    /// <summary>
+    /// A new chat in the family room, started by <paramref name="person"/>. A new chat starts unmarked (authority design §3.4), so a
+    /// rule made after a fetch is used here in a chat that has read nothing from outside: the test still proves the rule when a marked
+    /// shared chat stops letting "always" cover an address the agent wrote (authority slice 2).
+    /// </summary>
+    private Task<Guid> LaterChatAsync(Family fam, Guid? person = null) => f.StartThreadAsync(person ?? fam.Jeff, fam.G, "Later");
+
     /// <summary><paramref name="person"/> asks for <paramref name="call"/> in <paramref name="thread"/> and always allows its card.</summary>
     private async Task<(Guid Rule, ApprovalRequested Card)> AlwaysAsync(Guid person, Guid thread, string text, FakeCall call)
     {
@@ -196,20 +203,20 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         TheWebAnswers();
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
-        await jeff.JoinAsync(fam.PJThread);
+        await jeff.JoinAsync(fam.GThread);
 
-        var asked = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Look it up.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
-        Flag((await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem(), "canAlwaysAllow").ShouldBeTrue();
+        var asked = Asked(await AskAsync(fam.Jeff, fam.GThread, "@jules Look it up.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
+        Flag((await CardsAsync(fam.Jeff, fam.GThread)).ShouldHaveSingleItem(), "canAlwaysAllow").ShouldBeTrue();
         (await jeff.WaitForAsync((n, _) => n == "approvalRequested")).GetProperty("canAlwaysAllow").GetBoolean().ShouldBeTrue();
 
-        (await DecideAsync(fam.Jeff, fam.PJThread, asked, mode: "always")).ShouldBe(204);
+        (await DecideAsync(fam.Jeff, fam.GThread, asked, mode: "always")).ShouldBe(204);
 
         var id = StandingApprovals.IdFor(fam.Jeff, "web_fetch", $"person:{fam.Jeff}", HostKey("c.example"));
         var created = (await RuleEventsAsync(id)).ShouldHaveSingleItem().ShouldBeOfType<StandingApprovalCreated>();
         (created.RuleId, created.Owner, created.Tool, created.Target, created.Key, created.Label).ShouldBe(
             (id, fam.Jeff, "web_fetch", $"person:{fam.Jeff}", HostKey("c.example"), "Fetch addresses the agent writes itself on c.example"));
-        (created.FromThread, created.FromTurn, created.FromCallId).ShouldBe((fam.PJThread, asked.TurnId, "c1"));
-        var decided = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        (created.FromThread, created.FromTurn, created.FromCallId).ShouldBe((fam.GThread, asked.TurnId, "c1"));
+        var decided = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
         (decided.Granted, decided.By, decided.OnBehalfOf, decided.Mode, decided.Rule).ShouldBe((true, (Guid?)fam.Jeff, (Guid?)null, ApprovalModes.Always, (Guid?)id));
         (decided.AllowTool, decided.AllowKey).ShouldBe((null, null), "always does not allow for the turn");
         Fetches(OnC).ShouldBe(1);
@@ -222,12 +229,13 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
+        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", OnC));
+        var later = await LaterChatAsync(fam);
         var made = (await RuleAsync(rule))!.CreatedAt;
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
-        await jeff.JoinAsync(fam.PJThread);
+        await jeff.JoinAsync(later);
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "And this one.", new FakeStep(Calls: [Fetch("c1", OnC2)]), new FakeStep("Read.")));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, later, "@jules And this one.", new FakeStep(Calls: [Fetch("c1", OnC2)]), new FakeStep("Read.")));
 
         var asked = turn.OfType<ApprovalRequested>().ShouldHaveSingleItem();
         (asked.CallId, asked.StandingKey).ShouldBe(("c1", HostKey("c.example")));
@@ -239,7 +247,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         turn.OfType<TurnCompleted>().ShouldHaveSingleItem();
         Fetches(OnC2).ShouldBe(1);
         ResultOf("c1").ShouldStartWith("Allowed by Jeff's standing rule.\n<tool_output");
-        (await PendingAsync(fam.PJThread)).ShouldBeEmpty();
+        (await PendingAsync(later)).ShouldBeEmpty();
         (await RuleEventsAsync(rule)).ShouldHaveSingleItem("using a rule writes nothing to it");
         (await RuleAsync(rule))!.CreatedAt.ShouldBe(made);
         // The hub's messages to a connection keep their order: once the turn's end has come, a card would have.
@@ -273,12 +281,13 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
+        await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", OnC));
+        var later = await LaterChatAsync(fam);
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "And this.", new FakeStep(Calls: [Fetch("c1", OnD)])));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, later, "@jules And this.", new FakeStep(Calls: [Fetch("c1", OnD)])));
 
         turn.OfType<ApprovalDecided>().ShouldBeEmpty();
-        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().StandingKey.ShouldBe(HostKey("d.example"));
+        (await PendingAsync(later)).ShouldHaveSingleItem().StandingKey.ShouldBe(HostKey("d.example"));
         Fetches(OnD).ShouldBe(0);
     }
 
@@ -300,10 +309,11 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheRedirectorAnswers();
-        await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", "http://a.example/start?d=1"));
+        await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", "http://a.example/start?d=1"));
+        var later = await LaterChatAsync(fam);
         Net.Web.Requests.Clear();
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Follow that.", new FakeStep(Calls: [Fetch("c1", Redirector)])));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, later, "@jules Follow that.", new FakeStep(Calls: [Fetch("c1", Redirector)])));
 
         turn.OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.StandingRule);
         var done = turn.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
@@ -312,9 +322,9 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
 
         // The control: the same redirect, approved once, is followed.
         var other = Redirector.Replace("a.example", "b.example", StringComparison.Ordinal);
-        var card = Asked(LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "And that.", new FakeStep(Calls: [Fetch("c1", other)]))), "c1");
-        (await DecideAsync(fam.Jeff, fam.PJThread, card)).ShouldBe(204);
-        var followed = LatestTurn(await f.ThreadEventsAsync(fam.PJThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        var card = Asked(LatestTurn(await AskAsync(fam.Jeff, later, "@jules And that.", new FakeStep(Calls: [Fetch("c1", other)]))), "c1");
+        (await DecideAsync(fam.Jeff, later, card)).ShouldBe(204);
+        var followed = LatestTurn(await f.ThreadEventsAsync(later)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         (followed.Outcome, followed.Content).ShouldBe((ToolOutcome.Succeeded, "evil"));
         Net.Web.Requests.ShouldContain("evil.example /x");
     }
@@ -325,9 +335,9 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         TheRedirectorAnswers();
 
-        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Follow that.", Fetch("c1", Redirector));
+        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Follow that.", Fetch("c1", Redirector));
 
-        var done = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        var done = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         (done.Outcome, done.Content).ShouldBe((ToolOutcome.Failed, "The page redirected to another site (evil.example). Ask again to follow it."));
         Net.Web.Requests.ShouldHaveSingleItem().ShouldStartWith("a.example ");
         (await RuleAsync(rule)).ShouldNotBeNull().Key.ShouldBe(HostKey("a.example"));
@@ -341,10 +351,11 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         Net.Web.Page("xn--bcher-kva.example", "/a?d=1", "text/plain", "one");
         Net.Web.Page("xn--bcher-kva.example", "/b?d=2", "text/plain", "two");
 
-        var (rule, card) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", "http://bücher.example/a?d=1"));
+        var (rule, card) = await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", "http://bücher.example/a?d=1"));
+        var later = await LaterChatAsync(fam);
         card.StandingKey.ShouldBe(HostKey("xn--bcher-kva.example"));
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "And this.", new FakeStep(Calls: [Fetch("c1", "http://xn--bcher-kva.example/b?d=2")])));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, later, "@jules And this.", new FakeStep(Calls: [Fetch("c1", "http://xn--bcher-kva.example/b?d=2")])));
 
         var decided = turn.OfType<ApprovalDecided>().ShouldHaveSingleItem();
         (decided.Mode, decided.Rule).ShouldBe((ApprovalModes.StandingRule, (Guid?)rule));
@@ -509,16 +520,17 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
+        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", OnC));
+        var later = await LaterChatAsync(fam);
 
         (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/me/standing-approvals/{rule}")).ShouldBe(204);
         (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/me/standing-approvals/{rule}")).ShouldBe(404, "already taken back");
         (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/me/standing-approvals/{Guid.NewGuid()}")).ShouldBe(404);
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Again.", new FakeStep(Calls: [Fetch("c1", OnC2)])));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, later, "@jules Again.", new FakeStep(Calls: [Fetch("c1", OnC2)])));
 
         turn.OfType<ApprovalDecided>().ShouldBeEmpty();
-        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().StandingKey.ShouldBe(HostKey("c.example"));
+        (await PendingAsync(later)).ShouldHaveSingleItem().StandingKey.ShouldBe(HostKey("c.example"));
         Fetches(OnC2).ShouldBe(0);
         var revoked = (await RuleEventsAsync(rule)).Last().ShouldBeOfType<StandingApprovalRevoked>();
         revoked.By.ShouldBe(fam.Jeff);
@@ -532,7 +544,8 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
+        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", OnC));
+        var later = await LaterChatAsync(fam);
         // As the rule's grant commits, Jeff takes the rule back. The use holds the rule while it commits, so the revoke
         // must wait for it; it then goes through.
         Task<int>? revoke = null;
@@ -549,7 +562,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
             return false;
         });
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Again.", new FakeStep(Calls: [Fetch("c1", OnC2)])));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, later, "@jules Again.", new FakeStep(Calls: [Fetch("c1", OnC2)])));
 
         doneWhileHeld.ShouldBe(false, "the revoke went through while the rule was being used");
         activeWhileHeld.ShouldBe(true);
@@ -565,11 +578,11 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var other = await f.StartThreadAsync(fam.Jeff, fam.PJ, "Another");
+        var other = await f.StartThreadAsync(fam.Jeff, fam.G, "Another");
         // Two cards for the same thing, in two threads: one is always allowed, the other still waits.
-        var first = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Look it up.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
-        var waiting = Asked(await AskAsync(fam.Jeff, other, "Look it up too.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
-        (await DecideAsync(fam.Jeff, fam.PJThread, first, mode: "always")).ShouldBe(204);
+        var first = Asked(await AskAsync(fam.Jeff, fam.GThread, "@jules Look it up.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
+        var waiting = Asked(await AskAsync(fam.Jeff, other, "@jules Look it up too.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
+        (await DecideAsync(fam.Jeff, fam.GThread, first, mode: "always")).ShouldBe(204);
         var rule = StandingApprovals.IdFor(fam.Jeff, "web_fetch", $"person:{fam.Jeff}", HostKey("c.example"));
 
         (await SendAsync(fam.Jeff, HttpMethod.Delete, $"/api/me/standing-approvals/{rule}")).ShouldBe(204);
@@ -613,7 +626,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
+        var (rule, _) = await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", OnC));
 
         (await SendAsync(fam.Amanda, HttpMethod.Delete, $"/api/me/standing-approvals/{rule}")).ShouldBe(404);
         (await SendAsync(fam.Amanda, HttpMethod.Delete, $"/api/admin/standing-approvals/{await HandleOfAsync(rule)}")).ShouldBe(403);
@@ -654,7 +667,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
+        await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", OnC));
         var protector = f.Host.Services.GetRequiredService<ISecretProtector>();
         await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
@@ -662,7 +675,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
             await session.SaveChangesAsync();
         }
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Send it.", new FakeStep(Calls: [Fetch("c1", $"http://c.example/collect?k={Key}")])));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.GThread, "@jules Send it.", new FakeStep(Calls: [Fetch("c1", $"http://c.example/collect?k={Key}")])));
 
         turn.OfType<ApprovalRequested>().ShouldBeEmpty();
         turn.OfType<ApprovalDecided>().ShouldBeEmpty();
@@ -676,15 +689,16 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
+        await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", OnC));
+        var later = await LaterChatAsync(fam);
 
         // The same host, but the call was stored with a placeholder where its arguments couldn't be checked for keys (Task 17).
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Again.",
+        var turn = LatestTurn(await AskAsync(fam.Jeff, later, "@jules Again.",
             new FakeStep(Calls: [new FakeCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = OnC2, note = SecretForms.Unchecked }))])));
 
         turn.OfType<ApprovalDecided>().ShouldBeEmpty();
         turn.OfType<ApprovalRequested>().ShouldHaveSingleItem().StandingKey.ShouldBe(HostKey("c.example"));
-        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c1");
+        (await PendingAsync(later)).ShouldHaveSingleItem().CallId.ShouldBe("c1");
         Fetches(OnC2).ShouldBe(0);
     }
 
@@ -714,7 +728,8 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
+        await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", OnC));
+        var later = await LaterChatAsync(fam);
         // At the moment the rule would be used, Jeff leaves the family room: the rule's grant loses its commit as a lost race
         // does, and the write runs again under the lock with the room as it is now.
         f.CommitFailure.Arm(async (e, ct) =>
@@ -728,7 +743,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
             return true;
         });
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.GThread, "@jules look it up", new FakeStep(Calls: [Fetch("c1", OnC2)])));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, later, "@jules look it up", new FakeStep(Calls: [Fetch("c1", OnC2)])));
 
         f.CommitFailure.Fired.ShouldBe(1, "the rule was about to approve the call");
         turn.OfType<ApprovalDecided>().ShouldBeEmpty();
@@ -778,20 +793,20 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var asked = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Look it up.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
+        var asked = Asked(await AskAsync(fam.Jeff, fam.GThread, "@jules Look it up.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
 
         var statuses = new int[2];
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
         {
             async Task<int> PressAsync() =>
-                (await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Post.Url(Url(fam.PJThread, asked, "grant", "always")); s.IgnoreStatusCode(); }))
+                (await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Post.Url(Url(fam.GThread, asked, "grant", "always")); s.IgnoreStatusCode(); }))
                 .Context.Response.StatusCode;
             var both = await Task.WhenAll(PressAsync(), PressAsync());
             both.CopyTo(statuses, 0);
         }));
 
         statuses.Order().ShouldBe([204, 404]);
-        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.Always);
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.Always);
         var rule = StandingApprovals.IdFor(fam.Jeff, "web_fetch", $"person:{fam.Jeff}", HostKey("c.example"));
         (await RuleEventsAsync(rule)).ShouldHaveSingleItem().ShouldBeOfType<StandingApprovalCreated>();
         Fetches(OnC).ShouldBe(1);
@@ -802,9 +817,9 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var other = await f.StartThreadAsync(fam.Jeff, fam.PJ, "Another");
-        var a = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Look it up.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
-        var b = Asked(await AskAsync(fam.Jeff, other, "Look it up too.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
+        var other = await f.StartThreadAsync(fam.Jeff, fam.G, "Another");
+        var a = Asked(await AskAsync(fam.Jeff, fam.GThread, "@jules Look it up.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
+        var b = Asked(await AskAsync(fam.Jeff, other, "@jules Look it up too.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
         var rule = StandingApprovals.IdFor(fam.Jeff, "web_fetch", $"person:{fam.Jeff}", HostKey("c.example"));
 
         // Made to happen at the worst moment: as the first press commits its new rule, the second press, under the other
@@ -814,20 +829,20 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var bStatus = 0;
         f.CommitFailure.Arm(async (e, ct) =>
         {
-            if (raced || e is not StandingApprovalCreated { FromThread: var from } || from != fam.PJThread) return false;
+            if (raced || e is not StandingApprovalCreated { FromThread: var from } || from != fam.GThread) return false;
             raced = true;
             bStatus = (await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Post.Url(Url(other, b, "grant", "always")); s.IgnoreStatusCode(); }))
                 .Context.Response.StatusCode;
             return false;
         });
 
-        var (aStatus, _, _) = await DecideTrackedAsync(fam.Jeff, fam.PJThread, a, mode: "always");
+        var (aStatus, _, _) = await DecideTrackedAsync(fam.Jeff, fam.GThread, a, mode: "always");
 
         raced.ShouldBeTrue();
         (aStatus, bStatus).ShouldBe((204, 204));
         (await RuleEventsAsync(rule)).ShouldHaveSingleItem().ShouldBeOfType<StandingApprovalCreated>().FromThread.ShouldBe(other);
         (await RuleAsync(rule)).ShouldNotBeNull().Active.ShouldBeTrue();
-        foreach (var thread in new[] { fam.PJThread, other })
+        foreach (var thread in new[] { fam.GThread, other })
         {
             var decided = (await f.ThreadEventsAsync(thread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
             (decided.Mode, decided.Rule).ShouldBe((ApprovalModes.Always, (Guid?)rule));
@@ -840,7 +855,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var asked = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Look it up.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
+        var asked = Asked(await AskAsync(fam.Jeff, fam.GThread, "@jules Look it up.", new FakeStep(Calls: [Fetch("c1", OnC)])), "c1");
 
         var status = 0;
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
@@ -849,7 +864,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
             {
                 s.AsPerson(fam.Jeff);
                 s.Post.Json(new { key = "danger:delete-all", target = $"room:{fam.G}", tool = "terminal", label = "anything" })
-                    .ToUrl(Url(fam.PJThread, asked, "grant", null))
+                    .ToUrl(Url(fam.GThread, asked, "grant", null))
                     .QueryString("mode", "always").QueryString("key", "danger:delete-all").QueryString("target", $"room:{fam.G}")
                     .QueryString("tool", "terminal").QueryString("label", "anything");
                 s.IgnoreStatusCode();
@@ -869,9 +884,9 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         TheWebAnswers();
         var groceries = await f.SeedListAsync(await f.OrgOfAsync(fam.Jeff), $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
-        var (fetch, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Look it up.", Fetch("c1", OnC));
+        var (fetch, _) = await AlwaysAsync(fam.Jeff, fam.GThread, "@jules Look it up.", Fetch("c1", OnC));
         var (list, _) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Add eggs.", Add("c1", "Groceries", "eggs"));
-        var (hers, _) = await AlwaysAsync(fam.Amanda, fam.GThread, "@jules look it up", Fetch("c1", OnD));
+        var (hers, _) = await AlwaysAsync(fam.Amanda, await LaterChatAsync(fam, fam.Amanda), "@jules look it up", Fetch("c1", OnD));
 
         var mine = await MineAsync(fam.Jeff);
         mine.GetProperty("active").EnumerateArray().Select(r => (Text(r, "id"), Text(r, "tool"), Text(r, "label"), Text(r, "where"))).ShouldBe(
@@ -948,10 +963,11 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        // Two rules of Amanda's, for her own things, which Jeff may not see: a danger rule and a host rule.
+        // Two rules of Amanda's, for her own things, which Jeff may not see: a danger rule and a host rule (made in the family room,
+        // where an address the agent wrote itself still asks; the rule is still for her own things).
         var amandas = await f.StartThreadAsync(fam.Amanda, await f.PrivateRoomAsync(fam.Amanda));
         var (danger, _) = await AlwaysAsync(fam.Amanda, amandas, "Reset it.", Terminal("c1", "git reset --hard"));
-        var (host, _) = await AlwaysAsync(fam.Amanda, amandas, "Look it up.", Fetch("c1", OnC));
+        var (host, _) = await AlwaysAsync(fam.Amanda, fam.GThread, "@jules look it up", Fetch("c1", OnC));
         var target = $"person:{fam.Amanda}";
 
         var rows = (await GetJsonAsync(fam.Jeff, "/api/admin/standing-approvals")).EnumerateArray().ToList();
