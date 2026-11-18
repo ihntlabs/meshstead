@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
@@ -225,21 +224,30 @@ public sealed class TestIndex : IAsyncDisposable
         return (server, ca.ExportCertificatePem());
     }
 
+    /// <summary>A pure-Python wheel with a full RECORD, as a build tool writes one.</summary>
     private static byte[] BuildWheel()
     {
+        (string Name, string Text)[] files =
+        [
+            ("meshstead_probe.py", "answer = 42\n"),
+            ("meshstead_probe-1.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: meshstead-probe\nVersion: 1.0\n"),
+            ("meshstead_probe-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n"),
+        ];
+        var record = new StringBuilder();
+        foreach (var (name, text) in files)
+        {
+            var hash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(text))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            record.Append($"{name},sha256={hash},{Encoding.UTF8.GetByteCount(text)}\n");
+        }
+        record.Append("meshstead_probe-1.0.dist-info/RECORD,,\n");
+
         using var bytes = new MemoryStream();
         using (var zip = new ZipArchive(bytes, ZipArchiveMode.Create, leaveOpen: true))
-        {
-            void Add(string name, string text)
+            foreach (var (name, text) in files.Append(("meshstead_probe-1.0.dist-info/RECORD", record.ToString())))
             {
                 using var w = new StreamWriter(zip.CreateEntry(name).Open(), new UTF8Encoding(false));
                 w.Write(text);
             }
-            Add("meshstead_probe.py", "answer = 42\n");
-            Add("meshstead_probe-1.0.dist-info/METADATA", "Metadata-Version: 2.1\nName: meshstead-probe\nVersion: 1.0\n");
-            Add("meshstead_probe-1.0.dist-info/WHEEL", "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n");
-            Add("meshstead_probe-1.0.dist-info/RECORD", "");
-        }
         return bytes.ToArray();
     }
 
@@ -263,7 +271,7 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
     private const string OffLine = "Network: pypi.test:443 refused: workspace network is off; an admin can turn it on in Admin → Sandbox";
 
     /// <summary>An allowed connection to the index: the line names it with the bytes each way (pip may reuse one connection or open more).</summary>
-    private static readonly Regex Reached = new(@"^Network: pypi\.test:443 ↓ [\d.]+ [KMG]?B ↑ [\d.]+ [KMG]?B( \(\d+ connections\))?$");
+    private const string Reached = @"^Network: pypi\.test:443 ↓ [\d.]+ [KMG]?B ↑ [\d.]+ [KMG]?B( \(\d+ connections\))?$";
 
     public async ValueTask InitializeAsync()
     {
@@ -272,6 +280,7 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
         f.Sandbox.Use(net.Sandbox.Client);
         net.Serve(f.Host.Services);
         net.Index.ResetSlow();
+        net.Dialled.Clear();
     }
 
     public async ValueTask DisposeAsync() => await f.ResetAsync();
@@ -282,8 +291,14 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
     /// </summary>
     private string WithCa(string command) => $"cat > /workspace/ca.pem <<'PEM'\n{net.Index.CaPem.Trim()}\nPEM\n{command}";
 
-    /// <summary>The same install on and off: no cache, no retry (a refusal is one line, not pip's five backed-off tries), always fetched.</summary>
-    private const string PipArgs = "install --no-cache-dir --retries 0 --timeout 20 --force-reinstall --index-url https://pypi.test/simple --cert /workspace/ca.pem meshstead-probe";
+    /// <summary>The index, no cache (every run fetches) and no retry (a refusal is one connection, not pip's five backed-off tries).</summary>
+    private const string FromIndex = "--no-cache-dir --retries 0 --timeout 20 --index-url https://pypi.test/simple --cert /workspace/ca.pem meshstead-probe";
+
+    /// <summary>
+    /// The controls' fetch: the package's download from the index, which exits 0 whenever the index is reached. (Not a second install: a
+    /// reinstall of the only package in a fresh workspace's system site fails by itself, pip renaming the whole folder to uninstall it.)
+    /// </summary>
+    private const string Download = "download -d /workspace/dl " + FromIndex;
 
     [Fact(Skip = WorkspaceNetwork.SkipReason, SkipUnless = nameof(WorkspaceNetwork.On), SkipType = typeof(WorkspaceNetwork))]
     public async Task a_private_workspace_can_pip_install_through_the_guard()
@@ -292,22 +307,20 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
 
         // Plain pip, as typed: a person's own workspace allows it (the image's pip.conf, a system site the agent owns).
         var installed = await RunAsync(fam.Jeff, fam.PJThread,
-            WithCa($"pip {PipArgs} >/dev/null && python3 -c 'import meshstead_probe as m; print(m.answer, m.__file__)'"));
+            WithCa($"pip install {FromIndex} >/dev/null && python3 -c 'import meshstead_probe as m; print(m.answer, m.__file__)'"));
 
         var (exit, network, output) = Parts(installed);
         exit.ShouldBe("exit 0", installed.Content);
-        network.ShouldMatch(Reached.ToString(), installed.Content);
+        network.ShouldMatch(Reached, installed.Content);
         output.ShouldStartWith("42 /usr/local/lib/python3", Case.Sensitive, installed.Content);
 
         // A connection open while an admin turns the switch off is cut, and the line says so.
-        var holding = SayAsync(fam.Jeff, fam.PJThread, Tool("terminal", new
-        {
-            command = "curl -sS -N --max-time 60 --cacert /workspace/ca.pem -o /dev/null https://pypi.test/slow; echo \"curl exit $?\"",
-        }));
+        var holding = RunAsync(fam.Jeff, fam.PJThread,
+            "curl -sS -N --max-time 60 --cacert /workspace/ca.pem -o /dev/null https://pypi.test/slow; echo \"curl exit $?\"");
         await Task.WhenAny(net.Index.SlowStarted, holding);
         net.Index.SlowStarted.IsCompleted.ShouldBeTrue("the slow download started before the command ended");
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new { on = false }).ToUrl("/api/admin/workspace-network"); s.StatusCodeShouldBe(204); });
-        var cut = (await holding).Tool;
+        var cut = await holding;
 
         var (cutExit, cutLine, cutOutput) = Parts(cut);
         cutExit.ShouldBe("exit 0", cut.Content);
@@ -317,8 +330,8 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
         cutOutput.ShouldNotBe("curl exit 0", cut.Content);
         cutOutput.ShouldNotBe("curl exit 28", cut.Content);
 
-        // Control: with the switch off, the same install is refused, and the line says why.
-        var refused = await RunAsync(fam.Jeff, fam.PJThread, $"pip {PipArgs}");
+        // Control: with the switch off, the index is refused, and the line says why.
+        var refused = await RunAsync(fam.Jeff, fam.PJThread, $"pip {Download}");
 
         var (offExit, offLine, _) = Parts(refused);
         offExit.ShouldNotBe("exit 0", refused.Content);
@@ -333,12 +346,12 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
 
         // The room's own workspace (two people hear the turn): a venv under /workspace, and its pip installs from the index.
         var installed = await RunAsync(fam.Jeff, fam.GThread, WithCa(
-            $"python3 -m venv /workspace/v && /workspace/v/bin/pip {PipArgs} >/dev/null"
+            $"python3 -m venv /workspace/v && /workspace/v/bin/pip install {FromIndex} >/dev/null"
             + " && /workspace/v/bin/python -c 'import meshstead_probe as m; print(m.answer, m.__file__)'"), mention: true);
 
         var (exit, network, output) = Parts(installed);
         exit.ShouldBe("exit 0", installed.Content);
-        network.ShouldMatch(Reached.ToString(), installed.Content);
+        network.ShouldMatch(Reached, installed.Content);
         output.ShouldStartWith("42 /workspace/v/lib/python3", Case.Sensitive, installed.Content);
 
         // No sudo there: the premise that makes this the room's profile and not a person's.
@@ -353,10 +366,10 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
         metaLine.ShouldBe("Network: 169.254.169.254:443 refused: on the local network or a special address", metadata.Content);
         net.Dialled.ShouldAllBe(e => e.Equals(new IPEndPoint(WorkspaceNetwork.Public, 443)));
 
-        // Control: the org's switch off, the same install is refused in the room, and the line says why.
+        // Control: the org's switch off, the index is refused in the room too, and the line says why.
         await f.Host.TrackActivity().Timeout(Wait).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
             await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new { on = false }).ToUrl("/api/admin/workspace-network"); s.StatusCodeShouldBe(204); })));
-        var refused = await RunAsync(fam.Jeff, fam.GThread, $"/workspace/v/bin/pip {PipArgs}", mention: true);
+        var refused = await RunAsync(fam.Jeff, fam.GThread, $"/workspace/v/bin/pip {Download}", mention: true);
 
         var (offExit, offLine, _) = Parts(refused);
         offExit.ShouldNotBe("exit 0", refused.Content);
@@ -384,29 +397,20 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
         answered.Content.ShouldBe("exit 0\nNetwork: no connections.\nhello from the dev server");
     }
 
-    private sealed record Said(string Reply, List<object> Turn)
-    {
-        public ToolCallCompleted Tool => Turn.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-    }
-
-    private static string Tool(string name, object args) => $"!tool {name} {JsonSerializer.Serialize(args)}";
-
+    /// <summary>
+    /// <paramref name="person"/> asks jules to run <paramref name="command"/> (in a shared room, by name), and everything it sets going
+    /// finishes. Returns the command's result, which must be a result (the command ran), whatever its exit.
+    /// </summary>
     private async Task<ToolCallCompleted> RunAsync(Guid person, Guid thread, string command, bool mention = false)
     {
-        var said = await SayAsync(person, thread, (mention ? "@jules " : "") + Tool("terminal", new { command }));
-        said.Tool.Outcome.ShouldBe(ToolOutcome.Succeeded, said.Tool.Content);
-        return said.Tool;
-    }
-
-    private async Task<Said> SayAsync(Guid person, Guid thread, string text)
-    {
+        var text = (mention ? "@jules " : "") + $"!tool terminal {JsonSerializer.Serialize(new { command })}";
         await f.Host.TrackActivity().Timeout(Wait).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
             await f.Host.Scenario(s => { s.AsPerson(person); s.Post.Json(new { text }).ToUrl($"/api/threads/{thread}/messages"); s.StatusCodeShouldBe(202); })));
         var events = await f.ThreadEventsAsync(thread);
         var turn = events.OfType<TurnStarted>().Last().TurnId;
-        var mine = events.Where(e => e is ITurnEvent t && t.TurnId == turn).ToList();
-        var replies = await f.AgentMessagesAsync(thread);
-        return new Said(mine.OfType<TurnCompleted>().Any() && replies.Count > 0 ? replies[^1].Text : "", mine);
+        var tool = events.OfType<ToolCallCompleted>().Where(c => c.TurnId == turn).ShouldHaveSingleItem();
+        tool.Outcome.ShouldBe(ToolOutcome.Succeeded, tool.Content);
+        return tool;
     }
 
     /// <summary>A terminal result's exit line, its Network line (the line right after), and the rest.</summary>
