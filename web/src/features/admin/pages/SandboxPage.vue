@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { Box, TriangleAlert } from '@lucide/vue'
-import { useQuery } from '@tanstack/vue-query'
-import { computed } from 'vue'
+import { Box, Globe, TriangleAlert } from '@lucide/vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { computed, nextTick, useTemplateRef, watch } from 'vue'
+import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { cn } from '@/shared/lib/utils'
+import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { getSandbox, type SandboxView } from '../api'
+import { getSandbox, type SandboxView, setWorkspaceNetwork, type WorkspaceNetworkView } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
 // The server's answer. When a refetch fails, the stale status stays and the error line above it says why.
@@ -23,6 +25,49 @@ const line = (view: SandboxView) =>
       : view.imagePresent
         ? 'Connected.'
         : 'Connected, but the image agents run in is missing. Build it as the sandbox user (see the README).'
+
+const queryClient = useQueryClient()
+
+/** "On (the default)" until an admin has changed it; after that, when and by whom. */
+const networkLine = (n: WorkspaceNetworkView) => {
+  const state = n.on ? 'On' : 'Off'
+  if (!n.since) return n.on ? 'On (the default)' : 'Off'
+  const date = new Date(n.since).toLocaleDateString('en-US')
+  return `${state} since ${date}${n.byName ? `, by ${n.byName}` : ''}`
+}
+/** Under the description while it is off: what turning it on means, and what it accepts. Text only; the button is the whole control. */
+const MEANS =
+  'When this is on, commands an agent runs in a private chat can reach the public internet: package installs (pip, npm, NuGet), git over https, downloads and public APIs, with no card for each request. Shared rooms stay off, even with only one person in them. Machines on the local network, this server and its services stay out of reach.'
+const ACCEPTS =
+  'An agent that reads a hostile page can be made to send anything in that chat or its workspace to any site on the internet, be driven remotely while a command runs, and act from this server\'s internet address.'
+const networkAbout = (on: boolean) =>
+  on
+    ? 'Commands an agent runs in a private chat can reach the public internet. Shared rooms stay off.'
+    : "Commands in agents' workspaces can't reach the internet. Agents can still read public web pages with their fetch tool."
+
+// One button, one request. While it is under way the button is disabled (a second press would send the same value, so this only stops a duplicate request). Whatever the
+// answer, the sandbox view is read again (so a change by another admin shows too), and focus goes back to the button, which a disabled
+// button drops (below).
+const card = useTemplateRef<HTMLElement>('card')
+const change = useMutation({
+  mutationFn: setWorkspaceNetwork,
+  onSuccess: (_result, on) => {
+    toast.success(on ? 'Workspace network is on.' : 'Workspace network is off. Open connections were closed.')
+  },
+  onSettled: () => queryClient.invalidateQueries({ queryKey: keys.sandbox.root() }),
+})
+// Only once the request is no longer pending is the button enabled again, and only an enabled button takes focus.
+watch(change.isPending, async (pending, was) => {
+  if (!was || pending) return
+  await nextTick()
+  card.value?.querySelector<HTMLButtonElement>('[data-network-toggle]')?.focus()
+})
+const changeError = computed(() => {
+  const e = change.error.value
+  if (!e) return null
+  if (e instanceof ApiError) return e.status === 409 ? "It wasn't changed: something else was saved at the same moment. The card now shows where it stands." : e.message
+  return 'It could not be changed.'
+})
 
 /** How the status reads at a glance: ready, needs attention, or not there at all. Presentation only. */
 const tone = computed(() => {
@@ -54,6 +99,34 @@ const tone = computed(() => {
           <Box class="size-5" />
         </span>
         <p data-status class="min-w-0 flex-1 self-center text-[0.9375rem] leading-relaxed text-card-foreground">{{ line(view) }}</p>
+      </section>
+      <section ref="card" data-network class="flex items-start gap-3.5 rounded-2xl border bg-card p-4 shadow-soft sm:p-5" aria-labelledby="workspace-network-title">
+        <span class="grid size-11 shrink-0 place-items-center rounded-xl bg-secondary text-secondary-foreground" aria-hidden="true">
+          <Globe class="size-5" />
+        </span>
+        <div class="flex min-w-0 flex-1 flex-col gap-3">
+          <div class="flex flex-col gap-1">
+            <h2 id="workspace-network-title" class="font-serif text-base font-semibold text-card-foreground">Workspace network</h2>
+            <p data-network-state class="text-[0.9375rem] font-semibold leading-relaxed text-card-foreground">{{ networkLine(view.network) }}</p>
+            <p data-network-about class="text-sm leading-snug text-muted-foreground">{{ networkAbout(view.network.on) }}</p>
+            <template v-if="!view.network.on">
+              <p data-network-means class="text-sm leading-snug text-muted-foreground">{{ MEANS }}</p>
+              <p data-network-accepts class="text-sm leading-snug text-muted-foreground">{{ ACCEPTS }}</p>
+            </template>
+          </div>
+          <p v-if="changeError" data-network-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ changeError }}</p>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <Button
+              type="button"
+              data-network-toggle
+              :variant="view.network.on ? 'outline' : 'default'"
+              :disabled="change.isPending.value"
+              :aria-describedby="view.network.on ? 'workspace-network-hint' : undefined"
+              @click="change.mutate(!view.network.on)"
+            >{{ view.network.on ? 'Turn off' : 'Turn on' }}</Button>
+            <p v-if="view.network.on" id="workspace-network-hint" class="text-sm text-muted-foreground">Turning it off closes every open connection at once.</p>
+          </div>
+        </div>
       </section>
       <ul v-if="view.warnings.length" class="flex flex-col divide-y divide-notice-border/70 overflow-hidden rounded-2xl border border-notice-border bg-notice text-notice-foreground" aria-label="Warnings">
         <li v-for="(warning, i) in view.warnings" :key="i" class="flex items-start gap-3 px-4 py-3">

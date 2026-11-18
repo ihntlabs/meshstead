@@ -62,13 +62,21 @@ public class RoomOwnershipTests
         RoomOwnership.HandOn(room, owner, roles, Id(99)).ShouldBe(other);
     }
 
-    [Fact]
-    public void a_guest_is_never_chosen()
+    /// <summary>
+    /// Still listed in the room, but not known to the org: no role at all (gone from the org), or a stored role this build does not
+    /// define (2, the removed role; or one from a later build). Either way they never take the room over, and cannot be handed it.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(2)]
+    public void a_listed_person_the_org_does_not_know_is_never_chosen(int? storedRole)
     {
-        var (owner, guest, admin) = (Id(1), Id(2), Id(99));
-        var room = RoomOf(owner, owner, guest);
-        var roles = Roles((owner, OrgRole.Member), (guest, OrgRole.Guest), (admin, OrgRole.Admin));
+        var (owner, listed, admin) = (Id(1), Id(2), Id(99));
+        var room = RoomOf(owner, owner, listed);
+        var roles = Roles((owner, OrgRole.Member), (admin, OrgRole.Admin));
+        if (storedRole is { } stored) roles[new PersonId(listed)] = (OrgRole)stored;
 
+        RoomOwnership.CanOwn(room, listed, roles).ShouldBeFalse();
         RoomOwnership.Remove(room, owner);
         var next = RoomOwnership.HandOn(room, owner, roles, admin);
 
@@ -76,18 +84,14 @@ public class RoomOwnershipTests
         room.Owner.ShouldBe(admin);
         room.People.ShouldNotContain(admin); // the fallback owns the room without joining it
         room.JoinedAt.ShouldNotContainKey(admin);
-        room.People.ShouldBe([guest]);
-    }
+        room.People.ShouldBe([listed]);
 
-    [Fact]
-    public void a_guest_who_joined_earlier_is_passed_over_for_a_later_member()
-    {
-        var (owner, guest, member) = (Id(1), Id(2), Id(3));
-        var room = RoomOf(owner, owner, guest, member);
-        var roles = Roles((owner, OrgRole.Member), (guest, OrgRole.Guest), (member, OrgRole.Member));
-
-        RoomOwnership.Remove(room, owner);
-        RoomOwnership.HandOn(room, owner, roles, Id(99)).ShouldBe(member);
+        // Control: the same person as a member is the one who takes over.
+        var asMember = RoomOf(owner, owner, listed);
+        var known = Roles((owner, OrgRole.Member), (listed, OrgRole.Member), (admin, OrgRole.Admin));
+        RoomOwnership.CanOwn(asMember, listed, known).ShouldBeTrue();
+        RoomOwnership.Remove(asMember, owner);
+        RoomOwnership.HandOn(asMember, owner, known, admin).ShouldBe(listed);
     }
 
     [Fact]
@@ -101,24 +105,6 @@ public class RoomOwnershipTests
         RoomOwnership.HandOn(room, other, roles, Id(99)).ShouldBeNull();
 
         room.Owner.ShouldBe(owner);
-    }
-
-    [Fact]
-    public void making_the_owner_a_guest_passes_ownership_on()
-    {
-        var (owner, next) = (Id(1), Id(2));
-        var room = RoomOf(owner, owner, next);
-
-        // Control: still a member, so they may own the room and there is nothing to hand on.
-        var asMember = Roles((owner, OrgRole.Member), (next, OrgRole.Member));
-        RoomOwnership.CanOwn(room, owner, asMember).ShouldBeTrue();
-
-        // Now a guest, still listed in the room.
-        var asGuest = Roles((owner, OrgRole.Guest), (next, OrgRole.Member));
-        RoomOwnership.CanOwn(room, owner, asGuest).ShouldBeFalse();
-        RoomOwnership.HandOn(room, owner, asGuest, Id(99)).ShouldBe(next);
-        room.Owner.ShouldBe(next);
-        room.People.ShouldContain(owner); // they stay in the room as a guest
     }
 
     [Fact]

@@ -9,7 +9,7 @@ namespace Meshstead.Web.Jobs;
 
 public static class ResumeJobEndpoint
 {
-    /// <summary>The gate (<see cref="JobGate.OwnedAsync"/>): the caller's own job, or the fixed 404 (403 for a guest).</summary>
+    /// <summary>The gate (<see cref="JobGate.OwnedAsync"/>): the caller's own job, or the fixed 404.</summary>
     public static Task<(ProblemDetails, Job?)> LoadAsync(Guid jobId, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
         JobGate.OwnedAsync(jobId, caller, session, ct);
 

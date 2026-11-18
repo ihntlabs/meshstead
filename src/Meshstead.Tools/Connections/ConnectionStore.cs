@@ -25,7 +25,7 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
     /// origin given, which must be as <see cref="Origin.TryParse"/> writes it.
     /// </summary>
     /// <exception cref="ArgumentException">The origins do not fit the kind, or one is not canonical.</exception>
-    /// <exception cref="InvalidOperationException">There is no secrets key, or the kind is neither a catalog kind nor an address kind.</exception>
+    /// <exception cref="InvalidOperationException">There is no secrets key, or one of a catalog kind's hosts is not a host.</exception>
     /// <exception cref="ConnectionRaceException">The same person's connection of the kind was saved at the same moment, and that one won.</exception>
     public async Task<Connection> SaveAsync(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret,
         CancellationToken ct)
@@ -141,11 +141,8 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
     // are checked, so a caller cannot send a catalog kind's secret anywhere else, nor an address kind's to two places or to none.
     private static List<string> OriginsOf(IConnectionKind kind, IReadOnlyList<Origin> given)
     {
+        // That a kind is one of the two shapes is checked once, when its plugin is registered (ToolsServices.AddMeshsteadPlugin).
         var catalog = kind.Hosts.Count > 0;
-        var asksForAddress = kind.AddressLabel is not null || kind.AddressHelp is not null;
-        if (catalog == asksForAddress)
-            throw new InvalidOperationException($"The connection kind {kind.Id} has either hosts or an address field, not both and not neither.");
-
         if (catalog)
         {
             if (given.Count != 0) throw new ArgumentException($"The origins of {kind.Id} come from its hosts: none are given.", nameof(given));

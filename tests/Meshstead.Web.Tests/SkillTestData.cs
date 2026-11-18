@@ -10,8 +10,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Meshstead.Web.Tests;
 
 /// <summary>
-/// One org for the skill tests: an admin, two members, a guest; the agent <see cref="Agent"/>; a shared room of the two
-/// members, a second one, and each person's private room with the agent.
+/// One org for the skill tests: an admin, two members, and a third member in none of its rooms (<see cref="Guest"/>, named for the
+/// role it had before that role was removed); the agent <see cref="Agent"/>; a shared room of the two members, a second one, and
+/// each person's private room with the agent.
 /// </summary>
 public sealed record SkillWorld(Guid Org, Guid Admin, Guid MemberA, Guid MemberB, Guid Guest, Guid Shared, Guid OtherShared,
     Guid PrivateA, Guid PrivateB, Guid PrivateAdmin)
@@ -35,7 +36,7 @@ public static class SkillTestData
         var setup = await f.SetupOrgAsync("Admin", "Test Org");
         var a = (await f.AddPersonAsync(setup.PersonId, "Member A")).PersonId;
         var b = (await f.AddPersonAsync(setup.PersonId, "Member B")).PersonId;
-        var guest = (await f.AddPersonAsync(setup.PersonId, "Guest", OrgRole.Guest)).PersonId;
+        var guest = (await f.AddPersonAsync(setup.PersonId, "Guest")).PersonId;
         await f.CreateAgentAsync(setup.PersonId, SkillWorld.Agent, provider: provider, displayName: "Helper", soul: "# Helper", tools: tools);
         var shared = await f.CreateSharedRoomAsync(setup.PersonId, "Shared", [a, b], [SkillWorld.Agent]);
         var otherShared = await f.CreateSharedRoomAsync(setup.PersonId, "Other shared", [a, b], [SkillWorld.Agent]);

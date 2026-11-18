@@ -13,7 +13,7 @@ namespace Meshstead.TestSupport;
 /// The tag is content-addressed: <c>test-&lt;12 hex of a SHA-256 over every file of the build context&gt;</c>. Test runs from
 /// different worktrees share the login user's Podman. With one fixed tag, a run from a worktree whose context differs would
 /// replace the image under a run in progress. With this tag, two worktrees with the same context share one image, and
-/// different contexts never meet. A context file that is added to <see cref="ContextFiles"/> changes the tag, so the hash
+/// different contexts never meet. The tar and the hash both come from <see cref="ContextFiles"/>, so the hash
 /// can never leave out something the build uses.
 /// </para>
 /// </summary>
@@ -22,12 +22,20 @@ internal static class SandboxImageBuild
     public const string Repository = "localhost/meshstead-sandbox-runtime";
     public const string Dockerfile = "sandbox-runtime.Dockerfile";
 
-    /// <summary>Every file of the build context, relative to <c>deploy/</c>: the tar the build is given and the hash of the tag.</summary>
-    public static readonly IReadOnlyList<string> ContextFiles = [Dockerfile, "egress-forwarder.py"];
+    /// <summary>
+    /// Every file of the build context, relative to <c>deploy/</c> with <c>/</c> separators: the Dockerfile, the forwarder script
+    /// and every file of <c>deploy/workspace/</c> (the settings and scripts the image copies in). Listed from the folder, so a file
+    /// added there is in the tar the build is given and in the hash of the tag.
+    /// </summary>
+    public static IReadOnlyList<string> ContextFiles(string deployDirectory) =>
+    [
+        Dockerfile, "egress-forwarder.py",
+        .. Directory.EnumerateFiles(Path.Combine(deployDirectory, "workspace")).Select(f => "workspace/" + Path.GetFileName(f)).Order(StringComparer.Ordinal),
+    ];
 
     /// <summary>The tag for the context in this <c>deploy/</c> folder.</summary>
     public static string Tag(string deployDirectory) =>
-        Tag(ContextFiles.ToDictionary(file => file, file => File.ReadAllBytes(Path.Combine(deployDirectory, file)), StringComparer.Ordinal));
+        Tag(ContextFiles(deployDirectory).ToDictionary(file => file, file => File.ReadAllBytes(Path.Combine(deployDirectory, file)), StringComparer.Ordinal));
 
     /// <summary>The tag for a context given as file names and contents. The order of the files does not matter.</summary>
     public static string Tag(IReadOnlyDictionary<string, byte[]> context)
@@ -57,7 +65,7 @@ internal static class SandboxImageBuild
 
         using var context = new MemoryStream();
         await using (var tar = new TarWriter(context, TarEntryFormat.Pax, leaveOpen: true))
-            foreach (var file in ContextFiles)
+            foreach (var file in ContextFiles(deployDirectory))
                 await tar.WriteEntryAsync(Path.Combine(deployDirectory, file), file);
         context.Position = 0;
 

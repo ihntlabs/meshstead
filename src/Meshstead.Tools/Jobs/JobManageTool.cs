@@ -29,7 +29,6 @@ public sealed partial class JobManageTool : ITool
     // Every sentence the call can answer with: plain, with no first person, saying what is true and what to do next.
     internal const string WrongPlace = "Jobs can only be set up, changed or listed in a private chat with this agent. Ask there.";
     internal const string JobTurn = "A scheduled job's run can't set up, change or list jobs.";
-    internal const string Guests = "Guests can't set up, change or resume jobs.";
     internal const string NotMember = "Only a member of this org can set up jobs.";
     internal const string Outside = "This reply read content from outside, so it can't set up or change a job; ask in a new chat.";
     internal const string NotFound = "There is no such job. jobs_list shows the jobs there are.";
@@ -172,14 +171,10 @@ public sealed partial class JobManageTool : ITool
         if (PlaceRefusal(ctx) is { } place) return JobPlan.Refused(place);
 
         var org = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
-        if (!org.People.TryGetValue(ctx.Speaker, out var role)) return JobPlan.Refused(NotMember);
+        if (!org.People.ContainsKey(ctx.Speaker)) return JobPlan.Refused(NotMember);
 
         var (args, unreadable) = JobArgs.Read(call.ArgumentsJson);
         if (unreadable is not null) return JobPlan.Refused(unreadable);
-
-        // A job spends its owner's tokens unattended (spec §2, review M9): members and admins own jobs, guests never. A guest who owns one
-        // (made while a member; its run pauses it) may still pause it or delete it, which only narrow.
-        if (role == OrgRole.Guest && args!.Action is "create" or "update" or "resume") return JobPlan.Refused(Guests);
 
         // A stored instruction replays unattended, so one proposed after reading a page or a mail would be a lasting injection (spec §3).
         // This reply's reading, as ToolSends.ReadOutside gives it: a result from outside in this reply's own steps, or a job's output post

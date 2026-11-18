@@ -1,10 +1,15 @@
 namespace Meshstead.Orgs;
 
-/// <summary>What an admin did to the org's jobs. Members are only ever appended: the kind is stored as a number.</summary>
-public enum OrgAuditKind { JobsPaused, JobsResumed, JobPaused }
+/// <summary>
+/// What an admin did to the org: its jobs, or its workspace network. Members are only ever appended: the kind is stored as a number.
+/// <see cref="WorkspaceNetworkOn"/> and <see cref="WorkspaceNetworkOff"/> are what the admin set it to, and use no <see cref="OrgAudit.Subject"/>
+/// or <see cref="OrgAudit.JobId"/>. The default (on, for an org that never had the switch touched) leaves no row.
+/// </summary>
+public enum OrgAuditKind { JobsPaused, JobsResumed, JobPaused, WorkspaceNetworkOn, WorkspaceNetworkOff }
 
 /// <summary>
-/// One admin act on the org's jobs, for admins to read: the org's switch for all jobs turned off or on, or one job paused.
+/// One admin act on the org, for admins to read: the org's switch for all jobs turned off or on, one job paused, or the org's workspace
+/// network turned on or off.
 /// Ids only, never a name, a title or text. Kept after a person leaves.
 /// <para>
 /// <see cref="Subject"/> is whose thing it was done to (a job's owner) and <see cref="JobId"/> is the job acted on. Both are used by

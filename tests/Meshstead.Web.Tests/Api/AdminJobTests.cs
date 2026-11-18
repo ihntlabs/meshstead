@@ -279,7 +279,7 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     // ---------------------------------------------------------------- Who may ask
 
     /// <summary>
-    /// Only an admin of the org: a member, a guest and a person who is nobody in the org are 403, and no one signed in is 401, all by
+    /// Only an admin of the org: a member and a person who is nobody in the org are 403, and no one signed in is 401, all by
     /// the admin policy before the endpoint runs (so a job's existence is told to no one else). Control: the admin is told.
     /// </summary>
     [Fact]
@@ -290,7 +290,7 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         await f.InsertJobsAsync(JobTestData.Weekly(w, "NAMEMARK"));
 
         (await GetAsync(w.Admin)).Status.ShouldBe(200, "control: the admin is told");
-        foreach (var (who, person) in new[] { ("a member", w.MemberA), ("a guest", w.Guest), ("a stranger", Guid.NewGuid()) })
+        foreach (var (who, person) in new[] { ("a member", w.MemberA), ("a stranger", Guid.NewGuid()) })
         {
             var (status, body) = await GetAsync(person);
             status.ShouldBe(403, who);

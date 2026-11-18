@@ -1,4 +1,5 @@
 using Meshstead.Connections;
+using Meshstead.Plugins;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -140,6 +141,42 @@ public static class ToolsServices
             services.AddSingleton<ISandboxClient, NoSandboxClient>();
         }
 
+        return services;
+    }
+
+    /// <summary>
+    /// Registers what <paramref name="plugin"/> brings: each of its tools as a singleton <see cref="ITool"/>, and each of its connection
+    /// kinds, made once here, as a singleton <see cref="IConnectionKind"/>. Stops the host at start, naming the type, for a kind that is
+    /// not one of the two shapes (catalog hosts and no address field, or an address label and help and no hosts), and for a kind id that
+    /// is already registered (naming both types).
+    /// </summary>
+    public static IServiceCollection AddMeshsteadPlugin(this IServiceCollection services, IMeshsteadPlugin plugin)
+    {
+        ArgumentNullException.ThrowIfNull(plugin);
+        foreach (var tool in plugin.Tools)
+            services.AddSingleton(typeof(ITool), tool);
+
+        foreach (var type in plugin.ConnectionKinds)
+        {
+            // A kind is a description: made here, once, with the constructor that takes nothing.
+            var kind = (IConnectionKind)Activator.CreateInstance(type)!;
+
+            var catalog = kind.Hosts.Count > 0 && kind.AddressLabel is null && kind.AddressHelp is null;
+            var asksForAddress = kind.Hosts.Count == 0 && !string.IsNullOrWhiteSpace(kind.AddressLabel) && !string.IsNullOrWhiteSpace(kind.AddressHelp);
+            if (!catalog && !asksForAddress)
+                throw new InvalidOperationException(
+                    $"The connection kind {type.FullName} must have either catalog hosts and no address field, or an address label and help and no hosts.");
+
+            var taken = services
+                .Where(d => d.ServiceType == typeof(IConnectionKind))
+                .Select(d => d.ImplementationInstance as IConnectionKind)
+                .FirstOrDefault(k => k is not null && string.Equals(k.Id, kind.Id, StringComparison.Ordinal));
+            if (taken is not null)
+                throw new InvalidOperationException(
+                    $"The connection kind id {kind.Id} is registered twice: by {taken.GetType().FullName} and by {type.FullName}.");
+
+            services.AddSingleton<IConnectionKind>(kind);
+        }
         return services;
     }
 
