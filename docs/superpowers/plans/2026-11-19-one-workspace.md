@@ -128,15 +128,21 @@ on `p-`).
 - **R2. Ports below 1024:** nobody, root included, can listen there (no `NET_BIND_SERVICE`; `ip_unprivileged_port_start` is 1024).
   W2 tries `Sysctls: net.ipv4.ip_unprivileged_port_start=0` through the compat API **once**, with a real-Podman row; kept if it
   works, dropped if not, and then W5's README and prompt say dev servers use ports 1024 and up. Not blocking.
+  **W2 result (2026-11-18, APPSVR2 Podman 5.7):** it works through the compat API (10001 binds `127.0.0.1:80` in a private
+  workspace; a shared one is refused): **kept**, private keys only. Podman 5.7 reports no sysctl in either inspect, so the seal
+  cannot compare it; a container without it only refuses ports below 1024. W5 need not say "1024 and up".
 - **R3. `/etc/hosts` and `/etc/hostname`** are read-write binds on the sandbox account's runtime tmpfs that root can fill (20 MB
   to `hosts` landed on the host tmpfs). The fill is bounded per container by its memory limit (a 64 MB container stopped at a
   65,720,320-byte file); a full container then refuses **every** exec until it is removed (runc never gets its ready signal); a
   **stopped** container keeps the fill. Keep revision 2's approach: read-only binds of fixed core-owned `hosts` and `hostname`
   files (the `hosts` bind is proven), with the image's `hosts` listing `localhost` and `Hostname` = `localhost` so `sudo` does not
-  warn `unable to resolve host` (it does on every call otherwise). **The read-only `hostname` bind is not yet proven:** W2 proves
-  it with a real-Podman row. If it cannot be closed, the residual is **accepted for milestone 1**: a sandbox-only denial of
-  service bounded by the 2 GB container limit; removing the container frees it, and delete and the idle reap remove (or, with W4,
-  stop) containers; it goes on the release checklist. No `containers.conf` host step.
+  warn `unable to resolve host` (it does on every call otherwise). **W2 result (2026-11-18): the read-only `hostname` bind
+  holds** on the sandbox's own create path (compat `Mounts`, type `bind`, read-only, from the service's folder): the engine does
+  not add its own, root's append gets `Read-only file system`, `umount` is refused, `rm` gets `EBUSY`, `sudo` is silent and the
+  name is `localhost` (`PrivateProfileTests`). **A third engine bind from the same tmpfs, `/run/.containerenv`, was read-write**
+  (review of W2, finding 1: root wrote 8 MiB into it while the seal matched): it is replaced the same way by a read-only bind of
+  an empty fixed file, and a pin in `nothing_of_the_host_or_the_core_is_mounted` (private) refuses any read-write bind but the
+  volume outside `/proc`, `/dev` and `/sys`. With both, closed; no residual, no release-checklist item. No `containers.conf` host step.
 - **R4. The kill path** is confirmed on 5.7 (review M2). Keep the killer as `0:0` and `KILL` as the seventh capability. W2 adds a row for
   the immediate (abandon) path on a mixed group (10001 and root members) beside the timeout path. `kill -KILL -- -pgid` exits 0
   even when it signalled part of the group: **the tests check that the processes are gone, never the exit code.** A root
@@ -186,9 +192,9 @@ Laptop facts are marked "laptop Podman 4.9.3; confirmed on APPSVR2 by the spike"
     `10001:10001` and holds no capability until it runs `sudo`. `CapDrop ALL`, `CapAdd` CHOWN, DAC_OVERRIDE, FOWNER, FSETID,
     SETUID, SETGID, KILL (the seven; no `AUDIT_WRITE`, confirmed on APPSVR2's Podman 5.7 / runc 1.4.0 by the spike). **No
     `no-new-privileges`.** D0's seccomp option. A **writable** root. `--network none`. `Hostname` `localhost`. Mounts: the volume at
-    `/workspace`, its own egress folder read-only at `/run/meshstead` (E1-6), and **read-only binds** of two fixed files the
-    service writes once (`hosts`, `hostname`) at their `/etc` paths, in place of the engine's writable ones (Risk 2;
-    the `hostname` bind is W2's to prove, Step 0 R3).
+    `/workspace`, its own egress folder read-only at `/run/meshstead` (E1-6), and **read-only binds** of three fixed files the
+    service writes (`hosts`, `hostname` at their `/etc` paths, and an empty file at `/run/.containerenv`), in place of the
+    engine's writable ones on the runtime tmpfs (Risk 2; proved by W2, Step 0 R3; `.containerenv` added after W2's review).
   - **Shared** (`r-`): E1-6's workspace profile as planned there: today's flags (10001, no capabilities, read-only root,
     `no-new-privileges`), the egress folder mount, network decided by the room (off in milestone 1).
   - **Sealed** (`s-`, scheduled checks): today's flags and no mount, as E1-6 says.
@@ -234,9 +240,17 @@ As the E1 plan's (branches, foreground commands on APPSVR2, tests first), with t
 - **W2: the agent has no capability until it runs `sudo`.** Every exec into a private container that runs the agent's code
   passes `User = "10001:10001"` explicitly and `Tty = false` (Step 0 R5). The only `0:0` execs are the killers (`GroupKiller` and the plain group KILL), which
   run fixed text with the group id as their argument. Nothing else in the image is relied on to be setuid.
+- **W2: in a private workspace the programs the sandbox runs inside it are the agent's to replace** (review of W2, finding 2):
+  the wrapper's `sh`, `timeout`, `cat`, the killers' `bash` and `kill`, the file tools, the listings, the undo fingerprint, the zip
+  and export scripts. 10001 owns `/usr/local/bin` (a planted `/usr/local/bin/sh` ran in place of the runner's bare `sh`), and
+  with `sudo` root can replace `/bin/bash` and `/usr/bin/kill`. So in `p-` the timeout and the group kill are cooperative against
+  the workspace's own agent, the undo fingerprint can read "unchanged" when files changed, and the zip's size is the script's word;
+  what binds the agent is the container's limits and its removal. **This is acceptable only because the workspace has one
+  person, and must never be extended to a shared key.** Card (not built): count the streamed zip host-side (`SandboxApi.cs`
+  `Send`) and cut it past `ZipLimit` plus the zip's overhead.
 - **W2: what root in a private container still cannot do** (one (S) theory): make a user namespace or a mount, `chroot`,
   `mknod`, add a network interface or reach any address with the proxy unset, write its egress folder, raise its own memory or
-  pids limit, write `/etc/hosts` (and `/etc/hostname`, once W2's row proves its bind; Step 0 R3), see a host path but its volume,
+  pids limit, write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv` (W2 proved the binds; Step 0 R3), see a host path but its volume,
   gain a capability outside the seven.
 - **W2: capabilities follow the key.** Only a `p-` key's container has the seven, a writable root and no
   `no-new-privileges`; `r-` and `s-` containers are exactly today's flags plus E1-6's mount rule. A container whose flags
@@ -462,7 +476,7 @@ keep today's expectations):
 - **Unchanged:** `Seal/CheckpointTests.cs:598` (helpers keep `no-new-privileges`); `Seal/ComposeSealTests.cs:195-200`
   `the_sandbox_cannot_gain_privileges` (the sandbox *service's* own compose container keeps `no-new-privileges:true`).
 - **E1-6's rows that change with this task:** "eleven or thirteen variables" → "thirteen or fifteen"; "a third security option"
-  stays for `r-`/`s-` and becomes "a second security option" for `p-`; "exactly two mounts" becomes "exactly the four" for `p-` (the volume, the egress folder, `hosts`, `hostname`).
+  stays for `r-`/`s-` and becomes "a second security option" for `p-`; "exactly two mounts" becomes "exactly the five" for `p-` (the volume, the egress folder, `hosts`, `hostname`, `.containerenv`).
 
 **New rows** (full proofs):
 - **(S)** `sudo_gives_root_inside_and_nothing_outside_the_seven` (`sudo id -u` = 0; under sudo `CapEff` = the seven exactly).
@@ -472,8 +486,8 @@ keep today's expectations):
   `lo`); write `/run/meshstead` (`EROFS`, after E1-6); write `memory.max` and `pids.max` (refused; control: the files are
   owned by container root, so the read-only mount is what refuses); append to `/etc/hosts` (`EROFS`; control: a container made
   without the binds lets root write it; the spike showed the `hosts` bind holds, `umount` and remount refused); append to
-  `/etc/hostname` (`EROFS`, same control: **not yet proven**, R3: if the read-only bind cannot be made to hold, this row becomes
-  one that pins the accepted residual, and the release checklist carries it); `/proc/1/root` shows only the container's own root.
+  `/etc/hostname` (`EROFS`, same control; **proved by W2**, R3) and `/run/.containerenv` (the same, added by W2's review); `/proc/1/root`
+  shows only the container's own root (not built: see W2's as-built notes).
 - **(S)** `a_timed_out_sudo_command_and_its_root_children_are_ended` (`sudo sh -c 'sleep 600 & sleep 600'` with a 2 s budget:
   nothing of it left afterwards). Mutation: the killer as 10001 → red.
 - **(S)** `an_abandoned_command_with_agent_and_root_members_is_ended` (R4: the immediate path, a group holding a 10001 member and a
@@ -495,6 +509,31 @@ keep today's expectations):
 red; give `r-` the private set → `a_shared_or_scratch…` red; run commands without `User` → `a_command_runs_as_the_agent…` red; drop the `hostname` bind or `Hostname` → the hostname row red.
 
 Commit `feat(sandbox): a person's own workspace runs the agent with passwordless sudo; shared and scratch workspaces unchanged`.
+
+**As built (W2, before E1-6):**
+- `enum SealProfile { Sealed, Shared, Private }` and `SealFlags.ProfileOf(key)` exist now (E1-6 adds its mount, variables and
+  command to the shared and private sets). The environment is **six** variables for every profile (today's four and the two
+  telemetry ones); the plan's sealed seven and private and shared fourteen arrive with E1-6's `PYTHONNOUSERSITE` and proxy
+  variables. A private container has **four** mounts (the volume, `hosts`, `hostname`, `.containerenv`); **E1-6's egress folder
+  makes five**: E1-6 must restate every pinned mount count for `p-` as five (`the_container_is_created_with_the_seal_flags`, its
+  own `exactly ... mounts` rows).
+- `SecurityOpt` is compared **exactly** for every profile (no-new-privileges spellings read as one): the private set is the
+  profile alone, the others no-new-privileges and the profile. E1-6's "exactly two options" rule for `r-`/`s-` is therefore in.
+- The seal compares the **effective** capability set (Podman's default set less `CapDrop`, plus `CapAdd`, either spelling) with
+  the profile's exactly: the seven for `p-`, none otherwise. The row "one capability kept" uses `SYS_CHROOT`, not `NET_RAW`:
+  `NET_RAW` is not in Podman's default set, so it is never in `CapDrop` and dropping it there changes nothing.
+- The three fixed files are written by `ProfileFile` beside the seccomp profile, named by their hash (`etc-hosts-<hash>`,
+  `etc-hostname-<hash>`, `run-containerenv-<hash>`, the last empty), mode 0644 (the agent reads them; inside they are container
+  root's), rewritten when missing. A create with a missing bind source makes Podman leave an empty folder at that path: the
+  write removes an empty folder there first, and refuses (the create fails, saying why) when the folder holds anything.
+- Killers: `SealFlags.KillerUser(key)` is `0:0` for `p-` only; `r-`/`s-` keep 10001 (their containers hold no capability, so
+  root there could not signal 10001's processes). Every exec sets `TTY = false`.
+- `SandboxApi` runs `bash --noprofile --norc -c` (W1's note): one line, taken here; E1-6's planted-profile (S) row stays E1-6's.
+- Not built here: the `/run/meshstead` row (needs E1-6's mount); the `/proc/1/root` row (it could not fail on a real mount
+  leak; `nothing_of_the_host_or_the_core_is_mounted` now runs for a `p-` key instead). The D1 install shape in
+  `ProfileWorkloadTests` is deleted; its apt row runs `sudo apt-get` in the private shape, and its dotnet row uses the runtime
+  image's own SDK (no separate SDK image).
+- Unchanged by W2 and still W4's: after an image rebuild under the same tag a container keeps the old image until it is removed.
 
 ---
 
@@ -591,8 +630,7 @@ idle minutes after the last command, every new container waits on a replay, and 
 matches and replaces one that does not; the start-up orphan pass stops private containers and removes helpers and other keys'
 containers; delete, restore (`PreemptAsync`) and a seal mismatch still remove. `r-` and `s-` keys are removed as today. The egress
 socket of a stopped container stays. A stopped container holds no memory, and its `/etc/hosts` is the read-only bind, so nothing
-of it sits in the runtime tmpfs (and `/etc/hostname` likewise, once W2 proves its bind; otherwise a stopped container keeps
-whatever root put there, Step 0 R3). Stopping also ends any root `setsid` child that escaped a group kill (R4).
+of it sits in the runtime tmpfs (and `/etc/hostname` likewise: W2 proved its bind, Step 0 R3). Stopping also ends any root `setsid` child that escaped a group kill (R4).
 
 **Rows:** **(S)** `a_stopped_private_container_keeps_what_root_installed_and_starts_on_the_next_command`; **(S)**
 `a_stopped_container_that_differs_from_the_seal_is_replaced_not_started`; `the_service_start_stops_private_workspaces_and_removes_the_rest`;
@@ -760,8 +798,8 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
    table marks five as candidates to loosen later, with L1's transcript in hand).
 7. **`KILL` is the seventh capability**; the killers run as `0:0` (the spike reproduced the hole on 5.7: a killer needs both).
 8. **The engine's writable `/etc` files are replaced by read-only binds** of fixed files the service writes. The spike proved the
-   `hosts` bind (the engine leaves the path alone; root gets `EROFS`); W2 proves `hostname`; there is no `resolv.conf` bind (it is not
-   an engine bind with `--network none`; deleted). `Hostname` is `localhost`. If `hostname` cannot be closed the residual is accepted (R3).
+   `hosts` bind (the engine leaves the path alone; root gets `EROFS`); W2 proved `hostname`; there is no `resolv.conf` bind (it is not
+   an engine bind with `--network none`; deleted). `Hostname` is `localhost`.
 9. **Limits:** 2 GB, 2 CPUs, 1024 pids, 512 MB `/tmp` per private or shared container (operator settings); helpers keep 1 GB and 256.
 10. **Idle stop instead of removal** for private keys (W4); if it slips, a longer `IdleSeconds`.
 11. **The replay reads names only, runs as 10001 through `sudo -n`, only in a command with network, retries until it succeeds,
@@ -771,7 +809,7 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
     prove, both kill paths and `Tty = false` pinned, pip and npm settings as config files, 2 GB kept with the slice step to verify,
     runc 1.4.0, the spike's limits stated. **The `resolv.conf` bind is deleted** (coordinator ruling, 2026-11-18, from the spike), and
     the pip and npm config-file route (R6) is accepted by the coordinator, amended by the W1 probes (npm's file is `/usr/local/etc/npmrc`; pip needs the
-    agent-owned system folders because of `PYTHONNOUSERSITE=1`; the image `PATH` has the system folders first); `p-` has exactly four mounts.
+    agent-owned system folders because of `PYTHONNOUSERSITE=1`; the image `PATH` has the system folders first); `p-` has exactly five mounts once E1-6 lands (four before it: the volume and the three fixed files).
 14. **A live tunnel is not cut when a narrower command opens in the same workspace** (Decided, coordinator, 2026-11-18, from the E1-3
     deep review's (3a)). A `p-` workspace serving a shared-room command (an audience of one) while a private chat's tunnel is open keeps
     that tunnel; only new connections are refused (the AND of the windows). Never closed in milestone 1: the workspace's files already
@@ -793,9 +831,8 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
   address is otherwise reachable on that address through the guard).
 - E1-8 and L1's H5 half done; the README's rationale paragraph for passwordless sudo with `no-new-privileges` off.
 - A per-workspace disk quota (the multi-team tier's helper), since one workspace can fill the H6 store for everyone.
-- **Only if W2 cannot close the `/etc/hostname` bind:** root can fill the sandbox account's runtime tmpfs (2.9 GB on the login
-  account) through it, a sandbox-only denial of service bounded per container by its 2 GB limit and freed by removing the container
-  (Step 0 R3, accepted for milestone 1).
+- (Removed: the runtime tmpfs fill through `/etc/hosts`, `/etc/hostname` and `/run/.containerenv`. W2 closed all three with
+  read-only binds and pins that no other read-write bind exists, Step 0 R3.)
 
 ## What can be deleted
 
@@ -812,7 +849,7 @@ Candidates the review should weigh:
 - **W3** whole (first to cut).
 - **E1-9** (the card): the switch works through the API and is on by default.
 - **Decided: deleted.** The `resolv.conf` bind (coordinator, 2026-11-18, from the spike): the engine does not bind it from the runtime
-  folder with `--network none` (it lands in the overlay layer), so the condition held; `p-`'s mounts are exactly the four.
+  folder with `--network none` (it lands in the overlay layer), so the condition held; `p-`'s mounts are exactly the five (with E1-6).
 
 ## Named-test counts
 
@@ -838,9 +875,7 @@ changed in place (W2's list) are not counted twice.
      to `hosts` landed on the host tmpfs), and fill it, stopping container creation for every workspace. The tmpfs is 2.9 GB on
      the login account (the sandbox account's was not read); one container's fill is bounded by its memory limit, so two at 2 GB
      can fill it; a full container refuses every exec until removed, and a stopped one keeps the fill. **Decided (R3):** W2's
-     read-only binds of fixed files; the `hosts` bind is proven (root gets `EROFS`, `umount` refused), the `hostname` bind is
-     proved by a W2 row. **If it cannot be closed, the residual is accepted for milestone 1** (sandbox-only, bounded by the 2 GB
-     limit, freed by removing the container) and is on the release checklist.
+     read-only binds of fixed files; both are proven (root gets `EROFS`, `umount` refused; the `hostname` bind by W2's rows).
    - **The H6 store** (100 GB for everyone): one workspace can fill it. The per-workspace quota is the multi-team tier's helper.
    - **In-container readings** (the cached free-space reading, the fingerprint, zips) can be made to lie by root, as a 10001
      process already could; containment never rested on them.
@@ -896,8 +931,8 @@ today's flags, nomap a plan of its own.)
   APPSVR2's Podman 5.7 / runc 1.4.0. **The spike's limits (R9):** the login user's Podman only; the `meshstead-sandbox` account was not
   touched; apt, npm and pip ran with `--network pasta`, not through the egress guard; `dotnet` was skipped; the tmpfs was not filled to
   2.9 GB (the bound was shown on a 64 MB container); the sysctl and a read-only `hostname` bind were not tried through the compat API.
-- That a read-only bind at `/etc/hostname` suppresses the engine's own on Podman 5.7 (the `hosts` bind does; the spike did not try
-  `hostname`): W2's row. `resolv.conf` is not an engine bind with `--network none`, so its bind is deleted.
+- (Verified by W2: a read-only bind at `/etc/hostname` replaces the engine's own on Podman 5.7, through the compat API.)
+  `resolv.conf` is not an engine bind with `--network none`, so its bind is deleted.
 - That the sandbox account's containers sit under its `user@<uid>.service` slice, and its runtime tmpfs's size: confirmed by analogy
   only (R7); verify with `systemctl show user@<uid>.service -p MemoryMax` after applying the host step.
 - That every toolchain honours the proxy variables (L1); the image's size and build time; that 2 GB is enough for a typical

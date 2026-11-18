@@ -301,8 +301,8 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         (await Run("echo ok")).Stdout.ShouldBe("ok\n");
     }
 
-    /// <summary>Allocates (and so touches) about 2 GB, far past the workspace's memory limit.</summary>
-    private const string OverTheLimit = "python3 -c \"x = bytearray(2_000_000_000)\"";
+    /// <summary>Allocates (and so touches) a gigabyte more than the workspace's memory limit.</summary>
+    private string OverTheLimit => $"python3 -c \"x = bytearray({(podman.Settings(_prefix).MemoryMb + 1024) * 1024L * 1024})\"";
 
     [Fact]
     public async Task a_command_that_kills_itself_is_not_said_to_be_out_of_memory()

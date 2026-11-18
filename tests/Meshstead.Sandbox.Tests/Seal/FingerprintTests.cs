@@ -105,8 +105,10 @@ public sealed class FingerprintTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task out_of_time_is_no_fingerprint()
     {
-        await Made("mkdir many && cd many && for d in $(seq 1 40); do mkdir $d && (cd $d && touch $(seq 1 500)); done");
-        await Ran("true");   // the container is up, so the time is the fingerprint's own (over 20,000 entries take ~70 ms to hash)
+        await Made("mkdir many && cd many && for d in $(seq 1 80); do mkdir $d && (cd $d && touch $(seq 1 500)); done");
+        // The container is up, so the time is the fingerprint's own: 40,000 entries, several times the 40 ms budget even on the
+        // workspace's two CPUs (20,000 took about 70 ms on one, and finished inside 40 ms once under the full suite).
+        await Ran("true");
         var hurried = await podman.StartRunnerAsync(_prefix, configure: s => s.FingerprintMilliseconds = 40);
         (await hurried.FingerprintAsync(_key, CancellationToken.None)).ShouldBeNull();
 
