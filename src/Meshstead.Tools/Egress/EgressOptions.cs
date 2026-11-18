@@ -1,9 +1,12 @@
+using Meshstead.Sandbox.Protocol;
+using Microsoft.Extensions.Options;
+
 namespace Meshstead.Tools;
 
 /// <summary>
 /// The egress gate's settings, from <c>Meshstead:Egress</c>: operator ceilings in the configuration, not the admin UI. The same section's
 /// <c>HostAddresses</c> and <c>FloorFromInterfaces</c> are <see cref="GuardFloorOptions"/>, which the gate's connector uses as
-/// <c>web_fetch</c>'s does.
+/// <c>web_fetch</c>'s does. <see cref="EgressOptionsCheck"/> refuses a value the gate cannot use when the host starts.
 /// </summary>
 public sealed class EgressOptions
 {
@@ -26,4 +29,33 @@ public sealed class EgressOptions
     public int IdleSeconds { get; set; } = 120;
 
     public int PreambleSeconds { get; set; } = 5;
+}
+
+/// <summary>
+/// Checks <see cref="EgressOptions"/> when the host starts, so a value the gate cannot use stops the boot rather than turning every
+/// refusal into a dropped connection. The port, the open limit and the connect seconds are figures a refusal names on the wire (1 to
+/// 65535); the other figures are at least 1; the token is unset, or at least <see cref="EgressWire.MinTokenLength"/> printable characters
+/// with no space, the only tokens the wire reads. A message never holds the token.
+/// </summary>
+public sealed class EgressOptionsCheck : IValidateOptions<EgressOptions>
+{
+    public ValidateOptionsResult Validate(string? name, EgressOptions options)
+    {
+        var wrong = new List<string>();
+        foreach (var (setting, value) in new[]
+                 {
+                     (nameof(EgressOptions.Port), options.Port), (nameof(EgressOptions.MaxOpenPerWorkspace), options.MaxOpenPerWorkspace),
+                     (nameof(EgressOptions.ConnectSeconds), options.ConnectSeconds),
+                 })
+            if (value is < 1 or > 65535) wrong.Add($"{EgressOptions.Section}:{setting} must be from 1 to 65535.");
+        foreach (var (setting, value) in new[]
+                 {
+                     (nameof(EgressOptions.IdleSeconds), options.IdleSeconds), (nameof(EgressOptions.PreambleSeconds), options.PreambleSeconds),
+                     (nameof(EgressOptions.AttemptsPerSecond), options.AttemptsPerSecond), (nameof(EgressOptions.AttemptBurst), options.AttemptBurst),
+                 })
+            if (value < 1) wrong.Add($"{EgressOptions.Section}:{setting} must be at least 1.");
+        if (options.Token is { } token && (token.Length < EgressWire.MinTokenLength || !token.All(c => c is > ' ' and <= '~')))
+            wrong.Add($"{EgressOptions.Section}:Token must be at least {EgressWire.MinTokenLength} printable characters with no spaces, or unset.");
+        return wrong.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(wrong);
+    }
 }

@@ -128,6 +128,9 @@ builder.Services.AddSingleton(_ =>
 // What overflow errors taught about models' windows; kept until restart.
 builder.Services.AddSingleton<ContextWindows>();
 builder.Services.AddMeshsteadTools(builder.Configuration);
+// The egress gate reads the org's switch and the room's kind from the store: AddSingleton, so it replaces the tools module's closed
+// default (which TryAdd'ed one that reads everything as off). A singleton with a query session of its own per read.
+builder.Services.AddSingleton<IEgressPolicySource, Meshstead.Web.Egress.MartenEgressPolicySource>();
 builder.Services.AddSingleton(_ =>
 {
     var s = builder.Configuration.GetSection("Meshstead:Engagement");

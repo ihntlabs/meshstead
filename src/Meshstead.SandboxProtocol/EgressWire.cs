@@ -187,7 +187,7 @@ public static class EgressWire
         CheckFigure(why, figure);
         return why switch
         {
-            EgressRefusal.Off => "workspace network is off; an admin can turn it on in Admin → Sandbox",
+            EgressRefusal.Off => "workspace network is off; an admin can turn it on for private chats in Admin → Sandbox",
             EgressRefusal.SharedRoom => "workspace network is off for this room",
             EgressRefusal.NoCommand => "no command was running in this workspace",
             EgressRefusal.TooFast => "too many connection attempts; slow down",
