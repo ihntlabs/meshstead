@@ -5,7 +5,6 @@ using Marten.Services;
 using Meshstead.Rooms;
 using Wolverine;
 using Wolverine.Tracking;
-using Bobcat;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -15,7 +14,6 @@ namespace Meshstead.Web.Tests.Api;
 /// the agent, state, schedule in words, time zone, next run, last run (how it ended, when, how late) and tokens today, and whether it can
 /// be paused. Never its name, instruction, check, script, output, the reason it last failed or paused, or which chat it posts in.
 /// </summary>
-[BobcatFeature("The admin's view and pause of the org's jobs")]
 [Collection("meshstead")]
 public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
 {
@@ -67,7 +65,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task the_admin_job_list_holds_the_operating_facts_and_nothing_else()
     {
-        // Given a weekly job of member A's that ran on Monday and spent tokens today, and a one-time job that is done
         var w = await f.SkillWorldAsync();
         f.ClockAt(Wednesday);
         var weekly = WithTokens(JobTestData.Weekly(w), 1200);
@@ -82,10 +79,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         };
         await f.InsertJobsAsync(weekly, done);
 
-        // When the admin reads the org's job list
         var (rows, _) = await ListAsync(w.Admin);
 
-        // Then each row holds exactly the operating facts, its schedule worded as the owner's own page words it
         rows.Length.ShouldBe(2);
         foreach (var row in rows) row.EnumerateObject().Select(p => p.Name).ShouldBe(RowKeys, "exactly these properties, in this order");
         var w1 = RowOf(rows, weekly.Id);
@@ -125,7 +120,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_paused_job_and_a_running_one_read_as_such()
     {
-        // Given a job its owner paused, and a job whose run is under way
         var w = await f.SkillWorldAsync();
         f.ClockAt(Wednesday);
         var paused = JobTestData.Weekly(w);
@@ -136,10 +130,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         running.Run = new JobRun(Guid.NewGuid(), MondayAt8NewYork, MondayAt8NewYork, null, null, ClaimedFirstAt: MondayAt8NewYork);
         await f.InsertJobsAsync(paused, running);
 
-        // When the admin reads the org's job list
         var (rows, _) = await ListAsync(w.Admin);
 
-        // Then the paused one reads as paused and cannot be paused again, and the other as on and running
         var p = RowOf(rows, paused.Id);
         (p.GetProperty("state").GetString(), p.GetProperty("canPause").GetBoolean(), p.GetProperty("running").GetBoolean()).ShouldBe(("paused", false, false));
         var r = RowOf(rows, running.Id);
@@ -153,7 +145,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task the_admin_job_list_never_holds_what_a_job_is()
     {
-        // Given a paused job that failed, with a marker in its name, instruction, check, script, pause reason and error
         var w = await f.SkillWorldAsync();
         f.ClockAt(Wednesday);
         var lastMessage = Guid.NewGuid();
@@ -165,10 +156,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         job.Last = new JobLast(MondayAt8NewYork, MondayAt8NewYork.AddMinutes(1), JobOutcomes.Failed, lastMessage, "ERRORMARK the run broke");
         await f.InsertJobsAsync(job);
 
-        // When the admin reads the org's job list
         var (rows, body) = await ListAsync(w.Admin);
 
-        // Then the job is listed, and no marker and no id of the run's last message is in the body
         rows.Length.ShouldBe(1, "control: the job is listed");
         body.ShouldContain(job.Id.ToString(), customMessage: "control: it is the job's row");
         foreach (var marker in new[] { "NAMEMARK", "INSTRUCTIONMARK", "CHECKMARK", "SCRIPTMARK", "PAUSEMARK", "ERRORMARK" })
@@ -184,7 +173,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_admin_who_is_also_a_member_sees_only_these_fields_of_a_job_in_a_room_they_are_not_in()
     {
-        // Given a job of member B's in a room the admin is not in, and a job of the admin's own
         var w = await f.SkillWorldAsync();
         f.ClockAt(Wednesday);
         var others = JobTestData.Weekly(w, "OTHERNAMEMARK", "OTHERINSTRUCTIONMARK");
@@ -193,10 +181,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         var mine = Owned(JobTestData.Weekly(w, "OWNNAMEMARK", "OWNINSTRUCTIONMARK"), w.Admin);
         await f.InsertJobsAsync(others, mine);
 
-        // When the admin reads the org's job list
         var (rows, body) = await ListAsync(w.Admin);
 
-        // Then both rows have the same fields, and neither holds what its job is
         rows.Length.ShouldBe(2);
         foreach (var row in rows) row.EnumerateObject().Select(p => p.Name).ShouldBe(RowKeys);
         foreach (var marker in new[] { "OTHERNAMEMARK", "OTHERINSTRUCTIONMARK", "OTHERERRORMARK", "OWNNAMEMARK", "OWNINSTRUCTIONMARK" })
@@ -207,17 +193,14 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task tokens_from_another_day_read_as_none()
     {
-        // Given a job that spent tokens today and one that spent them yesterday
         var w = await f.SkillWorldAsync();
         f.ClockAt(Wednesday);
         var today = WithTokens(JobTestData.Weekly(w), 700);
         var yesterday = WithTokens(JobTestData.Weekly(w), 9_000, WednesdayDay.AddDays(-1));
         await f.InsertJobsAsync(today, yesterday);
 
-        // When the admin reads the org's job list
         var (rows, _) = await ListAsync(w.Admin);
 
-        // Then today's count is told, and yesterday's reads as none
         RowOf(rows, today.Id).GetProperty("tokensToday").GetInt64().ShouldBe(700, "control: today's count is told");
         RowOf(rows, yesterday.Id).GetProperty("tokensToday").GetInt64().ShouldBe(0);
     }
@@ -225,7 +208,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task the_admin_job_list_is_the_callers_org_alone()
     {
-        // Given a job in the admin's org and a job in another org
         var w = await f.SkillWorldAsync();
         f.ClockAt(Wednesday);
         var mine = JobTestData.Weekly(w);
@@ -234,10 +216,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         elsewhere.Owner = Guid.NewGuid();
         await f.InsertJobsAsync(mine, elsewhere);
 
-        // When the admin reads the org's job list
         var (rows, body) = await ListAsync(w.Admin);
 
-        // Then only the org's own job is listed, and nothing of the other org's job is in the body
         rows.Select(r => r.GetProperty("id").GetGuid()).ShouldBe([mine.Id]);
         body.ShouldNotContain(elsewhere.Id.ToString());
         body.ShouldNotContain(elsewhere.Owner.ToString());
@@ -247,24 +227,20 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_job_whose_owner_is_gone_names_someone()
     {
-        // Given a job whose owner is no longer anyone in the org
         var w = await f.SkillWorldAsync();
         f.ClockAt(Wednesday);
         var orphan = JobTestData.Weekly(w);
         orphan.Owner = Guid.NewGuid();
         await f.InsertJobsAsync(orphan);
 
-        // When the admin reads the org's job list
         var (rows, _) = await ListAsync(w.Admin);
 
-        // Then its owner is named Someone
         RowOf(rows, orphan.Id).GetProperty("ownerName").GetString().ShouldBe("Someone");
     }
 
     [Fact]
     public async Task the_list_is_ordered_by_tokens_then_owner_then_id()
     {
-        // Given jobs that tie on tokens, of two owners whose names and ids sort opposite ways, and a job whose tokens are yesterday's
         var w = await f.SkillWorldAsync();
         f.ClockAt(Wednesday);
         Job Make(Guid owner, long tokens, string id, long staleTokens = 0)
@@ -283,10 +259,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         var stale = Make(w.MemberA, 0, "00000000-0000-0000-0000-0000000000c1", staleTokens: 5_000);
         await f.InsertJobsAsync(stale, tieB, tieA2, top, tieA1);
 
-        // When the admin reads the org's job list
         var (rows, _) = await ListAsync(w.Admin);
 
-        // Then the most tokens today come first, then the owner's name, then the id
         rows.Select(r => r.GetProperty("id").GetGuid()).ShouldBe([top.Id, tieA1.Id, tieA2.Id, tieB.Id, stale.Id]);
     }
 
@@ -294,13 +268,10 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_org_with_no_jobs_gets_an_empty_list()
     {
-        // Given an org with no jobs
         var w = await f.SkillWorldAsync();
 
-        // When the admin reads the org's job list
         var (rows, body) = await ListAsync(w.Admin);
 
-        // Then the list is empty, not an error
         rows.ShouldBeEmpty();
         body.ShouldBe("[]");
     }
@@ -314,13 +285,10 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task only_an_admin_of_the_org_may_read_the_job_list()
     {
-        // Given an org with a job
         var w = await f.SkillWorldAsync();
         f.ClockAt(Wednesday);
         await f.InsertJobsAsync(JobTestData.Weekly(w, "NAMEMARK"));
 
-        // When the admin, a member, a guest, a stranger and no one signed in each ask for the job list
-        // Then the admin is told, every other caller is refused by the admin policy, and no refusal names the job
         (await GetAsync(w.Admin)).Status.ShouldBe(200, "control: the admin is told");
         foreach (var (who, person) in new[] { ("a member", w.MemberA), ("a guest", w.Guest), ("a stranger", Guid.NewGuid()) })
         {
@@ -405,16 +373,13 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_admin_pauses_a_members_job_and_its_owner_is_told()
     {
-        // Given a weekly job of member A's, on and not yet due
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         var job = JobTestData.Weekly(w);
         await f.InsertJobsAsync(job);
 
-        // When the admin pauses it
         var paused = await PauseAsync(w.Admin, job.Id);
 
-        // Then the job is paused by the admin, member A's Briefs chat has one notice, and one audit row says who paused whose job
         (paused.Status, paused.Body).ShouldBe((204, ""));
         var after = await f.JobAsync(job.Id);
         (after.State, after.PausedBy, after.PausedWhy).ShouldBe((JobState.Paused, (Guid?)w.Admin, (string?)"Paused by an admin."));
@@ -440,16 +405,13 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("one-time")]
     public async Task the_notice_is_worded_by_the_kind_of_job(string kind)
     {
-        // Given a repeating or a one-time job of member A's
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         var job = kind == "repeating" ? JobTestData.Weekly(w) : Once(w, MondayAt8NewYork);
         await f.InsertJobsAsync(job);
 
-        // When the admin pauses it
         (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204);
 
-        // Then the one notice is worded for that kind of job
         (await JobMessagesAsync()).ShouldHaveSingleItem().Text.ShouldBe(kind == "repeating" ? RepeatingNotice : OnceNotice);
     }
 
@@ -462,7 +424,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData(false)]
     public async Task the_notice_goes_to_the_owners_briefs_chat_and_nowhere_else(bool hasBriefs)
     {
-        // Given member A's private room, with a Briefs chat or without one, and a job of theirs
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         Guid? existing = null;
@@ -476,10 +437,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         await f.InsertJobsAsync(job);
         var before = (await AllMessagesAsync()).Select(m => m.Id).ToHashSet();
 
-        // When the admin pauses the job
         (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204);
 
-        // Then one message was added in the whole org: the notice, in that room's Briefs chat
         var added = (await AllMessagesAsync()).Where(m => !before.Contains(m.Id)).ToList();
         var notice = added.ShouldHaveSingleItem("one message, anywhere in the org");
         notice.RoomId.ShouldBe(w.PrivateA);
@@ -495,7 +454,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_pause_when_the_owner_has_left_their_private_chat_posts_nothing()
     {
-        // Given member A, who has left their private room with the agent, and a job of theirs
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         await ChangeRoomAsync(w.PrivateA, r => r.People.Remove(w.MemberA));
@@ -503,10 +461,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         await f.InsertJobsAsync(job);
         var before = (await AllMessagesAsync()).Count;
 
-        // When the admin pauses the job
         var paused = await PauseAsync(w.Admin, job.Id);
 
-        // Then the job is paused and audited, and nothing is posted anywhere
         paused.Status.ShouldBe(204);
         paused.Tracked.Sent.MessagesOf<JobPausedByAdmin>().ShouldHaveSingleItem("control: the owner was to be told");
         (await f.JobAsync(job.Id)).State.ShouldBe(JobState.Paused);
@@ -523,7 +479,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_pause_that_loses_the_version_check_changes_nothing()
     {
-        // Given a claim of a due job, held at its commit until the pause has loaded the job
         var w = await f.SkillWorldAsync();
         f.ClockAt(MondayAt8NewYork.AddSeconds(5));
         var job = JobTestData.Weekly(w);
@@ -537,11 +492,9 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         var claiming = claim.SaveChangesAsync();
         await f.JobSaveGate.FirstHeld;
 
-        // When the admin pauses the job, and the claim commits first
         var paused = await PauseAsync(w.Admin, job.Id, exceptionsExpected: true);
         await claiming;
 
-        // Then the pause answers 409, the job is as the claim left it, and there is no audit row and no notice
         f.JobSaveGate.Held.ShouldBe(2, "the pause loaded the job before the claim committed");
         (paused.Status, paused.ContentType).ShouldBe((409, "application/problem+json"), paused.Body);
         JsonDocument.Parse(paused.Body).RootElement.GetProperty("detail").GetString().ShouldBe(Refusals.ConcurrencyConflictDetail);
@@ -560,7 +513,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_admin_pause_says_nothing_about_a_job_it_cannot_name()
     {
-        // Given a job in another org, a job that is paused, and a job that is on
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         var elsewhere = JobTestData.Weekly(w);
@@ -574,7 +526,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         await f.InsertJobsAsync(elsewhere, off, on);
         var before = await f.AllJobsAsync();
 
-        // When the admin pauses an id that names no job, the other org's job and the paused job, and a member pauses the one that is on
         foreach (var (row, id) in new[] { ("no such job", Guid.NewGuid()), ("another org's job", elsewhere.Id) })
         {
             var reply = await PauseAsync(w.Admin, id);
@@ -586,7 +537,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         JsonDocument.Parse(notOn.Body).RootElement.GetProperty("title").GetString().ShouldBe("The job isn't on.");
         (await PauseAsync(w.MemberB, on.Id)).Status.ShouldBe(403, "a member");
 
-        // Then no job changed, and there is no audit row and no notice
         foreach (var (was, now) in before.Zip(await f.AllJobsAsync()))
             (now.Id, now.State, now.Version).ShouldBe((was.Id, was.State, was.Version));
         (await AuditAsync(w.Org)).ShouldBeEmpty();
@@ -601,16 +551,13 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_admin_pausing_their_own_job_posts_no_notice()
     {
-        // Given a job of the admin's own
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         var mine = Owned(JobTestData.Weekly(w), w.Admin);
         await f.InsertJobsAsync(mine);
 
-        // When the admin pauses it
         var paused = await PauseAsync(w.Admin, mine.Id);
 
-        // Then the job is paused and audited, and no notice is posted
         paused.Status.ShouldBe(204);
         var after = await f.JobAsync(mine.Id);
         (after.State, after.PausedBy, after.PausedWhy).ShouldBe((JobState.Paused, (Guid?)w.Admin, (string?)"Paused by an admin."));
@@ -627,7 +574,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_pause_the_owner_already_undid_posts_no_notice()
     {
-        // Given a job its owner resumed, one its owner paused again, and one the admin's pause still holds
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         var resumed = JobTestData.Weekly(w);
@@ -642,14 +588,10 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         await f.InsertJobsAsync(resumed, ownersOwn, stands);
         var at = f.Clock.GetUtcNow();
 
-        // When the notice of an admin's pause is handled for the first two
         await InvokeAsync(new JobPausedByAdmin(resumed.Id, w.Admin, at));
         await InvokeAsync(new JobPausedByAdmin(ownersOwn.Id, w.Admin, at));
-
-        // Then nothing is posted
         (await JobMessagesAsync()).ShouldBeEmpty();
 
-        // And for the pause that still holds, the notice is posted (the control)
         await InvokeAsync(new JobPausedByAdmin(stands.Id, w.Admin, at));
         (await JobMessagesAsync()).ShouldHaveSingleItem("control: a pause that stands is told").AuthorId.ShouldBe(stands.Id.ToString());
     }
@@ -662,7 +604,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_pause_notice_handled_twice_is_posted_once()
     {
-        // Given an admin's pause of a job, whose notice was posted
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         var job = JobTestData.Weekly(w);
@@ -671,10 +612,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         var message = paused.Tracked.Sent.SingleMessage<JobPausedByAdmin>();
         var notice = (await JobMessagesAsync()).ShouldHaveSingleItem("control: the first handling posted it");
 
-        // When the same notice message is handled again
         var again = await InvokeAsync(message);
 
-        // Then nothing is sent to open pages again, and the chat's stream holds the post once
         again.Sent.MessagesOf<Meshstead.Turns.BroadcastMessage>().ShouldBeEmpty("nothing is sent to open pages again");
         await using var q = f.Query();
         var events = await q.Events.FetchStreamAsync(notice.ThreadId);
@@ -707,7 +646,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task two_handlings_of_one_notice_at_once_post_it_once()
     {
-        // Given member A's Briefs chat, and a job the admin paused
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA, "Briefs & alerts");
@@ -718,7 +656,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         var noticeId = JobIds.AdminPauseNoticeId(job.Id, message.At);
         var runtime = f.Host.GetRuntime();
 
-        // When two handlings of one notice run at once, the first held at its commit until the second waits on the chat's lock
         var held = f.CommitFailure.HoldNextCommit(u => u.Streams().Any(st => st.Events.Any(e => e.Data is MessagePosted p && p.MessageId == noticeId)));
         var first = new Wolverine.Runtime.MessageBus(runtime).InvokeAsync(message);
         await held.Reached;
@@ -728,7 +665,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         held.Release();
         await Task.WhenAll(first, second);
 
-        // Then the chat's stream holds the post once
         (await PostsInStreamAsync(thread, noticeId)).ShouldBe(1);
     }
 
@@ -740,7 +676,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_notice_that_loses_the_new_chat_to_another_writer_is_tried_again_and_posted_into_that_chat()
     {
-        // Given a job the admin paused, and no Briefs chat yet
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         var job = PausedByTheAdmin(w);
@@ -749,7 +684,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         var noticeId = JobIds.AdminPauseNoticeId(job.Id, message.At);
         (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldBeNull("control: no Briefs chat yet");
 
-        // When another writer makes the Briefs chat while the notice's handler is held at its commit
         var held = f.CommitFailure.HoldNextCommit(u => u.Streams().Any(st => st.Events.Any(e => e.Data is MessagePosted p && p.MessageId == noticeId)));
         var handling = new Wolverine.Runtime.MessageBus(f.Host.GetRuntime()).InvokeAsync(message);
         await held.Reached;
@@ -758,7 +692,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         held.Release();
         await handling;
 
-        // Then the retry posts the notice once, into the chat that won
         (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldBe(won, "the chat the other writer made stays the Briefs chat");
         (await PostsInStreamAsync(won, noticeId)).ShouldBe(1, "the retry posted the notice into the chat that won");
         (await JobMessagesAsync()).ShouldHaveSingleItem().ThreadId.ShouldBe(won);
@@ -771,7 +704,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_pause_leaves_a_started_run_to_finish()
     {
-        // Given a job whose run's turn has started
         var w = await f.SkillWorldAsync();
         f.ClockAt(MondayAt8NewYork.AddMinutes(1));
         var job = JobTestData.Weekly(w);
@@ -779,10 +711,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         job.Run = run;
         await f.InsertJobsAsync(job);
 
-        // When the admin pauses the job
         (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204);
 
-        // Then the job is paused and keeps its run
         var after = await f.JobAsync(job.Id);
         (after.State, after.Run).ShouldBe((JobState.Paused, (JobRun?)run));
     }
@@ -794,7 +724,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_run_not_yet_started_or_waiting_on_its_check_is_dropped_after_a_pause()
     {
-        // Given a job whose run has not started, paused by the admin
         var w = await f.SkillWorldAsync(provider: "fake");
         f.ClockAt(MondayAt8NewYork.AddSeconds(30));
         var job = JobTestData.Weekly(w);
@@ -805,17 +734,11 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204);
         var notices = (await JobMessagesAsync()).Count;
 
-        // When the run's start is handled
         await InvokeAsync(new RunJob(job.Id, runId));
-
-        // Then the run does not start
         (await f.JobAsync(job.Id)).Run.ShouldNotBeNull().TurnId.ShouldBeNull("the run did not start");
         f.Model.Calls.ShouldBeEmpty();
 
-        // When its check answers
         await InvokeAsync(new CheckDone(job.Id, runId, "Something new"));
-
-        // Then the run is let go, and nothing is posted for it
         var after = await f.JobAsync(job.Id);
         (after.State, after.Run).ShouldBe((JobState.Paused, (JobRun?)null));
         (await JobMessagesAsync()).Count.ShouldBe(notices, "no trigger and no output were posted");
@@ -826,7 +749,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_admin_pause_survives_a_tick()
     {
-        // Given a job the admin paused, and a job that is on
         var w = await f.SkillWorldAsync(provider: "fake");
         f.ClockAt(Saturday);
         var job = JobTestData.Weekly(w);
@@ -835,10 +757,8 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
         (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204);
         f.Model.Script(new FakeStep("Here is your week."));
 
-        // When the jobs tick at their time
         var tracked = await f.TickJobsAsync(MondayAt8NewYork.AddSeconds(5));
 
-        // Then only the job that is on is claimed, and the paused one stays paused
         tracked.Sent.MessagesOf<ClaimJob>().Select(c => c.JobId).ShouldBe([control.Id], "control: the job that is on is claimed");
         var after = await f.JobAsync(job.Id);
         (after.State, after.PausedWhy, after.Run).ShouldBe((JobState.Paused, (string?)JobChanges.PausedByAdmin, (JobRun?)null));
@@ -851,7 +771,6 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task the_switch_and_an_admin_pause_are_independent()
     {
-        // Given a job of member A's
         var w = await f.SkillWorldAsync();
         f.ClockAt(Saturday);
         var job = JobTestData.Weekly(w);
@@ -864,12 +783,10 @@ public class AdminJobTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(204);
         });
 
-        // When the switch pauses every job, the admin pauses this one, and the switch is turned back on
         await SwitchAsync(true);
         (await PauseAsync(w.Admin, job.Id)).Status.ShouldBe(204, "a job can be paused while every job is");
         await SwitchAsync(false);
 
-        // Then the job stays paused by the admin, and the audit holds the three changes
         var after = await f.JobAsync(job.Id);
         (after.State, after.PausedBy, after.PausedWhy).ShouldBe((JobState.Paused, (Guid?)w.Admin, (string?)JobChanges.PausedByAdmin));
         (await AuditAsync(w.Org)).Select(a => a.Kind).Order().ShouldBe([OrgAuditKind.JobsPaused, OrgAuditKind.JobsResumed, OrgAuditKind.JobPaused]);
