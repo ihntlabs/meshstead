@@ -31,8 +31,8 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_long_result_is_cut_and_kept_whole()
     {
         var (fam, sharedRoom) = await FamilyAsync();
-        var whole = Numbered(4_000);
-        whole.Length.ShouldBe(40_000);
+        var whole = Numbered(10_000);
+        whole.Length.ShouldBe(100_000);
         var turn = Guid.NewGuid();
         var id = ToolRun.IdFor(turn, "call_1");
 
@@ -40,11 +40,11 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
         reply.Truncated.ShouldBeTrue();
-        reply.Content.ShouldBe(whole[..16_000] + $"\n[Result cut at 16,000 characters. All 40,000 characters are saved as artifact {id}.]");
+        reply.Content.ShouldBe(whole[..64_000] + $"\n[Result cut at 64,000 characters. All 100,000 characters are saved as artifact {id}.]");
 
-        var page = await f.ReadArtifactAsync(sharedRoom, id, offset: 16_000);
+        var page = await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000);
         page.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        page.Content.ShouldBe(whole[16_000..28_000] + "\n[characters 16000–28000 of 40000]");
+        page.Content.ShouldBe(whole[64_000..76_000] + "\n[characters 64000–76000 of 100000]");
         page.Scope.ShouldBe($"room:{fam.G}");
 
         var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
@@ -53,15 +53,32 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         artifact.OrgId.ShouldBe(sharedRoom.Org);
         artifact.CreatedInTurn.ShouldBe(turn);
         artifact.Text.ShouldBe(whole);
-        artifact.Length.ShouldBe(40_000);
+        artifact.Length.ShouldBe(100_000);
         artifact.Cut.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task the_prompt_cap_is_sixty_four_thousand_characters_and_a_result_at_it_is_not_cut()
+    {
+        // 16,000 held back any page, log or file listing worth reading and cost an artifact_read step per cut.
+        new ToolSettings().MaxResultChars.ShouldBe(64_000);
+        var (_, sharedRoom) = await FamilyAsync();
+
+        var exact = await f.ExecutedListAsync(sharedRoom.ListCall("echo_tool", Echo(new string('x', 64_000))));
+        exact.Truncated.ShouldBeFalse();
+        exact.Content.Length.ShouldBe(64_000);
+        (await f.AllArtifactsAsync()).ShouldBeEmpty();
+
+        var over = await f.ExecutedListAsync(sharedRoom.ListCall("echo_tool", Echo(new string('x', 64_001))));
+        over.Truncated.ShouldBeTrue();
+        over.Content.ShouldStartWith(new string('x', 64_000) + "\n[Result cut at 64,000 characters.");
     }
 
     [Fact]
     public async Task a_replayed_read_stores_one_artifact()
     {
         var (_, sharedRoom) = await FamilyAsync();
-        var whole = Numbered(2_000);
+        var whole = Numbered(8_000);
         var cmd = sharedRoom.ListCall("echo_tool", Echo(whole));
 
         var first = await f.ExecutedListAsync(cmd);
@@ -82,7 +99,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await f.OrgOfAsync(fam.Jeff);
         var bench = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var jeff = new Where(org, bench, fam.Jeff, [fam.Jeff]);
-        var whole = Numbered(2_000);
+        var whole = Numbered(8_000);
         // A turn that had read something private: its results are for Jeff alone.
         var cmd = jeff.ListCall("echo_write_tool", Echo(whole)) with { ReadPrivate = true };
 
@@ -109,8 +126,8 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
 
         var reply = await f.ExecutedListAsync(cmd);
 
-        reply.Content.ShouldBe(whole[..16_000]
-            + $"\n[Result cut at 16,000 characters. The first 1,000,000 of its 1,200,000 characters are saved as artifact {id}.]");
+        reply.Content.ShouldBe(whole[..64_000]
+            + $"\n[Result cut at 64,000 characters. The first 1,000,000 of its 1,200,000 characters are saved as artifact {id}.]");
         var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
         artifact.Text.ShouldBe(whole[..1_000_000]);
         artifact.Length.ShouldBe(1_200_000);
@@ -124,7 +141,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_failed_save_still_answers_with_the_old_notice()
     {
         var (_, sharedRoom) = await FamilyAsync();
-        var whole = Numbered(2_000);
+        var whole = Numbered(8_000);
         var cmd = sharedRoom.ListCall("echo_tool", Echo(whole));
         var id = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
         f.CommitFailure.ArmDocuments<Artifact>();
@@ -134,7 +151,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         f.CommitFailure.Fired.ShouldBe(1, "the save was not even tried");
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
         reply.Truncated.ShouldBeTrue();
-        reply.Content.ShouldBe(whole[..16_000] + "\n[Result cut at 16,000 characters.]");
+        reply.Content.ShouldBe(whole[..64_000] + "\n[Result cut at 64,000 characters.]");
         (await f.AllArtifactsAsync()).ShouldBeEmpty();
         // The log names the artifact, and never what it held.
         f.Logs.Entries.ShouldContain(e => e.Contains(id));
@@ -175,12 +192,12 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync(provider: "fake");
         var org = await f.OrgOfAsync(fam.Jeff);
         var sharedRoom = new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
-        var whole = Numbered(2_000) + "tail-4747";
+        var whole = Numbered(7_000) + "tail-4747"; // the tail sits in the page that starts at the cut (64,000..76,000)
         var spilled = sharedRoom.ListCall("echo_tool", Echo(whole));
         (await f.ExecutedListAsync(spilled)).Truncated.ShouldBeTrue();
         var id = ToolRun.IdFor(spilled.TurnId, spilled.Call.CallId);
 
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "artifact_read", ReadArgs(id, 16_000))]), new FakeStep("done"));
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "artifact_read", ReadArgs(id, 64_000))]), new FakeStep("done"));
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules read the rest");
 
         f.Model.OfferedTools[0].Select(t => t.Name).ShouldBe(["artifact_read"]);
@@ -220,7 +237,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync();
         var org = await f.OrgOfAsync(fam.Jeff);
         var bench = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
-        var cmd = new Where(org, bench, fam.Jeff, [fam.Jeff]).ListCall("echo_tool", Echo(Numbered(2_000))) with { ReadPrivate = true };
+        var cmd = new Where(org, bench, fam.Jeff, [fam.Jeff]).ListCall("echo_tool", Echo(Numbered(8_000))) with { ReadPrivate = true };
         await f.EnsureThreadAsync(cmd.ThreadId);
         var services = f.Host.Services;
         await using var scope = services.CreateAsyncScope();
@@ -256,14 +273,14 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task the_prompt_cut_never_splits_a_character()
     {
         var (_, sharedRoom) = await FamilyAsync();
-        // The emoji's two halves sit at 15,999 and 16,000: a cut at 16,000 would keep only the first.
-        var whole = new string('a', 15_999) + Emoji + new string('b', 100);
+        // The emoji's two halves sit at 63,999 and 64,000: a cut at 64,000 would keep only the first.
+        var whole = new string('a', 63_999) + Emoji + new string('b', 100);
         var cmd = sharedRoom.ListCall("echo_tool", Echo(whole));
 
         var reply = await f.ExecutedListAsync(cmd);
 
         WellFormed(reply.Content).ShouldBeTrue();
-        reply.Content.ShouldStartWith(new string('a', 15_999) + "\n[Result cut at 16,000 characters.");
+        reply.Content.ShouldStartWith(new string('a', 63_999) + "\n[Result cut at 64,000 characters.");
         (await f.AllArtifactsAsync()).ShouldHaveSingleItem().Text.ShouldBe(whole);
     }
 

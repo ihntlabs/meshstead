@@ -39,7 +39,7 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s => { s.AsPerson(admin); s.Put.Json(people).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
 
     /// <summary>A long text with <paramref name="marker"/> only past the cut, so only the artifact holds it.</summary>
-    private static string LongWith(string marker) => Numbered(2_000) + marker;
+    private static string LongWith(string marker) => Numbered(7_000) + marker;
 
     [Fact]
     public async Task jeffs_private_artifact_cannot_be_read_from_the_family_room()
@@ -170,14 +170,14 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Control: the audience it was spilled for reads it.
         var jeff = new Where(org, bench, fam.Jeff, [fam.Jeff]);
-        (await f.ReadArtifactAsync(jeff, id, offset: 16_000)).Content.ShouldContain("code-9393");
+        (await f.ReadArtifactAsync(jeff, id, offset: 64_000)).Content.ShouldContain("code-9393");
 
         await SetPeopleAsync(fam.Jeff, bench, fam.Jeff, fam.Amanda);
         (await f.ReadArtifactAsync(jeff with { Speaker = fam.Amanda, Audience = [fam.Amanda] }, id)).Content.ShouldBe(NoArtifact);
         (await f.ReadArtifactAsync(jeff with { Audience = [fam.Jeff, fam.Amanda] }, id)).Content.ShouldBe(NoArtifact);
         // And through a turn of hers.
         var before = f.Model.Calls.Count;
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("r1", "artifact_read", ReadArgs(id, 16_000))]), new FakeStep("ok"));
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("r1", "artifact_read", ReadArgs(id, 64_000))]), new FakeStep("ok"));
         await f.PostAndWaitAsync(fam.Amanda, thread, "@jules read the rest");
         f.Model.Calls[before + 1].Everything().ShouldNotContain(t => t.Contains("code-9393"));
     }
@@ -198,10 +198,10 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.AllArtifactsAsync()).ShouldHaveSingleItem().Tags.ShouldBe(["work"]);
 
         // Control: the audience it was spilled for reads it.
-        (await f.ReadArtifactAsync(sharedRoom, id, offset: 16_000)).Content.ShouldContain("launch-9494");
+        (await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000)).Content.ShouldContain("launch-9494");
 
         await f.WorkTagRuleAsync(fam.Jeff);
-        (await f.ReadArtifactAsync(sharedRoom, id, offset: 16_000)).Content.ShouldBe(NoArtifact);
+        (await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000)).Content.ShouldBe(NoArtifact);
         (await f.ReadArtifactAsync(sharedRoom with { Speaker = fam.Amanda, Audience = [fam.Amanda] }, id)).Content.ShouldBe(NoArtifact);
     }
 
@@ -217,7 +217,7 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
             scope.ServiceProvider.GetRequiredService<ToolCallScope>().SourceTags = ["work"];
             await Workspaces.TaintAsync(new Workspace(WorkspaceKey.ForRoom(fam.G), Scope.Room(new RoomId(fam.G))), scope.ServiceProvider, default);
         }
-        var lines = string.Join("\n", Enumerable.Range(0, 399).Select(i => $"{i:D5} {new string('x', 50)}")) + "\nplan-9595";
+        var lines = string.Join("\n", Enumerable.Range(0, 399).Select(i => $"{i:D5} {new string('x', 170)}")) + "\nplan-9595";
         f.Sandbox.Files[WorkspaceKey.ForRoom(fam.G)] = new() { ["plan.txt"] = lines };
         var sharedRoom = new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
         // This turn has read nothing tagged: the tags come from the workspace alone.
@@ -229,10 +229,10 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
         read.Content.ShouldEndWith($"saved as artifact {id}.]");
         (await f.AllArtifactsAsync()).ShouldHaveSingleItem().Tags.ShouldBe(["work"]);
         // Control: while Amanda may see work, the room reads it.
-        (await f.ReadArtifactAsync(sharedRoom, id, offset: 16_000)).Content.ShouldContain("plan-9595");
+        (await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000)).Content.ShouldContain("plan-9595");
 
         await f.WorkTagRuleAsync(fam.Jeff);
-        (await f.ReadArtifactAsync(sharedRoom, id, offset: 16_000)).Content.ShouldBe(NoArtifact);
+        (await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000)).Content.ShouldBe(NoArtifact);
     }
 
     [Fact]
@@ -261,9 +261,9 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Control: each of the two reads it, together and alone.
         var sharedRoom = new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
-        (await f.ReadArtifactAsync(sharedRoom, id, offset: 16_000)).Content.ShouldContain("spill-5454");
+        (await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000)).Content.ShouldContain("spill-5454");
         var amandaAlone = new Where(org, await f.PrivateRoomAsync(fam.Amanda), fam.Amanda, [fam.Amanda]);
-        (await f.ReadArtifactAsync(amandaAlone, id, offset: 16_000)).Content.ShouldContain("spill-5454");
+        (await f.ReadArtifactAsync(amandaAlone, id, offset: 64_000)).Content.ShouldContain("spill-5454");
 
         // Outside the share: another member, and the guest.
         (await f.ReadArtifactAsync(sharedRoom with { Speaker = lee, Audience = [lee] }, id)).Content.ShouldBe(NoArtifact);

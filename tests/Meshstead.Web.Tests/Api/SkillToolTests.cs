@@ -255,8 +255,8 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_long_skill_is_cut_and_kept_whole_as_an_artifact()
     {
         var w = await f.SkillWorldAsync();
-        var body = string.Concat(Enumerable.Range(0, 4_000).Select(i => $"step {i:0000}.")) + "THE-END";
-        body.Length.ShouldBeGreaterThan(40_000);
+        var body = string.Concat(Enumerable.Range(0, 8_000).Select(i => $"step {i:0000}.")) + "THE-END";
+        body.Length.ShouldBeGreaterThan(64_000);
         await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "long-steps", body);
         var thread = Guid.NewGuid();
         Guid[] audience = [w.MemberA, w.MemberB];
@@ -268,7 +268,7 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
         viewed.Content.ShouldNotContain("THE-END");
         var artifact = ToolRun.IdFor(viewed.TurnId, "c1");
         viewed.Content.ShouldContain($"saved as artifact {artifact}");
-        var rest = await RanAsync(w.SkillCall(ArtifactReadTool.Name, new { id = artifact, offset = 36_000 }, w.Shared, audience,
+        var rest = await RanAsync(w.SkillCall(ArtifactReadTool.Name, new { id = artifact, offset = 72_000 }, w.Shared, audience,
             thread: thread, callId: "c2"));
         rest.Outcome.ShouldBe(ToolOutcome.Succeeded);
         rest.Content.ShouldContain("THE-END");
