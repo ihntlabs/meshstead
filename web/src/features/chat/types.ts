@@ -33,7 +33,7 @@ export type RoomChangedEvent = { roomId: string; threadId: string | null }
 export type RoomDeletedEvent = { roomId: string; threadId: string | null }
 /** A chat was deleted for everyone in its room: the room and the chat. */
 export type ThreadDeletedEvent = { roomId: string; threadId: string }
-export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member' | 'Guest' }
+export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member' }
 export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; contextWindow?: number | null; commandSeconds?: number | null }
 
 /** `listening`: an untagged turn of an engaged agent, which Send away can stop; absent (an older server) means not. `startedAt`: when the turn began, on the server's clock; absent from an older server. */

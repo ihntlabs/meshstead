@@ -21,13 +21,13 @@ Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writ
 const people: PersonSummary[] = [
   { id: 'p-owner', displayName: 'The owner', role: 'Member' },
   { id: 'p-member', displayName: 'The member', role: 'Member' },
-  { id: 'p-guest', displayName: 'The guest', role: 'Guest' },
+  { id: 'p-neighbour', displayName: 'The neighbour', role: 'Member' },
   { id: 'p-admin', displayName: 'The admin', role: 'Admin' },
   // In the org, not in the room (a member by role): never someone to hand the room to.
   { id: 'p-outsider', displayName: 'The outsider', role: 'Member' },
 ]
 const room = (over: Partial<Room> = {}): Room => ({
-  id: 'r1', kind: 'Shared', name: 'Garden', agents: [], people: ['p-owner', 'p-member', 'p-guest'], owner: 'p-owner', canManage: false, archivedAt: null, archivedBy: null, ...over,
+  id: 'r1', kind: 'Shared', name: 'Garden', agents: [], people: ['p-owner', 'p-member', 'p-neighbour'], owner: 'p-owner', canManage: false, archivedAt: null, archivedBy: null, ...over,
 })
 const managed = (over: Partial<Room> = {}) => room({ canManage: true, ...over })
 const loss: Loss = { chats: 2, sharedFiles: 3, sharedBytes: 10, workspace: 'hidden', workspaceFiles: null, workspaceBytes: null, backupDays: 30, offBoxCopy: false }
@@ -70,7 +70,7 @@ function held() {
 
 let directory: Room[] = []
 const wrappers: VueWrapper[] = []
-function setup(r: Room, me: string, roomsInDirectory: Room[] = [r], role: 'Admin' | 'Member' | 'Guest' = 'Member') {
+function setup(r: Room, me: string, roomsInDirectory: Room[] = [r], role: 'Admin' | 'Member' = 'Member') {
   const pinia = createPinia()
   setActivePinia(pinia)
   // The person first: the chat store drops everything it holds when the signed-in person changes.
@@ -180,9 +180,9 @@ describe('RoomMenu', () => {
     menuItem('Leave').click()
     await settle()
 
-    // The question is up, offers a member and not a guest (nor the owner), and nothing has happened yet.
+    // The question is up, offers the room's other people (not the owner), and nothing has happened yet.
     expect(dialog()!.textContent).toContain('The member')
-    expect(dialog()!.textContent).not.toContain('The guest')
+    expect(dialog()!.textContent).toContain('The neighbour')
     expect(dialog()!.textContent).not.toContain('The owner')
     // Someone in the org who is not in this room is not offered, nor is an admin who is not in it.
     expect(dialog()!.textContent).not.toContain('The outsider')
@@ -206,7 +206,7 @@ describe('RoomMenu', () => {
 
   it('a_refused_hand_over_says_why_and_does_not_leave', async () => {
     const { mutations } = stubFetch({
-      'PUT /api/rooms/r1/owner': { status: 400, body: { title: "Only someone in the room, who isn't a guest, can look after it." } },
+      'PUT /api/rooms/r1/owner': { status: 400, body: { title: 'Only someone in the room can look after it.' } },
     })
     const { w, chat } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
@@ -217,7 +217,7 @@ describe('RoomMenu', () => {
     dialogButton('Hand over and leave').click()
     await settle()
 
-    expect(toast.error).toHaveBeenCalledWith("Only someone in the room, who isn't a guest, can look after it.")
+    expect(toast.error).toHaveBeenCalledWith('Only someone in the room can look after it.')
     expect(mutations()).toEqual(['PUT /api/rooms/r1/owner'])
     expect(chat.departed).toBeNull()
   })
@@ -381,7 +381,7 @@ describe('RoomMenu', () => {
     await settle()
     dialogButton('Save').click()
     await settle()
-    expect(bodies['PUT /api/rooms/r1/people']).toEqual(['p-owner', 'p-guest', 'p-admin'])
+    expect(bodies['PUT /api/rooms/r1/people']).toEqual(['p-owner', 'p-neighbour', 'p-admin'])
     expect(dialog()).toBeNull()
   })
 
@@ -413,7 +413,7 @@ describe('RoomMenu', () => {
     await settle()
     dialogButton('Save').click()
     await settle()
-    expect(bodies['PUT /api/rooms/r1/people']).toEqual(['p-owner', 'p-member', 'p-guest', 'p-admin'])
+    expect(bodies['PUT /api/rooms/r1/people']).toEqual(['p-owner', 'p-member', 'p-neighbour', 'p-admin'])
   })
 
   it('an_admin_who_is_not_in_the_room_is_not_added_by_editing_its_people', async () => {
@@ -428,7 +428,7 @@ describe('RoomMenu', () => {
     await settle()
     dialogButton('Save').click()
     await settle()
-    expect(bodies['PUT /api/rooms/r1/people']).toEqual(['p-owner', 'p-guest'])
+    expect(bodies['PUT /api/rooms/r1/people']).toEqual(['p-owner', 'p-neighbour'])
   })
 
   it('someone_who_became_a_member_while_the_people_dialog_was_open_stays_in_what_they_save', async () => {
@@ -692,7 +692,7 @@ describe('the archived banner', () => {
 
 // The new-room tests poll for up to 10 s, so a test is allowed longer than the default 5 s.
 describe('the room list', { timeout: 30_000 }, () => {
-  const mountList = (rooms: Room[], role: 'Admin' | 'Member' | 'Guest' = 'Member', me = 'p-owner') => {
+  const mountList = (rooms: Room[], role: 'Admin' | 'Member' = 'Member', me = 'p-owner') => {
     const { plugins } = setup(rooms[0]!, me, rooms, role)
     const w = mount(RoomList, { global: { plugins }, attachTo: document.body })
     wrappers.push(w)
@@ -733,16 +733,12 @@ describe('the room list', { timeout: 30_000 }, () => {
 
   const newRoomButton = (w: VueWrapper) => w.findAll('button').find((b) => b.text() === 'New shared room')
 
-  it('a_member_can_start_a_shared_room_and_a_guest_sees_no_button', async () => {
+  it('anyone_signed_in_can_start_a_shared_room', async () => {
     stubFetch({ 'POST /api/rooms': { status: 201, body: { roomId: 'r9' } } })
-    // The guest is in a shared room, so the section is there: it is the button that is not.
-    const guest = mountList([kitchen], 'Guest', 'p-guest')
-    expect(guest.find('section[aria-label="Together"]').exists()).toBe(true)
-    expect(newRoomButton(guest)).toBeUndefined()
-
-    for (const role of ['Member', 'Admin'] as const) {
-      const w = mountList([kitchen], role)
-      expect(newRoomButton(w)).toBeDefined()
+    // Whatever their role, and whether or not they look after the room listed.
+    for (const [role, me] of [['Member', 'p-owner'], ['Member', 'p-neighbour'], ['Admin', 'p-admin']] as const) {
+      const w = mountList([kitchen], role, me)
+      expect(newRoomButton(w), `${role} ${me}`).toBeDefined()
     }
 
     const { calls, bodies } = stubFetch({ 'POST /api/rooms': { status: 201, body: { roomId: 'r9' } } })
@@ -779,7 +775,7 @@ describe('the room list', { timeout: 30_000 }, () => {
     const w = mountList([kitchen])
     await openNewRoom(w)
     // Everyone else is offered; the server adds the creator, so they are not a choice.
-    expect(newRoomBoxes().map(optionLabel)).toEqual(['The member', 'The guest', 'The admin', 'The outsider'])
+    expect(newRoomBoxes().map(optionLabel)).toEqual(['The member', 'The neighbour', 'The admin', 'The outsider'])
   })
 
   it('a_refused_new_room_keeps_the_dialog_and_says_why', async () => {

@@ -85,7 +85,7 @@ It is very valuable. Three problems make it frustrating:
 - A native desktop or mobile app. The web app is an installable PWA.
 - A packaged multi-tenant mode in which one install hosts unrelated groups.
   - The model already has a `Circle` entity (§3), so this isn't ruled out.
-  - But v1 assumes one install serves one circle, plus whatever guests it adds.
+  - But v1 assumes one install serves one circle.
 
 ### Anti-goals (failure even if it "works")
 
@@ -105,8 +105,8 @@ It is very valuable. Three problems make it frustrating:
   presets for visibility policy (§4), and its admins are the "owners".
 - **Person.** A human with a login (passkey), a display name, a timezone, quiet hours, a
   preferred channel and linked channel identities. A person may also exist with no login, such
-  as a young child who is only a subject of reminders. People have roles in a circle, such as
-  `admin`, `member` or `guest`, and roles carry capability policy.
+  as a young child who is only a subject of reminders. People have roles in a circle,
+  `admin` or `member`, and roles carry capability policy.
 - **Identity link.** A mapping of `(platform, platformUserId)` to a Person, made only by an
   explicit act: a one-time link code or deep link, or an admin assigning it. Nothing is ever
   inferred from display names. An unlinked sender gets a polite decline, or a pairing flow if an
@@ -159,7 +159,7 @@ or `finance`.
 - **Who sees what.** `person:X` is visible to X, plus anyone X shares it with, whether one item
   at a time or by a share rule. `room:Y` is visible to Y's *current* members; adding someone
   warns that they'll see what the agent remembers from that room. `circle:Z` is visible to all
-  members; guests see only items marked guest-visible.
+  members.
 - **Tags narrow visibility.** A circle policy can say "`employer`-tagged items are visible only
   to Jeff", whatever their scope.
 - **Writes default to the scope where something was said.** Promoting an item to a wider scope

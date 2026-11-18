@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Meshstead.Orgs;
 
 namespace Meshstead.Web.Tests.Api;
@@ -52,6 +53,42 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         invite.PersonId.ShouldBe(amanda.PersonId);
         invite.ExpiresAt.ShouldBeInRange(before.AddHours(72).AddMinutes(-1), DateTimeOffset.UtcNow.AddHours(72).AddMinutes(1));
         Convert.FromBase64String(invite.Id.Replace('-', '+').Replace('_', '/') + "=").Length.ShouldBe(32);
+    }
+
+    /// <summary>
+    /// The guest role is being removed (remove-guests Task 1): "Guest" by name, in any case, or by its stored number is refused like
+    /// any unknown role, with one problem and no person written. The controls are the 201s of the other tests here ("Member").
+    /// </summary>
+    [Theory]
+    [InlineData("Guest")]
+    [InlineData("guest")]
+    [InlineData(2)]
+    public async Task a_guest_can_no_longer_be_added(object role)
+    {
+        var setup = await f.SetupOrgAsync();
+        int before;
+        await using (var q = f.Query())
+            before = await q.Query<Person>().CountAsync();
+
+        var r = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(new { displayName = "Gus", role }).ToUrl("/api/people");
+            s.IgnoreStatusCode();
+        });
+
+        var body = await r.ReadAsTextAsync();
+        r.Context.Response.StatusCode.ShouldBe(400, body);
+        r.Context.Response.ContentType.ShouldNotBeNull().ShouldStartWith("application/problem+json");
+        // The title is pinned on the number alone. Once the guest member leaves the enum (remove-guests Task 4) the name no longer parses,
+        // and Wolverine answers its own 400 for an unreadable body ("Invalid JSON format"); the number still parses and stays "Unknown role.".
+        if (role is int)
+        {
+            using var json = JsonDocument.Parse(body);
+            json.RootElement.GetProperty("title").GetString().ShouldBe("Unknown role.");
+        }
+        await using (var q = f.Query())
+            (await q.Query<Person>().CountAsync()).ShouldBe(before, "no person is written");
     }
 
     [Fact]

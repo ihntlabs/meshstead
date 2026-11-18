@@ -115,12 +115,12 @@ page, and the resolver's grant branch is keyed on the grant record, never on a n
 | Purpose | Grantee | Fields returned | How it starts | Each use | Expiry |
 |---|---|---|---|---|---|
 | `orders` | a person | merchant, order date, status, carrier, delivery estimate, tracking link (carrier hosts), item names (opt-in) | a request, the owner's card | none for track or standing | track: delivery or 30 days; standing: 1–30 days |
-| `calendar.events` | a person or a non-guest room | title, start, end, location, with any URL or dial-in stripped from title and location and both capped at 100 characters (m-5); never description, attendees or links | the owner offers it, or a request | none | default 90 days, renewable with one tap and step-up (m-4) |
+| `calendar.events` | a person or a room | title, start, end, location, with any URL or dial-in stripped from title and location and both capped at 100 characters (m-5); never description, attendees or links | the owner offers it, or a request | none | default 90 days, renewable with one tap and step-up (m-4) |
 | `calendar.write` | a person | creates or moves an event on the owner's calendar | the owner offers it, or a request | **asks the owner** each time through Requests; never a standing rule | 30 days |
 
-**Room grants (N-6).** The grant stores the confirmed non-guest member set and the resolver compares it at
-resolve time, so a new member, a guest promoted to member, or any other membership path pauses the grant until
-the owner confirms again (one tap). No grant to a guest. A grant ends when its owner leaves the room or the org.
+**Room grants (N-6).** The grant stores the confirmed member set and the resolver compares it at
+resolve time, so a new member, or any other membership path, pauses the grant until
+the owner confirms again (one tap). A grant ends when its owner leaves the room or the org.
 The resolver enforces the purpose list, not only the create endpoint.
 
 **Rulings.** *Step-up for track and standing grants, none for Allow once*: a lasting grant gives another
@@ -166,7 +166,6 @@ set and parser. Cost if wrong: the next household case waits for a purpose.
 - `track_and_standing_grants_need_step_up_and_allow_once_does_not` — no step-up on standing.
 - `the_tracking_job_stops_when_the_owner_revokes_or_it_lapses_or_is_delivered` — keep the last token.
 - `the_tracking_job_cannot_change_its_order` — re-derive from the model each run.
-- `a_guest_promoted_to_member_pauses_the_room_grant` — compare against a flag set by the add-member handler (N-6).
 - `a_room_grant_ends_when_its_owner_leaves_the_room` — keep it (N-6).
 - `a_calendar_write_grant_asks_the_owner_each_time` — offer "always allow".
 - `calendar_location_with_a_meeting_link_is_stripped` — return location as stored (m-5).

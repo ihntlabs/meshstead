@@ -2,12 +2,12 @@ import { Activity, Box, CalendarClock, KeyRound, Settings2, ShieldCheck, Sparkle
 import type { Component } from 'vue'
 import { nouns, sentenceCase } from '@/shared/nouns'
 
-export type SettingsLink = { to: string; label: string; icon: Component; /** Guests cannot use this page, so it is not shown to them. */ notForGuests?: boolean }
+export type SettingsLink = { to: string; label: string; icon: Component }
 
 /** Settings that belong to the signed-in person only. */
 export const personalLinks: SettingsLink[] = [
   { to: '/settings/approvals', label: 'Always allowed', icon: ShieldCheck },
-  { to: '/settings/jobs', label: 'Jobs', icon: CalendarClock, notForGuests: true },
+  { to: '/settings/jobs', label: 'Jobs', icon: CalendarClock },
 ]
 
 /** Settings that belong to the whole org; only admins can see this section. */

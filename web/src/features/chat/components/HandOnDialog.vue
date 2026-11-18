@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import type { PersonSummary } from '../types'
 
 /**
- * Who should look after a room: one of its members who is not a guest. Nothing happens until one is picked and confirmed.
+ * Who should look after a room: one of its people. Nothing happens until one is picked and confirmed.
  * `leaving` is the owner's way out (they hand the room on, then leave); without it the room is only handed over.
  */
 const props = defineProps<{ roomName: string; candidates: PersonSummary[]; leaving: boolean; busy?: boolean }>()

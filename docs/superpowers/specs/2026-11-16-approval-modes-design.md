@@ -29,7 +29,7 @@ never reaches a job; a record with no stored initiator is a person's turn. Like 
 
 **The re-check** is a new `ApprovalAuthority.MayYolo(holder, card, room, org)`: the card names a `TurnKey`, the holder
 is its asker, `For` says they may approve, **and** the target equals `Scope.Person(holder)` (explicit, since `For`
-lets the asker approve room and org cards). It also reads `YoloAllowed` and refuses a guest, from the org snapshot it
+lets the asker approve room and org cards). It also reads `YoloAllowed`, from the org snapshot it
 already takes.
 
 **What the tool receives.** The grant sends the card's `TurnKey` as `ApprovedKey`, and `ExecuteToolHandler.KeyOf`

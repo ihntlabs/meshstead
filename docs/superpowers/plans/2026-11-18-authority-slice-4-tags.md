@@ -3,8 +3,8 @@
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development (or superpowers:executing-plans). Steps use checkbox (`- [ ]`) syntax. Paste Block 1 of `/home/jeff/source/porchlight/.superpowers/briefs/idiom-gate.md` into every implementer brief and Block 2 into every review prompt.
 
 Revision 2, on `origin/dev` **98ed278**. It applies the Fable review of revision 1 (verdict: sound with changes) and the coordinator's
-decisions on it (see "What changed in revision 2" at the end). It is read against the slice 2 plan (revision 2) and the slice 3 plan
-(revision 2), both on `origin/dev`. Docs only. Not approved.
+decisions on it (see "What changed in revision 2" at the end). It is read against the slice 2 plan (revision 2) and the remove-guests plan
+(no guest role), both on `origin/dev`. Docs only. Not approved.
 
 **Goal:** The existing `Visibility.Tags` and org tag rules become the classification the owner decided (spec §2.2, §8 decisions 1, 2,
 10, 13). A person marks their own message `health` or `finance`; the agent may mark the message it is answering for the person it
@@ -19,10 +19,9 @@ a person with host or database access, who can read everything.
 **Evidence:**
 - **Sources.** Spec `docs/superpowers/specs/2026-11-18-authority-and-audience-design.md`: §0 (invariants 2, 3, 4, 6, 7, 8), §1.3 F8 (the
   prompt head outside the Out rule; review 1 calls it I2) and F9 (tags never applied), §2.2 (how tags move), §2.4 (the agent as
-  explainer), §3.1, §3.3 (the tag row of "who says yes"), §3.4 (the shared-room send limit), §3.5 (tags that stay in their chat), §3.6
-  (guests), §3.8 (memory), §3.10 examples 3 and 4, §4.1 to §4.5, §5 row 4, §6, §7 items 1 to 3 and the groups note, §8. The slice 2 plan
-  (`StoredYes`, `ApprovalLimit`, the chat's `ReadOutsideAt`, the store mark of its Task 1b) and the slice 3 plan (`GuestHistory`,
-  `TurnWitnesses`, `ThreadTitles`, the guest-read guard of its Task 7).
+  explainer), §3.1, §3.3 (the tag row of "who says yes"), §3.4 (the shared-room send limit), §3.5 (tags that stay in their chat),
+  §3.8 (memory), §3.10 examples 3 and 4, §4.1 to §4.5, §5 row 4, §6, §7 items 1 to 3 and the groups note, §8. The slice 2 plan
+  (`StoredYes`, `ApprovalLimit`, the chat's `ReadOutsideAt`, the store mark of its Task 1b).
 - **Read on `origin/dev` 98ed278.** Every path, line and symbol below was read there. Since 24c3b75 only `ApprovalHandlers.cs` (the resume
   notice, `:534-536`), `RunTurnHandler.cs`, `TurnLoader.cs`, `ITurnNotifier.cs`, `CheckTurnHandler.cs` and `Organization.cs:5` changed in
   `src/`; no line cited here moved.
@@ -34,14 +33,14 @@ a person with host or database access, who can read everything.
   - **The speaker is the trigger's author** in a person's turn (`Agent/Turns/TurnContextBuilder.cs:40-41`), and a job's turn answers a job's
     message (`:43-50`). So "the message it answers" is always the acting person's own message, or none.
   - **The client titles a new chat from its first message** (`web/src/features/chat/store.ts:671-675`, `titleFrom` at `:758`). The title
-    reaches every member through the chat list and a download's folder names (slice 3 plan, "Found while planning").
+    reaches every member through the chat list and a download's folder names (found while planning this slice; Task 11 owns it).
   - **The trigger is loaded straight from the store** (`RunTurnHandler.cs:36`, `TurnLoader.cs:55`), so its `Tags` are what it was posted with.
   - **Tags are compared case-insensitively** in the policy (`Core/Visibility/VisibilityPolicy.cs:17-23`) and stored lowercase by the rule
     route (`Web/Admin/OrgEndpoints.cs:43-50`).
   - **`TagRuleDoc.VisibleOnlyTo` is a non-null list today, and an empty list means nobody** (`Core/Orgs/Organization.cs:30-32`,
     `VisibilityPolicy.cs:20-23`). Rules stored before keep that meaning.
-  - **Every reader path except `ReadAsync` already loads the chat's snapshot** (`Core/Rooms/MartenConversationReader.cs:85`, `:69`); slice 3
-    Task 3 makes `ReadAsync` load it when a guest is in the audience. The plan uses that snapshot as the one list of the chat's marked messages.
+  - **Every reader path except `ReadAsync` already loads the chat's snapshot** (`Core/Rooms/MartenConversationReader.cs:85`, `:69`); `ReadAsync`
+    does not load it today; Task 3 adds that load. The plan uses that snapshot as the one list of the chat's marked messages.
   - **Cards, cut results, chat files, lists, workspaces and skills carry tags as plain strings** (`PendingApproval.SourceTags`,
     `Tools/Artifacts/Artifact.cs:28`, `Core/Artifacts/ChatArtifact.cs:42`, `Tools/Lists/SharedList.cs:32`, `Tools/Sandbox/WorkspaceTaint.cs:12`,
     `Core/Skills/Skill.cs:48`). They stay that way (Decided 1).
@@ -62,8 +61,7 @@ a person with host or database access, who can read everything.
 - **An original's tags live on its chat.** Adding a tag appends `MessageTagAdded`, removing one appends `MessageTagRemoved`, each to the
   chat's stream under the chat's lock. The chat's inline snapshot (`ConversationThread.Tagged`) keeps each marked message's id, stream
   version, author, current tags and the stream version each tag was added at. `MessageRecord` stays write-once.
-- **One rule decides who may read a message:** `MessageAccess.MayRead`, the visibility policy on the message's current tags (and, once slice
-  3 lands, its `GuestHistory` rule). The reader, the hub, the chat-level refusal, the turn's audience and the chat titles all call it.
+- **One rule decides who may read a message:** `MessageAccess.MayRead`, the visibility policy on the message's current tags. The reader, the hub, the chat-level refusal, the turn's audience and the chat titles all call it.
 - **A derived record carries its lineage.** Each in-chat record a turn writes (a reply, a step, a tool result, a summary) stores beside its
   tags `TagsFrom`: for each tag, the original that carried it, or none. The reader recomputes: a tag stays unless every source it names is a
   message of this chat that no longer carries it. One more rule adds: a record written after a message and before that message was marked
@@ -125,16 +123,16 @@ shadcn-vue components in `web/src/shared/ui`.
 
 | Sub-slice | Tasks (model) | What ships | Depends on |
 |---|---|---|---|
-| **4a. Marks on originals, held in their chat** | 1 (Opus), 2 (Sonnet), 3 (Opus), 4 (Opus), 5 (Sonnet) | The skills index joins the read set (F8/I2); the org's tag list; a person marks and unmarks their own message; the reader returns current marks; the chat-level refusal at every exit; the chip. Tags with a reader list are **not offered or accepted** until 4f. | Nothing in slices 2 and 3. Tasks 3 and 4 share files with them (named below): whichever lands second rebases. |
+| **4a. Marks on originals, held in their chat** | 1 (Opus), 2 (Sonnet), 3 (Opus), 4 (Opus), 5 (Sonnet) | The skills index joins the read set (F8/I2); the org's tag list; a person marks and unmarks their own message; the reader returns current marks; the chat-level refusal at every exit; the chip. Tags with a reader list are **not offered or accepted** until 4f. | Nothing in slice 2. Tasks 3 and 4 share files with it (named below): whichever lands second rebases. |
 | **4e. The admin's rules and switch** | 6 (Sonnet), 7 (Pi) | The admin reads and saves the rules; the "agents may mark messages" switch (on by default); audit rows. | Task 2; slice 1 Task 8 for Task 6 (its `AdminAnswerTests`). |
-| **4b. Derived marks follow their original** | 8 (Opus), 9 (Opus) | `TagsFrom` beside every inherited tag on in-chat records (8: fields and writers, no behaviour change); the reader recomputes (9). | Task 3; **slices 2 and 3 merged**. |
-| **4f. Tags with a reader list become usable** | 10 (Opus), 11 (Opus), 12 (Sonnet) | A late mark reaches what was written before it, and a mark that lands mid-turn reaches what the turn writes (10); a turn's audience, chat titles and the offered list follow who may read the message (11); a guard naming every read for marks (12). Then a person may use a tag whose rule allows them. | Task 9; slice 3 (for `GuestHistory` inside `MessageAccess`, and its Task 7 table shape). |
+| **4b. Derived marks follow their original** | 8 (Opus), 9 (Opus) | `TagsFrom` beside every inherited tag on in-chat records (8: fields and writers, no behaviour change); the reader recomputes (9). | Task 3; **slice 2 merged**. |
+| **4f. Tags with a reader list become usable** | 10 (Opus), 11 (Opus), 12 (Sonnet) | A late mark reaches what was written before it, and a mark that lands mid-turn reaches what the turn writes (10); a turn's audience, chat titles and the offered list follow who may read the message (11); a guard naming every read for marks (12). Then a person may use a tag whose rule allows them. | Task 9. |
 | **4d. The carry-out refusal, read set** | 13 (Opus) | A turn whose recomputed read set holds a staying tag is refused the same exits; in shared rooms a tagged turn is a marked chat for slice 2's send floor. | Tasks 9 and 10; **slice 2 merged** (`StoredYes`). |
 | **4c. The agent's mark and the reclassify card** | 14 (Opus), 15 (Opus) | The agent marks the message it answers, never after outside content; the author's own turn offers the reclassify card; in anyone else's turn the fixed sentence. | Tasks 6 and 13; slice 2 (`ApprovalLimit`). |
 
 **Merge order:** **1** first and alone (it closes F8). Then **2**, then **3**, then **4**, then **5**. Tasks 3 and 4 merge back to back and
 before 5: until 5, nothing outside the API can mark, and nothing is ever marked without the chat-level refusal in place for a staying tag.
-**6 → 7** may follow 2 at any time (6 also after slice 1 Task 8). After slices 2 and 3: **8 → 9 → 10 → 11 → 12**, then **13** (after 10:
+**6 → 7** may follow 2 at any time (6 also after slice 1 Task 8). After slice 2: **8 → 9 → 10 → 11 → 12**, then **13** (after 10:
 both edit `DecideNextHandler.cs`), then **14** (after 6 and 13), then **15**.
 
 Each sub-slice leaves the app working and no answer wider than before:
@@ -147,20 +145,20 @@ Each sub-slice leaves the app working and no answer wider than before:
 - After 4c, the agent can only add a mark, and a removal still needs the author's yes on a card nothing stored can answer.
 
 **Shared files** (merge in task order):
-- **`src/Meshstead.Core/Rooms/MartenConversationReader.cs`, `IConversationReader.cs`:** Tasks 3, 9, 10, 15; slice 3 Task 3.
+- **`src/Meshstead.Core/Rooms/MartenConversationReader.cs`, `IConversationReader.cs`:** Tasks 3, 9, 10, 15.
 - **`src/Meshstead.Core/Rooms/ConversationThread.cs`:** Task 3 (`Tagged`, two `Apply`), Task 11 (`FirstMessage`); slice 2 Task 1
   (`ReadOutsideAt`, its own `Apply(MessagePosted)`).
-- **`src/Meshstead.Agent/Turns/DecideNextHandler.cs`:** Tasks 1, 4, 8, 10, 13, 14; slices 2 and 3.
+- **`src/Meshstead.Agent/Turns/DecideNextHandler.cs`:** Tasks 1, 4, 8, 10, 13, 14; slice 2.
 - **`src/Meshstead.Agent/Turns/ApprovalHandlers.cs`:** Task 4 (the refusal chain `:375-384`, the grant `:144-151`), Task 8 (`DeclinedResult`),
   Task 13, Task 15; slice 2 Tasks 1b, 2 and 4.
-- **`src/Meshstead.Agent/Turns/TurnContextBuilder.cs`:** Task 11; slice 3 Tasks 2 and 5.
+- **`src/Meshstead.Agent/Turns/TurnContextBuilder.cs`:** Task 11.
 - **`src/Meshstead.Tools/ExecuteToolHandler.cs`, `src/Meshstead.Messages/ToolMessages.cs`:** Tasks 8, 15; slice 2 Tasks 1, 1b, 2.
 - **`src/Meshstead.Abstractions/Tools/ToolContracts.cs`:** Task 4 (`InChatOnly`), Task 15 (`Exact`; the `ApprovalLimit.Reclassify` member);
   slice 2 Tasks 1 and 2.
 - **`src/Meshstead.Core/Rooms/StoredYes.cs`, `tests/Meshstead.Core.Tests/StoredYesTests.cs`** (slice 2's): Tasks 13 and 15.
 - **`src/Meshstead.Core/Orgs/OrgSnapshot.cs`, `Organization.cs`:** Tasks 2, 6.
 - **`src/Meshstead.Web/Chat/ListThreads.cs`, `src/Meshstead.Web/Lifecycle/DownloadZip.cs`, `src/Meshstead.Core/Rooms/ThreadTitles.cs`:**
-  Task 11; slice 3 Task 5.
+  Task 11 (it creates `ThreadTitles.cs`).
 - **`tests/Meshstead.Web.Tests/Api/WireSurfaceTests.cs`, `Architecture/EndpointAuthorizationTests.cs`, `Architecture/CallerMiddlewareTests.cs`,
   `Architecture/NotBodyTests.cs`:** Task 2 (+1 route), Task 3 (+2 routes, +2 `LoadAsync`), Task 6 (+2 routes, +1 `LoadAsync`).
 - **`tests/Meshstead.Web.Tests/Api/MessageNameTests.cs`:** Task 3. **`tests/Meshstead.Core.Tests/StoredEnumTests.cs`:** Tasks 6, 15.
@@ -173,9 +171,7 @@ Each sub-slice leaves the app working and no answer wider than before:
   leaves it out; a route that names it by id answers the fixed 404 (`Refusals.NotFound()`, the gate's bytes); the hub sends them nothing
   caused by it; the model never has it; a refusal never counts it. Nothing tells the model to stay quiet.
 - **All tasks: one rule for "may read this message".** `MessageAccess.MayRead(PersonId viewer, MessageRecord m, IReadOnlyList<string> tags,
-  OrgSnapshot org, TurnWitness? writtenBy = null)` and `MayAllRead(audience, …)`: `VisibilityPolicy.CanSee` on the message's scope, shares
-  and **current** tags, and, from slice 3 on, `GuestHistory.MayRead` on its room, time and witness. Whichever of Task 3 and slice 3 Task 3
-  lands second puts `GuestHistory` inside it. No other code combines the two.
+  OrgSnapshot org)` and `MayAllRead(audience, …)`: `VisibilityPolicy.CanSee` on the message's scope, shares and **current** tags.
 - **Tasks 3, 9, 10, 11, 13, 15:** the chat's snapshot is the only source for an original's current tags. A message with no entry in
   `ConversationThread.Tagged` carries what it was posted with. An entry is never removed: an unmarked message keeps its entry with no tags.
   A derived tag naming a source that is not in `Tagged` is **kept** (fail closed).
@@ -255,7 +251,7 @@ person may use. Nothing is marked yet.
   - `Find(IReadOnlyList<TagRule> rules, string tag) → TagRule?`, case-insensitive.
 - `MartenOrgSnapshotSource` builds `TagRules` from `OrgTags.Effective(org)`; an unknown org still has none.
 - `VisibilityPolicy.CanSee` step 2 becomes `!rule.Allows(viewer)`. Nothing else changes in it.
-- **`GET /api/org/tags`** (`ListOrgTagsEndpoint`, fallback policy: any person of the org, guests included): `OrgTags.Usable(rules, [caller])`
+- **`GET /api/org/tags`** (`ListOrgTagsEndpoint`, fallback policy: any person of the org): `OrgTags.Usable(rules, [caller])`
   as `OrgTagView(string Tag, string Label, bool StaysInChat)`, by tag. No reader list, no count of anything.
 
 - [ ] **Step 1: Failing tests:**
@@ -265,7 +261,7 @@ person may use. Nothing is marked yet.
     to nobody and does not stay); `a_rule_with_a_reader_list_is_not_usable_yet` (even for a person on its list).
   - Web `the_tags_list_is_what_the_caller_may_use_and_nothing_else`: a member gets exactly `health`, `finance` and a stored listless `oneoff`,
     each with exactly `["tag","label","staysInChat"]`; a stored `work` with a list is absent, and the body holds neither its name nor any id of
-    its list (a privacy row); a guest gets the same.
+    its list (a privacy row).
 - [ ] **Step 2: Run** `*VisibilityPolicy*`, `*OrgTags*`, `*WireSurface*`, `*EndpointAuthorization*`, `*CallerMiddleware*`, `*NotBody*` → FAIL.
   **Step 3: Implement.**
 - [ ] **Step 4: Run** the same, `*Leak*`, `*AdminCaller*` and the full Web suite → PASS. Codegen → both exit 0. **Mutation proofs:** read a
@@ -307,15 +303,14 @@ After Task 2. Merges immediately before Task 4, and both before Task 5. Until Ta
   `Apply(IEvent<MessageTagAdded> e)` creates or updates the entry (seeding `Tags` from nothing: a message posted with tags, as tests seed
   them, keeps them through `MessageTagRules.Current`) and sets `AddedAt[tag] = e.Version`; `Apply(MessageTagRemoved e)` removes the tag and
   its `AddedAt`, keeping the entry.
-- **`MessageAccess.MayRead` / `MayAllRead`** (binding point): `VisibilityPolicy` on the message's current tags. Slice 3 adds its rule inside.
+- **`MessageAccess.MayRead` / `MayAllRead`** (binding point): `VisibilityPolicy` on the message's current tags.
 - **`static class MessageTagRules`** (pure):
   - `Current(MessageRecord m, ConversationThread? chat) → IReadOnlyList<string>`: the entry's tags when there is one, else `m.Tags` (when an
     entry exists it started from them).
   - `ForPerson(MessageRecord m, PersonId caller, string tag, bool adding, OrgSnapshot org) → string?`: null when allowed, else the Copy
     sentence. A person changes only a person's message they wrote. Adding takes only a tag in `OrgTags.Usable(org.TagRules, [caller])`; a
     tag outside it gets the "not one of this organization's tags" sentence, whether it exists or not. Removing takes any tag the message carries.
-- **The reader.** `ReadAsync` loads the chat's `ConversationThread` by id once (slice 3 Task 3 does the same for a guest; whichever lands
-  second makes it one load) and hands it to `ReadAfterAsync`; `ReadContextAsync` hands the one at `:85`; `ReadByIdsAsync` uses those at `:69`.
+- **The reader.** `ReadAsync` loads the chat's `ConversationThread` by id once and hands it to `ReadAfterAsync`; `ReadContextAsync` hands the one at `:85`; `ReadByIdsAsync` uses those at `:69`.
   Each message is kept by `MessageAccess.MayAllRead` with its current tags and returned as a copy carrying them (the stored record is never
   changed, as `ForAudience` copies steps, `:144`).
 - **`POST /api/threads/{threadId}/messages/{messageId}/tags`**, body `TagInput(string? Tag)` (`AddMessageTagEndpoint`):
@@ -561,8 +556,9 @@ lowercased on save). Save sends the whole list. No count or item anywhere.
 
 ### Task 8 [Opus]: Lineage fields and their writers (no behaviour change)
 
-After Task 3 and after slices 2 and 3 have merged (shared: the reader, `DecideNextHandler.cs`, `ExecuteToolHandler.cs`, `ToolMessages.cs`,
-`ApprovalHandlers.cs`, `CompactThreadHandler.cs`). Shippable alone: every record carries its lineage; nothing reads it yet.
+After Task 3 and after slice 2 has merged (shared: the reader, `DecideNextHandler.cs`, `ExecuteToolHandler.cs`, `ToolMessages.cs`,
+`ApprovalHandlers.cs`, `CompactThreadHandler.cs`). It threads `TagsFrom` through the same records remove-guests PR 2 strips the guest flags
+from, so whichever of the two lands second rebases around the other. Shippable alone: every record carries its lineage; nothing reads it yet.
 
 **Decided here (spec §7 item 3: plumbing against the fallback).** Recompute for the records the chat's reader returns, and keep the fallback
 (tags stay as written) everywhere else. Why:
@@ -689,19 +685,21 @@ cards and summary) readable by people the mark excludes, and a mark that landed 
 
 ### Task 11 [Opus]: Who a turn speaks to, chat titles and the offered list follow who may read the message
 
-After Task 10 and after slice 3 has merged. Fable review, must-fix 4 and 5 (a, b, c). It ends 4a's ban on tags with a reader list.
+After Task 10. Fable review, must-fix 4 and 5 (a, b, c). It ends 4a's ban on tags with a reader list. **Its scope grows**, because slice 3
+Tasks 2 and 5 will not exist: it **creates** `src/Meshstead.Core/Rooms/ThreadTitles.cs` (the title rule only), **wires**
+`Web/Chat/ListThreads.cs` and `Web/Lifecycle/DownloadZip.cs` to it, and **adds the audience hook** in `Agent/Turns/TurnContextBuilder.Build`
+(the audience keeps only people for whom `MessageAccess.MayRead` passes on the trigger, at the pin and at every later step) from nothing.
 
 **Files:**
 - Modify: `src/Meshstead.Agent/Turns/TurnContextBuilder.cs` (`Build`, `:32-74`; its two callers `RunTurnHandler.cs:62`, `TurnLoader.cs:70` pass
   the trigger's current tags from the chat's snapshot); `src/Meshstead.Core/Rooms/ConversationThread.cs` (`FirstMessage`);
-  `src/Meshstead.Core/Rooms/ThreadTitles.cs` (slice 3's); `src/Meshstead.Web/Chat/ListThreads.cs`; `src/Meshstead.Web/Lifecycle/DownloadZip.cs`;
-  `src/Meshstead.Core/Orgs/OrgTags.cs` (`Usable` loses its ban); `src/Meshstead.Core/Visibility/MessageAccess.cs` (check that `GuestHistory` is
-  inside, or put it there).
+  `src/Meshstead.Core/Rooms/ThreadTitles.cs` (created here); `src/Meshstead.Web/Chat/ListThreads.cs`; `src/Meshstead.Web/Lifecycle/DownloadZip.cs`;
+  `src/Meshstead.Core/Orgs/OrgTags.cs` (`Usable` loses its ban); `src/Meshstead.Core/Visibility/MessageAccess.cs`.
 - Test: Web new `Leak/ReaderListTests.cs`; `Api/OrgTagsTests.cs`; `Api/MessageTagTests.cs`; Core `Orgs/OrgTagsTests.cs`.
 
 **Rules:**
 - **A turn speaks only to people who may read the message it answers** (must-fix 5b). In `Build`, the audience keeps only people for whom
-  `MessageAccess.MayRead` passes on the trigger with its current tags, at the pin and at every later step (as slice 3 Task 2 does for guests).
+  `MessageAccess.MayRead` passes on the trigger with its current tags, at the pin and at every later step.
   So a turn answering a message marked for its author alone speaks to the author alone: no bubble, no stream, no reply for anyone else, and the
   reply inherits the mark. The speaker always may (the next rule), and a job's trigger carries no mark.
 - **No one can mark themselves out** (must-fix 4). `OrgTags.Usable` keeps a rule only when it `Allows` every person given: the caller for a
@@ -710,19 +708,17 @@ After Task 10 and after slice 3 has merged. Fable review, must-fix 4 and 5 (a, b
 - **Chat titles** (must-fix 5a). `ConversationThread.FirstMessage` (the first person's message's id, set once by `Apply(MessagePosted)`).
   `ThreadTitles.For` answers `StartThread.DefaultTitle` ("New conversation") to a viewer who may not read the chat's first message, because the
   client titles a chat from it; the same in a download's folder name.
-- **One rule** (must-fix 5c): the hub's recipients, `StayingTags.InChat`, the turn's audience and the titles all call `MessageAccess`, which
-  holds `GuestHistory` after slice 3. A guest who may not read a message by time is treated as anyone who may not read it.
+- **One rule** (must-fix 5c): the hub's recipients, `StayingTags.InChat`, the turn's audience and the titles all call `MessageAccess`.
 
 - [ ] **Step 1: Failing tests** in `ReaderListTests` (a rule `work` listing the author only, now usable by them):
   `a_turn_answering_a_message_the_other_member_may_not_read_speaks_to_its_author_alone` (no `turnStarted`, `turnDelta` or `messagePosted` for
   the other member; the reply carries `work`); `a_mark_added_mid_turn_shrinks_the_next_steps_audience`;
   `a_chat_whose_first_message_is_hidden_is_listed_under_the_default_title` (and its download folder; control: the author sees the title);
-  `a_tag_that_would_hide_the_message_from_its_author_is_answered_as_unknown` (a rule with an empty list; and through `GET /api/org/tags`, absent);
-  `a_guest_who_may_not_read_a_message_by_time_gets_no_tags_changed_event_for_it` (slice 3's rule through `MessageAccess`).
-- [ ] **Step 2: Run** `*ReaderList*`, `*OrgTags*`, `*MessageTag*`, `*GuestMessage*` → FAIL. **Step 3: Implement.** **Step 4: Run** the same, `*Leak*`,
-  `*TurnAudience*`, `*GuestRoomRead*`, `*Download*` and the full Web suite → PASS. **Mutation proofs:** leave the audience unfiltered →
+  `a_tag_that_would_hide_the_message_from_its_author_is_answered_as_unknown` (a rule with an empty list; and through `GET /api/org/tags`, absent).
+- [ ] **Step 2: Run** `*ReaderList*`, `*OrgTags*`, `*MessageTag*` → FAIL. **Step 3: Implement.** **Step 4: Run** the same, `*Leak*`,
+  `*TurnAudience*`, `*Download*` and the full Web suite → PASS. **Mutation proofs:** leave the audience unfiltered →
   `…speaks_to_its_author_alone` red; filter at the pin only → `…mid_turn_shrinks…` red; keep the real title → `…default_title` red; offer a rule
-  that leaves out the caller → `…hide_the_message_from_its_author…` red; call `VisibilityPolicy` directly in the hub → the guest row red.
+  that leaves out the caller → `…hide_the_message_from_its_author…` red; call `VisibilityPolicy` directly in the hub → `…speaks_to_its_author_alone` red.
 - [ ] **Step 5: Commit** `feat(tags): a reader list can be used; who hears a turn, a chat's title and the offered tags follow it`
 
 **Shapes:** wolverine-handlers-pure-functions (`ThreadTitles`, `OrgTags.Usable`). **Delete:** `OrgTags.Usable`'s reader-list ban.
@@ -731,17 +727,17 @@ After Task 10 and after slice 3 has merged. Fable review, must-fix 4 and 5 (a, b
 
 ### Task 12 [Sonnet]: A guard: every read is named for marks
 
-After Task 11. Fable review, must-fix 5d. The shape of slice 3 Task 7's guard (`Architecture/GuestReadTests.cs`).
-
-**Files:** Create `tests/Meshstead.Web.Tests/Architecture/TagReadTests.cs`.
+After Task 11. Fable review, must-fix 5d. Its shape is its own:
 
 **Interfaces:** the table classifies **every** row of `EndpointAuthorizationTests.Audiences` whose audience is `Member` or `InlineGate`, and
-every public method of `HubTurnNotifier` and `HubRoomNotifier.Send` (found by reflection over `Meshstead.Web`, as slice 3's guard finds them).
+every public method of `HubTurnNotifier` and `HubRoomNotifier.Send` (found by reflection over `Meshstead.Web`).
 Each entry is **filtered by marks**, with the name of a Web test showing an unlisted person never learns of a marked message by it, or **holds no
 message words**, with the reason. Names are looked up by reflection over `Meshstead.Web.Tests`. **Vacuity:** the keys equal those rows and
 methods exactly, both ways. The routes filtered by marks: messages, the two tag routes, chat list (titles), download (folder names), approvals
 (the card's tags), the skill page's cited line, the running-turns list and every turn-scoped hub send (by the audience of Task 11), and
 `MessagePosted`, `TurnPart`, `TagsChanged`.
+
+**Files:** Create `tests/Meshstead.Web.Tests/Architecture/TagReadTests.cs`.
 
 - [ ] **Step 1: Write the test;** it passes on `origin/dev` after Task 11; check it is not vacuous with a fake row.
 - [ ] **Step 2: Mutation proofs:** add an unclassified `Member` row → red; add a public method to `HubTurnNotifier` → red; rename a named test →
@@ -932,7 +928,7 @@ After Task 14 and after slice 2 has merged.
 
 - **The data model for "the original's id beside each inherited tag".** `TagFrom(Tag, Original?)` lists beside the existing tag lists on in-chat
   records (Task 8). Originals' current tags, and when each was added, live on the chat's snapshot (Task 3).
-- **The recompute cost.** No extra round trip on a turn's read or `ReadByIdsAsync`; one primary-key load on `ReadAsync`, shared with slice 3's.
+- **The recompute cost.** No extra round trip on a turn's read or `ReadByIdsAsync`; one primary-key load on `ReadAsync`.
   Pinned relative to base by `QueryCounter` tests (Tasks 3 and 9).
 - **Existing content without tags.** Nothing changes: no lineage keeps every tag (none, in practice: F9); rules stored before keep their meaning.
 - **A marked message, for readers and non-readers.** A shipped tag has no reader list: everyone in the room reads it and sees the chip. A tag with

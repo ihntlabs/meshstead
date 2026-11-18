@@ -1,5 +1,7 @@
 # Authority and Audience, Slice 3, Guest History: Implementation Plan
 
+> **Superseded 2026-11-17: the guest role was removed (plan `2026-11-18-remove-guests.md`). Task 1 was merged and is deleted by that plan; Tasks 2 to 7 are not built.**
+
 > **For agentic workers:** REQUIRED SUB-SKILL: superpowers:subagent-driven-development (or superpowers:executing-plans). Steps use checkbox (`- [ ]`) syntax. Paste Block 1 of `/home/jeff/source/porchlight/.superpowers/briefs/idiom-gate.md` into every implementer brief and Block 2 into every review prompt.
 
 Revision 2, on `origin/dev` **74af7f2** (its `src/`, `tests/` and `web/` are byte-identical to 12516a3, where revision 1 was read). It applies

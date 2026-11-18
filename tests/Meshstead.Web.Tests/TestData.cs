@@ -24,8 +24,26 @@ public static class TestData
         return (await result.ReadAsJsonAsync<SetupResult>())!;
     }
 
+    /// <summary>
+    /// Adds a person to <paramref name="adminId"/>'s org through <c>POST /api/people</c>, with their first invite. A guest can no
+    /// longer be added through the API (remove-guests Task 1); tests that still exercise guest rules store one directly until Task 4
+    /// removes them: the same person and invite the route writes, stamped by the fixture's clock.
+    /// </summary>
     public static async Task<PersonCreated> AddPersonAsync(this MeshsteadFixture f, Guid adminId, string displayName, OrgRole role = OrgRole.Member)
     {
+        if (role == OrgRole.Guest)
+        {
+            await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+            var admin = (await session.LoadAsync<Person>(adminId))!;
+            var now = f.Clock.GetUtcNow();
+            var guest = new Person { Id = Guid.NewGuid(), OrgId = admin.OrgId, DisplayName = displayName.Trim(), Role = role, CreatedAt = now };
+            var invite = Invite.Issue(guest.Id, now);
+            session.Insert(guest);
+            session.Insert(invite);
+            await session.SaveChangesAsync();
+            return new PersonCreated(guest.Id, invite.Id);
+        }
+
         var result = await f.Host.Scenario(s =>
         {
             s.AsPerson(adminId);

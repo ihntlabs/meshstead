@@ -68,8 +68,8 @@ the thing.
 ## What exists, and what rich output adds first
 
 - **Today:** `Artifact` (`src/Meshstead.Tools/Artifacts/Artifact.cs`) holds text only: a long tool result
-  kept whole, read with `artifact_read`. Its visibility fields are `Scope`, `Tags`, `SharedWith` and
-  `GuestVisible`, and `ArtifactStore.ReadForAsync` checks them against the turn. There are no file bytes,
+  kept whole, read with `artifact_read`. Its visibility fields are `Scope`, `Tags` and `SharedWith`,
+  and `ArtifactStore.ReadForAsync` checks them against the turn. There are no file bytes,
   no uploads, and no `outputs/` folder.
 - **Rich output §2 brings (a prerequisite, not repeated here):**
   - `share_file(path, title?)` from `outputs/`;
@@ -138,7 +138,6 @@ the shelf. Over a limit, the save fails and says which limit.
 Visibility uses the existing model, with no new rule:
 - **"Everyone in the org":** scope `org:<id>`.
 - **"Only these people":** scope `person:<saver>` with `SharedWith`.
-- **Guests** see an item only if it's marked guest-visible, and that's off by default.
 - **Tags** on the source (`employer`, `health` and so on) carry over and can't be dropped when saving.
   Org tag policy still applies.
 
@@ -206,11 +205,10 @@ Two tools join the default set:
 
 - **`artifacts_search(query, kind?)`:** returns up to 10 items as id, title, note, saver, date, versions,
   recipe file names. It only returns items that **everyone in the turn's audience** may see, through the
-  conversation reader's audience check. In a shared room with a guest, the guest-hidden items don't exist
-  for the agent. This is read-only and needs no approval.
+  conversation reader's audience check. This is read-only and needs no approval.
 - **`artifact_open(id, version?)`:** copies the version's file and recipe into the workspace at
   `saved/<slug>/`, and answers with the paths. It re-checks visibility for this turn. It's a workspace
-  change, so the existing workspace guard applies (guests can't), and undo removes it.
+  change, so the existing workspace guard applies, and undo removes it.
 
 Anything attached to a message (from the panel or from "Make another like this") arrives the same way, as
 an input part copied into the workspace.
@@ -236,8 +234,6 @@ These are the tests that can fail on the bug they're named for:
 
 - **The panel's list:** a file part whose visibility excludes the viewer isn't in the list or the count.
   Mutation: drop the `CanSee` filter, and the test goes red.
-- **`artifacts_search` with a guest present:** an item not marked guest-visible isn't returned. Mutation:
-  check the speaker instead of the audience, and it goes red.
 - **"Came from":** when the viewer isn't in the source room, there is no room or thread name anywhere in
   the response (the admin-page lesson from M1c-1).
 - **Widening:** saving a `person:X` file to the org fails for anyone but X, with the existing
@@ -279,17 +275,14 @@ These are the tests that can fail on the bug they're named for:
    - Uploads are later work. They'll appear in the panel when they exist.
 4. **"Only these people" is a frozen list.** "Everyone in room Y" means the members of Y at save time,
    written into `SharedWith`. People who join Y later don't gain access. The save sheet lists the names.
-   - **When a saver leaves the org or becomes a guest,** their items stay. Admins see each one on an
+   - **When a saver leaves the org,** their items stay. Admins see each one on an
      admin list, using the M1c-1 pattern: a random handle, and "Hidden" when the admin can't see it. Admins
      can remove it without seeing it. Nobody can widen it.
 5. **Widening a room's file** (*Jeff*): any current member of the room may, with the warning. See §2.
 6. **Remove stops the shelf serving it,** and that's all. Copies already sent to other chats or copied
    into workspaces are separate artifacts and stay. The confirm dialog says: "Copies already sent to chats
    stay there."
-7. **Guests** may see the panel and download what they can see. Attach, "Make another like this" and
-   `artifact_open` need the workspace, so guests don't get them, and the buttons are hidden. Guests can't
-   save or send.
-8. **Offer cards in a shared room:** whoever clicks Save becomes the saver, and the saver is checked against the
+7. **Offer cards in a shared room:** whoever clicks Save becomes the saver, and the saver is checked against the
    widening rules. The first save closes the card for everyone, idempotently on the offer id. A second
    click is told "Already saved by …", or "Already saved" if the clicker can't see the saver.
 

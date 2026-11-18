@@ -3,9 +3,10 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import PeoplePage from '@/features/admin/pages/PeoplePage.vue'
 import { useChat } from '@/features/chat/store'
+import { SelectItem } from '@/shared/ui/select'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
-type Person = { id: string; displayName: string; role: 'Admin' | 'Member' | 'Guest' }
+type Person = { id: string; displayName: string; role: 'Admin' | 'Member' }
 
 const gardener: Person = { id: 'p1', displayName: 'The gardener', role: 'Admin' }
 const reader: Person = { id: 'p2', displayName: 'The reader', role: 'Member' }
@@ -37,6 +38,15 @@ describe('PeoplePage', () => {
     expect(wrapper.text()).toContain('Can add people, agents and rooms.')
     expect(wrapper.text()).toContain('The reader')
     expect(wrapper.text()).toContain('A full part of the organization.')
+  })
+
+  it('the_role_choices_are_member_and_admin', async () => {
+    const { wrapper } = await mountPage([gardener])
+
+    // The page's one pick list, the role. Its choices are drawn while it is closed too (so the picked one can be named).
+    const choices = wrapper.findAllComponents(SelectItem)
+    expect(choices.map((c) => c.text())).toEqual(['Member', 'Admin'])
+    expect(choices.map((c) => c.props('value'))).toEqual(['Member', 'Admin'])
   })
 
   it('adding_a_person_shows_their_invite_link_and_refreshes_the_list', async () => {

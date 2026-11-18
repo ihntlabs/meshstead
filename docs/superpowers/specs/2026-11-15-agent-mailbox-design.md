@@ -28,7 +28,7 @@ person as speaker). **It needs its own design review after these fixes and befor
 | R3-I20 open mode closed off in four places | Applied (§7) | Four more constraints |
 | R3-I21 gates; spike S2 | Applied (§8) | C8 gates; S2 captures real headers |
 | R3-I22 seven tests that can't fail | Applied (§9) | Rewritten |
-| m-8 to m-13 | Applied | Keeper does the connect; no guest keepers; reverse refusal; Run once has no card-free reply; more loop headers; resync |
+| m-8 to m-13 | Applied | Keeper does the connect; reverse refusal; Run once has no card-free reply; more loop headers; resync |
 | A design review of this spec | **Open** | Before C8 |
 
 ## Principles (from the core spec)
@@ -46,7 +46,7 @@ authentication; loop and auto-reply protection; rate limits on sends to third pa
 - An agent mailbox is a `Connection` owned by **one person, its keeper**, bound to one agent (`AgentMailbox`).
   The agent definition still holds no credential.
 - **An admin creates the mailbox shell** (Admin → Agents → <agent> → Mailbox, step-up) and names the keeper,
-  a member with a login, never a guest. **The keeper performs the connect** (the guided path of core §3g,
+  a member with a login. **The keeper performs the connect** (the guided path of core §3g,
   OAuth or app password, for a **dedicated** account; capabilities `mail.read`, `mail.organize`,
   `mail.send`) (m-8).
 - An account whose address or `sub` matches any member's own connection is refused, and so is the reverse: a

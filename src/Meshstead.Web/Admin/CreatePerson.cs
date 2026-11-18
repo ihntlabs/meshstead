@@ -18,7 +18,8 @@ public static class CreatePersonEndpoint
     {
         if (Names.Invalid(cmd.DisplayName))
             return new ProblemDetails { Status = 400, Title = "A display name is required (up to 100 characters)." };
-        if (!Enum.IsDefined(cmd.Role))
+        // The roles a person can be added with, named: anything else, an undefined number or the guest role being removed, is unknown.
+        if (cmd.Role is not (OrgRole.Admin or OrgRole.Member))
             return new ProblemDetails { Status = 400, Title = "Unknown role." };
         return WolverineContinue.NoProblems;
     }
