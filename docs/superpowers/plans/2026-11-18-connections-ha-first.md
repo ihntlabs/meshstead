@@ -34,8 +34,8 @@ the entity allow/deny list (H2), the starter skill (K1) and Admin → Network (N
   the addresses it resolved to when it was allowed. In Milestone H an entry is written only by the connect card, in the same commit
   as the connection, when the person connecting is an admin (Jeff's install: one tap), with one audit row. The connector floor
   (merged in PR #101) still refuses loopback, link-local, metadata, the compose subnets and **the machine Meshstead runs on, on every
-  port**, for listed entries too. Making that machine listable at a non-Meshstead port is Milestone D's (D3), unless the open
-  question says Jeff's HA is on APPSVR2.
+  port**, for listed entries too. Making that machine listable at a non-Meshstead port is Milestone D's (D3), needed only if a Home Assistant ever runs on
+  the Meshstead host (Jeff's runs on a separate LAN machine, Taken 14).
 - **One transport.** The singleton connection handler's `ConnectCallback` reads the request's approved destination (set by the
   signing handler, only for an origin `ConnectionAccess` found listed) and lets exactly that `host:port` through the private-address
   check, never through the floor. HTTP/1.1 only, connections not reused, so every request's connect is checked. `web_fetch` keeps
@@ -46,9 +46,11 @@ the entity allow/deny list (H2), the starter skill (K1) and Admin → Network (N
   them, `ha_list_entities`, `ha_get_state`, `ha_list_services`, `ha_call_service`, over HA's REST API. It holds what only code can:
   the token handling (through the core) and deterministic guards:
   - **Blocked domains** (code execution on the HA host, or requests it makes for the call) are refused outright (H1).
-  - **Sensitive calls ask once** on the existing card, and "Always allow" quiets them: locks, alarms, garage and door covers,
-    valves, `homeassistant.stop`, `mqtt`, `conversation`, `script`, `automation`, and the generic `homeassistant` services on a
-    target the plugin can't enumerate (H1).
+  - **Sensitive calls are a hybrid** (Taken 13) on the existing card. **Every time** (the card offers only "Allow this time"; no
+    standing key): `lock`, `alarm_control_panel`, `camera`, and garage, door and gate covers (or a cover whose class can't be read).
+    **Once** (the card offers "Allow this time" and "Always allow {domain}", which quiets that domain): `valve`, every other cover,
+    `homeassistant.stop`, `mqtt`, `conversation`, `script`, `automation`, and the generic `homeassistant` services on a target the
+    plugin can't enumerate (H1).
   - **A per-connection entity allow/deny list**, a plain setting the owner edits on My connections (H2, right after the first
     speak).
   - Everything else runs with no card.
@@ -109,33 +111,50 @@ says about friction (BOUNDARY).
 3. **A connection's client is bound to recorded origins.** `http` is allowed only for an internal destination; credentials go only
    to the recorded origin; the connect card adds the destination when the origin is internal.
 4. **The Home Assistant plugin:** kind with base URL + long-lived access token (masked field on the `ask_for_secret` card); the four
-   Hermes-named tools (Taken 9); no card for ordinary services; a card on the first use of each sensitive domain, quieted by
-   "Always allow"; an owner's own job runs may use it.
+   Hermes-named tools (Taken 9); no card for ordinary services; sensitive calls by the hybrid rule (Taken 13: a card every time for the
+   physical-security domains, once for the rest, quieted by "Always allow"); an owner's own job runs may use it.
 5. **The platform-prompt line** "Plugins and scheduled tasks don't exist yet…" (`PlatformPrompt.cs:130`) is fixed by a separate
    small change already under way. This plan depends on it landing before the milestone deploy; it does not edit it.
 6. **Floors that stay:** secrets never in queries, URLs, logs or transcripts; tokens never in the workspace environment or the
    model's context; held secrets scrubbed from arguments, results and model inputs; privacy and tag scoping between people.
 7. **Jeff's Home Assistant is on his LAN** (a private address such as `10.0.0.x:8123`). Internal destinations (D1) are on the
-   first milestone's critical path.
+   first milestone's critical path. **Answered (Jeff, 2026-11-18): it runs on a separate LAN machine, not on APPSVR2** (Taken 14).
 8. **Plugin and skill, both** (Jeff): the plugin is the connection kind, the typed tools, the host-side token handling and the
    deterministic guards; the skill is know-how the agent writes and refines. A bundled starter skill ships with the plugin.
 9. **Hermes alignment:** the tool names `ha_list_entities`, `ha_get_state`, `ha_list_services`, `ha_call_service`, and Hermes's two
    floors (blocked domains in H1; the entity allow/deny list in H2) beside our first-use card.
 10. **HA's MCP server is later**, and this plan must not box it out (see "Later tasks").
-11. **Answers recorded** (coordinator, under Jeff's delegated rules, 2026-11-18): **locks ask once, with no default deny** (a pre-set
+11. **Answers recorded** (coordinator, under Jeff's delegated rules, 2026-11-18): ~~**locks ask once**~~ (superseded by Taken 13: locks ask every time), **with no default deny** (a pre-set
     `lock.*` deny is a handicap the owner would have to find and remove); **one connection per person** (floor 3; an org connection
     is a new concept, not here); **keep the address pin for Milestone H** (Decided 2).
 12. **Up to four concurrent implementation streams** (coordinator, 2026-11-18): every .NET test runs on APPSVR2 through
     `remote-test.sh` and every web test through `remote-web.sh`; nothing heavy runs on the laptop.
+13. **Sensitive calls are a hybrid** (Jeff, 2026-11-18: "I'm good with hybrid"). Physical-security domains ask every time, with no
+    standing key; the rest ask once and "Always allow" quiets them; code-running services are blocked. It supersedes "Ask once" for
+    every sensitive domain and the earlier "all covers" simplification (the `device_class` rule returns, only to choose between every
+    time and once for covers). The detail is Decided 1. Jules's prompt asks every time for lock/open/arm/camera; Meshstead matches
+    that for the physical-security domains in code (`memory/reference-jules-ha-policy.md`).
+14. **Home Assistant runs on a separate LAN machine, not on APPSVR2** (Jeff, 2026-11-18). The open question is answered. D3 (the
+    port-aware floor, `OwnPorts` + 22) stays deferred: it is needed only if a Home Assistant ever runs on the Meshstead host.
+    `MESHSTEAD_OWN_PORTS` is not needed for the first milestone.
+15. **Job yolo takes no passkey** (Jeff, 2026-11-18: "Yolo no passkey"). It replaces the 2026-11-16 decision that jobs keep the
+    step-up; amendments A-1 to A-4 record it as decided.
 
 ## Decided in this plan (defaults; the owner can override)
 
-1. **Sensitive calls ask once** (the existing card, "Always allow" per standing domain, no `TurnKey`). A call is sensitive, keyed as
-   shown, when:
-   - its service domain is `lock` or `alarm_control_panel`, or any entity it names is in one of those domains (so
-     `homeassistant.turn_off` on `lock.front` asks too, keyed `lock`);
+1. **Sensitive calls are a hybrid** (Jeff's ruling, 2026-11-18: "I'm good with hybrid"; Taken 13; it replaces "Ask once" for every
+   sensitive domain). A call is classified by what it names. Where one call matches both rules, the stricter wins.
+   **Asks every time.** The card offers only "Allow this time": no `StandingKey`, no `StandingLabel`, no `TurnKey`, so no standing
+   approval can cover the call and a prompt-injected call can never ride a remembered approval. In a job run it is refused at once, as
+   every call that needs a card is. A call is every-time when:
+   - its service domain is `lock`, `alarm_control_panel` or `camera` (every `camera` service: images, streams, snapshots, recording,
+     configuration), or any entity it names is in one of those domains (so `homeassistant.turn_off` on `lock.front` asks every time);
    - its service domain is `cover`, or it names a `cover.*` entity, and any named cover's `device_class` (one state read before the
-     card) is `garage`, `door` or `gate`, or can't be read, or the call names no cover: keyed `cover`. Blinds and shades don't ask;
+     card) is `garage`, `door` or `gate`, or can't be read, or the call names no cover.
+   **Asks once.** The card offers "Allow this time" and "Always allow {domain}"; "Always allow" is a standing approval keyed to the
+   connection and domain, and quiets that domain (no `TurnKey`). A call is once when:
+   - it is a `cover` call and every named cover has a readable `device_class` other than `garage`, `door` and `gate` (blinds,
+     curtains, shutters): keyed `cover`. The `device_class` rule only chooses between every time and once;
    - its service domain is `valve` (a water main is physical): keyed `valve`;
    - it is `homeassistant.stop` (HA stays down until someone starts it): keyed `homeassistant`. `homeassistant.restart` does not ask
      (HA comes back by itself: recoverable);
@@ -147,12 +166,15 @@ says about friction (BOUNDARY).
      `floor_id` or `label_id` target, `entity_id: all`, or no named entity: keyed `homeassistant`. *Why this rule:* it is the simplest
      correct one. Resolving what an area or label holds needs HA's websocket or template API (the REST API doesn't say), and refusing
      broad targets would be a handicap. A domain-specific service on a broad target (`light.turn_on` on an area) can only touch its own
-     domain, and `lock.*`, `cover.*` and the rest above already ask by domain.
+     domain, and the every-time and once rules above already ask by domain.
+   **Blocked outright (code execution only, never a card):** `shell_command`, `command_line`, `python_script`, `pyscript`, `hassio`,
+   `rest_command`, `downloader`, `debugpy` (H1).
 
-   Everything else (lights, media players, `tts`, notify, climate, scenes) runs with no card. *Why:* physical or hard to undo, or able
-   to do anything, so "ask once"; the rest the owner can recover from (guardrail test 1). *Accepted gap:* `scene.turn_on` can set a
-   lock's stored state; the entity deny list (H2) can deny `scene.*`. The card is a seatbelt against accidents, not an adversary
-   boundary.
+   Everything else (lights, media players, `tts`, notify, climate, scenes) runs with no card. *Why:* physical security (a lock, an
+   alarm, a camera, a garage door) is not recoverable by undo and the harm lands in the house, so each call asks and nothing remembered
+   can answer for it; the once domains can do a lot but the owner can recover, so one "Always allow" is the guardrail; the rest the
+   owner can recover from (guardrail test 1). *Accepted gap:* `scene.turn_on` can set a lock's stored state; the entity deny list (H2)
+   can deny `scene.*`. The card is a seatbelt against accidents, not an adversary boundary.
 2. **An entry pins the addresses its host resolved to when it was allowed** (egress §2). A literal IP pins itself. A name whose answer
    changes is refused with its own sentence until reconnected (MUST 3). Kept for Milestone H (Taken 11); revisit with D2 (re-pin on an
    admin's tap, without a new token). The card's help says to use the IP address.
@@ -165,8 +187,8 @@ says about friction (BOUNDARY).
 6. **The machine Meshstead runs on is not listable in Milestone H.** The merged floor refuses its addresses on every port, listed or
    not, and D1 adds no exception. In Milestone H an entry is written only after an admin typed the address and the service there
    answered as Home Assistant with that token, so Meshstead's own ports are not listable by this path anyway. The port-aware rule
-   (`OwnPorts` + 22) is task **D3** in Milestone D; it is pulled into D1 only if the open question says Jeff's HA is on APPSVR2. When
-   built: `OwnPorts` unset → the host machine is not listable; no other fallback (APPSVR2's published web port is **8780**, its
+   (`OwnPorts` + 22) is task **D3** in Milestone D; it stays deferred: Jeff's HA is a separate LAN machine (Taken 14), so it is needed only if a Home Assistant ever runs on the
+   Meshstead host. When built: `OwnPorts` unset → the host machine is not listable; no other fallback (APPSVR2's published web port is **8780**, its
    container port 8080; the installer writes the set).
 7. **Outside content:** `ha_list_entities` is **not** marked: its lines are id, state and friendly name, each flattened to one line and
    cut at 120 characters, so nothing in it can carry a paragraph of instructions, and a list read leaves no skill card or `job_manage`
@@ -287,7 +309,7 @@ and re-run every **(S)** row. Green CI is not review (there is no CI; tests run 
 lane 1  (critical path)   T1 ──► T2 ──► T4 ──► T5 ──► T7 ──► [deploy + live check]
 lane 2                    D1 ──────────► T3 (after T2) ──► H1 (after T4, R12)
 lane 3                    R12 ─► T6 (after T2) ─► N1 (after D1)
-lane 4  (off the path)    K1 (after H1) ─► H2 (after H1, T7) ─► D3 only if the open question says APPSVR2
+lane 4  (off the path)    K1 (after H1) ─► H2 (after H1, T7)   (D3 deferred, Taken 14)
 ```
 
 | Task | Needs | Lane | Gate for the live check? |
@@ -305,7 +327,7 @@ lane 4  (off the path)    K1 (after H1) ─► H2 (after H1, T7) ─► D3 only 
 | N1 | D1 | 3 | **no** (recommended in the same deploy: the off switch) |
 | K1 | H1 | 4 | **no** |
 | H2 | H1, T7 | 4 | **no** (the first named task after the first speak) |
-| D3 | D1 | 4 | **no** (Milestone D; pulled into D1 only if HA is on APPSVR2) |
+| D3 | D1 | 4 | **no** (Milestone D; deferred: HA is on a separate LAN machine, Taken 14) |
 
 **Shared files** (merge in lane order; a parallel task rebases on the one that merged first):
 - `src/Meshstead.Tools/ToolsServices.cs`: T2 (store, `ConnectionSecrets`, `SecretKey`), T3 (`AddMeshsteadPlugin`), D1
@@ -708,16 +730,20 @@ reach now" sentence; other failures → the unreachable sentence, never the resp
   1. `Blocked(domain)`: true for exactly `shell_command`, `command_line`, `python_script`, `pyscript`, `hassio`, `rest_command`,
      `downloader`, `debugpy` (Decided 9). Refused with the blocked sentence in `ApprovalNeededAsync` (`Fails`), which runs in every
      mode, before any card, rule or yolo is consulted.
-  2. `Sensitive(call, coverClasses)` (Decided 1): returns the standing domain or null. For a cover, `ApprovalNeededAsync` first reads
-     each named `cover.*` entity's state (`device_class`).
+  2. `Sensitive(call, coverClasses)` (Decided 1): returns `EveryTime`, `Once(standingDomain)` or null (the stricter when a call matches
+     both). For a cover, `ApprovalNeededAsync` first reads each named `cover.*` entity's state (`device_class`): `garage`, `door`,
+     `gate`, unreadable, or no cover named → `EveryTime`; any other readable class → `Once("cover")`.
 - **`ApprovalNeededAsync`:** order is arguments → blocked → sensitive (H2 inserts the entity list between them). Not sensitive → null
-  (no card). Sensitive → `new ApprovalNeed(HaCard.Reason(account, origin, domain, service, body), Scope.Person(ctx.Speaker)) {
+  (no card). `Once` → `new ApprovalNeed(HaCard.Reason(account, origin, domain, service, body), Scope.Person(ctx.Speaker)) {
   StandingKey = HaCard.StandingKey(origin, standingDomain), StandingLabel = HaCard.StandingLabel(origin, standingDomain) }`, **no
-  `TurnKey`**. The account and origin come from `ForSpeakerAsync` (no connection → `Fails(use.Refusal)`). R12 binds the key, so a card
-  made under one HA origin is refused after a reconnect to another.
+  `TurnKey`**. `EveryTime` → the same need with **no `StandingKey`, `StandingLabel` or `TurnKey`**: the card offers only "Allow this
+  time", and no Always-allow rule or standing approval can match it (`ExecuteToolHandler.KeyOf` returns null for a null key). The account and origin come from `ForSpeakerAsync` (no connection → `Fails(use.Refusal)`). R12 binds the key, so a once card
+  made under one HA origin is refused after a reconnect to another. *Open for H1's brief:* R12 binds only a non-null key, so an
+  every-time card has nothing to bind; decide how it is tied to the origin its reason shows (for example, compare the origin at run
+  with the one the card named) and add a row for it.
 - `static class HaCard` (pure): `Reason` → `Use {domain}.{service} on your Home Assistant ({account}, {origin}) with:` then the body as
   indented JSON, whole (or `(no data)`); `StandingKey` → `ha-domain:{origin}|{standingDomain}`; `StandingLabel` → `Use {standingDomain}
-  services on your Home Assistant at {origin} without asking first`.
+  services on your Home Assistant at {origin} without asking first` (both only for a once call).
 - Descriptions (Copy).
 
 **Tests (Given/When/Then; Bobcat specs where `docs/testing.md` has landed, through a turn with `FakeChatClient` and FakeHa):**
@@ -730,18 +756,29 @@ reach now" sentence; other failures → the unreachable sentence, never the resp
   `a_service_error_is_reported_as_an_error` (500 → its sentence, not the retry sentence).
 - **(S)** theory `a_blocked_domain_is_refused_with_no_card_and_no_request` (the eight; Always-allow rules and yolo seeded for the
   speaker change nothing). Control: `light.turn_on` is sent. `blocked_domains_are_left_out_of_the_services_list`.
-- **(S)** `the_first_lock_call_asks_and_always_allow_quiets_it` (When `lock.unlock` is called; Then a card whose reason holds the whole
-  body and whose `StandingKey` is `ha-domain:http://10.0.0.20:8123|lock`, no `TurnKey`; When Always allow; Then it ran; When
-  `lock.lock` next; Then no card). Control: `light.turn_on` never asks.
-- **(S)** theory `a_lock_named_through_another_domain_still_asks` (`homeassistant.turn_off` on `lock.front`; `group.set` with
-  `add_entities: ["lock.front"]`; `scene.apply` with `entities: {"lock.front": "unlocked"}` → the `lock` card).
-- **(S)** theory `a_broad_generic_call_asks` (`homeassistant.turn_off`, `turn_on` and `toggle` with `area_id`, `device_id`, `label_id`,
-  `entity_id: all`, or no entity → card keyed `homeassistant`); control: `light.turn_on` with `area_id` → no card.
-- theory `each_sensitive_domain_asks` (`alarm_control_panel`, `valve`, `mqtt`, `conversation`, `script`, `automation`,
-  `homeassistant.stop`); `homeassistant_restart_does_not_ask`.
-- theory `a_garage_or_door_cover_asks_and_a_blind_does_not` (`device_class` `garage`, `door`, `gate`, missing, state read failing, no
-  named cover → card keyed `cover`; `shade`, `blind` → no card). `a_card_for_one_domain_does_not_cover_another`.
-- **(S)** `a_card_made_under_one_home_assistant_is_refused_after_reconnecting_another` (once and always: card under origin A, the
+- **(S)** `a_lock_call_asks_every_time_with_only_allow_this_time` (When `lock.unlock` is called; Then a card whose reason holds the
+  whole body, with `StandingKey`, `StandingLabel` and `TurnKey` all null; When allowed this time; Then it ran; When `lock.lock` next;
+  Then a card again). Control: `light.turn_on` never asks.
+- **(S)** theory `an_every_time_call_is_refused_when_a_standing_approval_exists_for_its_domain` (Given an Always-allow rule seeded for
+  the speaker keyed `ha-domain:http://10.0.0.20:8123|{lock, alarm_control_panel, camera, cover}`, and for `homeassistant`; When
+  `lock.unlock`, `alarm_control_panel.alarm_disarm`, `camera.snapshot`, `cover.open_cover` on a `garage` cover; Then the rule does not
+  run the call: a card is raised in a chat, and in a job run the call is refused at once, with no card; FakeHa saw no POST). Control:
+  the same seeded rule for `script` runs `script.turn_on` with no card.
+- **(S)** theory `each_every_time_domain_asks_every_time` (`lock`, `alarm_control_panel`, `camera.snapshot`, `camera.play_stream`,
+  `camera.record`, `camera.turn_on`; a `homeassistant.turn_off` that names a lock and a light → every time, the stricter rule).
+- **(S)** `an_once_call_asks_first_and_always_allow_quiets_it` (When `script.turn_on` is called; Then a card whose reason holds the
+  whole body and whose `StandingKey` is `ha-domain:http://10.0.0.20:8123|script`, no `TurnKey`; When Always allow; Then it ran; When
+  `script.turn_off` next; Then no card). Control: `light.turn_on` never asks.
+- **(S)** theory `a_lock_named_through_another_domain_still_asks_every_time` (`homeassistant.turn_off` on `lock.front`; `group.set` with
+  `add_entities: ["lock.front"]`; `scene.apply` with `entities: {"lock.front": "unlocked"}` → a card with no standing key).
+- **(S)** theory `a_broad_generic_call_asks_once` (`homeassistant.turn_off`, `turn_on` and `toggle` with `area_id`, `device_id`,
+  `label_id`, `entity_id: all`, or no entity → card keyed `homeassistant`); control: `light.turn_on` with `area_id` → no card.
+- theory `each_once_domain_asks_once` (`valve`, `mqtt`, `conversation`, `script`, `automation`, `homeassistant.stop` → card keyed by
+  its domain); `homeassistant_restart_does_not_ask`.
+- theory `a_garage_door_or_gate_cover_asks_every_time_and_another_cover_asks_once` (`device_class` `garage`, `door`, `gate`, missing,
+  state read failing, no named cover → a card with no standing key; `shade`, `blind`, `curtain`, `shutter` → card keyed `cover`; a call
+  naming a garage and a blind → every time). `a_card_for_one_domain_does_not_cover_another`.
+- **(S)** `a_card_made_under_one_home_assistant_is_refused_after_reconnecting_another` (a once-domain card, allowed once and always: card under origin A, the
   connection replaced by origin B before the grant → refused with R12's sentence, FakeHa saw no POST).
 - `the_tools_take_no_account_or_address_argument` (no schema property matching `(?i)account|owner|person|connection|user|url|address|host`,
   `additionalProperties` false); `an_undeclared_argument_fails`; theory `a_bad_name_fails_before_any_request` (`Lock`, `lock/../x`,
@@ -756,8 +793,10 @@ reach now" sentence; other failures → the unreachable sentence, never the resp
 `ha_list_entities` outside → `listing_entities_does_not_mark_the_turn` red **(S)**; skip `FromOutside` on `return_response` → its row
 red **(S)**; map 500 to the retry sentence → its row red; read only the top-level `entity_id` in `HaTargets` → the `group.set` and
 `scene.apply` rows red **(S)**; skip `Broad` → `a_broad_generic_call_asks` red **(S)**; judge sensitivity by the service domain only →
-`a_lock_named_through_another_domain…` red **(S)**; treat every cover as a blind → the `garage` row red; treat a failed state read as "not
-a garage" → its row red **(S)**; key on the domain alone (no origin) → the reconnect theory red (through R12) **(S)**; set a `TurnKey` →
+`a_lock_named_through_another_domain…` red **(S)**; give an every-time call a `StandingKey` (so "Always allow" is offered and a standing
+approval can match) → the no-standing-key assertion and `an_every_time_call_is_refused_when_a_standing_approval_exists…` red **(S)**;
+move `camera` to once → its `camera` rows red **(S)**; treat every cover as a blind → the `garage` row red; treat every cover as every
+time → the `shade` row red; treat a failed state read as "not a garage" → its row red **(S)**; key on the domain alone (no origin) → the reconnect theory red (through R12) **(S)**; set a `TurnKey` →
 the no-`TurnKey` assertion red; cut the body on the card → the whole-body assertion red **(S)**; accept undeclared properties →
 `an_undeclared_argument_fails` red; skip the name check → the `lock/../x` row red **(S)**; skip `HaText.Flat` on `friendly_name` → the
 forge row red; `ToolEffect.Read` for the call → `a_call_delivered_twice_runs_once` red; scope `Room` → the owner's-alone row red **(S)**;
@@ -766,7 +805,7 @@ card and run, and a test for it could not fail; review 1 MUST 12.)
 
 - [ ] **Step 6: The live check on APPSVR2 (Jeff, after the deploy).**
   1. Before the deploy: `MESHSTEAD_HOST_ADDRESSES` set (P0 is merged); release-1's "Before the first deploy" items 1-3 (provider keys
-     checked, `keys.sh init`, `readable`). (`MESHSTEAD_OWN_PORTS`, with APPSVR2's published web port **8780**, only if D3 is pulled in.)
+     checked, `keys.sh init`, `readable`). (`MESHSTEAD_OWN_PORTS` is not needed: Home Assistant is a separate LAN machine, Taken 14.)
   2. In Home Assistant: Profile → Security → Long-lived access tokens → Create token.
   3. Private chat: paste the token as a message → refused with the paste sentence. "Connect my Home Assistant." → the card with Address
      and token → `http://<HA's IP>:8123` and the token → Connect. **See:** `Home Assistant is connected. This agent doesn't have the Home
@@ -774,8 +813,9 @@ card and run, and a test for it could not fail; review 1 MUST 12.)
   4. Admin → Agents: tick `ha_list_entities`, `ha_get_state`, `ha_list_services`, `ha_call_service` on the agent.
   5. **"Say something funny on the kitchen speaker."** **See:** no card; the agent lists the `media_player` and `tts` entities, calls
      `tts.speak`, and the speaker talks. **That is the milestone.**
-  6. If a lock, garage door or alarm exists: ask for it → a card with the whole call; Always allow → the next ask has no card; Settings
-     → Always allowed lists it. Ask for `shell_command.anything` → the blocked sentence.
+  6. If a lock, garage door, alarm or camera exists: ask for it → a card with the whole call and only "Allow this time"; ask again → a
+     card again. If a blind or a script exists: ask for it → a card with "Allow this time" and "Always allow"; Always allow → the next ask has no
+     card; Settings → Always allowed lists it. Ask for `shell_command.anything` → the blocked sentence.
   7. The token check (release-1 Task 8 Step 6 item 8, with this token): `pg_dump`, `docker compose logs core` and the backups → `0`.
   8. After N1, K1 and H2 deploy (not gates): Admin → Network lists the entry and Remove makes the next HA ask say "may not reach";
      "remember which speaker is the kitchen one" adds it to the skill's house section with no card (the list read leaves no mark);
@@ -830,8 +870,9 @@ these deltas:
     service `speak`, `entity_id` the TTS entity, data `media_player_entity_id` and `message`. If no `tts` entity exists, check
     `ha_list_services` for `tts` and use the service it lists (an older setup has `google_translate_say` with the speaker as
     `entity_id`). Keep it short; don't change the volume unless asked.
-  - *Asking first:* locks, alarms, garage and door covers, scripts, automations and a few more ask the person once; some services are
-    refused by Meshstead, and some entities may be off limits by the owner's setting: say so plainly and don't look for another way to
+  - *Asking first:* locks, alarms, cameras and garage, door and gate covers ask the person every time, with no "always allow"; valves,
+    other covers (blinds, curtains), scripts, automations, `mqtt`, `conversation` and a few more ask the first time, and the person can
+    choose "Always allow"; some services are refused by Meshstead, and some entities may be off limits by the owner's setting: say so plainly and don't look for another way to
     the same effect.
   - *This home* (a section the agent fills in and refines): which speaker is where, which TTS entity works, names people use for rooms
     and devices. Never put a token, password or address with credentials here.
@@ -901,8 +942,8 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
   `ConnectListedAsync` call it; `Meshstead__Egress__OwnPorts: ${MESHSTEAD_OWN_PORTS:-}` in compose and a README line (APPSVR2: 8780, 8091,
   and any published Postgres or sandbox port); N1's host-machine line. Tests: **(S)** `the_host_machine_is_listable_only_at_a_port_that_is_not_meshsteads`
   (OwnPorts {8780, 8091}: 8123 listable; 22, 8780, 8091 not; unset → not listable at all; loopback, metadata and compose subnets never);
-  mutations: drop the port test → the 22 row red; treat unset as empty → the unset row red. **Pulled into D1 before D1 is briefed if the
-  open question answers "APPSVR2".**
+  mutations: drop the port test → the 22 row red; treat unset as empty → the unset row red. **Deferred (Taken 14: Home Assistant is a separate LAN
+  machine); needed only if a Home Assistant ever runs on the Meshstead host.**
 - **Home Assistant's MCP server (`mcp_server`, `/api/mcp`), not built, not boxed out.** The typed plugin stays the first milestone: it
   holds the deterministic guards, and the MCP server's "Device control" set reaches only entities exposed to Assist (an HA-side allow list
   worth using later). What an MCP client needs here, so nothing in this plan forecloses it:
@@ -946,23 +987,25 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
 | `ha_list_entities` description | Lists things in your Home Assistant with their state: filter by domain (such as light, media_player or tts), by words in the id or name, or give exact entity ids. One line each: id, state and name. |
 | `ha_get_state` description | Reads one entity of your Home Assistant by its id: its state, when it last changed, and its attributes. |
 | `ha_list_services` description | Lists the services your Home Assistant offers: with no domain, every domain and its services; with a domain, what each service does and the fields it takes. |
-| `ha_call_service` description | Calls a service in your Home Assistant, such as light.turn_on or tts.speak, on an entity_id with its data (the fields ha_list_services lists). Locks, alarms, garage or door covers, scripts and automations ask the person first; services that run code are refused. |
+| `ha_call_service` description | Calls a service in your Home Assistant, such as light.turn_on or tts.speak, on an entity_id with its data (the fields ha_list_services lists). Locks, alarms, cameras and garage, door or gate covers ask the person every time; other covers, valves, scripts and automations ask the first time; services that run code are refused. |
 | HA tool failures | Home Assistant refused the saved token. Call ask_for_secret with service "home_assistant" to connect it again. · Home Assistant couldn't be reached just now at {origin}. Try again in a moment. · Home Assistant reported an error running {domain}.{service}. · Home Assistant has no entity {entity_id}. · Home Assistant has no service {domain}.{service}. Call ha_list_services to see what it has. · Home Assistant refused {domain}.{service}: {message}. · {tool} takes {declared properties, ", "}. · {field} must be a Home Assistant name: lower-case letters, digits and underscores. · data is too long (at most 16,000 characters). |
 | HA blocked refusal | Meshstead doesn't call {domain} services: they can run code on the Home Assistant machine or make it fetch from other machines. |
 | HA entity-list refusals (H2) | {entity_id} is off limits by this connection's settings. · With an entity list set, a call must name its entities: an area, device, floor or label target, or "all", can't be checked. · With an entity list set, a call must name the entities it acts on. |
 | My connections, settings (H2) | `Allowed entities` · help `Only these may be listed, read or used. One per line: an entity id or a pattern with *, such as light.*. Empty means all.` · `Denied entities` · help `Never listed, read or used, even if allowed. One per line, such as lock.*.` · button `Settings` · saved `Saved.` · 400 `{label}: at most {n} lines of {m} characters.` |
 | Starter skill description (K1) | If you have the ha_* tools: find devices, make a speaker talk, and note this home's names. |
 | HA results | {entity_id} · {state} · {friendly_name} · {n} more · Called {domain}.{service}. Changed: {…}. · Nothing reported a change. |
-| Sensitive card, reason | Use {domain}.{service} on your Home Assistant ({account}, {origin}) with: {data} |
-| Sensitive card, Always allow label | Use {domain} services on your Home Assistant at {origin} without asking first |
+| Sensitive card, reason (both variants) | Use {domain}.{service} on your Home Assistant ({account}, {origin}) with: {data} |
+| Card variant 1, every time (`lock`, `alarm_control_panel`, `camera`, garage, door or gate cover) | Buttons: `Allow this time` · `Don't allow`. No Always-allow button. Line: `This kind of call always asks first.` |
+| Card variant 2, once (`valve`, other covers, `mqtt`, `conversation`, `script`, `automation`, broad `homeassistant`) | Buttons: `Allow this time` · `Don't allow` · `Always allow {domain}`. Always allow label: `Use {domain} services on your Home Assistant at {origin} without asking first` |
+| Card button note | Today's card reads `Approve once` for the first button (`ApprovalCard.vue`); H1's brief says whether it is renamed to `Allow this time` for these cards or everywhere. |
 | Admin → Network (N1) | Title `Network` · intro `Addresses on your local network that Meshstead may reach. Each was allowed by an admin, when connecting something there.` · empty `None yet. Connecting something on your network adds its address here.` · Remove confirm `Remove {host}:{port}? Connections that use it stop working until an admin connects them again.` · Remove failed `It could not be removed.` · (D3) host-machine line `This is the machine Meshstead runs on.` |
-| README / compose (D3) | `MESHSTEAD_OWN_PORTS`: Meshstead's own ports on this machine (the published web port, 8091, and Postgres and the sandbox if published). Agents never reach them, even at a listed address. 22 is always included. |
+| README / compose (D3, deferred) | `MESHSTEAD_OWN_PORTS`: Meshstead's own ports on this machine (the published web port, 8091, and Postgres and the sandbox if published). Agents never reach them, even at a listed address. 22 is always included. |
 
 ## What is NOT needed for Milestone H
 
 - N1, K1, H2 (the days after; not gates), D2, D3 (Milestone D), F1-F3 (Milestone F).
 - The `ApprovalAuthority` Org-target change (D2: no tool raises an Org-target card yet; the connect card's listing has its own admin check).
-- The port-aware floor (D3), unless HA is on APPSVR2: the host machine stays never listable.
+- The port-aware floor (D3) and `MESHSTEAD_OWN_PORTS`: Home Assistant is a separate LAN machine (Taken 14); the host machine stays never listable.
 - Egress E1 beyond its Task 1 (merged), E2, D0/D1, yolo, slice 2's later tasks and slice 4. The workspace takes no part: the core makes the
   call with a token the model never sees.
 - A card for someone other than the asker (release 2 item 6); an org-wide connection (Taken 11).
@@ -975,7 +1018,7 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
 ## What can we delete? (challenging this plan)
 
 - **Done in revision 3:** the Org-target authority change (→ D2), the port-aware floor (→ D3), the entity list in Milestone H (→ H2), the
-  second blocked check in `InvokeAsync`, the `HostAddresses`-unset fallback, `conversation` as blocked (now asks once), the outside mark on
+  second blocked check in `InvokeAsync`, the `HostAddresses`-unset fallback, `conversation` as blocked (now asks once; Taken 13), the outside mark on
   `ha_list_entities`.
 - **`DestinationAudit`.** The entry could carry `RemovedAt` and be kept as a tombstone. *Kept:* the unique index would need to be partial,
   and a list that holds removed rows is a filter everywhere it is read.
@@ -983,8 +1026,12 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
 - **No pooling and HTTP/1.1.** *Kept:* two lines, and HA calls are few.
 - **R12 as its own task.** *Split* so H1 can start before T5 merges.
 - **`ha_list_services`.** *Kept:* discovery is what makes "say something funny" work on an unknown setup (which TTS service exists).
-- **The sensitive card.** *Kept:* a lock opened by mistake is physical and not recoverable by undo; one existing card with "Always allow".
-- **The cover class check.** *Kept:* blinds asking would be a handicap; garage doors are the point.
+- **The sensitive card.** *Kept:* a lock opened by mistake is physical and not recoverable by undo; one existing card, with "Always allow"
+  only for the once domains (Taken 13).
+- **The every-time variant.** *Kept:* it is no new concept: the same card with no standing key. Removing it would let a remembered
+  approval answer for a lock or a camera, which is the case Jeff chose to close.
+- **The cover class check.** *Kept:* it now only chooses between every time and once (garage, door and gate ask every time; blinds ask
+  once, so they are not a handicap).
 - **Four tools, not three.** *Kept* for Hermes alignment (Taken 9): skills written for Hermes use these names.
 - **Not added:** an address argument on `ask_for_secret`, a destination "Add" page, an org connection, a rate limit on HA calls, an
   HA-specific audit log, an audit row for a settings change (it only narrows), automatic offering of plugin tools (question 2).
@@ -992,8 +1039,8 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
 ## Risks
 
 1. **Prompt injection drives HA with no card** (a media title saying "turn everything off"): lights, speakers, climate, scenes. The owner's
-   own house and his recoverable risk; locks, alarms, garage and door covers, valves, MQTT, scripts, automations, Assist sentences and
-   broad generic calls ask once; code-running services are refused; from H2 the owner can deny entities outright. `scene.turn_on` can set a
+   own house and his recoverable risk; valves, other covers, MQTT, scripts, automations, Assist sentences and
+   broad generic calls ask once, and locks, alarms, cameras and garage, door and gate covers ask every time with no remembered approval to ride; code-running services are refused; from H2 the owner can deny entities outright. `scene.turn_on` can set a
    lock's stored state (accepted gap; deny `scene.*` in H2). Reading one entity marks the reply as outside content; listing does not.
 2. **The token crosses the LAN in plain http** when HA is on http. The owner's network; the card says so.
 3. **A large HA install's states list over 5 MB** (release-1 Ruling 6's cap) can't be read whole: `ha_list_entities` fails and
@@ -1010,7 +1057,7 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
    H1 is briefed: `media_extractor.play_media` (the HA host fetches a URL), `google_assistant_sdk.send_text_command` (the same class as
    `conversation`), `recorder.purge` (history is not recoverable), `cloud.remote_connect` (opens HA to the internet). The lists are pinned
    constants reviewed with each HA-plugin change; the entity allow list (H2) is the owner's stronger tool.
-10. **Jeff's Hermes setup is not verified** (the VM was unreachable). The Hermes page has no lock default; the plan asks once (Taken 11).
+10. **Jeff's Hermes setup is not verified** (the VM was unreachable). The Hermes page has no lock default; ~~the plan asks once (Taken 11)~~ locks ask every time (Taken 13).
 11. **A new connection handed to another queued request** of the same pool: the mark is read from `InitialRequestMessage`, and .NET may
     give a new connection to another queued request for the same scheme, host and port. The only exposure is two orgs holding the same
     LAN `https` origin, one listed and one not. HTTP/1.1 only and no reuse (Decided 8) narrow it; noted, not closed.
@@ -1031,21 +1078,22 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
   it); the four services in Risk 9. Whether HA's MCP server accepts a long-lived token, and the older `/mcp_server/sse` path.
 - Hindsight was not searched (tools not available in this session).
 
-## The open question (one fact, before D1 is briefed)
+## The open question: ANSWERED (Jeff, 2026-11-18)
 
-**Is your Home Assistant on APPSVR2 itself (10.0.0.11), or on another machine on your LAN?** You said "it's on my LAN". The plan's
-default is **another machine**: D1 stays as written and the host machine stays never listable. If it is APPSVR2, D3 (the port-aware
-floor) is pulled into D1 before D1 is briefed, `MESHSTEAD_OWN_PORTS` (8780, 8091, and any published Postgres or sandbox port) is set
-before the deploy, and lane 2 grows by about half a day.
+~~**Is your Home Assistant on APPSVR2 itself (10.0.0.11), or on another machine on your LAN?**~~ **Answered: a separate LAN machine,
+not APPSVR2** (Taken 14). D1 stays as written and the host machine stays never listable. D3 (the port-aware floor, `OwnPorts` + 22)
+stays deferred, needed only if a Home Assistant ever runs on the Meshstead host. `MESHSTEAD_OWN_PORTS` is not needed for the first
+milestone.
 
 ## Questions for Jeff (few and real)
 
-1. **(the open question above)** APPSVR2 or another LAN machine.
+1. ~~**(the open question above)** APPSVR2 or another LAN machine.~~ **Answered (Jeff, 2026-11-18): a separate LAN machine.**
 2. **Offer a plugin's tools automatically?** Today an admin ticks the four HA tools on each agent (Ruling 13; the connect result now says
    so). The alternative: an agent is offered a plugin's tools once its speaker has connected that plugin's kind. One rule, no new concept;
    not in this plan unless you say so.
-3. **Job yolo's passkey** (still open). The scheduling spec records "Decided (Jeff, 2026-11-16): jobs keep the step-up". This PR only
-   *proposes* withdrawing it under "ask and done" (A-1 to A-4 are worded "proposed, owner to confirm"); merging it settles nothing.
+3. ~~**Job yolo's passkey** (still open).~~ **DECIDED (Jeff, 2026-11-18): "Yolo no passkey."** Job yolo takes no passkey step-up. The
+   scheduling spec's "Decided (Jeff, 2026-11-16): jobs keep the step-up" is kept struck as superseded; A-1 to A-4 record the decision.
+4. ~~**Sensitive calls: ask once, or ask every time?**~~ **Answered (Jeff, 2026-11-18): "I'm good with hybrid."** Taken 13, Decided 1.
 
 ## Amendments to the existing documents
 
@@ -1076,14 +1124,14 @@ document already uses that convention (the egress spec); elsewhere the line is r
 | **E-11** | egress spec | §3 bullets (`:171-188` on this branch), `request_lan_host` at §5 and §6 | Strike "An admin approves or declines with the passkey…", "(or 'all ports')", "Admins may add an entry there directly, with the passkey", "Approval exists only in Settings…", "**[E1 plan (a)]** E1 builds the step-up…"; `request_lan_host` → `ask_to_reach` in §5 and §6. |
 | P-1 to P-10 | E1 plan | as revision 2 | Applied (revision 3 of E1). |
 | **P-11** | E1 plan | "That is in the acknowledgement" (`:234`, `:1024`, `:1095`); `:99`; test name `:803`; history `:1125`, `:1133` | "in the acknowledgement" → "in the description shown when it is turned on"; "Turning it off needs no passkey" → "Turning it off takes effect at once"; `turning_network_off_needs_no_passkey_and_flips_and_cuts_every_open_window` → `turning_network_off_flips_and_cuts_every_open_window`; the two history lines gain "(Task 2 deleted in revision 3)". |
-| **A-1 to A-4 (reworded)** | approval modes §5, §6; scheduling spec `:52`, `:220-226`, `:247`, `:282`; S1 plan `:410` | The decision text is **restored, not struck**; each place gains "**Proposed 2026-11-18, owner to confirm:** drop the passkey under 'ask and done' (HA-first plan, question 3)." Merging this PR settles nothing. |
+| **A-1 to A-4 (reworded)** | approval modes §5, §6; scheduling spec `:52`, `:220-226`, `:247`, `:282`; S1 plan `:410` | Each place gains "**Decided (Jeff, 2026-11-18): 'Yolo no passkey'**" and the 2026-11-16 step-up text is kept struck as superseded (the proposal wording "Proposed 2026-11-18, owner to confirm" is gone). |
 
 ## Contradictions found between the documents
 
 1. **Release-1's idiom line** ("returning `IResult` first") against the idiom gate (C-7), and its Task 4 loader text (C-12).
 2. **Release-1's "`InitiatedBy` is hard-coded"** is stale: job initiators exist on `dev` (C-8).
-3. **Scheduling's "Decided (Jeff, 2026-11-16): jobs keep the step-up"** against "job yolo drops its passkey": not settled by this PR
-   (A-1 to A-4 reworded; question 3).
+3. **Scheduling's "Decided (Jeff, 2026-11-16): jobs keep the step-up"** against "job yolo drops its passkey": settled by Jeff on
+   2026-11-18, "Yolo no passkey" (A-1 to A-4; question 3).
 4. **Egress §3 and "What can we delete?"** said no card, approval only in Settings with a passkey, and deleted "the org-targeted LAN card";
    Taken 2 makes that card the design (E-7, E-10, E-11).
 5. **Egress §2 pins a listed name's addresses; audit §11 re-resolves to any private address.** The pin is kept (Taken 11).
@@ -1094,7 +1142,7 @@ document already uses that convention (the egress spec); elsewhere the line is r
    the list. Milestone D.
 9. **The audit put the destination's audit in an `OrgAudit` row;** `OrgAudit.cs:13-16` says a kind needing other ids gets its own record.
 10. **E1 Task 2 was to be reused by "E2's LAN approvals and S2's job yolo"**: nothing uses it now (P-4).
-11. **"Hermes wouldn't unlock locks" against Hermes's page**, which has no lock default. His config is not verified; locks ask once (Taken 11).
+11. **"Hermes wouldn't unlock locks" against Hermes's page**, which has no lock default. His config is not verified; ~~locks ask once (Taken 11)~~ locks ask every time (Taken 13).
 12. **The relayed note gives HA's MCP server "OAuth or long-lived token" and `/mcp_server/sse`;** the current page documents only `/api/mcp`
     with OAuth 2.0 and PKCE.
 13. **The skills plan's `the_shipped_folder_is_empty` and Ruling 31** assume no bundled skill ships; K1 changes both, as Ruling 31 foresaw.
@@ -1130,12 +1178,12 @@ document already uses that convention (the egress spec); elsewhere the line is r
 | SHOULD 4 | `HaTargets.Named` keys; 255 cap; linear glob (H2). |
 | SHOULD 5 | `SigningHandler` strips the option, refuses `Host` and `Proxy-Authorization`; rows. |
 | SHOULD 6 | Decided 8 HTTP/1.1; Risk 11. |
-| SHOULD 7 | `debugpy` blocked; `mqtt` sensitive; `conversation`, `script`, `automation` sensitive (coordinator: not blocked); `homeassistant.restart` dropped; Risk 9's four services. |
+| SHOULD 7 | `debugpy` blocked; `mqtt` sensitive (asks once); `conversation`, `script`, `automation` sensitive (coordinator: not blocked); `homeassistant.restart` dropped; Risk 9's four services. |
 | SHOULD 8 | E-11, P-11, S-2 applied. |
-| SHOULD 9 | A-1 to A-4 reworded as proposals; question 3 open. |
+| SHOULD 9 | A-1 to A-4 reworded as proposals; question 3 open (decided 2026-11-18: "Yolo no passkey"). |
 | SHOULD 10 | Copy: generic empty state; the skill description starts "If you have the ha_* tools:". |
 | SHOULD 11 | T4 loopback listener for production rows. |
 | SHOULD 12 | T2 mutation names the row it turns red. |
 | SHOULD 13 | T2 `Origin` rows: zoned IPv6, `0x0a.0.0.20`, `167772180`. |
 | Delete 1-5 | Org-target change → D2; port floor → D3; entity list → H2; N1 and K1 not gates; second blocked check gone. |
-| Rulings 1-6 | Taken 11 (locks ask once, one connection per person, keep the pin); `http`, no pooling, redirects off, `.local` out agreed; `DestinationAudit` kept. |
+| Rulings 1-6 | Taken 11 (~~locks ask once~~ superseded by Taken 13: every time; one connection per person, keep the pin); `http`, no pooling, redirects off, `.local` out agreed; `DestinationAudit` kept. |
