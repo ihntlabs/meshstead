@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Network } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
@@ -18,11 +18,17 @@ const list = useQuery({ queryKey: keys.network.all(), queryFn: listNetwork })
 const rows = computed(() => list.data.value)
 
 // Asking first: nothing is removed until the question is answered. Whatever the answer from the server, the list is read again, so a
-// row another admin already removed goes too (the server's 404 is shown above it).
+// row another admin already removed goes too (the server's refusal is shown above it). The row that was pressed is gone by then, so
+// focus goes to the list's region (as the Jobs page does after a delete). While a removal is under way no Remove can be pressed.
+const region = useTemplateRef<HTMLElement>('region')
 const removing = ref<NetworkEntry | null>(null)
 const remove = useMutation({
   mutationFn: removeNetworkEntry,
-  onSettled: () => queryClient.invalidateQueries({ queryKey: keys.network.root() }),
+  onSettled: async () => {
+    await queryClient.invalidateQueries({ queryKey: keys.network.root() })
+    await nextTick()
+    region.value?.focus()
+  },
 })
 function confirmRemove() {
   const entry = removing.value
@@ -37,7 +43,7 @@ const address = (e: NetworkEntry) => `${e.host}:${e.port}`
 const pinned = (e: NetworkEntry) => (e.addresses.includes(e.host) ? null : e.addresses.join(', '))
 
 const error = computed(() => {
-  if (remove.error.value) return remove.error.value instanceof ApiError ? remove.error.value.message : 'It could not be removed.'
+  if (remove.error.value) return 'It could not be removed.'
   if (list.error.value) return list.error.value instanceof ApiError ? list.error.value.message : 'It could not be loaded.'
   return null
 })
@@ -47,6 +53,7 @@ const error = computed(() => {
   <AdminPage title="Network" description="Addresses on your local network that Meshstead may reach. Each was allowed by an admin, when connecting something there.">
     <!-- Outside the chain below, so a message can never hide the table or the empty state next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
+    <div ref="region" data-network-region tabindex="-1" class="flex flex-col gap-4 outline-none">
     <div v-if="list.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading the network">
       <Skeleton v-for="n in 3" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
     </div>
@@ -74,14 +81,15 @@ const error = computed(() => {
               <span data-address class="font-mono font-semibold">{{ address(row) }}</span>
               <span v-if="pinned(row)" data-pinned class="block font-mono text-xs text-muted-foreground">{{ pinned(row) }}</span>
             </td>
-            <td class="px-4 py-2.5 whitespace-nowrap">{{ row.allowedBy }}</td>
+            <td class="px-4 py-2.5 whitespace-nowrap">{{ row.allowedByName }}</td>
             <td class="px-4 py-2.5 whitespace-nowrap">{{ date(row.allowedAt) }}</td>
             <td class="px-4 py-2.5 text-right">
-              <Button variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" :aria-label="`Remove ${address(row)}`" data-remove @click="removing = row">Remove</Button>
+              <Button variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" :aria-label="`Remove ${address(row)}`" :disabled="remove.isPending.value" data-remove @click="removing = row">Remove</Button>
             </td>
           </tr>
         </tbody>
       </table>
+    </div>
     </div>
 
     <Dialog :open="removing !== null" @update:open="(open) => { if (!open) removing = null }">

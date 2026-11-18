@@ -14,7 +14,7 @@ namespace Meshstead.Web.Tests.Network;
 /// Admin → Network (HA-first plan, Task N1): an admin lists the org's internal destinations and removes one. Nothing in the product
 /// writes an entry yet (the connect card does, from T5), so they are stored here as that writer will build them. Each rule is proved
 /// through the real routes and the real store: the list is the caller's org's alone, only an admin reads or removes, and a removal
-/// takes the entry away, leaves a "Removed" audit row, and is seen by the reader the connector uses at its very next request.
+/// takes the entry away, leaves a "Removed" audit row, and is seen at once by the reader a connector will ask at each request.
 /// </summary>
 [BobcatFeature("Admin → Network")]
 public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
@@ -32,8 +32,8 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     // ---------------------------------------------------------------- What the admin sees
 
     /// <summary>
-    /// The list is the org's own entries by host and then port (not the order they were stored in), each with its host, port, pinned
-    /// addresses, who allowed it (a display name) and when. A person who has since gone is "Someone".
+    /// The list is the org's own entries by host and then port (not the order they were stored in), each with its host (a name, as it
+    /// was allowed, not what it answered), port, pinned addresses, who allowed it (a display name) and when. A person who has since gone is "Someone".
     /// </summary>
     [BobcatSpec]
     public async Task an_admin_lists_the_orgs_destinations_by_host_and_port_with_who_allowed_each_and_when()
@@ -44,14 +44,16 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheOrgAllowed("10.0.0.30:8123", "the admin");
         await TheOrgAllowed("10.0.0.20:8124", "the other admin");
         await TheOrgAllowed("10.0.0.20:8123", "someone who has gone");
+        // And a name, ha.lan, which answered 10.0.0.40 when it was allowed
+        await TheOrgAllowedTheName("ha.lan:8080", "10.0.0.40", "the admin");
 
         // When the admin lists the network
         await TheAdminListsTheNetwork();
 
         // Then the three entries are listed by host and then port, each with who allowed it and its pinned address
-        TheListIs("10.0.0.20:8123 allowed by Someone pinned to 10.0.0.20 | 10.0.0.20:8124 allowed by Robin pinned to 10.0.0.20 | " +
-                  "10.0.0.30:8123 allowed by Dana pinned to 10.0.0.30");
-        // And each carries its id and the time it was allowed
+        TheListIs("10.0.0.20:8123 allowed by Someone pinned to 10.0.0.20 | 10.0.0.20:8124 allowed by Other admin pinned to 10.0.0.20 | " +
+                  "10.0.0.30:8123 allowed by Admin pinned to 10.0.0.30 | ha.lan:8080 allowed by Admin pinned to 10.0.0.40");
+        // And each carries the id of its stored entry and the time it was allowed
         TheListCarriesEachEntrysIdAndTime();
     }
 
@@ -70,9 +72,25 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheAdminListsTheNetwork();
 
         // Then only the org's own entry is listed
-        TheListIs("10.0.0.20:8123 allowed by Dana pinned to 10.0.0.20");
+        TheListIs("10.0.0.20:8123 allowed by Admin pinned to 10.0.0.20");
         // And it is the org's own entry, not the other org's at the same host and port
         TheListHasTheIdOf("10.0.0.20:8123");
+    }
+
+    /// <summary>A person of another org is no one the org's admin is told about: an entry allowed by one is shown as "Someone".</summary>
+    [BobcatSpec]
+    public async Task an_entry_allowed_by_a_person_of_another_org_names_no_one()
+    {
+        // Given an org with two admins and a member
+        await AnOrgWithTwoAdminsAndAMember();
+        // And the org's entry was allowed by a person who belongs to another org
+        await TheOrgAllowed("10.0.0.20:8123", "a person of another org");
+
+        // When the admin lists the network
+        await TheAdminListsTheNetwork();
+
+        // Then the entry is shown as allowed by Someone, not by that person's name
+        TheListIs("10.0.0.20:8123 allowed by Someone pinned to 10.0.0.20");
     }
 
     /// <summary>A member is refused the list before the endpoint runs, with the fixed refusal and no entry in it.</summary>
@@ -110,7 +128,7 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
         // Then the entry is gone, and the other two stay
         await TheOrgsEntriesAre("10.0.0.20:8124, 10.0.0.30:8123");
-        // And the reader the connector uses finds nothing at 10.0.0.20:8123
+        // And the reader a connector will ask finds nothing at 10.0.0.20:8123
         await TheConnectorsReaderFindsNothingAt("10.0.0.20", 8123);
         // And exactly one audit row says the other admin removed 10.0.0.20:8123, at the time of the request
         await TheAuditIsExactlyOneRemovedRowBy("the other admin", "10.0.0.20", 8123);
@@ -169,9 +187,9 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [Given("an org with an admin, another admin and a member")]
     public async Task AnOrgWithTwoAdminsAndAMember()
     {
-        _admin = (await F.SetupOrgAsync("Dana")).PersonId;
-        _otherAdmin = (await F.AddPersonAsync(_admin, "Robin", OrgRole.Admin)).PersonId;
-        _member = (await F.AddPersonAsync(_admin, "Sam")).PersonId;
+        _admin = (await F.SetupOrgAsync("Admin")).PersonId;
+        _otherAdmin = (await F.AddPersonAsync(_admin, "Other admin", OrgRole.Admin)).PersonId;
+        _member = (await F.AddPersonAsync(_admin, "Member")).PersonId;
         await using var q = F.Query();
         _org = (await q.LoadAsync<Person>(_admin)).ShouldNotBeNull().OrgId;
     }
@@ -183,9 +201,20 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [Given("the org allowed {address}, as set by {by}")]
     public async Task TheOrgAllowed(string address, string by)
     {
-        var who = by switch { "the admin" => _admin, "the other admin" => _otherAdmin, _ => Guid.NewGuid() };
+        var who = by switch
+        {
+            "the admin" => _admin,
+            "the other admin" => _otherAdmin,
+            "a person of another org" => await APersonOfAnotherOrgAsync(),
+            _ => Guid.NewGuid(),
+        };
         _entries[address] = await StoreAsync(Entry(_org, address, who));
     }
+
+    /// <summary>The org allowed the name in <paramref name="address"/> ("name:port"), which answered <paramref name="pin"/> then.</summary>
+    [Given("the org allowed the name {address}, which answered {pin}, as set by {by}")]
+    public async Task TheOrgAllowedTheName(string address, string pin, string by) =>
+        _entries[address] = await StoreAsync(Entry(_org, address, by == "the admin" ? _admin : _otherAdmin, pin));
 
     [Given("another org allowed {address}")]
     public async Task AnotherOrgAllowed(string address) => _otherOrgsEntries[address] = await StoreAsync(Entry(_otherOrg, address, Guid.NewGuid()));
@@ -228,15 +257,11 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [Then("the list is exactly the expected entries")]
     public void TheListIs(string expected) => ThenExactly("listed entries", Listed().Select(Line), expected.Split(" | "));
 
-    [Then("each entry carries its id and the time it was allowed")]
-    public void TheListCarriesEachEntrysIdAndTime()
-    {
-        foreach (var e in Listed())
-        {
-            Claim(e.GetProperty("id").GetGuid() != Guid.Empty, "the entry has an id");
-            Claim(e.GetProperty("allowedAt").GetDateTimeOffset() > DateTimeOffset.UnixEpoch, "the entry says when it was allowed");
-        }
-    }
+    [Then("each entry carries the id of its stored entry and the time it was allowed")]
+    public void TheListCarriesEachEntrysIdAndTime() =>
+        ThenExactly("listed ids and times",
+            Listed().Select(e => $"{Key(e)} {e.GetProperty("id").GetGuid()} {e.GetProperty("allowedAt").GetDateTimeOffset():O}"),
+            [.. Listed().Select(e => $"{Key(e)} {_entries.GetValueOrDefault(Key(e))} {AllowedAt:O}")]);
 
     [Then("the listed entry for {address} has the id the org's entry has")]
     public void TheListHasTheIdOf(string address) =>
@@ -261,7 +286,7 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     public async Task TheOtherOrgsEntriesAre(string addresses) =>
         ThenExactly("another org's stored entries", (await StoredAsync(_otherOrg)).Select(d => $"{d.Host}:{d.Port}"), addresses.Split(", "));
 
-    [Then("the connector's reader finds nothing at {host} port {port}")]
+    [Then("the reader a connector will ask finds nothing at {host} port {port}")]
     public async Task TheConnectorsReaderFindsNothingAt(string host, int port)
     {
         await using var scope = F.Host.Services.CreateAsyncScope();
@@ -285,12 +310,25 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     // ---------------------------------------------------------------- Mechanics
 
-    /// <summary>An entry as the connect card will build one: a literal address, pinned to itself.</summary>
-    private static InternalDestination Entry(Guid org, string address, Guid allowedBy)
+    /// <summary>When every entry here was allowed: fixed, so the list can be held to it.</summary>
+    private static readonly DateTimeOffset AllowedAt = new(2026, 11, 18, 9, 30, 0, TimeSpan.Zero);
+
+    /// <summary>An entry as the connect card will build one: a literal address pinned to itself, or a name pinned to <paramref name="pin"/>.</summary>
+    private static InternalDestination Entry(Guid org, string address, Guid allowedBy, string? pin = null)
     {
         var (host, port) = (address.Split(':')[0], int.Parse(address.Split(':')[1]));
-        var internalAddress = Reach.Classify(false, [IPAddress.Parse(host)], GuardFloor.None).ShouldBeOfType<ReachVerdict.Internal>();
-        return InternalDestination.Of(org, host, port, internalAddress, allowedBy, new DateTimeOffset(2026, 11, 18, 9, 30, 0, TimeSpan.Zero));
+        var internalAddress = Reach.Classify(false, [IPAddress.Parse(pin ?? host)], GuardFloor.None).ShouldBeOfType<ReachVerdict.Internal>();
+        return InternalDestination.Of(org, host, port, internalAddress, allowedBy, AllowedAt);
+    }
+
+    /// <summary>A person who belongs to another org, stored as the org's own people are.</summary>
+    private async Task<Guid> APersonOfAnotherOrgAsync()
+    {
+        var person = new Person { Id = Guid.NewGuid(), OrgId = _otherOrg, DisplayName = "Person elsewhere", Role = OrgRole.Admin, CreatedAt = AllowedAt };
+        await using var session = F.Host.DocumentStore().LightweightSession();
+        session.Insert(person);
+        await session.SaveChangesAsync();
+        return person.Id;
     }
 
     private async Task<Guid> StoreAsync(InternalDestination entry)
@@ -317,7 +355,9 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     private List<JsonElement> Listed() =>
         JsonDocument.Parse(Answered.ShouldNotBeNull().ReadAsText()).RootElement.EnumerateArray().Select(e => e.Clone()).ToList();
 
+    private static string Key(JsonElement e) => $"{e.GetProperty("host").GetString()}:{e.GetProperty("port").GetInt32()}";
+
     private static string Line(JsonElement e) =>
-        $"{e.GetProperty("host").GetString()}:{e.GetProperty("port").GetInt32()} allowed by {e.GetProperty("allowedBy").GetString()} " +
+        $"{e.GetProperty("host").GetString()}:{e.GetProperty("port").GetInt32()} allowed by {e.GetProperty("allowedByName").GetString()} " +
         $"pinned to {string.Join(", ", e.GetProperty("addresses").EnumerateArray().Select(a => a.GetString()))}";
 }

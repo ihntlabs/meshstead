@@ -23,13 +23,21 @@ public static class RemoveNetworkDestinationEndpoint
     /// <summary>
     /// An admin takes one internal destination of the org away. Entry and audit row go in the endpoint's one commit: a
     /// <see cref="DestinationAuditKind.Removed"/> row (who, which host and port, when), so the entry never goes without a record of it.
-    /// Nothing else is kept of it, and nothing waits: the connector reads the list at each request (no connection is reused), so a
-    /// connection that used it is refused at its very next one. 204, or the fixed 404 (<see cref="Validate"/>). No route adds an entry
+    /// What this proves is that, once it commits, <see cref="InternalDestinations.FindAsync"/> finds nothing at that host and port: a
+    /// reader that asks at each request sees the removal at once. 204, or the fixed 404 (<see cref="Validate"/>). No route adds an entry
     /// here: the connect card does (Milestone H, Task T5).
+    /// <para>
+    /// Accepted: two removes of one entry that are in flight together each find it, each answer 204 and each leave a Removed row. The
+    /// entry is gone once; a duplicate audit row is the only effect, and no secret or other person is involved.
+    /// </para>
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/network/{destinationId}"), EmptyResponse]
-    public static (Delete<InternalDestination>, Insert<DestinationAudit>) Delete([Entity("destinationId", Required = false)] InternalDestination destination,
-        [NotBody] Person caller, TimeProvider clock) =>
-        (Storage.Delete(destination), Storage.Insert(DestinationAudit.Of(destination.OrgId, DestinationAuditKind.Removed, caller.Id, destination.Host, destination.Port, clock.GetUtcNow())));
+    public static (Delete<InternalDestination>, Insert<DestinationAudit>) Delete([Entity("destinationId", Required = false)] InternalDestination? destination,
+        [NotBody] Person caller, TimeProvider clock)
+    {
+        // Validate has refused a null, so the load found the caller's own org's entry.
+        var entry = destination!;
+        return (Storage.Delete(entry), Storage.Insert(DestinationAudit.Of(entry.OrgId, DestinationAuditKind.Removed, caller.Id, entry.Host, entry.Port, clock.GetUtcNow())));
+    }
 }

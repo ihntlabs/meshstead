@@ -3,31 +3,33 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import NetworkPage from '@/features/admin/pages/NetworkPage.vue'
-import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
-type Row = { id: string; host: string; port: number; addresses: string[]; allowedBy: string; allowedAt: string }
+type Row = { id: string; host: string; port: number; addresses: string[]; allowedByName: string; allowedAt: string }
 
 const row = (over: Partial<Row> = {}): Row => ({
   id: 'd1',
   host: '10.0.0.20',
   port: 8123,
   addresses: ['10.0.0.20'],
-  allowedBy: 'Dana',
+  allowedByName: 'Admin',
   allowedAt: '2026-11-18T09:30:00Z',
   ...over,
 })
 
 const mounted: VueWrapper[] = []
 
-async function mountPage(listing: Route, extra: Record<string, Route> = {}) {
-  const stub = stubApi({
+/** `deferred`: a "METHOD /path" whose answer is held until `release` is called with it. */
+async function mountPage(listing: Route, extra: Record<string, Route> = {}, deferred?: string) {
+  const routes = {
     'GET /api/admin/network': listing,
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [] },
     ...extra,
-  } satisfies Record<string, Route>)
+  } satisfies Record<string, Route>
+  const stub = deferred ? stubApiDeferred(routes, deferred) : { ...stubApi(routes), release: undefined }
   const pinia = createPinia()
   setActivePinia(pinia)
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
@@ -50,14 +52,14 @@ describe('NetworkPage', () => {
   })
 
   it('lists_each_address_with_who_allowed_it_and_when', async () => {
-    const { wrapper } = await mountPage({ status: 200, body: [row(), row({ id: 'd2', host: '10.0.0.30', port: 8080, allowedBy: 'Robin', allowedAt: '2026-11-19T09:30:00Z' })] })
+    const { wrapper } = await mountPage({ status: 200, body: [row(), row({ id: 'd2', host: '10.0.0.30', port: 8080, allowedByName: 'Other admin', allowedAt: '2026-11-19T09:30:00Z' })] })
 
     const [first, second] = wrapper.findAll('tr[data-entry]')
     expect(first!.get('[data-address]').text()).toBe('10.0.0.20:8123')
-    expect(first!.text()).toContain('Dana')
+    expect(first!.text()).toContain('Admin')
     expect(first!.text()).toContain(new Date('2026-11-18T09:30:00Z').toLocaleDateString('en-US'))
     expect(second!.get('[data-address]').text()).toBe('10.0.0.30:8080')
-    expect(second!.text()).toContain('Robin')
+    expect(second!.text()).toContain('Other admin')
   })
 
   it('shows_what_a_name_was_pinned_to_and_nothing_extra_for_an_address', async () => {
@@ -102,36 +104,64 @@ describe('NetworkPage', () => {
     expect(calls.filter((c) => c === 'GET /api/admin/network')).toHaveLength(2)
   })
 
-  it('the_row_goes_after_the_server_removes_it', async () => {
-    const { wrapper } = await mountPage({ status: 200, body: [row(), row({ id: 'd2', host: '10.0.0.30', port: 8080 })] }, { 'DELETE /api/admin/network/d1': { status: 204 } })
-    // The list as the server answers it after the removal.
-    stubApi({
-      'GET /api/admin/network': { status: 200, body: [row({ id: 'd2', host: '10.0.0.30', port: 8080 })] },
-      'DELETE /api/admin/network/d1': { status: 204 },
+  it('removing_the_second_row_sends_the_second_rows_id_and_the_row_goes', async () => {
+    const both = [row(), row({ id: 'd2', host: '10.0.0.30', port: 8080 })]
+    const { wrapper } = await mountPage({ status: 200, body: both }, { 'DELETE /api/admin/network/d2': { status: 204 } })
+    // From here the server answers the list as it is after the removal, and the calls are counted afresh.
+    const after = stubApi({
+      'GET /api/admin/network': { status: 200, body: [both[0]] },
+      'DELETE /api/admin/network/d2': { status: 204 },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
     })
 
-    await removeButton(wrapper, 'd1').trigger('click')
+    await removeButton(wrapper, 'd2').trigger('click')
     await flushPromises()
+    expect(dialog()!.textContent).toContain('Remove 10.0.0.30:8080?')
     dialogButton('Remove').click()
     for (let i = 0; i < 4; i++) await flush()
 
-    expect(wrapper.find('[data-entry="d1"]').exists()).toBe(false)
-    expect(wrapper.find('[data-entry="d2"]').exists()).toBe(true)
+    expect(after.calls.filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /api/admin/network/d2'])
+    expect(wrapper.find('[data-entry="d2"]').exists()).toBe(false)
+    expect(wrapper.find('[data-entry="d1"]').exists()).toBe(true)
+  })
+
+  it('the_buttons_wait_while_a_removal_is_under_way_and_focus_goes_to_the_list_after', async () => {
+    const both = [row(), row({ id: 'd2', host: '10.0.0.30', port: 8080 })]
+    const { wrapper, calls, release } = await mountPage({ status: 200, body: both }, {}, 'DELETE /api/admin/network/d1')
+
+    await removeButton(wrapper, 'd1').trigger('click')
+    await flushPromises()
+    dialogButton('Remove').click()
+    for (let i = 0; i < 2; i++) await flush()
+
+    // The removal has not been answered: no Remove can be pressed, so no second question opens and no second DELETE is sent.
+    expect(wrapper.findAll('[data-remove]').map((b) => b.attributes('disabled') !== undefined)).toEqual([true, true])
+    await removeButton(wrapper, 'd2').trigger('click')
+    await flushPromises()
+    expect(dialog()).toBeNull()
+    expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual(['DELETE /api/admin/network/d1'])
+
+    // Answered: the buttons work again, and focus is on the list's region, since the row that was pressed may be gone.
+    release!({ status: 204 })
+    for (let i = 0; i < 6; i++) await flush()
+    expect(wrapper.findAll('[data-remove]').map((b) => b.attributes('disabled') !== undefined)).toEqual([false, false])
+    expect(document.activeElement).toBe(wrapper.get('[data-network-region]').element)
   })
 
   it('a_refused_removal_keeps_the_row_and_shows_why', async () => {
-    const { wrapper } = await mountPage({ status: 200, body: [row()] }, { 'DELETE /api/admin/network/d1': { status: 404, body: { title: 'Not Found' } } })
+    const { wrapper, calls } = await mountPage({ status: 200, body: [row()] }, { 'DELETE /api/admin/network/d1': { status: 404, body: { title: 'Not Found' } } })
 
     await removeButton(wrapper, 'd1').trigger('click')
     await flushPromises()
     dialogButton('Remove').click()
     for (let i = 0; i < 4; i++) await flush()
 
-    expect(wrapper.get('[data-error]').text()).toBe('Not Found')
+    // Plain words, not the server's "Not Found"; and the list is read again whatever the server answered.
+    expect(wrapper.get('[data-error]').text()).toBe('It could not be removed.')
     expect(wrapper.findAll('tr[data-entry]')).toHaveLength(1)
+    expect(calls.filter((c) => c === 'GET /api/admin/network')).toHaveLength(2)
   })
 
   it('a_failed_load_says_so_instead_of_claiming_there_are_none', async () => {
