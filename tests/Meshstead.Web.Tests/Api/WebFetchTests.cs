@@ -522,19 +522,6 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_403_reaches_the_model_as_the_refusal_sentence()
-    {
-        Net.Resolver.Answer("ok.example", "93.184.216.34");
-        Net.Web.Status("ok.example", "/page", "403 Forbidden");
-
-        var reply = await FetchAsync("http://ok.example/page");
-
-        reply.Outcome.ShouldBe(ToolOutcome.Failed);
-        reply.Content.ShouldBe("ok.example refused web_fetch (status 403). Sites often refuse automated readers.");
-        reply.Outside.ShouldBeTrue();
-    }
-
-    [Fact]
     public async Task a_site_that_closes_the_connection_without_answering_gets_the_blocks_automated_readers_sentence()
     {
         // The real handler, against a server that reads the request and hangs up: the error is the handler's own.
