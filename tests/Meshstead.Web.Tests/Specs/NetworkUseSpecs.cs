@@ -97,7 +97,51 @@ public class NetworkUseSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheOwnerAsksTheAgent();
 
         // Then the result is that the record could not be read
-        await TheResultSays(Meshstead.Tools.Workspaces.ReadFailedText);
+        await TheResultSaysItCouldNotBeRead(Meshstead.Tools.Workspaces.ReadFailedText);
+        // And no row was written
+        await TheRowsAre([]);
+    }
+
+    /// <summary>
+    /// "On every path": a command that connected and then lost the sandbox still leaves its row, and its result is the failure and the
+    /// Network line.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_command_that_connected_and_then_lost_the_sandbox_still_leaves_its_row()
+    {
+        // Given an agent that may run commands, in a private chat
+        await AnAgentThatMayRunCommands();
+        // And the agent will run a command that makes an allowed connection and then the sandbox can't be reached
+        TheAgentWillConnectAndThenLoseTheSandbox();
+
+        // When the owner asks the agent in the private chat
+        await TheOwnerAsksTheAgent();
+
+        // Then the result is the failure, then the Network line
+        await TheResultSays($"{FakeSandbox.Unavailable}\nNetwork: pypi.test:443 ↓ 2.5 MB ↑ 4 KB", ToolOutcome.Failed);
+        // And the rows are exactly the connection
+        await TheRowsAre(["pypi.test:443 allowed x1 up 4000 down 2500000"]);
+    }
+
+    /// <summary>
+    /// A label that can't be read for the row but can be for the result (a blip, once): the result is shown under its label and no row is
+    /// written, as for a row that could not be written. The row is never written under a label of its own.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_label_that_cant_be_read_for_the_row_but_can_for_the_result_leaves_the_result_and_no_row()
+    {
+        // Given an agent that may run commands, in a private chat
+        await AnAgentThatMayRunCommands();
+        // And the agent will run a command that makes an allowed connection and whose workspace record can't be read just once afterwards
+        TheAgentWillConnectAndItsWorkspacesRecordCannotBeReadJustOnce();
+
+        // When the owner asks the agent in the private chat
+        await TheOwnerAsksTheAgent();
+
+        // Then the result is shown with its Network line
+        await TheResultSays("exit 0\nNetwork: pypi.test:443 ↓ 2.5 MB ↑ 4 KB", ToolOutcome.Succeeded);
+        // And the blip was used up by the row's read
+        TheBlipWasUsedUp();
         // And no row was written
         await TheRowsAre([]);
     }
@@ -149,11 +193,11 @@ public class NetworkUseSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 
     /// <summary>
-    /// A command still running when its chat was deleted writes its row after the erase; the sweep that follows the erase deletes it, and
-    /// leaves every other chat's.
+    /// The sweep that follows a chat's erase (it catches a command still running at the erase, whose row lands after it) deletes every row
+    /// of that chat and leaves every other chat's. The rows are stored directly, and the sweep run, with no erase before it.
     /// </summary>
     [BobcatSpec]
-    public async Task the_sweep_of_a_deleted_chat_deletes_a_row_written_after_the_erase()
+    public async Task the_sweep_of_a_deleted_chat_deletes_that_chats_rows_and_leaves_the_others()
     {
         // Given a shared room with two chats and a private chat, each with a row
         await ARoomWithTwoChatsAndAPrivateChatEachWithARow();
@@ -220,6 +264,37 @@ public class NetworkUseSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         };
     }
 
+    [Given("the agent will run a command that makes an allowed connection and then the sandbox can't be reached")]
+    public void TheAgentWillConnectAndThenLoseTheSandbox()
+    {
+        F.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", JsonSerializer.Serialize(new { command = "pip download requests" }))]));
+        F.Model.Reply = _ => "done";
+        F.Sandbox.BeforeCommand = (key, _) =>
+        {
+            Connect(key, port: 443);
+            throw new SandboxUnavailableException(FakeSandbox.Unavailable);
+        };
+    }
+
+    private FailOneTaintRead? _blip;
+
+    [Given("the agent will run a command that makes an allowed connection and whose workspace record can't be read just once afterwards")]
+    public void TheAgentWillConnectAndItsWorkspacesRecordCannotBeReadJustOnce()
+    {
+        F.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", JsonSerializer.Serialize(new { command = "pip download requests" }))]));
+        F.Model.Reply = _ => "done";
+        _blip = FailOneTaintRead.On(F.Host.DocumentStore());
+        F.Sandbox.BeforeCommand = (key, _) =>
+        {
+            Connect(key, port: 443);
+            _blip.Arm();
+            return Task.CompletedTask;
+        };
+    }
+
+    [Then("the blip was used up by the row's read")]
+    public void TheBlipWasUsedUp() => Claim(_blip is { Armed: false }, "the read that was to fail never happened, so the result was not read after a failed row read");
+
     [Given("the agent's workspace has been given the tag work")]
     public async Task TheAgentsWorkspaceHasBeenGivenTheTagWork()
     {
@@ -270,10 +345,13 @@ public class NetworkUseSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 
     [Then("the result is that the record could not be read")]
-    public async Task TheResultSays(string said)
+    public Task TheResultSaysItCouldNotBeRead(string said) => TheResultSays(said, ToolOutcome.Failed);
+
+    [Then("the result says {said} ({outcome})")]
+    public async Task TheResultSays(string said, ToolOutcome outcome)
     {
         var result = await ResultAsync();
-        ClaimEqual("the result", $"{result.Outcome}: {result.Content}", $"{ToolOutcome.Failed}: {said}");
+        ClaimEqual("the result", $"{result.Outcome}: {result.Content}", $"{outcome}: {said}");
     }
 
     private async Task<ToolCallCompleted> ResultAsync() =>

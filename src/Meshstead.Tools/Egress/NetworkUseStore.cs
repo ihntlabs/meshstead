@@ -77,8 +77,10 @@ public sealed class NetworkUseStore(IDocumentStore store, TimeProvider clock, IL
     };
 
     /// <summary>
-    /// Deletes every row of the install whose window closed more than <see cref="Retention"/> ago, at most once an hour: not on the
-    /// command's path, in a session of its own, and a failure is logged by type and swallowed (an hour on, the next row tries again).
+    /// Deletes every row of the install whose window closed more than <see cref="Retention"/> ago, at most once an hour, in a session of its
+    /// own. It is awaited, so once an hour one command waits for it inside its <c>finally</c> (an indexed range delete, bounded by the
+    /// database's command timeout; not fire-and-forget, so the command's scope outlives it). A failure is logged by type and swallowed
+    /// (an hour on, the next row tries again).
     /// </summary>
     private async Task PruneAsync(DateTimeOffset now, CancellationToken ct)
     {

@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 using Meshstead.Sandbox.Protocol;
@@ -188,7 +187,6 @@ internal static class CommandRun
         EgressWindow? window = null;
         string? unavailable = null;
         Visibility? visibility = null;
-        Exception? unreadable = null;
         try
         {
             window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct);
@@ -206,14 +204,13 @@ internal static class CommandRun
             await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, answered?.Fingerprint, services);
             // A command that connected leaves its row, on every path, a stopped or timed-out command included: the bytes have left.
             if (window is { Record.IsEmpty: false })
-                (visibility, unreadable) = await RecordNetworkUseAsync(ctx, workspace, window.Record, services);
+                visibility = await RecordNetworkUseAsync(ctx, workspace, window.Record, services);
         }
-        // Not the finally's to throw: a label that can't be read fails the result (nothing is shown without it) on the path that has one,
-        // and must not hide the cancellation of a path that has none.
-        if (unreadable is not null) ExceptionDispatchInfo.Throw(unreadable);
         // Read once the window is closed, when it is final.
         var network = window!.Record;
 
+        // The label the row was written under when there was a row; otherwise (no connection, or the first read failed) the result's own read,
+        // which throws for the result when the record still can't be read.
         visibility ??= await Workspaces.VisibilityAsync(workspace, services, ct);
         var line = NetworkLine.Of(network);
         return unavailable is null
@@ -222,13 +219,14 @@ internal static class CommandRun
     }
 
     /// <summary>
-    /// The label of the command's result (<see cref="Workspaces.VisibilityAsync"/>) and, only when it was read, the row for
-    /// <paramref name="record"/> under it. Both without the turn's token, as <see cref="Workspaces.NoteCallEndedAsync"/> runs: a stopped
-    /// turn is the one most likely to be looked up. A label that can't be read is returned as the exception, with nothing written: a
-    /// default label would be a second rule, and the result is not shown either (<see cref="Workspaces.ReadFailedText"/>). The row's
-    /// own failure never reaches the result (<see cref="NetworkUseStore.AddAsync"/>).
+    /// The label of the command's result (<see cref="Workspaces.VisibilityAsync"/>), with the row for <paramref name="record"/> written under
+    /// it; null, and nothing written, when the label can't be read (a default label would be a second rule). Both without the turn's token, as
+    /// <see cref="Workspaces.NoteCallEndedAsync"/> runs: a stopped turn is the one most likely to be looked up. It throws nothing, so nothing
+    /// is thrown out of the <c>finally</c> it runs in: the result path reads the label again with the turn's token and fails the result
+    /// itself (<see cref="Workspaces.ReadFailedText"/>); if that second read succeeds the result is shown with no row, as for a row that
+    /// could not be written (<see cref="NetworkUseStore.AddAsync"/> never throws either).
     /// </summary>
-    private static async Task<(Visibility?, Exception?)> RecordNetworkUseAsync(TurnContext ctx, Workspace workspace, EgressRecord record,
+    private static async Task<Visibility?> RecordNetworkUseAsync(TurnContext ctx, Workspace workspace, EgressRecord record,
         IServiceProvider services)
     {
         Visibility label;
@@ -236,12 +234,12 @@ internal static class CommandRun
         {
             label = await Workspaces.VisibilityAsync(workspace, services, CancellationToken.None);
         }
-        catch (Exception e)
+        catch (Exception)
         {
-            return (null, e);
+            return null;
         }
         await services.GetRequiredService<NetworkUseStore>().AddAsync(ctx, record, label, CancellationToken.None);
-        return (label, null);
+        return label;
     }
 
     /// <summary>A failed result for arguments that won't do, scoped to the workspace like every other answer of these tools.</summary>

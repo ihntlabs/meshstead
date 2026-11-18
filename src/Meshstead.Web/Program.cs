@@ -238,8 +238,9 @@ builder.Services.AddMarten(sp =>
         // an undo stamping the same record must not lose each other's write (CheckpointStore retries the loser).
         opts.Schema.For<WorkspaceCheckpoint>().Index(c => c.ThreadId).Index(c => c.Workspace).UseOptimisticConcurrency(true);
         // What each command that connected did, kept 30 days: insert only. Listed by scope and time (the page, with the scope arm in the
-        // query), pruned by time for the whole install, erased by chat when a chat is deleted. Read and written only by NetworkUseStore.
-        opts.Schema.For<NetworkUse>().Index(n => new { n.Scope, n.ClosedAt }).Index(n => n.ClosedAt).Index(n => n.ThreadId);
+        // query), pruned by time for the whole install, erased by chat when a chat is deleted and by room when a room is.
+        // Read and written only by NetworkUseStore.
+        opts.Schema.For<NetworkUse>().Index(n => new { n.Scope, n.ClosedAt }).Index(n => n.ClosedAt).Index(n => n.ThreadId).Index(n => n.RoomId);
         opts.Schema.For<StoredProvider>();
         // The org's web search setting: one per org, loaded by the org's id. Its key is encrypted, as a stored provider's is.
         opts.Schema.For<SearchSetting>();
