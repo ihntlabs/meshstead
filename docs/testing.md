@@ -61,8 +61,9 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
   `private` helper, BOBCAT039). Mechanics with no rule in them (loading a document, reading a stream) stay private.
 - **Claims go through `MeshsteadSpec`**: its steps, or `Claim(holds, because)` and `ClaimEqual(name, actual, expected)` in a
   step helper. Inside a recording a wrong is gathered on its step, so a red spec reports every disagreement; outside one it
-  throws. Bobcat's `SpecAssert` is not called directly: outside a recording it records nothing and throws nothing. A Shouldly
-  call in a step helper still works (it throws and ends the spec), but reports only the first wrong.
+  throws. Bobcat's `SpecAssert` is not called directly: outside a recording it records nothing and throws nothing. A claim
+  belongs in a step helper: one made in the test body, outside every step, still fails the test, but the rendered spec shows
+  `OK` for it. A Shouldly call in a step helper still works (it throws and ends the spec), but reports only the first wrong.
 
 ## Through the real endpoint and the real store
 
