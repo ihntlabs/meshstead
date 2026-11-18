@@ -14,7 +14,10 @@ public static class SecretForms
     /// <summary>The shortest secret looked for; a shorter one would match ordinary text.</summary>
     public const int MinLength = 8;
 
-    /// <summary>What stands where a held secret was, in a call's stored arguments.</summary>
+    /// <summary>
+    /// What stands where a held secret was, in a call's stored arguments, a tool's result or a prompt; and, in a tool's result, where
+    /// something shaped like a key was (<c>KeyShapes.Mask</c>).
+    /// </summary>
     public const string Removed = "[removed: a key]";
 
     /// <summary>What stands for every string of a call's stored arguments when the held secrets could not be listed.</summary>
@@ -25,6 +28,19 @@ public static class SecretForms
     /// one stored that way is refused too, so no tool ever runs on <see cref="Unchecked"/> placeholders.
     /// </summary>
     public const string NotChecked = "The call couldn't be checked for keys, so it wasn't run; ask again.";
+
+    /// <summary>
+    /// The same rule as <see cref="NotChecked"/>, for a prompt: when the held secrets can't be listed, the model is not called, and
+    /// the turn fails with this sentence.
+    /// </summary>
+    public const string PromptNotChecked = "The conversation couldn't be checked for keys, so it wasn't sent; ask again.";
+
+    /// <summary>
+    /// The shortest held secret taken out of what a tool answers and what a model is sent (<see cref="ScrubContent"/>). Longer than
+    /// <see cref="MinLength"/>, so a short placeholder key (a local model's "sk-local", say) cuts no word out of a page or a chat; a
+    /// connection's secret is always longer.
+    /// </summary>
+    public const int ContentMinLength = 20;
 
     /// <summary>How many times %-encoding is undone, as <c>KeyShapes.Forms</c> does.</summary>
     private const int MaxDecodes = 3;
@@ -103,6 +119,28 @@ public static class SecretForms
         var held = secrets.Where(s => s is { Length: >= MinLength }).Distinct(StringComparer.Ordinal)
             .Select(s => (Secret: s, Encodings: Encodings(s))).ToList();
         return held.Count == 0 ? text : CleanString(text, held);
+    }
+
+    /// <summary>
+    /// <paramref name="text"/>, a tool's result or a message of a prompt, with every held secret in <paramref name="secrets"/> of
+    /// <see cref="ContentMinLength"/> characters or more taken out in every spelling, as <see cref="ScrubText"/> takes one out;
+    /// <see cref="Unchecked"/> when <paramref name="secrets"/> is null (they could not be listed). <paramref name="removed"/> is how
+    /// many markers that put in: a count to log, never what stood there.
+    /// </summary>
+    public static string ScrubContent(string text, IReadOnlyList<string>? secrets, out int removed)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var scrubbed = ScrubText(text, secrets?.Where(s => s is { Length: >= ContentMinLength }).ToList());
+        removed = scrubbed == text ? 0 : Math.Max(1, Markers(scrubbed) - Markers(text));
+        return scrubbed;
+    }
+
+    private static int Markers(string text)
+    {
+        var count = 0;
+        for (var at = text.IndexOf(Removed, StringComparison.Ordinal); at >= 0; at = text.IndexOf(Removed, at + Removed.Length, StringComparison.Ordinal))
+            count++;
+        return count;
     }
 
     private static void Write(JsonElement element, Utf8JsonWriter writer, Func<string, string> clean, ref bool changed)

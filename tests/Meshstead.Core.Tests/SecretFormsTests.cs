@@ -138,4 +138,72 @@ public class SecretFormsTests
         HoldsNoPartOfTheKey(SecretForms.Scrub($"{{\"url\": \"{Key}", [Key]));
         SecretForms.Scrub("", [Key]).ShouldBe("");
     }
+
+    // ---------------------------------------------------------------- A result's text and a prompt's (ScrubContent)
+
+    /// <summary>A held secret of twenty characters or more, shaped like no well-known key.</summary>
+    private const string Token = "ztk-PLAIN-content-7Qf2Lm9XaB4c";
+
+    [Theory]
+    [MemberData(nameof(ContentSpellings))]
+    public void a_held_secret_in_a_result_is_removed_in_each_spelling(string spelling)
+    {
+        var scrubbed = SecretForms.ScrubContent($"line one\nthe value is {spelling}.\nline three", [Token], out var removed);
+
+        scrubbed.ShouldBe($"line one\nthe value is {SecretForms.Removed}.\nline three");
+        removed.ShouldBe(1);
+    }
+
+    public static TheoryData<string> ContentSpellings()
+    {
+        var bytes = Encoding.UTF8.GetBytes(Token);
+        return new()
+        {
+            Token,
+            Uri.EscapeDataString(Token),
+            Convert.ToHexStringLower(bytes),
+            Convert.ToHexString(bytes),
+            Convert.ToBase64String(bytes).TrimEnd('='),
+            Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
+        };
+    }
+
+    [Fact]
+    public void ordinary_text_around_a_held_secret_survives_byte_for_byte()
+    {
+        var before = string.Concat(Enumerable.Repeat("Dear Jeff, the meeting moved to Thursday. ", 240));
+        var after = string.Concat(Enumerable.Repeat("Ünïcode and \"quotes\" & <tags> stay as written. ", 200));
+
+        var scrubbed = SecretForms.ScrubContent(before + Token + after, [Token], out var removed);
+
+        scrubbed.ShouldBe(before + SecretForms.Removed + after);
+        removed.ShouldBe(1);
+    }
+
+    [Fact]
+    public void a_short_held_secret_cuts_nothing_from_a_result()
+    {
+        // A local model's placeholder key: under twenty characters, it would cut ordinary words out of a page.
+        const string text = "the word placeholder-key stays";
+
+        SecretForms.ScrubContent(text, ["placeholder-key"], out var removed).ShouldBeSameAs(text);
+        removed.ShouldBe(0);
+        SecretForms.Scrub(text, ["placeholder-key"]).ShouldContain(SecretForms.Removed, customMessage: "a call's arguments are still scrubbed of it");
+    }
+
+    [Fact]
+    public void a_result_whose_secrets_cannot_be_listed_is_not_shown()
+    {
+        SecretForms.ScrubContent($"holds {Token}", null, out var removed).ShouldBe(SecretForms.Unchecked);
+        removed.ShouldBe(1);
+    }
+
+    [Fact]
+    public void a_result_holding_no_secret_is_returned_as_given_and_counts_none()
+    {
+        const string text = "nothing to take out [removed: a key] already";
+
+        SecretForms.ScrubContent(text, [Token], out var removed).ShouldBeSameAs(text);
+        removed.ShouldBe(0);
+    }
 }

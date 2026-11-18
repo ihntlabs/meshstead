@@ -632,6 +632,36 @@ Needs T2. **Brief: release-1 Task 6, unchanged except:** the `fmu1-` shape and i
 Home Assistant long-lived token (a JWT, already a `KeyShapes` shape at `KeyShapes.cs:96`)" → 400. The pre-step (APPSVR2's provider keys
 checked for placeholders) stands. Commit as release-1.
 
+**As built (P1 "secrets out of tool results and model inputs", the widened T6, owner ruling 2026-11-18: the protections Hermes has,
+mask don't refuse, no new card):**
+- **One place for a tool's answer:** `ExecuteToolHandler.CleanAsync`, on the answer's text (a failure's message too) before it is cut,
+  stored as the write's run, spilled to an artifact or sent back. It lists every `IKnownSecrets` source after the tool ran (so a secret
+  saved or opened during the call is in the list; a connection's secret opened for a use is the same record and blob that
+  `ConnectionStore.AllSecretsAsync` opens), takes each held secret of 20+ characters out in every `SecretForms` spelling
+  (`SecretForms.ScrubContent`, `ContentMinLength = 20`), then masks key shapes (`KeyShapes.Mask`). Only the first
+  `MaxArtifactChars` + 4,096 characters are scanned and kept (nothing past `MaxArtifactChars` was ever kept); the artifact still records
+  the answer's whole length. A listing or scan failure makes the text `SecretForms.Unchecked` and keeps the outcome: the arguments' rule.
+- **One place for a prompt:** `SecretScrubbingChatClient`, wrapped round every client a turn (`DecideNextHandler`) or a summary
+  (`CompactThreadHandler`) calls. Before each call it lists the held secrets and hands the provider a copy of the messages with each
+  20+ character secret taken out of every text, tool result and call's arguments. A listing failure sends nothing: the turn fails with
+  `SecretForms.PromptNotChecked` (Copy). Behaviour change: before, only that step's calls were refused.
+- **Masking, not refusing:** `KeyShapes.Mask`, six regexes with `RegexOptions.NonBacktracking` (no lookaround; a boundary is matched as a
+  character), run in turn: private-key blocks (PEM, PGP, PuTTY private lines, a PEM key in base64), well-known key prefixes (every
+  `LooksLikeAKey` shape, plus Stripe `sk_`/`rk_` live and test, Slack `xapp-`, `npm_`, `AGE-SECRET-KEY-1`, a JWT with its signature),
+  credential headers (`Authorization` / `Proxy-Authorization` after a known scheme word or 16+ characters, the API-key header family,
+  `Cookie` / `Set-Cookie`; quoted-name JSON only with a quoted value), user-info passwords and bare 16+ character tokens in any
+  `scheme://`, connection-string passwords (only on a line that also names a host, user, database or port), and credential query or
+  fragment parameters (8+ characters). Each is anchored on a prefix or a name and a length: no entropy guessing. 1 MB of hostile input
+  is masked in 7 to 95 ms on APPSVR2. The address check (`LooksLikeAKey`, `Carries`) is unchanged.
+- **Logs:** a count (held secrets, key shapes) and an error's type only, never a value or an exception.
+- **Not built here:** the paste check (`PostMessage`, release-1 Ruling 9) is not in P1's scope; a pasted held secret never reaches a model
+  (the prompt is cleaned), but the message is stored as written. Key-shape masking is not applied to prompts (a person's own words).
+  `AllSecretsAsync` is not cached: measured (see the task report), it costs a few milliseconds a call.
+- **Tests:** `KeyShapeMaskTests` and the `ScrubContent` rows of `SecretFormsTests` (Core); `SecretScrubSpecs` (Bobcat: a command printing
+  a held token and a fresh `ghp_` key, each spelling, a long answer across the cut, an answer whose secrets can't be listed, a seeded
+  message, the summarizer, a prompt whose secrets can't be listed) and `ConnectionAccessSpecs.a_token_the_service_sends_back_is_not_in_the_tools_answer`
+  (Web). The first spec scans recorded spans for real (`SpansSeen > 0`): the span half of `SecretScan` no longer rests on its control alone.
+
 ---
 
 ### Task T5 [Opus]: The secret card (server), its address, and the destination it adds
@@ -1031,6 +1061,9 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
 | Secret route 403, admin | Only an admin can let Meshstead reach {host}:{port} on your network. Once an admin has connected something at that address, you can connect it too. |
 | Secret route 409 | Someone else was connecting at the same moment. Try again. |
 | `CheckAsync` problems | Home Assistant didn't accept that token. Make a new long-lived access token and try again. · That address doesn't answer like Home Assistant. Check the address and the port. · Home Assistant couldn't be reached at that address. Check the address and that Home Assistant is running. |
+| Prompt whose held secrets can't be listed (P1; the turn fails, nothing is sent) | The conversation couldn't be checked for keys, so it wasn't sent; ask again. |
+| Where a held secret or a key shape was, in a tool's answer or a prompt (P1; the arguments' marker) | [removed: a key] |
+| A tool's answer whose held secrets can't be listed (P1; the arguments' marker, the outcome kept) | [removed: could not be checked for keys] |
 | `ask_for_secret` results | {DisplayName} is connected. Its tools can use it now. · {DisplayName} is connected. This agent doesn't have the {DisplayName} tools yet: an admin can add them in Admin → Agents. · No {DisplayName} connection was saved. |
 | "May not reach now" (`ConnectionUse.Refusal` and the connector refusal, only when connecting again mends it: the entry was removed, or the address moved off its pin) | Meshstead may not reach {host}:{port} now: its address changed or an admin removed it. Connect {DisplayName} again. |
 | "Won't help" (the connector refusal for an address this server never reaches: its own machine, loopback, the compose subnet, a catalog host answering a private or 0.0.0.0 address; a reconnect would burn a long-lived token for nothing) | {host}:{port} is not an address Meshstead may reach from this server. Connecting {DisplayName} again won't help. |

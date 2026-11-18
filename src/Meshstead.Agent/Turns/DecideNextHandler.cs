@@ -168,7 +168,8 @@ public static class DecideNextHandler
         IChatClient client;
         try
         {
-            client = await providers.CreateAsync(agent, ct);
+            // Every prompt it is sent is first checked for held secrets (SecretScrubbingChatClient).
+            client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(agent, ct), secrets, logger);
         }
         catch (ProviderException e)
         {
