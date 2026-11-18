@@ -13,7 +13,7 @@ public class ToolsModuleTests
 
     // The documents the tools module owns. People, orgs and rooms reach it as an OrgSnapshot.
     private static readonly Type[] OwnDocuments = [typeof(Artifact), typeof(SharedList), typeof(ToolRun), typeof(WorkspaceTaint), typeof(WorkspaceCheckpoint),
-        typeof(SearchSetting), typeof(InternalDestination), typeof(DestinationAudit), typeof(Connection), typeof(SecretBlob)];
+        typeof(SearchSetting), typeof(InternalDestination), typeof(DestinationAudit), typeof(Connection), typeof(SecretBlob), typeof(NetworkUse)];
 
     private const string AnotherModulesNamespaces = @"^Meshstead\.(Rooms|Agents|Turns|Providers|Addressing)(\..*)?$";
 
@@ -35,7 +35,7 @@ public class ToolsModuleTests
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint, WorkspaceCheckpoint, SearchSetting, InternalDestination, DestinationAudit, Connection, SecretBlob); people, orgs and rooms reach it as an OrgSnapshot. Offending reads:\n");
+        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint, WorkspaceCheckpoint, SearchSetting, InternalDestination, DestinationAudit, Connection, SecretBlob, NetworkUse); people, orgs and rooms reach it as an OrgSnapshot. Offending reads:\n");
     }
 
     [Fact]

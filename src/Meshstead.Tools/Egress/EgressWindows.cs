@@ -532,6 +532,9 @@ public sealed record EgressRecord(int Allowed, int Refused, long Up, long Down, 
 
     /// <summary>No connection.</summary>
     public static EgressRecord Empty { get; } = new(0, 0, 0, 0, [], 0);
+
+    /// <summary>Whether no connection was made, allowed or refused: such a command leaves no <see cref="NetworkUse"/>.</summary>
+    public bool IsEmpty => Allowed + Refused == 0;
 }
 
 /// <summary>

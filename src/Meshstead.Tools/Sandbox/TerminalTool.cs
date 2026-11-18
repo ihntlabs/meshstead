@@ -56,6 +56,12 @@ public sealed class TerminalTool : ITool
             error = "Give the command to run in \"command\".";
             return false;
         }
+        // A command holding a hidden value's marker (a heredoc of what was read) would write the marker into a file.
+        if (WriteFileTool.HoldsHidden(text))
+        {
+            error = WriteFileTool.MaskedContent;
+            return false;
+        }
         if (CommandRun.OverBytes(text, SandboxLimits.MaxCommandBytes))
         {
             error = $"The command is over {CommandRun.Bytes(SandboxLimits.MaxCommandBytes)} bytes.";

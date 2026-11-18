@@ -166,6 +166,9 @@ internal static class CommandRun
     /// (<see cref="NetworkLine"/>), the line right after the one that says how the command ended (<see cref="Describe"/>), before
     /// anything the command printed: a <c>Network:</c> line the command prints can only come after the real one, and cutting a long
     /// result for the model, which keeps its head, never drops it. The sandbox-down failure carries it too, after its sentence.
+    /// A command that connected (at least one connection, allowed or refused) also leaves one <see cref="NetworkUse"/> row, labelled with the
+    /// very visibility its result gets, after the window is closed and on every path (<see cref="RecordNetworkUseAsync"/>). A command that
+    /// never connected leaves none, and a row's failure never changes the result.
     /// A command does not set <see cref="ToolResult.FromOutside"/> for the connections it made (one-workspace plan, Cut 4), in a private
     /// chat or a shared room: the org's one switch is the owner's dial for both (owner ruling, 2026-11-18). The store mark (a workspace
     /// a marked chat wrote, authority slice 2 Task 1b) still applies to commands.
@@ -183,6 +186,7 @@ internal static class CommandRun
         RunResult? answered = null;
         EgressWindow? window = null;
         string? unavailable = null;
+        Visibility? visibility = null;
         try
         {
             window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct);
@@ -198,15 +202,44 @@ internal static class CommandRun
             window?.Dispose();
             // However it ended: a call still counted as under way keeps its turn's files from being measured.
             await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, answered?.Fingerprint, services);
+            // A command that connected leaves its row, on every path, a stopped or timed-out command included: the bytes have left.
+            if (window is { Record.IsEmpty: false })
+                visibility = await RecordNetworkUseAsync(ctx, workspace, window.Record, services);
         }
         // Read once the window is closed, when it is final.
         var network = window!.Record;
 
-        var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
+        // The label the row was written under when there was a row; otherwise (no connection, or the first read failed) the result's own read,
+        // which throws for the result when the record still can't be read.
+        visibility ??= await Workspaces.VisibilityAsync(workspace, services, ct);
         var line = NetworkLine.Of(network);
         return unavailable is null
             ? ToolResult.Ok(Describe(answered!, seconds, line), visibility)
             : ToolResult.Fail(unavailable + "\n" + line, visibility);
+    }
+
+    /// <summary>
+    /// The label of the command's result (<see cref="Workspaces.VisibilityAsync"/>), with the row for <paramref name="record"/> written under
+    /// it; null, and nothing written, when the label can't be read (a default label would be a second rule). Both without the turn's token, as
+    /// <see cref="Workspaces.NoteCallEndedAsync"/> runs: a stopped turn is the one most likely to be looked up. It throws nothing, so nothing
+    /// is thrown out of the <c>finally</c> it runs in: the result path reads the label again with the turn's token and fails the result
+    /// itself (<see cref="Workspaces.ReadFailedText"/>); if that second read succeeds the result is shown with no row, as for a row that
+    /// could not be written (<see cref="NetworkUseStore.AddAsync"/> never throws either).
+    /// </summary>
+    private static async Task<Visibility?> RecordNetworkUseAsync(TurnContext ctx, Workspace workspace, EgressRecord record,
+        IServiceProvider services)
+    {
+        Visibility label;
+        try
+        {
+            label = await Workspaces.VisibilityAsync(workspace, services, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+        await services.GetRequiredService<NetworkUseStore>().AddAsync(ctx, record, label, CancellationToken.None);
+        return label;
     }
 
     /// <summary>A failed result for arguments that won't do, scoped to the workspace like every other answer of these tools.</summary>

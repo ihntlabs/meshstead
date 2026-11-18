@@ -438,7 +438,8 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         var (thread, room) = ending == "ran" ? (fam.GThread, fam.G) : (fam.PJThread, fam.PJ);
         var key = WorkspaceKey.ForPerson(fam.Jeff, "jules");
-        f.Secrets.Fails = ending == "secrets unreadable";
+        // Only the window's listing: an answer whose secrets can't be listed is not shown at all (SecretScrubSpecs).
+        if (ending == "secrets unreadable") f.Secrets.FailsWhen = () => Environment.StackTrace.Contains("EgressWindows", StringComparison.Ordinal);
         EgressAnswer? verdict = null;
         EgressConnection? relaying = null;
         var reached = new TaskCompletionSource();

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Secrets;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Tools;
@@ -201,6 +202,22 @@ public sealed class WriteFileTool : ITool
     public const string Name = "write_file";
     private const string ContentProperty = "content";
 
+    /// <summary>
+    /// Why text holding the marker of a hidden value (<see cref="SecretForms.Removed"/>) is not written, by <c>write_file</c>, nor run, by
+    /// <c>terminal</c> or <c>execute_code</c>: the file would get the marker instead of the value. Its advice works on a hidden line:
+    /// <c>sed</c> matched by the line's name, with <c>|</c> as the delimiter (the hidden line's marker is a regex character class, and a
+    /// URL holds <c>/</c>).
+    /// </summary>
+    public const string MaskedContent =
+        "This text holds [removed: a key] where a value was hidden when the file was read; writing it would put that marker in the file "
+        + "instead of the value. Change only the lines you mean to, matching each by its name, not its value: "
+        + "sed -i 's|^NAME=.*|NAME=new value|' FILE (a hidden value too), or add a line with echo 'NAME=value' >> FILE. "
+        + "Write the whole file only with every hidden value given anew.";
+
+    /// <summary>Whether <paramref name="text"/> holds the marker of a hidden value, or of one that could not be checked.</summary>
+    internal static bool HoldsHidden(string text) =>
+        text.Contains(SecretForms.Removed, StringComparison.Ordinal) || text.Contains(SecretForms.Unchecked, StringComparison.Ordinal);
+
     public ToolDefinition Definition { get; } = new(
         Name,
         "Writes a text file in this conversation's workspace (the same files as the terminal's), replacing the whole file "
@@ -277,6 +294,12 @@ public sealed class WriteFileTool : ITool
             return false;
         }
         var text = content.GetString()!;
+        // A value hidden as a key when it was read would be written back as the marker, and the real value lost.
+        if (HoldsHidden(text))
+        {
+            error = MaskedContent;
+            return false;
+        }
         if (CommandRun.OverBytes(text, SandboxLimits.MaxFileBytes))
         {
             error = $"The content is over {CommandRun.Bytes(SandboxLimits.MaxFileBytes)} bytes.";

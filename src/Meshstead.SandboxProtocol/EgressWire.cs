@@ -26,7 +26,8 @@ public sealed record EgressPreamble(string Key, EgressKind Kind, string Host, in
 
 /// <summary>
 /// Why the core refused a connection, or the sandbox service refused it before asking. Sent on the wire by name
-/// (<see cref="EgressWire.FormatAnswer"/>), so a member is never renamed; never stored. Each has one sentence
+/// (<see cref="EgressWire.FormatAnswer"/>), so a member is never renamed, which is also how a stored network-use row names it (a
+/// name, never a number). Each has one sentence
 /// (<see cref="EgressWire.Says"/>), which the sandbox sends as its 403 body and the Network line shows after "refused:".
 /// </summary>
 public enum EgressRefusal
