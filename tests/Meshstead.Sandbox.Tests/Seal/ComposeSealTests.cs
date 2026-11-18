@@ -143,7 +143,9 @@ public sealed class ComposeSealTests
     {
         var keyMounts = _compose.ServiceNames
             .SelectMany(s => _compose.Mounts(s).Select(m => (Service: s, Mount: m)))
-            .Where(m => m.Mount.Source.Contains("MESHSTEAD_KEY_DIR", StringComparison.Ordinal) || m.Mount.Target == KeyDirTarget)
+            .Where(m => m.Mount.Source.Contains("MESHSTEAD_KEY_DIR", StringComparison.Ordinal)
+                || m.Mount.Source.Contains("meshstead/keys", StringComparison.Ordinal)
+                || m.Mount.Target == KeyDirTarget)
             .ToList();
         var key = keyMounts.ShouldHaveSingleItem();
         key.Service.ShouldBe("core");

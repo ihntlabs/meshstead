@@ -45,6 +45,8 @@ public sealed class SecretKeyTests : IDisposable
     [InlineData("mode 0404", "readable by others")]
     [InlineData("under the data folder", "under the data folder")]
     [InlineData("a link into the data folder", "under the data folder")]
+    [InlineData("a relative path into the data folder", "under the data folder")]
+    [InlineData("a path through .. into the data folder", "under the data folder")]
     public void these_files_leave_connections_off(string file, string problem)
     {
         // Given a key folder whose file is wrong in one way
@@ -75,6 +77,15 @@ public sealed class SecretKeyTests : IDisposable
                 var inside = _files.Write(good, name: Path.Combine("data", "keys"));
                 dir = Path.Combine(_files.Root, "linked-keys");
                 Directory.CreateSymbolicLink(dir, inside);
+                break;
+            case "a relative path into the data folder":
+                dir = Path.GetRelativePath(Environment.CurrentDirectory, _files.Write(good, name: Path.Combine("data", "keys")));
+                dir.ShouldNotStartWith("/");
+                break;
+            case "a path through .. into the data folder":
+                _files.Write(good, name: Path.Combine("data", "keys"));
+                Directory.CreateDirectory(Path.Combine(_files.Root, "elsewhere"));
+                dir = _files.Root + "/elsewhere/../data/keys";
                 break;
             default: throw new ArgumentOutOfRangeException(nameof(file));
         }

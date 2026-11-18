@@ -100,6 +100,26 @@ public sealed class SecretBoxTests : IDisposable
         Convert.ToHexString(first.Payload).ShouldNotBe(Convert.ToHexString(second.Payload));
     }
 
+    [Fact]
+    public void the_stored_layout_is_pinned()
+    {
+        // Given a secret with characters outside ASCII, so its UTF-8 is longer than its text
+        var secret = "token-\u00e9\u00e8-\u4e2d-0123456789abcdef";
+        var key = _files.NewKey();
+
+        // When it is sealed
+        var sealedSecret = SecretBox.Seal(secret, Binding(), key);
+
+        // Then each field has the stored length: 12-byte nonces, a 32-byte data key and the secret's UTF-8, each ciphertext
+        // with its 16-byte tag. A change here leaves every stored secret unreadable.
+        sealedSecret.WrapNonce.Length.ShouldBe(12);
+        sealedSecret.WrappedDek.Length.ShouldBe(32 + 16);
+        sealedSecret.PayloadNonce.Length.ShouldBe(12);
+        sealedSecret.Payload.Length.ShouldBe(System.Text.Encoding.UTF8.GetByteCount(secret) + 16);
+        SecretBox.TryOpen(sealedSecret, Binding(), key, out var opened).ShouldBeTrue();
+        opened.ShouldBe(secret);
+    }
+
     [Theory]
     [InlineData("WrapNonce", "first")]
     [InlineData("WrapNonce", "last")]
