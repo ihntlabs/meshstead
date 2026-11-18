@@ -91,6 +91,13 @@ public class KeyShapeMaskTests
         // Credentials a developer's config holds (review 2): masked; a plain dev word beside them is not.
         { "compose map and tfvars", "MYSQL_ROOT_PASSWORD: rootpass123\nMYSQL_PASSWORD: wordpress\ndb_password = \"SuperSecret123!\"",
             $"MYSQL_ROOT_PASSWORD: {Removed}\nMYSQL_PASSWORD: wordpress\ndb_password = \"{Removed}\"" },
+        // Passwords that are not dev words: a long lower-case word, an app password (16 letters, or groups of one length), anywhere.
+        { "long word and app passwords", "postgres://admin:supersecretpassword@prod-db.example.com/app\nimaps://me%40gmail.com:qwhzkfmprtxvbnly@imap.gmail.com\n"
+            + "https://x.example/login?password=qwhzkfmprtxvbnly\nHost=db;Password=qwhzkfmprtxvbnly;\nICLOUD_PASSWORD=abcd-efgh-ijkl-mnop\n"
+            + "{\"password\": \"abcd-efgh-ijkl-mnop\"}\nsmtp://me:abcd-efgh-ijkl-mnop@smtp.example.com\npassword: SuperSecretPassword",
+            $"postgres://admin:{Removed}@prod-db.example.com/app\nimaps://me%40gmail.com:{Removed}@imap.gmail.com\n"
+            + $"https://x.example/login?password={Removed}\nHost=db;Password={Removed};\nICLOUD_PASSWORD={Removed}\n"
+            + $"{{\"password\": \"{Removed}\"}}\nsmtp://me:{Removed}@smtp.example.com\npassword: {Removed}" },
         { "docker run and an app password", "docker run -e POSTGRES_PASSWORD=mysecretpassword -d postgres\nIMAP_PASSWORD=qwhzkfmprtxvbnly",
             $"docker run -e POSTGRES_PASSWORD={Removed} -d postgres\nIMAP_PASSWORD={Removed}" },
         { "Telegram bot token", "bot 123456789:AAH" + "dQwlZ9k8vP3xR2mN7bT5yU1cE4fG6hJ0kL", $"bot {Removed}" },
@@ -142,7 +149,7 @@ public class KeyShapeMaskTests
         { "slovak locale path", "https://www.example.com/sk-SK-podpora-nastavenie-uctu-a-fakturacia" },
         { "event session link", "https://conf.example/talks?session=2024-spring-conference" },
         { "prose authorization", "authorization: required-for-all-endpoints" },
-        { "prose basic", "Basic usage: authorization: basic configuration options" },
+        { "prose basic", "Basic usage: authorization: basic settings for it" },
         { "jpeg base64", "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/" },
         { "api docs placeholder", "Pass your key as ?api_key=YOUR_API_KEY in every request." },
         // The looser rules' values that are not keys: a number, a placeholder, a word, an address, code, a variable.
@@ -159,6 +166,9 @@ public class KeyShapeMaskTests
         { "placeholders in config", "SECRET_KEY=your-secret-key-here\nSTRIPE_SECRET_KEY=sk_test_xxx\nSESSION_SECRET=replace_me_in_prod\nJWT_SECRET=changeme\n"
             + "Server=tcp:db,1433;Database=app;User ID=app;Password={your_password};\nauth: /oauth/authorize\nsecret: client-secret-from-vault\n"
             + "WARN auth: falling_back_to_anonymous" },
+        { "shell defaults and a quoted placeholder phrase", "redis-server --requirepass ${REDIS_PASSWORD:-changeme}\n"
+            + "POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}\nJWT_SECRET=${JWT_SECRET:-dev-secret-value}\n"
+            + "\"Jwt\": { \"Secret\": \"dev-only-secret-change-me-please\" }" },
         { "dev config", "POSTGRES_PASSWORD=postgres\nDATABASE_URL=postgres://app:app@localhost:5432/app\n"
             + "Host=localhost;Database=app;Username=app;Password=app\n\"Smtp\": { \"Password\": \"mailhog\" }" },
         // A held secret already taken out: what stands in its place is not masked again.

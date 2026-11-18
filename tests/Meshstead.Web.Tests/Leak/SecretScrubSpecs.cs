@@ -57,6 +57,38 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     private const string DevCompose = "services:\n  db:\n    image: postgres\n    environment:\n      POSTGRES_PASSWORD: example";
 
     private readonly List<string> _appSaw = [];
+    private readonly List<string> _written = [];
+
+    /// <summary>The sed command the refusal sentence advises, with its NAME, value and FILE filled in: the spec runs exactly what an agent would.</summary>
+    private static string AdvisedCommand(string name, string value, string file)
+    {
+        var advice = System.Text.RegularExpressions.Regex.Match(WriteFileTool.MaskedContent, "sed -i '[^']*' FILE").Value;
+        Claim(advice.Length > 0, "the refusal sentence advises no sed command");
+        return advice.Replace("NAME", name, StringComparison.Ordinal).Replace("new value", value, StringComparison.Ordinal)
+            .Replace("FILE", file, StringComparison.Ordinal);
+    }
+
+    /// <summary>Runs <paramref name="command"/> with /bin/sh in a scratch folder holding the workspace's files, then takes the files back.</summary>
+    private static (int Code, string Output) RunInShell(string command, Dictionary<string, string> files)
+    {
+        var dir = Directory.CreateTempSubdirectory("p1-sed-").FullName;
+        try
+        {
+            foreach (var (path, text) in files) File.WriteAllText(System.IO.Path.Combine(dir, path), text);
+            using var shell = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/bin/sh", ["-c", command])
+            {
+                WorkingDirectory = dir, RedirectStandardOutput = true, RedirectStandardError = true,
+            })!;
+            var output = shell.StandardOutput.ReadToEnd() + shell.StandardError.ReadToEnd();
+            shell.WaitForExit();
+            foreach (var path in files.Keys.ToList()) files[path] = File.ReadAllText(System.IO.Path.Combine(dir, path));
+            return (shell.ExitCode, output.TrimEnd('\n'));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 
     private Family _people = null!;
     private SpanRecorder.Recording? _recording;
@@ -342,6 +374,8 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // And the app was given the real secret from the file, and the file now holds the value the command set
         TheAppWasGivenTheRealSecret();
         TheEnvFileHolds(DevEnv.Replace(GeneratedSecret, "rotated-for-tests"));
+        // And the refused write never reached the file: the .env was written once, by the first write
+        TheFilesWrittenAre(".env", "appsettings.Development.json", "docker-compose.yml");
     }
 
     // ---------------------------------------------------------------- Prompts
@@ -448,6 +482,32 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // Then the step is to be tried again, for the reason that says why, the turn has not failed, and the model was never called
         await TheStepIsRetriedFor(SecretForms.PromptNotChecked);
         ThenNone("model calls", F.Model.Calls.Select(c => string.Join(" | ", c.Everything())));
+    }
+
+    /// <summary>
+    /// A command or a program that holds a hidden value's marker (a heredoc of what was read, say) is not run: it would write the marker
+    /// into a file instead of the value. The answer is the same sentence <c>write_file</c> gives, and nothing reaches the sandbox.
+    /// </summary>
+    [BobcatTheory]
+    [BobcatExamples("""
+        | tool         |
+        | terminal     |
+        | execute_code |
+        """)]
+    public async Task a_command_holding_a_hidden_values_marker_is_not_run(string tool)
+    {
+        // Given a private chat whose agent will rewrite its .env with the text it read, a hidden value's marker in it
+        _people = await F.FamilyAsync(provider: "fake", tools: [tool]);
+        var heredoc = $"cat > .env <<'EOF'\nDB_PASSWORD=devpass\nCSRF_SECRET={Removed}\nEOF";
+        var args = tool == "terminal" ? JsonSerializer.Serialize(new { command = heredoc }) : JsonSerializer.Serialize(new { language = "bash", code = heredoc });
+        F.Model.Script(new FakeStep(Calls: [new FakeCall("c1", tool, args)]), new FakeStep("done"));
+
+        // When the admin asks the agent in their private chat
+        await TheAdminAsks("Put the .env back.");
+
+        // Then it is refused with the sentence that says how to change one line, and nothing ran
+        await TheStoredAnswerIs($"Failed: {WriteFileTool.MaskedContent}");
+        ThenNone("commands the sandbox ran", F.Sandbox.Runs.Select(r => r.Request.Command));
     }
 
     // ---------------------------------------------------------------- Steps
@@ -563,11 +623,15 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
                     _appSaw.Add(secret);
                     return new RunResult(0, $"app started with CSRF_SECRET={secret}", "", RunEnd.Exited, false);
                 default:
-                    // sed -i 's/^CSRF_SECRET=.*/CSRF_SECRET=rotated-for-tests/' .env
-                    files[".env"] = string.Join('\n', files[".env"].Split('\n')
-                        .Select(l => l.StartsWith("CSRF_SECRET=", StringComparison.Ordinal) ? "CSRF_SECRET=rotated-for-tests" : l));
-                    return new RunResult(0, "", "", RunEnd.Exited, false);
+                    // The command the refusal advises, run for real by the shell on a copy of the .env: advice that doesn't work fails here.
+                    var (code, output) = RunInShell(request.Command, files);
+                    return new RunResult(code, output, "", RunEnd.Exited, false);
             }
+        };
+        F.Sandbox.OnWrite = (_, path) =>
+        {
+            lock (_written) _written.Add(path);
+            return Task.CompletedTask;
         };
         static FakeCall Write(string id, string path, string content) =>
             new(id, "write_file", JsonSerializer.Serialize(new { path, content }));
@@ -579,7 +643,7 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             new FakeStep(Calls: [Run("c7", "cat .env"), Run("c8", "dotnet run")]),
             // The .env as the agent read it, written back whole: it holds the marker where the secret was.
             new FakeStep(Calls: [Write("c9", ".env", DevEnv.Replace(GeneratedSecret, Removed))]),
-            new FakeStep(Calls: [Run("c10", "sed -i 's/^CSRF_SECRET=.*/CSRF_SECRET=rotated-for-tests/' .env")]),
+            new FakeStep(Calls: [Run("c10", AdvisedCommand("CSRF_SECRET", "rotated-for-tests", ".env"))]),
             new FakeStep(Calls: [Read("c11", ".env")]),
             new FakeStep("done"));
     }
@@ -715,6 +779,13 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     {
         var stored = (await AnswersAsync()).ToDictionary(a => a.CallId, a => a.Content);
         ThenExactly("answers", answers.Select(a => a[..a.IndexOf(':')]).Select(call => $"{call}: {stored.GetValueOrDefault(call, "(none)")}"), answers);
+    }
+
+    [Then("the files written are {paths}")]
+    public void TheFilesWrittenAre(params string[] paths)
+    {
+        // The three first writes run side by side, so in any order: compared sorted.
+        lock (_written) ThenExactly("files written", [.. _written.Order(StringComparer.Ordinal)], [.. paths.Order(StringComparer.Ordinal)]);
     }
 
     [Then("the app was given the real secret")]

@@ -79,6 +79,12 @@ public sealed class ExecuteCodeTool : ITool
             error = "Give the code to run in \"code\".";
             return false;
         }
+        // A program holding a hidden value's marker would write the marker where the value was.
+        if (WriteFileTool.HoldsHidden(code))
+        {
+            error = WriteFileTool.MaskedContent;
+            return false;
+        }
         if (CommandRun.OverBytes(code, SandboxLimits.MaxStdinBytes))
         {
             error = $"The code is over {CommandRun.Bytes(SandboxLimits.MaxStdinBytes)} bytes.";

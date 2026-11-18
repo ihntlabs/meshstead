@@ -234,7 +234,8 @@ public class SecretFormsTests
     /// <summary>
     /// Each row: a source (the real provider directory, or any other), a held secret, and whether it is taken out of an answer or a
     /// prompt. Provider keys count from twenty characters (placeholders); every other source's from eight, but under twenty only a
-    /// secret unlike ordinary text: six different characters and, under sixteen, two of lower case, upper case and digits. A call's
+    /// secret unlike ordinary text: six different characters (a separator line is not one) and, under sixteen, two of lower case, upper
+    /// case and digits. A call's
     /// arguments are scrubbed of each from eight, whatever it is.
     /// </summary>
     [Theory]
@@ -246,6 +247,9 @@ public class SecretFormsTests
     [InlineData("connection", "12345678", false)]
     [InlineData("connection", "https://", false)]
     [InlineData("connection", "</div><div", false)]
+    [InlineData("connection", "================", false)]
+    [InlineData("connection", "abababababababab", false)]
+    [InlineData("connection", "abcdabcdabcdabcd", false)]
     [InlineData("connection", "qwhzkfmprtxvbnly", true)]
     [InlineData("connection", "qwhz kfmp rtxv bnly", true)]
     public void a_held_secret_is_taken_out_of_content_from_its_sources_floor_when_unlike_ordinary_text(string source, string secret, bool removed)

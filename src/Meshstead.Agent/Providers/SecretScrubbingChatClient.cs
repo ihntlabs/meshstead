@@ -39,12 +39,15 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
     private async Task<List<ChatMessage>> ScrubbedAsync(IEnumerable<ChatMessage> messages, CancellationToken ct)
     {
         HeldSecrets held;
+        HeldSecrets arguments;
         try
         {
             var listed = new List<string>();
             foreach (var source in secrets) listed.AddRange(source.ForContent(await source.ListAsync(ct)));
             // Prepared once for the whole prompt: every message is searched for every spelling in one pass.
             held = HeldSecrets.Of(listed);
+            // A past call's arguments are shown as the rule they were stored by: no view makes the model see its own write as the marker.
+            arguments = HeldSecrets.ForArguments(listed);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
@@ -61,7 +64,7 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
         foreach (var message in messages)
         {
             var contents = new List<AIContent>(message.Contents.Count);
-            foreach (var content in message.Contents) contents.Add(Scrubbed(content, held, ref removed));
+            foreach (var content in message.Contents) contents.Add(Scrubbed(content, held, arguments, ref removed));
             var clone = message.Clone();
             clone.Contents = contents;
             copy.Add(clone);
@@ -71,7 +74,7 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
     }
 
     /// <summary><paramref name="content"/> as it is when it holds none of <paramref name="held"/>; else a copy without them.</summary>
-    private AIContent Scrubbed(AIContent content, HeldSecrets held, ref int removed)
+    private AIContent Scrubbed(AIContent content, HeldSecrets held, HeldSecrets arguments, ref int removed)
     {
         int n;
         switch (content)
@@ -94,7 +97,7 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
                 return new FunctionResultContent(result.CallId, scrubbedResult);
             case FunctionCallContent call when call.Arguments is { Count: > 0 }:
                 var json = JsonSerializer.Serialize(call.Arguments, AIJsonUtilities.DefaultOptions);
-                var scrubbedJson = SecretForms.ScrubPrepared(json, held);
+                var scrubbedJson = SecretForms.ScrubPrepared(json, arguments);
                 if (ReferenceEquals(scrubbedJson, json) || scrubbedJson == json) return content;
                 removed++;
                 return new FunctionCallContent(call.CallId, call.Name,

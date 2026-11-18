@@ -203,12 +203,20 @@ public sealed class WriteFileTool : ITool
     private const string ContentProperty = "content";
 
     /// <summary>
-    /// Why content holding the marker of a hidden value (<see cref="SecretForms.Removed"/>) is not written: the file would lose the value.
+    /// Why text holding the marker of a hidden value (<see cref="SecretForms.Removed"/>) is not written, by <c>write_file</c>, nor run, by
+    /// <c>terminal</c> or <c>execute_code</c>: the file would get the marker instead of the value. Its advice works on a hidden line:
+    /// <c>sed</c> matched by the line's name, with <c>|</c> as the delimiter (the hidden line's marker is a regex character class, and a
+    /// URL holds <c>/</c>).
     /// </summary>
     public const string MaskedContent =
-        "This text holds [removed: a key], where a value was hidden when it was read, so writing it would replace that value in the "
-        + "file. Change the file with a command that leaves that line alone, such as sed -i 's/^OLD_LINE$/NEW_LINE/' FILE, or write the "
-        + "value yourself if you mean to replace it.";
+        "This text holds [removed: a key] where a value was hidden when the file was read; writing it would put that marker in the file "
+        + "instead of the value. Change only the lines you mean to, matching each by its name, not its value: "
+        + "sed -i 's|^NAME=.*|NAME=new value|' FILE (a hidden value too), or add a line with echo 'NAME=value' >> FILE. "
+        + "Write the whole file only with every hidden value given anew.";
+
+    /// <summary>Whether <paramref name="text"/> holds the marker of a hidden value, or of one that could not be checked.</summary>
+    internal static bool HoldsHidden(string text) =>
+        text.Contains(SecretForms.Removed, StringComparison.Ordinal) || text.Contains(SecretForms.Unchecked, StringComparison.Ordinal);
 
     public ToolDefinition Definition { get; } = new(
         Name,
@@ -287,7 +295,7 @@ public sealed class WriteFileTool : ITool
         }
         var text = content.GetString()!;
         // A value hidden as a key when it was read would be written back as the marker, and the real value lost.
-        if (text.Contains(SecretForms.Removed, StringComparison.Ordinal) || text.Contains(SecretForms.Unchecked, StringComparison.Ordinal))
+        if (HoldsHidden(text))
         {
             error = MaskedContent;
             return false;

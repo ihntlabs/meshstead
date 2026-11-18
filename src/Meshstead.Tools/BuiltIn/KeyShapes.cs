@@ -176,32 +176,66 @@ public static partial class KeyShapes
         // A placeholder (YOUR_API_KEY, REDACTED, xxxxxxxx, ********) or a number.
         if (!v.ContainsAnyExcept(PlaceholderUpper) || !v.ContainsAnyExcept(PlaceholderFill) || !v.ContainsAnyExceptInRange('0', '9')) return true;
         if (value.Name == "bare") return !Opaque(v);
-        var next = value.Index + value.Length < text.Length ? text[value.Index + value.Length] : '\0';
+        var end = value.Index + value.Length;
+        var next = end < text.Length ? text[end] : '\0';
         if (v.Contains("://", StringComparison.Ordinal) || next is '(' or '[') return true;
-        var word = !v.ContainsAnyExceptInRange('a', 'z');
+        // A plain lower-case word of up to twelve letters (app, postgres, wordpress, mailhog); a longer one may be a password.
+        var word = v.Length <= 12 && !v.ContainsAnyExceptInRange('a', 'z');
         return value.Name switch
         {
             "cred" => word || Phrase(v),
-            "field" => word || Phrase(v) || Reference(v) || Path(v),
-            "env" => (word && v.Length <= 12) || (Phrase(v) && v.ContainsAny(Separators)) || Path(v),
+            // A shell default (${NAME:-changeme}) is a dev default, not a value.
+            "field" => word || Phrase(v) || Reference(v, text, end) || Path(v) || (v[0] is '-' or '?' or '=' && value.Index > 0 && text[value.Index - 1] == ':'),
+            "env" => word || Phrase(v) || Path(v),
             _ => false,
         };
     }
 
-    private static readonly System.Buffers.SearchValues<char> Separators = System.Buffers.SearchValues.Create("_-");
     private static readonly System.Buffers.SearchValues<char> PhraseChars = System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyz_-");
 
-    /// <summary>Lower-case letters with <c>_</c> or <c>-</c> between them: a placeholder phrase (<c>your-secret-key-here</c>).</summary>
-    private static bool Phrase(ReadOnlySpan<char> v) => v.Length > 0 && char.IsAsciiLetterLower(v[0]) && !v.ContainsAnyExcept(PhraseChars);
+    /// <summary>
+    /// Lower-case letters in two or more groups with <c>_</c> or <c>-</c> between them: a placeholder phrase (<c>your-secret-key-here</c>);
+    /// a lone word is not one (see the twelve-letter rule). Not three or more
+    /// groups of one length: that is how app passwords are written (<c>abcd-efgh-ijkl-mnop</c>).
+    /// </summary>
+    private static bool Phrase(ReadOnlySpan<char> v)
+    {
+        if (v.Length == 0 || !char.IsAsciiLetterLower(v[0]) || v.ContainsAnyExcept(PhraseChars)) return false;
+        var groups = 0;
+        var length = -1;
+        var same = true;
+        var start = 0;
+        for (var i = 0; i <= v.Length; i++)
+        {
+            if (i < v.Length && v[i] is not ('_' or '-')) continue;
+            var size = i - start;
+            start = i + 1;
+            if (size == 0) continue;
+            groups++;
+            if (length >= 0 && size != length) same = false;
+            length = size;
+        }
+        return groups >= 2 && !(groups >= 3 && same);
+    }
 
-    /// <summary>An identifier or a dotted reference with no digit, maybe ending in <c>!</c> or <c>?</c> (TypeScript): code, not a value.</summary>
-    private static bool Reference(ReadOnlySpan<char> v)
+    /// <summary>
+    /// Code, not a value: a dotted reference with no digit (<c>response.data.token</c>, <c>process.env.JWT_SECRET!</c>), or an identifier
+    /// with an upper-case letter that is camelCase (<c>cancellationToken</c>) or is followed by code punctuation (<c>AccessToken;</c>,
+    /// <c>SecretStr)</c>, <c>AuthBackend =</c>). A capitalised word at a line's end (<c>password: SuperSecretPassword</c>) is a value.
+    /// </summary>
+    private static bool Reference(ReadOnlySpan<char> v, string text, int end)
     {
         if (v.Length > 0 && v[^1] is '!' or '?') v = v[..^1];
         if (v.Length == 0 || v[0] == '.' || v[^1] == '.' || v.Contains("..", StringComparison.Ordinal)) return false;
         foreach (var c in v)
             if (!(char.IsAsciiLetter(c) || c is '_' or '.')) return false;
-        return char.IsAsciiLetter(v[0]) || v[0] == '_';
+        if (!(char.IsAsciiLetter(v[0]) || v[0] == '_')) return false;
+        if (v.Contains('.')) return true;
+        if (!v.ContainsAnyInRange('A', 'Z')) return false;
+        if (char.IsAsciiLetterLower(v[0])) return true;
+        var at = end;
+        while (at < text.Length && text[at] is ' ' or '\t') at++;
+        return at < text.Length && text[at] is ';' or ',' or ')' or '=';
     }
 
     private static bool Path(ReadOnlySpan<char> v) => v.StartsWith("/") || v.StartsWith("~/") || v.StartsWith("./") || v.StartsWith("../");
@@ -310,7 +344,7 @@ public static partial class KeyShapes
     /// </summary>
     private const string FieldCredentials =
         Quote + NamePrefix + FieldNames + Quote + "[ \\t]*[:=][ \\t]*" + Quote + "(?<cred>[^\"'\\\\\\s<$\\[{][^\"'\\\\\\s]{7,})"
-        + "|(?:^|[\\s{,;(])" + NamePrefix + FieldNames + "[ \\t]*[:=][ \\t]*[\"']?(?<field>[^\\s\"'$<{\\[(),;][^\\s\"',;()\\[]{7,})";
+        + "|(?:^|[\\s{,;(])" + NamePrefix + FieldNames + "[ \\t]*[:=][ \\t]*[\"']?(?<field>[^\\s\"'$<{\\[(),;][^\\s\"',;()\\[}]{7,})";
 
     /// <summary>
     /// An UPPER_SNAKE environment variable whose name ENDS in a credential word (<c>DB_PASSWORD</c>, <c>STRIPE_SECRET_KEY</c>,
