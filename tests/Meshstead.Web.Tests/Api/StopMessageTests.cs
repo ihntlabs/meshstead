@@ -79,7 +79,7 @@ public class StopMessageTests(MeshsteadFixture f) : IAsyncLifetime
         failedEvent.Reason.ShouldStartWith("context:");
         var failed = await jeff.WaitForAsync((n, p) => n == "turnFailed" && Of(p, failedEvent.TurnId));
         failed.GetProperty("message").GetString().ShouldBe(
-            "Jules ran out of room for this conversation before giving an answer. Say \"continue\" and it will carry on from what it has done so far.");
+            "Jules ran out of room for this conversation before giving an answer. Say \"continue\" and it will carry on from a summary of what it has done so far.");
         failed.GetProperty("detail").GetString().ShouldBe(failedEvent.Reason);
         await ContinueCarriesTheStoppedStepsAsync(fam);
     }

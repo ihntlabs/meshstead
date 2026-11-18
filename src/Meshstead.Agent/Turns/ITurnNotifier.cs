@@ -82,10 +82,10 @@ public static class TurnNotices
 
     /// <summary>
     /// What people are told when the turn's own steps no longer fit the model's window, even after the thread was summarized. Saying
-    /// "continue" helps: the next turn reads the stopped steps, and past the window it summarizes them (they then sit before its trigger).
+    /// "continue" helps: the next turn reads the stopped steps, and past the window it summarizes them (they then sit before its trigger). The summary keeps what was done, not what was read, hence the wording.
     /// </summary>
     public static string ContextFullMessage(string agentName) =>
-        $"{agentName} ran out of room for this conversation before giving an answer. Say \"continue\" and it will carry on from what it has done so far.";
+        $"{agentName} ran out of room for this conversation before giving an answer. Say \"continue\" and it will carry on from a summary of what it has done so far.";
 
     /// <summary>Live updates are best-effort: a notification failure never fails or reopens a turn.</summary>
     public static async Task NotifyAsync(ILogger logger, Func<Task> send)
