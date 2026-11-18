@@ -16,9 +16,9 @@ public class TurnOutputsTests
     private static readonly RoomId Other = new(Guid.NewGuid());
     private static readonly OrgId OrgId = new(Guid.NewGuid());
 
-    /// <summary>Jeff and Amanda (members), Gus (a guest) and Bob in the room; Other holds Amanda and Bob.</summary>
+    /// <summary>Jeff (an admin), Amanda, Gus and Bob (members) in the room; Other holds Amanda and Bob.</summary>
     private static readonly OrgSnapshot Org = new(OrgId,
-        new Dictionary<PersonId, OrgRole> { [Jeff] = OrgRole.Admin, [Amanda] = OrgRole.Member, [Gus] = OrgRole.Guest, [Bob] = OrgRole.Member },
+        new Dictionary<PersonId, OrgRole> { [Jeff] = OrgRole.Admin, [Amanda] = OrgRole.Member, [Gus] = OrgRole.Member, [Bob] = OrgRole.Member },
         new Dictionary<RoomId, IReadOnlySet<PersonId>> { [Room] = new HashSet<PersonId> { Jeff, Amanda, Gus, Bob }, [Other] = new HashSet<PersonId> { Amanda, Bob } },
         []);
 

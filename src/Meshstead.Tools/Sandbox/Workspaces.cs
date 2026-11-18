@@ -31,7 +31,8 @@ public sealed record Workspace(string Key, Scope Scope);
 /// </summary>
 public static class Workspaces
 {
-    public const string GuestRefusal = "Guests can't use the workspace.";
+    /// <summary>What a changing call answers when its speaker is not in the org as it is now.</summary>
+    public const string NotInOrgRefusal = "Only people in this organization can use the workspace.";
 
     /// <summary>What a changing call answers when the workspace's record can't be updated before it: the change is not made.</summary>
     public const string TaintFailedText = "The workspace's record couldn't be updated, so nothing was changed.";
@@ -65,13 +66,13 @@ public static class Workspaces
     }
 
     /// <summary>
-    /// Declines a changing call when the speaker is a guest in the org as it is now, or is not in it at all, so no card asks
-    /// anyone to approve what can't run. Null otherwise.
+    /// Declines a changing call when the speaker is not in the org as it is now, so no card asks anyone to approve what can't
+    /// run. Null otherwise.
     /// </summary>
     public static async Task<ApprovalNeed?> GuardAsync(TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var org = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
-        return !org.People.TryGetValue(ctx.Speaker, out var role) || role == OrgRole.Guest ? ApprovalNeed.Fails(GuestRefusal) : null;
+        return org.People.ContainsKey(ctx.Speaker) ? null : ApprovalNeed.Fails(NotInOrgRefusal);
     }
 
     /// <summary>How many times a taint write is tried against other writers before the call fails (and its change is not made).</summary>
@@ -212,7 +213,7 @@ public static class Workspaces
 
     /// <summary>
     /// Whether <paramref name="viewer"/> may read what is in the workspace (to download it), against <paramref name="org"/> as it
-    /// is now: never a guest, who can't use a workspace; never when its record can't be read; otherwise
+    /// is now: never someone not in it; never when its record can't be read; otherwise
     /// <see cref="VisibilityPolicy.CanSee"/> on its scope and the tags of everything written into it, as
     /// <see cref="VisibilityAsync"/> reads them. A workspace nothing was ever written to has no record and only its scope.
     /// A record that can't be read is logged (<paramref name="logger"/>, required so that none goes unseen: the workspace's key and the kind of failure, nothing else).
@@ -220,7 +221,7 @@ public static class Workspaces
     public static async Task<bool> ViewerMayReadAsync(Workspace workspace, PersonId viewer, OrgSnapshot org, IQuerySession query, CancellationToken ct,
         ILogger logger)
     {
-        if (!org.People.TryGetValue(viewer, out var role) || role == OrgRole.Guest) return false;
+        if (!org.People.ContainsKey(viewer)) return false;
         WorkspaceTaint? taint;
         try
         {

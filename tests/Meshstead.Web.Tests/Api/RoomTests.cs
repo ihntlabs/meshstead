@@ -145,15 +145,9 @@ public class RoomTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_guest_cannot_create_a_room_and_a_member_cannot_change_one_they_do_not_own()
+    public async Task a_member_cannot_change_a_room_they_do_not_own()
     {
         var fam = await f.FamilyAsync();
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(fam.Gus);
-            s.Post.Json(new { name = "Sneaky", people = new[] { fam.Gus }, agents = new[] { "jules" } }).ToUrl("/api/rooms");
-            s.StatusCodeShouldBe(403);
-        });
         await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Put.Json(new[] { fam.Amanda, fam.Gus }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(403); });
     }
 

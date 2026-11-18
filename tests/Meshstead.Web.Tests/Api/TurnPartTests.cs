@@ -21,7 +21,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private sealed record Seeded(Guid Owner, Guid Member, Guid Guest, Guid Org, Guid Room, Guid Thread, Guid OtherRoom, Guid OtherThread);
+    private sealed record Seeded(Guid Owner, Guid Member, Guid Outsider, Guid Org, Guid Room, Guid Thread, Guid OtherRoom, Guid OtherThread);
 
     private async Task<Seeded> SeedAsync()
     {
@@ -369,7 +369,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Hidden, from another thread, missing, and not an id at all: all the same null.
         (await ForViewerAsync(s.Thread, owners, s.Member, org)).ShouldBeNull();
-        (await ForViewerAsync(s.Thread, rooms, s.Guest, org)).ShouldBeNull();
+        (await ForViewerAsync(s.Thread, rooms, s.Outsider, org)).ShouldBeNull();
         (await ForViewerAsync(s.OtherThread, rooms, s.Owner, org)).ShouldBeNull();
         (await ForViewerAsync(s.Thread, ArtifactIds.New(), s.Owner, org)).ShouldBeNull();
         (await ForViewerAsync(s.Thread, rooms.ToUpperInvariant(), s.Owner, org)).ShouldBeNull();
