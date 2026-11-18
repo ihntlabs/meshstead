@@ -45,8 +45,10 @@ through the core's guard; the floors stay invisible.
 shared room has the reach of a private chat, and shared rooms must not be crippled. So a **shared room's workspace (`r-`) has
 network through the egress guard, without sudo, under the same org switch** that governs private chats, and so does a person's
 workspace serving a shared room (an audience of one). The gate's `SharedRoom` refusal is deleted and E1 Task 13 (the room switch,
-its acknowledgement and route) is deleted. Sudo and the read-only system root stay a person's own workspace's alone: that is a real
-integrity floor between people, unchanged. The `pipe-to-shell` card is deleted, in a commit of its own (it asked only in a room's workspace,
+its acknowledgement and route) is deleted. Sudo stays a person's own workspace's alone, and a room's workspace keeps the read-only system root: a floor between people
+for system paths only, unchanged. The room's files and settings, `$HOME` included, are shared by everyone in it, so a
+setting one member's agent leaves there (`~/.gitconfig` `core.fsmonitor`, `~/.npmrc` `script-shell`, `pip.conf`, `~/.curlrc`)
+is honoured by the next member's command (the rooms-network review probed it on real Podman); accepted under this ruling. The `pipe-to-shell` card is deleted, in a commit of its own (it asked only in a room's workspace,
 where, with no sudo, the pipe can only touch the shared volume); it is one of the three hardline rules of approval modes §3 item 4
 ("Decided (Jeff, keep)"), so the deletion is **pending the owner's confirmation**. No card, rule or mark is added for a networked command after outside content in a
 shared room (the owner dropped the "for this reply" card). Where the text below says shared rooms have no network, or keeps the
