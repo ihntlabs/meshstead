@@ -27,6 +27,7 @@ public class SearchTransportTests
         transport.Handler.Credentials.ShouldBeNull();
         transport.Handler.ConnectTimeout.ShouldBe(TimeSpan.FromSeconds(10));
         transport.Handler.PooledConnectionLifetime.ShouldBe(TimeSpan.FromMinutes(2));
+        transport.Handler.MaxResponseDrainSize.ShouldBe(0);
         // One shared invoker over that handler.
         transport.Create().ShouldBeSameAs(transport.Create());
     }

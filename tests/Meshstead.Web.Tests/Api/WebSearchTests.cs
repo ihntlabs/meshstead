@@ -423,6 +423,99 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
         Search.Requests.ShouldBeEmpty();
     }
 
+    // ---- Whose setting ----
+
+    /// <summary>Another org's key: a test key, not a real one, shaped like none.</summary>
+    private const string OtherKey = "vr4-PLAIN-other-444555666777";
+
+    /// <summary>
+    /// Another org has its own setting and key. A search uses the caller's org's setting only: with none of its own it is not set up
+    /// and nothing is sent (never the other org's key, nor its service); with its own, the request is the caller's service and key.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task only_the_callers_orgs_setting_is_ever_used(bool callerHasOne)
+    {
+        var (fam, org) = await FamilyAsync();
+        var other = Guid.NewGuid();
+        await SetUpAsync(other, protectedKey: Protector.Protect(OtherKey));
+        if (callerHasOne) await SetUpAsync(org, SearchSetting.Searxng, url: "http://own-searxng:8080");
+        Search.Serve(callerHasOne ? TestSearch.SearxngFixture : TestSearch.BraveFixture);
+
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Find me some deals.", new FakeStep(Calls: [SearchCall("c1")]));
+
+        if (!callerHasOne)
+        {
+            (Completed(events, "c1").Outcome, Completed(events, "c1").Content).ShouldBe((ToolOutcome.Failed, NotSetUp));
+            Search.Requests.ShouldBeEmpty();
+            return;
+        }
+        Completed(events, "c1").Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var sent = Search.Requests.ShouldHaveSingleItem();
+        sent.Url.ShouldBe("http://own-searxng:8080/search?q=graphics%20card%20deals&format=json");
+        sent.Headers.Keys.ShouldNotContain("X-Subscription-Token");
+        sent.Headers.Values.ShouldNotContain(OtherKey);
+    }
+
+    // ---- The chat's outside mark ----
+
+    private async Task<ConversationThread> ThreadAsync(Guid id)
+    {
+        await using var q = f.Query();
+        return (await q.LoadAsync<ConversationThread>(id)).ShouldNotBeNull();
+    }
+
+    /// <summary>
+    /// Every answer a search gives marks the chat as having read outside content (authority slice 2's rule for a tool that
+    /// <see cref="ToolDefinition.BringsOutsideContent"/>): the chat has no mark before the call, and is marked at its result after.
+    /// </summary>
+    [Theory]
+    [InlineData("ok")]
+    [InlineData("not-set-up")]
+    [InlineData("refused")]
+    [InlineData("down")]
+    public async Task every_answer_of_a_search_marks_the_chat(string what)
+    {
+        var (fam, org) = await FamilyAsync();
+        if (what != "not-set-up") await SetUpAsync(org);
+        if (what == "down") Search.Status(HttpStatusCode.ServiceUnavailable);
+        var query = what == "refused" ? "find AK" + "IAIOSFODNN7EXAMPLE" : Query;
+        var before = await ThreadAsync(fam.GThread);
+        (before.OutsideTracked, before.ReadOutsideAt).ShouldBe((true, (DateTimeOffset?)null));
+
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules look it up.", new FakeStep(Calls: [SearchCall("c1", query)]));
+
+        var done = Completed(events, "c1");
+        done.Outcome.ShouldBe(what == "ok" ? ToolOutcome.Succeeded : ToolOutcome.Failed);
+        // Today's rule (slice 2): a "not set up" answer and a refused query mark the chat too, although nothing was read.
+        done.Outside.ShouldBeTrue();
+        (await ThreadAsync(fam.GThread)).ReadOutsideAt.ShouldBe(done.At);
+        if (what is "not-set-up" or "refused") Search.Requests.ShouldBeEmpty();
+    }
+
+    /// <summary>The same call delivered twice: a read is simply run again, and both answers carry the mark.</summary>
+    [Fact]
+    public async Task a_redelivered_search_runs_again_and_carries_the_mark_both_times()
+    {
+        var org = Guid.NewGuid();
+        await SetUpAsync(org);
+        var thread = Guid.NewGuid();
+        var person = Guid.NewGuid();
+        var turn = Guid.NewGuid();
+        await f.EnsureThreadAsync(thread);
+        var call = new ExecuteTool(thread, turn, 1, new ToolCall("call_1", "web_search", Args(new { query = Query })),
+            new TurnContextWire(org, Guid.NewGuid(), thread, person, [person], "jules", turn), DateTimeOffset.UtcNow.AddMinutes(1), false, null);
+
+        foreach (var _ in new[] { 1, 2 })
+        {
+            var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(45)).InvokeMessageAndWaitAsync(call);
+            var reply = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().Distinct().ShouldHaveSingleItem();
+            (reply.Outcome, reply.Outside).ShouldBe((ToolOutcome.Succeeded, true));
+        }
+        Search.Requests.Count.ShouldBe(2);
+    }
+
     // ---- What is sent ----
 
     [Fact]

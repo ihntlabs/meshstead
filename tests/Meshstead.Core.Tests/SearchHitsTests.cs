@@ -269,6 +269,25 @@ public class SearchHitsTests
         SearchHits.Shape(raw, "anything at all", 10).Select(h => h.Title).ShouldBe(["first", "second", "third"]);
     }
 
+    /// <summary>
+    /// Two spellings that are two addresses to <see cref="UrlText.Normalize"/> (<c>x(1)</c> and <c>x%281%29</c>) become one line
+    /// once written, so they are one hit: duplicates are dropped on the line shown, and the second does not use up the count.
+    /// </summary>
+    [Fact]
+    public void two_spellings_that_become_one_line_are_one_hit()
+    {
+        SearchHit[] raw =
+        [
+            Hit("https://a.example/x(1)", title: "first"),
+            Hit("https://a.example/x%281%29", title: "the same line"),
+            Hit("https://b.example/2", title: "second"),
+        ];
+        UrlText.Normalize(raw[0].Url).ShouldNotBe(UrlText.Normalize(raw[1].Url), "as given, they are two addresses");
+
+        SearchHits.Shape(raw, "anything at all", 2).Select(h => (h.Title, h.Url))
+            .ShouldBe([("first", "https://a.example/x%281%29"), ("second", "https://b.example/2")]);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

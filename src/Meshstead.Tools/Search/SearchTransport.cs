@@ -18,9 +18,18 @@ public interface ISearchTransport
 /// <item>keeps no cookie (it is shared by every org) and sends no credentials;</item>
 /// <item>decompresses every answer, so the adapters' cap of 1 MB counts the bytes an answer becomes, not what it took on
 /// the wire;</item>
-/// <item>gives a connection 10 s, and renews pooled connections every 2 minutes, so a service that moved is found again.</item>
+/// <item>gives a connection 10 s, and renews pooled connections every 2 minutes, so a service that moved is found again;</item>
+/// <item>drains nothing (<c>MaxResponseDrainSize = 0</c>, as <c>web_fetch</c>'s): an answer left unread, such as one over the cap,
+/// closes its connection rather than being read on to its end.</item>
 /// </list>
 /// The system proxy is honoured. The 15 s limit on an answer is the tool's own (<c>web_search</c>).
+/// <para>
+/// It has no <c>ConnectCallback</c>, so it is outside the egress connector floor (which covers <c>GuardedConnector</c>, that is
+/// <c>web_fetch</c> and the sandbox): a SearXNG address can reach whatever this host can, loopback, link-local and the host's own
+/// subnets included. That is an accepted exception while the address is set only by an admin and an answer is read only as
+/// SearXNG's JSON results (title, address, extract). The whole floor would refuse <c>http://searxng:8080</c> on the compose
+/// network; the follow-up is to refuse only the metadata and link-local ranges here once egress-1 has merged.
+/// </para>
 /// </summary>
 public sealed class SearchTransport : ISearchTransport, IDisposable
 {
@@ -33,6 +42,8 @@ public sealed class SearchTransport : ISearchTransport, IDisposable
         AutomaticDecompression = DecompressionMethods.All,
         ConnectTimeout = TimeSpan.FromSeconds(10),
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        // An answer abandoned at the cap is closed, not read to its end.
+        MaxResponseDrainSize = 0,
     });
 
     private readonly Lazy<HttpMessageInvoker> _invoker;

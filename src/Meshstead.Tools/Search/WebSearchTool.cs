@@ -105,18 +105,18 @@ public sealed class WebSearchTool(IEnumerable<ISearchProvider> providers, ISearc
             && (setting.ProtectedKey is not { } protectedKey || !protector.TryUnprotect(protectedKey, out key) || string.IsNullOrEmpty(key)))
             return ToolResult.Fail(KeyUnreadable, room);
 
-        var logger = services.GetService<ILogger<WebSearchTool>>();
+        var logger = services.GetRequiredService<ILogger<WebSearchTool>>();
         var answer = await SearchAsync(provider, query!, count, new SearchAccess(setting.Url, key), ct);
         if (answer.Fault is { } fault)
         {
             // The call, the service and what went wrong: never the words, the key or anything the service sent.
-            logger?.LogInformation("web_search call {CallId} to {Kind} failed: {Fault}", call.CallId, setting.Kind, fault);
+            logger.LogInformation("web_search call {CallId} to {Kind} failed: {Fault}", call.CallId, setting.Kind, fault);
             return ToolResult.Fail(Sentence(fault), room);
         }
 
         var hits = SearchHits.Shape(answer.Hits, query!, count);
         var (text, shown) = Format(hits);
-        logger?.LogInformation("web_search call {CallId} to {Kind}: {Hits} results", call.CallId, setting.Kind, shown);
+        logger.LogInformation("web_search call {CallId} to {Kind}: {Hits} results", call.CallId, setting.Kind, shown);
         return ToolResult.Ok(text, room);
     }
 
