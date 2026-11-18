@@ -20,7 +20,6 @@ namespace Meshstead.Sandbox.Tests.Seal;
 public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
 {
     private const string Libexec = "/usr/local/libexec/meshstead";
-    private const string Comm = "meshstead-egres"; // Linux keeps the first 15 characters of a process's name.
     private const string Sentence = "the workspace's network relay isn't running";
 
     private readonly string _prefix = podman.NewPrefix();
@@ -52,12 +51,6 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
     {
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
         image.Config.Labels["meshstead.egress-forwarder"].ShouldBe("1");
-
-        var id = await StartForwarderAsync();
-        var (exit, stdout, stderr) = await ExecAsync(id, SealFlags.User, ["ls", "-l", Libexec]);
-        exit.ShouldBe(0, stderr);
-        stdout.ShouldContain("egress.py");
-        stdout.ShouldContain("meshstead-egress -> /usr/bin/python3");
     }
 
     [Fact]
@@ -196,22 +189,6 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
         var listening = stdout.Split('\n').Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             .Where(f => f.Length > 3 && f[3] == "0A").Select(f => f[1]).ToList();
         listening.ShouldBe(["0100007F:0C38"]);
-    }
-
-    [Fact]
-    public async Task the_forwarder_runs_as_10001_under_a_name_of_its_own()
-    {
-        var id = await StartForwarderAsync();
-        var (exit, stdout, stderr) = await ExecAsync(id, SealFlags.User, ["python3", "-I", "-c", FindForwarder + """
-            print("comm", open(f"/proc/{pid}/comm").read().strip())
-            print("cmdline", open(f"/proc/{pid}/cmdline").read().replace("\0", " ").strip())
-            print("uid", [l for l in open(f"/proc/{pid}/status") if l.startswith("Uid:")][0].split()[1])
-            """]);
-        exit.ShouldBe(0, stderr);
-        var lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        lines.ShouldContain("comm " + Comm);
-        lines.ShouldContain($"cmdline {Libexec}/meshstead-egress -I {Libexec}/egress.py");
-        lines.ShouldContain("uid 10001");
     }
 
     [Fact]

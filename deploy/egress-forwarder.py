@@ -18,15 +18,11 @@ Python 3 standard library only.
 import selectors
 import socket
 import sys
-import time
 
 LISTEN_ADDRESS = ("127.0.0.1", 3128)
 UPSTREAM_PATH = "/run/meshstead/egress.sock"
 MAX_CONNECTIONS = 64
 CHUNK = 65536
-# A refused connection is read and discarded for this long before it is closed: closing a socket that still has unread
-# bytes sends a reset, and the client could lose the answer.
-DRAIN_SECONDS = 5.0
 
 SENTENCE = b"the workspace's network relay isn't running"
 UNAVAILABLE = (
@@ -39,9 +35,9 @@ UNAVAILABLE = (
 
 
 class Side:
-    """One socket of a connection. `peer` is the other socket of the pair, or None for a refused connection being drained."""
+    """One socket of a connection. `peer` is the other socket of the pair."""
 
-    __slots__ = ("sock", "peer", "pending", "eof", "shut", "closed", "events", "deadline")
+    __slots__ = ("sock", "peer", "pending", "eof", "shut", "closed", "events")
 
     def __init__(self, sock):
         self.sock = sock
@@ -51,24 +47,21 @@ class Side:
         self.shut = False  # this socket's write side has been closed, after everything for it was written
         self.closed = False
         self.events = 0
-        self.deadline = None
 
 
 class Relay:
     def __init__(self):
         self.selector = selectors.DefaultSelector()
         self.count = 0
-        self.draining = set()
 
     def run(self, listener):
         self.selector.register(listener, selectors.EVENT_READ, None)
         while True:
-            for key, mask in self.selector.select(timeout=1.0):
+            for key, mask in self.selector.select():
                 if key.data is None:
                     self.accept(listener)
                 else:
                     self.serve(key.data, mask)
-            self.expire()
 
     def accept(self, listener):
         try:
@@ -105,13 +98,8 @@ class Relay:
             client.send(UNAVAILABLE)
             client.shutdown(socket.SHUT_WR)
         except OSError:
-            client.close()
-            return
-        side = Side(client)
-        side.deadline = time.monotonic() + DRAIN_SECONDS
-        self.draining.add(side)
-        self.count += 1
-        self.refresh(side)
+            pass
+        client.close()
 
     def serve(self, side, mask):
         if side.closed:
@@ -126,17 +114,12 @@ class Relay:
             return
         if not side.closed:
             self.refresh(side)
-            if side.peer is not None:
-                self.refresh(side.peer)
+            self.refresh(side.peer)
 
     def pull(self, side):
         try:
             data = side.sock.recv(CHUNK)
         except BlockingIOError:
-            return
-        if side.peer is None:
-            if not data:
-                self.drop(side)
             return
         if not data:
             side.eof = True
@@ -165,7 +148,7 @@ class Relay:
 
     def refresh(self, side):
         wanted = 0
-        if not side.eof and (side.peer is None or not side.peer.pending):
+        if not side.eof and not side.peer.pending:
             wanted |= selectors.EVENT_READ
         if side.pending:
             wanted |= selectors.EVENT_WRITE
@@ -183,7 +166,7 @@ class Relay:
         if side.closed:
             return
         for each in (side, side.peer):
-            if each is None or each.closed:
+            if each.closed:
                 continue
             each.closed = True
             if each.events:
@@ -193,13 +176,7 @@ class Relay:
                     pass
                 each.events = 0
             each.sock.close()
-            self.draining.discard(each)
         self.count -= 1
-
-    def expire(self):
-        now = time.monotonic()
-        for side in [s for s in self.draining if s.deadline <= now]:
-            self.drop(side)
 
 
 def main():

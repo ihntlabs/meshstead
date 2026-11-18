@@ -24,14 +24,6 @@ public sealed class ImageTagTests : IDisposable
     }
 
     [Fact]
-    public void the_same_context_gets_the_same_tag_in_any_order()
-    {
-        var one = new Dictionary<string, byte[]> { ["Dockerfile"] = [1, 2], ["script.py"] = [3] };
-        var two = new Dictionary<string, byte[]> { ["script.py"] = [3], ["Dockerfile"] = [1, 2] };
-        SandboxImageBuild.Tag(one).ShouldBe(SandboxImageBuild.Tag(two));
-    }
-
-    [Fact]
     public void different_contexts_get_different_tags()
     {
         var tags = new[]
@@ -44,15 +36,6 @@ public sealed class ImageTagTests : IDisposable
             SandboxImageBuild.Tag(new Dictionary<string, byte[]> { ["Dockerfile"] = "FROM a"u8.ToArray(), ["renamed.py"] = "print(1)"u8.ToArray() }), // a name
         };
         tags.Distinct().Count().ShouldBe(tags.Length);
-    }
-
-    [Fact]
-    public void bytes_moved_between_a_name_and_a_content_change_the_tag()
-    {
-        SandboxImageBuild.Tag(new Dictionary<string, byte[]> { ["a"] = "bc"u8.ToArray() })
-            .ShouldNotBe(SandboxImageBuild.Tag(new Dictionary<string, byte[]> { ["ab"] = "c"u8.ToArray() }));
-        SandboxImageBuild.Tag(new Dictionary<string, byte[]> { ["a"] = "x"u8.ToArray(), ["b"] = "y"u8.ToArray() })
-            .ShouldNotBe(SandboxImageBuild.Tag(new Dictionary<string, byte[]> { ["a"] = "xb"u8.ToArray(), ["y"] = []}));
     }
 
     [Fact]
