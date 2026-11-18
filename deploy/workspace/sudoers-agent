@@ -1,0 +1,5 @@
+# The agent's sudo. Only a person's own workspace can use it: the other workspaces are made with no-new-privileges, which makes
+# sudo refuse. sudo otherwise drops the environment (env_reset), so a sudo'd npm, pip, curl or git would have no proxy and no
+# network; these are the variables a command must keep seeing.
+agent ALL=(ALL) NOPASSWD: ALL
+Defaults env_keep += "http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY NODE_USE_ENV_PROXY PYTHONNOUSERSITE DOTNET_NOLOGO DOTNET_CLI_TELEMETRY_OPTOUT"

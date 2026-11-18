@@ -606,18 +606,24 @@ stopped after five idle minutes.
    `sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/$(id -u meshstead-sandbox) …`):
    `systemctl --user enable --now podman.socket`
 
-4. Build the image agents run in — Debian 13 + Node 24 (`node:24-trixie-slim`) — into that user's Podman storage.
-   The user can't read `deploy/` (below), and its Podman can't read a pipe from your shell, so copy the Dockerfile
-   and the forwarder script it copies into a temporary folder the user owns and build from there. From the
-   repository folder:
+4. Build the image agents run in into that user's Podman storage. It is one image for every workspace: Debian 13 with
+   Node 24, Python 3, git, curl, jq, the .NET 10 SDK, pnpm, uv, mise, build tools, ripgrep, sqlite3, socat and `sudo`,
+   about 1.6 GB. Its bases and the SDK are pinned by digest, and the build needs network on the host.
+   Its apt sources are `https://`, and it ships the settings a workspace needs as files under `deploy/workspace/`
+   (sudoers, apt, npm, pip, the package list's scripts). `npm install -g` works as typed (its global
+   folder is under `/workspace`, which is kept), and so does `pip install` for ordinary packages: pip installs into the
+   container's own layer, which only a workspace with a writable root (a person's own) can do; those packages last while the
+   container exists and are not in the package list. A package that installs data files (Jupyter's) needs a venv under
+   `/workspace` or `sudo pip install`. The user can't read `deploy/` (below), and its Podman can't read a
+   pipe from your shell, so copy the Dockerfile, the forwarder script it copies and that folder into a temporary folder the user owns and build from
+   there. From the repository folder:
 
    ```bash
    cd /tmp
    ctx=$(sudo -u meshstead-sandbox mktemp -d)
-   sudo -u meshstead-sandbox tee "$ctx/Dockerfile" > /dev/null < /srv/meshstead/deploy/sandbox-runtime.Dockerfile
-   sudo -u meshstead-sandbox tee "$ctx/egress-forwarder.py" > /dev/null < /srv/meshstead/deploy/egress-forwarder.py
+   tar -C /srv/meshstead/deploy -cf - sandbox-runtime.Dockerfile egress-forwarder.py workspace | sudo -u meshstead-sandbox tar -C "$ctx" -xf -
    sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/$(id -u meshstead-sandbox) \
-     podman build -t meshstead-sandbox-runtime:local -f "$ctx/Dockerfile" "$ctx"
+     podman build -t meshstead-sandbox-runtime:local -f "$ctx/sandbox-runtime.Dockerfile" "$ctx"
    sudo -u meshstead-sandbox rm -rf "$ctx"
    ```
 
@@ -716,7 +722,7 @@ and accepted: a hostile page can still steer which of its links is followed.
 
 **For contributors:** the seal suite needs rootless Podman for your own user — `sudo apt install podman uidmap
 passt`, then `systemctl --user enable --now podman.socket` (on WSL, `[boot] systemd=true` in `/etc/wsl.conf`
-first). It builds the runtime image on first run (a minute or two). Postgres for the tests still comes from Docker
+first). It builds the runtime image on first run (a few minutes: the image is about 1.6 GB). Postgres for the tests still comes from Docker
 or `MESHSTEAD_TEST_PG`, as before.
 
 The profile workload tests are skipped unless `MESHSTEAD_TEST_NETWORK=1`. They need the internet (the npm registry, PyPI, Debian's mirror, NuGet, mcr.microsoft.com) and pull the .NET SDK image once (about 930 MB). A change to the seccomp profile (`src/Meshstead.Sandbox/Seccomp/`) or to `deploy/sandbox-runtime.Dockerfile` requires a passing network run:
