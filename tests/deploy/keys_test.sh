@@ -34,7 +34,23 @@ else
   rm -f "${args[1]}" && cp "${args[0]}" "${args[1]}" && { [[ -z "$mode" ]] || chmod "$mode" "${args[1]}"; }
 fi
 STUB
-chmod +x "$tmp/bin/install"
+# mv and mktemp log their arguments and run the real command. mktemp, when KILL_AT_MKTEMP=n is set, sends SIGTERM to the
+# script that ran it right after its n-th call made a file (an interrupt between the script's temporary files).
+real_mv="$(command -v mv)" real_mktemp="$(command -v mktemp)"
+cat > "$tmp/bin/mv" <<STUB
+#!/usr/bin/env bash
+echo "mv \$*" >> "\$STUB_LOG"
+exec "$real_mv" "\$@"
+STUB
+cat > "$tmp/bin/mktemp" <<STUB
+#!/usr/bin/env bash
+made="\$("$real_mktemp" "\$@")" || exit
+echo "\$made"
+count=\$(( \$(cat "\$STUB_LOG.mktemp" 2>/dev/null || echo 0) + 1 ))
+echo "\$count" > "\$STUB_LOG.mktemp"
+if [[ -n "\${KILL_AT_MKTEMP:-}" && "\$count" == "\$KILL_AT_MKTEMP" ]]; then kill -TERM "\$PPID"; sleep 1; fi
+STUB
+chmod +x "$tmp/bin/install" "$tmp/bin/mv" "$tmp/bin/mktemp"
 export STUB_LOG="$tmp/stub.log"
 export PATH="$tmp/bin:$PATH"
 
@@ -47,7 +63,7 @@ cp "$root/deploy/keys.sh" "$tmp/deploy/"
 run_keys() {
   local dir="$1" uid="$2"
   shift 2
-  : > "$STUB_LOG"
+  : > "$STUB_LOG"; rm -f "$STUB_LOG.mktemp"
   local -a env=(env -u MESHSTEAD_KEY_DIR -u MESHSTEAD_CORE_UID)
   [[ "$dir" == UNSET ]] || env+=("MESHSTEAD_KEY_DIR=$dir")
   [[ "$uid" == UNSET ]] || env+=("MESHSTEAD_CORE_UID=$uid")
@@ -74,7 +90,8 @@ if run_keys "$keys" UNSET init; then ok; else bad "init failed: $(cat "$tmp/out"
 grep -Eq "^install -d -m 0700 -o 1654 -g 1654 $keys\$" "$STUB_LOG" && ok || bad "init did not make the folder owned by 1654: $(cat "$STUB_LOG")"
 grep -Eq "^install -m 0400 -o 1654 -g 1654 .+ $keys/\\.kek\\.[A-Za-z0-9]+\$" "$STUB_LOG" && ok || bad "init did not install the key owned by 1654: $(cat "$STUB_LOG")"
 # The key is renamed into place, never written where core reads it.
-! grep -Eq " $keys/kek\$" "$STUB_LOG" && ok || bad "init wrote the key file in place: $(cat "$STUB_LOG")"
+! grep -v '^mv ' "$STUB_LOG" | grep -Eq " $keys/kek\$" && ok || bad "init wrote the key file in place: $(cat "$STUB_LOG")"
+grep -Eq "^mv -f $keys/\\.kek\\.[A-Za-z0-9]+ $keys/kek\$" "$STUB_LOG" && ok || bad "init did not rename the key into place: $(cat "$STUB_LOG")"
 [[ "$(recovery | wc -l)" == 1 ]] && ok || bad "init did not print one recovery key of 14 groups: $(cat "$tmp/out")"
 grep -qxF "$restart_line" "$tmp/out" && ok || bad "init did not print the restart line: $(cat "$tmp/out")"
 [[ "$(ls -A "$keys")" == kek ]] && ok || bad "init left something beside the key: $(ls -A "$keys")"
@@ -156,7 +173,8 @@ cmp -s "$tmp/r1/keys/kek.replaced" "$tmp/kek.before" && ok || bad "restore --rep
 grep -Eq "^install -m 0600 -o 1654 -g 1654 $tmp/r1/keys/kek $tmp/r1/keys/kek.replaced\$" "$STUB_LOG" && ok || bad "kek.replaced was not installed owned by 1654: $(cat "$STUB_LOG")"
 grep -qF "$tmp/r1/keys/kek.replaced" "$tmp/out" && ok || bad "restore --replace did not say where the old key is: $(cat "$tmp/out")"
 # The new key is renamed over the old one, never written where core reads it, so there is no moment without a key.
-! grep -Eq " $tmp/r1/keys/kek\$" "$STUB_LOG" && ok || bad "restore --replace wrote the key file in place: $(cat "$STUB_LOG")"
+! grep -v '^mv ' "$STUB_LOG" | grep -Eq " $tmp/r1/keys/kek\$" && ok || bad "restore --replace wrote the key file in place: $(cat "$STUB_LOG")"
+grep -Eq "^mv -f $tmp/r1/keys/\\.kek\\.[A-Za-z0-9]+ $tmp/r1/keys/kek\$" "$STUB_LOG" && ok || bad "restore --replace did not rename the key into place: $(cat "$STUB_LOG")"
 [[ "$(ls -A "$tmp/r1/keys" | tr '\n' ' ')" == "kek kek.replaced " ]] && ok || bad "restore --replace left something else: $(ls -A "$tmp/r1/keys")"
 
 # --- restore refuses the key on the command line, and anything that is not a key ----------------------------------------------
@@ -170,7 +188,27 @@ for text in "" "ABCD" "$(tr -d ' ' <<< "$first_recovery")A" "$(tr -d ' ' <<< "$f
   [[ ! -e "$tmp/r4/keys/kek" ]] && ok || bad "restore wrote a key from '$text'"
   rm -rf "$tmp/r4"
 done
+# A recovery key of 13 groups (the key with no check group) is not a recovery key: none was ever printed.
+STDIN="${golden:0:64}"$'\n'
+if run_keys "$tmp/r5/keys" UNSET restore; then bad "restore accepted a 13-group key with no check group"; else ok; fi
+grep -qxF "That is not a recovery key: it is 14 groups of four letters A-Z and digits 2-7. Nothing was changed." "$tmp/err" \
+  && ok || bad "the 13-group refusal is not the plain sentence: $(cat "$tmp/err")"
+[[ ! -e "$tmp/r5/keys/kek" ]] && ok || bad "restore wrote a key from 13 groups"
 STDIN=""
+
+# --- temporary files: a stale one from a killed run is removed, and an interrupt between the two leaves none --------------------
+for command in init restore; do
+  mkdir -p "$tmp/s-$command/keys"
+  printf 'stale key bytes' > "$tmp/s-$command/keys/.kek.Stale1"
+  STDIN=""; [[ "$command" == restore ]] && STDIN="$golden"$'\n'
+  run_keys "$tmp/s-$command/keys" UNSET "$command" || bad "$command beside a stale temporary file failed: $(cat "$tmp/err")"
+  [[ "$(ls -A "$tmp/s-$command/keys")" == kek ]] && ok || bad "$command left a stale temporary file: $(ls -A "$tmp/s-$command/keys")"
+done
+STDIN=""
+for at in 1 2; do
+  KILL_AT_MKTEMP=$at run_keys "$tmp/i-$at/keys" UNSET init && bad "init was not interrupted at mktemp $at"
+  [[ -z "$(ls -A "$tmp/i-$at/keys" 2>/dev/null)" ]] && ok || bad "an interrupt after mktemp $at left: $(ls -A "$tmp/i-$at/keys")"
+done
 
 # --- a key folder that is not an absolute path is refused, from the environment or deploy/.env --------------------------------
 mkdir -p "$tmp/cwd"
@@ -183,13 +221,40 @@ for where in environment file; do
   rm -f "$tmp/deploy/.env"
 done
 
-# --- on a terminal, the pasted recovery key is not shown ------------------------------------------------------------------------
+# --- on a terminal: one line, not shown, and the terminal given back however restore ends -------------------------------------
 if command -v script > /dev/null; then
-  # util-linux script gives restore a terminal; the key is typed a second after start, once restore waits for it.
-  { sleep 1; printf '%s\n' "$golden"; sleep 1; } \
-    | env -u MESHSTEAD_CORE_UID MESHSTEAD_KEY_DIR="$tmp/tty/keys" script -qec "bash $tmp/deploy/keys.sh restore" /dev/null > "$tmp/tty.out" 2>&1
-  [[ "$(od -An -tx1 "$tmp/tty/keys/kek" 2>/dev/null | tr -d ' \n')" == "$golden_hex" ]] && ok || bad "restore on a terminal did not read the key: $(cat "$tmp/tty.out")"
-  ! grep -qF "${golden:0:14}" "$tmp/tty.out" && ok || bad "restore on a terminal showed the key as it was typed: $(cat "$tmp/tty.out")"
+  ks="$tmp/deploy/keys.sh"
+  # <name> <inner script> <keystrokes...>: runs the inner script on a terminal of its own (util-linux script). Once the
+  # prompt is on the screen, each keystroke argument is typed half a second apart, and the terminal is then kept open for
+  # longer than the run may take (so a read that waited for the end of input would be stopped by the timeout). The
+  # transcript is in $tmp/tty-<name>.out.
+  on_terminal() {
+    local name="$1" inner="$2" out; out="$tmp/tty-$1.out"; shift 2
+    printf '%s\n' "$inner" > "$tmp/tty-$name.sh"
+    : > "$out"
+    { for _ in $(seq 100); do grep -q 'Paste the recovery key' "$out" && break; sleep 0.1; done
+      for keys in "$@"; do sleep 0.5; printf '%b' "$keys"; done; sleep 12; } \
+      | env -u MESHSTEAD_CORE_UID MESHSTEAD_KEY_DIR="$tmp/tty-$name/keys" timeout 10 script -qfec "bash $tmp/tty-$name.sh" /dev/null > "$out" 2>&1
+  }
+  # The key typed on one line and Enter: read without waiting for the end of input, and not shown as it is typed.
+  on_terminal line "bash $ks restore" "$golden\n"
+  [[ "$(od -An -tx1 "$tmp/tty-line/keys/kek" 2>/dev/null | tr -d ' \n')" == "$golden_hex" ]] && ok || bad "restore on a terminal did not finish after one line: $(cat "$tmp/tty-line.out")"
+  ! grep -qF "${golden:0:14}" "$tmp/tty-line.out" && ok || bad "restore on a terminal showed the key as it was typed: $(cat "$tmp/tty-line.out")"
+  # A key typed over two lines: refused, and told it goes on one line.
+  on_terminal two-lines "bash $ks restore" "${golden:0:30}\n" "${golden:30}\n"
+  grep -qF "Paste it on one line." "$tmp/tty-two-lines.out" && ok || bad "a key over two lines was not told to go on one line: $(cat "$tmp/tty-two-lines.out")"
+  [[ ! -e "$tmp/tty-two-lines/keys/kek" ]] && ok || bad "a key over two lines was written"
+  # Echo is back after Ctrl-C, Ctrl-D and SIGTERM at the prompt (set -m: the keystroke reaches restore alone, and the
+  # shell around it lives on to ask the terminal).
+  echo_state="stty -a | tr ' ;' '\n\n' | grep -qx -- -echo && echo ECHO-IS-OFF || echo ECHO-IS-ON"
+  on_terminal ctrl-c $'set -m\n'"bash $ks restore"$'\n'"$echo_state" '\003'
+  on_terminal ctrl-d $'set -m\n'"bash $ks restore"$'\n'"$echo_state" '\004'
+  on_terminal sigterm $'set -m\n'"( until grep -q 'Paste the recovery key' $tmp/tty-sigterm.out; do sleep 0.1; done; sleep 0.5; kill -TERM \"\$(cat $tmp/ks.pid)\" ) &"$'\n'"bash -c 'echo \$\$ > $tmp/ks.pid; exec bash $ks restore'"$'\n'"$echo_state"
+  for how in ctrl-c ctrl-d sigterm; do
+    grep -q 'Paste the recovery key' "$tmp/tty-$how.out" && grep -q 'ECHO-IS-ON' "$tmp/tty-$how.out" \
+      && ok || bad "echo was not given back after $how at the prompt: $(cat "$tmp/tty-$how.out")"
+    [[ ! -e "$tmp/tty-$how/keys/kek" ]] && ok || bad "restore wrote a key after $how"
+  done
 else
   echo "script (util-linux) not available: the terminal check was skipped" >&2
 fi

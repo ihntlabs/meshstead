@@ -89,11 +89,11 @@ check_of() {
 # into the arguments of a process.
 if [[ "$command" == restore ]]; then
   if [[ -t 0 ]]; then
-    printf 'Paste the recovery key (it is not shown), then press Enter: ' >&2
     tty_mode="$(stty -g)"
     trap 'stty "$tty_mode"' EXIT
     trap 'exit 130' INT TERM
     stty -echo
+    printf 'Paste the recovery key (it is not shown), then press Enter: ' >&2
     IFS= read -r text || true
     stty "$tty_mode"
     echo >&2
@@ -103,7 +103,9 @@ if [[ "$command" == restore ]]; then
   text="${text//[[:space:]=-]/}"
   text="${text^^}"
   if [[ ! "$text" =~ ^[A-Z2-7]{56}$ ]]; then
-    echo "That is not a recovery key: it is 14 groups of four letters A-Z and digits 2-7. Nothing was changed." >&2
+    # At a terminal only the first line is read, so a key typed over two lines arrives cut.
+    one_line=""; [[ -t 0 ]] && one_line=" Paste it on one line."
+    echo "That is not a recovery key: it is 14 groups of four letters A-Z and digits 2-7. Nothing was changed.$one_line" >&2
     exit 1
   fi
   body="${text:0:52}"
@@ -118,10 +120,17 @@ fi
 # The folder is made, or given back to core's uid and mode 0700 if it exists (Docker makes a missing bind-mount source
 # owned by root). The key is written to a temporary file beside it, installed 0400 for that uid as a second temporary
 # file, and renamed over kek, so there is never a moment without a key. A key it replaces is kept as kek.replaced.
+# Temporary files a killed run left behind (they may hold key bytes) are removed first; this run's are removed on exit,
+# and an interrupt exits through that trap too (bash runs no EXIT trap for a signal it does not trap). The traps are set
+# before either file is made.
 install -d -m 0700 -o "$uid" -g "$uid" "$dir"
+rm -f -- "$dir"/.kek.??????
+staged="" ready=""
+trap 'rm -f -- "$staged" "$ready"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
 staged="$(mktemp "$dir/.kek.XXXXXX")"
 ready="$(mktemp "$dir/.kek.XXXXXX")"
-trap 'rm -f "$staged" "$ready"' EXIT
 if [[ "$command" == init ]]; then
   head -c 32 /dev/urandom > "$staged"
 else
