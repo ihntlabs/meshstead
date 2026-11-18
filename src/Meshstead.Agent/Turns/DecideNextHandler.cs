@@ -141,7 +141,7 @@ public static class DecideNextHandler
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null,
                 [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
                 usage: null, sourceTags: [], readPrivate: false, readOutside: false, seenUrls: new HashSet<string>(), secrets, org,
-                ToolSends.AudienceHasGuest(ctx, org), clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
+                clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
             return;
         }
 
@@ -357,7 +357,7 @@ public static class DecideNextHandler
         if (calls.Count > 0)
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags,
-                readPrivate, readOutside, seenUrls, secrets, org, ToolSends.AudienceHasGuest(ctx, org), now, Live, writer, notifier, settings, logger, ct,
+                readPrivate, readOutside, seenUrls, secrets, org, now, Live, writer, notifier, settings, logger, ct,
                 FailAsync, optional, ResultCap.For(window));
             return;
         }
@@ -384,7 +384,7 @@ public static class DecideNextHandler
         var posted = reply is null || silent ? null : new MessagePosted(
             Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Org.Value,
             AuthorKind.Agent, ctx.Agent.Value, reply,
-            said.Scope.ToString(), [.. said.Tags.Order(StringComparer.Ordinal)], [.. said.SharedWith.Select(p => p.Value).Order()], said.GuestVisible,
+            said.Scope.ToString(), [.. said.Tags.Order(StringComparer.Ordinal)], [.. said.SharedWith.Select(p => p.Value).Order()],
             now, ctx.Turn.Value, InReplyTo: record.TriggerMessageId);
         var spoke = false;
         bool saved;
@@ -528,7 +528,7 @@ public static class DecideNextHandler
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
         List<string> sourceTags, bool readPrivate, bool readOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets, OrgSnapshot org,
-        bool audienceHasGuest, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
+        DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap)
     {
         var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
@@ -598,7 +598,7 @@ public static class DecideNextHandler
                     var args = stored[i].ArgumentsJson;
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
                         new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds, MaxResultChars: call.MaxResultChars,
-                        SourceTags: read, AudienceHasGuest: audienceHasGuest, ReadPrivate: narrow,
+                        SourceTags: read, ReadPrivate: narrow,
                         SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: readOutside),
                         ToolLimits.IsLong(tools[call.Tool]));
                     open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = stored[i].ArgumentsJson,
@@ -667,8 +667,7 @@ public static class DecideNextHandler
     /// <summary>A finished call as stored on the thread, with the visibility its content carries.</summary>
     internal static ToolCallCompleted Completed(DecideNext cmd, string callId, ToolOutcome outcome, string content, Visibility visibility, DateTimeOffset at) =>
         new(cmd.TurnId, cmd.Step, callId, outcome, content, visibility.Scope.ToString(),
-            [.. visibility.Tags.Order(StringComparer.Ordinal)], [.. visibility.SharedWith.Select(p => p.Value).Order()],
-            visibility.GuestVisible, false, at);
+            [.. visibility.Tags.Order(StringComparer.Ordinal)], [.. visibility.SharedWith.Select(p => p.Value).Order()], false, at);
 
     /// <summary>
     /// Whether the prompt holds a message or a readable step result scoped to something other than the turn's room or

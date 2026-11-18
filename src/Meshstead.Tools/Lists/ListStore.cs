@@ -11,10 +11,8 @@ namespace Meshstead.Tools;
 /// Registered scoped: one per tool call.
 /// <para>
 /// A list is shared storage, like a workspace (Task 12d): every change records on the list the tags of what the changing
-/// turn had read (<see cref="ToolCallScope.SourceTags"/>), and whether it had no guest listening. Both only ever grow,
-/// and are written in the same version-checked write as the change. A read carries the tags
-/// (<see cref="VisibilityOf"/>). While a guest is listening, a list written without one is neither read nor changed
-/// (<see cref="GuestBlocked"/>): a change's answer can say what is on it.
+/// turn had read (<see cref="ToolCallScope.SourceTags"/>). They only ever grow, and are written in the same version-checked
+/// write as the change. A read carries the tags (<see cref="VisibilityOf"/>).
 /// </para>
 /// </summary>
 public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snapshots, ToolCallScope call)
@@ -69,33 +67,25 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
 
     /// <summary>
     /// The lists that belong to <paramref name="room"/> and that <paramref name="viewer"/> may read, against <paramref name="org"/> as
-    /// it is now: those whose <see cref="VisibilityOf"/> they pass, and, for a guest, only those no turn without a guest wrote
-    /// (<see cref="SharedList.WrittenWithoutGuest"/>). By name. For a download, which reads outside any turn.
+    /// it is now: those whose <see cref="VisibilityOf"/> they pass. By name. For a download, which reads outside any turn.
     /// </summary>
     public static async Task<IReadOnlyList<SharedList>> InRoomForViewerAsync(IQuerySession query, RoomId room, PersonId viewer, OrgSnapshot org,
         CancellationToken ct)
     {
         var scope = Scope.Room(room).ToString();
         var all = await query.Query<SharedList>().Where(l => l.OrgId == org.Id.Value && l.Scope == scope).ToListAsync(ct);
-        var guest = org.People.TryGetValue(viewer, out var role) && role == OrgRole.Guest;
         return [.. all
-            .Where(l => Scope.TryParse(l.Scope, out _) && VisibilityPolicy.CanSee(viewer, VisibilityOf(l), org) && !(guest && l.WrittenWithoutGuest))
+            .Where(l => Scope.TryParse(l.Scope, out _) && VisibilityPolicy.CanSee(viewer, VisibilityOf(l), org))
             .OrderBy(l => l.NameKey, StringComparer.Ordinal)];
     }
 
     /// <summary>Who may see what is read from <paramref name="list"/>: its scope, and the tags of every turn that changed it.</summary>
     public static Visibility VisibilityOf(SharedList list) =>
-        new(ScopeOf(list), list.Tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>(), false);
+        new(ScopeOf(list), list.Tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>());
 
-    /// <summary>A guest is listening to this call, and some turn that changed <paramref name="list"/> had none.</summary>
-    public bool GuestBlocked(SharedList list) => call.AudienceHasGuest && list.WrittenWithoutGuest;
-
-    /// <summary>Records on the list what this call's turn had read, and whether it had no guest listening. Only adds.</summary>
-    private void Mark(SharedList list)
-    {
+    /// <summary>Records on the list what this call's turn had read. Only adds.</summary>
+    private void Mark(SharedList list) =>
         list.Tags = [.. list.Tags.Concat(call.SourceTags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-        list.WrittenWithoutGuest |= !call.AudienceHasGuest;
-    }
 
     /// <summary>Records what a call's approval check found the call would act on.</summary>
     public void RememberChecked(string callId, Scope target) => _checked[callId] = target;
@@ -137,10 +127,6 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
             {
                 return ListChange.Of(ListChangeKind.Changed, list);
             }
-            else if (GuestBlocked(list))
-            {
-                return ListChange.Of(ListChangeKind.GuestBlocked, list);
-            }
 
             if (list.Items.Count + items.Count > MaxItemsPerList) return ListChange.Of(ListChangeKind.Full, list);
 
@@ -164,8 +150,6 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
             if (lookup.Unclear) return ListChange.Of(ListChangeKind.Unclear, null, lookup.SameName);
             if (lookup.List is not { } list) return ListChange.Of(ListChangeKind.NotFound, null);
             if (expected != ScopeOf(list)) return ListChange.Of(ListChangeKind.Changed, list);
-            // Checked on the list as just loaded: its answer would say which items are on it.
-            if (GuestBlocked(list)) return ListChange.Of(ListChangeKind.GuestBlocked, list);
 
             var wanted = items.Select(t => t.Trim()).ToList();
             var marked = new List<string>();
@@ -202,7 +186,6 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
             if (lookup.Unclear) return ListChange.Of(ListChangeKind.Unclear, null, lookup.SameName);
             if (lookup.List is not { } list) return ListChange.Of(ListChangeKind.NotFound, null);
             if (expected != ScopeOf(list)) return ListChange.Of(ListChangeKind.Changed, list);
-            if (GuestBlocked(list)) return ListChange.Of(ListChangeKind.GuestBlocked, list);
 
             session.Delete(list);
             return ListChange.Of(ListChangeKind.Done, list);
@@ -284,8 +267,6 @@ public enum ListChangeKind
     NotHere,
     /// <summary>Other writes kept getting there first.</summary>
     Busy,
-    /// <summary>A guest is listening, and the list was written by a turn that had none: nothing is changed.</summary>
-    GuestBlocked,
 }
 
 /// <summary>What a write did. <see cref="List"/> is the list as written (or as found, when nothing was written).</summary>

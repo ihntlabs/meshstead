@@ -34,7 +34,7 @@ async function mountPage(models: { models: string[] | null; error?: string | nul
   return { wrapper, ...stub }
 }
 
-const installedTools = [
+const installedTools: Array<{ name: string; description: string; effect: string; note?: string | null }> = [
   { name: 'web_fetch', description: 'Read a web page.', effect: 'Read' },
   { name: 'list_clear', description: 'Delete a list.', effect: 'Destructive' },
   { name: 'calendar_read', description: 'Read the calendar.', effect: 'Read' },
@@ -135,6 +135,33 @@ describe('AgentsPage', () => {
     expect(body.tools).toEqual(['list_clear', 'web_fetch'])
     expect(body.contextWindow).toBe(64000)
     expect(wrapper.text()).toContain('asks first')
+  })
+
+  it('a_tools_note_is_shown_under_its_name', async () => {
+    const note = 'Not set up yet: an admin can choose a search service on the Providers page.'
+    const { wrapper, checked } = await mountToolsPage({
+      tools: [...installedTools, { name: 'web_search', description: 'Searches the web.', effect: 'Read', note }],
+    })
+
+    const row = wrapper.get('input#agent-tool-web_search').element.closest('label')!
+    expect(row.querySelector('[data-tool-note]')!.textContent).toBe(note)
+    // Under the name, with the tool still tickable: the tick takes effect once search is set up.
+    const text = row.textContent!
+    expect(text.indexOf('web_search')).toBeLessThan(text.indexOf('Searches the web.'))
+    expect(text.indexOf('Searches the web.')).toBeLessThan(text.indexOf(note))
+    expect(wrapper.get('input#agent-tool-web_search').attributes('disabled')).toBeUndefined()
+    await wrapper.get('input#agent-tool-web_search').trigger('change')
+    expect(checked()).toEqual(['web_fetch'])
+    expect((wrapper.get('input#agent-tool-web_search').element as HTMLInputElement).checked).toBe(true)
+    // The control: a tool with no note, or a null one, shows none.
+    expect(wrapper.get('input#agent-tool-web_fetch').element.closest('label')!.querySelector('[data-tool-note]')).toBeNull()
+    expect(wrapper.findAll('[data-tool-note]')).toHaveLength(1)
+  })
+
+  it('a_null_note_shows_nothing', async () => {
+    const { wrapper } = await mountToolsPage({ tools: [{ name: 'web_search', description: 'Searches the web.', effect: 'Read', note: null }] })
+
+    expect(wrapper.find('[data-tool-note]').exists()).toBe(false)
   })
 
   it('turn_on_all_turns_on_every_tool_including_ones_that_ask_first_and_saving_sends_them_sorted', async () => {

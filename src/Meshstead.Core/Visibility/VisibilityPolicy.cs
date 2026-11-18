@@ -11,7 +11,7 @@ public static class VisibilityPolicy
     public static bool CanSee(PersonId viewer, Visibility v, OrgSnapshot c)
     {
         // 1. A viewer not in the org sees nothing.
-        if (!c.People.TryGetValue(viewer, out var role)) return false;
+        if (!c.People.ContainsKey(viewer)) return false;
 
         // 2. Every tag with a matching rule requires the viewer to be on that rule's list.
         foreach (var tag in v.Tags)
@@ -38,9 +38,7 @@ public static class VisibilityPolicy
                     && members.Contains(viewer);
 
             case ScopeKind.Org:
-                return Guid.TryParse(v.Scope.Id, out var orgId)
-                    && new OrgId(orgId) == c.Id
-                    && (role != OrgRole.Guest || v.GuestVisible);
+                return Guid.TryParse(v.Scope.Id, out var orgId) && new OrgId(orgId) == c.Id;
 
             case ScopeKind.Agent:
                 return shared;

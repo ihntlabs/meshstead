@@ -101,9 +101,8 @@ public static class ExecuteToolHandler
             call.TurnId = cmd.TurnId;
             call.Step = cmd.Step;
             call.CallId = cmd.Call.CallId;
-            // What the turn had read, and whether a guest is listening: a workspace the call changes takes these on.
+            // What the turn had read: a workspace the call changes takes it on.
             call.SourceTags = cmd.SourceTags ?? [];
-            call.AudienceHasGuest = cmd.AudienceHasGuest;
             // Whether it had read anything narrower than its room (a skill write is refused for it), or a result from outside (a skill
             // write then asks first).
             call.ReadPrivate = cmd.ReadPrivate;
@@ -346,7 +345,6 @@ public static class ExecuteToolHandler
                 Scope = final.Scope,
                 Tags = [.. final.Tags],
                 SharedWith = [.. final.SharedWith],
-                GuestVisible = final.GuestVisible,
                 Text = kept,
                 Length = whole.Length,
                 Cut = kept.Length < whole.Length,
@@ -447,7 +445,7 @@ public static class ExecuteToolHandler
     private static ToolExecuted Reply(ExecuteTool cmd, ToolOutcome outcome, string content, Visibility own, bool truncated = false)
     {
         var visibility = own with { Tags = own.Tags.Concat(cmd.SourceTags ?? []).ToHashSet(StringComparer.Ordinal) };
-        return With(new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, "", [], [], false, truncated), visibility);
+        return With(new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, "", [], [], truncated), visibility);
     }
 
     /// <summary><paramref name="done"/> with <paramref name="visibility"/>. Everything else, its parts included, is kept.</summary>
@@ -456,7 +454,6 @@ public static class ExecuteToolHandler
         Scope = visibility.Scope.ToString(),
         Tags = [.. visibility.Tags.Order(StringComparer.Ordinal)],
         SharedWith = [.. visibility.SharedWith.Select(p => p.Value).Order()],
-        GuestVisible = visibility.GuestVisible,
     };
 
     /// <summary>
@@ -467,7 +464,7 @@ public static class ExecuteToolHandler
     private static async Task<ToolExecuted> NarrowedAsync(ToolExecuted done, ExecuteTool cmd, IServiceScopeFactory scopes, ILogger logger, CancellationToken ct)
     {
         if (ContextOf(cmd) is not { } ctx || !Scope.TryParse(done.Scope, out var scope)) return done;
-        var own = new Visibility(scope, done.Tags.ToHashSet(StringComparer.Ordinal), done.SharedWith.Select(p => new PersonId(p)).ToHashSet(), done.GuestVisible);
+        var own = new Visibility(scope, done.Tags.ToHashSet(StringComparer.Ordinal), done.SharedWith.Select(p => new PersonId(p)).ToHashSet());
         try
         {
             await using var s = scopes.CreateAsyncScope();

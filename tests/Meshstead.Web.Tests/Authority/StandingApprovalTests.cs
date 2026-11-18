@@ -704,7 +704,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         var org = await f.OrgOfAsync(fam.Jeff);
-        // The family room's list, changed from Jeff's private conversation: a list tool, with no guest guard to pass for the wrong reason.
+        // The family room's list, changed from Jeff's private conversation: a list tool.
         var groceries = await f.SeedListAsync(org, $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
         var (rule, card) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Add eggs.", Add("c1", "Groceries", "eggs"));
         (card.Target, card.StandingKey).ShouldBe(($"room:{fam.G}", $"list:{groceries.Id}"));

@@ -34,7 +34,6 @@ public sealed record MessagePosted(
     string Scope,
     List<string> Tags,
     List<Guid> SharedWith,
-    bool GuestVisible,
     DateTimeOffset At,
     Guid? TurnId,
     Guid? InReplyTo = null,

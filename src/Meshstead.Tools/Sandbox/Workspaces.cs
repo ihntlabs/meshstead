@@ -26,8 +26,7 @@ public sealed record Workspace(string Key, Scope Scope);
 /// What a workspace has been given follows what comes out of it (<see cref="WorkspaceTaint"/>): a changing call adds its
 /// turn's tags before the sandbox runs, so a call that fails midway has over-tainted, never under; every result carries
 /// the tags as they are after the sandbox call, so it carries the tags of anything it could have read even when another
-/// turn's write lands in the middle. The guest half is the tools' own (<see cref="GuestBlockedAsync"/>), not the
-/// visibility rule's. This class is the only code that reads or writes the taint.
+/// turn's write lands in the middle. This class is the only code that reads or writes the taint.
 /// </para>
 /// </summary>
 public static class Workspaces
@@ -37,13 +36,8 @@ public static class Workspaces
     /// <summary>What a changing call answers when the workspace's record can't be updated before it: the change is not made.</summary>
     public const string TaintFailedText = "The workspace's record couldn't be updated, so nothing was changed.";
 
-    /// <summary>What a changing call answers when the workspace's record can't be read before it: nothing is run.</summary>
-    public const string NothingRunText = "The workspace's record couldn't be read, so nothing was run.";
-
     /// <summary>What a call answers when the workspace's record can't be read: what came back is not shown.</summary>
     public const string ReadFailedText = "The workspace's record couldn't be read, so the result isn't shown.";
-
-    public const string GuestText = "These files were written when no guest was in the room, so they can't be used while a guest is here.";
 
     /// <summary>
     /// The speaker's own workspace for this agent when the turn's home scope is a person (<see cref="ListStore.HomeScope"/>),
@@ -71,23 +65,13 @@ public static class Workspaces
     }
 
     /// <summary>
-    /// Declines a changing call when the speaker is a guest in the org as it is now, or is not in it at all; and when
-    /// a guest is listening and the workspace's files were written without one (<see cref="GuestText"/>), so no card asks
-    /// anyone to approve what can't run. A record that can't be read declines it with <see cref="NothingRunText"/>.
-    /// Null otherwise.
+    /// Declines a changing call when the speaker is a guest in the org as it is now, or is not in it at all, so no card asks
+    /// anyone to approve what can't run. Null otherwise.
     /// </summary>
     public static async Task<ApprovalNeed?> GuardAsync(TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var org = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
-        if (!org.People.TryGetValue(ctx.Speaker, out var role) || role == OrgRole.Guest) return ApprovalNeed.Fails(GuestRefusal);
-        try
-        {
-            return await GuestBlockedBeforeChangeAsync(For(ctx), services, ct) ? ApprovalNeed.Fails(GuestText) : null;
-        }
-        catch (WorkspaceRecordException e)
-        {
-            return ApprovalNeed.Fails(e.Message);
-        }
+        return !org.People.TryGetValue(ctx.Speaker, out var role) || role == OrgRole.Guest ? ApprovalNeed.Fails(GuestRefusal) : null;
     }
 
     /// <summary>How many times a taint write is tried against other writers before the call fails (and its change is not made).</summary>
@@ -96,8 +80,9 @@ public static class Workspaces
     private static readonly IReadOnlySet<PersonId> NoShares = new HashSet<PersonId>();
 
     /// <summary>
-    /// Marks the workspace as holding what this call's turn has read (<see cref="ToolCallScope.SourceTags"/>), and as
-    /// written without a guest when its audience holds none. Called by a changing tool before the sandbox. Only ever adds.
+    /// Marks the workspace as holding what this call's turn has read (<see cref="ToolCallScope.SourceTags"/>). Called by a
+    /// changing tool before the sandbox. Only ever adds. The first change always leaves a record, tags or none: a workspace with no
+    /// record has never been changed.
     /// A conflict with another call doing the same is retried from a fresh read; when it can't be written, this throws a
     /// <see cref="WorkspaceRecordException"/> saying <see cref="TaintFailedText"/>, and the change is not made.
     /// </summary>
@@ -118,7 +103,6 @@ public static class Workspaces
     {
         var call = services.GetRequiredService<ToolCallScope>();
         var tags = call.SourceTags.Distinct(StringComparer.Ordinal).ToList();
-        var withoutGuest = !call.AudienceHasGuest;
         var store = services.GetRequiredService<IDocumentStore>();
 
         for (var attempt = 1; ; attempt++)
@@ -126,17 +110,15 @@ public static class Workspaces
             await using var session = store.LightweightSession();
             var taint = await session.LoadAsync<WorkspaceTaint>(workspace.Key, ct);
             var added = tags.Where(t => taint?.Tags.Contains(t, StringComparer.Ordinal) != true).ToList();
-            var marksNoGuest = withoutGuest && taint?.WrittenWithoutGuest != true;
-            if (added.Count == 0 && !marksNoGuest) return;
+            if (added.Count == 0 && taint is not null) return;
 
             if (taint is null)
             {
-                session.Insert(new WorkspaceTaint { Id = workspace.Key, Tags = [.. added.Order(StringComparer.Ordinal)], WrittenWithoutGuest = withoutGuest });
+                session.Insert(new WorkspaceTaint { Id = workspace.Key, Tags = [.. added.Order(StringComparer.Ordinal)] });
             }
             else
             {
                 taint.Tags = [.. taint.Tags.Concat(added).Order(StringComparer.Ordinal)];
-                taint.WrittenWithoutGuest |= withoutGuest;
                 session.Update(taint);
             }
 
@@ -225,7 +207,7 @@ public static class Workspaces
         var taint = await LoadAsync(workspace, services, ct);
         return taint is null || taint.Tags.Count == 0
             ? Visibility.Of(workspace.Scope)
-            : new Visibility(workspace.Scope, taint.Tags.ToHashSet(StringComparer.Ordinal), NoShares, false);
+            : new Visibility(workspace.Scope, taint.Tags.ToHashSet(StringComparer.Ordinal), NoShares);
     }
 
     /// <summary>
@@ -251,40 +233,10 @@ public static class Workspaces
             return false;
         }
         var tags = taint is null ? new HashSet<string>() : taint.Tags.ToHashSet(StringComparer.Ordinal);
-        return VisibilityPolicy.CanSee(viewer, new Visibility(workspace.Scope, tags, NoShares, false), org);
+        return VisibilityPolicy.CanSee(viewer, new Visibility(workspace.Scope, tags, NoShares), org);
     }
 
-    /// <summary>
-    /// True when this call's audience holds a guest and the workspace holds files written by a turn that had none. Every
-    /// sandbox tool checks it first and then answers <see cref="GuestText"/> without asking the sandbox, changing or not.
-    /// It checks again after the sandbox call, for a write that landed meanwhile, and then gives <see cref="GuestText"/>
-    /// instead of what came back (a changing call has then still run).
-    /// </summary>
-    public static async Task<bool> GuestBlockedAsync(Workspace workspace, IServiceProvider services, CancellationToken ct) =>
-        await GuestBlockedAsync(workspace, services, ReadFailedText, ct);
-
-    /// <summary>
-    /// True when the workspace holds files written by a turn that had no guest (the fact <see cref="GuestBlockedAsync(Workspace, IServiceProvider, CancellationToken)"/>
-    /// checks against a guest audience), whoever this call's audience is. <c>share_file</c> marks its part with it, so a guest who
-    /// joins later is not shown the file either. A record that can't be read throws a <see cref="WorkspaceRecordException"/>
-    /// saying <see cref="ReadFailedText"/>.
-    /// </summary>
-    public static async Task<bool> WrittenWithoutGuestAsync(Workspace workspace, IServiceProvider services, CancellationToken ct) =>
-        (await LoadAsync(workspace, services, ct))?.WrittenWithoutGuest == true;
-
-    /// <summary>
-    /// <see cref="GuestBlockedAsync(Workspace, IServiceProvider, CancellationToken)"/>, checked by a changing tool before
-    /// anything runs (and before an approval is asked for): a record that can't be read says <see cref="NothingRunText"/>.
-    /// </summary>
-    public static Task<bool> GuestBlockedBeforeChangeAsync(Workspace workspace, IServiceProvider services, CancellationToken ct) =>
-        GuestBlockedAsync(workspace, services, NothingRunText, ct);
-
-    private static async Task<bool> GuestBlockedAsync(Workspace workspace, IServiceProvider services, string failure, CancellationToken ct) =>
-        services.GetRequiredService<ToolCallScope>().AudienceHasGuest
-        && (await LoadAsync(workspace, services, ct, failure))?.WrittenWithoutGuest == true;
-
-    private static async Task<WorkspaceTaint?> LoadAsync(Workspace workspace, IServiceProvider services, CancellationToken ct,
-        string failure = ReadFailedText)
+    private static async Task<WorkspaceTaint?> LoadAsync(Workspace workspace, IServiceProvider services, CancellationToken ct)
     {
         try
         {
@@ -293,7 +245,7 @@ public static class Workspaces
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            throw new WorkspaceRecordException(failure, e);
+            throw new WorkspaceRecordException(ReadFailedText, e);
         }
     }
 }

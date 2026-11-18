@@ -30,9 +30,6 @@ public sealed class SharedList
     /// a list from before it existed.
     /// </summary>
     public List<string> Tags { get; set; } = [];
-
-    /// <summary>Some turn that changed the list had no guest listening: it is not read to a guest. False on an older list.</summary>
-    public bool WrittenWithoutGuest { get; set; }
 }
 
 /// <summary>One line on a list.</summary>

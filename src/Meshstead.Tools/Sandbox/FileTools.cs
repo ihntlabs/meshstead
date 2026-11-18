@@ -81,9 +81,8 @@ internal static class FileRun
 }
 
 /// <summary>
-/// <c>read_file</c>: the lines of a text file in the turn's workspace, a page at a time. A read, so a guest may read
-/// what a room's workspace holds (only changing it is refused them) unless it was written with no guest present
-/// (<see cref="Workspaces.GuestBlockedAsync"/>), and its call is never claimed against redelivery.
+/// <c>read_file</c>: the lines of a text file in the turn's workspace, a page at a time. A read, so its call is never claimed
+/// against redelivery.
 /// </summary>
 public sealed class ReadFileTool : ITool
 {
@@ -111,8 +110,6 @@ public sealed class ReadFileTool : ITool
             return await CommandRun.FailAsync(ctx, services, error, ct);
 
         var workspace = Workspaces.For(ctx);
-        if (await Workspaces.GuestBlockedAsync(workspace, services, ct))
-            return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         FileContent? file;
         try
         {
@@ -123,8 +120,6 @@ public sealed class ReadFileTool : ITool
             return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
         }
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
-        // Checked again: a write without a guest may have landed while the file was read.
-        if (await Workspaces.GuestBlockedAsync(workspace, services, ct)) return ToolResult.Fail(Workspaces.GuestText, visibility);
 
         if (file is null) return ToolResult.Fail($"There is no file at {ask.Path}.", visibility);
         if (file.Binary) return ToolResult.Ok($"{ask.Path} is not text ({FileRun.Number(file.Size)} bytes).", visibility);
@@ -197,7 +192,7 @@ public sealed class ReadFileTool : ITool
 
 /// <summary>
 /// <c>write_file</c>: replaces a file in the turn's workspace with the text given, with the turn's undo point. Guarded
-/// like <see cref="TerminalTool"/>: a guest may not change what a room's workspace holds. A path that
+/// like <see cref="TerminalTool"/> (<see cref="Workspaces.GuardAsync"/>). A path that
 /// <see cref="DangerousCommands.CheckPath"/> flags (a shell's or a tool's settings) waits for a person, as the same
 /// change made with a command would. Write, not Read: its call is claimed once and never started past its start deadline.
 /// </summary>
@@ -235,9 +230,6 @@ public sealed class WriteFileTool : ITool
         var workspace = Workspaces.For(ctx);
         var sandbox = services.GetRequiredService<ISandboxClient>();
 
-        // A guest is listening and the files were written without one: nothing is written.
-        if (await Workspaces.GuestBlockedBeforeChangeAsync(workspace, services, ct))
-            return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         await Workspaces.TaintAsync(workspace, services, ct);
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         WriteFileResult? answered = null;
@@ -262,8 +254,6 @@ public sealed class WriteFileTool : ITool
         var wrote = $"Wrote {file.Path} ({FileRun.Number(characters)} {(characters == 1 ? "character" : "characters")}).";
         var text = CommandRun.UndoNote(result.Checkpoint) is { } note ? $"{wrote}\n{note}" : wrote;
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
-        // Checked again: a write without a guest may have landed meanwhile. The file was written; the answer says only this.
-        if (await Workspaces.GuestBlockedAsync(workspace, services, ct)) return ToolResult.Ok(Workspaces.GuestText, visibility);
         return ToolResult.Ok(text, visibility);
     }
 
@@ -325,8 +315,6 @@ public sealed class ListFilesTool : ITool
             return await CommandRun.FailAsync(ctx, services, error, ct);
 
         var workspace = Workspaces.For(ctx);
-        if (await Workspaces.GuestBlockedAsync(workspace, services, ct))
-            return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         FileListing? listing;
         try
         {
@@ -337,8 +325,6 @@ public sealed class ListFilesTool : ITool
             return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
         }
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
-        // Checked again: a write without a guest may have landed while the folder was listed.
-        if (await Workspaces.GuestBlockedAsync(workspace, services, ct)) return ToolResult.Fail(Workspaces.GuestText, visibility);
 
         if (listing is null) return ToolResult.Fail($"There is no folder at {path}.", visibility);
         var lines = listing.Entries

@@ -188,7 +188,7 @@ public class SpeakerTests(MeshsteadFixture f) : IAsyncLifetime
         var chat = (await session.LoadAsync<ConversationThread>(thread))!;
         var now = DateTimeOffset.UtcNow;
         session.Events.Append(thread,
-            new MessagePosted(trigger, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, job.ToString(), "Tidy up.", $"room:{chat.RoomId}", [], [], false,
+            new MessagePosted(trigger, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, job.ToString(), "Tidy up.", $"room:{chat.RoomId}", [], [],
                 now, null, Job: new JobPost(JobPart.Trigger, owner, "Weekly summary")),
             new TurnStarted(turn, owner, "jules", trigger, At: now, Audience: [owner], InitiatedBy: initiatedBy));
         await session.SaveChangesAsync();

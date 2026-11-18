@@ -34,6 +34,12 @@ export const keys = {
     /** The providers' names, for the agent form's provider choice. */
     names: () => ['providers', 'names'] as const,
   },
+  search: {
+    /** The org's web search setting, for the Providers page's card. */
+    setting: () => ['search', 'setting'] as const,
+    /** Every search query. */
+    root: () => ['search'] as const,
+  },
   tools: {
     /** Every tool query. */
     root: () => ['tools'] as const,

@@ -46,7 +46,6 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/admin/providers",
         "GET /api/admin/providers/{name}/models",
         "GET /api/admin/room-audit",
-        "GET /api/admin/room-settings",
         "GET /api/admin/rooms",
         "GET /api/admin/rooms/{roomId}/threads",
         "GET /api/admin/sandbox",
@@ -111,7 +110,6 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/threads/{threadId}/messages",
         "PUT /api/admin/jobs-paused",
         "PUT /api/admin/providers/{name}",
-        "PUT /api/admin/room-settings",
         "PUT /api/admin/search",
         "PUT /api/agents/{id}",
         "PUT /api/org/tag-rules",
@@ -134,7 +132,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(90);
+        Routes.Length.ShouldBe(88);
         actual.ShouldBe(Routes);
     }
 

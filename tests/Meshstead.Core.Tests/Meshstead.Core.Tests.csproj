@@ -20,4 +20,7 @@
     <ProjectReference Include="..\..\src\Meshstead.Agent\Meshstead.Agent.csproj" />
     <ProjectReference Include="..\..\src\Meshstead.Tools\Meshstead.Tools.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="TestData\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

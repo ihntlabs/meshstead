@@ -253,7 +253,6 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         artifact.Scope.ShouldBe(answer.Scope);
         artifact.Tags.ShouldBe(answer.Tags);
         artifact.SharedWith.ShouldBe(answer.SharedWith);
-        artifact.GuestVisible.ShouldBe(answer.GuestVisible);
     }
 
     /// <summary>True when <paramref name="text"/> holds no half of a surrogate pair on its own.</summary>

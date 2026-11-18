@@ -21,8 +21,7 @@ public static class TurnOutputs
     /// the turn has read) added. When <paramref name="readPrivate"/>, it is for exactly those of the turn's audience who
     /// may see it by itself (<see cref="VisibilityPolicy.CanSee"/> against <paramref name="org"/>): the speaker's,
     /// or the first such person's when the speaker may not, shared with the rest of them. When none may, nobody may.
-    /// So an org output that is not guest-visible is never shared with a guest, and another room's output only with
-    /// those of the audience in that room. Nothing here widens <paramref name="own"/>.
+    /// So another room's output is shared only with those of the audience in that room. Nothing here widens <paramref name="own"/>.
     /// </summary>
     public static Visibility For(Visibility own, TurnContext ctx, IEnumerable<string> read, bool readPrivate, OrgSnapshot org)
     {
@@ -31,10 +30,10 @@ public static class TurnOutputs
         var viewers = ctx.Audience.Where(p => VisibilityPolicy.CanSee(p, tagged, org)).OrderBy(p => p.Value).ToList();
         if (viewers.Count == 0) return Nobody(ctx, tagged.Tags);
         var holder = viewers.Contains(ctx.Speaker) ? ctx.Speaker : viewers[0];
-        return new Visibility(Scope.Person(holder), tagged.Tags, viewers.Where(p => p != holder).ToHashSet(), false);
+        return new Visibility(Scope.Person(holder), tagged.Tags, viewers.Where(p => p != holder).ToHashSet());
     }
 
     /// <summary>Visible to no person: an agent's scope with no shares.</summary>
     public static Visibility Nobody(TurnContext ctx, IEnumerable<string> tags) =>
-        new(Scope.Agent(ctx.Agent), tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>(), false);
+        new(Scope.Agent(ctx.Agent), tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>());
 }

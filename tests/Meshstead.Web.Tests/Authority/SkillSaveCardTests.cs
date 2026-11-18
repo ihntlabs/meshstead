@@ -161,7 +161,7 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SetRoomPeopleAsync(w.Admin, w.Shared, w.MemberA, w.MemberB, w.Admin, w.Guest);
         var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.Shared, Create("planted"), shared: true);
         var asked = card.ShouldNotBeNull();
-        asked.BuiltWithGuest.ShouldBeTrue("the guest heard the turn");
+        asked.Audience.ShouldContain(w.Guest, "the guest heard the turn");
 
         (bool Approve, bool Deny, bool Turn, bool Always) Can(JsonElement c) => (c.GetProperty("canApprove").GetBoolean(),
             c.GetProperty("canDeny").GetBoolean(), c.GetProperty("canAllowTurn").GetBoolean(), c.GetProperty("canAlwaysAllow").GetBoolean());
@@ -266,7 +266,7 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// A guest who asked is the speaker, and approves their own card, as an untainted save of theirs is honoured (Ruling 32). The
-    /// skill is kept as written with a guest listening.
+    /// skill is kept.
     /// </summary>
     [Fact]
     public async Task a_guest_speaker_approves_their_own_card()
@@ -282,7 +282,7 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
         (await DecideAsync(w.Guest, thread, asked, "grant")).ShouldBe(204);
 
         var skill = (await f.AllSkillsAsync()).ShouldHaveSingleItem();
-        (skill.Name, skill.Reach, skill.WrittenWithoutGuest).ShouldBe(("planted", ReachOf(w.Shared), false));
+        (skill.Name, skill.Reach).ShouldBe(("planted", ReachOf(w.Shared)));
         ResultOf(f.Model.Calls[^1], "c2").ShouldStartWith("Approved by Guest." + Wrapper);
     }
 }

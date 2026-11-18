@@ -13,8 +13,8 @@ public enum ToolOutcome { Succeeded, Failed, Refused, Denied }
 /// <see cref="BringsOutsideContent"/>: what the tool returns comes from outside the org (a web page, a search; later mail, a
 /// calendar, a plugin), so in a turn that has read one of its results, every later skill save of that turn asks its speaker first, on
 /// a card (skills plan, Rulings 25 and 32). A result of it that succeeded is from outside; a failure is the tool's own sentence, and
-/// read nothing, unless the tool says it carries outside words (<see cref="ToolResult.FromOutside"/>).
-/// A tool that sets <see cref="ProvidesAddresses"/> sets this too. A tool whose results come from the agent's own workspace or
+/// read nothing, unless the tool says it carries outside words (<see cref="ToolResult.FromOutside"/>). An exception the tool throws is
+/// not the server's own sentence, so its answer is from outside too. A tool that sets <see cref="ProvidesAddresses"/> sets this too. A tool whose results come from the agent's own workspace or
 /// commands does not.
 /// </summary>
 public sealed record ToolDefinition(string Name, string Description, string ParametersSchema, ToolEffect Effect, TimeSpan Timeout,
@@ -70,12 +70,10 @@ public abstract record ToolOutput;
 /// <summary>
 /// A file the tool has already stored under <see cref="ArtifactId"/> for the call's thread (<c>IArtifactFileStore</c>).
 /// <see cref="Title"/> is the tool's suggestion. Its type, size, hash and provenance are worked out by the server from the
-/// stored bytes and the tool's name, never taken from the tool. <see cref="WrittenWithoutGuest"/> is the one thing the tool
-/// says about who may see it: true when the file came from somewhere written while no guest was there, so that a guest is
-/// not shown it (it can only narrow the result's visibility, never widen it). <see cref="FileExtension"/> is the file's own extension
+/// stored bytes and the tool's name, never taken from the tool: it takes the result's visibility. <see cref="FileExtension"/> is the file's own extension
 /// when the tool knows it (no dot; the server keeps it only when it is 1 to 10 ASCII letters and digits), so a download keeps it.
 /// </summary>
-public sealed record FileOutput(string ArtifactId, string Title, bool WrittenWithoutGuest = false, string? FileExtension = null) : ToolOutput;
+public sealed record FileOutput(string ArtifactId, string Title, string? FileExtension = null) : ToolOutput;
 
 /// <summary>
 /// A change to a skill that the call made, by the id of the version it wrote. Only <c>skill_manage</c>'s is shown (as a

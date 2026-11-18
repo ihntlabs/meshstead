@@ -271,7 +271,7 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_guest_added_while_a_turn_runs_is_not_told_it_failed()
+    public async Task someone_added_while_a_turn_runs_is_not_told_it_failed()
     {
         var fam = await f.FamilyAsync(provider: "fake");
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda); // a member the turn speaks to

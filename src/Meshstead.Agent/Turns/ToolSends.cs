@@ -33,13 +33,6 @@ public static class ToolSends
     public static List<string> SourceTags(TurnRecord record, IEnumerable<string>? step = null) =>
         [.. record.SourceTags.Concat(step ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
-    /// <summary>
-    /// Whether the turn speaks to a guest (<see cref="ExecuteTool.AudienceHasGuest"/>). Someone not in the org counts as
-    /// one, as they do for a summary: when in doubt, the workspace is kept from them.
-    /// </summary>
-    public static bool AudienceHasGuest(TurnContext ctx, OrgSnapshot org) =>
-        ctx.Audience.Any(p => !org.People.TryGetValue(p, out var role) || role == OrgRole.Guest);
-
     /// <summary>Whether the turn has read something narrower than its room: its record's steps, or the step being decided.</summary>
     public static bool ReadPrivate(TurnRecord record, bool step = false) => record.ReadPrivate || step;
 

@@ -145,32 +145,6 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_guest_listening_is_not_shown_a_skill_saved_without_one_in_the_head()
-    {
-        var w = await f.SkillWorldAsync(provider: "fake", tools: SkillToolNames);
-        // Member A saves the marked skill in the shared room (admin, A and B) through skill_manage, with no guest listening.
-        var thread = await f.StartThreadAsync(w.MemberA, w.Shared);
-        f.Model.Script(new FakeStep(Calls: [SaveMarkers("c1")]), new FakeStep("Saved."));
-        await f.PostAndWaitAsync(w.MemberA, thread, "@helper remember how to open the vault.");
-        (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Succeeded);
-        // Control: a turn there with no guest listening lists it.
-        (await TurnHeadAsync(w.MemberA, w.Shared)).ShouldContain($"\n{NameMarker} — {DescriptionMarker}", Case.Sensitive);
-
-        // The guest joins the room; a member's turn there is now heard by the guest too.
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(w.Admin);
-            s.Put.Json(new[] { w.Admin, w.MemberA, w.MemberB, w.Guest }).ToUrl($"/api/rooms/{w.Shared}/people");
-            s.StatusCodeShouldBe(204);
-        });
-
-        var head = await TurnHeadAsync(w.MemberA, w.Shared);
-        head.ShouldNotContain(NameMarker);
-        head.ShouldNotContain(DescriptionMarker);
-        head.ShouldEndWith("\n\n" + Meshstead.Turns.PlatformPrompt.NoSkillsYet, Case.Sensitive);
-    }
-
-    [Fact]
     public async Task skill_view_of_an_unusable_skill_reads_as_not_found()
     {
         var w = await f.SkillWorldAsync();

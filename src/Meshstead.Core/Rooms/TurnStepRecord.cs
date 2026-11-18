@@ -22,7 +22,6 @@ public sealed class StepCall
     public string Scope { get; set; } = "";
     public List<string> Tags { get; set; } = [];
     public List<Guid> SharedWith { get; set; } = [];
-    public bool GuestVisible { get; set; }
     public bool Truncated { get; set; }
     /// <summary>
     /// The result came from outside the org (<see cref="ToolCallCompleted.Outside"/>): this reply has read outside content. False until
@@ -113,7 +112,6 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                 done.Scope = c.Scope;
                 done.Tags = [.. c.Tags];
                 done.SharedWith = [.. c.SharedWith];
-                done.GuestVisible = c.GuestVisible;
                 done.Truncated = c.Truncated;
                 done.Outside = c.Outside;
                 break;
