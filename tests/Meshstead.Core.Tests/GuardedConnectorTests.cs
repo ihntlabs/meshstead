@@ -423,6 +423,42 @@ public class GuardedConnectorTests
         dial.Calls.ShouldBe(ipv4Only ? new[] { v4 } : new[] { v6, v4 });
     }
 
+    [Theory]
+    // The host asked for and its port; what the host answers now (a literal answers itself); the listed destination's host and its
+    // pinned addresses (both on port 8123); the address dialled, or none when it is refused.
+    [InlineData("ha.lan", 8123, "192.168.1.40", "ha.lan", "192.168.1.40", "192.168.1.40:8123")]   // the control
+    [InlineData("HA.Lan.", 8123, "192.168.1.40", "ha.lan", "192.168.1.40", "192.168.1.40:8123")]  // the same host, spelled otherwise
+    [InlineData("192.168.1.40", 8123, "", "192.168.1.40", "192.168.1.40", "192.168.1.40:8123")]   // a literal, pinned to itself
+    [InlineData("192.168.1.40.", 8123, "", "192.168.1.40", "192.168.1.40", "192.168.1.40:8123")]  // the literal with a trailing dot
+    [InlineData("ha.lan", 8124, "192.168.1.40", "ha.lan", "192.168.1.40", "")]                    // another port of the host
+    [InlineData("nas.lan", 8123, "192.168.1.40", "ha.lan", "192.168.1.40", "")]                   // another host, at the pinned address
+    [InlineData("ha.lan", 8123, "192.168.1.42", "ha.lan", "192.168.1.40", "")]                    // the name answers another address now
+    [InlineData("ha.lan", 8123, "192.168.1.40,192.168.1.42", "ha.lan", "192.168.1.40", "")]       // and one more, outside the pin
+    [InlineData("[::ffff:192.168.1.40]", 8123, "", "192.168.1.40", "192.168.1.40", "")]           // the literal as a mapped IPv6 one
+    [InlineData("ha.lan", 8123, "127.0.0.1", "ha.lan", "127.0.0.1", "")]                          // pinned to loopback: the floor's
+    [InlineData("ha.lan", 8123, "10.0.0.11", "ha.lan", "10.0.0.11", "")]                          // pinned to the machine Meshstead runs on
+    [InlineData("ha.lan", 8123, "172.22.0.3", "ha.lan", "172.22.0.3", "")]                        // pinned into the core's own subnet
+    public async Task a_listed_destination_connects_only_at_its_own_host_and_port_and_its_pinned_addresses(string host, int port, string answers,
+        string destination, string pins, string dialled)
+    {
+        var resolver = new ScriptedResolver();
+        if (answers.Length > 0) resolver.Answer(GuardedConnector.NormaliseHost(host)!, answers.Split(','));
+        var dial = new RecordingDial();
+        var connector = new GuardedConnector(resolver, NoHosts, dial.DialAsync, ComposeFloor);
+        var allowed = new ApprovedDestination(destination, 8123, [.. pins.Split(',').Select(IPAddress.Parse)]);
+
+        var connecting = connector.ConnectListedAsync(host, port, allowed, CancellationToken.None).AsTask();
+
+        if (dialled.Length == 0)
+        {
+            (await Should.ThrowAsync<FetchRefusedException>(connecting)).Reason.ShouldBe(FetchRefusal.Local);
+            dial.Calls.ShouldBeEmpty();
+            return;
+        }
+        await using var stream = await connecting;
+        dial.Calls.Select(c => c.ToString()).ShouldBe([dialled]);
+    }
+
     [Fact]
     public void the_floor_reads_an_ipv4_mapped_address_as_ipv4()
     {

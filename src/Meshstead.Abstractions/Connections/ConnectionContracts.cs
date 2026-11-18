@@ -102,3 +102,15 @@ public sealed class ConnectionUse : IDisposable
 
     public void Dispose() => Http?.Dispose();
 }
+
+/// <summary>
+/// A request of <see cref="ConnectionUse.Http"/> was not let through to its origin now: the address it was allowed at has changed, or an
+/// admin removed it. Its message is the sentence for the model, which says to connect again. Nothing was sent.
+/// </summary>
+public sealed class ConnectionNotAllowedException(string message) : Exception(message);
+
+/// <summary>
+/// A request of <see cref="ConnectionUse.Http"/> failed on its way (the connection, or the answer). Its message names the host and the
+/// failure's type and nothing else: never the request, its headers or the secret. It has no inner exception for the same reason.
+/// </summary>
+public sealed class ConnectionFailedException(string message) : Exception(message);

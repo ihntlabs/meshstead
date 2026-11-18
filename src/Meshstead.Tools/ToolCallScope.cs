@@ -40,4 +40,9 @@ public sealed class ToolCallScope
     /// <c>ExecuteTool.MaxResultChars</c>); 0 until the handler sets it. A tool that pages (<c>artifact_read</c>) keeps a page inside it.
     /// </summary>
     public int MaxResultChars;
+    /// <summary>
+    /// The call's turn, as the handler rebuilt it from the message: whose connection a tool reaches (<c>ConnectionAccess</c>) is read from
+    /// here, never from anything the tool says. Null until the handler sets it, and then no connection is reached.
+    /// </summary>
+    public TurnContext? Context;
 }

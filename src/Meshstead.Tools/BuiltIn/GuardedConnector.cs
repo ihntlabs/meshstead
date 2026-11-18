@@ -36,12 +36,27 @@ public sealed class FetchRefusedException(string message, FetchRefusal reason) :
 public enum FetchRefusal { Local, NoAddress, IPv6 }
 
 /// <summary>
+/// An internal destination as a connection's transport checks it when it connects (<see cref="GuardedConnector.ConnectListedAsync"/>):
+/// exactly <see cref="Host"/> (normalised) on <see cref="Port"/>, and only at <see cref="Addresses"/>, the addresses pinned when an
+/// admin allowed it. Built for one use of a connection from the org's entry (<see cref="Of"/>), or for a candidate being checked; never
+/// from anything a request carries.
+/// </summary>
+public sealed record ApprovedDestination(string Host, int Port, IReadOnlyList<IPAddress> Addresses)
+{
+    /// <summary>The destination <paramref name="entry"/> allows. A pinned address that does not read as one is dropped, so it pins nothing.</summary>
+    public static ApprovedDestination Of(InternalDestination entry) =>
+        new(entry.Host, entry.Port, [.. entry.Addresses.Select(a => IPAddress.TryParse(a, out var ip) ? Reach.Standard(ip) : null).OfType<IPAddress>()]);
+}
+
+/// <summary>
 /// Opens the connections <c>web_fetch</c> makes, and only to public addresses. It looks the host up once, refuses
 /// unless every address it got is public (or an admin allowed the host), and then dials an address it just checked,
 /// never the name. Because nothing is looked up between the check and the connection, a name whose answer changes
 /// (DNS rebinding) cannot slip a private address in. A host that is already an address is checked the same way,
 /// without a lookup. Every address, allowed host or not, must also clear <paramref name="floor"/>: loopback,
 /// link-local, the core's own networks and the machine it runs on are never dialled, whatever an admin listed.
+/// A connection's transport uses it too: <see cref="ConnectAsync"/> for a public origin, and <see cref="ConnectListedAsync"/>, which
+/// only that transport calls, for an origin the org listed as an internal destination.
 /// </summary>
 /// <param name="resolver">How names are looked up.</param>
 /// <param name="allowHosts">
@@ -99,6 +114,39 @@ public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string
         // The floor first, for every address and every host: an admin's list never reaches past it.
         if (addresses.Any(floor.Refuses) || (!allowed && !addresses.All(UrlGuard.IsPublic)))
             throw new FetchRefusedException($"{host} is on the local network or is a special address, so web_fetch won't connect to it.", FetchRefusal.Local);
+        return await DialCheckedAsync(host, addresses, port, ct);
+    }
+
+    /// <summary>
+    /// A connection to <paramref name="host"/> on <paramref name="port"/> as the internal destination <paramref name="destination"/>
+    /// allows it: the host (normalised) and the port must be the destination's own, and every address the host answers now (a literal
+    /// answers itself) must be one pinned when it was allowed and none the floor refuses. So a name that answers anything else now (DNS
+    /// rebinding, a device that moved) is not reached, and a listed destination never reaches past the floor. Nothing is looked up
+    /// between the check and the dial. Throws <see cref="FetchRefusedException"/> when it is not allowed; lookup and connection failures
+    /// are thrown as they are.
+    /// </summary>
+    public async ValueTask<Stream> ConnectListedAsync(string host, int port, ApprovedDestination destination, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+        ArgumentNullException.ThrowIfNull(destination);
+        var name = host.Length > 2 && host[0] == '[' && host[^1] == ']' ? host[1..^1] : host;
+        if (NormaliseHost(name) is not { } normal || normal != NormaliseHost(destination.Host) || port != destination.Port)
+            throw new FetchRefusedException($"{host}:{port} is not the destination that was allowed.", FetchRefusal.Local);
+
+        // The host as the destination records it is what is looked up: a spelling that reads as an address once normalised is that address.
+        IPAddress[] addresses = IPAddress.TryParse(normal, out var literal)
+            ? [literal]
+            : await resolver.ResolveAsync(normal, ct);
+        if (addresses.Length == 0)
+            throw new FetchRefusedException($"{host} has no address, so it can't be connected to.", FetchRefusal.NoAddress);
+        if (addresses.Any(a => floor.Refuses(a) || !destination.Addresses.Contains(Reach.Standard(a))))
+            throw new FetchRefusedException($"{host}:{port} is not at an address it was allowed at, or is a special address.", FetchRefusal.Local);
+        return await DialCheckedAsync(host, addresses, port, ct);
+    }
+
+    // Every address here was checked by the caller; only IPv4 ones when the connector is IPv4-only.
+    private async ValueTask<Stream> DialCheckedAsync(string host, IPAddress[] addresses, int port, CancellationToken ct)
+    {
         if (ipv4Only)
         {
             addresses = [.. addresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork || a.IsIPv4MappedToIPv6)];
