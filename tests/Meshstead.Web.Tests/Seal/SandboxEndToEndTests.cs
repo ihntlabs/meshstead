@@ -57,7 +57,7 @@ public sealed class RealSandbox : IAsyncLifetime
         await SandboxImageBuild.EnsureAsync(_docker, Path.Combine(RepoRoot(), "deploy"));
 
         var builder = SandboxHost.CreateBuilder(
-            [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={Prefix}"]);
+            [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={Prefix}", .. SandboxEgressArgs.For()]);
         builder.Logging.ClearProviders();
         _host = await AlbaHost.For(builder, SandboxHost.Configure);
 

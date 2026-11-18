@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Text.Json;
 using Docker.DotNet.Models;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.TestSupport;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Testcontainers.PostgreSql;
@@ -55,7 +56,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     public async Task the_service_stops_when_the_engine_cannot_be_reached()
     {
         var builder = SandboxHost.CreateBuilder(
-            [$"--Sandbox:Token={PodmanFixture.Token}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock", $"--Sandbox:Prefix={_prefix}"]);
+            [$"--Sandbox:Token={PodmanFixture.Token}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock", $"--Sandbox:Prefix={_prefix}", .. SandboxEgressArgs.For()]);
         builder.Logging.ClearProviders();
         var ex = await Should.ThrowAsync<Exception>(() => AlbaHost.For(builder, SandboxHost.Configure));
         ex.ToString().ShouldContain("can't be reached");
@@ -207,7 +208,9 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     public async Task a_run_inherits_nothing_from_the_service()
     {
         const string token = "inherited-token-must-not-leak-0123456789";
+        const string egressToken = "inherited-egress-token-must-not-leak-0123";
         Environment.SetEnvironmentVariable("Sandbox__Token", token);
+        Environment.SetEnvironmentVariable("Sandbox__EgressToken", egressToken);
         Environment.SetEnvironmentVariable("MESHSTEAD_PROBE", "leak");
         try
         {
@@ -215,12 +218,14 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             var env = await PodmanFixture.Bash(runner, PodmanFixture.NewKey(), "env");
             env.ExitCode.ShouldBe(0);
             env.Stdout.ShouldNotContain(token);
+            env.Stdout.ShouldNotContain(egressToken);
             env.Stdout.ShouldNotContain("leak");
-            env.Stdout.ShouldNotContain("Sandbox__Token");
+            env.Stdout.ShouldNotContain("Sandbox__");
         }
         finally
         {
             Environment.SetEnvironmentVariable("Sandbox__Token", null);
+            Environment.SetEnvironmentVariable("Sandbox__EgressToken", null);
             Environment.SetEnvironmentVariable("MESHSTEAD_PROBE", null);
         }
     }

@@ -48,13 +48,16 @@ internal sealed class EgressHarness : IAsyncDisposable
         Time = time;
         Windows = new EgressWindows(Policies, [new EgressTokenSecret(Microsoft.Extensions.Options.Options.Create(options)), new HeldSecrets(held)],
             WindowsLog, time);
-        Listener = new EgressListener(Windows, Resolver, ComposeFloor, new EgressDial(Dial.DialAsync),
+        Listener = new EgressListener(Windows, Peers, Resolver, ComposeFloor, new EgressDial(Dial.DialAsync),
             Microsoft.Extensions.Options.Options.Create(options), time, ListenerLog);
     }
 
     public EgressOptions Options { get; }
     public TimeProvider Time { get; }
     public Policies Policies { get; } = new();
+    /// <summary>The sandbox service is the test, on <see cref="IPAddress.Loopback"/>: a client bound to another loopback address is not it.</summary>
+    public EgressPeers Peers { get; } = new(IPAddress.Loopback.ToString(), (_, _) => throw new InvalidOperationException("a literal is never looked up"),
+        TimeProvider.System);
     public StrictResolver Resolver { get; } = new();
     public LoopbackDial Dial { get; } = new();
     public RecordingLogger<EgressWindows> WindowsLog { get; } = new();
@@ -98,9 +101,9 @@ internal sealed class EgressHarness : IAsyncDisposable
         $"{EgressWire.Version} {token} {key} {kind} {host} {port}\n";
 
     /// <summary>Connects as the sandbox service would, writes <paramref name="preamble"/>, and reads the answer line (null: closed with none).</summary>
-    public async Task<Asked> SendAsync(string preamble)
+    public async Task<Asked> SendAsync(string preamble, IPAddress? from = null)
     {
-        var client = new TcpClient();
+        var client = new TcpClient(new IPEndPoint(from ?? IPAddress.Loopback, 0));
         await client.ConnectAsync(Endpoint);
         var stream = client.GetStream();
         await stream.WriteAsync(Encoding.ASCII.GetBytes(preamble));

@@ -136,7 +136,7 @@ public class EgressGateTests
         using (var again = await gate.SendAsync(preamble)) again.Answer.ShouldBeNull();
         gate.Resolver.Lookups.ShouldBeEmpty();
         (window.Record.Allowed, window.Record.Refused, window.Record.Rows.Count).ShouldBe((0, 0, 0));
-        gate.ListenerLog.Messages().ShouldBe(["Egress refused 1 connections before a preamble was read: a bad line, a wrong token, or too many waiting"]);
+        gate.ListenerLog.Messages().ShouldBe(["Egress refused 1 connections before a preamble was read: not from the sandbox service, a bad line, a wrong token, or too many waiting"]);
         gate.EveryLoggedText().ShouldAllBe(t => !t.Contains(wrong) && !t.Contains(EgressHarness.Token));
     }
 
@@ -203,7 +203,46 @@ public class EgressGateTests
         using var after = await gate.AskAsync("pypi.test");
 
         after.Answer.ShouldBe("OK");
-        gate.ListenerLog.Messages().ShouldBe(["Egress refused 1 connections before a preamble was read: a bad line, a wrong token, or too many waiting"]);
+        gate.ListenerLog.Messages().ShouldBe(["Egress refused 1 connections before a preamble was read: not from the sandbox service, a bad line, a wrong token, or too many waiting"]);
+    }
+
+    /// <summary>
+    /// Only the sandbox service is served. A connection from any other address (the machine itself, another container on a network the core
+    /// sits on) is closed at once, unread and unanswered, before it takes one of the waiting places: else silent sockets from elsewhere could
+    /// hold every place and refuse egress to every workspace. The test is the sandbox service on 127.0.0.1; "elsewhere" is 127.0.0.2.
+    /// </summary>
+    [Fact]
+    public async Task a_connection_not_from_the_sandbox_service_is_closed_before_it_takes_a_waiting_place()
+    {
+        await using var gate = await EgressHarness.StartAsync(o => (o.MaxWaitingPreambles, o.PreambleSeconds) = (1, 30));
+        using var window = await gate.OpenAsync();
+        var elsewhere = IPAddress.Parse("127.0.0.2");
+        var silent = new List<System.Net.Sockets.TcpClient>();
+        try
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                var client = new System.Net.Sockets.TcpClient(new IPEndPoint(elsewhere, 0));
+                silent.Add(client);
+                await client.ConnectAsync(gate.Endpoint);
+            }
+            // Each is closed at once, well before the 30 s preamble limit, and none of them holds the one place.
+            foreach (var client in silent) (await EgressHarness.ReadLineAsync(client.GetStream())).ShouldBeNull();
+            gate.Listener.WaitingPreambles.ShouldBe(0);
+            // A right preamble from elsewhere is not read either: no answer, nothing looked up, nothing on the record.
+            using (var asked = await gate.SendAsync(EgressHarness.Preamble(EgressHarness.Person, "pypi.test"), elsewhere)) asked.Answer.ShouldBeNull();
+            gate.Resolver.Lookups.ShouldBeEmpty();
+            (window.Record.Allowed, window.Record.Refused).ShouldBe((0, 0));
+
+            // The control: the sandbox service's own connection takes the place and is served.
+            using var served = await gate.AskAsync("pypi.test");
+            served.Answer.ShouldBe("OK");
+            gate.ListenerLog.Messages().ShouldBe(["Egress refused 1 connections before a preamble was read: not from the sandbox service, a bad line, a wrong token, or too many waiting"]);
+        }
+        finally
+        {
+            foreach (var client in silent) client.Dispose();
+        }
     }
 
     [Fact]

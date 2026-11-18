@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Logging;
@@ -88,6 +89,84 @@ public class SandboxApiTests
     {
         var ex = await Should.ThrowAsync<Exception>(() => Start(new FakeRunner(), endpoint: null));
         ex.ToString().ShouldContain("Sandbox:Endpoint");
+    }
+
+    /// <summary>
+    /// Each egress setting the service cannot use stops it with the sentence that names it, and no sentence holds the token. The egress folder
+    /// may not be the Podman socket's folder, inside it, or hold it, as the service sees it or as the host does (else a workspace given its own
+    /// folder could be given the engine's). The controls: a sibling whose name only starts like the Podman folder's, and a folder whose longest
+    /// socket path is exactly 107 bytes.
+    /// </summary>
+    [Theory]
+    [InlineData("no folder", EgressSettings.NoDirectory)]
+    [InlineData("a relative folder", EgressSettings.NoDirectory)]
+    [InlineData("no token", EgressSettings.NoToken)]
+    [InlineData("a token of 31 characters", EgressSettings.NoToken)]
+    [InlineData("a token with a space", EgressSettings.NoToken)]
+    [InlineData("no core", EgressSettings.NoCore)]
+    [InlineData("a core with no port", EgressSettings.NoCore)]
+    [InlineData("a relative folder on the host", "Sandbox:EgressDirectoryOnHost must be a full path (it starts with /), not egress.")]
+    [InlineData("a folder on the host under /run", EgressSettings.HostDirectoryNotKept)]
+    [InlineData("the Podman folder", EgressSettings.NestsWithPodman)]
+    [InlineData("inside the Podman folder", EgressSettings.NestsWithPodman)]
+    [InlineData("holding the Podman folder", EgressSettings.NestsWithPodman)]
+    [InlineData("inside the Podman folder on the host", EgressSettings.NestsWithPodman)]
+    [InlineData("a socket path of 108 bytes", "Sandbox:EgressDirectory is too long: a workspace's socket path would be 108 bytes, over 107. Use a shorter folder.")]
+    [InlineData("a sibling of the Podman folder (control)", null)]
+    [InlineData("a socket path of 107 bytes (control)", null)]
+    public async Task the_service_refuses_to_start_on_egress_settings_it_cannot_use(string row, string? expected)
+    {
+        const string secret = "EGRESS-SECRET-0123456789abcdefg";   // 31 characters
+        var folder = SandboxEgressArgs.NewFolder();
+        // A folder whose longest socket path ("/" + a 67-character key + "/egress.sock") is 107 bytes, or one byte more.
+        var exact = $"/tmp/mseg-{Guid.NewGuid():N}"[..27];
+        var endpoint = row switch
+        {
+            "the Podman folder" or "inside the Podman folder" => $"unix://{folder}/podman.sock",
+            "holding the Podman folder" => $"unix://{folder}/podman/podman.sock",
+            "a sibling of the Podman folder (control)" => $"unix://{folder}-podman/podman.sock",
+            _ => "unix:///nowhere/podman.sock",
+        };
+        var (directory, onHost, token, core, sharedOnHost) = row switch
+        {
+            "no folder" => ("", "", SandboxEgressArgs.Token, "core:8091", ""),
+            "a relative folder" => ("egress", "", SandboxEgressArgs.Token, "core:8091", ""),
+            "no token" => (folder, "", "", "core:8091", ""),
+            "a token of 31 characters" => (folder, "", secret, "core:8091", ""),
+            "a token with a space" => (folder, "", secret[..20] + " " + secret[20..] + "x", "core:8091", ""),
+            "no core" => (folder, "", SandboxEgressArgs.Token, "", ""),
+            "a core with no port" => (folder, "", SandboxEgressArgs.Token, "core", ""),
+            "a relative folder on the host" => (folder, "egress", SandboxEgressArgs.Token, "core:8091", ""),
+            "a folder on the host under /run" => (folder, "/run/user/1001/meshstead-egress", SandboxEgressArgs.Token, "core:8091", ""),
+            "the Podman folder" => (folder, "", SandboxEgressArgs.Token, "core:8091", ""),
+            "inside the Podman folder" => (Path.Join(folder, "egress"), "", SandboxEgressArgs.Token, "core:8091", ""),
+            "inside the Podman folder on the host" => (folder, "/srv/podman/egress", SandboxEgressArgs.Token, "core:8091", "/srv/podman"),
+            "a socket path of 108 bytes" => (exact + "y", "", SandboxEgressArgs.Token, "core:8091", ""),
+            "a socket path of 107 bytes (control)" => (exact, "", SandboxEgressArgs.Token, "core:8091", ""),
+            _ => (folder, "", SandboxEgressArgs.Token, "core:8091", ""),
+        };
+        Encoding.UTF8.GetByteCount(Path.Join(exact, new string('k', 67), "egress.sock")).ShouldBe(107);
+        string[] egress =
+        [
+            $"--Sandbox:EgressDirectory={directory}", $"--Sandbox:EgressDirectoryOnHost={onHost}", $"--Sandbox:EgressToken={token}",
+            $"--Sandbox:EgressCore={core}", $"--Sandbox:SharedDirectoryOnHost={sharedOnHost}",
+        ];
+        try
+        {
+            if (expected is null)
+            {
+                await using var host = await Start(new FakeRunner(), endpoint: endpoint, egress: egress);
+                return;
+            }
+            var ex = await Should.ThrowAsync<Exception>(() => Start(new FakeRunner(), endpoint: endpoint, egress: egress));
+            ex.ToString().ShouldContain(expected, Case.Sensitive, row);
+            ex.ToString().ShouldNotContain("EGRESS-SECRET");
+            ex.ToString().ShouldNotContain(SandboxEgressArgs.Token);
+        }
+        finally
+        {
+            if (Directory.Exists(exact)) Directory.Delete(exact, recursive: true);
+        }
     }
 
     // ---- validation ahead of the runner ----------------------------------------------------------------------
@@ -571,6 +650,35 @@ public class SandboxApiTests
         runner.CheckpointExists = false;
         (await client.PostAsync($"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore", null)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
         runner.Restores.ShouldBe([(Key, Ckpt), (Key, Ckpt)]);
+    }
+
+    /// <summary>
+    /// <c>/status</c> warns when the egress folder is not the sandbox user's or not mode 0700, naming the folder as the host sees it and what it
+    /// is. A folder another user owns stands in as <c>/usr</c>. The control: the user's own folder at 0700 adds no warning.
+    /// </summary>
+    [Theory]
+    [InlineData("its own, 0700 (control)", null)]
+    [InlineData("its own, 0755", "it is the sandbox user's, mode 0755.")]
+    [InlineData("another user's", "it is another user's, mode ")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public async Task the_status_warns_when_the_egress_folder_is_not_0700_or_not_its_own(string row, string? expected)
+    {
+        var folder = row == "another user's" ? "/usr" : SandboxEgressArgs.NewFolder();
+        if (row == "its own, 0755") File.SetUnixFileMode(folder, (UnixFileMode)Convert.ToInt32("755", 8));
+        var runner = new FakeRunner { Status = new SandboxStatus("1.2.3", true, ["the runner's own"]) };
+        await using var host = await Start(runner, egress: [.. SandboxEgressArgs.For(folder: folder), "--Sandbox:EgressDirectoryOnHost=/srv/egress"]);
+
+        var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
+
+        if (expected is null)
+        {
+            status!.Warnings.ShouldBe(["the runner's own"]);
+            return;
+        }
+        status!.Warnings.Count.ShouldBe(2);
+        status.Warnings[0].ShouldBe("the runner's own");
+        status.Warnings[1].ShouldStartWith("The workspace network folder /srv/egress should belong to the sandbox user and be mode 0700; " + expected);
+        status.Warnings[1].ShouldEndWith(" Fix: chown and chmod 0700 /srv/egress");
     }
 
     [Fact]
@@ -1203,10 +1311,11 @@ public class SandboxApiTests
     ];
 
     private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock", TimeProvider? time = null,
-        string? zipBytes = null)
+        string? zipBytes = null, string[]? egress = null)
     {
         string[] args = endpoint is null ? [$"--Sandbox:Token={token}"] : [$"--Sandbox:Token={token}", $"--Sandbox:Endpoint={endpoint}"];
         if (zipBytes is not null) args = [.. args, $"--Sandbox:ZipBytes={zipBytes}"];
+        args = [.. args, .. egress ?? SandboxEgressArgs.For()];
         var builder = SandboxHost.CreateBuilder(args, b =>
         {
             b.Services.AddSingleton<ISandboxRunner>(runner);

@@ -40,7 +40,7 @@ static class SandboxApi
         var time = app.Services.GetRequiredService<TimeProvider>();
         var v1 = app.MapGroup("/v1");
 
-        v1.MapGet("/status", (ISandboxRunner runner, CancellationToken aborted) => Status(runner, log, aborted));
+        v1.MapGet("/status", (ISandboxRunner runner, EgressSockets egress, CancellationToken aborted) => Status(runner, egress, log, aborted));
         v1.MapPost("/workspaces/{key}/runs", (string key, [FromBody] RunRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
             Run(key, request, runner, log, time, aborted));
         v1.MapGet("/workspaces/{key}/files", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
@@ -69,11 +69,12 @@ static class SandboxApi
             Zip(key, http, runner, settings.Value, log, time));
     }
 
-    private static async Task<IResult> Status(ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    private static async Task<IResult> Status(ISandboxRunner runner, EgressSockets egress, ILogger log, CancellationToken aborted)
     {
         try
         {
-            return TypedResults.Ok(await runner.StatusAsync(aborted));
+            var status = await runner.StatusAsync(aborted);
+            return TypedResults.Ok(status with { Warnings = [.. status.Warnings, .. egress.Warnings()] });
         }
         catch (Exception ex)
         {

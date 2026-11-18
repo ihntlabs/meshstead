@@ -18,6 +18,8 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
     private const string Token = "egress-token-0123456789-abcdefghijkl";
     private static readonly IPAddress Public = IPAddress.Parse("93.184.216.34");
     private static readonly IPAddress HostPublic = IPAddress.Parse("93.184.216.40");
+    // The sandbox service, as Meshstead:Sandbox:Url names it; the test writes its preambles from this address.
+    private static readonly IPAddress SandboxAddress = IPAddress.Parse("127.0.0.2");
 
     public async ValueTask InitializeAsync() => await f.ResetAsync();
 
@@ -29,7 +31,7 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
             x.UseSetting("ConnectionStrings:Meshstead", f.ConnectionString);
             x.UseSetting("Meshstead:DataDir", f.DataDir);
             x.UseSetting("Meshstead:PublicUrl", "https://meshstead.test");
-            x.UseSetting("Meshstead:Sandbox:Url", "http://sandbox.test");
+            x.UseSetting("Meshstead:Sandbox:Url", $"http://{SandboxAddress}:8090");
             x.UseSetting("Meshstead:Sandbox:Token", new string('t', SandboxOptions.MinTokenLength));
             x.UseSetting("Meshstead:Egress:Token", Token);
             x.UseSetting("Meshstead:Egress:Port", port.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -44,11 +46,12 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The gate the host builds: its connector holds the floor from <c>Meshstead:Egress:HostAddresses</c>, so a name resolving to the machine's
-    /// own public address is refused while another public name connects; the egress token is a secret no name may carry; and its policy is
+    /// own public address is refused while another public name connects; the egress token is a secret no name may carry; it serves only the
+    /// sandbox service at <c>Meshstead:Sandbox:Url</c>'s host, so the same preamble from another address is closed unanswered; and its policy is
     /// the stored org and room, read by the Marten source, not the closed default.
     /// </summary>
     [Fact]
-    public async Task the_host_builds_the_gate_with_its_floor_its_token_and_the_stored_policy()
+    public async Task the_host_builds_the_gate_with_its_floor_its_token_its_peer_and_the_stored_policy()
     {
         var resolver = new Names(("self.test", HostPublic), ("pypi.test", Public));
         using var upstream = new TcpListener(IPAddress.Loopback, 0);
@@ -69,6 +72,7 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await AskAsync(port, key, "self.test")).ShouldBe("NO Local");
         (await AskAsync(port, key, Token + ".pypi.test")).ShouldBe("NO CarriesKey");
+        (await AskAsync(port, key, "pypi.test", from: IPAddress.Loopback)).ShouldBeNull();
         (await AskAsync(port, key, "pypi.test")).ShouldBe("OK");
         resolver.Lookups.ShouldBe(["self.test", "pypi.test"]);
     }
@@ -140,10 +144,10 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
         return (new OrgId(org.Id), new RoomId(room.Id));
     }
 
-    /// <summary>Writes a preamble as the sandbox service would, and reads the answer line.</summary>
-    private static async Task<string?> AskAsync(int port, string key, string host)
+    /// <summary>Writes a preamble as the sandbox service would (from its address, unless <paramref name="from"/>), and reads the answer line.</summary>
+    private static async Task<string?> AskAsync(int port, string key, string host, IPAddress? from = null)
     {
-        using var client = new TcpClient();
+        using var client = new TcpClient(new IPEndPoint(from ?? SandboxAddress, 0));
         await client.ConnectAsync(IPAddress.Loopback, port);
         var stream = client.GetStream();
         await stream.WriteAsync(Encoding.ASCII.GetBytes($"{EgressWire.Version} {Token} {key} CONNECT {host} 443\n"));
