@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Meshstead.Jobs;
 using Meshstead.Secrets;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -89,11 +90,12 @@ public sealed record FetchAnswer(string? Text, FetchFault? Fault, string? Error)
 /// always <see cref="CarriesAKey"/>: never the address, nor what in it matched.
 /// </para>
 /// <para>
-/// An address the agent composed itself waits for the asker (Task 17). The address is read with
+/// In a shared room, an address the agent composed itself waits for the asker (Task 17); in the speaker's own private chat,
+/// and so in their own jobs' runs, it does not (<see cref="IsOwnersOwnPlace"/>). The address is read with
 /// <see cref="UrlText.Normalize"/>, the agent module's own normalizer, and it is that string which is compared and that
-/// string which is fetched. It runs without asking only when it is in the call's <see cref="ToolCallScope.SeenUrls"/>: the
-/// addresses the turn saw in a person's message or in a page or search result. An address over
-/// <see cref="UrlText.MaxLength"/> characters fails before any card.
+/// string which is fetched. In a shared room it runs without asking only when it is in the call's
+/// <see cref="ToolCallScope.SeenUrls"/>: the addresses the turn saw in a person's message or in a page or search result. An
+/// address over <see cref="UrlText.MaxLength"/> characters fails before any card, everywhere.
 /// </para>
 /// </summary>
 public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnownSecrets> secrets, TimeProvider? time = null) : ITool
@@ -183,7 +185,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
 
     /// <summary>
     /// The key check comes first, and fails the call outright: nobody is asked to approve sending a key out. So a card's
-    /// reason, which quotes the whole address, never quotes a key. Then an address that is too long fails, and an address the
+    /// reason, which quotes the whole address, never quotes a key. Then an address that is too long fails. Then, in the
+    /// owner's own place (<see cref="IsOwnersOwnPlace"/>), any other address runs without asking. Elsewhere an address the
     /// turn did not see (<see cref="ToolCallScope.SeenUrls"/>) is put to the asker alone: it is theirs to send, so only they
     /// approve it (an admin may only deny). The address is never cut: what would be sent sits in its query.
     /// </summary>
@@ -195,6 +198,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         if (IsTooLong(raw)) return ApprovalNeed.Fails(TooLong);
         // Not an http address at all: InvokeAsync fails it in its own words, and nothing is sent.
         if (UrlText.Normalize(raw) is not { } url) return null;
+        if (IsOwnersOwnPlace(ctx)) return null;
         if (services.GetService<ToolCallScope>()?.SeenUrls is { } seen && seen.Contains(url, StringComparer.Ordinal)) return null;
 
         var host = new Uri(url).IdnHost.ToLowerInvariant();
@@ -206,6 +210,15 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
             StandingLabel = $"Fetch addresses the agent writes itself on {host}",
         };
     }
+
+    /// <summary>
+    /// Whether a composed address runs without a card: the turn is in its speaker's own private chat with this agent, heard by them
+    /// alone (<see cref="JobTools.InPrivateChat"/>), which is also the only place their own jobs run. Only their own words and pages are
+    /// there, so what the address could carry out is theirs (authority design §3.4, "private chats stay on the owner's dial"). Every
+    /// other room keeps the card: other people's words are in it. The key check, the length check, the address guard and the outside
+    /// mark are the same here as anywhere.
+    /// </summary>
+    internal static bool IsOwnersOwnPlace(TurnContext ctx) => JobTools.InPrivateChat(ctx);
 
     /// <summary>Task 15's check: a failing need when <paramref name="raw"/> carries a key, or can't be shown not to.</summary>
     private async Task<ApprovalNeed?> KeyNeedAsync(string raw, CancellationToken ct)

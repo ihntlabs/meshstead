@@ -13,9 +13,9 @@ using Wolverine.Tracking;
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
-/// <c>share_file</c> through the host, with <see cref="FakeSandbox"/> as the sandbox: a file in the workspace's
-/// <c>outputs/</c> folder is copied into the chat's own store and shows as a part. The tool, not the sandbox, decides the
-/// path rule, the limits and what is left on disk when a copy goes wrong.
+/// <c>share_file</c> through the host, with <see cref="FakeSandbox"/> as the sandbox: a file anywhere in the workspace is
+/// copied into the chat's own store and shows as a part. The tool, not the sandbox, refuses a path out of the workspace first,
+/// and decides the limits and what is left on disk when a copy goes wrong.
 /// </summary>
 [Collection("meshstead")]
 public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
@@ -205,20 +205,15 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_file_outside_outputs_is_not_shared()
+    public async Task a_file_anywhere_in_the_workspace_is_shared_and_a_path_out_of_it_is_not()
     {
         var fam = await FamilyAsync();
         var key = JeffsKey(fam);
-        Put(key, "notes.txt", "private notes"u8.ToArray());
-        Put(key, "outputs/notes.txt", "meant to be shared"u8.ToArray());
+        Put(key, "notes.txt", "notes at the root"u8.ToArray());
+        Put(key, "outputs/notes.txt", "notes in outputs"u8.ToArray());
 
-        const string OnlyOutputs = "Only files in outputs/ can be shared. Save the file there first, then share outputs/<name>.";
         var cases = new (string Path, string Answer)[]
         {
-            ("notes.txt", OnlyOutputs),
-            ("./notes.txt", OnlyOutputs),
-            ("outputs", OnlyOutputs),
-            ("Outputs/notes.txt", OnlyOutputs),
             ("../outputs/notes.txt", "The path can't go above the workspace."),
             ("outputs/../notes.txt", "The path can't go above the workspace."),
             ("/outputs/notes.txt", "The path must be inside the workspace: give it without a leading slash."),
@@ -236,11 +231,15 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.ExportCalls.ShouldBeEmpty();
         OnDisk(fam.PJThread).ShouldBeEmpty();
 
-        // Control: the same name under outputs/ is shared, and what is copied is that file, not the one beside outputs/.
-        var shared = await ExecutedAsync(await PrivateAsync(fam, Share("outputs/notes.txt")));
-        shared.Outcome.ShouldBe(ToolOutcome.Succeeded, shared.Content);
-        Sandbox.ExportCalls.ShouldBe([(key, "notes.txt", Limits.MaxFileBytes)]);
-        DataOf(shared).Sha256.ShouldBe(Sha("meant to be shared"u8.ToArray()));
+        // A file at the root and one in outputs/ are each shared, and what is copied is the file at exactly the path asked for:
+        // the sandbox is asked for the whole path from the workspace's root, with nothing put in front of it or taken off.
+        var root = await ExecutedAsync(await PrivateAsync(fam, Share("./notes.txt")));
+        root.Outcome.ShouldBe(ToolOutcome.Succeeded, root.Content);
+        DataOf(root).Sha256.ShouldBe(Sha("notes at the root"u8.ToArray()));
+        var inOutputs = await ExecutedAsync(await PrivateAsync(fam, Share("outputs/notes.txt"), callId: "c2"));
+        inOutputs.Outcome.ShouldBe(ToolOutcome.Succeeded, inOutputs.Content);
+        DataOf(inOutputs).Sha256.ShouldBe(Sha("notes in outputs"u8.ToArray()));
+        Sandbox.ExportCalls.ShouldBe([(key, "notes.txt", Limits.MaxFileBytes), (key, "outputs/notes.txt", Limits.MaxFileBytes)]);
     }
 
     [Fact]
@@ -381,7 +380,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
         refused.Outcome.ShouldBe(ToolOutcome.Failed);
         refused.Content.ShouldBe("This conversation already holds 5 KB of shared files, the most it may hold.");
         // The sandbox was asked for what the thread has room for, not the file limit.
-        Sandbox.ExportCalls.ShouldBe([(key, "over.bin", 1_024)]);
+        Sandbox.ExportCalls.ShouldBe([(key, "outputs/over.bin", 1_024)]);
         OnDisk(fam.PJThread).ShouldBeEmpty();
 
         // Control: a file that fills the thread exactly is shared.
@@ -502,7 +501,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
         blank.Content.ShouldBe(Shared("q3.png"));
         notText.Content.ShouldBe(Shared("q3.png"));
         // The title is not part of what the sandbox is asked.
-        Sandbox.ExportCalls.ShouldAllBe(c => c.Path == "charts/q3.png" && c.Workspace == JeffsKey(fam));
+        Sandbox.ExportCalls.ShouldAllBe(c => c.Path == "outputs/charts/q3.png" && c.Workspace == JeffsKey(fam));
     }
 
     [Fact]

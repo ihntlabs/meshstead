@@ -4,12 +4,12 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Sandbox;
 
 /// <summary>
-/// The argv that copies one file out of a workspace's <c>outputs/</c> folder: a fixed Python script, then the most bytes
-/// to copy, then <c>outputs</c> and each segment of the path as its own argument. Nothing the caller sends is ever part of
+/// The argv that copies one file out of a workspace: a fixed Python script, then the most bytes to copy, then each segment
+/// of the path, from the workspace's root (the command's working folder), as its own argument. Nothing the caller sends is ever part of
 /// a shell string or of the script.
 /// <para>
 /// The script walks the path one segment at a time, opening each folder relative to the one before it
-/// (<c>dir_fd</c>), every open with <c>O_NOFOLLOW</c>: a link at any segment, <c>outputs</c> itself included, is refused,
+/// (<c>dir_fd</c>), every open with <c>O_NOFOLLOW</c>: a link at any segment, the first included, is refused,
 /// never followed, and no segment is looked up by a whole path a link swapped in later could redirect. The file itself is
 /// opened <c>O_NONBLOCK</c>, so a FIFO cannot hang it, and is checked with <c>fstat</c> on the descriptor it reads.
 /// </para>
@@ -89,7 +89,7 @@ static class ExportArgv
         out.flush()
         """;
 
-    /// <param name="segments">The normalized path inside <c>outputs/</c>, split on '/'.</param>
+    /// <param name="segments">The normalized path inside the workspace, split on '/'.</param>
     /// <param name="max">The most bytes to copy, 1 to <see cref="SandboxLimits.MaxExportBytes"/>.</param>
     public static IReadOnlyList<string> For(IReadOnlyList<string> segments, long max)
     {
@@ -98,6 +98,6 @@ static class ExportArgv
             throw new ArgumentException("The path was not normalized.", nameof(segments));
         if (max is < 1 or > SandboxLimits.MaxExportBytes)
             throw new ArgumentOutOfRangeException(nameof(max));
-        return ["/usr/bin/python3", "-I", "-S", "-c", Script, max.ToString(CultureInfo.InvariantCulture), "outputs", .. segments];
+        return ["/usr/bin/python3", "-I", "-S", "-c", Script, max.ToString(CultureInfo.InvariantCulture), .. segments];
     }
 }
