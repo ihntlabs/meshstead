@@ -133,6 +133,8 @@ public class AdminAnswerTests
             "The name of a tool the product registered, so an admin can tick which tools an agent may call: a constant of the build."),
         new("ToolListing", "Description", ["GET /api/admin/tools"],
             "The description of a tool the product registered (IToolCatalog), written in the build, so an admin can tell what the tool does: a constant of the build."),
+        new("ToolListing", "Note", ["GET /api/admin/tools"],
+            "A fixed hint written by the build (AdminToolsEndpoint.SearchNotSetUp) that says how to turn a tool on, set only while the org has not chosen a search service: never a person's text."),
         new("SandboxView", "Problem", ["GET /api/admin/sandbox"],
             "Why the sandbox could not be reached: the sandbox host's own error words or a fixed sentence, from the status call. An operating fact about the sandbox, which carries nothing of a chat or a job."),
         new("SandboxView", "Warnings", ["GET /api/admin/sandbox"],
