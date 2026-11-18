@@ -9,10 +9,10 @@ namespace Meshstead.Sandbox.Tests.Seal;
 /// <summary>
 /// Real installs and toolchains under the pinned seccomp profile, on real Podman: containers made by hand with the
 /// profile file and an ordinary network (no install can run without one), because the profile must not be so tight that
-/// npm, pip, git, apt or dotnet break. Needs the internet and a 929 MB image, so every row is skipped unless
-/// MESHSTEAD_TEST_NETWORK=1 (see the README, "For contributors"). What is pinned: the npm and PyPI packages that are
-/// named, the NuGet package, and the SDK image (by digest). What is live: the Debian mirror's packages, every
-/// transitive dependency, and the runtime image's base tags. Every row first checks that the profile is applied
+/// npm, pip, git, apt or dotnet break. Needs the internet, so every row is skipped unless MESHSTEAD_TEST_NETWORK=1 (see
+/// the README, "For contributors"). The containers have a person's own workspace's shape (<see cref="StartAgentShapeAsync"/>).
+/// What is pinned: the npm and PyPI packages that are named, the NuGet package, and the runtime image's bases (by digest).
+/// What is live: the Debian mirror's packages and every transitive dependency. Every row first checks that the profile is applied
 /// (<c>unshare -U true</c> is refused), so no row can pass because the profile was left off. That a 0:0 container
 /// holding SYS_ADMIN still cannot mount is a property of the profile, not of a tool, and is checked with the profile's
 /// own tests, not here.
@@ -21,11 +21,7 @@ namespace Meshstead.Sandbox.Tests.Seal;
 public sealed class ProfileWorkloadTests(PodmanFixture podman) : IAsyncLifetime
 {
     private const string SkipReason =
-        "Needs the internet (npm, PyPI, Debian, NuGet, mcr.microsoft.com) and a 929 MB image; set MESHSTEAD_TEST_NETWORK=1. Required in any change to the profile or the runtime image; see the README, \"For contributors\".";
-
-    // The SDK image, by digest (pulled by the test when it is not in the store yet).
-    private const string SdkImage =
-        "mcr.microsoft.com/dotnet/sdk@sha256:ddbaedfc8b774389d91a511af08b77296f2c7a8d15d86f6214d2a87166933625";
+        "Needs the internet (npm, PyPI, Debian, NuGet); set MESHSTEAD_TEST_NETWORK=1. Required in any change to the profile or the runtime image; see the README, \"For contributors\".";
 
     private const string WorkspacePath = "/workspace";
     private const long TmpfsBytes = 512L * 1024 * 1024;
@@ -85,7 +81,11 @@ public sealed class ProfileWorkloadTests(PodmanFixture podman) : IAsyncLifetime
 
     private string ProfilePath => Path.Combine(_folder, SeccompProfile.Embedded.FileName);
 
-    private IList<string> SecurityOptions => ["no-new-privileges", "seccomp=" + ProfilePath];
+    /// <summary>A person's own workspace's options: the profile alone, no no-new-privileges (sudo needs it off).</summary>
+    private IList<string> SecurityOptions => ["seccomp=" + ProfilePath];
+
+    /// <summary>The image's apt goes through the workspace's forwarder on 127.0.0.1:3128; these containers have a plain network instead.</summary>
+    private const string AptDirect = "-o Acquire::http::Proxy=false -o Acquire::https::Proxy=false";
 
     // ---------------------------------------------------------------------------------------------------- the rows
 
@@ -194,26 +194,25 @@ ls r2/.git/objects/pack/*.pack | wc -l
     }
 
     [Fact]
-    public async Task root_apt_get_installs_packages_under_the_profile()
+    public async Task sudo_apt_get_installs_packages_under_the_profile()
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("MESHSTEAD_TEST_NETWORK") == "1", SkipReason);
-        var id = await StartInstallShapeAsync();
-        await RequireProfileAppliedAsync(id, "0:0");
+        var id = await StartAgentShapeAsync(PodmanFixture.Image);
+        await RequireProfileAppliedAsync(id, "10001:10001");
 
         // None of the three is in the runtime image, so the install below is a real one.
-        var before = await ExecAsync(id, "0:0", "command -v tree sqlite3 file");
+        var before = await ExecAgentAsync(id, "command -v tree bc zip");
         before.Exit.ShouldNotBe(0, before.Describe("command -v before the install"));
         before.Stdout.Trim().ShouldBeEmpty(before.Describe("command -v before the install"));
 
-        var install = await ExecAsync(id, "0:0",
-            "apt-get update -qq && apt-get install -y -qq --no-install-recommends tree sqlite3 file");
-        install.Exit.ShouldBe(0, install.Describe("apt-get install"));
+        var install = await ExecAgentAsync(id,
+            $"sudo -n apt-get {AptDirect} update -qq && sudo -n apt-get {AptDirect} install -y -qq --no-install-recommends tree bc zip");
+        install.Exit.ShouldBe(0, install.Describe("sudo apt-get install"));
         install.Stdout.ShouldContain("Setting up tree");
-        install.Stdout.ShouldContain("Processing triggers for libc-bin");
 
-        foreach (var command in new[] { "tree --version", "sqlite3 --version", "file /bin/sh" })
+        foreach (var command in new[] { "tree --version", "echo 6*7 | bc", "zip -v" })
         {
-            var run = await ExecAsync(id, "0:0", command);
+            var run = await ExecAgentAsync(id, command);
             run.Exit.ShouldBe(0, run.Describe(command));
         }
     }
@@ -222,11 +221,10 @@ ls r2/.git/objects/pack/*.pack | wc -l
     public async Task dotnet_restores_and_builds_under_the_profile()
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("MESHSTEAD_TEST_NETWORK") == "1", SkipReason);
-        await EnsureImageAsync(SdkImage);
-        var id = await StartAgentShapeAsync(SdkImage);
+        var id = await StartAgentShapeAsync(PodmanFixture.Image);
         await RequireProfileAppliedAsync(id, "10001:10001");
 
-        // The runtime image has no SDK, so this is how D0 covers "a dotnet build": the SDK image under the same flags.
+        // The runtime image's own SDK.
         var build = await ExecAgentAsync(id, """
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 dotnet new console -o app && dotnet add app package Humanizer.Core --version 2.14.1 && dotnet build app -nologo -v q && dotnet run --project app --no-build
@@ -240,22 +238,18 @@ dotnet new console -o app && dotnet add app package Humanizer.Core --version 2.1
         restored.Lines.ShouldContain("2.14.1");
     }
 
-    // ----------------------------------------------------------------------------------------------- the two shapes
+    // ------------------------------------------------------------------------------------------------- the shape
 
     /// <summary>
-    /// The sealed shape, with a network: 10001:10001, read-only root, every capability dropped, no-new-privileges and the
-    /// profile, an init process, /tmp as a 512 MiB tmpfs, HOME=/workspace, its own volume at /workspace, no limits.
+    /// A person's own workspace's shape, with a network: made as 0:0 with the seven capabilities, the profile and no
+    /// no-new-privileges, a writable root, an init process, /tmp as a 512 MiB tmpfs, HOME=/workspace, its own volume at
+    /// /workspace, no limits. Every command runs as 10001 (root only through sudo).
     /// </summary>
     private Task<string> StartAgentShapeAsync(string image) =>
-        StartAsync("agent", image, "10001:10001", capAdd: [], readOnlyRoot: true, SecurityOptions);
-
-    /// <summary>D1's install exec: 0:0, the six capabilities, a writable root, no-new-privileges and the profile.</summary>
-    private Task<string> StartInstallShapeAsync() =>
-        StartAsync("install", PodmanFixture.Image, "0:0",
-            capAdd: ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID"], readOnlyRoot: false, SecurityOptions, withWorkspace: false);
+        StartAsync("agent", image, "0:0", capAdd: [.. SealFlags.PrivateCapabilities], readOnlyRoot: false, SecurityOptions);
 
     private async Task<string> StartAsync(string role, string image, string user, string[] capAdd, bool readOnlyRoot,
-        IList<string> securityOptions, bool withWorkspace = true)
+        IList<string> securityOptions)
     {
         var name = $"{_prefix}-{role}{_containers++}";
         var host = new HostConfig
@@ -267,53 +261,22 @@ dotnet new console -o app && dotnet add app package Humanizer.Core --version 2.1
             CapAdd = capAdd,
             SecurityOpt = securityOptions,
         };
-        if (withWorkspace)
-        {
-            host.Init = true;
-            host.Tmpfs = new Dictionary<string, string> { ["/tmp"] = "size=" + TmpfsBytes };
-            host.Mounts = [new Mount { Type = "volume", Source = $"{_prefix}-{role}-workspace", Target = WorkspacePath, ReadOnly = false }];
-        }
+        host.Init = true;
+        host.Tmpfs = new Dictionary<string, string> { ["/tmp"] = "size=" + TmpfsBytes };
+        host.Mounts = [new Mount { Type = "volume", Source = $"{_prefix}-{role}-workspace", Target = WorkspacePath, ReadOnly = false }];
         var created = await podman.Docker.Containers.CreateContainerAsync(new CreateContainerParameters
         {
             Name = name,
             Image = image,
             User = user,
             Cmd = ["tail", "-f", "/dev/null"],
-            WorkingDir = withWorkspace ? WorkspacePath : "/",
-            Env = withWorkspace ? ["HOME=" + WorkspacePath] : [],
+            WorkingDir = WorkspacePath,
+            Env = ["HOME=" + WorkspacePath],
             HostConfig = host,
         });
         _ids.Add(created.ID);
         await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());
         return created.ID;
-    }
-
-    /// <summary>Pulls the image by its digest when the store does not have it yet.</summary>
-    private async Task EnsureImageAsync(string reference)
-    {
-        try
-        {
-            await podman.Docker.Images.InspectImageAsync(reference);
-            return;
-        }
-        catch (DockerImageNotFoundException) { }
-
-        var at = reference.IndexOf('@', StringComparison.Ordinal);
-        var errors = new List<string>();
-        await podman.Docker.Images.CreateImageAsync(
-            new ImagesCreateParameters { FromImage = reference[..at], Tag = reference[(at + 1)..] }, null, new PullErrors(errors));
-        lock (errors)
-            errors.ShouldBeEmpty("Pulling " + reference + " failed: " + string.Join("; ", errors));
-        (await podman.Docker.Images.InspectImageAsync(reference)).ShouldNotBeNull();
-    }
-
-    /// <summary>Synchronous, so every error is in the list when the pull call returns.</summary>
-    private sealed class PullErrors(List<string> errors) : IProgress<JSONMessage>
-    {
-        public void Report(JSONMessage value)
-        {
-            if (value.Error?.Message is { Length: > 0 } message) lock (errors) errors.Add(message);
-        }
     }
 
     // ----------------------------------------------------------------------------------------------------- helpers

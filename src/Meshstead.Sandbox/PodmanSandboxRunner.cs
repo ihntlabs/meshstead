@@ -377,7 +377,7 @@ sealed class PodmanSandboxRunner(
         CancellationToken untilBudget, CancellationToken untilDeadline, StdoutSink? sink = null)
     {
         List<string> argv = ["sh", "-c", Wrapper, Seconds(left), .. spec.Argv];
-        // No Env here: an exec gets the container's environment, which the seal fixes to exactly four variables.
+        // No Env here: an exec gets the container's environment, which the seal fixes to exactly six variables.
         ContainerExecCreateResponse exec;
         try
         {
@@ -386,7 +386,10 @@ sealed class PodmanSandboxRunner(
                 AttachStdin = true,
                 AttachStdout = true,
                 AttachStderr = true,
+                // As 10001 in every profile, so the agent holds no capability until it runs sudo; never a tty, where
+                // sudo's use_pty would move the command out of the wrapper's process group and the group kill would miss it.
                 User = SealFlags.User,
+                TTY = false,
                 WorkingDir = SealFlags.WorkspacePath,
                 Cmd = argv,
             }, untilBudget);
@@ -481,6 +484,7 @@ sealed class PodmanSandboxRunner(
             AttachStdout = true,
             AttachStderr = true,
             User = SealFlags.User,
+            TTY = false,
             Cmd = ["cat", MemoryEvents],
         }, bound);
         using var stream = await docker.Exec.StartContainerExecAsync(read.ID, new ContainerExecStartParameters(), bound);
@@ -533,7 +537,7 @@ sealed class PodmanSandboxRunner(
         try
         {
             using var bound = new CancellationTokenSource(AbandonGrace, time);
-            killer = await KillGroupAsync(id, group, afterGrace, bound.Token).WaitAsync(bound.Token);
+            killer = await KillGroupAsync(workspace, id, group, afterGrace, bound.Token).WaitAsync(bound.Token);
         }
         catch (Exception e)
         {
@@ -546,15 +550,22 @@ sealed class PodmanSandboxRunner(
         return false;
     }
 
+    /// <summary>
+    /// Runs the killer as <see cref="SealFlags.KillerUser"/>: in a private workspace root with <c>KILL</c>, the one user that
+    /// can signal both the agent's processes and those it started through <c>sudo</c> (a 10001 killer's <c>kill -0</c> reads
+    /// a group of root processes as gone; root without <c>KILL</c> cannot signal 10001's). Its text is fixed; the group id is
+    /// its only argument.
+    /// </summary>
     /// <returns>The killer exec's id, once it has ended.</returns>
-    private async Task<string> KillGroupAsync(string id, int group, bool afterGrace, CancellationToken bound)
+    private async Task<string> KillGroupAsync(string workspace, string id, int group, bool afterGrace, CancellationToken bound)
     {
         var pgid = group.ToString(CultureInfo.InvariantCulture);
         var kill = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
         {
             AttachStdout = true,
             AttachStderr = true,
-            User = SealFlags.User,
+            User = SealFlags.KillerUser(workspace),
+            TTY = false,
             Cmd = afterGrace ? ["/bin/bash", "-c", GroupKiller, pgid] : ["/usr/bin/kill", "-KILL", "--", "-" + pgid],
         }, bound);
         using var stream = await docker.Exec.StartContainerExecAsync(kill.ID, new ContainerExecStartParameters(), bound);

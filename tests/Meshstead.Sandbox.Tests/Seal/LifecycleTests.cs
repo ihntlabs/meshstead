@@ -35,15 +35,19 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
 
     // ---- one container per workspace ------------------------------------------------------------------------
 
-    [Fact]
-    public async Task two_calls_in_one_workspace_use_one_container()
+    /// <summary>A private container is reused too: the seal reads Podman's report of its seven capabilities as the seven.</summary>
+    [Theory]
+    [InlineData("shared")]
+    [InlineData("private")]
+    public async Task two_calls_in_one_workspace_use_one_container(string kind)
     {
-        var first = await Run(_key, "cat /etc/hostname; echo kept > /tmp/one");
-        var second = await Run(_key, "cat /etc/hostname; cat /tmp/one");
+        var key = PodmanFixture.NewKey(kind);
+        var first = await Run(key, "cat /proc/self/cgroup; echo kept > /tmp/one");
+        var second = await Run(key, "cat /proc/self/cgroup; cat /tmp/one");
         first.ExitCode.ShouldBe(0, first.Stderr);
         second.ExitCode.ShouldBe(0, second.Stderr);
         second.Stdout.ShouldBe(first.Stdout + "kept\n");
-        (await ContainersOf(_key)).ShouldHaveSingleItem();
+        (await ContainersOf(key)).ShouldHaveSingleItem();
     }
 
     [Fact]
@@ -165,30 +169,42 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
 
     // ---- reuse re-checks the seal ---------------------------------------------------------------------------
 
+    /// <summary>
+    /// Containers made by hand with one flag changed, as an older build, another key's set or a hand edit would leave them,
+    /// on the real engine: each is replaced at its next command. A shared key's rows and a private key's (whose expected
+    /// shape is the other way round for the root, the user and no-new-privileges).
+    /// </summary>
     [Theory]
-    [InlineData("network")]
-    [InlineData("privileged")]
-    [InlineData("writable root")]
-    [InlineData("user 0")]
-    [InlineData("a second mount")]
-    [InlineData("stopped")]
-    [InlineData("no seccomp profile")]
-    [InlineData("an older profile")]
-    [InlineData("the same file name in another folder")]
-    public async Task a_container_whose_seal_was_changed_is_replaced_not_reused(string change)
+    [InlineData("shared", "network")]
+    [InlineData("shared", "privileged")]
+    [InlineData("shared", "writable root")]
+    [InlineData("shared", "user 0")]
+    [InlineData("shared", "a second mount")]
+    [InlineData("shared", "stopped")]
+    [InlineData("shared", "no seccomp profile")]
+    [InlineData("shared", "an older profile")]
+    [InlineData("shared", "the same file name in another folder")]
+    [InlineData("private", "read-only root")]
+    [InlineData("private", "user 10001")]
+    [InlineData("private", "no-new-privileges")]
+    [InlineData("private", "no KILL")]
+    [InlineData("private", "the hostname bind writable")]
+    [InlineData("private", "no seccomp profile")]
+    public async Task a_container_whose_seal_was_changed_is_replaced_not_reused(string kind, string change)
     {
-        (await Run(_key, "echo kept > kept.txt")).ExitCode.ShouldBe(0);
-        var name = SandboxNames.Container(_prefix, _key);
+        var key = PodmanFixture.NewKey(kind);
+        (await Run(key, "echo kept > kept.txt")).ExitCode.ShouldBe(0);
+        var name = SandboxNames.Container(_prefix, key);
         var imagePath = (await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image)).Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal));
 
         // Control: the same container recreated by hand with exactly the seal flags is reused.
         await RemoveByHand(name);
-        var sealedByHand = await StartByHand(_runner.Seal.For(_key, imagePath));
-        (await Run(_key, "cat kept.txt")).Stdout.ShouldBe("kept\n");
-        (await ContainersOf(_key)).ShouldHaveSingleItem().ID.ShouldBe(sealedByHand);
+        var sealedByHand = await StartByHand(_runner.Seal.For(key, imagePath));
+        (await Run(key, "cat kept.txt")).Stdout.ShouldBe("kept\n");
+        (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(sealedByHand);
 
         await RemoveByHand(name);
-        var parameters = _runner.Seal.For(_key, imagePath);
+        var parameters = _runner.Seal.For(key, imagePath);
         Tamper(parameters, change);
         var tampered = await StartByHand(parameters);
         if (change == "stopped")
@@ -196,20 +212,20 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
             // Every flag still matches; only its state differs.
             await podman.Docker.Containers.KillContainerAsync(tampered, new ContainerKillParameters { Signal = "KILL" });
             await WaitUntilAsync(async () => !(await Inspect(tampered)).State.Running);
-            _runner.Seal.Matches(await Inspect(tampered), _key).ShouldBeTrue();
+            _runner.Seal.Matches(await Inspect(tampered), key).ShouldBeTrue();
         }
         else
         {
-            _runner.Seal.Matches(await Inspect(tampered), _key).ShouldBeFalse("the hand-made change is not one the seal sees");
+            _runner.Seal.Matches(await Inspect(tampered), key).ShouldBeFalse("the hand-made change is not one the seal sees");
         }
 
-        var run = await Run(_key, "id -u; ls /sys/class/net; cat kept.txt");
+        var run = await Run(key, "id -u; ls /sys/class/net; cat kept.txt");
         run.ExitCode.ShouldBe(0, run.Stderr);
         run.Stdout.ShouldBe("10001\nlo\nkept\n");
         (await Exists(tampered)).ShouldBeFalse();
-        var replacement = (await ContainersOf(_key)).ShouldHaveSingleItem();
+        var replacement = (await ContainersOf(key)).ShouldHaveSingleItem();
         replacement.ID.ShouldNotBe(tampered);
-        _runner.Seal.Matches(await Inspect(replacement.ID), _key).ShouldBeTrue();
+        _runner.Seal.Matches(await Inspect(replacement.ID), key).ShouldBeTrue();
     }
 
     private void Tamper(CreateContainerParameters p, string change)
@@ -220,12 +236,19 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
             case "privileged": p.HostConfig.Privileged = true; break;
             case "writable root": p.HostConfig.ReadonlyRootfs = false; break;
             case "user 0": p.User = "0:0"; break;
+            case "read-only root": p.HostConfig.ReadonlyRootfs = true; break;
+            case "user 10001": p.User = "10001:10001"; break;
+            case "no-new-privileges": p.HostConfig.SecurityOpt = ["no-new-privileges", .. p.HostConfig.SecurityOpt]; break;
+            case "no KILL": p.HostConfig.CapAdd = p.HostConfig.CapAdd.Where(c => c != "KILL").ToList(); break;
+            case "the hostname bind writable":
+                p.HostConfig.Mounts.Single(m => m.Target == "/etc/hostname").ReadOnly = false;
+                break;
             case "a second mount":
                 p.HostConfig.Mounts = [.. p.HostConfig.Mounts, new Mount { Type = "volume", Source = $"{_prefix}-extra", Target = "/extra" }];
                 break;
             case "stopped": break;   // made with the seal flags, then stopped by hand
             // The upgrade case: a container made by the code before the profile.
-            case "no seccomp profile": p.HostConfig.SecurityOpt = ["no-new-privileges"]; break;
+            case "no seccomp profile": p.HostConfig.SecurityOpt = p.HostConfig.SecurityOpt.Where(o => !o.StartsWith("seccomp=", StringComparison.Ordinal)).ToList(); break;
             case "an older profile":
             {
                 // Other bytes under their own hashed name: what a later change to the profile leaves behind.

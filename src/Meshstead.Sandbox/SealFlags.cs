@@ -5,16 +5,49 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Sandbox;
 
 /// <summary>
-/// The flags every workspace container is created with, and the one check (<see cref="Matches"/>) that a container
-/// found by name still carries all of them. No network, read-only root, every capability dropped, no new privileges,
-/// the pinned seccomp profile (<see cref="ProfileFile"/>, compared by its whole host path), user 10001:10001, an init
-/// process, exactly one mount (its own volume at /workspace), a size-limited /tmp, memory without swap, a pids limit, a
-/// CPU limit where the engine can apply one, and an environment of exactly four variables.
+/// The three flag sets a workspace container is made with, chosen by its key alone (<see cref="SealFlags.ProfileOf"/>):
+/// what a container may do follows whose workspace it is, never what the container itself says.
+/// </summary>
+enum SealProfile
+{
+    /// <summary>
+    /// A scheduled check's scratch workspace (<c>s-</c>): user 10001, no capability, a read-only root,
+    /// <c>no-new-privileges</c>, its own volume as its only mount.
+    /// </summary>
+    Sealed,
+    /// <summary>A shared room's workspace (<c>r-</c>): the same flags as <see cref="Sealed"/>. Root here would let one person's agent plant code for the next person's command.</summary>
+    Shared,
+    /// <summary>
+    /// A person's own workspace (<c>p-</c>): made as <c>0:0</c> with seven capabilities, no <c>no-new-privileges</c> and
+    /// a writable root, so the agent (every command still runs as 10001 with no capability) can <c>sudo</c>; the
+    /// engine's writable <c>/etc/hosts</c> and <c>/etc/hostname</c> are replaced by read-only binds of fixed files.
+    /// </summary>
+    Private,
+}
+
+/// <summary>
+/// The flags every workspace container is created with, per <see cref="SealProfile"/>, and the one check
+/// (<see cref="Matches"/>) that a container found by name still carries exactly its key's set. For every profile: no
+/// network, every capability dropped but the profile's own, the pinned seccomp profile (<see cref="ProfileFile"/>,
+/// compared by its whole host path), an init process, a size-limited /tmp, memory without swap, a pids limit, a CPU
+/// limit where the engine can apply one, and an environment of exactly six variables. Commands always run as
+/// <see cref="User"/>; only a private container is itself made as root, and only its killers run as root
+/// (<see cref="KillerUser"/>).
 /// </summary>
 sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile profile)
 {
+    /// <summary>The user every command runs as, in every profile. A private container's own user is <see cref="PrivateContainerUser"/>.</summary>
     public const string User = "10001:10001";
+    /// <summary>
+    /// A private container's own user: its init process is container root (on the host, the unprivileged sandbox user),
+    /// and so is a process gained through <c>sudo</c>. Nothing of the agent's runs as it unless it asks for <c>sudo</c>.
+    /// </summary>
+    public const string PrivateContainerUser = "0:0";
+    /// <summary>A private container's host name: the fixed <c>hosts</c> file names it, so <c>sudo</c> does not warn that it can't resolve it.</summary>
+    public const string PrivateHostname = "localhost";
     public const string WorkspacePath = "/workspace";
+    public const string HostsPath = "/etc/hosts";
+    public const string HostnamePath = "/etc/hostname";
     public const string OwnerLabel = "meshstead.sandbox.owner";
     public const string RoleLabel = "meshstead.role";
     public const string WorkspaceLabel = "meshstead.workspace";
@@ -23,10 +56,30 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// <summary>Not <c>sleep</c>, so a test that looks for a leftover <c>sleep</c> cannot find the container's own.</summary>
     public static readonly IReadOnlyList<string> Command = ["tail", "-f", "/dev/null"];
 
-    /// <summary>Podman's inspect reports a drop of <c>ALL</c> as each capability of its default set, by name.</summary>
+    /// <summary>
+    /// Podman's default capability set. Its inspect reports a container's capabilities against it: <c>CapAdd</c> holds what
+    /// is outside it and <c>CapDrop</c> what of it is gone (a drop of <c>ALL</c> is each of these, by name, without
+    /// <c>CAP_</c> in the Docker-compatible API).
+    /// </summary>
     public static readonly IReadOnlySet<string> PodmanDefaultCapabilities = new HashSet<string>(StringComparer.Ordinal)
     {
         "CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "NET_BIND_SERVICE", "SETFCAP", "SETGID", "SETPCAP", "SETUID", "SYS_CHROOT",
+    };
+
+    /// <summary>
+    /// A private container's bounding set: what <c>sudo</c> needs (the first six; not <c>AUDIT_WRITE</c>) and <c>KILL</c>, so
+    /// the killers, run as root, can end the agent's processes too. A command as 10001 holds none of them.
+    /// </summary>
+    public static readonly IReadOnlyList<string> PrivateCapabilities = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID", "KILL"];
+
+    /// <summary>
+    /// A private container may listen below port 1024 (a dev server on 80): its own network namespace's setting, nothing
+    /// of the host's. Podman 5.7 reports no sysctl in either inspect, so the seal cannot compare it; a container without it
+    /// only refuses those ports.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> PrivateSysctls = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["net.ipv4.ip_unprivileged_port_start"] = "0",
     };
 
     private const long MiB = 1024 * 1024;
@@ -34,54 +87,105 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public bool CpuLimit => cpuLimit;
     /// <summary>The seccomp profile every container is created under, and the one way to create one.</summary>
     public ProfileFile Profile => profile;
-    /// <summary>The one list of security options, for workspace containers and helpers alike.</summary>
-    public IList<string> SecurityOptions => ["no-new-privileges", profile.SecurityOption];
     public long MemoryBytes => settings.MemoryMb * MiB;
     private long TmpfsBytes => settings.TmpfsMb * MiB;
     public long NanoCpus => cpuLimit ? (long)Math.Round(settings.Cpus * 1_000_000_000) : 0;
 
-    /// <summary>Exactly these four, nothing from the service. <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.</summary>
-    public static IList<string> Environment(string imagePath) => ["HOME=" + WorkspacePath, imagePath, "LANG=C.UTF-8", "TZ=UTC"];
+    /// <summary>The key's profile: <c>p-</c> private, <c>r-</c> shared, <c>s-</c> (and anything that is not a key) sealed.</summary>
+    public static SealProfile ProfileOf(string key) =>
+        !WorkspaceKey.IsValid(key) || WorkspaceKey.IsScratch(key) ? SealProfile.Sealed
+        : key[0] == 'p' ? SealProfile.Private
+        : SealProfile.Shared;
+
+    /// <summary>The container's own user: <see cref="PrivateContainerUser"/> for a private key, else <see cref="User"/>.</summary>
+    public static string ContainerUser(SealProfile p) => p == SealProfile.Private ? PrivateContainerUser : User;
+
+    /// <summary>
+    /// Who ends a command's process group. In a private container, root with <c>KILL</c>: a command's group may hold root
+    /// processes (through <c>sudo</c>) and the agent's own, and only root holding <c>KILL</c> can signal both. Elsewhere every
+    /// process is 10001's and the container has no capability, so 10001 is the one that can.
+    /// </summary>
+    public static string KillerUser(string key) => ProfileOf(key) == SealProfile.Private ? PrivateContainerUser : User;
+
+    /// <summary>The capabilities a container of the profile holds: the seven for a private one, none otherwise.</summary>
+    public static IReadOnlyList<string> Capabilities(SealProfile p) => p == SealProfile.Private ? PrivateCapabilities : [];
+
+    /// <summary>Exactly these: the seccomp profile, with <c>no-new-privileges</c> before it except in a private container (where <c>sudo</c> needs it off).</summary>
+    public IList<string> SecurityOptions(SealProfile p) =>
+        p == SealProfile.Private ? [profile.SecurityOption] : ["no-new-privileges", profile.SecurityOption];
+
+    /// <summary>
+    /// Exactly these six, nothing from the service, in every profile. <paramref name="imagePath"/> is the image's own
+    /// <c>PATH=</c> entry. Telemetry is off here, not in the image: an image <c>ENV</c> would be part of every container's
+    /// environment too, and is not allowed.
+    /// </summary>
+    public static IList<string> Environment(string imagePath) =>
+        ["HOME=" + WorkspacePath, imagePath, "LANG=C.UTF-8", "TZ=UTC", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1"];
 
     /// <summary>The variables the engine itself puts in every container (Podman: <c>container</c> and <c>HOSTNAME</c>).</summary>
     public static bool IsEngineVariable(string entry) =>
         entry.StartsWith("container=", StringComparison.Ordinal) || entry.StartsWith("HOSTNAME=", StringComparison.Ordinal);
 
-    public CreateContainerParameters For(string key, string imagePath) => new()
+    public CreateContainerParameters For(string key, string imagePath)
     {
-        Name = SandboxNames.Container(settings.Prefix, key),
-        Image = settings.Image,
-        User = User,
-        Cmd = [.. Command],
-        WorkingDir = WorkspacePath,
-        Env = Environment(imagePath),
-        Labels = new Dictionary<string, string>
+        var p = ProfileOf(key);
+        var isPrivate = p == SealProfile.Private;
+        var parameters = new CreateContainerParameters
         {
-            [OwnerLabel] = settings.Prefix,
-            [RoleLabel] = WorkspaceRole,
-            [WorkspaceLabel] = key,
-        },
-        HostConfig = new HostConfig
+            Name = SandboxNames.Container(settings.Prefix, key),
+            Image = settings.Image,
+            User = ContainerUser(p),
+            Cmd = [.. Command],
+            WorkingDir = WorkspacePath,
+            Env = Environment(imagePath),
+            Labels = new Dictionary<string, string>
+            {
+                [OwnerLabel] = settings.Prefix,
+                [RoleLabel] = WorkspaceRole,
+                [WorkspaceLabel] = key,
+            },
+            HostConfig = new HostConfig
+            {
+                NetworkMode = "none",
+                Privileged = false,
+                ReadonlyRootfs = !isPrivate,
+                CapDrop = ["ALL"],
+                SecurityOpt = SecurityOptions(p),
+                Init = true,
+                Mounts = [.. MountsOf(p, key).Select(m => new Mount { Type = m.Type, Source = m.Source, Target = m.Target, ReadOnly = m.ReadOnly })],
+                Tmpfs = new Dictionary<string, string> { ["/tmp"] = "size=" + TmpfsBytes.ToString(CultureInfo.InvariantCulture) },
+                Memory = MemoryBytes,
+                MemorySwap = MemoryBytes,
+                PidsLimit = settings.PidsLimit,
+                NanoCPUs = NanoCpus,
+            },
+        };
+        if (isPrivate)
         {
-            NetworkMode = "none",
-            Privileged = false,
-            ReadonlyRootfs = true,
-            CapDrop = ["ALL"],
-            SecurityOpt = [.. SecurityOptions],
-            Init = true,
-            Mounts =
-            [
-                new Mount { Type = "volume", Source = SandboxNames.WorkspaceVolume(settings.Prefix, key), Target = WorkspacePath, ReadOnly = false },
-            ],
-            Tmpfs = new Dictionary<string, string> { ["/tmp"] = "size=" + TmpfsBytes.ToString(CultureInfo.InvariantCulture) },
-            Memory = MemoryBytes,
-            MemorySwap = MemoryBytes,
-            PidsLimit = settings.PidsLimit,
-            NanoCPUs = NanoCpus,
-        },
-    };
+            parameters.Hostname = PrivateHostname;
+            parameters.HostConfig.CapAdd = [.. PrivateCapabilities];
+            parameters.HostConfig.Sysctls = new Dictionary<string, string>(PrivateSysctls);
+        }
+        return parameters;
+    }
 
-    /// <summary>True only when the inspected container is this workspace's and carries every flag above.</summary>
+    /// <summary>One mount a profile's container has: its own volume, or a read-only bind of a fixed file the service writes.</summary>
+    private sealed record Expected(string Type, string Source, string Target, bool ReadOnly);
+
+    /// <summary>
+    /// Sealed and shared: the workspace's own volume, read-write at /workspace, alone. Private: that volume and the two
+    /// fixed <c>/etc</c> files, read-only, in place of the engine's writable ones (which sit on the sandbox account's
+    /// runtime tmpfs, where root could fill them).
+    /// </summary>
+    private IReadOnlyList<Expected> MountsOf(SealProfile p, string key)
+    {
+        var volume = new Expected("volume", SandboxNames.WorkspaceVolume(settings.Prefix, key), WorkspacePath, ReadOnly: false);
+        return p == SealProfile.Private
+            ? [volume, new("bind", profile.HostsHostPath, HostsPath, ReadOnly: true), new("bind", profile.HostnameHostPath, HostnamePath, ReadOnly: true)]
+            : [volume];
+    }
+
+    /// <summary>True only when the inspected container is this workspace's and carries exactly its key's flags.</summary>
     public bool Matches(ContainerInspectResponse inspect, string key) => Difference(inspect, key) is null;
 
     /// <summary>The first flag the container differs in, by name (never a value), or null when it matches.</summary>
@@ -90,7 +194,8 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         var config = inspect.Config;
         var host = inspect.HostConfig;
         if (config is null || host is null) return "configuration";
-        var volume = SandboxNames.WorkspaceVolume(settings.Prefix, key);
+        var p = ProfileOf(key);
+        var isPrivate = p == SealProfile.Private;
 
         if (inspect.Name?.TrimStart('/') != SandboxNames.Container(settings.Prefix, key)) return "name";
         if (config.Image != settings.Image) return "image";
@@ -99,17 +204,15 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
 
         if (host.NetworkMode != "none") return "network";
         if (host.Privileged) return "privileged";
-        if (!host.ReadonlyRootfs) return "read-only root";
-        if (host.CapAdd is { Count: > 0 }) return "capabilities added";
-        var dropped = (host.CapDrop ?? []).Select(c => c.StartsWith("CAP_", StringComparison.Ordinal) ? c[4..] : c).ToHashSet(StringComparer.Ordinal);
-        if (!dropped.Contains("ALL") && !PodmanDefaultCapabilities.All(dropped.Contains)) return "capabilities dropped";
+        if (host.ReadonlyRootfs == isPrivate) return "read-only root";
+        if (!EffectiveCapabilities(host).SetEquals(Capabilities(p))) return "capabilities";
         var securityOpt = host.SecurityOpt ?? [];
-        if (!securityOpt.Any(o => o is "no-new-privileges" or "no-new-privileges:true" or "no-new-privileges=true")) return "no-new-privileges";
+        // Absent on a private key (sudo needs it off), present on every other.
+        if (securityOpt.Any(IsNoNewPrivileges) == isPrivate) return "no-new-privileges";
         if (!profile.IsTheOnlyProfileIn(securityOpt)) return "seccomp profile";
-        // The profile's own entry is left out: its folder's path may hold any text, "unconfined" included.
-        if (securityOpt.Any(o => o != profile.SecurityOption && (o.Contains("unconfined", StringComparison.Ordinal) || o == "label=disable")))
-            return "security options";
-        if (config.User != User) return "user";
+        if (securityOpt.Any(o => !IsNoNewPrivileges(o) && o != profile.SecurityOption)) return "security options";
+        if (config.User != ContainerUser(p)) return "user";
+        if (isPrivate && config.Hostname != PrivateHostname) return "hostname";
         if (host.Init != true) return "init";
         if (!(config.Cmd ?? []).SequenceEqual(Command)) return "command";
         if (config.Entrypoint is { Count: > 0 } entrypoint && !(entrypoint.Count == 1 && entrypoint[0].Length == 0)) return "entrypoint";
@@ -117,13 +220,17 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         if (IsHost(host.PidMode) || IsHost(host.IpcMode) || IsHost(host.UsernsMode) || IsHost(host.UTSMode) || IsHost(host.CgroupnsMode))
             return "namespaces";
 
-        // Exactly one mount: the workspace's own volume, read-write at /workspace.
-        if (inspect.Mounts is not { Count: 1 } mounts) return "mounts";
-        var mount = mounts[0];
-        if (mount.Type != "volume" || mount.Name != volume || mount.Destination != WorkspacePath || !mount.RW) return "mounts";
-        if ((host.Binds ?? []).Any(b => b != $"{volume}:{WorkspacePath}" && !b.StartsWith($"{volume}:{WorkspacePath}:", StringComparison.Ordinal)))
-            return "binds";
-        if ((host.Mounts ?? []).Any(m => m.Type != "volume" || m.Source != volume || m.Target != WorkspacePath || m.ReadOnly == true))
+        // Exactly the profile's mounts, each once, as the engine reports them (a volume by name, a bind by its host path).
+        var expected = MountsOf(p, key);
+        if (inspect.Mounts is not { } mounts || mounts.Count != expected.Count) return "mounts";
+        foreach (var e in expected)
+        {
+            if (mounts.Count(m => m.Destination == e.Target) != 1) return "mounts";
+            var m = mounts.Single(m => m.Destination == e.Target);
+            if (m.Type != e.Type || (e.Type == "volume" ? m.Name : m.Source) != e.Source || m.RW == e.ReadOnly) return "mounts";
+        }
+        if ((host.Binds ?? []).Any(b => !expected.Any(e => IsBindOf(b, e)))) return "binds";
+        if ((host.Mounts ?? []).Any(m => !expected.Any(e => m.Type == e.Type && m.Source == e.Source && m.Target == e.Target && (m.ReadOnly == true) == e.ReadOnly)))
             return "mounts";
         if (host.VolumesFrom is { Count: > 0 }) return "volumes from";
         if (host.Devices is { Count: > 0 }) return "devices";
@@ -137,11 +244,36 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         if (host.NanoCPUs != NanoCpus) return "cpus";
 
         var env = (config.Env ?? []).Where(e => !IsEngineVariable(e)).ToList();
-        if (env.Count != 4 || !env.Contains("HOME=" + WorkspacePath) || !env.Contains("LANG=C.UTF-8") || !env.Contains("TZ=UTC")
+        if (env.Count != 6 || !env.Contains("HOME=" + WorkspacePath) || !env.Contains("LANG=C.UTF-8") || !env.Contains("TZ=UTC")
+            || !env.Contains("DOTNET_CLI_TELEMETRY_OPTOUT=1") || !env.Contains("DOTNET_NOLOGO=1")
             || env.Count(e => e.StartsWith("PATH=", StringComparison.Ordinal)) != 1)
             return "environment";
         return null;
     }
+
+    /// <summary>
+    /// What the container holds, from what Podman reports (Step 0 of the one-workspace plan, Podman 5.7): its default set
+    /// less <c>CapDrop</c>, plus <c>CapAdd</c>, either spelling (<c>CAP_</c> or not). A container made with
+    /// <c>CapDrop ALL</c> and the seven is reported as <c>CapAdd []</c> and <c>CapDrop</c> = the default set less the seven.
+    /// </summary>
+    private static HashSet<string> EffectiveCapabilities(HostConfig host)
+    {
+        static string Bare(string c) => c.StartsWith("CAP_", StringComparison.Ordinal) ? c[4..] : c;
+        var dropped = (host.CapDrop ?? []).Select(Bare).ToHashSet(StringComparer.Ordinal);
+        var held = dropped.Contains("ALL") ? [] : PodmanDefaultCapabilities.Where(c => !dropped.Contains(c)).ToHashSet(StringComparer.Ordinal);
+        held.UnionWith((host.CapAdd ?? []).Select(Bare));
+        return held;
+    }
+
+    /// <summary>A <c>Binds</c> entry for the expected mount: <c>source:target</c>, or with options, which must hold <c>ro</c> for a read-only one.</summary>
+    private static bool IsBindOf(string bind, Expected e)
+    {
+        var head = $"{e.Source}:{e.Target}";
+        if (bind == head) return !e.ReadOnly;
+        return bind.StartsWith(head + ":", StringComparison.Ordinal) && (!e.ReadOnly || bind[(head.Length + 1)..].Split(',').Contains("ro"));
+    }
+
+    private static bool IsNoNewPrivileges(string option) => option is "no-new-privileges" or "no-new-privileges:true" or "no-new-privileges=true";
 
     private static bool Label(ContainerConfig config, string name, string value) =>
         config.Labels is not null && config.Labels.TryGetValue(name, out var actual) && actual == value;
