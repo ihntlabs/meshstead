@@ -112,6 +112,31 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
     private static int ScheduledCount<T>(ITrackedSession tracked) =>
         tracked.Scheduled.RecordsInOrder().Where(r => r.Message is T).Select(r => r.Envelope!.Id).Distinct().Count();
 
+    /// <summary>
+    /// <c>tracked.PlayScheduledMessagesAsync</c>, once every failed attempt the session set aside for a retry is really scheduled.
+    /// Wolverine writes a retry's <c>Requeued</c> record first and only afterwards marks its envelope <c>Scheduled</c> (after two
+    /// debug logs), and a tracked session that ends on that record (<see cref="FirstRetry"/>) can reach the play before the mark is
+    /// made: the play then finds no scheduled message, or finds only the others and never replays the retry. The envelope in the
+    /// record is the live one, so this waits, for a bound, until each reads <see cref="EnvelopeStatus.Scheduled"/>. It never waits
+    /// for something that is not about to happen: a session with no <c>Requeued</c> record plays at once.
+    /// </summary>
+    private static async Task<ITrackedSession> PlayScheduledAsync(ITrackedSession tracked)
+    {
+        var bound = TimeSpan.FromSeconds(10);
+        var deadline = DateTime.UtcNow + bound;
+        string[] Unscheduled() => tracked.AllRecordsInOrder(MessageEventType.Requeued)
+            .Where(r => r.Envelope is { Status: not EnvelopeStatus.Scheduled })
+            .Select(r => $"{r.Envelope!.MessageType}#{r.Envelope.Id} is {r.Envelope.Status}")
+            .Distinct().ToArray();
+        for (var waiting = Unscheduled(); waiting.Length > 0; waiting = Unscheduled())
+        {
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException($"Waited {bound.TotalSeconds:0}s for every requeued envelope to read Scheduled before playing the scheduled messages; still not: {string.Join("; ", waiting)}");
+            await Task.Delay(20);
+        }
+        return await tracked.PlayScheduledMessagesAsync(Wait);
+    }
+
     private async Task<RoomDeletion?> DeletionAsync(Guid room)
     {
         await using var q = f.Query();
@@ -452,7 +477,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
 
         // The retry, a minute later by the wall clock, is played: it takes up where the room was left.
-        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        await PlayScheduledAsync(answer.Tracked);
 
         (await RoomAsync(org.Room)).ShouldBeNull();
         foreach (var chat in chats) (await RowsAsync(chat)).Where(r => r.Value != 0).ShouldBeEmpty();
@@ -515,7 +540,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await StatusAsync(org.Admin, s => s.Put.Json(new[] { org.Owner }).ToUrl($"/api/rooms/{org.Room}/people"))).ShouldBe(404);
         (await StatusAsync(org.Admin, s => s.Post.Url($"/api/rooms/{org.Room}/archive"))).ShouldBe(404);
 
-        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        await PlayScheduledAsync(answer.Tracked);
         (await RoomAsync(org.Room)).ShouldBeNull();
     }
 
@@ -920,7 +945,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         // Twelve minutes on.
-        var sweep = await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        var sweep = await PlayScheduledAsync(answer.Tracked);
 
         await using var q = f.Query();
         (await q.Events.FetchStreamStateAsync(straggler)).ShouldBeNull();
@@ -960,7 +985,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await ThreadDeletionAsync(straggler)).ShouldBeNull();
 
         // Control: tried again, it takes the chat, and looks again later once.
-        var retried = await failed.PlayScheduledMessagesAsync(Wait);
+        var retried = await PlayScheduledAsync(failed);
         retried.Sent.MessagesOf<DeleteThread>().ShouldHaveSingleItem().ThreadId.ShouldBe(straggler);
         ScheduledCount<DeleteRoom>(retried).ShouldBe(1);
         await using var q = f.Query();
@@ -1002,7 +1027,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await q.Events.FetchStreamStateAsync(second)).ShouldBeNull();
 
         // The chat's own retry, played later, finds nothing to do.
-        await chat.PlayScheduledMessagesAsync(Wait);
+        await PlayScheduledAsync(chat);
         (await ThreadDeletionsAsync(org.Room)).ShouldAllBe(r => r.CompletedAt != null);
     }
 
@@ -1100,7 +1125,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         (await RoomAsync(org.Room)).ShouldNotBeNull();
 
         // Twelve minutes on: the sweep finishes it.
-        await tracked.PlayScheduledMessagesAsync(Wait);
+        await PlayScheduledAsync(tracked);
 
         (await DeletionAsync(org.Room)).ShouldNotBeNull().CompletedAt.ShouldNotBeNull();
         (await RoomAsync(org.Room)).ShouldBeNull();
@@ -1315,7 +1340,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         sweepsBefore.ShouldBeGreaterThan(0, "the erase's last commit scheduled the sweep");
 
         // The sweep takes one chat, and looks again later.
-        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        await PlayScheduledAsync(answer.Tracked);
 
         async Task<int> LeftAsync()
         {
@@ -1356,7 +1381,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Wolverine times a retry by the wall clock: a minute later is played, not waited for.
         f.Sandbox.Down = false;
-        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        await PlayScheduledAsync(answer.Tracked);
         f.Sandbox.DeletedWorkspaces.ShouldContain(roomKey);
     }
 
@@ -1375,7 +1400,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
 
         cache.Evict(org.Room);
         (await cache.GetAsync(org.Room, CancellationToken.None)).ShouldBeNull();
-        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        await PlayScheduledAsync(answer.Tracked);
     }
 
     [Fact]
@@ -1550,7 +1575,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         ScheduledCount<DeleteRoom>(answer.Tracked).ShouldBe(0);
 
         // Control: tried again, it finishes.
-        await answer.Tracked.PlayScheduledMessagesAsync(Wait);
+        await PlayScheduledAsync(answer.Tracked);
         (await DeletionAsync(org.Room))!.CompletedAt.ShouldNotBeNull();
         (await RoomAsync(org.Room)).ShouldBeNull();
     }
