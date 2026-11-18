@@ -12,9 +12,9 @@ public sealed record UndoRight(bool Allowed, IReadOnlyList<Guid> InTheWay)
 /// <summary>
 /// Who may see, undo and redo a turn's changes to a workspace: the one place it is decided. Authority follows the
 /// workspace (§3a), as approvals do. A person's own workspace answers only to that person; a room's to the turn's asker
-/// or an admin, and in both cases only while they are in the room the turn was in. Guests can't use a workspace, so they
-/// can't put one back either. Every answer is judged against the org as it is now, and fails closed: a scope that can't
-/// be read, or is neither a person's nor a room's, is undone by nobody.
+/// or an admin, and in both cases only while they are in the room the turn was in. Someone not in the org can't use a
+/// workspace, so they can't put one back either. Every answer is judged against the org as it is now, and fails closed: a
+/// scope that can't be read, or is neither a person's nor a room's, is undone by nobody.
 /// </summary>
 public static class CheckpointAuthority
 {
@@ -80,9 +80,9 @@ public static class CheckpointAuthority
     public static bool CanSeeTurn(PersonId viewer, WorkspaceCheckpoint checkpoint, OrgSnapshot org) =>
         InRoom(viewer, checkpoint.RoomId, org);
 
-    /// <summary>In the org now, and not a guest.</summary>
+    /// <summary>In the org now.</summary>
     private static bool MayUseWorkspaces(PersonId viewer, OrgSnapshot org, out OrgRole role) =>
-        org.People.TryGetValue(viewer, out role) && role != OrgRole.Guest;
+        org.People.TryGetValue(viewer, out role);
 
     /// <summary>The workspace's scope when it is a person's or a room's with a readable id; otherwise null.</summary>
     private static Scope? WorkspaceScope(WorkspaceCheckpoint checkpoint) =>

@@ -376,7 +376,7 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
         static async Task<string> ShapeAsync(IScenarioResult x) =>
             string.Join(";", x.Context.Response.Headers.Where(h => h.Key != "Date").OrderBy(h => h.Key, StringComparer.Ordinal).Select(h => $"{h.Key}: {h.Value}"))
             + "|" + await x.ReadAsTextAsync();
-        var refusedAtTheGate = await f.FetchAsync(fam.Gus, fam.GThread, id); // the guest is not in the shared room
+        var refusedAtTheGate = await f.FetchAsync(fam.Gus, fam.GThread, id); // Gus is not in the shared room
         refusedAtTheGate.Status().ShouldBe(404);
         (await ShapeAsync(r)).ShouldBe(await ShapeAsync(refusedAtTheGate));
         var logs = f.Logs.Entries;

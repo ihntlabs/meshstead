@@ -146,21 +146,21 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_guest_cannot_run_a_command()
+    public async Task someone_not_in_the_org_cannot_run_a_command()
     {
         var fam = await FamilyAsync();
         var org = await OrgAsync(fam.GThread);
 
-        var guest = await ExecutedAsync(Call(org, fam.G, fam.GThread, fam.Gus, [fam.Jeff, fam.Gus], "terminal", Ls));
-        // Someone the org does not hold at all is treated the same.
         var stranger = Guid.NewGuid();
-        var nobody = await ExecutedAsync(Call(org, fam.G, fam.GThread, stranger, [stranger], "execute_code",
+        // A command that would otherwise be put on a card: the refusal comes before anyone is asked.
+        var terminal = await ExecutedAsync(Call(org, fam.G, fam.GThread, stranger, [stranger], "terminal", """{"command":"rm -rf ."}"""));
+        var code = await ExecutedAsync(Call(org, fam.G, fam.GThread, stranger, [stranger], "execute_code",
             """{"language":"bash","code":"ls"}"""));
 
-        foreach (var reply in new[] { guest, nobody })
+        foreach (var reply in new[] { terminal, code })
         {
             reply.Outcome.ShouldBe(ToolOutcome.Failed);
-            reply.Content.ShouldBe("Guests can't use the workspace.");
+            reply.Content.ShouldBe("Only people in this organization can use the workspace.");
         }
         Sandbox.Runs.ShouldBeEmpty();
     }

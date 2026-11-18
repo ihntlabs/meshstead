@@ -307,28 +307,6 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_guest_cannot_write_but_can_read_the_rooms_files()
-    {
-        var fam = await FamilyAsync();
-        var room = WorkspaceKey.ForRoom(fam.G);
-        (await ExecutedAsync(await SharedRoomAsync(fam, fam.Jeff, "write_file", Write("plan.txt", "pizza on friday")))).Outcome
-            .ShouldBe(ToolOutcome.Succeeded);
-
-        var write = await ExecutedAsync(await SharedRoomAsync(fam, fam.Gus, "write_file", Write("plan.txt", "defaced")));
-        var read = await ExecutedAsync(await SharedRoomAsync(fam, fam.Gus, "read_file", Path("plan.txt")));
-        var list = await ExecutedAsync(await SharedRoomAsync(fam, fam.Gus, "list_files", "{}"));
-
-        write.Outcome.ShouldBe(ToolOutcome.Failed);
-        write.Content.ShouldBe("Guests can't use the workspace.");
-        Sandbox.Files[room]["plan.txt"].ShouldBe("pizza on friday");
-        read.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        read.Content.ShouldBe("pizza on friday");
-        read.Scope.ShouldBe($"room:{fam.G}");
-        list.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        list.Content.ShouldBe("plan.txt  15");
-    }
-
-    [Fact]
     public async Task listing_shows_folders_first()
     {
         var fam = await FamilyAsync();
@@ -817,25 +795,6 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         var result = (await f.ThreadEventsAsync(other)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         result.Outcome.ShouldBe(ToolOutcome.Failed);
         result.Content.ShouldBe("This file needs approval and is too long to be shown in full: keep it under 32,000 bytes.");
-        Sandbox.Files.ShouldBeEmpty();
-    }
-
-    [Fact]
-    public async Task a_guest_is_refused_a_settings_write_before_anyone_is_asked()
-    {
-        var fam = await FamilyAsync();
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(fam.Jeff);
-            s.Put.Json(new[] { fam.Jeff, fam.Amanda, fam.Gus }).ToUrl($"/api/rooms/{fam.G}/people");
-            s.StatusCodeShouldBe(204);
-        });
-
-        (await AskAsync(fam.Gus, fam.GThread, Write(".bashrc", "x"))).ShouldBeNull();
-
-        var result = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        result.Outcome.ShouldBe(ToolOutcome.Failed);
-        result.Content.ShouldBe("Guests can't use the workspace.");
         Sandbox.Files.ShouldBeEmpty();
     }
 }

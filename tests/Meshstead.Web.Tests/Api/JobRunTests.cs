@@ -1003,9 +1003,12 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Calls.ShouldBeEmpty();
     }
 
-    /// <summary>The rest of the lifecycle (scheduling design §3): each change pauses the job at its next run, with what changed, and posts nothing.</summary>
+    /// <summary>
+    /// The rest of the lifecycle (scheduling design §3): each change pauses the job at its next run, with what changed, and posts nothing.
+    /// An owner whose stored role this build does not know (2, the removed role) is not in the org, so their job pauses as if they had left.
+    /// </summary>
     [Theory]
-    [InlineData("guest", "Paused because the person it runs for is now a guest, and guests can't have jobs. It won't run unless it is resumed.")]
+    [InlineData("unknown-role", "Paused because the person it runs for is no longer in this organization. It won't run unless it is resumed.")]
     [InlineData("owner-elsewhere", "Paused because the person it runs for is no longer in this organization. It won't run unless it is resumed.")]
     [InlineData("agent-left", "Paused because its agent is no longer in the private chat. It won't run unless it is resumed.")]
     [InlineData("archived", "Paused because its private chat is archived. Restore the chat, then resume the job.")]
@@ -1014,11 +1017,11 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync(provider: "fake");
         switch (change)
         {
-            case "guest" or "owner-elsewhere":
+            case "unknown-role" or "owner-elsewhere":
                 await using (var session = Store.LightweightSession())
                 {
                     var owner = (await session.LoadAsync<Person>(w.MemberA)).ShouldNotBeNull();
-                    if (change == "guest") owner.Role = OrgRole.Guest;
+                    if (change == "unknown-role") owner.Role = (OrgRole)2;
                     else owner.OrgId = Guid.NewGuid();
                     session.Store(owner);
                     await session.SaveChangesAsync();

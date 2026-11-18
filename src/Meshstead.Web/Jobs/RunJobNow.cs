@@ -13,7 +13,7 @@ public sealed record JobRunAccepted(Guid JobId) : AcceptResponse("/api/jobs");
 
 public static class RunJobNowEndpoint
 {
-    /// <summary>The caller's own job (<see cref="JobGate.OwnedAsync"/>, or the fixed 404; 403 for a guest) and the org whose switch decides.</summary>
+    /// <summary>The caller's own job (<see cref="JobGate.OwnedAsync"/>, or the fixed 404) and the org whose switch decides.</summary>
     public static async Task<(ProblemDetails, Job?, Organization?)> LoadAsync(Guid jobId, [NotBody] Person caller, IQuerySession session,
         CancellationToken ct)
     {

@@ -110,7 +110,6 @@ public static class JobFailures
     internal static string ProblemOf(string why) => why switch
     {
         JobRuns.OwnerLeft => "The person it runs for is no longer in this organization.",
-        JobRuns.OwnerIsGuest => "The person it runs for is now a guest, and guests can't have jobs.",
         JobRuns.AgentLeft => "Its agent is no longer in the private chat.",
         JobRuns.OwnerLeftRoom => "The person it runs for is no longer in its private chat with the agent.",
         JobRuns.RoomArchived => "Its private chat is archived.",

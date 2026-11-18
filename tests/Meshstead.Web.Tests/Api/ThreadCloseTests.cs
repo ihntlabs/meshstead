@@ -195,7 +195,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_outsider_is_refused_a_send_away_without_waiting_for_the_chats_lock()
     {
         // The gate decides before the lock is asked for: a caller who may not act never waits behind a turn holding the chat, so
-        // the 404 comes back as fast as an absent chat's (no timing tells them the chat is there and busy). The guest is not in the shared room.
+        // the 404 comes back as fast as an absent chat's (no timing tells them the chat is there and busy). Gus is not in the shared room.
         var fam = await FamilyAsync();
 
         await f.AssertRefusedWithoutTheLockAsync(fam.GThread, s =>
@@ -209,7 +209,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task an_outsider_is_refused_a_post_without_waiting_for_the_chats_lock()
     {
-        // The caller is a guest of the org and not in the shared room: the 404 comes back as fast as an absent chat's.
+        // The caller is a member of the org and not in the shared room: the 404 comes back as fast as an absent chat's.
         var fam = await FamilyAsync();
 
         await f.AssertRefusedWithoutTheLockAsync(fam.GThread, s =>
@@ -227,7 +227,7 @@ public class ThreadCloseTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("a member who may not delete it", 403)]
     public async Task a_caller_who_may_not_delete_a_chat_is_refused_without_waiting_for_the_chats_lock(string who, int expected)
     {
-        // The guest is not in the shared room. The member is: but did not start this chat, does not own the room and is not an admin. The member's refusal comes
+        // Gus is not in the shared room. Amanda is: but did not start this chat, does not own the room and is not an admin. The member's refusal comes
         // after the starter is read and before the lock: a caller who may not delete never queues behind a turn holding the chat.
         var fam = await FamilyAsync();
         var person = who == "an outsider" ? fam.Gus : fam.Amanda;

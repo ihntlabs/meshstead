@@ -82,7 +82,7 @@ public class InterruptedTurnNoticeTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostTrackedAsync(fam.Amanda, fam.GThread, "@jules please do it");
         var asked = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalRequested>().Single();
 
-        // Gus (a guest) joins; the next turn starts with him in it and he sees its bubble; then its runner dies.
+        // Gus joins; the next turn starts with him in it and he sees its bubble; then its runner dies.
         await f.SetRoomPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
         await using var gus = await JoinedAsync(fam.Gus, fam.GThread);
         var stalled = TurnFor(await StalledTurnAsync(fam, [fam.Jeff, fam.Amanda, fam.Gus]));

@@ -15,7 +15,10 @@ public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapsho
             return new OrgSnapshot(id, new Dictionary<PersonId, OrgRole>(), new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
         }
 
-        var people = await session.Query<Person>().Where(p => p.OrgId == id.Value).ToListAsync(ct);
+        // A person whose stored role this build does not know (a removed role, or one from a later build) is not in the org: in no
+        // room's members here, so they see nothing. It fails closed: a room that still lists them (a turn's audience is built from the
+        // room's own list) withholds from its turns what they cannot see.
+        var people = (await session.Query<Person>().Where(p => p.OrgId == id.Value).ToListAsync(ct)).Where(p => Enum.IsDefined(p.Role)).ToList();
 
         // A room being deleted has no members: what was kept for it is not visible to anyone while it is erased.
         var rooms = await session.Query<Room>().Where(r => r.OrgId == id.Value && r.DeletingAt == null).ToListAsync(ct);

@@ -26,10 +26,9 @@ public static class RoomOwnership
 
     /// <summary>
     /// When <paramref name="leaving"/> owns the room, passes it to the member (not <paramref name="leaving"/>) who joined
-    /// earliest and is not a guest, ties by person id ascending; with none, to <paramref name="fallbackAdmin"/>, who does
-    /// not join the room. Returns the new owner, or null when <paramref name="leaving"/> did not own it. Call it after
-    /// <see cref="Remove"/>, or with the person still listed when they became a guest. A listed person the org does not
-    /// know (no role) is never chosen.
+    /// earliest, ties by person id ascending; with none, to <paramref name="fallbackAdmin"/>, who does not join the room.
+    /// Returns the new owner, or null when <paramref name="leaving"/> did not own it. Call it after <see cref="Remove"/>.
+    /// A listed person the org does not know (no role, or a role this build does not define) is never chosen.
     /// </summary>
     public static Guid? HandOn(Room room, Guid leaving, IReadOnlyDictionary<PersonId, OrgRole> roles, Guid fallbackAdmin)
     {
@@ -56,10 +55,12 @@ public static class RoomOwnership
             .FirstOrDefault()
         ?? throw new InvalidOperationException("The org has no admin to fall back on.");
 
-    /// <summary>Whether the person may be this room's owner: listed in it and not a guest.</summary>
+    /// <summary>Whether the person may be this room's owner: listed in it and known to the org.</summary>
     public static bool CanOwn(Room room, Guid person, IReadOnlyDictionary<PersonId, OrgRole> roles) =>
         room.People.Contains(person) && IsOwnerGrade(person, roles);
 
+    /// <summary>Known to the org: listed in <paramref name="roles"/> with a role this build defines (the callers read the roles from the
+    /// people's documents, not the snapshot, so an unknown stored role is refused here).</summary>
     private static bool IsOwnerGrade(Guid person, IReadOnlyDictionary<PersonId, OrgRole> roles) =>
-        roles.TryGetValue(new PersonId(person), out var role) && role != OrgRole.Guest;
+        roles.TryGetValue(new PersonId(person), out var role) && Enum.IsDefined(role);
 }

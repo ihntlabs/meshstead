@@ -7,7 +7,7 @@ public sealed record RoomRef(Guid RoomId);
 public sealed record ThreadRef(Guid ThreadId);
 
 /// <summary>
-/// An org with Jeff (Admin), Amanda (Member) and Gus (Guest); agent jules (echo); shared room G =
+/// An org with Jeff (Admin), Amanda (Member) and Gus (Member, in no room); agent jules (echo); shared room G =
 /// {Jeff, Amanda} with jules; Jeff's private room PJ with jules; and one thread in each.
 /// </summary>
 public sealed record Family(Guid Jeff, Guid Amanda, Guid Gus, Guid G, Guid PJ, Guid GThread, Guid PJThread);
@@ -51,7 +51,7 @@ public static class RoomTestData
     {
         var setup = await f.SetupOrgAsync("Jeff");
         var amanda = (await f.AddPersonAsync(setup.PersonId, "Amanda")).PersonId;
-        var gus = (await f.AddPersonAsync(setup.PersonId, "Gus", Meshstead.Orgs.OrgRole.Guest)).PersonId;
+        var gus = (await f.AddPersonAsync(setup.PersonId, "Gus")).PersonId;
         await f.CreateAgentAsync(setup.PersonId, provider: provider, tools: tools);
         var g = await f.CreateSharedRoomAsync(setup.PersonId, "Family", [setup.PersonId, amanda], ["jules"]);
         var pj = await f.PrivateRoomAsync(setup.PersonId);

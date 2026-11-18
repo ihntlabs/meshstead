@@ -6,7 +6,7 @@ namespace Meshstead.Core.Tests;
 /// <summary>
 /// Who may approve or deny an approval card (Jeff, 2026-11-10): authority follows what the action acts on.
 /// One row of the table per test. G = {Jeff (admin), Amanda, Sam}; H = {Jeff, Amanda}; K = {Amanda, Sam, Dee (admin)};
-/// Gus is a guest in G.
+/// Gus is a member in G.
 /// </summary>
 public class ApprovalAuthorityTests
 {
@@ -28,7 +28,7 @@ public class ApprovalAuthorityTests
             [Amanda] = OrgRole.Member,
             [Sam] = OrgRole.Member,
             [Dee] = OrgRole.Admin,
-            [Gus] = OrgRole.Guest,
+            [Gus] = OrgRole.Member,
         },
         new Dictionary<RoomId, IReadOnlySet<PersonId>>
         {
@@ -247,17 +247,16 @@ public class ApprovalAuthorityTests
     [Fact]
     public void only_an_admin_may_allow_a_destination()
     {
-        // Given the org as it is now: two admins, a member and a guest
-        PersonId admin = new(Guid.NewGuid()), otherAdmin = new(Guid.NewGuid()), member = new(Guid.NewGuid()), guest = new(Guid.NewGuid());
+        // Given the org as it is now: two admins and a member
+        PersonId admin = new(Guid.NewGuid()), otherAdmin = new(Guid.NewGuid()), member = new(Guid.NewGuid());
         var org = new OrgSnapshot(C,
-            new Dictionary<PersonId, OrgRole> { [admin] = OrgRole.Admin, [otherAdmin] = OrgRole.Admin, [member] = OrgRole.Member, [guest] = OrgRole.Guest },
+            new Dictionary<PersonId, OrgRole> { [admin] = OrgRole.Admin, [otherAdmin] = OrgRole.Admin, [member] = OrgRole.Member },
             new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
 
         // Then its admins may let Meshstead reach a new address on its network, and nobody else may.
         ApprovalAuthority.MayAllowDestination(admin, org).ShouldBeTrue();
         ApprovalAuthority.MayAllowDestination(otherAdmin, org).ShouldBeTrue();
         ApprovalAuthority.MayAllowDestination(member, org).ShouldBeFalse("a member");
-        ApprovalAuthority.MayAllowDestination(guest, org).ShouldBeFalse("a guest");
         ApprovalAuthority.MayAllowDestination(new PersonId(Guid.NewGuid()), org).ShouldBeFalse("someone not in the org");
 
         // And an admin demoted since is judged by the org as it is now, not as it was.

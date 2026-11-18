@@ -34,19 +34,22 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static readonly string[] AgentTools = ["held_tool", "danger_tool", "terminal"];
 
-    /// <summary>An admin, the owner, a member, a guest and an outsider (in the org, in no room); one agent with the test tools.</summary>
+    /// <summary>
+    /// An admin, the owner, a member, a second member (<c>Guest</c>, named for the role it had before that role was removed) and an
+    /// outsider (in the org, in no room); one agent with the test tools.
+    /// </summary>
     private async Task<Org> OrgAsync()
     {
         var admin = (await f.SetupOrgAsync("Admin display name", "Org display name")).PersonId;
         var owner = (await f.AddPersonAsync(admin, "Owner display name")).PersonId;
         var member = (await f.AddPersonAsync(admin, "Member display name")).PersonId;
-        var guest = (await f.AddPersonAsync(admin, "Guest display name", OrgRole.Guest)).PersonId;
+        var guest = (await f.AddPersonAsync(admin, "Guest display name")).PersonId;
         var outsider = (await f.AddPersonAsync(admin, "Outsider display name")).PersonId;
         await f.CreateAgentAsync(admin, provider: "fake", tools: AgentTools);
         return new Org(admin, owner, member, guest, outsider);
     }
 
-    /// <summary>The owner's room of the owner and the member (and the guest, when asked), with one chat started by the owner.</summary>
+    /// <summary>The owner's room of the owner and the member (and the second member, when asked), with one chat started by the owner.</summary>
     private async Task<(Guid Room, Guid Thread)> RoomAsync(Org org, bool withGuest = false)
     {
         var room = await f.CreateSharedRoomAsync(org.Owner, RoomName, withGuest ? [org.Member, org.Guest] : [org.Member], ["jules"]);
@@ -333,7 +336,7 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         var (room, _) = await RoomAsync(org, withGuest: true);
         (await ArchiveAsync(org.Owner, room)).ShouldBe(204);
 
-        // The guest leaves; the owner removes the member.
+        // The second member leaves; the owner removes the member.
         (await SendAsync(org.Guest, s => s.Post.Url($"/api/rooms/{room}/leave"))).Status.ShouldBe(204);
         (await SendAsync(org.Owner, s => s.Put.Json(new[] { org.Owner }).ToUrl($"/api/rooms/{room}/people"))).Status.ShouldBe(204);
         (await LoadRoomAsync(room)).People.ShouldBe([org.Owner]);
