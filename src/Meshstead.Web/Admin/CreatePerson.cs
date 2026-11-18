@@ -8,7 +8,8 @@ using Wolverine.Persistence;
 
 namespace Meshstead.Web.Admin;
 
-public sealed record CreatePerson(string DisplayName, OrgRole Role);
+/// <summary>The body of <c>POST /api/people</c>. <see cref="Role"/> is nullable so a body without one binds as none, not as the enum's zero (Admin).</summary>
+public sealed record CreatePerson(string DisplayName, OrgRole? Role);
 
 public sealed record PersonCreated(Guid PersonId, string InviteCode) : CreationResponse("/api/people/" + PersonId);
 
@@ -18,7 +19,8 @@ public static class CreatePersonEndpoint
     {
         if (Names.Invalid(cmd.DisplayName))
             return new ProblemDetails { Status = 400, Title = "A display name is required (up to 100 characters)." };
-        // The roles a person can be added with, named: anything else, an undefined number or the guest role being removed, is unknown.
+        // The roles a person can be added with, named: anything else (no role given, an undefined number or the guest role being
+        // removed) is unknown.
         if (cmd.Role is not (OrgRole.Admin or OrgRole.Member))
             return new ProblemDetails { Status = 400, Title = "Unknown role." };
         return WolverineContinue.NoProblems;
@@ -37,7 +39,7 @@ public static class CreatePersonEndpoint
             Id = Guid.NewGuid(),
             OrgId = caller.OrgId,
             DisplayName = cmd.DisplayName.Trim(),
-            Role = cmd.Role,
+            Role = cmd.Role!.Value, // Validate refused a missing role; .Value throws rather than default to Admin.
             CreatedAt = clock.GetUtcNow(),
         };
         var invite = Invite.Issue(person.Id, clock.GetUtcNow());
