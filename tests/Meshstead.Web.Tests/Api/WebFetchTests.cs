@@ -233,7 +233,7 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
     {
         // What a proxy in the environment would do is tested in Core (WebFetchProxyTests), in a collection run on its
         // own: the change it makes is process-wide.
-        var connector = new GuardedConnector(new TestWebFetch.ScriptedResolver(), new HashSet<string>(), (_, _) => throw new InvalidOperationException());
+        var connector = new GuardedConnector(new TestWebFetch.ScriptedResolver(), new HashSet<string>(), (_, _) => throw new InvalidOperationException(), GuardFloor.None);
         using var handler = WebFetchTool.CreateHandler(connector);
         handler.UseProxy.ShouldBeFalse();
         handler.AllowAutoRedirect.ShouldBeFalse();

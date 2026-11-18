@@ -21,18 +21,27 @@ public sealed class DnsHostResolver : IHostResolver
 /// The guard would not connect to a host. The message names the host as it was asked for, never an address it
 /// resolved to, so a refusal does not tell anyone what is on the network.
 /// </summary>
-public sealed class FetchRefusedException(string message, bool unreachable = false) : Exception(message)
+public sealed class FetchRefusedException(string message, FetchRefusal reason) : Exception(message)
 {
-    /// <summary>True when the host could not be reached (a name with no address), not because the guard turned it away.</summary>
-    public bool Unreachable { get; } = unreachable;
+    /// <summary>Why: a caller with words of its own (the egress gate) maps this, not the message.</summary>
+    public FetchRefusal Reason { get; } = reason;
 }
+
+/// <summary>
+/// Why the guard would not connect. <see cref="Local"/>: an address on the local network, or a special one (the floor,
+/// or not public for a host no admin allowed). <see cref="NoAddress"/>: the name has no address at all, so the host
+/// could not be reached rather than being turned away. <see cref="IPv6"/>: an IPv4-only connector had no IPv4 address
+/// to dial.
+/// </summary>
+public enum FetchRefusal { Local, NoAddress, IPv6 }
 
 /// <summary>
 /// Opens the connections <c>web_fetch</c> makes, and only to public addresses. It looks the host up once, refuses
 /// unless every address it got is public (or an admin allowed the host), and then dials an address it just checked,
 /// never the name. Because nothing is looked up between the check and the connection, a name whose answer changes
 /// (DNS rebinding) cannot slip a private address in. A host that is already an address is checked the same way,
-/// without a lookup.
+/// without a lookup. Every address, allowed host or not, must also clear <paramref name="floor"/>: loopback,
+/// link-local, the core's own networks and the machine it runs on are never dialled, whatever an admin listed.
 /// </summary>
 /// <param name="resolver">How names are looked up.</param>
 /// <param name="allowHosts">
@@ -40,7 +49,12 @@ public sealed class FetchRefusedException(string message, bool unreachable = fal
 /// <see cref="NormaliseHost"/>) and then must match exactly: no wildcards, and no subdomains.
 /// </param>
 /// <param name="dial">Opens a connection to one checked address; <see cref="DialAsync"/> in production.</param>
-public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string> allowHosts, Func<IPEndPoint, CancellationToken, ValueTask<Stream>> dial)
+/// <param name="floor">The addresses never dialled, allowed host or not.</param>
+/// <param name="ipv4Only">
+/// When true, IPv6 answers are dropped after every answer was checked: an IPv6 literal, or a name with no IPv4 answer,
+/// is refused as <see cref="FetchRefusal.IPv6"/>. An IPv4-mapped address counts as IPv4.
+/// </param>
+public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string> allowHosts, Func<IPEndPoint, CancellationToken, ValueTask<Stream>> dial, GuardFloor floor, bool ipv4Only = false)
 {
     private readonly FrozenSet<string> _allowHosts = allowHosts
         .Select(NormaliseHost).OfType<string>().ToFrozenSet(StringComparer.Ordinal);
@@ -80,10 +94,17 @@ public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string
             : await resolver.ResolveAsync(name, ct);
 
         if (addresses.Length == 0)
-            throw new FetchRefusedException($"{host} has no address, so web_fetch can't connect to it.", unreachable: true);
+            throw new FetchRefusedException($"{host} has no address, so web_fetch can't connect to it.", FetchRefusal.NoAddress);
         var allowed = NormaliseHost(name) is { } normal && _allowHosts.Contains(normal);
-        if (!allowed && !addresses.All(UrlGuard.IsPublic))
-            throw new FetchRefusedException($"{host} is on the local network or is a special address, so web_fetch won't connect to it.");
+        // The floor first, for every address and every host: an admin's list never reaches past it.
+        if (addresses.Any(floor.Refuses) || (!allowed && !addresses.All(UrlGuard.IsPublic)))
+            throw new FetchRefusedException($"{host} is on the local network or is a special address, so web_fetch won't connect to it.", FetchRefusal.Local);
+        if (ipv4Only)
+        {
+            addresses = [.. addresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork || a.IsIPv4MappedToIPv6)];
+            if (addresses.Length == 0)
+                throw new FetchRefusedException($"{host}: IPv6 addresses aren't reached; the name needs an IPv4 address.", FetchRefusal.IPv6);
+        }
 
         // Every address here was checked above. Try them in order, as a browser would.
         Exception? last = null;
