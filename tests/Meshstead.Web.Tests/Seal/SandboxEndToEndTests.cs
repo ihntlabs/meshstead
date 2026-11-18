@@ -1,6 +1,5 @@
 extern alias sandbox;
 
-using System.Formats.Tar;
 using System.Security.Cryptography;
 using System.Net.Http.Headers;
 using System.Text.Json;
@@ -11,6 +10,7 @@ using Marten;
 using Meshstead.Artifacts;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.TestSupport;
 using Meshstead.Tools;
 using Meshstead.Web.Tests.Api;
 using Microsoft.AspNetCore.Builder;
@@ -30,7 +30,8 @@ namespace Meshstead.Web.Tests.Seal;
 /// </summary>
 public sealed class RealSandbox : IAsyncLifetime
 {
-    public const string Image = "localhost/meshstead-sandbox-runtime:test";
+    /// <summary>Content-addressed, and the same as the sandbox suite's for the same context (one shared helper).</summary>
+    public static readonly string Image = SandboxImageBuild.Tag(Path.Combine(RepoRoot(), "deploy"));
     private const string Token = "e2e-sandbox-token-0123456789abcdef0123456789";
     public const string NoPodman =
         "These tests need rootless Podman. Install it (Debian/Ubuntu: sudo apt install podman uidmap passt), then: systemctl --user enable --now podman.socket. On WSL, systemd must be on ([boot] systemd=true in /etc/wsl.conf).";
@@ -53,7 +54,7 @@ public sealed class RealSandbox : IAsyncLifetime
         {
             throw new InvalidOperationException(NoPodman, e);
         }
-        await BuildImageAsync(_docker);
+        await SandboxImageBuild.EnsureAsync(_docker, Path.Combine(RepoRoot(), "deploy"));
 
         var builder = SandboxHost.CreateBuilder(
             [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={Prefix}"]);
@@ -112,38 +113,6 @@ public sealed class RealSandbox : IAsyncLifetime
         if (string.IsNullOrWhiteSpace(runtime)) return null;
         var path = Path.Combine(runtime, "podman", "podman.sock");
         return File.Exists(path) ? "unix://" + path : null;
-    }
-
-    /// <summary>Builds deploy/sandbox-runtime.Dockerfile through the engine API, as <see cref="Image"/> (the seal suite's tag: one cache).</summary>
-    private static async Task BuildImageAsync(DockerClient docker)
-    {
-        const string dockerfile = "sandbox-runtime.Dockerfile";
-        var path = Path.Combine(RepoRoot(), "deploy", dockerfile);
-        using var context = new MemoryStream();
-        await using (var tar = new TarWriter(context, TarEntryFormat.Pax, leaveOpen: true))
-        {
-            await tar.WriteEntryAsync(path, dockerfile);
-            // The small files the Dockerfile copies in (sudoers, apt and tool settings, the package scripts).
-            foreach (var file in Directory.EnumerateFiles(Path.Combine(RepoRoot(), "deploy", "workspace")).Order(StringComparer.Ordinal))
-                await tar.WriteEntryAsync(file, "workspace/" + Path.GetFileName(file));
-        }
-        context.Position = 0;
-
-        var errors = new List<string>();
-        await docker.Images.BuildImageFromDockerfileAsync(
-            new ImageBuildParameters { Dockerfile = dockerfile, Tags = [Image], Remove = true }, context, null, null, new BuildErrors(errors));
-        var image = await docker.Images.InspectImageAsync(Image);
-        lock (errors)
-            if (errors.Count > 0 || image is null)
-                throw new InvalidOperationException("Building the sandbox runtime image failed: " + string.Join("; ", errors));
-    }
-
-    private sealed class BuildErrors(List<string> errors) : IProgress<JSONMessage>
-    {
-        public void Report(JSONMessage value)
-        {
-            if (value.Error?.Message is { Length: > 0 } message) lock (errors) errors.Add(message);
-        }
     }
 
     private static string RepoRoot()

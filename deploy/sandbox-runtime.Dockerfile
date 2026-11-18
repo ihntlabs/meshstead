@@ -96,11 +96,12 @@ COPY workspace/hostname /etc/hostname
 COPY workspace/npmrc /usr/local/etc/npmrc
 COPY workspace/pip.conf /etc/pip.conf
 RUN chown root:root /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record \
-      /usr/sbin/policy-rc.d /usr/local/libexec/meshstead/* /etc/hosts /etc/hostname /usr/local/etc/npmrc /etc/pip.conf \
+      /usr/sbin/policy-rc.d /usr/local/libexec/meshstead/record-packages /usr/local/libexec/meshstead/replay-packages /etc/hosts /etc/hostname /usr/local/etc/npmrc /etc/pip.conf \
  && chmod 0440 /etc/sudoers.d/agent \
  && chmod 0644 /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record /etc/hosts /etc/hostname \
       /usr/local/etc/npmrc /etc/pip.conf \
- && chmod 0755 /usr/sbin/policy-rc.d /usr/local/libexec/meshstead /usr/local/libexec/meshstead/* \
+ && chmod 0755 /usr/sbin/policy-rc.d /usr/local/libexec/meshstead /usr/local/libexec/meshstead/record-packages \
+      /usr/local/libexec/meshstead/replay-packages \
  && visudo -c
 
 # `pip install` as typed, as the agent. Every workspace runs with PYTHONNOUSERSITE=1 (nothing the agent plants under
@@ -114,6 +115,14 @@ RUN site="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/workspace/.local/bin:/workspace/.npm-global/bin:/workspace/.local/share/mise/shims:/workspace/.dotnet/tools
 
 LABEL meshstead.workspace-image="1"
+
+# The network forwarder: the workspace profile's command (a later change), listening on 127.0.0.1:3128 and copying bytes to
+# the workspace's own socket. It is not run by anything in this file. The file is root-owned and read-only to the sandbox
+# user. meshstead-egress is a symlink to python3, so the process has a name of its own and `pkill python` does not match it.
+RUN mkdir -p /usr/local/libexec/meshstead \
+ && ln -s /usr/bin/python3 /usr/local/libexec/meshstead/meshstead-egress
+COPY --chown=0:0 --chmod=0444 egress-forwarder.py /usr/local/libexec/meshstead/egress.py
+LABEL meshstead.egress-forwarder="1"
 
 USER 10001:10001
 WORKDIR /workspace

@@ -31,6 +31,9 @@
     <PackageReference Include="WolverineFx.Bobcat" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\SandboxImageBuild.cs" Link="Shared\SandboxImageBuild.cs" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Web\Meshstead.Web.csproj" />
     <!-- The real sandbox service, started in-process by the end-to-end tests. Under an alias: it has a Program of its own. -->
     <ProjectReference Include="..\..\src\Meshstead.Sandbox\Meshstead.Sandbox.csproj" Aliases="sandbox" />

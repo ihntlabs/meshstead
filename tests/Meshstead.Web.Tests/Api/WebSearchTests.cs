@@ -34,7 +34,6 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
 
     private const string Query = "graphics card deals";
 
-    private const string NotSetUp = "Web search isn't set up on this server. An admin can set it up on the Providers page.";
     private const string CarriesAKey = "web_search won't send a search that carries something shaped like a key or token.";
     private const string CantCheck = "web_search couldn't check the search for keys, so it didn't send it.";
     private const string TooLong = "web_search won't send a search over 400 characters.";
@@ -424,7 +423,7 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     // ---- Whose setting, and the chat's outside mark ----
-    // Specified in Specs/WebSearchSpecs.cs: a search uses its own org's setting only, and every answer marks the chat.
+    // Specified in Specs/WebSearchSpecs.cs: a search uses its own org's setting only, and only one that succeeded marks the chat.
 
     /// <summary>The same call delivered twice: a read is simply run again, and both answers carry the mark.</summary>
     [Fact]
@@ -488,18 +487,8 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     // ---- When it can't search ----
-
-    [Fact]
-    public async Task with_no_setting_a_call_fails_plainly_and_sends_nothing()
-    {
-        var (fam, _) = await FamilyAsync();
-
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Find me some deals.", new FakeStep(Calls: [SearchCall("c1")]));
-
-        (Completed(events, "c1").Outcome, Completed(events, "c1").Content).ShouldBe((ToolOutcome.Failed, NotSetUp));
-        Search.Requests.ShouldBeEmpty();
-        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
-    }
+    // With no setting the tool is not offered, and a call that arrives anyway says "not set up" and sends nothing: specified in
+    // Specs/WebSearchSpecs.cs.
 
     [Theory]
     [InlineData("brave", 401, "{}", "The search service refused this server's key. An admin needs to check it on the Providers page.")]

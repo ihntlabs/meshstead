@@ -3,6 +3,7 @@ using Meshstead.Agents;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Search;
 
 namespace Meshstead.Turns;
 
@@ -31,6 +32,12 @@ public sealed record LoadedTurn(
     /// message in the same thread. Read only for a turn that may pass (the one told it); empty otherwise.
     /// </summary>
     public IReadOnlyDictionary<string, TurnStatus> OnTrigger { get; init; } = new Dictionary<string, TurnStatus>();
+
+    /// <summary>
+    /// The agent has <see cref="SearchSetting.ToolName"/> ticked and its org has a search setting: only then is the tool offered.
+    /// Read only for an agent with the tool ticked; false for any other.
+    /// </summary>
+    public bool SearchReady { get; init; }
 }
 
 /// <summary>
@@ -81,6 +88,8 @@ public static class TurnLoader
         var organization = await q.LoadAsync<Organization>(room.OrgId, ct);
         if (organization is { JobsPaused: true } && Initiators.ByJob(ctx.InitiatedBy))
             throw new TurnCannotRunException(JobRuns.PausedReason);
+        // Read at every step, so a setting saved mid-reply is offered at the next one; a turn whose agent can't search pays no read.
+        var searchReady = agent.Tools.Contains(SearchSetting.ToolName) && await q.LoadAsync<SearchSetting>(room.OrgId, ct) is not null;
 
         var people = await q.Query<Person>().Where(p => p.OrgId == room.OrgId).ToListAsync(ct);
         var names = people.ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
@@ -108,6 +117,7 @@ public static class TurnLoader
             OrgName = orgName,
             RoomAgents = roomAgents,
             OnTrigger = onTrigger,
+            SearchReady = searchReady,
         };
     }
 
