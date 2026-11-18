@@ -314,6 +314,7 @@ public static class DecideNextHandler
                     return;
                 }
                 logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
+                failureMessage = TurnNotices.ContextFullMessage(agent.DisplayName);
                 await FailAsync(ContextFull);
                 return;
             }

@@ -80,6 +80,13 @@ public static class TurnNotices
     public static string StepLimitMessage(string agentName, int steps) =>
         $"{agentName} used up its {steps} {(steps == 1 ? "step" : "steps")} on this and stopped before giving an answer. Say \"continue\" and it will carry on from there.";
 
+    /// <summary>
+    /// What people are told when the turn's own steps no longer fit the model's window, even after the thread was summarized. Saying
+    /// "continue" helps: the next turn reads the stopped steps, and past the window it summarizes them (they then sit before its trigger).
+    /// </summary>
+    public static string ContextFullMessage(string agentName) =>
+        $"{agentName} ran out of room for this conversation before giving an answer. Say \"continue\" and it will carry on from what it has done so far.";
+
     /// <summary>Live updates are best-effort: a notification failure never fails or reopens a turn.</summary>
     public static async Task NotifyAsync(ILogger logger, Func<Task> send)
     {
