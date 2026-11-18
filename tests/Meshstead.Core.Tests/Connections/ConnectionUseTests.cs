@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using Meshstead.Connections;
+using Meshstead.Messages;
 using Meshstead.Tools;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -54,6 +55,104 @@ public class ConnectionUseTests
         }
         (await Should.ThrowAsync<ConnectionRefusedException>(sending)).Message.ShouldNotContain(Token);
         below.Seen.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Host", "evil.example:1:2:3")]          // does not parse as a host, so the typed Host reads null
+    [InlineData("Host", "evil.example, other.example")] // two values
+    [InlineData("Authorization", "garbage,, \"x")]      // does not parse as a credential
+    [InlineData("Proxy-Authorization", "")]             // empty
+    public async Task a_header_the_tool_sets_without_validation_is_refused_by_its_name(string name, string value)
+    {
+        // A header added without validation that does not parse reads as null from its typed property; the name is what is refused.
+        var below = new StubTransport((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        using var http = ConnectionAccess.SignedClient(new CatalogKind(), Token, [OriginOf("https://api.catalog.example")], [], below);
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.catalog.example/session");
+        request.Headers.TryAddWithoutValidation(name, value).ShouldBeTrue();
+
+        await Should.ThrowAsync<ConnectionRefusedException>(() => http.SendAsync(request));
+
+        below.Seen.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_destination_listed_for_one_use_does_not_apply_to_a_later_use()
+    {
+        // One transport, as the host holds it. A use whose org lists 192.168.1.41:8123, then a use of another org that does not list it.
+        var dials = new List<string>();
+        var connector = new GuardedConnector(new MapResolver(), new HashSet<string>(),
+            (endpoint, _) => { dials.Add(endpoint.ToString()); return ValueTask.FromResult<Stream>(new MemoryStream()); }, GuardFloor.None);
+        var transport = new GuardedConnectionTransport(connector);
+        using (var listed = new HttpMessageInvoker(transport.Create([new ApprovedDestination("192.168.1.41", 8123, [IPAddress.Parse("192.168.1.41")])])))
+            await Should.ThrowAsync<HttpRequestException>(() => listed.SendAsync(new HttpRequestMessage(HttpMethod.Get, "http://192.168.1.41:8123/"), CancellationToken.None));
+        dials.Distinct().ShouldBe(["192.168.1.41:8123"], "the control: the first use reaches its listed destination");
+        dials.Clear();
+
+        using var unlisted = new HttpMessageInvoker(transport.Create([]));
+        var e = await Should.ThrowAsync<HttpRequestException>(() => unlisted.SendAsync(new HttpRequestMessage(HttpMethod.Get, "http://192.168.1.41:8123/"), CancellationToken.None));
+
+        e.InnerException.ShouldBeOfType<FetchRefusedException>();
+        dials.ShouldBeEmpty();
+    }
+
+    [Theory]
+    // How the answer is framed; how the tool reads it; its size; whether it is refused. Through the production handler, which decompresses.
+    [InlineData("without a length", "buffered", Over, true)]
+    [InlineData("without a length", "as a string", Over, true)]
+    [InlineData("without a length", "as JSON", Over, true)]
+    [InlineData("without a length", "headers first, then as a string", Over, true)]
+    [InlineData("without a length", "as a stream", Over, true)]
+    [InlineData("gzip", "as a stream", Over, true)]                     // counted as it expands
+    [InlineData("with its length", "as a stream", Over, true)]          // refused at the headers
+    [InlineData("gzip", "as a stream", ConnectionAccess.MaxResponseBytes, false)] // the control: exactly 5 MB, read whole
+    public async Task an_answer_is_read_to_5_mb_however_the_tool_reads_it(string framing, string read, int size, bool refused)
+    {
+        using var http = ConnectionAccess.SignedClient(new AddressKind(), Token, [OriginOf("http://192.168.1.40:8123")],
+            [new ApprovedDestination("192.168.1.40", 8123, [IPAddress.Parse("192.168.1.40")])], CannedTransport(Answer(framing, size)));
+
+        var reading = ReadAsync(http, read);
+
+        if (!refused)
+        {
+            (await reading).ShouldBe(size);
+            return;
+        }
+        (await Should.ThrowAsync<ConnectionFailedException>(reading)).Message.ShouldBe("The request to 192.168.1.40 failed (its answer is over 5 MB).");
+    }
+
+    [Theory]
+    // The connection's origin; what its name answers now; the sentence, or that the request failed.
+    [InlineData("https://ha.example.com:8123", "192.168.1.20", "never")]  // this server's own machine: on the floor
+    [InlineData("https://ha.example.com:8123", "192.168.1.50", "again")]  // the control: a network address no entry lists now
+    [InlineData("https://ha.example.com:8123", "", "failed")]             // no address at all: a failure, which may pass
+    public async Task a_refusal_below_says_whether_connecting_again_helps(string origin, string answers, string says)
+    {
+        var connector = new GuardedConnector(new MapResolver(("ha.example.com", answers)), new HashSet<string>(),
+            (_, _) => throw new InvalidOperationException("nothing is dialled"), new GuardFloor([], new HashSet<IPAddress> { IPAddress.Parse("192.168.1.20") }));
+        using var http = ConnectionAccess.SignedClient(new AddressKind(), Token, [OriginOf(origin)], [], new GuardedConnectionTransport(connector));
+
+        var sending = http.GetAsync("api/states");
+
+        if (says == "failed")
+        {
+            (await Should.ThrowAsync<ConnectionFailedException>(sending)).Message.ShouldBe("The request to ha.example.com failed (HttpRequestException).");
+            return;
+        }
+        (await Should.ThrowAsync<ConnectionNotAllowedException>(sending)).Message.ShouldBe(says == "never"
+            ? "ha.example.com:8123 is not an address Meshstead may reach from this server. Connecting Address service again won't help."
+            : "Meshstead may not reach ha.example.com:8123 now: its address changed or an admin removed it. Connect Address service again.");
+    }
+
+    [Fact]
+    public void a_tool_calls_turn_is_set_once()
+    {
+        var call = new ToolCallScope();
+        var turn = new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid(), []).ToContext();
+        call.Context = turn;
+
+        Should.Throw<InvalidOperationException>(() => call.Context = turn with { Speaker = new PersonId(Guid.NewGuid()) });
+
+        call.Context.ShouldBeSameAs(turn);
     }
 
     [Fact]
@@ -132,7 +231,8 @@ public class ConnectionUseTests
 
         var e = await Should.ThrowAsync<ConnectionNotAllowedException>(() => http.GetAsync("https://api.catalog.example/session"));
 
-        e.Message.ShouldBe("Meshstead may not reach api.catalog.example:443 now: its address changed or an admin removed it. Connect Catalog service again.");
+        // And connecting again would not change what the name answers, so the sentence does not say to.
+        e.Message.ShouldBe("api.catalog.example:443 is not an address Meshstead may reach from this server. Connecting Catalog service again won't help.");
     }
 
     [Theory]
@@ -152,10 +252,86 @@ public class ConnectionUseTests
         dials.Distinct().ShouldBe([dialled]);
     }
 
+    private const int Over = 6 * 1024 * 1024;
+
     private static Origin OriginOf(string text)
     {
         Origin.TryParse(text, out var origin).ShouldBeTrue(text);
         return origin;
+    }
+
+    /// <summary>An HTTP/1.1 answer whose body is a JSON string of exactly <paramref name="size"/> bytes, framed as the row says.</summary>
+    private static byte[] Answer(string framing, int size)
+    {
+        var body = new byte[size];
+        Array.Fill(body, (byte)'a');
+        body[0] = body[^1] = (byte)'"';
+        if (framing == "gzip")
+        {
+            using var packed = new MemoryStream();
+            using (var gzip = new System.IO.Compression.GZipStream(packed, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true)) gzip.Write(body);
+            body = packed.ToArray();
+        }
+        var head = framing switch
+        {
+            "without a length" => "Connection: close\r\n",
+            "with its length" => $"Content-Length: {body.Length}\r\n",
+            "gzip" => $"Content-Encoding: gzip\r\nContent-Length: {body.Length}\r\n",
+            _ => throw new ArgumentOutOfRangeException(nameof(framing), framing, "no such framing"),
+        };
+        return [.. System.Text.Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{head}\r\n"), .. body];
+    }
+
+    /// <summary>The bytes the tool read, by the row's read path.</summary>
+    private static async Task<long> ReadAsync(HttpClient http, string read)
+    {
+        switch (read)
+        {
+            case "buffered":
+            {
+                using var response = await http.GetAsync("api/states");
+                return (await response.Content.ReadAsByteArrayAsync()).Length;
+            }
+            case "as a string": return (await http.GetStringAsync("api/states")).Length;
+            case "as JSON": return (await System.Net.Http.Json.HttpClientJsonExtensions.GetFromJsonAsync<string>(http, "api/states"))!.Length + 2;
+            case "headers first, then as a string":
+            {
+                using var response = await http.GetAsync("api/states", HttpCompletionOption.ResponseHeadersRead);
+                return (await response.Content.ReadAsStringAsync()).Length;
+            }
+            case "as a stream":
+            {
+                await using var stream = await http.GetStreamAsync("api/states");
+                var counted = new MemoryStream();
+                await stream.CopyToAsync(counted);
+                return counted.Length;
+            }
+            default: throw new ArgumentOutOfRangeException(nameof(read), read, "no such read");
+        }
+    }
+
+    /// <summary>The production transport, whose every dial is a connection that answers <paramref name="answer"/>: nothing leaves the process.</summary>
+    private static GuardedConnectionTransport CannedTransport(byte[] answer) =>
+        new(new GuardedConnector(new MapResolver(), new HashSet<string>(),
+            (_, _) => ValueTask.FromResult<Stream>(new CannedConnection(answer)), GuardFloor.None));
+
+    /// <summary>A connection that reads as <paramref name="answer"/> and takes whatever is written to it.</summary>
+    private sealed class CannedConnection(byte[] answer) : Stream
+    {
+        private readonly MemoryStream _answer = new(answer, writable: false);
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => _answer.Read(buffer, offset, count);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.FromResult(_answer.Read(buffer.Span));
+        public override void Write(byte[] buffer, int offset, int count) { }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+        public override void Flush() { }
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
     }
 
     private static ServiceProvider Tools(IHostResolver resolver)
@@ -164,12 +340,12 @@ public class ConnectionUseTests
         return new ServiceCollection().AddSingleton<IConfiguration>(config).AddSingleton(resolver).AddMeshsteadTools(config).BuildServiceProvider();
     }
 
-    /// <summary>Each name answers its one address; any other is not found.</summary>
+    /// <summary>Each name answers its one address (or none, for an empty one); any other is not found.</summary>
     private sealed class MapResolver(params (string Host, string Address)[] answers) : IHostResolver
     {
         public Task<IPAddress[]> ResolveAsync(string host, CancellationToken ct) =>
             answers.FirstOrDefault(a => a.Host == host) is { Address: { } address }
-                ? Task.FromResult(new[] { IPAddress.Parse(address) })
+                ? Task.FromResult(address.Length == 0 ? [] : new[] { IPAddress.Parse(address) })
                 : throw new SocketException((int)SocketError.HostNotFound);
     }
 

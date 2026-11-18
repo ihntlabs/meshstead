@@ -57,18 +57,30 @@ public sealed class ConnectionAccess(ToolCallScope call, ConnectionStore store, 
     }
 
     /// <summary>
-    /// The sentence for an origin Meshstead may not reach now: its entry was removed, or its address is not the one allowed. Also the
-    /// message of the <see cref="ConnectionNotAllowedException"/> a request raises when the connector refuses it.
+    /// The sentence for an origin Meshstead may not reach now, which connecting again can mend: its entry was removed, or its address is
+    /// not the one allowed. Also the message of the <see cref="ConnectionNotAllowedException"/> a request raises when the connector
+    /// refuses it for that reason.
     /// </summary>
     public static string MayNotReach(string host, int port, IConnectionKind kind) =>
-        $"Meshstead may not reach {(host.Contains(':') ? $"[{host}]" : host)}:{port} now: its address changed or an admin removed it. Connect {kind.DisplayName} again.";
+        $"Meshstead may not reach {HostPort(host, port)} now: its address changed or an admin removed it. Connect {kind.DisplayName} again.";
+
+    /// <summary>
+    /// The sentence for an origin at an address this server never reaches, which connecting again cannot mend (and a reconnect can cost a
+    /// token the service shows only once): this server's own machine, loopback, its own networks, or a private address for a service
+    /// on the internet.
+    /// </summary>
+    public static string NeverReaches(string host, int port, IConnectionKind kind) =>
+        $"{HostPort(host, port)} is not an address Meshstead may reach from this server. Connecting {kind.DisplayName} again won't help.";
+
+    private static string HostPort(string host, int port) => $"{(host.Contains(':') ? $"[{host}]" : host)}:{port}";
 
     /// <summary>
     /// A client that sends <paramref name="secret"/> with each request, and only to one of <paramref name="origins"/> (see
     /// <see cref="SigningHandler"/>), through a new handler of <paramref name="transport"/> for <paramref name="destinations"/>: the
     /// internal destinations among the origins, with their pinned addresses. For a kind that asks for an address, its
     /// <c>BaseAddress</c> is the one origin. At most <see cref="Timeout"/> a request and <see cref="MaxResponseBytes"/> an answer,
-    /// over HTTP/1.1 only. Also what the secret card checks a candidate with, before anything is stored.
+    /// however the answer is read (buffered, as a string or as a stream; after decompression), over HTTP/1.1 only. Also what the secret
+    /// card checks a candidate with, before anything is stored.
     /// </summary>
     public static HttpClient SignedClient(IConnectionKind kind, string secret, IReadOnlyList<Origin> origins, IReadOnlyList<ApprovedDestination> destinations,
         IConnectionTransport transport)
@@ -99,11 +111,13 @@ public sealed class ConnectionAccess(ToolCallScope call, ConnectionStore store, 
 /// The one place a connection's secret is put on a request. A request goes on only when its scheme, host (normalised) and port are one
 /// of the connection's recorded origins, it names no user, and it carries no <c>Authorization</c>, <c>Host</c> or
 /// <c>Proxy-Authorization</c> of its own; a plain http origin goes on only when it is an internal destination. Anything else is
-/// refused (<see cref="ConnectionRefusedException"/>) before the secret is attached. The secret is then attached as a bearer token and
-/// taken off the request again when the send ends, however it ends. A connector's refusal from below is a
-/// <see cref="ConnectionNotAllowedException"/>, a cancelled send stays a cancellation, and any other failure is a
-/// <see cref="ConnectionFailedException"/> that names the host and the failure's type, with no inner exception, so nothing of the request
-/// leaves in an error.
+/// refused (<see cref="ConnectionRefusedException"/>) before the secret is attached. The headers are checked by name, so a value set
+/// without validation that does not parse is refused too. The secret is then attached as a bearer token and taken off the request
+/// again when the send ends, however it ends. A connector's refusal from below is a <see cref="ConnectionNotAllowedException"/> (with
+/// the sentence that says whether connecting again helps), a cancelled send stays a cancellation, and any other failure (a name with no
+/// address among them) is a <see cref="ConnectionFailedException"/> that names the host and the failure's type, with no inner
+/// exception, so nothing of the request leaves in an error. The answer is read to <see cref="ConnectionAccess.MaxResponseBytes"/> at
+/// most, however the tool reads it (<see cref="CappedContent"/>).
 /// </summary>
 internal sealed class SigningHandler(string secret, IReadOnlyList<Origin> origins, IReadOnlyList<ApprovedDestination> destinations, IConnectionKind kind)
     : DelegatingHandler
@@ -120,25 +134,31 @@ internal sealed class SigningHandler(string secret, IReadOnlyList<Origin> origin
         var listed = destinations.Any(d => d.Host == host && d.Port == uri.Port);
         if (uri.Scheme != Uri.UriSchemeHttps && !listed)
             throw new ConnectionRefusedException($"{uri.Host} may only be reached over https.");
-        if (request.Headers.Authorization is not null || request.Headers.Host is not null || request.Headers.ProxyAuthorization is not null)
+        // By name, whatever the value: a typed property reads as null for a value added without validation that does not parse.
+        var own = request.Headers.NonValidated;
+        if (own.Contains("Authorization") || own.Contains("Host") || own.Contains("Proxy-Authorization"))
             throw new ConnectionRefusedException("A connection's request may not carry its own Authorization, Host or Proxy-Authorization header.");
 
         // HTTP/1.1 exactly, whatever the request asked for: one connection never carries two requests, so each is checked when it opens.
         request.Version = HttpVersion.Version11;
         request.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
+        HttpResponseMessage response;
         try
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
-            return await base.SendAsync(request, cancellationToken);
+            response = await base.SendAsync(request, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // The caller's cancellation, or the client's timeout (which the client words itself): theirs to answer, not a failure here.
             throw;
         }
-        catch (Exception e) when (IsConnectorRefusal(e))
+        catch (Exception e) when (ConnectorRefusal(e) is { Reason: not FetchRefusal.NoAddress } refusal)
         {
-            throw new ConnectionNotAllowedException(ConnectionAccess.MayNotReach(host, uri.Port, kind));
+            // Connecting again mends a pin that no longer matches, or an address kind's origin whose entry was removed; it never mends
+            // the floor, or a catalog host that answers a private address.
+            var mends = !refusal.Floor && refusal.Reason == FetchRefusal.Local && kind.Hosts.Count == 0;
+            throw new ConnectionNotAllowedException(mends ? ConnectionAccess.MayNotReach(host, uri.Port, kind) : ConnectionAccess.NeverReaches(host, uri.Port, kind));
         }
         catch (Exception e)
         {
@@ -148,13 +168,21 @@ internal sealed class SigningHandler(string secret, IReadOnlyList<Origin> origin
         {
             request.Headers.Authorization = null;
         }
+
+        if (response.Content.Headers.ContentLength > ConnectionAccess.MaxResponseBytes)
+        {
+            response.Dispose();
+            throw CappedContent.Over(uri.Host);
+        }
+        response.Content = new CappedContent(response.Content, uri.Host);
+        return response;
     }
 
-    private static bool IsConnectorRefusal(Exception e)
+    private static FetchRefusedException? ConnectorRefusal(Exception e)
     {
         for (var x = e; x is not null; x = x.InnerException)
-            if (x is FetchRefusedException) return true;
-        return false;
+            if (x is FetchRefusedException refused) return refused;
+        return null;
     }
 
     protected override void Dispose(bool disposing)
@@ -164,5 +192,94 @@ internal sealed class SigningHandler(string secret, IReadOnlyList<Origin> origin
     }
 }
 
-/// <summary>A connection's request was not one the core sends: not to a recorded origin, or carrying headers of its own. Nothing was sent.</summary>
-public sealed class ConnectionRefusedException(string message) : Exception(message);
+/// <summary>
+/// An answer's content, read to <see cref="ConnectionAccess.MaxResponseBytes"/> at most however it is read: buffered by the client, as a
+/// string, or as a stream after <c>ResponseHeadersRead</c> or <c>GetStreamAsync</c>, which the client's own buffer size does not
+/// reach. It counts the bytes the handler hands up, so a compressed answer is counted as it expands. A longer answer fails the read
+/// with a <see cref="ConnectionFailedException"/>.
+/// </summary>
+internal sealed class CappedContent : HttpContent
+{
+    private readonly HttpContent _inner;
+    private readonly string _host;
+
+    public CappedContent(HttpContent inner, string host)
+    {
+        _inner = inner;
+        _host = host;
+        foreach (var header in inner.Headers) Headers.TryAddWithoutValidation(header.Key, header.Value);
+    }
+
+    public static ConnectionFailedException Over(string host) =>
+        new($"The request to {host} failed (its answer is over {ConnectionAccess.MaxResponseBytes / (1024 * 1024)} MB).");
+
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+        SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+    protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
+    {
+        await using var source = await CreateContentReadStreamAsync(cancellationToken);
+        await source.CopyToAsync(stream, cancellationToken);
+    }
+
+    protected override Task<Stream> CreateContentReadStreamAsync() => CreateContentReadStreamAsync(CancellationToken.None);
+
+    protected override async Task<Stream> CreateContentReadStreamAsync(CancellationToken cancellationToken) =>
+        new CappedStream(await _inner.ReadAsStreamAsync(cancellationToken), _host);
+
+    protected override bool TryComputeLength(out long length)
+    {
+        length = 0;
+        return false;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _inner.Dispose();
+        base.Dispose(disposing);
+    }
+
+    private sealed class CappedStream(Stream inner, string host) : Stream
+    {
+        private long _read;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer) => Count(inner.Read(buffer));
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            Count(await inner.ReadAsync(buffer, cancellationToken));
+
+        private int Count(int n)
+        {
+            _read += n;
+            return _read > ConnectionAccess.MaxResponseBytes ? throw Over(host) : n;
+        }
+
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) inner.Dispose();
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await inner.DisposeAsync();
+            await base.DisposeAsync();
+        }
+    }
+}

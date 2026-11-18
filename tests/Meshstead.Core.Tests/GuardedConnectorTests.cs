@@ -425,7 +425,8 @@ public class GuardedConnectorTests
 
     [Theory]
     // The host asked for and its port; what the host answers now (a literal answers itself); the listed destination's host and its
-    // pinned addresses (both on port 8123); the address dialled, or none when it is refused.
+    // pinned addresses (both on port 8123); the address dialled, or none when it is refused (floor: refused by the floor, which no
+    // reconnect mends).
     [InlineData("ha.lan", 8123, "192.168.1.40", "ha.lan", "192.168.1.40", "192.168.1.40:8123")]   // the control
     [InlineData("HA.Lan.", 8123, "192.168.1.40", "ha.lan", "192.168.1.40", "192.168.1.40:8123")]  // the same host, spelled otherwise
     [InlineData("192.168.1.40", 8123, "", "192.168.1.40", "192.168.1.40", "192.168.1.40:8123")]   // a literal, pinned to itself
@@ -435,9 +436,9 @@ public class GuardedConnectorTests
     [InlineData("ha.lan", 8123, "192.168.1.42", "ha.lan", "192.168.1.40", "")]                    // the name answers another address now
     [InlineData("ha.lan", 8123, "192.168.1.40,192.168.1.42", "ha.lan", "192.168.1.40", "")]       // and one more, outside the pin
     [InlineData("[::ffff:192.168.1.40]", 8123, "", "192.168.1.40", "192.168.1.40", "")]           // the literal as a mapped IPv6 one
-    [InlineData("ha.lan", 8123, "127.0.0.1", "ha.lan", "127.0.0.1", "")]                          // pinned to loopback: the floor's
-    [InlineData("ha.lan", 8123, "10.0.0.11", "ha.lan", "10.0.0.11", "")]                          // pinned to the machine Meshstead runs on
-    [InlineData("ha.lan", 8123, "172.22.0.3", "ha.lan", "172.22.0.3", "")]                        // pinned into the core's own subnet
+    [InlineData("ha.lan", 8123, "127.0.0.1", "ha.lan", "127.0.0.1", "floor")]                     // pinned to loopback: the floor's
+    [InlineData("ha.lan", 8123, "10.0.0.11", "ha.lan", "10.0.0.11", "floor")]                     // pinned to the machine Meshstead runs on
+    [InlineData("ha.lan", 8123, "172.22.0.3", "ha.lan", "172.22.0.3", "floor")]                   // pinned into the core's own subnet
     public async Task a_listed_destination_connects_only_at_its_own_host_and_port_and_its_pinned_addresses(string host, int port, string answers,
         string destination, string pins, string dialled)
     {
@@ -449,9 +450,11 @@ public class GuardedConnectorTests
 
         var connecting = connector.ConnectListedAsync(host, port, allowed, CancellationToken.None).AsTask();
 
-        if (dialled.Length == 0)
+        if (dialled is "" or "floor")
         {
-            (await Should.ThrowAsync<FetchRefusedException>(connecting)).Reason.ShouldBe(FetchRefusal.Local);
+            var e = await Should.ThrowAsync<FetchRefusedException>(connecting);
+            e.Reason.ShouldBe(FetchRefusal.Local);
+            e.Floor.ShouldBe(dialled == "floor");
             dial.Calls.ShouldBeEmpty();
             return;
         }

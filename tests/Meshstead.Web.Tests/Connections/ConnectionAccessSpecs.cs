@@ -40,6 +40,7 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     private readonly Guid _room = Guid.NewGuid();
     private ConnectionUse? _asked;
     private string _url = "";
+    private string _origin = "";
     private string? _header;
 
     // ---------------------------------------------------------------- Reached
@@ -68,26 +69,27 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     /// <summary>
     /// Each row is a request that is not to the connection's recorded origin as recorded, or a recorded origin Meshstead may not reach:
     /// refused before anything is sent (by the signing handler, or by the connector when it would open the connection), so nothing is
-    /// dialled, the service sees nothing, and the request the tool holds carries no token.
+    /// dialled, the service sees nothing, and the request the tool holds carries no token. A connector's refusal says to connect again
+    /// only where that mends it: never for an address on the floor.
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
-        | situation                                                    | refused                        |
-        | another port of the listed address                           | ConnectionRefusedException     |
-        | another address on the network                               | ConnectionRefusedException     |
-        | https to the address recorded as http                        | ConnectionRefusedException     |
-        | a user in the address                                        | ConnectionRefusedException     |
-        | an octal spelling that names another address                 | ConnectionRefusedException     |
-        | the address as an IPv4-mapped IPv6 literal                   | ConnectionRefusedException     |
-        | a trailing-dot spelling of another address                   | ConnectionRefusedException     |
-        | the tool's own Authorization header                          | ConnectionRefusedException     |
-        | the tool's own Host header                                   | ConnectionRefusedException     |
-        | the tool's own Proxy-Authorization header                    | ConnectionRefusedException     |
-        | this server's own machine, listed by hand                    | ConnectionNotAllowedException  |
-        | a name listed by hand at loopback, which it answers          | ConnectionNotAllowedException  |
-        | an https address on the network that the org does not list   | ConnectionNotAllowedException  |
+        | situation                                                    | refused                        | says  |
+        | another port of the listed address                           | ConnectionRefusedException     | -     |
+        | another address on the network                               | ConnectionRefusedException     | -     |
+        | https to the address recorded as http                        | ConnectionRefusedException     | -     |
+        | a user in the address                                        | ConnectionRefusedException     | -     |
+        | an octal spelling that names another address                 | ConnectionRefusedException     | -     |
+        | the address as an IPv4-mapped IPv6 literal                   | ConnectionRefusedException     | -     |
+        | a trailing-dot spelling of another address                   | ConnectionRefusedException     | -     |
+        | the tool's own Authorization header                          | ConnectionRefusedException     | -     |
+        | the tool's own Host header                                   | ConnectionRefusedException     | -     |
+        | the tool's own Proxy-Authorization header                    | ConnectionRefusedException     | -     |
+        | this server's own machine, listed by hand                    | ConnectionNotAllowedException  | never |
+        | a name listed by hand at loopback, which it answers          | ConnectionNotAllowedException  | never |
+        | an https address on the network that the org does not list   | ConnectionNotAllowedException  | again |
         """)]
-    public async Task the_token_goes_only_to_a_recorded_origin_meshstead_may_reach(string situation, string refused)
+    public async Task the_token_goes_only_to_a_recorded_origin_meshstead_may_reach(string situation, string refused, string says)
     {
         // Given the speaker's Home Assistant, as the row records and lists it
         await TheConnectionOf(situation);
@@ -95,8 +97,9 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // When the tool sends the row's request
         await TheToolSends(_url, header: _header);
 
-        // Then it is refused as the row says, and nothing was sent anywhere
+        // Then it is refused as the row says, in the row's words, and nothing was sent anywhere
         TheToolAnswerIsA(refused);
+        TheRefusalSays(says);
         NothingWasDialled();
         NoRequestStillCarriesTheToken();
     }
@@ -122,14 +125,15 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// An answer is read to 5 MB and no further: one of exactly 5 MB is read, one a byte longer is refused, and one with no end is
-    /// refused without being read to its end.
+    /// refused without being read to its end. (Every other way a tool can read an answer is the Core suite's
+    /// <c>an_answer_is_read_to_5_mb_however_the_tool_reads_it</c>.)
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
-        | answer                   | answers                |
-        | exactly 5 MB             | 200                    |
-        | 5 MB and a byte          | HttpRequestException   |
-        | a body with no end       | HttpRequestException   |
+        | answer                   | answers                     |
+        | exactly 5 MB             | 200                         |
+        | 5 MB and a byte          | ConnectionFailedException   |
+        | a body with no end       | ConnectionFailedException   |
         """)]
     public async Task an_answer_over_5_mb_is_refused_without_being_read_to_its_end(string answer, string answers)
     {
@@ -199,7 +203,11 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         NothingWasDialled();
     }
 
-    /// <summary>A listed address is listed for connections alone: web_fetch still refuses it as an address on the local network.</summary>
+    /// <summary>
+    /// web_fetch does not consult the org's list: a listed address is still refused to it as an address on the local network. This
+    /// host's web_fetch transport is the fixture's; that the production one is web_fetch's own, which never sees the list, is the Core
+    /// suite's <c>the_registered_transport_is_guarded_follows_no_redirects_and_reuses_no_connection</c>.
+    /// </summary>
     [BobcatSpec]
     public async Task a_listed_destination_is_still_refused_to_web_fetch()
     {
@@ -301,7 +309,11 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     // ---------------------------------------------------------------- Steps
 
     [Given("the speaker's Home Assistant is connected at {origin}")]
-    public Task TheSpeakersHomeAssistantIsAt(string origin) => SaveAsync(_speaker, origin, Token);
+    public Task TheSpeakersHomeAssistantIsAt(string origin)
+    {
+        _origin = origin;
+        return SaveAsync(_speaker, origin, Token);
+    }
 
     [Given("the org lists {host}:{port}, pinned to {pins}")]
     public async Task TheOrgListsAt(string host, int port, string pins)
@@ -456,6 +468,20 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         var answers = Answers().ToList();
         Claim(answers.Count == 1 && answers[0].StartsWith($"Succeeded: {refused}", StringComparison.Ordinal),
             $"expected one answer that is a {refused}, got {JsonSerializer.Serialize(answers)}");
+    }
+
+    /// <summary>The refusal's words: to connect again (again), that connecting again won't help (never), or nothing the row pins (-).</summary>
+    [Then("the refusal says {says}")]
+    public void TheRefusalSays(string says)
+    {
+        var (host, port) = (new Uri(_origin).Host, new Uri(_origin).Port);
+        switch (says)
+        {
+            case "-": return;
+            case "again": TheToolAnswers($"Succeeded: ConnectionNotAllowedException: {MayNotReach($"{host}:{port}")}"); return;
+            case "never": TheToolAnswers($"Succeeded: ConnectionNotAllowedException: {host}:{port} is not an address Meshstead may reach from this server. Connecting Home Assistant again won't help."); return;
+            default: throw new ArgumentOutOfRangeException(nameof(says), says, "no such sentence");
+        }
     }
 
     [Then("the tool answers that it was reached: {reached}, or that it may be used only in the private chat")]

@@ -21,10 +21,16 @@ public sealed class DnsHostResolver : IHostResolver
 /// The guard would not connect to a host. The message names the host as it was asked for, never an address it
 /// resolved to, so a refusal does not tell anyone what is on the network.
 /// </summary>
-public sealed class FetchRefusedException(string message, FetchRefusal reason) : Exception(message)
+public sealed class FetchRefusedException(string message, FetchRefusal reason, bool floor = false) : Exception(message)
 {
     /// <summary>Why: a caller with words of its own (the egress gate) maps this, not the message.</summary>
     public FetchRefusal Reason { get; } = reason;
+
+    /// <summary>
+    /// Whether the floor refused it (<see cref="GuardFloor"/>): an address no listing, allowed host or reconnect ever reaches. Always
+    /// with <see cref="FetchRefusal.Local"/>.
+    /// </summary>
+    public bool Floor { get; } = floor;
 }
 
 /// <summary>
@@ -112,8 +118,9 @@ public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string
             throw new FetchRefusedException($"{host} has no address, so web_fetch can't connect to it.", FetchRefusal.NoAddress);
         var allowed = NormaliseHost(name) is { } normal && _allowHosts.Contains(normal);
         // The floor first, for every address and every host: an admin's list never reaches past it.
-        if (addresses.Any(floor.Refuses) || (!allowed && !addresses.All(UrlGuard.IsPublic)))
-            throw new FetchRefusedException($"{host} is on the local network or is a special address, so web_fetch won't connect to it.", FetchRefusal.Local);
+        var onFloor = addresses.Any(floor.Refuses);
+        if (onFloor || (!allowed && !addresses.All(UrlGuard.IsPublic)))
+            throw new FetchRefusedException($"{host} is on the local network or is a special address, so web_fetch won't connect to it.", FetchRefusal.Local, onFloor);
         return await DialCheckedAsync(host, addresses, port, ct);
     }
 
@@ -139,8 +146,9 @@ public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string
             : await resolver.ResolveAsync(normal, ct);
         if (addresses.Length == 0)
             throw new FetchRefusedException($"{host} has no address, so it can't be connected to.", FetchRefusal.NoAddress);
-        if (addresses.Any(a => floor.Refuses(a) || !destination.Addresses.Contains(Reach.Standard(a))))
-            throw new FetchRefusedException($"{host}:{port} is not at an address it was allowed at, or is a special address.", FetchRefusal.Local);
+        var onFloor = addresses.Any(floor.Refuses);
+        if (onFloor || addresses.Any(a => !destination.Addresses.Contains(Reach.Standard(a))))
+            throw new FetchRefusedException($"{host}:{port} is not at an address it was allowed at, or is a special address.", FetchRefusal.Local, onFloor);
         return await DialCheckedAsync(host, addresses, port, ct);
     }
 

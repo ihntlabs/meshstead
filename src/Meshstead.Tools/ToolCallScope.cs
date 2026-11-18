@@ -42,7 +42,13 @@ public sealed class ToolCallScope
     public int MaxResultChars;
     /// <summary>
     /// The call's turn, as the handler rebuilt it from the message: whose connection a tool reaches (<c>ConnectionAccess</c>) is read from
-    /// here, never from anything the tool says. Null until the handler sets it, and then no connection is reached.
+    /// here, never from anything the tool says. Null until the handler sets it, and then no connection is reached. Set once: the
+    /// handler opens a scope for each message, so a second set is never the call's own.
     /// </summary>
-    public TurnContext? Context;
+    public TurnContext? Context
+    {
+        get => _context;
+        set => _context = _context is null ? value : throw new InvalidOperationException("A tool call's turn is set once, by the handler.");
+    }
+    private TurnContext? _context;
 }

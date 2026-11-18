@@ -104,13 +104,23 @@ public sealed class ConnectionUse : IDisposable
 }
 
 /// <summary>
-/// A request of <see cref="ConnectionUse.Http"/> was not let through to its origin now: the address it was allowed at has changed, or an
-/// admin removed it. Its message is the sentence for the model, which says to connect again. Nothing was sent.
+/// A request of <see cref="ConnectionUse.Http"/> was not let through to its origin now. Its message is the sentence for the model: to
+/// connect again when the address it was allowed at has changed or an admin removed it, or that connecting again won't help when the
+/// address is one this server never reaches (its own machine, loopback, its own networks, or a private address for a service on the
+/// internet). Nothing was sent.
 /// </summary>
 public sealed class ConnectionNotAllowedException(string message) : Exception(message);
 
 /// <summary>
-/// A request of <see cref="ConnectionUse.Http"/> failed on its way (the connection, or the answer). Its message names the host and the
-/// failure's type and nothing else: never the request, its headers or the secret. It has no inner exception for the same reason.
+/// A request of <see cref="ConnectionUse.Http"/> failed on its way: the connection, the name having no address, or the answer (one longer
+/// than the client reads, however it is read). Its message names the host and what failed and nothing else: never the request, its
+/// headers or the secret. It has no inner exception for the same reason.
 /// </summary>
 public sealed class ConnectionFailedException(string message) : Exception(message);
+
+/// <summary>
+/// A request of <see cref="ConnectionUse.Http"/> was not one the core sends: not to a recorded origin, or carrying an <c>Authorization</c>,
+/// <c>Host</c> or <c>Proxy-Authorization</c> header of its own. Nothing was sent. For a tool this is a bug in the tool, not something to
+/// tell the person.
+/// </summary>
+public sealed class ConnectionRefusedException(string message) : Exception(message);
