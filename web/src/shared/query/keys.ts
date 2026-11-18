@@ -86,6 +86,12 @@ export const keys = {
     /** Every job in the org, for an admin's table. Under `root`, so the org's switch and a pause refresh it. */
     admin: () => ['jobs', 'admin'] as const,
   },
+  networkActivity: {
+    /** Every network-activity query. Nothing on the page changes it, so nothing invalidates it. */
+    root: () => ['network-activity'] as const,
+    /** The signed-in person's own agents' network activity, for the Settings → Network activity page. */
+    mine: () => ['network-activity', 'mine'] as const,
+  },
   lifecycle: {
     /** Every lifecycle query. Invalidate this when a chat or room is deleted, archived, or otherwise changed. */
     root: () => ['lifecycle'] as const,
