@@ -184,6 +184,13 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId);
         // An admin's acts on the org's jobs: ids only, never a name (see OrgAudit). Read by org.
         opts.Schema.For<OrgAudit>().Index(a => a.OrgId);
+        // The addresses on an org's network Meshstead may reach: one per org, host and port, so of two admins listing one new address at
+        // the same moment one loses (a 409), under a fixed index name so the writer can tell this violation from any other. Read by org.
+        opts.Schema.For<InternalDestination>()
+            .UniqueIndex(UniqueIndexType.Computed, InternalDestinations.UniqueIndex, d => d.OrgId, d => d.Host, d => d.Port)
+            .Index(d => d.OrgId);
+        // Who allowed or removed one, and when: kept after the entry goes. Read by org.
+        opts.Schema.For<DestinationAudit>().Index(a => a.OrgId);
         // Every writer of the org (the jobs switch, the room settings, the tag rules) loads it and stores the whole document. Without a
         // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
         // switch back behind the row that says it changed. The loser of a race is a 409 (MapMartenConcurrencyFailuresToConflict).

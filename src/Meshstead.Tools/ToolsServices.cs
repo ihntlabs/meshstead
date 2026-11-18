@@ -21,7 +21,8 @@ public static class ToolsServices
     /// (<c>list_read</c>, <c>list_add</c>, <c>list_done</c>, <c>list_clear</c>) with their <see cref="ListStore"/>, scoped,
     /// which needs a Marten session and an <see cref="Meshstead.Orgs.IOrgSnapshotSource"/> from the host. And
     /// <c>artifact_read</c>, always, with its <see cref="ArtifactStore"/>, scoped, where a result too long for the prompt is kept. And
-    /// <c>skill_view</c> and <c>skill_manage</c>, always; their <c>SkillStore</c> comes from the host.
+    /// <c>skill_view</c> and <c>skill_manage</c>, always; their <c>SkillStore</c> comes from the host. And <see cref="InternalDestinations"/>,
+    /// scoped, the one reader of the org's internal destinations, which needs a Marten session from the host.
     /// Binds <see cref="SandboxOptions"/> from <c>Meshstead:Sandbox</c>. With a <c>Url</c> there, <see cref="ISandboxClient"/>
     /// is a <see cref="SandboxClient"/> and the sandbox tools (<c>terminal</c>, <c>execute_code</c>, <c>read_file</c>, <c>write_file</c>, <c>list_files</c>, <c>share_file</c>) are registered; without one it is a client that says the
     /// sandbox isn't set up, and no sandbox tool exists for an admin to tick.
@@ -66,6 +67,9 @@ public static class ToolsServices
         services.AddSingleton<ITool, ListAddTool>();
         services.AddSingleton<ITool, ListDoneTool>();
         services.AddSingleton<ITool, ListClearTool>();
+
+        // The org's internal destinations, read (the addresses on its network Meshstead may reach). It needs a Marten session from the host.
+        services.AddScoped<InternalDestinations>();
 
         services.AddScoped<ArtifactStore>();
         services.AddSingleton<ITool, ArtifactReadTool>();

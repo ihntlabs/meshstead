@@ -252,4 +252,26 @@ public class ApprovalAuthorityTests
         // Nor once she has left the thread's room.
         MayAlwaysAllow(Amanda, Card(Amanda, PersonOf(Amanda), standingKey: "composed-urls:host:c.example"), Org(inG: [Jeff, Sam, Gus])).ShouldBeFalse();
     }
+
+    [Fact]
+    public void only_an_admin_may_allow_a_destination()
+    {
+        // Given the org as it is now: two admins, a member and a guest
+        PersonId admin = new(Guid.NewGuid()), otherAdmin = new(Guid.NewGuid()), member = new(Guid.NewGuid()), guest = new(Guid.NewGuid());
+        var org = new OrgSnapshot(C,
+            new Dictionary<PersonId, OrgRole> { [admin] = OrgRole.Admin, [otherAdmin] = OrgRole.Admin, [member] = OrgRole.Member, [guest] = OrgRole.Guest },
+            new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
+
+        // Then its admins may let Meshstead reach a new address on its network, and nobody else may.
+        ApprovalAuthority.MayAllowDestination(admin, org).ShouldBeTrue();
+        ApprovalAuthority.MayAllowDestination(otherAdmin, org).ShouldBeTrue();
+        ApprovalAuthority.MayAllowDestination(member, org).ShouldBeFalse("a member");
+        ApprovalAuthority.MayAllowDestination(guest, org).ShouldBeFalse("a guest");
+        ApprovalAuthority.MayAllowDestination(new PersonId(Guid.NewGuid()), org).ShouldBeFalse("someone not in the org");
+
+        // And an admin demoted since is judged by the org as it is now, not as it was.
+        var demoted = org with { People = new Dictionary<PersonId, OrgRole>(org.People) { [admin] = OrgRole.Member } };
+        ApprovalAuthority.MayAllowDestination(admin, demoted).ShouldBeFalse("demoted to member");
+        ApprovalAuthority.MayAllowDestination(otherAdmin, demoted).ShouldBeTrue("the control: another admin still may");
+    }
 }
