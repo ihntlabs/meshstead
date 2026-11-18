@@ -72,7 +72,8 @@ public class OriginTests
         "http://10.0.0.020:8123", "http://010.0.0.20.:8123", "http://10.0.0." + FullwidthZero + "2" + FullwidthZero + ":8123",
         "http://[::ffff:10.0.0.020]:8123",
         // A dotted number of two or three parts: .NET fills in the zeros (10.1 is 10.0.0.1), and a person most likely left a part out.
-        "http://10.1:8123", "http://192.168.1:8123",
+        // As typed, and in fullwidth digits, which only the mapped host shows as a number.
+        "http://192.168.1:8123", "http://" + FullwidthOne + FullwidthZero + ".1:8123",
         // Something after an IPv6 address that is not a port: .NET ignores it.
         "http://[fd00::5]x:8123",
         // Ports that are not ports: zero, an empty one.
