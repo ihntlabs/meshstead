@@ -8,7 +8,7 @@ namespace Meshstead.Turns;
 /// <summary>
 /// Which addresses in a call's arguments the turn had seen, rather than composed. An address is seen when it appears,
 /// after <see cref="UrlText.Normalize"/> on both sides, in a person's message the prompt held (or a job's trigger acting for the
-/// turn's speaker: their instruction, confirmed on the card), or in the finished, shown
+/// turn's speaker: their instruction, confirmed on the card, or written from the owner's own words in a clean private chat), or in the finished, shown
 /// result of a call to a tool whose definition <see cref="ToolDefinition.ProvidesAddresses"/> (exactly the text the model
 /// was shown for it). Nothing else is a source: not the agent's own messages, nor another agent's, nor any other job message
 /// (outside content: <see cref="JobPosts.IsOutsideFor"/>), nor the thread's
@@ -48,8 +48,8 @@ public static class UrlProvenance
         if (trigger is not null) seen.UnionWith(CheckAddresses(trigger, initiatedBy, speaker));
         foreach (var message in history)
         {
-            // A job's trigger acting for the speaker is their instruction, confirmed on the card: its links were seen. Any other job
-            // message is outside content.
+            // A job's trigger acting for the speaker is their instruction, confirmed on the card, or written from the owner's own words in a clean private chat (friction
+            // slice 2): its links were seen. Any other job message is outside content.
             if (message.AuthorKind == AuthorKind.Person || JobPosts.IsInstructionFor(message, speaker))
                 seen.UnionWith(UrlText.Extract(message.Text));
         }

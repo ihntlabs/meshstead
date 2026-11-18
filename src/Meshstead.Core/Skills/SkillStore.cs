@@ -23,7 +23,9 @@ public sealed record ResolvedSkill(Skill? Stored, BundledSkill? Bundled);
 /// A skill as <c>skill_view</c> shows it. <paramref name="Note"/> (the specifics a skill was split from) is empty unless
 /// <see cref="SkillReach.NoteUsable"/>.
 /// </summary>
-public sealed record SkillText(string Name, string Description, string Body, string Note, IReadOnlyList<SkillFile> Files, IReadOnlyList<string> Tags);
+/// <summary>A skill as <c>skill_view</c> shows it. <see cref="FromOutside"/>: <see cref="Skill.FromOutside"/>, so the read marks the chat.</summary>
+public sealed record SkillText(string Name, string Description, string Body, string Note, IReadOnlyList<SkillFile> Files, IReadOnlyList<string> Tags,
+    bool FromOutside = false);
 
 /// <summary>
 /// The one place <see cref="Skill"/> and <see cref="SkillVersion"/> are read. A skill is found, listed or shown only when
@@ -90,7 +92,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (version is null || version.SkillId != head.Id) return null;
 
         var note = SkillReach.NoteUsable(head, use, org!) ? version.Note : "";
-        return new SkillText(head.Name, head.Description, version.Body, note, version.Files, head.Tags);
+        return new SkillText(head.Name, head.Description, version.Body, note, version.Files, head.Tags, head.FromOutside);
     }
 
     /// <summary>
@@ -401,7 +403,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         {
             if (!SkillReach.Visible(held, new PersonId(by.Id), t.Org!)) return (SkillActAnswer.Conflict(SkillCopy.SharedNameHidden), null);
             // (An agent's own version never has a note: only Share writes its content, and Share never copies one.)
-            if (r.HolderCurrent is { } heldNow && heldNow.SkillId == held.Id && SameContent(shown, heldNow) && source.Tags.All(held.Tags.Contains))
+            if (r.HolderCurrent is { } heldNow && heldNow.SkillId == held.Id && SameContent(shown, heldNow) && source.Tags.All(held.Tags.Contains)
+                && (!source.FromOutside || held.FromOutside))
             {
                 // The head is stored unchanged, so its version check still runs: a change landing first makes this the loser.
                 if (source.SharedVersion == source.Version) return (SkillActAnswer.Done, new SkillChange { Head = held });
@@ -421,6 +424,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var version = Built(head, SkillChangeKind.Shared, shown, "", findings, by, now);
         Stamp(head, version, removed: false, now);
         head.Tags = [.. head.Tags.Concat(source.Tags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        head.FromOutside |= source.FromOutside;
 
         source.SharedVersion = source.Version;
         return (SkillActAnswer.Done, new SkillChange { Head = head, IsNew = isNew, Source = source, Version = version, PruneThrough = Oldest(version) });
@@ -865,6 +869,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                     head = NewHead(w, reach, now);
                     head.ForkedFrom = hit.Stored!.Id;
                     head.Tags = [.. hit.Stored.Tags];
+                    head.FromOutside = hit.Stored.FromOutside;
                     draft = new Draft(content.Name, content.Description, content.Body, "", [.. content.Files]);
                     made = SkillChangeKind.Forked;
                 }
@@ -955,6 +960,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         head.BodyBytes = Encoding.UTF8.GetByteCount(d.Body);
         head.FilesBytes = FilesBytes(d.Files);
         head.Tags = [.. head.Tags.Concat(w.SourceTags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        head.FromOutside |= w.FromOutside;
         head.FindingKinds = [.. findings.Select(f => f.Kind).Distinct().Order()];
         head.Version++;
         head.CurrentVersion = change;
@@ -983,6 +989,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             Findings = [.. findings],
             Evidence = w.Evidence,
             EvidenceMessages = [.. w.EvidenceMessages ?? []],
+            FromOutside = w.FromOutside,
         };
 
         if (isNew) session.Insert(head);

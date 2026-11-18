@@ -388,7 +388,8 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// A new job is made in its owner's own zone, as the org has it now: the notice's schedule and the stored job are on that clock. The
-    /// zone reaches the tools through the org's snapshot, which carries each person's.
+    /// zone reaches the tools through the org's snapshot, which carries each person's. The notice says what the job does: its instruction on
+    /// one line, cut to 200 characters (review 1, M2).
     /// </summary>
     [Fact]
     public async Task a_new_job_is_made_in_its_owners_zone()
@@ -409,11 +410,13 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
             org.Zones[new PersonId(w.MemberB)].ShouldBe("America/New_York");
         }
 
-        var made = await f.ExecutedListAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA));
+        var instruction = "Summarise the week:\n\n- " + new string('x', 250);
+        var made = await f.ExecutedListAsync(f.JobCall(w, JobTools.Manage, Create(instruction: instruction), w.PrivateA, w.MemberA));
         var job = (await f.AllJobsAsync()).ShouldHaveSingleItem();
         (made.Outcome, made.Content).ShouldBe((ToolOutcome.Succeeded,
             $"The job Weekly summary is set up. Its id is {job.Id}; its next run is 25 Nov 2030 at 8:00 (Europe/London). "
-            + "Tell the person: \"Set up Weekly summary: Mondays at 8:00 · Europe/London. You can pause or delete it on the Jobs page.\""));
+            + "Tell the person: \"Set up Weekly summary: Mondays at 8:00 · Europe/London. It does: Summarise the week: - " + new string('x', 178)
+            + "\u2026 You can pause or delete it on the Jobs page.\""));
         (job.TimeZone, job.NextRunAt).ShouldBe(("Europe/London", (DateTimeOffset?)new DateTimeOffset(2030, 11, 25, 8, 0, 0, TimeSpan.Zero)));
     }
 

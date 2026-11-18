@@ -15,8 +15,11 @@ namespace Meshstead.Web.Tests.Specs;
 /// Friction slice 2 (owner ruling 2026-11-18): only the owner's own words, in their private chat, change a plain job with no card, or keep
 /// a skill after outside content with no card. "The owner's own words" is <see cref="JobTools.InPrivateChatBySpeaker"/>: the speaker's own
 /// message (the turn's one initiator), in the speaker's private room with this agent, heard by them alone. Every other turn keeps the card
-/// it had: another person's message, an agent's turn, a turn with two initiators, a job's run, a shared room (where a listening turn is),
-/// and a private room someone else hears; and so does a job with a check, a change that adds one, and anything after outside content.
+/// it had: a turn whose initiator is not the speaker (every shape of that is <c>JobToolsTests</c>' Core theory on
+/// <see cref="Initiators.BySpeaker"/>), a job's run, a shared room (where a listening turn is), and a private room someone else hears; and so
+/// does a job with a check, a change that adds one, and anything after outside content. A delete in the owner's own words asks nothing for
+/// any job. The rows that other tests already prove (a job's run and a heard private room for jobs, a shared room others hear for skills:
+/// <c>JobToolTests</c>, <c>SkillToolTests</c>, <c>SkillSaveCardTests</c>) are not repeated here.
 /// Each call is sent as the agent module sends it, through the real tool handler and the real store; member A of
 /// <see cref="SkillWorld"/> is the speaker and the job's owner, and the clock is <see cref="WednesdayBefore"/>.
 /// </summary>
@@ -26,7 +29,6 @@ public class OwnWordsSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     private const string Check = "http://shop.example/price";
     private const string NoticeEnd = "You can pause or delete it on the Jobs page.\"";
     private const string WrongPlace = "Jobs can only be set up, changed or listed in a private chat with this agent. Ask there.";
-    private const string JobTurn = "A scheduled job's run can't set up, change or list jobs.";
     private const string KeptAfterOutside =
         ". It was kept after outside content in this reply, so tell the person what you saved; they can ask you to change or remove it.";
 
@@ -43,16 +45,12 @@ public class OwnWordsSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
-        | turn                                                  | job          | answers        |
-        | the owner's own message in their private chat         | plain        | set up at once |
-        | the owner's own message in their private chat         | with a check | a card         |
-        | the owner's own message after outside content         | plain        | a card         |
-        | another person's message in the owner's private chat  | plain        | a card         |
-        | an agent's turn in the owner's private chat           | plain        | a card         |
-        | a turn the owner and another person started           | plain        | a card         |
-        | a job's run in the owner's private chat               | plain        | a job's run    |
+        | turn                                                  | job          | answers         |
+        | the owner's own message in their private chat         | plain        | set up at once  |
+        | the owner's own message in their private chat         | with a check | a card          |
+        | the owner's own message after outside content         | plain        | a card          |
+        | a turn whose initiator is not the speaker             | plain        | a card          |
         | the owner's message in a shared room they alone hear  | plain        | the wrong place |
-        | the owner's message in their private room heard by another | plain   | the wrong place |
         """)]
     public async Task only_the_owners_own_words_set_up_a_plain_job_with_no_card(string turn, string job, string answers)
     {
@@ -73,7 +71,7 @@ public class OwnWordsSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     /// <summary>
     /// A change of one of the owner's jobs in their own words: a plain job is changed, resumed or deleted at once; a job with a check, before
     /// or after the change, waits on its card, so a change that adds a check (the one way an update widens what a job can do) and a change of
-    /// a job with a script are never stored without the owner reading them.
+    /// a job with a script are never stored without the owner reading them. A delete only narrows, so it asks nothing, check or not.
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
@@ -85,7 +83,7 @@ public class OwnWordsSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         | with a check | update                 | a card         |
         | with a check | update dropping it     | a card         |
         | with a check | resume                 | a card         |
-        | with a check | delete                 | a card         |
+        | with a check | delete                 | set up at once |
         """)]
     public async Task a_job_with_a_check_or_a_change_that_adds_one_always_waits_on_its_card(string job, string change, string answers)
     {
@@ -115,12 +113,9 @@ public class OwnWordsSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         | turn                                                  | action | answers |
         | the owner's own message in their private chat         | create | kept    |
         | the owner's own message in their private chat         | delete | a card  |
-        | another person's message in the owner's private chat  | create | a card  |
-        | an agent's turn in the owner's private chat           | create | a card  |
-        | a turn the owner and another person started           | create | a card  |
+        | a turn whose initiator is not the speaker             | create | a card  |
         | a job's run in the owner's private chat               | create | a card  |
         | the owner's message in a shared room they alone hear  | create | a card  |
-        | the owner's message in a shared room others hear      | create | a card  |
         | the owner's message in their private room heard by another | create | a card |
         """)]
     public async Task after_outside_content_only_the_owners_own_words_keep_a_skill_with_no_card(string turn, string action, string answers)
@@ -217,9 +212,9 @@ public class OwnWordsSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
                     "a card for the owner, turn key none, standing key none");
                 ThenExactly("jobs", jobs, untouched);
                 break;
-            case "a job's run" or "the wrong place":
+            case "the wrong place":
                 ThenExactly("answers", replies.Select(r => r is ToolExecuted e ? $"{e.Outcome}: {e.Content}" : "a card"),
-                    $"{ToolOutcome.Failed}: {(answers == "a job's run" ? JobTurn : WrongPlace)}");
+                    $"{ToolOutcome.Failed}: {WrongPlace}");
                 ThenExactly("jobs", jobs, untouched);
                 break;
             default:
@@ -263,15 +258,12 @@ public class OwnWordsSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         {
             "the owner's own message in their private chat" => (_w.PrivateA, [_w.MemberA], [Initiators.Person(owner)], false),
             "the owner's own message after outside content" => (_w.PrivateA, [_w.MemberA], null, true),
-            "another person's message in the owner's private chat" =>
+            // Production never builds this shape (the speaker is the trigger's author); it stands for every turn that is not the
+            // speaker's own message, whose shapes the Core theory on Initiators.BySpeaker lists.
+            "a turn whose initiator is not the speaker" =>
                 (_w.PrivateA, [_w.MemberA], [Initiators.Person(new PersonId(_w.MemberB))], false),
-            "an agent's turn in the owner's private chat" =>
-                (_w.PrivateA, [_w.MemberA], [new Initiator(InitiatorKind.Agent, SkillWorld.OtherAgent)], false),
-            "a turn the owner and another person started" =>
-                (_w.PrivateA, [_w.MemberA], [Initiators.Person(owner), Initiators.Person(new PersonId(_w.MemberB))], false),
             "a job's run in the owner's private chat" => (_w.PrivateA, [_w.MemberA], [Initiators.Job(Guid.NewGuid())], false),
             "the owner's message in a shared room they alone hear" => (_w.Shared, [_w.MemberA], null, false),
-            "the owner's message in a shared room others hear" => (_w.Shared, [_w.MemberA, _w.MemberB], null, false),
             "the owner's message in their private room heard by another" => (_w.PrivateA, [_w.MemberA, _w.Admin], null, false),
             _ => throw new ArgumentOutOfRangeException(nameof(turn), turn, null),
         };

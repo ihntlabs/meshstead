@@ -13,13 +13,14 @@ namespace Meshstead.Tools;
 /// <summary>
 /// <c>job_manage</c> (scheduling design §3): creates, changes, pauses, resumes or deletes one of the speaker's jobs with this agent, only
 /// in their own private chat with it and never from a job's own run. A plain job (one with no check: it only runs its instruction on its
-/// schedule) is created, changed, resumed or deleted at once when the owner asks in their own words in a chat that has read nothing from
-/// outside (<see cref="JobTools.InPrivateChatBySpeaker"/>, friction slice 2, owner ruling 2026-11-18), and the answer tells the agent to say
-/// what was set up and that the Jobs page pauses or deletes it. Every other create, update, resume and delete waits for the speaker on a
+/// schedule) is created, changed or resumed at once when the owner asks in their own words in a chat that has read nothing from outside
+/// (<see cref="JobTools.InPrivateChatBySpeaker"/>, friction slice 2, owner ruling 2026-11-18), one create per reply
+/// (<see cref="JobIds.NoCardJobId"/>), and the answer tells the agent to say what was set up, what it does, and that the Jobs page pauses or
+/// deletes it; a delete from such a turn asks nothing for any job. Every other create, update, resume and delete waits for the speaker on a
 /// card the server writes from the parsed definition (<see cref="JobCard"/>), approved once or not at all (no turn key, no standing key):
-/// a job with a check, before or after the change (so adding a check, the one way a change widens what a job can do, is carded), and any
-/// call after outside content (the reply's own reading or the chat's mark, <c>ToolSends.ReadOutsideFor</c>). A pause asks nothing, because
-/// it only narrows. Everything that would refuse the call is found before any card, and found again at the grant (the handler asks the need
+/// a job with a check, before or after the change (so adding a check, the one way a change widens what a job can do, is carded), a second
+/// create in one reply, and any call after outside content (the reply's own reading or the chat's mark, <c>ToolSends.ReadOutsideFor</c>).
+/// A pause asks nothing, because it only narrows. Everything that would refuse the call is found before any card, and found again at the grant (the handler asks the need
 /// again), so an update whose job changed while its card waited, or a time that has passed since, stores nothing. A
 /// <see cref="ToolEffect.Write"/>, so each call is claimed and runs once.
 /// <para>
@@ -39,6 +40,7 @@ public sealed partial class JobManageTool : ITool
     // True both of a job that changed since its card and of a version that was never the job's: the tool can't tell the two apart.
     internal const string Changed = "That isn't the job's current version: it has changed, or the version is wrong. Use jobs_list to see it and ask again.";
     internal const string ChangedWhileSaving = "The job changed while this was being saved; ask again.";
+    internal const string OneAtOnce = "Another job was set up in this reply at the same moment; ask again, and this one is shown on a card.";
     internal const string AlreadyRan = "That job has already run. Make a new one to run it again.";
     internal const string NothingChanged = "That update changes nothing. Send the fields that change, with the rest as jobs_list shows them.";
     internal const string NoName = "A job needs a name.";
@@ -149,6 +151,11 @@ public sealed partial class JobManageTool : ITool
         {
             return ToolResult.Fail(ChangedWhileSaving, visibility);
         }
+        catch (DocumentAlreadyExistsException)
+        {
+            // Two no-card creates of one reply at once: both took the reply's one id, and the other was stored first (M4).
+            return ToolResult.Fail(OneAtOnce, visibility);
+        }
         return ToolResult.Ok(plan.Done, visibility);
     }
 
@@ -203,7 +210,10 @@ public sealed partial class JobManageTool : ITool
         }
         // A script needs the sandbox; an install with none can't run one (NoSandboxClient is what is registered without one).
         var scripts = services.GetRequiredService<ISandboxClient>() is not NoSandboxClient;
-        var facts = new JobFacts(ctx, now, services.GetRequiredService<JobSettings>().DailyTokens, known, scripts, clean);
+        // One create per reply goes without a card (review 1, M4): a reply that has made its no-card job asks for the next one.
+        var noCardId = JobIds.NoCardJobId(ctx.Turn.Value);
+        var firstCreate = args.Action == "create" && clean && await session.LoadAsync<Job>(noCardId, ct) is null;
+        var facts = new JobFacts(ctx, now, services.GetRequiredService<JobSettings>().DailyTokens, known, scripts, clean, firstCreate ? noCardId : null);
 
         // A new job is made in its owner's zone as the org has it now; it is stored on the job and never follows a later change.
         if (args.Action == "create")
@@ -217,15 +227,18 @@ public sealed partial class JobManageTool : ITool
 
     /// <summary>
     /// What the call can see, beside its arguments. <see cref="Clean"/>: the owner's own message in their private chat, which has read
-    /// nothing from outside; only then is a plain job changed with no card.
+    /// nothing from outside; only then is a plain job changed, or any job deleted, with no card. <see cref="NoCardId"/>: for a create, the
+    /// reply's one no-card job id while the reply has not used it; null otherwise (the create is carded).
     /// </summary>
-    private sealed record JobFacts(TurnContext Ctx, DateTimeOffset Now, long DailyTokens, IReadOnlyList<string> Known, bool Scripts, bool Clean);
+    private sealed record JobFacts(TurnContext Ctx, DateTimeOffset Now, long DailyTokens, IReadOnlyList<string> Known, bool Scripts, bool Clean,
+        Guid? NoCardId = null);
 
     /// <summary>
     /// The decision, pure: from the arguments, the facts, the zone the job's times are read in (the owner's for a create, the job's own
     /// after that) and the speaker's job the call names (null for a create), what is stored, what its card says, and what the call answers.
-    /// A plain job, before and after the call, changed from a clean turn (<see cref="JobFacts.Clean"/>) has no card, and its answer carries
-    /// the notice the agent passes on (<see cref="Notice"/>); a delete of one needs none, since the person asked for it gone.
+    /// A plain job, before and after the call, changed from a clean turn (<see cref="JobFacts.Clean"/>) has no card (a create, only the
+    /// reply's first), and its answer carries the notice the agent passes on (<see cref="Notice"/>); a delete from a clean turn has no card
+    /// and no notice, whatever the job, since it only narrows.
     /// </summary>
     private static JobPlan Decide(JobArgs args, JobFacts facts, string zone, Job? job)
     {
@@ -237,14 +250,15 @@ public sealed partial class JobManageTool : ITool
                 var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
                 var next = JobTimes.Next(d!.Schedule, zone, now);
+                var noCard = facts.NoCardId is not null && d.Check is null;
                 var created = new Job
                 {
-                    Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Owner = ctx.Speaker.Value, Agent = ctx.Agent.Value, Name = d.Name,
+                    Id = noCard ? facts.NoCardId!.Value : Guid.NewGuid(), OrgId = ctx.Org.Value, Owner = ctx.Speaker.Value, Agent = ctx.Agent.Value, Name = d.Name,
                     Schedule = d.Schedule, TimeZone = zone, Instruction = d.Instruction, Check = d.Check, State = JobState.On, NextRunAt = next,
                 };
                 var done = $"The job {d.Name} is set up. Its id is {created.Id}; its next run is {NextRun(next, zone)}.";
-                return facts.Clean && d.Check is null
-                    ? new JobPlan(null, "create", created, default, null, done + Notice($"Set up {d.Name}", d.Schedule, zone))
+                return noCard
+                    ? new JobPlan(null, "create", created, default, null, done + Notice($"Set up {d.Name}", d.Schedule, zone, d.Instruction))
                     : new JobPlan(null, "create", created, default,
                         JobCard.Create(d.Name, d.Schedule, zone, d.Instruction, JobTimes.NextThree(d.Schedule, zone, now), daily, d.Check), done);
             }
@@ -272,7 +286,7 @@ public sealed partial class JobManageTool : ITool
                 var done = job.State == JobState.Paused
                     ? $"The job {d.Name} is changed. It stays paused until it's resumed."
                     : $"The job {d.Name} is changed. Its next run is {NextRun(next, zone)}.";
-                return new JobPlan(null, "update", job, version, card, plain ? done + Notice($"Changed {d.Name}", d.Schedule, zone) : done);
+                return new JobPlan(null, "update", job, version, card, plain ? done + Notice($"Changed {d.Name}", d.Schedule, zone, d.Instruction) : done);
             }
             case "pause":
             {
@@ -291,12 +305,13 @@ public sealed partial class JobManageTool : ITool
                 if (refusal is not null) return JobPlan.Refused(refusal);
                 var done = $"The job {job.Name} is on again. Its next run is {NextRun(job.NextRunAt, zone)}.";
                 return facts.Clean && job.Check is null
-                    ? new JobPlan(null, "resume", resumed, version, null, done + Notice($"Turned {job.Name} back on", job.Schedule, zone))
+                    ? new JobPlan(null, "resume", resumed, version, null, done + Notice($"Turned {job.Name} back on", job.Schedule, zone, job.Instruction))
                     : new JobPlan(null, "resume", resumed, version, JobCard.Resume(job, JobTimes.NextThree(job.Schedule, zone, now), daily), done);
             }
             default:
                 if (Bound(args, job) is { } gone) return JobPlan.Refused(gone);
-                return new JobPlan(null, "delete", job, job.Version, facts.Clean && job.Check is null ? null : JobCard.Delete(job),
+                // A delete only narrows, so a clean turn asks nothing for any job, with a check or without (coordinator ruling, review 1 N3).
+                return new JobPlan(null, "delete", job, job.Version, facts.Clean ? null : JobCard.Delete(job),
                     $"The job {job.Name} is deleted.");
         }
     }
@@ -315,11 +330,29 @@ public sealed partial class JobManageTool : ITool
     }
 
     /// <summary>
-    /// What a job changed with no card adds to its answer: the line the agent is to pass on, naming what was set up, when it runs, and where
-    /// it is undone (the Jobs page pauses, resumes and deletes; it is the only place, besides this chat, that lists a person's jobs).
+    /// What a job changed with no card adds to its answer: the line the agent is to pass on, naming what was set up, when it runs, what it
+    /// does (its instruction on one line, cut to <see cref="NoticeChars"/> characters: review 1, M2), and where it is undone (the Jobs page
+    /// pauses, resumes and deletes; it is the only place, besides this chat, that lists a person's jobs).
     /// </summary>
-    internal static string Notice(string what, JobSchedule schedule, string zone) =>
-        $" Tell the person: \"{what}: {JobTimes.Describe(schedule, zone)}. You can pause or delete it on the Jobs page.\"";
+    internal static string Notice(string what, JobSchedule schedule, string zone, string? instruction) =>
+        $" Tell the person: \"{what}: {JobTimes.Describe(schedule, zone)}. It does: {Sentence(Gist(instruction ?? ""))} You can pause or delete it on the Jobs page.\"";
+
+    // The gist as a sentence: a full stop unless it already ends like one.
+    private static string Sentence(string gist) => gist.Length > 0 && gist[^1] is '.' or '!' or '?' or '…' ? gist : gist + ".";
+
+    /// <summary>How much of a job's instruction its no-card notice quotes.</summary>
+    public const int NoticeChars = 200;
+
+    /// <summary>The instruction on one line (each run of line breaks and blanks becomes one space), cut to <see cref="NoticeChars"/> characters with an ellipsis.</summary>
+    private static string Gist(string instruction)
+    {
+        var line = WhiteRun().Replace(instruction, " ").Trim();
+        var runes = line.EnumerateRunes().ToList();
+        return runes.Count <= NoticeChars ? line : string.Concat(runes.Take(NoticeChars).Select(r => r.ToString())) + "…";
+    }
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex WhiteRun();
 
     private static string NextRun(DateTimeOffset? next, string zone) => next is { } at ? $"{JobCard.When(at, zone)} ({zone})" : "none: no time is left";
 

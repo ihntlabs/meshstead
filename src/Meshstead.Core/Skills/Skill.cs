@@ -46,6 +46,13 @@ public sealed class Skill
     public long FilesBytes { get; set; }
     /// <summary>The union of the source tags of every turn that wrote the skill: it only grows.</summary>
     public List<string> Tags { get; set; } = [];
+    /// <summary>
+    /// Some of what the skill holds was kept from a turn that had read content from outside, with no person's approval (friction slice 2:
+    /// a save in the owner's own private chat needs no card). Like <see cref="Tags"/> it only grows, and a fork or a share carries it;
+    /// <c>skill_view</c> marks the chat that reads such a skill as having read from outside, so its words never count as the owner's own
+    /// (a job asked for after reading it waits on its card). False on a skill stored before it existed: none was kept that way then.
+    /// </summary>
+    public bool FromOutside { get; set; }
     /// <summary>The one person of a private room the skill was written in, else null.</summary>
     public Guid? PrivateTo { get; set; }
     public bool Imported { get; set; }
@@ -98,4 +105,6 @@ public sealed class SkillVersion
     public SkillEvidence Evidence { get; set; }
     /// <summary>Ids of the messages of this version's thread that the change cites; erased with the thread.</summary>
     public List<Guid> EvidenceMessages { get; set; } = [];
+    /// <summary>This change was kept from a turn that had read content from outside, with no person's approval (<see cref="Skill.FromOutside"/>).</summary>
+    public bool FromOutside { get; set; }
 }

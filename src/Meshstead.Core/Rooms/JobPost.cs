@@ -27,7 +27,8 @@ public static class JobPosts
 
     /// <summary>
     /// A job's trigger acting for <paramref name="speaker"/>, the person the turn reading it acts for: that person's own instruction,
-    /// as confirmed on the card. A trigger acting for anyone else is not (only a bug could put one in this person's history).
+    /// confirmed on the card, or written from the owner's own words in a clean private chat (friction slice 2). A trigger acting for anyone else is not (only a bug could put one in this
+    /// person's history).
     /// </summary>
     public static bool IsInstructionFor(MessageRecord m, PersonId speaker) => IsTrigger(m) && m.Job!.ActsFor == speaker.Value;
 

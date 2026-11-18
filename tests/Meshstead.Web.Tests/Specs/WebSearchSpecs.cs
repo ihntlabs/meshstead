@@ -38,7 +38,7 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>What <c>job_manage</c>'s answer ends with when it set a plain job up with no card (<c>JobManageTool.Notice</c>).</summary>
     private const string SetUpNotice =
-        "Tell the person: \"Set up Deals: Every day at 8:00 · America/New_York. You can pause or delete it on the Jobs page.\"";
+        "Tell the person: \"Set up Deals: Every day at 8:00 · America/New_York. It does: Search for graphics card deals. You can pause or delete it on the Jobs page.\"";
 
     /// <summary>The one hit in <see cref="TestSearch.SearxngFixture"/>, as the tool words it.</summary>
     private const string SearxngHit = "1. From the server\nhttp://a.example/post\nIts extract.";

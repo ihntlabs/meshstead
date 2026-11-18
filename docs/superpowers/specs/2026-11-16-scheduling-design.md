@@ -76,15 +76,20 @@ No run-history table: the chat is the history. "Late" is shown from `DueAt` and 
   - A create, update, resume or delete that asks has a need with **no `TurnKey` and no `StandingKey`**, so no
     allowance, standing rule or yolo can answer it (approval modes §2). An update shows what changed.
   - **What asks (friction slice 2, owner ruling 2026-11-18: "Hermes is the guiding star").** A *plain* job (no
-    check: it only runs its instruction, on a schedule or once) is created, changed, resumed or deleted **at once**
-    when the owner asks in their own words in a chat that has read nothing from outside, and the tool's answer has
-    the agent say `Set up {name}: {schedule}. You can pause or delete it on the Jobs page.` (`Changed …`,
-    `Turned … back on`; a delete says only that it is deleted). "The owner's own words" is
+    check: it only runs its instruction, on a schedule or once) is created, changed or resumed **at once** when the
+    owner asks in their own words in a chat that has read nothing from outside, and the tool's answer has the agent
+    say `Set up {name}: {schedule}. It does: {instruction, cut to 200 characters}. You can pause or delete it on the
+    Jobs page.` (`Changed …`, `Turned … back on`). **A delete** in the owner's own words in such a chat asks nothing
+    for any job, with a check or without (coordinator ruling after review 1: deleting only reduces what can run, as a
+    pause does); its answer says only that it is deleted. **At most one create per reply** goes without a card: the
+    reply's no-card job has an id derived from the turn (`JobIds.NoCardJobId`), so a second create in the same reply
+    is carded, and two at once store one (the other is told to ask again). "The owner's own words" is
     `JobTools.InPrivateChatBySpeaker`: the speaker's private room with this agent, heard by them alone, and the
     turn's one initiator is the speaker (`Initiators.BySpeaker`); never a job's run, an agent's turn, another
-    person's message, a shared room (so never a listening turn) or a wider audience. **Every other create, update,
-    resume and delete asks:** a job with a check, before or after the change (adding a check is the one way an
-    update widens what a job can do), and any call after outside content.
+    person's message, a shared room (so never a listening turn) or a wider audience. **Every other create, update and
+    resume asks:** a job with a check, before or after the change (adding a check is the one way an update widens
+    what a job can do), any call after outside content, and a second create in one reply; and every delete from any
+    other turn.
   - Pause asks nothing: it narrows.
   - A schedule that doesn't parse, or is below the floor, is refused before any card.
 - **Carded after outside content** (friction slice 2, F2; it was a refusal). A `create` or `update` (and a resume or
@@ -93,7 +98,16 @@ No run-history table: the chat is the history. "Late" is shown from `DueAt` and 
   only once its owner has read it. For `job_manage` the reading is the reply's own (`ReadOutside`) **or the chat's
   mark** (`ConversationThread.ReadOutside`, `ToolSends.ReadOutsideFor`), since a page an earlier reply read is still in
   the prompt; this closes review 1's I1 gap for jobs. `skill_manage` keeps the per-reply reading.
-- **The agent may propose a job unprompted** ("Want this every Monday?"). It is still a card. A job turn is offered
+- **What "outside content" can't see yet** (review 1, I1). It means the chat's mark, and the mark is set only by a result
+  that came from outside (`web_fetch`, `web_search`, `job_check`, a result marked `FromOutside`), by a job's post that
+  is not its trigger, and by `skill_view` of a skill kept after outside content with no card (`Skill.FromOutside`).
+  It does **not** see: (a) **a command's network output** (`terminal`, `execute_code`: one-workspace Cut 4, the owner's
+  ruling, stands); (b) **files and lists written by a chat that read a page** and read back in another chat
+  (`read_file`, `list_read`: authority slice 2 Task 1b, planned, now load-bearing for the no-card job). Words that reach
+  a chat those ways count as the owner's own, so a plain job asked for after them is stored with no card.
+- **The agent may propose a job unprompted** ("Want this every Monday?"), and sets it up only once the person says yes
+  (the tool's description says so). A turn-level check can't tell a request from a proposal, so in a clean private chat
+  it is not carded; the notice and the Jobs page are the fence. A job turn is offered
   neither `job_manage` nor `skill_manage`: a job can't make or widen jobs, and skills are learned from a person's
   corrections (the skill-save card at 791f5fb would otherwise stall every gated job). `Notify` (S2) may be proposed
   by the model, the card says "this can wake you during quiet hours", and nothing at run time sets it.

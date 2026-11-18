@@ -48,8 +48,9 @@ public sealed class SkillManageTool : ITool
         var asks = Asks(call, ctx, scope);
         // A person approved this call on its card after seeing it, or it needed none: what the turn read from outside no longer refuses
         // it. Every other rule of the store (the room, what the turn read privately, the arguments, the name, the limits) still applies.
+        // Kept with no card after outside content: the version and the skill are marked, so a later view of it marks its chat (I1c).
         var write = new SkillWrite(SkillUse.Of(ctx), SkillAuthor.Agent, ctx.Speaker, ctx.Thread, ctx.Turn, call.CallId, scope.SourceTags,
-            scope.ReadPrivate, asks && !scope.Approved);
+            scope.ReadPrivate, asks && !scope.Approved, FromOutside: scope.ReadOutside && !asks);
         var answer = await SkillCommands.ManageAsync(services.GetRequiredService<SkillStore>(), write, call.ArgumentsJson, ct);
         // Kept with no card after outside content: the answer says so, so the agent tells the person.
         if (answer.Ok && scope.ReadOutside && !asks) answer = answer with { Text = answer.Text + KeptAfterOutside };

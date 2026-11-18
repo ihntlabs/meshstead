@@ -245,7 +245,7 @@ public static partial class PromptBuilder
 
     /// <summary>
     /// A job's message as the prompt shows it, by its stored part (<see cref="JobPosts"/>), never as <c>[&lt;job id&gt;] text</c>. A
-    /// trigger acting for <paramref name="speaker"/> is the owner's own instruction, as confirmed on the card:
+    /// trigger acting for <paramref name="speaker"/> is the owner's own instruction, confirmed on the card, or written from the owner's own words in a clean private chat:
     /// <c>[Scheduled by {owner} · {name}] {text}</c>, for this job's trigger and another job's alike. Anything else (an output post, a
     /// notice, a message whose part is missing, a trigger acting for someone else) is outside content: <c>[Scheduled · {name}]</c>,
     /// then its text inside the untrusted wrapper a tool's result gets, which it cannot close. The name is the one the message was
