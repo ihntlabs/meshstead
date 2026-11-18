@@ -656,9 +656,15 @@ mask don't refuse, no new card; revised after deep reviews 1 and 2):**
   characters and, under 16, two of lower case, upper case and digits), so a chosen `sunshine`, `12345678` or `https://` cannot censor
   every answer in the install. A secret saved with spaces (an app password in four groups) is found without them too. A call's
   arguments are still scrubbed of every secret from 8, raw.
+- **Prompt lines (owner-approved, verbatim):** the platform prompt's tools block says "Keep credentials out of chat, files you share, and
+  notes you save: if a tool or a person shows you a key, token or password, say you found one and where, but don't repeat it."; the
+  summarizer's instructions say "Never include API keys, tokens, passwords or connection strings in the summary; write [removed: a key]
+  instead." Each is pinned word for word.
 - **Arguments keep their rule:** raw, %-encoded, hex and base64 spellings and the %-decoded rule only (`HeldSecrets.ForArguments`); no
   other view and no any-case match, so a file's content is never replaced whole. And `write_file` refuses content holding the marker
-  (`[removed: a key]`), saying to change that value with a command (`sed`) instead: a masked read is never written back over the value.
+  (`[removed: a key]`), and so do `terminal` and `execute_code` for a command or program holding it, all with one sentence whose advice
+  works on a hidden line (name-anchored `sed -i 's|^NAME=.*|NAME=new value|' FILE`, or `echo 'NAME=value' >> FILE`): a masked read is
+  never written back over the value. A past call's arguments in a prompt are shown by the arguments' rule too.
 - **Spellings and views (`HeldSecrets`, answers and prompts only):** raw, %-encoded, hex (any case), base64 and base64url at three
   alignments, prepared once per listing and found in one `SearchValues` pass. A text that holds one only in another view is replaced
   whole: %-decoded (up to 3 times), JSON-unescaped, HTML-decoded, ANSI removed, and whitespace removed (searched only for the encodings
@@ -700,6 +706,16 @@ Needs T3, T4 and D1. **Brief: release-1 Task 4 without Ruling 12** (that is R12)
 - **From P1 (reviews 1 and 2):** the card refuses a secret over a size cap (64 KB is far more than any token; every held secret is
   searched for in every answer and prompt, so its size is a cost on every step), and a weak short one: under 8 characters, or under 16
   of one character class (it would match ordinary text, and is not taken out of answers anyway).
+- **From P1 (review 3, R5): scrub a turn of its own org's secrets, not every org's.** A turn's answers, prompts and arguments are cleaned
+  of its OWN org's connection secrets plus the install-level secrets (provider keys, search keys, the sandbox and egress tokens), not
+  of every connection in the install (`ConnectionStore.AllSecretsAsync` today). Keep the weak-secret refusal at save time. The reason is
+  an install-wide censorship vector: once anyone can save a connection, a person in one org who saves a common value (`admin123`,
+  `Password1`, `https://github.com`, `application/json`, or a common string of 20+ characters with a space in it) would cut it out of
+  every tool answer and prompt in the install, blank whole answers through the whitespace view, and make every `write_file` holding it
+  refuse. No code in P1: there is no save endpoint yet.
+- **Later card (review 3, R6):** a file that genuinely holds the marker (`[removed: a key]`: this feature's own source, its docs, a file
+  an earlier write corrupted) can never be written whole by `write_file`, nor by `terminal` or `execute_code`. Allow a write when the
+  file on disk already holds at least as many markers; tell the terminal how to split the literal.
 
 **Files (added):** none beyond Task 4's; `ConnectionStore.SaveAsync` gains the destination parameter.
 
