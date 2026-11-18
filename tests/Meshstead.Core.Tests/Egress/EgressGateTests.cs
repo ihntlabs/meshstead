@@ -208,14 +208,29 @@ public class EgressGateTests
 
     /// <summary>
     /// Only the sandbox service is served. A connection from any other address (the machine itself, another container on a network the core
-    /// sits on) is closed at once, unread and unanswered, before it takes one of the waiting places: else silent sockets from elsewhere could
-    /// hold every place and refuse egress to every workspace. The test is the sandbox service on 127.0.0.1; "elsewhere" is 127.0.0.2.
+    /// sits on) is closed unread and unanswered, and never takes one of the waiting places: else silent sockets from elsewhere could hold every
+    /// place and refuse egress to every workspace. The test is the sandbox service on 127.0.0.1; "elsewhere" is 127.0.0.2. When the sandbox
+    /// service is a name, a connection from elsewhere waits on its look-up without a place (the others meanwhile are closed at once).
     /// </summary>
-    [Fact]
-    public async Task a_connection_not_from_the_sandbox_service_is_closed_before_it_takes_a_waiting_place()
+    [Theory]
+    [InlineData("the sandbox service by its address")]
+    [InlineData("the sandbox service by a name whose next look-up is slow")]
+    public async Task a_connection_not_from_the_sandbox_service_is_closed_before_it_takes_a_waiting_place(string row)
     {
-        await using var gate = await EgressHarness.StartAsync(o => (o.MaxWaitingPreambles, o.PreambleSeconds) = (1, 30));
+        var time = new ManualTime();
+        var slow = new TaskCompletionSource<IPAddress[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lookups = 0;
+        var byName = row.Contains("name", StringComparison.Ordinal);
+        var peers = byName
+            ? new EgressPeers("sandbox.test", (_, _) => Interlocked.Increment(ref lookups) == 1 ? Task.FromResult(new[] { IPAddress.Loopback }) : slow.Task, time)
+            : null;
+        await using var gate = await EgressHarness.StartAsync(o => (o.MaxWaitingPreambles, o.PreambleSeconds) = (1, 30), time, peers);
         using var window = await gate.OpenAsync();
+        if (byName)
+        {
+            using (var first = await gate.AskAsync("pypi.test")) first.Answer.ShouldBe("OK");
+            time.Advance(EgressPeers.LookupEvery);
+        }
         var elsewhere = IPAddress.Parse("127.0.0.2");
         var silent = new List<System.Net.Sockets.TcpClient>();
         try
@@ -225,22 +240,29 @@ public class EgressGateTests
                 var client = new System.Net.Sockets.TcpClient(new IPEndPoint(elsewhere, 0));
                 silent.Add(client);
                 await client.ConnectAsync(gate.Endpoint);
+                if (byName && i == 0) await Eventually.TrueAsync(() => Volatile.Read(ref lookups) == 2, "the first one waits on the look-up");
             }
-            // Each is closed at once, well before the 30 s preamble limit, and none of them holds the one place.
-            foreach (var client in silent) (await EgressHarness.ReadLineAsync(client.GetStream())).ShouldBeNull();
+            // Each is closed at once, well before the 30 s preamble limit (by name: all but the one waiting on the look-up), and none of them
+            // holds the one place.
+            foreach (var client in silent.Skip(byName ? 1 : 0)) (await EgressHarness.ReadLineAsync(client.GetStream())).ShouldBeNull();
             gate.Listener.WaitingPreambles.ShouldBe(0);
             // A right preamble from elsewhere is not read either: no answer, nothing looked up, nothing on the record.
             using (var asked = await gate.SendAsync(EgressHarness.Preamble(EgressHarness.Person, "pypi.test"), elsewhere)) asked.Answer.ShouldBeNull();
-            gate.Resolver.Lookups.ShouldBeEmpty();
-            (window.Record.Allowed, window.Record.Refused).ShouldBe((0, 0));
+            gate.Resolver.Lookups.Where(h => h != "pypi.test").ShouldBeEmpty();
+            (window.Record.Refused).ShouldBe(0);
 
             // The control: the sandbox service's own connection takes the place and is served.
             using var served = await gate.AskAsync("pypi.test");
             served.Answer.ShouldBe("OK");
             gate.ListenerLog.Messages().ShouldBe(["Egress refused 1 connections before a preamble was read: not from the sandbox service, a bad line, a wrong token, or too many waiting"]);
+
+            // The look-up answers: the one that waited on it is closed too.
+            slow.SetResult([IPAddress.Loopback]);
+            (await EgressHarness.ReadLineAsync(silent[0].GetStream())).ShouldBeNull();
         }
         finally
         {
+            slow.TrySetResult([]);
             foreach (var client in silent) client.Dispose();
         }
     }

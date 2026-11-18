@@ -125,7 +125,8 @@ internal sealed class EgressRig : IAsyncDisposable
 
 /// <summary>
 /// The core, as the sandbox service reaches it: it reads one preamble line, records it, and answers with <see cref="Answer"/>'s line for it
-/// (null: close with no answer; empty: never answer). A connection it answered <c>OK</c> is handed to the test on <see cref="Tunnels"/>.
+/// (null: close with no answer; empty: never answer; text with no line end: written, and the connection left open). A connection it
+/// answered <c>OK</c> is handed to the test on <see cref="Tunnels"/>.
 /// </summary>
 internal sealed class FakeCore : IAsyncDisposable
 {
@@ -189,7 +190,8 @@ internal sealed class FakeCore : IAsyncDisposable
             if (answer.Length == 0) return;
             await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), _stop.Token);
             if (answer == "OK\n") await Tunnels.Writer.WriteAsync(stream, _stop.Token);
-            else client.Dispose();
+            // An answer that is not a line is left open: only the reader's own limit ends it.
+            else if (answer.EndsWith('\n')) client.Dispose();
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or IOException or SocketException)
         {

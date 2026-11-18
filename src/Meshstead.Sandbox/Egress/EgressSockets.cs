@@ -165,7 +165,8 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
                     others++;
                     continue;
                 }
-                if (entry.LinkTarget is not null || entry is FileInfo) File.Delete(entry.FullName);
+                // A link to a folder is a DirectoryInfo, and deleting it deletes the link, never what it points at.
+                if (entry is FileInfo) File.Delete(entry.FullName);
                 else Directory.Delete(entry.FullName, recursive: true);
             }
             if (others > 0)
