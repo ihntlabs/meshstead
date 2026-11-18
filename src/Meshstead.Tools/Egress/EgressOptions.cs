@@ -29,6 +29,12 @@ public sealed class EgressOptions
     public int IdleSeconds { get; set; } = 120;
 
     public int PreambleSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// The most connections the listener holds while they are still sending their preamble, before any token is checked; one more is closed
+    /// at once with no answer. Bounds what unchecked sockets can hold (a buffer and up to <see cref="PreambleSeconds"/> each).
+    /// </summary>
+    public int MaxWaitingPreambles { get; set; } = 256;
 }
 
 /// <summary>
@@ -52,6 +58,7 @@ public sealed class EgressOptionsCheck : IValidateOptions<EgressOptions>
                  {
                      (nameof(EgressOptions.IdleSeconds), options.IdleSeconds), (nameof(EgressOptions.PreambleSeconds), options.PreambleSeconds),
                      (nameof(EgressOptions.AttemptsPerSecond), options.AttemptsPerSecond), (nameof(EgressOptions.AttemptBurst), options.AttemptBurst),
+                     (nameof(EgressOptions.MaxWaitingPreambles), options.MaxWaitingPreambles),
                  })
             if (value < 1) wrong.Add($"{EgressOptions.Section}:{setting} must be at least 1.");
         if (options.Token is { } token && (token.Length < EgressWire.MinTokenLength || !token.All(c => c is > ' ' and <= '~')))

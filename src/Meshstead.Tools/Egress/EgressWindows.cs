@@ -11,13 +11,13 @@ namespace Meshstead.Tools;
 /// <list type="bullet">
 /// <item><see cref="OpenAsync"/> opens a command's window and reads the policy, and the secrets this install holds, once. The window is
 /// registered before that read, refusing until the policy arrives, so a <see cref="CutOrg"/> during the read applies: the window stays
-/// <see cref="EgressPolicy.Off"/> though the read then answers on. Disposing the window closes it, and the last window of a workspace to
-/// close cuts that workspace's connections (<see cref="EgressEnd.CommandEnded"/>).</item>
+/// <see cref="EgressPolicy.Off"/> though the read then answers on. Disposing the window closes it, and a connection is cut
+/// (<see cref="EgressEnd.CommandEnded"/>) when the last of the windows it counts for closes: a tunnel never outlives the commands it was
+/// decided under, even while another command of its workspace runs.</item>
 /// <item><see cref="Register"/> attaches a new connection to every window of its workspace open now, before it is decided.</item>
 /// <item><see cref="CutOrg"/> turns every window of the org off and cuts every live connection whose key has a window of the org, dialling
-/// ones included (<see cref="EgressEnd.SwitchedOff"/>): not only the connections registered with those windows, since a connection whose
-/// window closed stays live while another window of its key is open. A key with no open window has no live connection to cut, because
-/// its last close cut them.</item>
+/// ones included (<see cref="EgressEnd.SwitchedOff"/>), whichever windows they were registered with. A connection whose windows have all
+/// closed was already cut by that close.</item>
 /// </list>
 /// Every check after the window opened is in memory: a refused connection costs no lookup and no database read. A name carrying a key is
 /// judged against the secrets the newest window read (<see cref="KeyShapes.Carries"/>), and is never kept on a record or written to the
@@ -39,6 +39,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     private readonly ILogger _log = logger ?? NullLogger<EgressWindows>.Instance;
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private volatile IReadOnlyList<string> _secrets = [];
+    private DateTimeOffset? _unloggedSwept;
 
     /// <summary>
     /// A window for one command in workspace <paramref name="key"/>, run for <paramref name="org"/> in <paramref name="room"/>. It is
@@ -62,7 +63,8 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         {
             window.Dispose();
             if (e is OperationCanceledException && ct.IsCancellationRequested) throw;
-            _log.LogWarning(e, "Egress {Workspace}: the network policy could not be read, so this command has no network", key);
+            // The type only: the read goes through every held secret's source, and what a source said is never logged.
+            _log.LogWarning("Egress {Workspace}: the network policy could not be read ({Error}), so this command has no network", key, e.GetType().Name);
             return window;
         }
         lock (_gate)
@@ -167,7 +169,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         lock (_gate)
         {
             if (c.Stage != Stage.Dialling) throw new InvalidOperationException("Only a connection that was let through is opened.");
-            // Checked again after the dial: a cut, or the last window closing, while it dialled is never relayed.
+            // Checked again after the dial: a cut, or its windows closing or turning off, while it dialled is never relayed.
             var verdict = c.CutLocked ? CutAnswer(c) : EgressDecision.Decide(c.Ask! with { OpenNow = 0 }, PolicyOfLocked(c), 1, NoInternalDestinations);
             if (verdict is not null)
             {
@@ -239,9 +241,9 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             if (_keys.TryGetValue(window.Key, out var state))
             {
                 state.Windows.Remove(window);
-                // The last window of the workspace cuts its connections, while this window still counts them, so its record says so.
-                if (state.Windows.Count == 0)
-                    foreach (var connection in state.Live) CutLocked(connection, EgressEnd.CommandEnded, cancel);
+                // A connection whose windows are now all closed is cut, while this window still counts it, so its record says so.
+                foreach (var connection in state.Live)
+                    if (connection.Windows.All(w => w == window || w.ClosedLocked)) CutLocked(connection, EgressEnd.CommandEnded, cancel);
             }
             record = window.CloseLocked();
             PruneLocked(window.Key);
@@ -292,17 +294,36 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         }
     }
 
+    /// <summary>Workspaces with a refusal counted in the last minute or still waiting to be logged (for the tests of the sweep).</summary>
+    internal int UnloggedKeys
+    {
+        get { lock (_gate) return _unlogged.Count; }
+    }
+
     private void CountUnwindowedLocked(string key, EgressRefusal why)
     {
+        var now = _time.GetUtcNow();
+        SweepUnloggedLocked(now);
         if (!_unlogged.TryGetValue(key, out var u)) _unlogged[key] = u = new Unlogged();
         u.Counts[why] = u.Counts.GetValueOrDefault(why) + 1;
-        var now = _time.GetUtcNow();
         if (u.LoggedAt is { } at && now - at < LogEvery) return;
         var total = u.Counts.Values.Sum();
         var verdicts = string.Join(", ", u.Counts.OrderBy(p => p.Key).Select(p => $"{p.Key} {p.Value}"));
         u.Counts.Clear();
         u.LoggedAt = now;
         _log.LogInformation("Egress {Workspace} refused {Count} connections with no command running: {Verdicts}", key, total, verdicts);
+    }
+
+    /// <summary>
+    /// At most once a minute, drops the workspaces whose counts were all logged a minute or more ago: such an entry limits nothing any more
+    /// (its next refusal is logged at once either way), and a scratch run's key is new for every run.
+    /// </summary>
+    private void SweepUnloggedLocked(DateTimeOffset now)
+    {
+        if (_unloggedSwept is { } at && now - at < LogEvery) return;
+        _unloggedSwept = now;
+        foreach (var (key, u) in _unlogged.ToList())
+            if (u.Counts.Count == 0 && u.LoggedAt is { } logged && now - logged >= LogEvery) _unlogged.Remove(key);
     }
 
     private void LogRecord(string key, EgressRecord record)
@@ -433,8 +454,8 @@ public sealed class EgressWindow : IDisposable
 /// One connection from a workspace, from before its decision until it ends. <see cref="Policy"/> is the policy of the windows it counts
 /// for that are still open, each field true only when it is true in every one of them, and null when none is open: the gate decides
 /// on it, and checks it again after the dial. <see cref="Cut"/> fires when the connection is cut, and <see cref="End"/> then says why.
-/// It stays live after the windows it was registered with close while another window of its key is open, and a
-/// <see cref="EgressWindows.CutOrg"/> for that window's org cuts it then too. The gate's own steps (<see cref="Admit"/>, <see cref="Open"/>
+/// It is cut when the last of the windows it was registered with closes, whatever other windows of its key are open, and a
+/// <see cref="EgressWindows.CutOrg"/> for its key's org cuts it too. The gate's own steps (<see cref="Admit"/>, <see cref="Open"/>
 /// or <see cref="Refuse"/>, <see cref="Moved"/>, <see cref="Ended"/>) are called by <see cref="EgressListener"/>, in that order; dispose it
 /// when the connection is gone.
 /// </summary>

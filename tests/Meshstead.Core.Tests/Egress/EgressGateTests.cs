@@ -90,7 +90,7 @@ public class EgressGateTests
         if (seeded is not null) gate.Resolver.Seed(host, IPAddress.Parse(seeded));
         using var window = await gate.OpenAsync();
 
-        using var asked = await gate.AskAsync(host);
+        using var asked = expected == "OK" ? await gate.SendAsync(EgressHarness.Preamble(EgressHarness.Person, host) + "ping\n") : await gate.AskAsync(host);
 
         asked.Answer.ShouldBe(expected);
         gate.Resolver.Lookups.ShouldBe(looksUp ? [host] : []);
@@ -99,8 +99,7 @@ public class EgressGateTests
             gate.Dial.Calls.ShouldBeEmpty();
             return;
         }
-        // The control: the tunnel carries bytes both ways.
-        await asked.Stream.WriteAsync("ping\n"u8.ToArray());
+        // The control: the tunnel carries bytes both ways, those written right behind the preamble included.
         (await EgressHarness.ReadLineAsync(asked.Stream)).ShouldBe("ping");
     }
 
@@ -112,7 +111,7 @@ public class EgressGateTests
     [InlineData("the right token (control)")]
     public async Task a_wrong_or_missing_egress_token_is_refused_with_no_answer(string row)
     {
-        await using var gate = await EgressHarness.StartAsync(o => o.PreambleSeconds = 1);
+        await using var gate = await EgressHarness.StartAsync(o => o.PreambleSeconds = row == "a line of 1,025 bytes" ? 30 : 1);
         using var window = await gate.OpenAsync();
         const string wrong = "wrong-token-9876543210-zyxwvutsrqpon";
         var start = $"{EgressWire.Version} {EgressHarness.Token} {EgressHarness.Person} CONNECT ";
@@ -120,11 +119,11 @@ public class EgressGateTests
         {
             "a wrong token" => EgressHarness.Preamble(EgressHarness.Person, "pypi.test", token: wrong),
             "an empty token field" => $"{EgressWire.Version}  {EgressHarness.Person} CONNECT pypi.test 443\n",
-            "a line of 1,025 bytes" => start + new string('a', 1025 - start.Length - " 443\n".Length) + " 443\n",
+            "a line of 1,025 bytes" => start + new string('a', 1024 - start.Length),
             "a line that does not end in time" => start + "pypi.test 443",
             _ => EgressHarness.Preamble(EgressHarness.Person, "pypi.test"),
         };
-        if (row == "a line of 1,025 bytes") Encoding.ASCII.GetByteCount(preamble).ShouldBe(1025);
+        if (row == "a line of 1,025 bytes") Encoding.ASCII.GetByteCount(preamble).ShouldBe(1024);
 
         using var asked = await gate.SendAsync(preamble);
 
@@ -134,9 +133,10 @@ public class EgressGateTests
             return;
         }
         asked.Answer.ShouldBeNull();
+        using (var again = await gate.SendAsync(preamble)) again.Answer.ShouldBeNull();
         gate.Resolver.Lookups.ShouldBeEmpty();
         (window.Record.Allowed, window.Record.Refused, window.Record.Rows.Count).ShouldBe((0, 0, 0));
-        gate.ListenerLog.Messages().ShouldBe(["Egress refused 1 connections whose preamble was not the sandbox's"]);
+        gate.ListenerLog.Messages().ShouldBe(["Egress refused 1 connections before a preamble was read: a bad line, a wrong token, or too many waiting"]);
         gate.EveryLoggedText().ShouldAllBe(t => !t.Contains(wrong) && !t.Contains(EgressHarness.Token));
     }
 
@@ -157,6 +157,7 @@ public class EgressGateTests
         await Eventually.TrueAsync(() => !gate.Dial.Calls.IsEmpty, "the dial started");
 
         if (row == "the switch goes off") gate.Windows.CutOrg(EgressHarness.Org);
+        using var other = row == "the last window closes" ? await gate.OpenAsync() : null;
         if (row == "the last window closes") window.Dispose();
         hold.SetResult();
 
@@ -174,6 +175,30 @@ public class EgressGateTests
             gate.Dial.Received.ShouldBe(0);
         }
         window.Dispose();
+    }
+
+    /// <summary>
+    /// Before any token is checked, at most so many connections are held while they send their preamble: one more is closed at once with no
+    /// answer, and a place is free again as soon as a waiting connection goes.
+    /// </summary>
+    [Fact]
+    public async Task connections_still_sending_their_preamble_are_capped_before_any_token_is_checked()
+    {
+        await using var gate = await EgressHarness.StartAsync(o => (o.MaxWaitingPreambles, o.PreambleSeconds) = (2, 30));
+        using var window = await gate.OpenAsync();
+        using var first = new System.Net.Sockets.TcpClient();
+        using var second = new System.Net.Sockets.TcpClient();
+        await first.ConnectAsync(gate.Endpoint);
+        await second.ConnectAsync(gate.Endpoint);
+        await Eventually.TrueAsync(() => gate.Listener.WaitingPreambles == 2, "both silent connections are waiting");
+
+        using (var over = await gate.AskAsync("pypi.test")) over.Answer.ShouldBeNull();
+        first.Dispose();
+        await Eventually.TrueAsync(() => gate.Listener.WaitingPreambles == 1, "the closed connection's place is free");
+        using var after = await gate.AskAsync("pypi.test");
+
+        after.Answer.ShouldBe("OK");
+        gate.ListenerLog.Messages().ShouldBe(["Egress refused 1 connections before a preamble was read: a bad line, a wrong token, or too many waiting"]);
     }
 
     [Fact]

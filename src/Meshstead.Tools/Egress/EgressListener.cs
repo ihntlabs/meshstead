@@ -24,7 +24,8 @@ public sealed class EgressDial(Func<IPEndPoint, CancellationToken, ValueTask<Str
 /// only over the compose <c>sandbox</c> network (the port is not published). For each connection the sandbox service opens:
 /// <list type="number">
 /// <item>it reads one preamble line, at most <see cref="EgressWire.MaxPreambleBytes"/> bytes within <see cref="EgressOptions.PreambleSeconds"/>,
-/// and the wire checks its token in fixed time and its key's shape; a wrong token or a bad line is closed with no answer, and counted;</item>
+/// with at most <see cref="EgressOptions.MaxWaitingPreambles"/> connections waiting at once, and the wire checks its token in fixed time and
+/// its key's shape; a wrong token, a bad line or one connection too many is closed with no answer, and counted;</item>
 /// <item>it registers the connection with its key's windows (the key of the socket it arrived on, which the service wrote), takes one
 /// attempt from the key's <see cref="AttemptCap"/>, and decides (<see cref="EgressDecision.Decide"/>) before anything is looked up;</item>
 /// <item>it dials through <see cref="GuardedConnector"/> with no allowed hosts, IPv4 only, and the <see cref="GuardFloor"/>, so the address
@@ -47,6 +48,10 @@ public sealed class EgressListener : BackgroundService
     private readonly ILogger<EgressListener> _log;
     private readonly object _unreadableGate = new();
     private int _unreadable;
+    private int _waiting;
+
+    /// <summary>Connections accepted and still sending their preamble (for the tests of the cap).</summary>
+    internal int WaitingPreambles => Volatile.Read(ref _waiting);
     private DateTimeOffset? _unreadableLoggedAt;
 
     public EgressListener(EgressWindows windows, IHostResolver resolver, GuardFloor floor, EgressDial dial, IOptions<EgressOptions> options,
@@ -94,7 +99,22 @@ public sealed class EgressListener : BackgroundService
         {
             socket.NoDelay = true;
             await using var client = new NetworkStream(socket, ownsSocket: true);
-            var line = await ReadPreambleAsync(client, stopping);
+            // Before any token is checked, only so many connections may be waiting on their preamble: one more is closed with no answer.
+            if (Interlocked.Increment(ref _waiting) > _options.MaxWaitingPreambles)
+            {
+                Interlocked.Decrement(ref _waiting);
+                CountUnreadable();
+                return;
+            }
+            byte[]? line;
+            try
+            {
+                line = await ReadPreambleAsync(client, stopping);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _waiting);
+            }
             if (line is null || !EgressWire.TryParsePreamble(line, _options.Token ?? "", out var preamble))
             {
                 CountUnreadable();
@@ -203,6 +223,6 @@ public sealed class EgressListener : BackgroundService
             _unreadable = 0;
             _unreadableLoggedAt = now;
         }
-        _log.LogInformation("Egress refused {Count} connections whose preamble was not the sandbox's", count);
+        _log.LogInformation("Egress refused {Count} connections before a preamble was read: a bad line, a wrong token, or too many waiting", count);
     }
 }

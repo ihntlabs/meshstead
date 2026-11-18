@@ -48,11 +48,15 @@ public class EgressWindowsTests
     {
         var policies = new Policies();
         var windows = new EgressWindows(policies);
-        // A connection of a command that has ended, while a later command of the same workspace runs.
+        // Two commands of one workspace: a tunnel decided under the first only, and one decided while both ran. The first command ends: its
+        // own tunnel ends with it, even though the workspace still runs a command; the other is still counted by the second, and live.
         var ended = await windows.OpenAsync(EgressHarness.Person, EgressHarness.Org, EgressHarness.Private, default);
-        var leftover = Opened(windows, EgressHarness.Person);
+        var ownTunnel = Opened(windows, EgressHarness.Person);
         var running = await windows.OpenAsync(EgressHarness.Person, EgressHarness.Org, EgressHarness.Private, default);
+        var leftover = Opened(windows, EgressHarness.Person);
         ended.Dispose();
+        ownTunnel.End.ShouldBe(EgressEnd.CommandEnded);
+        ended.Record.Rows.ShouldHaveSingleItem().Cut.ShouldBe(EgressEnd.CommandEnded);
         leftover.Cut.IsCancellationRequested.ShouldBeFalse();
         // A connection still dialling, and another workspace of the org whose window is still reading its policy.
         var dialling = windows.Register(EgressHarness.Person);
@@ -64,7 +68,8 @@ public class EgressWindowsTests
         using var elsewhere = await windows.OpenAsync(Third, EgressHarness.OtherOrg, EgressHarness.Private, default);
         var theirs = Opened(windows, Third);
 
-        // A cancellation callback that throws does not stop the cut part-way: the cut message's handler is not retried.
+        // A cancellation callback that throws does not stop the cut part-way: the cut message's handler is not retried. (Both connections
+        // are live, so neither callback runs before the cut.)
         leftover.Cut.Register(() => throw new InvalidOperationException("a callback that fails"));
         dialling.Cut.Register(() => throw new InvalidOperationException("a callback that fails"));
 
@@ -114,13 +119,17 @@ public class EgressWindowsTests
     public async Task a_window_whose_policy_or_secrets_cannot_be_read_has_no_network(string unread)
     {
         var policies = new Policies { Fails = unread == "the policy" ? new InvalidOperationException("blip") : null };
-        var windows = unread == "the policy" ? new EgressWindows(policies) : new EgressWindows(policies, [new FailingSecrets()]);
+        var log = new RecordingLogger<EgressWindows>();
+        var windows = unread == "the policy" ? new EgressWindows(policies, logger: log) : new EgressWindows(policies, [new FailingSecrets()], log);
 
         using var window = await windows.OpenAsync(EgressHarness.Person, EgressHarness.Org, EgressHarness.Private, default);
 
         window.Policy.ShouldBe(EgressPolicy.Off);
         Decided(windows, EgressHarness.Person).ShouldBe(EgressAnswer.No(EgressRefusal.NoCommand));
         window.Record.Rows.ShouldBeEmpty();
+        // Only that it failed is logged: the source's own words never are.
+        log.Messages($"Egress {EgressHarness.Person}:").ShouldBe([$"Egress {EgressHarness.Person}: the network policy could not be read (InvalidOperationException), so this command has no network"]);
+        log.Texts().ShouldAllBe(t => !t.Contains("blip"));
     }
 
     private sealed class FailingSecrets : Meshstead.Secrets.IKnownSecrets

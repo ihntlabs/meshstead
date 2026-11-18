@@ -86,11 +86,18 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var store = f.Host.DocumentStore();
         var (org, room) = await StoreAsync(store, row == "a shared room" ? RoomKind.Shared : RoomKind.Private,
-            networkOff: row == "an org whose admin turned network off", deleting: row == "a room being deleted");
+            deleting: row == "a room being deleted");
+        var source = f.Host.Services.GetRequiredService<IEgressPolicySource>();
+        if (row == "an org whose admin turned network off") (await source.ReadAsync(org, room, default)).OrgOn.ShouldBeTrue();
         await using (var s = store.LightweightSession())
         {
             if (row.StartsWith("an org stored before", StringComparison.Ordinal))
                 s.QueueSqlCommand($"update {store.Options.DatabaseSchemaName}.mt_doc_organization set data = data - 'WorkspaceNetworkOff' - 'workspaceNetworkOff' where id = ?", org.Value);
+            if (row == "an org whose admin turned network off" && await s.LoadAsync<Organization>(org.Value) is { } off)
+            {
+                off.WorkspaceNetworkOff = true;
+                s.Store(off);
+            }
             if (row == "a missing room") s.Delete<Room>(room.Value);
             if (row == "a missing org") s.Delete<Organization>(org.Value);
             if (row == "a room of another org" && await s.LoadAsync<Room>(room.Value) is { } moved)

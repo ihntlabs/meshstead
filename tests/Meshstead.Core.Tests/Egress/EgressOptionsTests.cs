@@ -17,6 +17,7 @@ public class EgressOptionsTests
     [InlineData("0 preamble seconds", "Meshstead:Egress:PreambleSeconds must be at least 1.")]
     [InlineData("0 attempts a second", "Meshstead:Egress:AttemptsPerSecond must be at least 1.")]
     [InlineData("a burst of 0", "Meshstead:Egress:AttemptBurst must be at least 1.")]
+    [InlineData("no waiting preambles", "Meshstead:Egress:MaxWaitingPreambles must be at least 1.")]
     [InlineData("a token of 31 characters", "Meshstead:Egress:Token must be at least 32 printable characters with no spaces, or unset.")]
     [InlineData("a token with a space", "Meshstead:Egress:Token must be at least 32 printable characters with no spaces, or unset.")]
     public void settings_the_gate_cannot_use_are_refused_naming_the_setting(string row, string? expected)
@@ -33,6 +34,7 @@ public class EgressOptionsTests
             case "0 preamble seconds": options.PreambleSeconds = 0; break;
             case "0 attempts a second": options.AttemptsPerSecond = 0; break;
             case "a burst of 0": options.AttemptBurst = 0; break;
+            case "no waiting preambles": options.MaxWaitingPreambles = 0; break;
             case "a token of 31 characters": options.Token = Short; break;
             case "a token with a space": options.Token = Short[..20] + " " + Short[20..]; break;
         }

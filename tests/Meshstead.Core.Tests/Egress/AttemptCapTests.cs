@@ -1,3 +1,4 @@
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 
 namespace Meshstead.Core.Tests.Egress;
@@ -27,5 +28,44 @@ public class AttemptCapTests
         gate.Resolver.Lookups.Count.ShouldBe(120);
         gate.Policies.Reads.ShouldBe(1);
         gate.Dial.Calls.ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// A scratch run's key is new for every run, so the per-workspace tables drop, once a minute, what limits nothing any more: a bucket
+    /// refilled to its burst, and a workspace whose refusals were all logged a minute ago. A drained bucket, and a workspace with a refusal
+    /// still waiting to be logged, are kept.
+    /// </summary>
+    [Fact]
+    public void per_workspace_entries_that_limit_nothing_any_more_are_dropped()
+    {
+        var time = new ManualTime();
+        var cap = new AttemptCap(perSecond: 1, burst: 100, time);
+        var windows = new EgressWindows(new Policies(), time: time);
+        var runs = Enumerable.Range(1, 3).Select(_ => WorkspaceKey.ForScratch(Guid.NewGuid())).ToList();
+        foreach (var key in runs)
+        {
+            cap.TryTake(key).ShouldBeTrue();
+            RefuseWithNoCommand(windows, key);
+        }
+        // A workspace that drained its bucket, and one whose second refusal is still waiting to be logged.
+        var busy = WorkspaceKey.ForScratch(Guid.NewGuid());
+        while (cap.TryTake(busy)) { }
+        RefuseWithNoCommand(windows, busy);
+        RefuseWithNoCommand(windows, busy);
+        (cap.Keys, windows.UnloggedKeys).ShouldBe((4, 4));
+
+        time.Advance(TimeSpan.FromSeconds(61));
+        var next = WorkspaceKey.ForScratch(Guid.NewGuid());
+        cap.TryTake(next).ShouldBeTrue();
+        RefuseWithNoCommand(windows, next);
+
+        // The busy bucket has 61 of its 100 back: still a limit, so kept; the runs' buckets are full again, and gone.
+        (cap.Keys, windows.UnloggedKeys).ShouldBe((2, 2));
+    }
+
+    private static void RefuseWithNoCommand(EgressWindows windows, string key)
+    {
+        using var c = windows.Register(key);
+        c.Admit(EgressKind.Connect, "pypi.test", 443, overRate: false, maxOpen: 64).ShouldBe(EgressAnswer.No(EgressRefusal.NoCommand));
     }
 }
