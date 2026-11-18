@@ -9,16 +9,14 @@ public class EgressDecisionTests
     private static readonly string Room = WorkspaceKey.ForRoom(Guid.Parse("0e000000-0000-0000-0000-000000000002"));
     private static readonly string Scratch = WorkspaceKey.ForScratch(Guid.Parse("05000000-0000-0000-0000-000000000003"));
 
-    private const string PrivateOn = "private, on";
-    private const string SharedOn = "shared, on";
-    private const string PrivateOff = "private, off";
+    private const string On = "on";
+    private const string Off = "off";
     private const string NoWindow = "no window";
 
     private static EgressPolicy? Window(string window) => window switch
     {
-        PrivateOn => new(OrgOn: true, PrivateRoom: true, RoomOn: false),
-        SharedOn => new(OrgOn: true, PrivateRoom: false, RoomOn: false),
-        PrivateOff => new(OrgOn: false, PrivateRoom: true, RoomOn: false),
+        On => new(OrgOn: true),
+        Off => new(OrgOn: false),
         _ => null,
     };
 
@@ -28,32 +26,33 @@ public class EgressDecisionTests
     private const int MaxOpen = 64;
 
     /// <summary>
-    /// One row per rule, each beside the control that differs only in what the rule reads. A scratch key, a room's key and a shared room are
-    /// refused whatever else holds; a name carrying a key and the attempt rate are judged before the switch, so a name carrying a key is
-    /// never kept under another verdict. The internal destinations set is empty in every row but the last four: there a listed host and
-    /// port passes the http and port rules and no other.
+    /// One row per rule, each beside the control that differs only in what the rule reads. A room's workspace is decided exactly as a
+    /// person's: let through when the org's switch is on, refused as off when it is off (one switch for private chats and shared rooms,
+    /// owner ruling 2026-11-18). A scratch key is refused whatever else holds; a name carrying a key and the attempt rate are judged before
+    /// the switch, so a name carrying a key is never kept under another verdict. The internal destinations set is empty in every row but the
+    /// last three: there a listed host and port passes the http and port rules and no other.
     /// </summary>
     public static TheoryData<string, string, string, EgressKind, int, bool, bool, int, bool, EgressRefusal?> Rows => new()
     {
-        { "allowed: a person's workspace in a private chat, network on (control)", Person, PrivateOn, EgressKind.Connect, 443, false, false, 0, None, null },
+        { "allowed: a person's workspace, network on (control)", Person, On, EgressKind.Connect, 443, false, false, 0, None, null },
+        { "allowed: a room's workspace, network on", Room, On, EgressKind.Connect, 443, false, false, 0, None, null },
         { "no command running", Person, NoWindow, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.NoCommand },
         { "no command running outranks a name carrying a key", Person, NoWindow, EgressKind.Connect, 443, true, true, 0, None, EgressRefusal.NoCommand },
-        { "a name carrying a key", Person, PrivateOn, EgressKind.Connect, 443, true, false, 0, None, EgressRefusal.CarriesKey },
-        { "a name carrying a key, with network off", Person, PrivateOff, EgressKind.Connect, 443, true, false, 0, None, EgressRefusal.CarriesKey },
-        { "over the attempt rate", Person, PrivateOn, EgressKind.Connect, 443, false, true, 0, None, EgressRefusal.TooFast },
-        { "workspace network off for the org", Person, PrivateOff, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },
-        { "a scratch run's workspace, network on", Scratch, PrivateOn, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },
-        { "a person's workspace serving a shared room", Person, SharedOn, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.SharedRoom },
-        { "a room's workspace, whatever its window says", Room, PrivateOn, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.SharedRoom },
-        { "plain http", Person, PrivateOn, EgressKind.Http, 80, false, false, 0, None, EgressRefusal.HttpNotOpen },
-        { "CONNECT to port 80", Person, PrivateOn, EgressKind.Connect, 80, false, false, 0, None, EgressRefusal.Port },
-        { "CONNECT to port 22", Person, PrivateOn, EgressKind.Connect, 22, false, false, 0, None, EgressRefusal.Port },
-        { "the 65th open connection", Person, PrivateOn, EgressKind.Connect, 443, false, false, 64, None, EgressRefusal.TooMany },
-        { "the 64th open connection (control)", Person, PrivateOn, EgressKind.Connect, 443, false, false, 63, None, null },
-        { "a listed internal destination on its own port", Person, PrivateOn, EgressKind.Connect, 8123, false, false, 0, Listed, null },
-        { "a listed internal destination with network off", Person, PrivateOff, EgressKind.Connect, 8123, false, false, 0, Listed, EgressRefusal.Off },
-        { "a listed internal destination in a shared room", Person, SharedOn, EgressKind.Connect, 8123, false, false, 0, Listed, EgressRefusal.SharedRoom },
-        { "a listed internal destination with 64 open", Person, PrivateOn, EgressKind.Connect, 8123, false, false, 64, Listed, EgressRefusal.TooMany },
+        { "a name carrying a key", Person, On, EgressKind.Connect, 443, true, false, 0, None, EgressRefusal.CarriesKey },
+        { "a name carrying a key, in a room's workspace with network off", Room, Off, EgressKind.Connect, 443, true, false, 0, None, EgressRefusal.CarriesKey },
+        { "over the attempt rate, a room's workspace", Room, On, EgressKind.Connect, 443, false, true, 0, None, EgressRefusal.TooFast },
+        { "workspace network off for the org", Person, Off, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },
+        { "workspace network off for the org, a room's workspace", Room, Off, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },
+        { "a scratch run's workspace, network on", Scratch, On, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },
+        { "plain http", Person, On, EgressKind.Http, 80, false, false, 0, None, EgressRefusal.HttpNotOpen },
+        { "plain http from a room's workspace", Room, On, EgressKind.Http, 80, false, false, 0, None, EgressRefusal.HttpNotOpen },
+        { "CONNECT to port 80", Person, On, EgressKind.Connect, 80, false, false, 0, None, EgressRefusal.Port },
+        { "CONNECT to port 22 from a room's workspace", Room, On, EgressKind.Connect, 22, false, false, 0, None, EgressRefusal.Port },
+        { "the 65th open connection of a room's workspace", Room, On, EgressKind.Connect, 443, false, false, 64, None, EgressRefusal.TooMany },
+        { "the 64th open connection of a room's workspace (control)", Room, On, EgressKind.Connect, 443, false, false, 63, None, null },
+        { "a listed internal destination on its own port", Person, On, EgressKind.Connect, 8123, false, false, 0, Listed, null },
+        { "a listed internal destination with network off", Person, Off, EgressKind.Connect, 8123, false, false, 0, Listed, EgressRefusal.Off },
+        { "a listed internal destination with 64 open", Person, On, EgressKind.Connect, 8123, false, false, 64, Listed, EgressRefusal.TooMany },
     };
 
     [Theory]

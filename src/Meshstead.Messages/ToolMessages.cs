@@ -41,8 +41,9 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// and "standing-rule"). A key with no mode, or a mode it doesn't know, is refused.
 /// <see cref="ReadOutside"/>: the turn's own steps hold a result marked from outside (<see cref="ToolExecuted.Outside"/>), or
 /// the prompt's history holds a job's message that is not the speaker's own instruction (an output post, a notice, or another
-/// person's trigger), so a skill write asks its speaker first (skills plan, Rulings 25 and 32) and a job is not made or changed (scheduling
-/// §3). An approved call's send has no step records: it says what the card carries (<see cref="ToolApprovalNeeded.ReadOutside"/>), and true
+/// person's trigger), so a skill write asks its speaker first outside their own private chat (skills plan, Rulings 25, 32 and 34) and a
+/// job waits on its card (scheduling §3). For <c>job_manage</c> it is also true when the chat has ever read outside content (the chat's mark,
+/// <c>ToolSends.ReadOutsideFor</c>). An approved call's send has no step records: it says what the card carries (<see cref="ToolApprovalNeeded.ReadOutside"/>), and true
 /// for a card from before that, the reading that fails closed. A message from before it existed reads it as false: not read.
 /// <see cref="MaxResultChars"/>: the most characters of this call's result the prompt may take, a share of the model's window
 /// (<c>ResultCap</c>); the tools module takes the smaller of it and its own cap, never the larger. Null (a message from before it

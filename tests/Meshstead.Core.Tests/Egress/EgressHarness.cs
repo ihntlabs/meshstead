@@ -38,6 +38,8 @@ internal sealed class EgressHarness : IAsyncDisposable
     public static readonly RoomId Shared = new(Guid.Parse("0e000000-0000-0000-0000-000000000002"));
     public static readonly string Person = WorkspaceKey.ForPerson(Guid.Parse("0a000000-0000-0000-0000-000000000001"), "helper");
     public static readonly string OtherPerson = WorkspaceKey.ForPerson(Guid.Parse("0a000000-0000-0000-0000-000000000002"), "helper");
+    /// <summary>The shared room's own workspace.</summary>
+    public static readonly string Room = WorkspaceKey.ForRoom(Shared.Value);
 
     private readonly TcpListener _server = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
@@ -158,7 +160,7 @@ internal sealed class Policies : IEgressPolicySource
 {
     private int _reads;
 
-    public EgressPolicy Policy { get; set; } = new(OrgOn: true, PrivateRoom: true, RoomOn: false);
+    public EgressPolicy Policy { get; set; } = new(OrgOn: true);
     public Dictionary<RoomId, EgressPolicy> ByRoom { get; } = [];
     public TaskCompletionSource? Hold { get; set; }
     /// <summary>When set, every read fails with it, as a database blip would.</summary>

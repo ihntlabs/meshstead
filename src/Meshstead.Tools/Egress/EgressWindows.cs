@@ -122,7 +122,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         if (_keys.TryGetValue(key, out var state) && state.Windows.Count == 0 && state.Live.Count == 0) _keys.Remove(key);
     }
 
-    /// <summary>The AND of the connection's windows still open, each field true only when it is true in every one; null when none is.</summary>
+    /// <summary>The AND of the connection's windows still open, on only when every one is on; null when none is open.</summary>
     private static EgressPolicy? PolicyOfLocked(EgressConnection c)
     {
         EgressPolicy? and = null;
@@ -130,7 +130,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         {
             if (w.ClosedLocked) continue;
             var p = w.PolicyLocked;
-            and = and is null ? p : new EgressPolicy(and.OrgOn && p.OrgOn, and.PrivateRoom && p.PrivateRoom, and.RoomOn && p.RoomOn);
+            and = and is null ? p : new EgressPolicy(and.OrgOn && p.OrgOn);
         }
         return and;
     }

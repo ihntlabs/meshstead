@@ -87,11 +87,16 @@ create/update refusal (scheduling §3), and is set by a job's `job_check` step.
 2. **Other people's words in a send. Decided (Jeff's floor for others' privacy).** In a shared room, chat yolo covers
    the composed-address card (`TurnKey == WebFetchTool.ComposedTurnKey`, and later every send key) only when the
    turn's audience is the holder alone. Otherwise it asks. This does not touch jobs or a private chat.
+   **Owner ruling 2026-11-18 (rooms network):** the floor governs `web_fetch` and send tools only. With workspace network on, a
+   terminal command in a shared room can send other people's words anywhere with no card, as in a Hermes group; a "for this
+   reply" card for networked commands was proposed and dropped on purpose.
 3. **Secrets** (a held secret or key shape in a message or address is refused in any mode), and **no `TurnKey`** (§2).
 4. **The hardline danger rules. Decided (Jeff, keep).** `MayYolo` compares the card's `TurnKey` with three shared
    constants: `danger:delete-all`, `danger:pipe-to-shell` and `danger:fork-bomb`. Fable's case for dropping them (no
    sandbox network today, an undo point every turn) may not last: sandbox network is under consideration, and an undo
    point can't reach a remote effect. A person's own standing rule may still cover them (`CommandRun.cs:120`).
+   **Kept (rooms-network, 2026-11-18); deletion proposed in branch `feat/rooms-network-pipe-deletion`**, which would leave two constants. It reverses
+   the "keep" above, so it is merged only if the owner confirms it.
 5. **Listening turns, a switched-off or unreadable `YoloAllowed`, and `JobsPaused`** for jobs.
 
 ## 4. Chat yolo

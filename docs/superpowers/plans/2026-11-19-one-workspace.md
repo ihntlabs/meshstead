@@ -28,18 +28,31 @@ through the core's guard; the floors stay invisible.
    root, bypasses nothing.
 
 **Coordinator rulings on the review (2026-11-18, under the owner's delegated rules), applied here:**
-- **Capabilities follow the key (review S1, "Q3").** Only a person's own workspace (key `p-`) gets sudo and default-on
-  network in milestone 1. A shared room's workspace (`r-`) and a scheduled check's scratch (`s-`) keep today's flags: uid 10001,
-  no capabilities, read-only root, `no-new-privileges`. Root in a shared workspace would let one person's agent plant code
+- **Capabilities follow the key (review S1, "Q3").** Only a person's own workspace (key `p-`) gets sudo in milestone 1. A
+  shared room's workspace (`r-`) and a scheduled check's scratch (`s-`) keep today's flags: uid 10001, no capabilities, read-only
+  root, `no-new-privileges`. Network is the org switch's for `p-` and `r-` alike (the rooms-network ruling above); `s-` never has it. Root in a shared workspace would let one person's agent plant code
   outside `/workspace` for the next person's command, which voids E1-6's planted-profile floor between people.
 - **sudo-root is accepted for milestone 1** on the single-owner install (review "Q1"); the README says plainly that container
   root is the sandbox account on the host. `--userns=nomap` is a plan of its own, not this milestone.
 - **`KILL` is a seventh capability** and the killer runs as `0:0` (M2).
 - **The sandbox's attempt cap stays** (M3); the byte-ceiling cut stays.
-- **The `curl … | sh` card is dropped in private workspaces only** (review "Q2"), in E1-7; it stays in shared rooms. No other
-  terminal rule changes in this milestone.
+- **The `curl … | sh` card is dropped in private workspaces only** (review "Q2"), in E1-7; it stays in shared rooms. Deleting it
+  everywhere is proposed in branch `feat/rooms-network-pipe-deletion`, awaiting the owner (it is a hardline rule). No other terminal rule changes in this milestone.
 - **Memory:** 2 GB per container by default, helpers keep today's limits, and a total cap as a recommended host step (M7, "Q4").
 - **W3 (the replay) is the first to cut, not W4** (M8).
+
+**Owner ruling (Jeff, 2026-11-18, rooms network; branch `feat/rooms-network`), applied here:** "Hermes is the guiding star": a
+shared room has the reach of a private chat, and shared rooms must not be crippled. So a **shared room's workspace (`r-`) has
+network through the egress guard, without sudo, under the same org switch** that governs private chats, and so does a person's
+workspace serving a shared room (an audience of one). The gate's `SharedRoom` refusal is deleted and E1 Task 13 (the room switch,
+its acknowledgement and route) is deleted. Sudo stays a person's own workspace's alone, and a room's workspace keeps the read-only system root: a floor between people
+for system paths only, unchanged. The room's files and settings, `$HOME` included, are shared by everyone in it, so a
+setting one member's agent leaves there (`~/.gitconfig` `core.fsmonitor`, `~/.npmrc` `script-shell`, `pip.conf`, `~/.curlrc`)
+is honoured by the next member's command (the rooms-network review probed it on real Podman); accepted under this ruling. The `pipe-to-shell` card is **kept** as it was (it asks in a room's
+workspace, not in a person's own): it is one of the three hardline rules of approval modes §3 item 4 ("Decided (Jeff, keep)").
+Deleting it (with no sudo in a room the pipe can only touch the shared volume) is proposed in branch `feat/rooms-network-pipe-deletion`, awaiting the owner. No card, rule or mark is added for a networked command after outside content in a
+shared room (the owner dropped the "for this reply" card). Where the text below says shared rooms have no network, this ruling
+replaces it.
 
 **The guardrail test** (owner, 2026-11-17, in every brief and review): can the owner recover from the worst case (undo,
 backups, audit)? Then don't gate it, log at most. Does the harm land on another person or a secret? Then a deterministic,
@@ -47,11 +60,12 @@ invisible floor is justified. A gate that fails both is a handicap: drop it. Pri
 
 ## Scope
 
-**Milestone 1 is:** a person's own workspace (`p-` keys) used from their private chat, with network on, the one image, the
+**Milestone 1 is:** a person's own workspace (`p-` keys) used from their private chat, with network on (and, by the rooms-network
+ruling, a shared room's workspace with network and no sudo), the one image, the
 private profile with sudo, the package list and its replay, idle stop, the org switch (default on), the prompt, and the proof
 (an automated end-to-end test plus a live smoke and the H5 load check on a throwaway stack).
 
-**Milestone 1 is not:** network or sudo in shared rooms (E1 Task 13 and a later ruling), plain HTTP and other ports (E1 Task 12;
+**Milestone 1 is not:** sudo in shared rooms (a floor, not a deferral), plain HTTP and other ports (E1 Task 12;
 apt is moved to https instead), the footer (E1 Task 14), the invisible-character strip (E1 Task 15), the outside-content signal
 from commands (Cut 4), internal destinations for workspaces, declared servers and previews, per-workspace quotas (the
 multi-team tier's quota helper), restic undo, `--userns=nomap` (its own plan). None of these blocks a person using milestone 1.
@@ -196,7 +210,7 @@ Laptop facts are marked "laptop Podman 4.9.3; confirmed on APPSVR2 by the spike"
     service writes (`hosts`, `hostname` at their `/etc` paths, and an empty file at `/run/.containerenv`), in place of the
     engine's writable ones on the runtime tmpfs (Risk 2; proved by W2, Step 0 R3; `.containerenv` added after W2's review).
   - **Shared** (`r-`): E1-6's workspace profile as planned there: today's flags (10001, no capabilities, read-only root,
-    `no-new-privileges`), the egress folder mount, network decided by the room (off in milestone 1).
+    `no-new-privileges`), the egress folder mount, network under the org switch (the rooms-network ruling).
   - **Sealed** (`s-`, scheduled checks): today's flags and no mount, as E1-6 says.
 - **One image** (W1) for all three: toolchains, `sudo` and its sudoers file, apt over https through `127.0.0.1:3128`,
   `policy-rc.d`, the dpkg hook and the replay script, the forwarder. In a shared or sealed container, `sudo` refuses because
@@ -225,7 +239,7 @@ As the E1 plan's (branches, foreground commands on APPSVR2, tests first), with t
   - Fix a weak test by tightening its assertion or deleting it; prefer one table-driven theory. Every PR reports named-test
     counts before and after.
   - **Bobcat specs** (`docs/testing.md`) for every new Web test that states a rule: E1-8's switch, E1-7's private-chat card
-    rule, W6's shared-room refusal. Sandbox and Core tests stay plain xUnit.
+    rule, the shared-room network spec (rooms-network). Sandbox and Core tests stay plain xUnit.
 - **No real network in automated tests** (E1's fakes: the strict resolver, loopback upstreams with a test CA). No loopback Debian
   archive is built: apt through the proxy is pinned by W1's file test and proved by L1. Only L1 reaches the internet, on a
   throwaway stack, with the owner's go.
@@ -610,17 +624,18 @@ sandbox user first (README step), W1's image included; every container is replac
 ### E1-7 [Opus]: A command's window, its Network line, and the private-chat card rule (as E1 Task 7, with one cut, one addition)
 
 As E1 Task 7, after E1-3a.
-- **Cut 4:** commands do **not** set `ToolResult.FromOutside` in milestone 1. Network is open only in private chats, where an
-  outside-content mark leads only to cards for the owner's own skills and jobs. The cost, recorded: a page fetched with `curl`
+- **Cut 4:** commands do **not** set `ToolResult.FromOutside` in milestone 1. The cost, recorded: a page fetched with `curl`
   can drive a skill or job save with no card where `web_fetch` cannot, and a skill saved that way can be used in a shared room
-  later. E1's Risk 3 names the mark as its mitigation and is edited. The signal returns with E1 Task 13. Deleted:
+  later. E1's Risk 3 names the mark as its mitigation and is edited. **Rooms-network ruling:** shared rooms' commands have network
+  too, and the cut stands there as well (the owner dropped the "for this reply" card; E1 Task 13, which was to bring the signal
+  back, is deleted). So in a shared room a page fetched by a command does not mark the reply either. Deleted:
   `an_allowed_connection_reaches_the_stored_step_as_outside`, `a_turn_that_curled_a_page_gets_the_skill_save_gate`,
   `a_turn_whose_command_reached_the_internet_cannot_save_a_job`.
 - **Addition (review "Q2"):** `CommandRun.Need` skips the `pipe-to-shell` danger when the workspace's scope is a person (three
   lines). The rule does not match `| sudo sh`, `bash <(curl …)` or `sh -c "$(curl …)"`, and `npm install` runs lifecycle scripts
-  from the network uncarded, so in a person's own workspace it stops nothing; it stays in shared rooms. One Bobcat spec:
-  `curl_piped_to_a_shell_runs_without_a_card_in_a_private_chat_and_asks_in_a_shared_room`. Mutation: skip by tool rather than
-  scope → the shared-room half red.
+  from the network uncarded, so in a person's own workspace it stops nothing; it stays in shared rooms. (Rooms-network: kept. In
+  a room's workspace, with no sudo, the pipe can only touch the shared volume; deleting the rule there too is proposed in branch
+  `feat/rooms-network-pipe-deletion`, awaiting the owner, since it is a hardline rule of approval modes §3 item 4.)
 - **Kept:** the window opens and closes however the command ends (S), the Network line right after the exit line, before the undo note and the output (S; revised from "always last" by the E1-7 review, F1), `python3 -P`.
 
 ---
@@ -657,8 +672,9 @@ button; no acknowledgement checkbox, no passkey. Tests: four (`shows_on_by_defau
 After W1 and W2; useful only with E1-6 and E1-7.
 
 **Behaviour:**
-- The core sets `RunRequest.Network = true` when the command's window opened with the policy on (org on, private room). Nothing
-  else ever replays: file tools, zips, exports, fingerprints, shared-room turns and a switched-off org create containers without it.
+- The core sets `RunRequest.Network = true` when the command's window opened with the policy on (the org switch). Nothing
+  else ever replays: file tools, zips, exports, fingerprints, `r-` and `s-` workspaces (no sudo, no list to replay) and a switched-off
+  org create containers without it.
 - When a run has `Network` and the private container has no stamp `/var/lib/meshstead/replayed` and a non-empty list, the
   sandbox runs, before the command, one exec **as `10001:10001`**: `sudo -n /usr/local/libexec/meshstead/replay-packages`, bounded
   to 180 s or what is left of the request. Until a replay succeeds, every later command with network tries again; a container
@@ -711,6 +727,12 @@ and the agent's `CommandSeconds` up to 630 s for a first `dotnet restore` or a l
 `npm install -g` work as typed (the image's config files, R6; pip only for packages without data files, so Jupyter's need a venv under
 `/workspace` or `sudo pip install`), that a venv is still the better habit for a project, and, only if
 W2's sysctl trial fails (R2), that dev servers use ports 1024 and up. One cache miss. Deploys with E1-7.
+**Rooms-network (for W5's next round):** the block and the README must also say that a shared room's workspace has the internet
+through the same proxy, under the same admin switch, with no sudo and a read-only system; and what installs there (proved on
+APPSVR2's Podman, `RoomWorkspaceInstallTests` and the rooms-network report): a venv under `/workspace` with its `pip install`, a
+project's `npm install` into its `node_modules`, and `npm install -g` (its prefix is under `/workspace`) work; a plain
+`pip install` fails (read-only system), and `pip install --user` exits 0 but what it installs cannot be imported
+(`PYTHONNOUSERSITE=1`), so in a shared room the prompt says to use a venv.
 
 ---
 
@@ -722,9 +744,10 @@ under a test CA).
 A command's window is the real gate's: `CommandRun` takes `EgressWindows` directly (E1-7 deleted its temporary window seam once E1-3
 landed), so the end-to-end host needs no extra registration for commands to open and close real windows.
 
-**Rows (three):**
+**Rows (two; the shared-room row is replaced, rooms-network):**
 - **(S)** `a_private_workspace_can_pip_install_through_the_guard`. Control: the switch off → refused, and the line says why.
-- **(S)** `a_shared_room_cannot_reach_the_internet_even_through_a_persons_workspace` (a `p-` key, a shared room), a Bobcat spec.
+- (rooms-network: replaced) a shared room's reach is pinned by `SharedRoomNetworkSpecs` (the room's own workspace and a
+  person's workspace serving a one-person room, under the org switch); W6 needs no shared-room row.
 - `a_dev_server_started_in_one_command_answers_in_the_next` (`python3 -m http.server 8000 &`, then `curl -s localhost:8000`;
   `NO_PROXY` keeps it local).
 
@@ -733,8 +756,7 @@ landed), so the end-to-end host needs no extra registration for commands to open
 `HttpNotOpen` row), `a_raw_socket_still_gets_enetunreach` (W2's theory), `a_planted_struct_py_does_not_shadow_in_execute_code` (E1-7
 pins the `-P` argv; the behaviour is Python's). No apt row and no loopback Debian archive (L1 proves apt).
 
-Mutations: leave the forwarder out → the pip row red; read the policy on → the control red; key the room rule on `r-` → the
-shared-room spec red.
+Mutations: leave the forwarder out → the pip row red; read the policy on → the control red.
 
 ---
 
@@ -763,13 +785,13 @@ install), gated by `MESHSTEAD_TEST_NETWORK=1`. Script and report in the PR:
 | 4 Sockets, parser, compose, host step | **needed**, as planned | Both attempt caps kept |
 | 5 Forwarder | **needed** | Built; rebase and the security review redone |
 | 6 Workspace profile and seal | **needed** | Three sets by key (W2) |
-| 7 Windows and Network line | **needed** | Cut: `FromOutside` from commands; added: the private-chat pipe-to-shell rule |
+| 7 Windows and Network line | **needed** | Cut: `FromOutside` from commands; added: the private-chat pipe-to-shell rule (rooms-network: kept; its deletion is proposed in `feat/rooms-network-pipe-deletion`) |
 | 8 Org switch | **needed**, inverted | Default on; plain on/off; audit rows; may follow the first deploy by a day |
 | 9 Admin card | wanted, off the critical path | |
 | 10 Prompt head | folded into W5 | |
 | 11a Milestone test | folded into W6 (three rows) | |
 | 12 Plain HTTP, ports | **deferred** | apt moved to https (W1) |
-| 13 Room switch | **deferred** | Shared rooms stay off, and keep today's flags |
+| 13 Room switch | **deleted** (rooms-network) | Shared rooms have network under the org switch, and keep today's flags (no sudo) |
 | 14 Footer | **deferred** | The model has the Network line |
 | 15 Invisible characters | **deferred** | |
 | 16 Real registries | folded into L1 | |
@@ -854,12 +876,14 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
 
 1. **Container user `0:0`, commands as 10001** for private keys. The agent holds no capability until `sudo`; DP0 showed that a 10001
    container with added capabilities would give them to every agent process instead.
-2. **Capabilities follow the key**: `p-` private; `r-` and `s-` today's flags (the coordinator's "Q3" ruling).
+2. **Capabilities follow the key**: `p-` private; `r-` and `s-` today's flags (the coordinator's "Q3" ruling). Network does not
+   follow the key: the org switch governs `p-` and `r-` (rooms-network).
 3. **apt over https** through an apt proxy file in the image: E1 Task 12 is not needed.
 4. **Byte ceilings cut; both attempt caps kept.**
-5. **No outside-content signal from commands** until shared rooms can have network (Cut 4).
-6. **`pipe-to-shell` asks only in shared rooms.** The other nine terminal rules are unchanged in this milestone (the review's
-   table marks five as candidates to loosen later, with L1's transcript in hand).
+5. **No outside-content signal from commands** (Cut 4), in shared rooms too now that they have network (rooms-network).
+6. **`pipe-to-shell` asks only in shared rooms** (kept by rooms-network; a hardline rule; its deletion is proposed in
+   `feat/rooms-network-pipe-deletion`, awaiting the owner). The other nine terminal rules are unchanged
+   in this milestone (the review's table marks five as candidates to loosen later, with L1's transcript in hand).
 7. **`KILL` is the seventh capability**; the killers run as `0:0` (the spike reproduced the hole on 5.7: a killer needs both).
 8. **The engine's writable `/etc` files are replaced by read-only binds** of fixed files the service writes. The spike proved the
    `hosts` bind (the engine leaves the path alone; root gets `EROFS`); W2 proved `hostname`; there is no `resolv.conf` bind (it is not
@@ -878,8 +902,9 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
     deep review's (3a)). A `p-` workspace serving a shared-room command (an audience of one) while a private chat's tunnel is open keeps
     that tunnel; only new connections are refused (the AND of the windows). Never closed in milestone 1: the workspace's files already
     carry data between a person's chats, so a cut would buy nothing over that channel, would kill the owner's own download, and would need
-    new copy. What is closed: a tunnel never outlives the commands it was decided under (E1-3, review finding 1). Revisit only if rooms
-    that share a key with private chats get network.
+    new copy. What is closed: a tunnel never outlives the commands it was decided under (E1-3, review finding 1). Rooms-network: a
+    shared-room command is no longer narrower (both are on under the org switch), so only an org switched off or a room gone narrows a
+    window now.
 15. **The held secrets are read once per command window, with the policy** (Decided, coordinator, 2026-11-18, from the E1-3 deep review's
     (3b)). A refusal then costs no database read. A secret saved while a command runs is checked from the next window opened anywhere; the
     residue is at most one log line and one Network line for that command, and a command that already holds the secret could send it in a
@@ -954,8 +979,8 @@ changed in place (W2's list) are not counted twice.
 - **Q1. A total memory cap.** Default: the 2 GB per-container default plus the recommended slice `MemoryMax=20G` as a host step at
   the next deploy. Or: no slice cap for now, and keep the per-container default as the only bound.
 
-(The earlier questions are answered: sudo accepted for milestone 1, `curl | sh` dropped in private workspaces, shared rooms keep
-today's flags, nomap a plan of its own.)
+(The earlier questions are answered: sudo accepted for milestone 1, `curl | sh` dropped in private workspaces (and kept in
+shared rooms; deleting it there is proposed, awaiting the owner), shared rooms keep today's flags and get network under the org switch, nomap a plan of its own.)
 
 ## Contradictions with other documents (with rulings)
 
@@ -965,13 +990,13 @@ today's flags, nomap a plan of its own.)
 | 2 | The agent can be root (private keys) | Dev design owner decision 1, the spike's first lesson, recon C6.1; and the dev design's non-goal "arbitrary root for the agent: editing `/etc`, installing a local `.deb`" | This plan |
 | 3 | Scratch and shared keys | Revision 1 gave them the one flag set; dev design "sealed scratch profile unchanged" | Resolved: they keep today's flags (the "Q3" ruling) |
 | 4 | The replay reads the agent's list | Dev design anti-goal "agent-writable state that a privileged step later trusts" | This plan: names only, the agent's own container, the agent's own privilege (`sudo -n` as 10001), counts only |
-| 5 | Commands set no `FromOutside` | E1 Task 7's binding point; slice 2's plan ("E1 supplies the signal"); E1's Risk 3 | This plan for milestone 1, with the cost recorded; returns with Task 13 |
+| 5 | Commands set no `FromOutside` | E1 Task 7's binding point; slice 2's plan ("E1 supplies the signal"); E1's Risk 3 | This plan for milestone 1, with the cost recorded; Task 13 is deleted (rooms-network), so it does not return with it |
 | 6 | Byte ceilings cut | E1 Task 3 | This plan. The sandbox's attempt cap: **E1 wins**, kept |
 | 7 | The forwarder runs as container root in private containers | E1 Task 5 runs it as 10001 | This plan; nothing depends on its uid |
 | 8 | Recon, its review and the D1 plan superseded | Those documents; recon `:882`'s spec edits still not made | This plan. One docs PR after acceptance edits the dev design and the undo spec |
 | 9 | The prompt head changes in W5 | Egress §4 ("You can't install system packages") | This plan |
 | 10 | Internal destinations unused by workspaces | The HA-first plan's list | This plan (E1 rev 3's own position) |
-| 11 | `pipe-to-shell` dropped in private workspaces | Approval modes §3.4 ("hardline … keep"), egress §4 (`:231`), the reach audit's 3.2 (KEEP) | This plan (the coordinator's "Q2" ruling); kept in shared rooms |
+| 11 | `pipe-to-shell` dropped in private workspaces | Approval modes §3 item 4 ("The hardline danger rules. Decided (Jeff, keep)": `danger:pipe-to-shell` is one of the three hardline constants), egress §4 (`:231`), the reach audit's 3.2 (KEEP) | This plan (the coordinator's "Q2" ruling); kept in shared rooms. Deleting it everywhere would reverse a "Decided (Jeff, keep)" line, so it is proposed in branch `feat/rooms-network-pipe-deletion` and awaits the owner |
 | 12 | Two attempt caps | Revision 1 cut one; E1's binding point and Decided 10 rest on both | E1 wins (M3) |
 | 13 | `SealProfile { Sealed, Shared, Private }`, fourteen variables, one security option for `p-` | E1 Task 6's two profiles, twelve variables, exactly two options | This plan; E1-6's three rows change as W2 lists |
 | 14 | An undo's restore discards every root-layer change since the container was made | The undo spec (an undo restores one turn's files) | This plan; the README, the prompt and the undo spec say "only `/workspace` is kept" |
