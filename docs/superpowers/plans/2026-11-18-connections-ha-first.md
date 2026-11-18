@@ -6,7 +6,11 @@
 > prompt for those tasks. Every brief also carries the guardrail test (below) and: "If this brief disagrees with the code, or a test it
 > asks for could not fail on its bug, stop and report; don't work around it."
 
-**Revision 1**, read on `origin/dev` **2d1d174** (2026-11-17). Docs only: nothing was built or run for this plan.
+**Revision 2**, read on `origin/dev` **2d1d174** (2026-11-17; `832da3b` since adds only the remove-guests plan). Docs only: nothing
+was built or run for this plan. Revision 2 applies three sets of facts from Jeff (relayed by the coordinator): (1) his Home
+Assistant is on his LAN, so internal destinations are part of the first milestone; (2) the plugin **and** a starter skill, each
+for its own job; (3) Hermes's Home Assistant plugin: our tool names follow it, and its two floors (blocked code-running domains,
+an entity allow/deny list) join ours.
 
 **Why (Jeff, 2026-11-17):** "I asked Hermes (Jules) if she could 'Connect to my google home speak and say something funny.' She has
 HomeAssistant access so... in about a minute, she did. That's the beauty of the product." Meshstead must do that.
@@ -31,10 +35,18 @@ The core reaches exactly the recorded `host:port` on the LAN and nothing else pr
 - **One transport.** The singleton connection handler's `ConnectCallback` reads the request's approved destination (set by the
   signing handler, only for an origin `ConnectionAccess` found listed) and lets exactly that `host:port` through the private-address
   check, never through the floor. Connections are not reused, so every request's connect is checked.
-- **The Home Assistant plugin** (`Meshstead.Plugins.HomeAssistant`, references only `Meshstead.Abstractions`): connection kind
-  `home_assistant` (base URL + long-lived access token) and three tools, `ha_states`, `ha_services`, `ha_call_service`, over HA's
-  REST API. No card for ordinary services. The first use of each **sensitive service domain** asks on the existing card (Target
-  `Person(speaker)`, `StandingKey` per origin and domain), and "Always allow" quiets it.
+- **The Home Assistant plugin** (`Meshstead.Plugins.HomeAssistant`, references only `Meshstead.Abstractions`, the first in-box
+  plugin, in the shape release-1 gives mail; no loader or settings page yet, but loader-ready: everything it brings is in its
+  `IMeshsteadPlugin`): connection kind `home_assistant` (base URL + long-lived access token) and four tools named as Hermes
+  names them, `ha_list_entities`, `ha_get_state`, `ha_list_services`, `ha_call_service`, over HA's REST API. It holds what only
+  code can: the token handling (through the core), and three deterministic guards. (a) **Blocked domains** that run code on the
+  HA host or make requests it chooses are refused outright. (b) A per-connection **entity allow/deny list**, a plain setting
+  the owner edits on My connections (deny `lock.*` and locks are out of reach). (c) **Sensitive** calls (locks, alarms, garage
+  and door covers) ask on the existing card the first time, and "Always allow" quiets them. Everything else runs with no card.
+- **The starter skill `home-assistant`** (know-how in markdown, no code, never a secret): how to find a speaker and make it talk
+  (`tts.speak` with a TTS entity and a `media_player`), how to discover what the house has, and a section the agent fills in
+  with the house's own entity names as it learns them. It ships in the image as a bundled skill (skills plan Task 12's loader,
+  built here as K1), and the agent's refinements fork it into the conversation's room, as any bundled skill.
 - **Job runs may use connections**: a turn initiated by the owner's own job (in the owner's private room, owner as its whole
   audience) passes the connection rule, as a person's turn does.
 
@@ -47,6 +59,17 @@ The core reaches exactly the recorded `host:port` on the LAN and nothing else pr
   six floors).
 - `docs/superpowers/plans/2026-11-16-connections-release-1.md` ("release-1"), merged as a document and unbuilt.
 - `.superpowers/sdd/reach-audit/audit.md` ("audit"), §10, §11 and "Home Assistant path".
+- **Hermes's Home Assistant plugin** (`https://hermes-agent.nousresearch.com/docs/plugins/homeassistant`, read 2026-11-17): tools
+  `ha_list_entities` (`domain`, `area`, `name`, `entity_ids`, `max`), `ha_get_state`, `ha_list_services`, `ha_call_service`
+  (domain, service, `entity_id`, `data`; names `^[a-z][a-z0-9_]*$`); `HASS_TOKEN`, `HASS_URL`; a blocklist of `shell_command`,
+  `command_line`, `python_script`, `pyscript`, `hassio`, `rest_command` ("Home Assistant has no service-level access control, so
+  this blocklist is the only guard"); `HASS_ENTITY_ALLOWLIST` / `HASS_ENTITY_DENYLIST` (deny wins; area, device, floor and label
+  targets and `entity_id: all` refused when a list is set; a call naming no entity refused except `notify.*` and
+  `persistent_notification.*`). **The page has no lock-specific default** (`lock.*` appears only as an example denylist value);
+  Jeff's Hermes VM was unreachable, so his actual Hermes config is not verified.
+- **Home Assistant's MCP server** (`https://www.home-assistant.io/integrations/mcp_server/`, read 2026-11-17): main URL `/api/mcp`
+  (and per-set URLs such as `/api/mcp/assist`); OAuth 2.0 with PKCE; the "Device control" set reaches only the entities exposed
+  to voice assistants. The current page mentions neither a long-lived token nor the older `/mcp_server/sse` path (not verified).
 - `docs/superpowers/specs/2026-11-16-sandbox-egress-design.md` ("egress") and `docs/superpowers/plans/2026-11-18-egress-e1.md`
   ("E1"), for the connector floor only.
 - The connector floor itself: E1 Task 1, **on local branch `feat/egress-1` (6471c3f), reviewed once, not merged, no PR**:
@@ -54,12 +77,13 @@ The core reaches exactly the recorded `host:port` on the LAN and nothing else pr
 - Project memory: `feedback-web-access-not-paranoid` (the guardrail test and the BOUNDARY paragraph), `feedback-avoid-overengineering`,
   `feedback-human-is-accountable`, `project-agents-need-real-reach`, `project-memory-adapter-shape`, `feedback-idiomatic-before-iterating`.
 
-**The guardrail test (every brief and every review):** (1) can the owner recover from the worst case (undo, backups, audit trail)? If
+**Jeff's working rule: "Guardrails are fine. Handicapping is not."** (2026-11-17.) **The guardrail test that applies it (every
+brief and every review):** (1) can the owner recover from the worst case (undo, backups, audit trail)? If
 yes, do not gate it; log at most. (2) Does the harm land on another person or a secret? If yes, a deterministic, invisible floor is
 justified. A gate failing both is a handicap: drop it or make it a default-open dial. Reviewers also flag gates that do nothing.
 Privacy scoping and tags between people stay, whatever this test says about friction (BOUNDARY).
 
-## Decided (taken before this plan; not re-litigated)
+## Decided (taken before this plan; not re-litigated; cited as "Taken n")
 
 1. **Home Assistant first, Fastmail second**, on the same core. The Fastmail kind, its token shape and the mail tools (release-1 2b's
    Fastmail half, 7, 8) move to Milestone F.
@@ -71,20 +95,36 @@ Privacy scoping and tags between people stay, whatever this test says about fric
 3. **A connection's client is bound to recorded origins.** `http` is allowed only for an internal destination; credentials go only
    to the recorded origin; the connect card adds the destination when the origin is internal.
 4. **The Home Assistant plugin:** kind with base URL + long-lived access token (masked field on the `ask_for_secret` card); tools
-   `ha_states`, `ha_services`, `ha_call_service`; no card for ordinary services; a card on the first use of each sensitive domain,
+   ~~`ha_states`, `ha_services`, `ha_call_service`~~ (revision 2: the Hermes names, Taken 9); no card for ordinary services; a card on the first use of each sensitive domain,
    quieted by "Always allow"; an owner's own job runs may use it.
 5. **The platform-prompt line** "Plugins and scheduled tasks don't exist yet…" (`PlatformPrompt.cs:130` on 2d1d174) is fixed by a
    separate small change already under way. This plan depends on it landing before the milestone deploy; it does not edit it.
 6. **Floors that stay:** secrets never in queries, URLs, logs or transcripts; tokens never in the workspace environment or the
    model's context; held secrets scrubbed from arguments, results and model inputs; privacy and tag scoping between people.
+7. **Jeff's Home Assistant is on his LAN** (a private address such as `10.0.0.x:8123`). Internal destinations (D1) are on the
+   first milestone's critical path, not droppable.
+8. **Plugin and skill, both** (Jeff): the plugin is the connection kind, the typed tools, the host-side token handling and the
+   deterministic guards; the skill is know-how the agent writes and refines. A bundled starter skill ships with the plugin.
+9. **Hermes alignment:** the tool names `ha_list_entities`, `ha_get_state`, `ha_list_services`, `ha_call_service`, and Hermes's two
+   floors (blocked domains; entity allow/deny list) beside our first-use card.
+10. **HA's MCP server is later**, and this plan must not box it out (see "Later tasks").
 
 ## Decided in this plan (defaults; the owner can override)
 
-1. **Sensitive domains** (a card on first use, "Always allow" per domain): `lock`, `alarm_control_panel`, `cover`, `valve`,
-   `homeassistant` (its `turn_on`/`turn_off` reach any entity, and `stop`/`restart` the server) and `hassio` (host shutdown, backup
-   restore). Everything else (lights, media players, `tts`, notify, climate, scripts, scenes) runs with no card. *Why:* physical or
-   hard to undo, so "ask once"; the rest is recoverable by the owner (guardrail test 1). *Accepted gap:* a script, scene or
-   automation can reach a lock indirectly; the card is a seatbelt against accidents, not an adversary boundary.
+1. **Sensitive calls ask once** (a card on first use, "Always allow" per domain; revision 2). A call is sensitive when it would act
+   on a lock, an alarm panel, or a garage, door or gate cover:
+   - its service domain is `lock` or `alarm_control_panel`; or any entity it names is in one of those domains (so
+     `homeassistant.turn_off` on `lock.front` asks too, keyed `lock`);
+   - its service domain is `cover`, or it names a `cover.*` entity, and any named cover's `device_class` (read with one state
+     read before the card) is `garage`, `door` or `gate`, or the class can't be read, or the call names no entity (an area
+     target): keyed `cover`. Blinds and shades run with no card;
+   - plan defaults Jeff can drop: `valve` (a water main is physical) and `homeassistant.stop` / `homeassistant.restart` (the HA
+     server stays down until someone restarts it).
+
+   Everything else (lights, media players, `tts`, notify, climate, scripts, scenes) runs with no card. *Why:* physical or hard
+   to undo, so "ask once"; the rest the owner can recover from (guardrail test 1). *Accepted gap:* a script, scene or automation
+   can reach a lock indirectly; the card is a seatbelt against accidents, not an adversary boundary. The entity deny list
+   (Decided 10) is the owner's hard "never".
 2. **An entry pins the addresses its host resolved to when it was allowed** (egress §2: "a listed name must resolve only to the
    addresses recorded at approval"). A literal IP pins itself. A name whose answer changes is refused until reconnected. The audit
    (§11) proposed re-resolving to any private address; the spec's pin is kept because it is already written and stricter for a
@@ -97,10 +137,39 @@ Privacy scoping and tags between people stay, whatever this test says about fric
    and the card stays, as release-1's `ConnectionRaceException` does.
 6. **`OwnPorts` unset fails closed:** the host machine is then not listable at any port, and when `HostAddresses` is also unset, a
    port in the default own-port set (the published web port, 8091, and 22) is refused on every private address.
-7. **`ha_states` brings outside content** (`BringsOutsideContent: true`): media titles, calendar text and weather come from outside the
-   org. `ha_services` and `ha_call_service` (whose answer is entity ids and states only) do not.
+7. **`ha_list_entities` and `ha_get_state` bring outside content** (`BringsOutsideContent: true`): media titles, calendar text and
+   weather come from outside the org. `ha_list_services` and `ha_call_service` (whose answer is entity ids and states only) do not.
 8. **The connection transport does not pool connections** (`PooledConnectionLifetime = TimeSpan.Zero`; T4 verifies it stops reuse, or
    sends `Connection: close`). HA calls are few, and a reused socket would skip the per-request destination check.
+9. **Blocked domains: refused outright, no card, every time** (a deterministic floor that costs the owner nothing in chat; Hermes's
+   list plus two of this plan's). Each runs code on the HA host, makes a request whose target the call can shape, or bypasses the
+   entity list:
+   - `shell_command` (shell commands on the HA host), `command_line` (commands behind sensors and switches), `python_script`
+     (Python on the HA host), `pyscript` (the custom scripting integration), `hassio` (add-on control, add-on stdin, host
+     shutdown and reboot), `rest_command` (HTTP requests from the HA server: its URL and payload are templates that call data
+     can fill, an SSRF path into the LAN; HA's `rest_command` page, read 2026-11-17): Hermes's six;
+   - `downloader` (`downloader.download_file` fetches a URL onto the HA host) and `conversation` (`conversation.process` hands a
+     sentence to Assist, which acts on entities by name and so steps around the entity list and the first-use card): this plan's
+     additions, from HA's integration pages. *Cost:* the agent can't restart add-ons, run Assist sentences or download files
+     through HA; it has direct tools for what Assist does.
+   - The refusal is a fixed sentence (Copy). The list is a constant in the plugin, pinned by a test.
+10. **The entity allow/deny list is a per-connection setting**, plain lists the owner edits on My connections (no card, no audit:
+    it only narrows). Empty means unrestricted. A pattern is an exact entity id or a glob with `*` (`lock.*`, `*garage*`). **Deny
+    wins**; with an allow list, nothing outside it is listed, read or called. When either list is set (Hermes's rule): every
+    entity a call names is checked (`entity_id`, `data.entity_id`, `data.target.entity_id`, any `*_entity_id` or `*_entity_ids`
+    key, `entities`, `snapshot_entities`); an `area_id`, `device_id`, `floor_id` or `label_id` target, and `entity_id: all`, are
+    refused (HA resolves them server-side, so they can't be checked); a call that names no entity is refused, except `notify.*`
+    and `persistent_notification.*`; `script.<name>` is checked as the entity `script.<name>`. `ha_list_entities` hides denied
+    entities; `ha_get_state` refuses them. The kind declares the setting; the core stores it on the `Connection` and hands it to
+    the plugin, so the core still knows nothing of Home Assistant.
+11. **The starter skill ships through skills plan Task 12's bundled loader (the stopgap), not the skills catalog.** Task 12 is not on
+    `origin/dev` (only `IBundledSkills` and `NoBundledSkills`, registered at `Program.cs:111`, exist). K1 builds it as that task
+    describes, adds `skills/bundled/home-assistant/SKILL.md`, flips `the_shipped_folder_is_empty` to "the shipped folder holds exactly
+    `home-assistant`", and restores the write path's bundled branch (skills plan Ruling 31: "the plan that ships the first bundled
+    skill restores the write's bundled branch"), so the agent's edits fork the skill into the room. *Cost:* one Sonnet task of about
+    half a day plus an Opus review, beside the critical path. The catalog (skills design's first follow-on) is larger: a source,
+    an index, install and update; it is not needed to ship one skill. When a plugin loader exists, the folder moves into the
+    plugin and the plugin declares it.
 
 ## Global Constraints
 
@@ -146,11 +215,12 @@ Privacy scoping and tags between people stay, whatever this test says about fric
   message type. New stored enum `DestinationAuditKind { Allowed, Removed }`, members only appended. `MessageNameTests` unchanged.
 - **Pinned counts, relative to what `origin/dev` pins when each branch is cut** (88 routes in `WireSurfaceTests.cs:135` and 55 in
   `NotBodyTests.EndpointCount`, `NotBodyTests.cs:109`, at 2d1d174):
-  - routes: T5 **+1** (`POST …/approvals/{turnId}/{callId}/secret`), T7 **+2** (`GET /api/me/connections`,
-    `DELETE /api/me/connections/{connectionId}`), N1 **+2** (`GET /api/admin/network`, `DELETE /api/admin/network/{destinationId}`):
-    **+5**, so 93 if nothing else lands first;
-  - endpoints with a `LoadAsync`: T5 **+1** (`SubmitSecret`), T7 **+1** (`RemoveConnection`, which may only read `Connection` through
-    `ConnectionStore`), N1 **+0** (`[Entity]` and a query): **+2**, so 57;
+  - routes: T5 **+1** (`POST …/approvals/{turnId}/{callId}/secret`), T7 **+3** (`GET /api/me/connections`,
+    `DELETE /api/me/connections/{connectionId}`, `PUT /api/me/connections/{connectionId}/settings`), N1 **+2**
+    (`GET /api/admin/network`, `DELETE /api/admin/network/{destinationId}`): **+6**, so 94 if nothing else lands first;
+  - endpoints with a `LoadAsync`: T5 **+1** (`SubmitSecret`), T7 **+2** (`RemoveConnection` and `PutConnectionSettings`, which may
+    only read `Connection` through `ConnectionStore`), N1 **+0** (`[Entity]` and a query): **+3**, so 58;
+  - K1 adds no route.
   - every new route gets its rows in `WireSurfaceTests`, `EndpointAuthorizationTests` and `CallerMiddlewareTests`.
 - **Copy** is verbatim from the Copy table; a task may not invent a sentence without adding it there. Neutral words (org, room,
   person, admin, owner), never "household", no personal names in code, tests or copy.
@@ -172,6 +242,7 @@ Privacy scoping and tags between people stay, whatever this test says about fric
 | T7 Web: secret card with address, My connections | Sonnet | **Opus deep, scoped to `SecretCard.vue`'s value handling**; Opus for the rest |
 | H1 HA tools | Sonnet, thinking high | Opus (re-runs the sensitive-card and binding mutations) |
 | N1 Admin → Network | Sonnet (web half a Pi candidate) | Opus |
+| K1 Bundled loader and the starter skill | Sonnet | Opus (the write path's bundled branch; the skill text read for secrets and for prompt it shouldn't carry) |
 
 Every review re-runs the task's named mutations and has a "what can be deleted" pass. Deep reviews read the diff against the floors
 and re-run every **(S)** row. Green CI is not review (there is no CI; tests run on APPSVR2).
@@ -192,7 +263,8 @@ T5     T3, T4, D1                after T4
 H1     T3, T4, R12               after T4   (beside T5, T7)
 T7     T5                        after T5
 N1     D1                        after D1   (beside everything after it)
-Milestone H: T1-T7, D1, R12, H1 (N1 recommended), P1 deployed  -> live check (H1 Step 6)
+K1     -                         now        (bundled loader, write branch, starter skill; beside everything)
+Milestone H: T1-T7, D1, R12, H1, K1 (N1 recommended), P1 deployed  -> live check (H1 Step 6)
 Critical path: T1 -> T2 -> T4 -> T5 -> T7, with P0 -> D1 finishing before T4.
 ```
 
@@ -202,6 +274,7 @@ Critical path: T1 -> T2 -> T4 -> T5 -> T7, with P0 -> D1 finishing before T4.
 - **Stream D (after T2):** T6, beside T4 and T5. It must merge before the milestone deploy (the paste check and result scrub exist
   before a real token is connected: release-1 R7).
 - **Stream E (after T4 and R12):** H1, beside T5 and T7.
+- **Stream F (starts now):** K1. Its skill names the four tools this plan fixes, so it needs no code from H1.
 - **Shared files** (merge in the order above; a parallel task rebases on the one that merged first):
   - `src/Meshstead.Tools/ToolsServices.cs`: T2 (store, `ConnectionSecrets`, `SecretKey`), T3 (`AddMeshsteadPlugin`), D1
     (`InternalDestinations`, floor options), T4 (`IConnectionAccess`, transport).
@@ -220,15 +293,15 @@ Critical path: T1 -> T2 -> T4 -> T5 -> T7, with P0 -> D1 finishing before T4.
 
 ## Milestones and the earliest date
 
-- **Milestone H: "speak on the Google Home via Home Assistant"** = P0, P1, T1, T2, T3, D1, R12, T4, T6, T5, T7, H1 (N1 recommended)
+- **Milestone H: "speak on the Google Home via Home Assistant"** = P0, P1, T1, T2, T3, D1, R12, T4, T6, T5, T7, H1, K1 (N1 recommended)
   merged and deployed, then the live check (H1 Step 6).
   - **Earliest: 2026-11-22**, counting build and review only: five serial days on stream A (T1 on 11-18; T2 and T3 on 11-19; T4 on
-    11-20; T5 on 11-21; T7 on 11-22), with D1, R12, T6, H1 and N1 finishing beside them, each task passing its review after at most one
+    11-20; T5 on 11-21; T7 on 11-22), with D1, R12, T6, H1, K1 and N1 finishing beside them (H1 is larger in revision 2, with its three guards, and still
+    fits beside T5 and T7), each task passing its review after at most one
     fix round, and P0 merging on 11-18. This matches the pace on `dev` (PRs #51 to #96 merged over 2026-11-16 and 11-17).
   - **Realistic: 2026-11-24**: deep reviews on T1, T4 and T5 have needed a second round before.
   - Not counted: Jeff's deploy, `keys.sh init`, making the HA token, and his waiting time.
-  - **If HA has a public https address** (question 1): D1 and the destination halves of T4 and T5 drop out, and the earliest date is
-    about one day sooner.
+  - Jeff's Home Assistant is on his LAN (Taken 7), so D1 and the destination halves of T4 and T5 stay in.
 - **Milestone F: Fastmail** (after H): F1 (the Fastmail kind and its `fmu1-` shape), F2 (release-1 Task 7, reading), F3 (release-1
   Task 8, sending, and its live check). Release-1's Milestones A to C, renamed F-A to F-C.
 - **Milestone D: internal destinations for `web_fetch`** (after H): D2, `ask_to_reach` and `web_fetch` on the list, `AllowHosts` removed.
@@ -245,7 +318,7 @@ check APPSVR2's `AllowHosts` first. `MESHSTEAD_HOST_ADDRESSES` must be set on AP
 ### P1 (prerequisite, separate): the platform-prompt line
 
 The fix to "Plugins and scheduled tasks don't exist yet…" (`PlatformPrompt.cs:130`) is under way separately. It must be deployed with
-or before Milestone H: otherwise the model is told plugins don't exist while it holds three HA tools.
+or before Milestone H: otherwise the model is told plugins don't exist while it holds four HA tools.
 
 ---
 
@@ -270,6 +343,12 @@ changed → doesn't open".
 **Interfaces (deltas):**
 - `IConnectionKind` gains `string? AddressLabel` and `string? AddressHelp`. Null on both means a catalog kind (`Hosts` non-empty);
   non-null on both means an address kind (`Hosts` empty). T3's startup check enforces it.
+- **Connection settings (revision 2, Decided 10):** `IConnectionKind` gains `IReadOnlyList<ConnectionSetting> Settings` (empty for
+  Fastmail), with `sealed record ConnectionSetting(string Key, string Label, string Help, int MaxItems, int MaxItemLength)`: each is
+  a list of short strings the owner edits. `Connection` gains `Dictionary<string, List<string>> Settings` (an unknown key is dropped
+  on save; not bound into the associated data: it holds no secret and only narrows). `ConnectionUse` gains
+  `IReadOnlyDictionary<string, IReadOnlyList<string>> Settings` (T4 fills it). `ConnectionStore.SaveSettingsAsync(org, owner,
+  connectionId, settings, ct)` (false when not the owner's). Reconnecting the same kind keeps the previous connection's settings.
 - `readonly record struct Origin(string Scheme, string Host, int Port)` with
   `static bool TryParse(string? text, out Origin origin)`: an absolute URI; scheme `http` or `https`; no user-info; path empty or `/`;
   no query or fragment; host through `GuardedConnector.NormaliseHost`; the port explicit or the scheme's default; at most 2,048
@@ -286,7 +365,10 @@ changed → doesn't open".
 - In 2a's `an_edited_record_does_not_open`: the row "an origin's port changed by raw SQL" **(S)**.
 - 2a's other tests, with origins in place of hosts.
 
-**Mutations added:** accept a path → the `/api` row red; drop the port from `ToString()` → the edited-origin row red **(S)**.
+- `settings_are_kept_on_reconnect_and_unknown_keys_dropped`; `settings_are_the_owners_alone` (another person's id → false, unchanged).
+
+**Mutations added:** accept a path → the `/api` row red; drop the port from `ToString()` → the edited-origin row red **(S)**; start a
+reconnect with empty settings → the reconnect row red (a deny list silently lost).
 
 Commit `feat(connections): the connection record, bound to its origins, and its encrypted store`.
 
@@ -309,7 +391,11 @@ move to F1.
 **Interfaces:**
 - `HomeAssistantPlugin : IMeshsteadPlugin`: `Id "home_assistant"`, `Tools` empty until H1, `ConnectionKinds [typeof(HomeAssistantKind)]`.
 - `HomeAssistantKind : IConnectionKind`: `Id "home_assistant"`, `DisplayName "Home Assistant"`, `SecretLabel "Long-lived access
-  token"`, `SecretHelp`, `HelpUrl`, `AddressLabel`, `AddressHelp` (Copy), `Hosts []`, `Auth Bearer`.
+  token"`, `SecretHelp`, `HelpUrl`, `AddressLabel`, `AddressHelp` (Copy), `Hosts []`, `Auth Bearer`, and `Settings`
+  `[entity_allow, entity_deny]` (labels and help in Copy; at most 200 patterns of 255 characters each).
+- **Loader-ready:** everything the plugin brings is listed in `HomeAssistantPlugin` (`Tools`, `ConnectionKinds`); the core names
+  it only in `Program.cs`'s one `AddMeshsteadPlugin(new HomeAssistantPlugin())`. The starter skill's folder (K1) is the one thing
+  outside the plugin until a plugin loader can carry a plugin's skills.
   `CheckAsync(http)` (the client has `BaseAddress` = the origin): GET `api/`: 401/403 → Problem (token); a 200 whose JSON has no
   `"message": "API running."` → Problem (not HA); other failure → Problem (unreachable). Then GET `api/config`: `Account` =
   `location_name`, flattened (controls, newlines, bidi and zero-width removed) and cut to 100, or `Home Assistant` when absent.
@@ -427,7 +513,7 @@ fake `IHostResolver` and a recording `dial`).
   - **The destination rule:** for each recorded origin, `InternalDestinations.FindAsync(org, host, port)`. Found → the origin's
     request mark is `ApprovedDestination(Host, Port, Addresses)`. Not found and the origin is `http` → the refusal "no longer allowed"
     (Copy). Not found and `https` → no mark (public rules).
-  - For an address kind, `Http.BaseAddress` is the origin.
+  - For an address kind, `Http.BaseAddress` is the origin. `ConnectionUse.Settings` is the connection's settings.
 - `SigningHandler(secret, origins, marks)`: refuses before the transport unless scheme, normalised host and port equal one recorded
   origin, there is no user-info, and no `Authorization` is set; `http` only for an origin with a mark. Sets
   `request.Options[ConnectionTransport.Destination]` to that origin's mark (or nothing), then `Bearer`; clears it in `finally`
@@ -533,6 +619,13 @@ Needs T5. **Brief: release-1 Task 5**, with these deltas.
 - The server-rendered block for an address kind: `Meshstead stores it encrypted. {agent} never sees it. It is only ever sent to the
   address you give.` and, beneath it, the LAN line (Copy).
 - My connections row: `{DisplayName} · {account} · {origin}` (catalog kinds: their hosts, as release-1). Empty copy changes (Copy).
+- **Connection settings (Decided 10):** `GET /api/me/connections` rows gain `settings: [{ key, label, help, values }]` from the kind's
+  declaration. `PUT /api/me/connections/{connectionId}/settings` (`[EmptyResponse]`, body `{ key: [values] }`): `LoadAsync` through
+  `ConnectionStore` (another person's → 404 `ProblemDetails`); `Validate` → 400 for an undeclared key or a list over its limits;
+  then `SaveSettingsAsync`. The row's "Settings" opens one textarea per setting, one pattern per line, with its help line. No card
+  and no audit row: a setting only narrows what the owner's own agent may do.
+- Tests added (settings): **(S)** `only_the_owner_edits_a_connections_settings` (another member → 404, unchanged; control → 204);
+  `an_undeclared_key_or_too_many_patterns_is_refused`; web `the_settings_textarea_saves_one_pattern_per_line`.
 - Tests added: `the_address_field_shows_only_for_an_address_kind`; `submit_sends_the_address_and_the_value_then_clears_the_value`;
   `plain_http_shows_its_line`; `a_403_shows_the_admin_sentence`. Server: `my_connections_lists_the_origin`.
 - Mutations added: send the address only → the submit row red; keep the token after submit → release-1's clear row red; show the address
@@ -542,66 +635,95 @@ Commit `feat(connections): My connections, and the secret card in the chat with 
 
 ---
 
-### Task H1 [Sonnet, thinking high]: The Home Assistant tools
+### Task H1 [Sonnet, thinking high]: The Home Assistant tools and their three guards
 
-Needs T4 and R12 (and T3's project). **Files:** create `src/Meshstead.Plugins.HomeAssistant/{HaStatesTool,HaServicesTool,HaCallServiceTool,
-HaArgs,SensitiveDomains,HaCard}.cs`; modify `HomeAssistantPlugin.cs`, `HaApi.cs`, `FakeHa.cs` (a scripted HA: `api/states`, one entity,
-`api/services`, a service call that records its body). Test `tests/Meshstead.Web.Tests/HomeAssistant/{HaToolsTests,HaCardTests}.cs`.
+Needs T4 and R12 (and T3's project). **Files:** create `src/Meshstead.Plugins.HomeAssistant/{HaListEntitiesTool,HaGetStateTool,
+HaListServicesTool,HaCallServiceTool,HaArgs,HaGuards,HaCard}.cs`; modify `HomeAssistantPlugin.cs`, `HaApi.cs`, `FakeHa.cs` (a scripted
+HA: `api/states`, one entity with attributes, `api/services`, a service call that records its body). Test
+`tests/Meshstead.Web.Tests/HomeAssistant/{HaToolsTests,HaGuardTests,HaCardTests}.cs`; pure `HaGuards` rows in the same project.
 
-**Interfaces** (all three: `additionalProperties: false`; no account, owner, person, connection, address or URL property; `HaArgs`
-validates in code: declared properties only, types, ranges, names `^[a-z0-9_]{1,64}$` for a domain or service and
-`^[a-z0-9_]+\.[a-z0-9_]+$` for an entity id; failures `ToolResult.Fail` or `ApprovalNeed.Fails` with the Copy sentence; results
-`Visibility.Of(Scope.Person(ctx.Speaker))`; no connection → `use.Refusal`; 401 → the reconnect sentence; other failures → the
-unreachable sentence, never the response body):
-- `ha_states` (`Read`, 30 s, `BringsOutsideContent: true`, `ProvidesAddresses: false`) —
-  `{entity_id?: string, domain?: string, search?: string, limit?: integer 1..500 (default 200)}`. With `entity_id`: GET
-  `api/states/{entity_id}`: `{entity_id} · {state} · {friendly_name}` and its attributes as JSON, cut at 4,000 characters; 404 → the
-  no-entity sentence. Otherwise GET `api/states`, filtered in the plugin by domain prefix and by `search` (case-insensitive, in the id
-  or friendly name), sorted by id: one line each, `{entity_id} · {state} · {friendly_name}`, then `{n} more` past `limit`.
-- `ha_services` (`Read`, 30 s) — `{domain?: string}`. GET `api/services`. Without a domain: one line per domain, `{domain}: {services,
-  ", "}`. With one: per service `{domain}.{service}: {description}` and `fields: {name (required)}, …`, cut at 8,000 characters.
-- `ha_call_service` (`Write`, 30 s; claimed once per call, so a redelivered call runs once) —
-  `{domain: string, service: string, data?: object (at most 16,000 characters as JSON), return_response?: boolean}`. POST
-  `api/services/{domain}/{service}` (with `?return_response` when asked) and `data` as the body (or `{}`). Answer:
-  `Called {domain}.{service}. Changed: {entity_id → state, ", "}` (or `Nothing reported a change.`); with `return_response`, the JSON
-  response, cut at 8,000. 400 → `Home Assistant refused {domain}.{service}: {its message, flattened, cut at 300}.`; 404 → the
-  no-service sentence.
-  - **`ApprovalNeededAsync`:** `domain ∉ SensitiveDomains.All` → null (no card). Otherwise
-    `new ApprovalNeed(HaCard.Reason(account, origin, domain, service, data), Scope.Person(ctx.Speaker)) { StandingKey =
-    HaCard.StandingKey(origin, domain), StandingLabel = HaCard.StandingLabel(origin, domain) }`, **no `TurnKey`**. The account and
-    origin come from `ForSpeakerAsync` (no connection → `Fails(use.Refusal)`). R12 binds the key, so a card made under one HA origin is
-    refused after a reconnect to another.
-- `static class SensitiveDomains { All = ["alarm_control_panel", "cover", "hassio", "homeassistant", "lock", "valve"] }` (Decided 1).
-- `static class HaCard` (pure): `Reason` → `Use {domain}.{service} on your Home Assistant ({account}, {origin}) with:` then the data as
-  indented JSON, whole (or `(no data)`); `StandingKey` → `ha-domain:{origin}|{domain}`; `StandingLabel` → `Use {domain} services on your
-  Home Assistant at {origin} without asking first`.
+**Interfaces.** All four tools: names as Hermes names them (Taken 9); `additionalProperties: false`; no account, owner, person,
+connection, address, URL or host property. `HaArgs` validates in code: declared properties only, types, ranges; a domain or service
+`^[a-z][a-z0-9_]{0,63}$`; an entity id `^[a-z][a-z0-9_]*\.[a-z0-9_]+$`. Failures are `ToolResult.Fail` or `ApprovalNeed.Fails` with
+the Copy sentence. Results are `Visibility.Of(Scope.Person(ctx.Speaker))`. No connection → `use.Refusal`; 401 → the reconnect
+sentence; other failures → the unreachable sentence, never the response body.
+- `ha_list_entities` (`Read`, 30 s, `BringsOutsideContent: true`, `ProvidesAddresses: false`) — `{domain?: string, name?: string,
+  entity_ids?: string[] (1..100; an exact list that supersedes the other filters), max?: integer 1..500 (default 200)}`. GET
+  `api/states`, then in the plugin: the entity list's filter (denied hidden; with an allow list, only allowed), then `domain`
+  (prefix `{domain}.`) and `name` (case-insensitive, in the id or `friendly_name`), sorted by id: `{entity_id} · {state} ·
+  {friendly_name}` per line, then `{n} more` past `max`. Hermes's `area` filter is left out: the REST states list carries no area
+  (it would need the websocket or template API).
+- `ha_get_state` (`Read`, 30 s, `BringsOutsideContent: true`) — `{entity_id: string}`. A denied or not-allowed id → the entity-list
+  refusal, no request. GET `api/states/{entity_id}`: `{entity_id} · {state} · {friendly_name}`, `last_changed`, and the attributes
+  as JSON, cut at 4,000 characters; 404 → the no-entity sentence.
+- `ha_list_services` (`Read`, 30 s) — `{domain?: string}`. GET `api/services`, with the blocked domains left out of the list.
+  Without a domain: one line per domain, `{domain}: {services, ", "}`. With one: per service `{domain}.{service}: {description}` and
+  `fields: {name (required)}, …`, cut at 8,000 characters.
+- `ha_call_service` (`Write`, 30 s; claimed once per call, so a redelivered call runs once) — `{domain: string, service: string,
+  entity_id?: string | string[], data?: object (at most 16,000 characters as JSON), return_response?: boolean}`. A given `entity_id`
+  is merged into the body as `entity_id` (an `entity_id` in both places → the takes-sentence). POST
+  `api/services/{domain}/{service}` (with `?return_response` when asked). Answer: `Called {domain}.{service}. Changed: {entity_id →
+  state, ", "}` (or `Nothing reported a change.`); with `return_response`, the JSON response, cut at 8,000. 400 → `Home Assistant
+  refused {domain}.{service}: {its message, flattened, cut at 300}.`; 404 → the no-service sentence.
+- **`HaGuards` (pure, the three guards; each refusal is decided before any card and any request):**
+  1. `Blocked(domain)`: true for `shell_command`, `command_line`, `python_script`, `pyscript`, `hassio`, `rest_command`, `downloader`,
+     `conversation` (Decided 9). Refused with the blocked sentence in `ApprovalNeededAsync` (`Fails`) and again in `InvokeAsync`.
+  2. `EntityCheck(call, allow, deny)` (Decided 10): the named entities (`entity_id` argument, `data.entity_id`,
+     `data.target.entity_id`, any `*_entity_id`/`*_entity_ids` key at the top of `data` or `data.target`, `entities`,
+     `snapshot_entities`; `script.{service}` for the `script` domain), and, when either list is set, the three refusals (an area,
+     device, floor or label target, or `all`; no entity named, except `notify` and `persistent_notification`; any denied, or outside
+     the allow list). A pattern is an exact id or a glob where `*` matches any run of characters (no other wildcard). Deny wins.
+  3. `Sensitive(call, coverClasses)` (Decided 1): returns the standing domain (`lock`, `alarm_control_panel`, `cover`, `valve`,
+     `homeassistant`) or null. For a cover, `ApprovalNeededAsync` first reads each named `cover.*` entity's state (`device_class`);
+     `garage`, `door`, `gate`, unknown, unreadable or no named entity → `cover`; otherwise null.
+- **`ApprovalNeededAsync`:** order is arguments → blocked → entity list → sensitive. Not sensitive → null (no card). Sensitive →
+  `new ApprovalNeed(HaCard.Reason(account, origin, domain, service, body), Scope.Person(ctx.Speaker)) { StandingKey =
+  HaCard.StandingKey(origin, standingDomain), StandingLabel = HaCard.StandingLabel(origin, standingDomain) }`, **no `TurnKey`**. The
+  account, origin and settings come from `ForSpeakerAsync` (no connection → `Fails(use.Refusal)`). R12 binds the key, so a card made
+  under one HA origin is refused after a reconnect to another. `InvokeAsync` re-runs guards 1 and 2 on what it sends (a setting
+  changed while a card waited applies).
+- `static class HaCard` (pure): `Reason` → `Use {domain}.{service} on your Home Assistant ({account}, {origin}) with:` then the body as
+  indented JSON, whole (or `(no data)`); `StandingKey` → `ha-domain:{origin}|{standingDomain}`; `StandingLabel` → `Use {standingDomain}
+  services on your Home Assistant at {origin} without asking first`.
 - Descriptions (Copy).
 
-**Tests (Given/When/Then; through a turn with `FakeChatClient` and FakeHa):**
-- **(S)** `an_ordinary_service_runs_without_a_card` (Given an HA connection; When the model calls `ha_call_service` with `tts.speak`
-  and `{"entity_id": "tts.google_en_com", "media_player_entity_id": "media_player.kitchen", "message": "…"}`; Then no
+**Tests (Given/When/Then; Bobcat specs where docs/testing.md has landed, through a turn with `FakeChatClient` and FakeHa):**
+- **(S)** `an_ordinary_service_runs_without_a_card` (Given an HA connection; When the model calls `ha_call_service` with `tts.speak`,
+  `entity_id` `tts.google_en_com` and data `{"media_player_entity_id": "media_player.kitchen", "message": "…"}`; Then no
   `ApprovalRequested`, FakeHa received exactly that POST body, the answer names what changed).
+- **(S)** theory `a_blocked_domain_is_refused_with_no_card_and_no_request` (the eight; Always-allow rules and yolo seeded for the
+  speaker change nothing). Control: `light.turn_on` is sent. `blocked_domains_are_left_out_of_the_services_list`.
+- **(S)** theory `the_entity_list_decides_before_anything_is_sent` (deny `lock.*`: `lock.unlock` on `lock.front` refused with no card,
+  `homeassistant.turn_off` on `lock.front` refused, a `tts.speak` whose `media_player_entity_id` is denied refused; allow
+  `light.*,media_player.*,tts.*`: `switch.heater` refused, `tts.speak` to the kitchen sent; with any list: an `area_id` target,
+  `entity_id: all` and a call naming no entity refused, `notify.mobile` sent; deny wins over allow). Control: no lists → all sent.
+- `listing_and_reading_honour_the_entity_list` (denied entities absent from `ha_list_entities`; `ha_get_state` refuses one).
 - **(S)** `the_first_lock_call_asks_and_always_allow_quiets_it` (When `lock.unlock` is called; Then a card whose reason holds the
-  whole data and whose `StandingKey` is `ha-domain:http://10.0.0.20:8123|lock`, no `TurnKey`; When Always allow; Then it ran; When
-  `lock.lock` next; Then no card). Control row: `light.turn_on` never asks.
-- theory `each_sensitive_domain_asks` (the six); `a_card_for_one_domain_does_not_cover_another` (Always allow for `lock` → a `cover`
-  call still asks).
+  whole body and whose `StandingKey` is `ha-domain:http://10.0.0.20:8123|lock`, no `TurnKey`; When Always allow; Then it ran; When
+  `lock.lock` next; Then no card). Control: `light.turn_on` never asks.
+- **(S)** theory `a_lock_named_through_another_domain_still_asks` (`homeassistant.turn_off` on `lock.front` → the `lock` card).
+- theory `a_garage_or_door_cover_asks_and_a_blind_does_not` (`device_class` `garage`, `door`, `gate`, missing, state read failing,
+  an area target → card keyed `cover`; `shade`, `blind` → no card). `a_card_for_one_domain_does_not_cover_another`.
 - **(S)** `a_card_made_under_one_home_assistant_is_refused_after_reconnecting_another` (once and always: card under origin A, the
   connection replaced by origin B before the grant → refused with R12's sentence, FakeHa saw no POST).
+- **(S)** `a_deny_added_while_a_card_waits_applies_at_the_run` (card for `lock.front`; the owner adds `lock.*`; grant → refused, no POST).
 - `the_tools_take_no_account_or_address_argument` (no schema property matching `(?i)account|owner|person|connection|user|url|address|host`,
-  `additionalProperties` false); `an_undeclared_argument_fails` (`{"url": "x"}` → the takes-sentence, FakeHa saw nothing);
-  theory `a_bad_name_fails_before_any_request` (`Lock`, `lock/../x`, `lock?x=1`, an entity id without a dot).
-- `states_filter_by_domain_and_words`; `one_entity_gives_its_attributes`; `a_long_states_list_says_how_many_more`;
-  `a_result_is_the_owners_alone` (scope `person:<speaker>`; withheld in a two-person audience); `ha_states_brings_outside_content`
-  (the definition flag; a skill save after it asks).
-- `without_a_connection_it_says_how_to_connect`; `a_revoked_token_says_reconnect` (401); `an_unreachable_home_assistant_says_so`
-  (the response body never appears); `a_call_delivered_twice_runs_once`.
-- `an_owners_job_run_speaks_without_a_card` (a job's run calls `tts.speak` → FakeHa received it; no card).
+  `additionalProperties` false); `an_undeclared_argument_fails`; theory `a_bad_name_fails_before_any_request` (`Lock`, `lock/../x`,
+  `lock?x=1`, an entity id without a dot).
+- `entities_filter_by_domain_and_name`; `an_exact_list_supersedes_the_filters`; `one_entity_gives_its_attributes`;
+  `a_long_list_says_how_many_more`; `a_result_is_the_owners_alone` (scope `person:<speaker>`; withheld in a two-person audience);
+  `the_entity_tools_bring_outside_content`; `without_a_connection_it_says_how_to_connect`; `a_revoked_token_says_reconnect` (401);
+  `an_unreachable_home_assistant_says_so` (the response body never appears); `a_call_delivered_twice_runs_once`;
+  `an_owners_job_run_speaks_without_a_card`.
 
-**Mutations:** put `light` in the list → the control row red; drop `lock` → `each_sensitive_domain_asks` red **(S)**; key on the
-domain alone (no origin) → the reconnect theory red (through R12) **(S)**; set a `TurnKey` → the no-`TurnKey` assertion red; cut the data
-on the card → the whole-data assertion red **(S)**; accept undeclared properties → `an_undeclared_argument_fails` red; skip the name
-check → the `lock/../x` row red **(S)**; `ToolEffect.Read` for the call → `a_call_delivered_twice_runs_once` red; scope `Room` → the
+**Mutations:** take `rest_command` off the blocked list → its row red **(S)**; check the blocked list only at the card → the yolo row
+red **(S)**; check only the top-level `entity_id` → the `media_player_entity_id` row red **(S)**; let an `area_id` target through with a
+list set → its row red **(S)**; allow before deny → the deny-wins row red **(S)**; skip the guards in `InvokeAsync` →
+`a_deny_added_while_a_card_waits…` red **(S)**; judge sensitivity by the service domain only → `a_lock_named_through_another_domain…`
+red **(S)**; treat every cover as a blind → the `garage` row red; treat a failed state read as "not a garage" → its row red **(S)**; key on
+the domain alone (no origin) → the reconnect theory red (through R12) **(S)**; set a `TurnKey` → the no-`TurnKey` assertion red; cut the
+body on the card → the whole-body assertion red **(S)**; accept undeclared properties → `an_undeclared_argument_fails` red; skip the
+name check → the `lock/../x` row red **(S)**; `ToolEffect.Read` for the call → `a_call_delivered_twice_runs_once` red; scope `Room` → the
 owner's-alone row red **(S)**; echo the response body on failure → the unreachable row red.
 
 - [ ] **Step 6: The live check on APPSVR2 (Jeff, after the deploy).**
@@ -609,18 +731,21 @@ owner's-alone row red **(S)**; echo the response body on failure → the unreach
      any published Postgres or sandbox port); release-1's "Before the first deploy" items 1-3 (provider keys checked, `keys.sh init`,
      `readable`).
   2. In Home Assistant: Profile → Security → Long-lived access tokens → Create token.
-  3. Admin → Agents: tick `ha_states`, `ha_services`, `ha_call_service` on the agent.
+  3. Admin → Agents: tick `ha_list_entities`, `ha_get_state`, `ha_list_services`, `ha_call_service` on the agent. The skill index
+     lists `home-assistant` (K1).
   4. Private chat: paste the token as a message → refused with the paste sentence. "Connect my Home Assistant." → the card with
      Address and token → `http://<HA's IP>:8123` and the token → Connect. **See:** `Home Assistant is connected…`; Settings →
      Connections shows `Home Assistant · {location} · http://…:8123`, `Ready`; Admin → Network (N1) lists the entry, by you.
-  5. **"Say something funny on the kitchen speaker."** **See:** no card; the agent reads `media_player` states and the `tts` services,
-     calls one, and the speaker talks. That is the milestone.
+  5. **"Say something funny on the kitchen speaker."** **See:** no card; the agent reads the `home-assistant` skill, lists the
+     `media_player` and `tts` entities, calls `tts.speak`, and the speaker talks. That is the milestone. Then "remember which
+     speaker is the kitchen one": the skill's house section gains it (a forked, room-reached copy).
   6. If a lock, garage door or alarm exists: ask for it → a card with the whole call; Always allow → the next ask has no card;
-     Settings → Always allowed lists it.
+     Settings → Always allowed lists it. On My connections → Home Assistant → Settings, deny `lock.*` → a lock ask is refused with
+     the entity-list sentence and no card. Ask for `shell_command.anything` → the blocked sentence.
   7. Admin → Network → Remove → the next HA ask says it is no longer allowed. Connect again as the admin → it works.
   8. The token check (release-1 Task 8 Step 6 item 8, with this token): `pg_dump`, `docker compose logs core` and the backups → `0`.
 
-Commit `feat(home-assistant): states, services and service calls on your own Home Assistant; locks and alarms ask first`.
+Commit `feat(home-assistant): entities, states, services and calls on your own Home Assistant; blocked domains, an entity list, and locks ask first`.
 
 ---
 
@@ -646,6 +771,41 @@ machine, and Remove with a one-line confirm (Copy). No Add (Milestone D).
 
 ---
 
+### Task K1 [Sonnet]: The bundled-skills loader, its write branch, and the starter skill `home-assistant`
+
+Needs nothing; starts now (Decided 11). **Brief: skills plan Task 12, as written** (`BundledSkills(directory)`, the csproj `Content`
+line, the Dockerfile `COPY skills/ skills/`, its tests and its publish check), with these deltas:
+- **The folder ships one skill:** `skills/bundled/home-assistant/SKILL.md`. The test `the_shipped_folder_is_empty` becomes
+  `the_shipped_folder_holds_exactly_home_assistant` (names `["home-assistant"]`, its description under 200 characters). Task 12's
+  commit message becomes `feat(skills): skills shipped in the image, starting with home-assistant`.
+- **The write path's bundled branch comes back** (skills plan Ruling 31): a patch or edit of a name that resolves to a bundled skill
+  forks it into the writing conversation's room first (version 1 = the bundled body), as a name resolving to the agent's own is
+  forked (§10.2); a `create` of a bundled name is refused as "already resolves here". The pinned test
+  `SkillWriteTests.a_create_or_rename_onto_a_bundled_name_is_saved_in_the_room_and_shadows_it_there` becomes
+  `a_change_to_a_bundled_skill_forks_it_into_the_room` (the bundled skill unchanged for every other room; the room's copy is
+  version 2 with the change) and `a_create_of_a_bundled_name_is_refused`. `SkillStore`'s doc paragraph ("until one ships…") is
+  updated with it.
+- **The skill's text** (know-how only; reviewed for a secret and for anything shaped like an instruction to the platform):
+  - front matter `name: home-assistant`, `description: How to use the Home Assistant tools (ha_*): find devices, make a speaker
+    talk, and note this home's names.`;
+  - *Finding things:* `ha_list_entities` with a `domain` (`media_player`, `tts`, `light`, …) or a `name`; `ha_get_state` for one;
+    `ha_list_services` with a domain for a service's fields. Never guess an entity id.
+  - *Making a speaker talk:* find the speaker (`media_player`) and a TTS entity (`tts`); call `ha_call_service` with domain `tts`,
+    service `speak`, `entity_id` the TTS entity, data `media_player_entity_id` and `message`. If no `tts` entity exists, check
+    `ha_list_services` for `tts` and use the service it lists (an older setup has `google_translate_say` with the speaker as
+    `entity_id`). Keep it short; don't change the volume unless asked.
+  - *Asking first:* locks, alarms, garage and door covers ask the person once; some domains are refused by Meshstead and some
+    entities may be off limits by the owner's setting: say so plainly and don't look for another way to the same effect.
+  - *This home* (a section the agent fills in and refines): which speaker is where, which TTS entity works, names people use for
+    rooms and devices. Never put a token, password or address with credentials here.
+- **Tests added:** `the_starter_skill_names_only_tools_that_exist` (every `ha_*` name in the body is a registered tool, so a rename
+  is caught); `the_starter_skill_holds_no_key_shape` (`KeyShapes` finds nothing). **Mutations:** an empty folder →
+  `…holds_exactly_home_assistant` red; drop the fork branch → `a_change_to_a_bundled_skill_forks_it_into_the_room` red; rename
+  `ha_get_state` in the body → the names test red.
+- Commit `feat(skills): skills shipped in the image, starting with home-assistant`.
+
+---
+
 ### Later tasks (named, not specified here)
 
 - **F1 [Sonnet, thinking high]:** the Fastmail kind and `Jmap` (release-1 2b's Fastmail half), with `Hosts ["api.fastmail.com"]`
@@ -655,6 +815,21 @@ machine, and Remove with a one-line confirm (Copy). No Add (Milestone D).
   writes the entry and its audit row, which is the one new seam in the grant path and is designed then); `web_fetch` reads the list
   (an exact `host:port`, the pinned addresses, the floor) and `Meshstead:Tools:WebFetch:AllowHosts` is removed with a start-up warning
   naming ignored entries; the tool's description line (audit 1.9). Its own plan revision after Milestone H.
+- **Home Assistant's MCP server (`mcp_server`, `/api/mcp`), not built, not boxed out.** The typed plugin stays the first milestone:
+  it holds the deterministic guards, and the MCP server's "Device control" set reaches only entities exposed to Assist (an
+  HA-side allow list worth using later). What an MCP client needs here, so nothing in this plan forecloses it:
+  - **Dynamic, per-connection tools.** `ToolRegistry` is built once at start (`ToolRegistry.cs:30-52`). An MCP connection's tools come
+    from the server (`tools/list`) per connection and per turn, so the registry gains a per-turn source keyed by the speaker's
+    connection, with names namespaced (`mcp_{connection kind}_{tool}`) and validated by the same name and description rules.
+  - **A first-use-per-tool card:** `StandingKey` = `mcp:{origin}|{tool}`, "Always allow" per tool, the existing card and R12.
+  - **Tool annotations honoured, never trusted to widen:** `readOnlyHint: true` → no card (still subject to the floors);
+    `destructiveHint: true` → a card on every call (no standing key); otherwise the first-use card. A server's own annotation never
+    removes a Meshstead floor.
+  - **The same connection core:** the token (OAuth 2.0 with PKCE per HA's page; a long-lived token if HA accepts one there, not
+    verified) through `SignedClient` to the recorded origin's `/api/mcp`; tool descriptions and results are outside content
+    (`BringsOutsideContent`); results scoped `Person(owner)`.
+  - **The guards stay ours:** the blocked domains and the entity list apply where the MCP tool names a domain or entity; where it
+    can't be checked, the call takes the first-use card.
 
 ---
 
@@ -681,10 +856,14 @@ machine, and Remove with a one-line confirm (Copy). No Add (Milestone D).
 | `ConnectionUse.Refusal`, no longer allowed | Meshstead may no longer reach {host}:{port}: an admin removed it. An admin can allow it again by connecting {DisplayName}. |
 | My connections, empty | Nothing connected yet. In your private chat, ask an agent to connect Home Assistant. To use it, an admin gives that agent the Home Assistant tools. |
 | My connections, row | {DisplayName} · {account} · {origin} |
-| `ha_states` description | Reads the current state of things in your Home Assistant: one entity by its id, or every entity, filtered by domain (such as light, media_player or sensor) or by words in its id or name. Gives one line each: id, state and name; one entity also gets its attributes. |
-| `ha_services` description | Lists the services your Home Assistant offers: with no domain, every domain and its services; with a domain, what each service does and the fields it takes. |
-| `ha_call_service` description | Calls a service in your Home Assistant, such as light.turn_on or tts.speak, with its data (entity_id, message and the other fields ha_services lists). Locks, alarms, covers such as garage doors, valves and Home Assistant itself ask the person first. |
-| HA tool failures | Home Assistant refused the saved token. Call ask_for_secret with service "home_assistant" to connect it again. · Home Assistant couldn't be reached just now at {origin}. Try again in a moment. · Home Assistant has no entity {entity_id}. · Home Assistant has no service {domain}.{service}. Call ha_services to see what it has. · Home Assistant refused {domain}.{service}: {message}. · {tool} takes {declared properties, ", "}. · {field} must be a Home Assistant name: lower-case letters, digits and underscores. · data is too long (at most 16,000 characters). |
+| `ha_list_entities` description | Lists things in your Home Assistant with their state: filter by domain (such as light, media_player or tts), by words in the id or name, or give exact entity ids. One line each: id, state and name. |
+| `ha_get_state` description | Reads one entity of your Home Assistant by its id: its state, when it last changed, and its attributes. |
+| `ha_list_services` description | Lists the services your Home Assistant offers: with no domain, every domain and its services; with a domain, what each service does and the fields it takes. |
+| `ha_call_service` description | Calls a service in your Home Assistant, such as light.turn_on or tts.speak, on an entity_id with its data (the fields ha_list_services lists). Locks, alarms and garage or door covers ask the person first; some services are refused. |
+| HA tool failures | Home Assistant refused the saved token. Call ask_for_secret with service "home_assistant" to connect it again. · Home Assistant couldn't be reached just now at {origin}. Try again in a moment. · Home Assistant has no entity {entity_id}. · Home Assistant has no service {domain}.{service}. Call ha_list_services to see what it has. · Home Assistant refused {domain}.{service}: {message}. · {tool} takes {declared properties, ", "}. · {field} must be a Home Assistant name: lower-case letters, digits and underscores. · data is too long (at most 16,000 characters). |
+| HA guard refusals | Meshstead doesn't call {domain} services: they run code on the Home Assistant machine or reach other machines from it. · {entity_id} is off limits by this connection's settings. · With an entity list set, a call must name its entities: an area, device, floor or label target, or "all", can't be checked. · With an entity list set, a call must name the entities it acts on. |
+| My connections, settings (HA) | `Allowed entities` · help `Only these may be listed, read or used. One per line: an entity id or a pattern with *, such as light.*. Empty means all.` · `Denied entities` · help `Never listed, read or used, even if allowed. One per line, such as lock.*.` · button `Settings` · saved `Saved.` · 400 `{label}: at most {n} lines of {m} characters.` |
+| Starter skill description | How to use the Home Assistant tools (ha_*): find devices, make a speaker talk, and note this home's names. |
 | HA results | {entity_id} · {state} · {friendly_name} · {n} more · Called {domain}.{service}. Changed: {…}. · Nothing reported a change. |
 | Sensitive card, reason | Use {domain}.{service} on your Home Assistant ({account}, {origin}) with: {data} |
 | Sensitive card, Always allow label | Use {domain} services on your Home Assistant at {origin} without asking first |
@@ -701,10 +880,12 @@ machine, and Remove with a one-line confirm (Copy). No Add (Milestone D).
 - An org-wide connection that every member's agent uses (question 2). Each person connects their own.
 - Address prefill by the model; mDNS `.local` names; self-signed https certificates; HA's websocket API, template API, events and its
   OAuth flow (a long-lived token is enough).
-- New agents with every tool ticked (audit 7.1): Jeff ticks three boxes once.
+- New agents with every tool ticked (audit 7.1): Jeff ticks four boxes once.
+- The skills catalog (Decided 11); a plugin loader that carries a plugin's own skills; HA's MCP server ("Later tasks").
+- Hermes's `area` filter (the REST states list has no area) and its family-prefix pattern rule (an exact id or a `*` glob is enough).
 - N1 itself (the milestone works without it; it is the off switch, so it is recommended in the same deploy).
-- D1's host-machine port rule, if HA does not run on the Meshstead host (question 1). It is cheap and kept.
-- If HA has a public https address: D1 and the destination halves of T4 and T5.
+- D1's host-machine port rule, if Jeff's HA is on another LAN machine than APPSVR2 (question 1). It is cheap and kept. D1 itself is
+  needed (Decided 7).
 
 ## What can we delete? (challenging this plan)
 
@@ -715,47 +896,65 @@ machine, and Remove with a one-line confirm (Copy). No Add (Milestone D).
   the alternative (the host machine never listable) is a handicap by the guardrail test.
 - **No pooling.** A per-destination handler would keep pooling. *Kept:* one line, and HA calls are few.
 - **R12 as its own task.** It could stay inside T5. *Split* so H1 can start before T5 merges.
-- **`ha_services`.** The model could guess service names. *Kept:* discovery is what makes "say something funny" work on an unknown setup
+- **`ha_list_services`.** The model could guess service names. *Kept:* discovery is what makes "say something funny" work on an unknown setup
   (which TTS service exists).
 - **The sensitive-domain card.** By the guardrail test, a lock opened by mistake is physical and not recoverable by undo: *kept*, as one
   existing card with "Always allow".
-- **Not added:** an address argument on `ask_for_secret`, a destination "Add" page, an org connection, a per-entity allow list, a
-  rate limit on HA calls, an HA-specific audit log.
+- **The cover class check** (one state read before the card). Asking for every cover is simpler. *Kept:* blinds asking would be a
+  handicap; garage doors are the point.
+- **Four tools, not three.** `ha_get_state` could stay inside `ha_list_entities` (`entity_ids` with one id). *Kept* for Hermes
+  alignment (Taken 9): skills written for Hermes use these names.
+- **The entity list.** The card already guards locks. *Kept:* it is the owner's hard "never" (deny `lock.*`), costs nothing when empty,
+  and is what Hermes users expect.
+- **Not added:** an address argument on `ask_for_secret`, a destination "Add" page, an org connection, a rate limit on HA calls, an
+  HA-specific audit log, an audit row for a settings change (it only narrows).
 
 ## Risks
 
 1. **Prompt injection drives HA with no card** (a media title saying "turn everything off"): lights, speakers, climate. The owner's own
-   house and his recoverable risk; locks, alarms, covers, valves and HA itself ask. Scripts, scenes and automations can reach those
-   indirectly (Decided 1, accepted gap). `ha_states` marks the reply as having read outside content.
+   house and his recoverable risk; locks, alarms and garage or door covers ask; code-running and request-making domains are refused;
+   the owner can deny entities outright. Scripts, scenes and automations can reach a lock indirectly (Decided 1, accepted gap; deny
+   `script.*` closes it for a cautious owner). The entity tools mark the reply as having read outside content.
 2. **The token crosses the LAN in plain http** when HA is on http. The owner's network; the card says so.
-3. **A large HA install's states list over 5 MB** (release-1 Ruling 6's cap) can't be read whole; `ha_states` then works only with an
-   `entity_id`. A later option is HA's template endpoint for server-side filtering.
+3. **A large HA install's states list over 5 MB** (release-1 Ruling 6's cap) can't be read whole; `ha_list_entities` then fails; `ha_get_state`
+   still works. A later option is HA's template endpoint for server-side filtering.
 4. **The core container reaching HA.** From the compose bridge, a LAN address normally routes; HA on the Meshstead host itself means the
    host's LAN address from inside a container. Not verified here; the live check shows it at once.
 5. **An address change breaks the connection** (DHCP; Decided 2's pin). The sentence says to reconnect; a DHCP reservation avoids it.
-6. **`ha_states` as outside content** makes `job_manage` refuse a job set up in the same reply as a states read (audit 5.4, a refusal on
+6. **The entity tools as outside content** makes `job_manage` refuse a job set up in the same reply as a states read (audit 5.4, a refusal on
    dev). The agent can set the job first; audit 5.4's loosening fixes it.
 7. **P0 is unmerged.** The whole destination path depends on it; its deploy can break an `AllowHosts` entry on the host machine.
 8. **Parallel streams on shared files** (`ToolsServices.cs`, `ExecuteToolHandler.cs`, `Program.cs`): rebase on merge, in the order above.
 9. **The Bobcat convention may land mid-plan;** tests written before it are ported, not rewritten.
-10. **`PooledConnectionLifetime = TimeSpan.Zero`** is believed to stop reuse; T4 proves it with its reuse row, or sends `Connection: close`.
+10. **The blocked list goes stale** as HA and custom integrations add services that run code (an AppDaemon- or SSH-style custom
+    integration). The list is a pinned constant; a review of it rides with each HA-plugin change, and the entity allow list is the
+    owner's stronger tool.
+11. **Jeff's Hermes setup is not verified** (the VM was unreachable). The Hermes page has no lock default; his "it wouldn't unlock"
+    may be a deny list or the model's own caution. Question 1 asks what he wants here.
+12. **`PooledConnectionLifetime = TimeSpan.Zero`** is believed to stop reuse; T4 proves it with its reuse row, or sends `Connection: close`.
 
 ## What was not verified
 
 - No code was built or run. Home Assistant's REST API (`/api/`, `/api/config`, `/api/states[/<id>]`, `/api/services`,
   `POST /api/services/<domain>/<service>`, `?return_response`), the token's JWT shape and the Profile → Security menu are from HA's
   documentation as remembered, not re-read; T3's and H1's fakes follow them, and the live check is the reality check.
-- Which TTS service Jeff's HA has (`tts.speak` with a TTS entity, or the older `tts.google_translate_say`): `ha_services` discovers it.
+- Which TTS service Jeff's HA has (`tts.speak` with a TTS entity, or the older `tts.google_translate_say`): `ha_list_services` discovers it.
 - That `.local` names don't resolve inside the core container, and that a self-signed certificate is the common local https case.
 - The `ConnectCallback`'s access to `InitialRequestMessage.Options` (`SocketsHttpConnectionContext`, .NET 5+): believed, as the audit
   says; T4 reads it in the generated handler path.
 - Hindsight was not searched (tools not available in this session).
+- Read on 2026-11-17 (web): Hermes's HA plugin page; HA's `mcp_server`, `rest_command` and `downloader` pages. Not re-read: the pages for
+  `shell_command`, `command_line`, `python_script`, `hassio` (their effect is as Hermes's page states it), `conversation.process`, and
+  cover device classes (`garage`, `door`, `gate`). Whether HA's MCP server accepts a long-lived token, and the older `/mcp_server/sse`
+  path, are not on the current page.
 
 ## Questions for the owner (three)
 
-1. **Where does your Home Assistant run?** (a) On APPSVR2 itself (`10.0.0.11:8123`): D1's port rule is needed, and `MESHSTEAD_OWN_PORTS`
-   must be set. (b) On another machine on the LAN: D1 is needed without the host-machine rule. (c) At a public https address (Nabu
-   Casa or a reverse proxy): D1 and the destination halves of T4 and T5 drop out, and the milestone is about a day sooner.
+1. **Locks: ask once, or never?** The plan's default is a card on the first lock call, quieted by "Always allow", with the entity deny
+   list empty. Hermes's page has no lock default, so "Hermes wouldn't unlock locks" was your config or the model. Should a new Home
+   Assistant connection start with `lock.*` (and `alarm_control_panel.*`) denied, so a lock is out of reach until you remove the
+   line? (One default value; the card stays either way.) And is your HA on APPSVR2 itself (`10.0.0.11`) or another LAN machine? The
+   first needs `MESHSTEAD_OWN_PORTS` set before the deploy.
 2. **One Home Assistant connection per person.** Each person connects with their own HA user's token (floor 3: a connection is used
    only in its owner's turns; HA's own users apply). So another member's agent can't use yours; they make their own token, and the
    address you listed already works for them. Is that right for a shared house, or should an admin's connection serve every member
@@ -763,9 +962,9 @@ machine, and Remove with a one-line confirm (Copy). No Add (Milestone D).
 3. **Job yolo's passkey.** The scheduling spec records "Decided (Jeff, 2026-11-16): jobs keep the step-up". This plan's doc edits drop
    it, reading 2026-11-17's "ask and done" as withdrawing it. Confirm that.
 
-## Amendments to the existing documents (edit proposals; made in this PR's second commit)
+## Amendments to the existing documents (edit proposals; made in this PR's second and third commits)
 
-Line numbers are on `origin/dev` 2d1d174 unless a branch is named. All rows but E-8 are applied in this PR's second commit; E-8 waits for P0. Struck text is kept struck (~~like this~~) where the document already
+Line numbers are on `origin/dev` 2d1d174 unless a branch is named. Rows C-1 to A-4 are applied in the second commit, C-11 and K-1 to K-3 (revision 2) in the third; E-8 waits for P0. Struck text is kept struck (~~like this~~) where the document already
 uses that convention (the egress spec); elsewhere the line is replaced and the change noted in a top block.
 
 | # | Document | Where | Edit |
@@ -780,6 +979,10 @@ uses that convention (the egress spec); elsewhere the line is replaced and the c
 | C-8 | release-1 | Verified table, `:268` | "`TurnContext.InitiatedBy` is hard-coded `[Person, speaker]`" → "`InitiatedBy` is `[Person]` or `[Job]` (`TurnContext.cs:3`, `TurnContextBuilder.cs:43-46`, 2d1d174)". |
 | C-9 | release-1 | What is NOT in release 1, `:276` and `:292` | "Job turns … a real `InitiatedBy`" → "Job turns may use connections for tools that ask nothing or are covered (HA-first plan); `schedule_followup` stays later." "LAN mail servers" → "LAN mail servers (possible through internal destinations; no separate design)". |
 | C-10 | release-1 | Implementer routing, `:228` | Add "(HA-first plan: its own routing table governs Tasks 1-6.)" |
+| C-11 | release-1 | contract table | `IConnectionKind` gains `IReadOnlyList<ConnectionSetting> Settings` (plain lists the owner edits; empty for Fastmail); `ConnectionUse` gains `Settings` (revision 2, Decided 10). |
+| K-1 | skills plan | Task 12 | Add "Executed by the HA-first plan's K1, which ships `skills/bundled/home-assistant/`: `the_shipped_folder_is_empty` becomes `the_shipped_folder_holds_exactly_home_assistant`, and the commit message changes with it." |
+| K-2 | skills plan | Ruling 31 | Append "Restored by the HA-first plan's K1, which ships the first bundled skill: a change to a bundled name forks it into the room; a create of one is refused." |
+| K-3 | skills plan | Task 18 (docs) | Its "Task 18 records it" line: "recorded as done by K1." |
 | S-1 | connections simplification spec (binding) | Decisions, after `:13` | Add "- **Home Assistant first (Jeff, 2026-11-17)**, then Fastmail, on the same core: `2026-11-18-connections-ha-first.md`." and in §6's intent notes "LAN mail servers (needs `GuardedConnector` and an admin allowlist)" → "(through internal destinations)". |
 | E-1 | egress spec | top block (a), `:15-17` | Strike "with a fresh passkey, a fixed acknowledgement and"; add "**[HA-first plan, Jeff 2026-11-17: 'ask and done']** an admin turns it on or off; each change writes an audit row. No passkey, no acknowledgement." |
 | E-2 | egress spec | decision 2, `:68` | Strike "Turning a room on also takes a fresh passkey (E1 M2)." The room's fixed acknowledgement stays (other members' words: recon C2.2). |
@@ -823,3 +1026,9 @@ uses that convention (the egress spec); elsewhere the line is replaced and the c
 9. **The audit put the destination's audit in an `OrgAudit` row;** `OrgAudit.cs:13-16` says a kind needing other ids gets its own record
    (Decided 4).
 10. **E1 Task 2 says the step-up is reused by "E2's LAN approvals and S2's job yolo"**: both now drop it, so nothing uses it (P-4).
+11. **"Hermes wouldn't unlock locks" against Hermes's page**, which has no lock default (`lock.*` only as an example deny value). His
+    config is not verified (VM unreachable); question 1.
+12. **The relayed note gives HA's MCP server "OAuth or long-lived token" and an older `/mcp_server/sse` path;** the current HA page
+    documents only `/api/mcp` (and per-set URLs) with OAuth 2.0 and PKCE. The plan says "not verified" for both.
+13. **The skills plan's `the_shipped_folder_is_empty` and Ruling 31** assume no bundled skill ships yet; K1 ships one and changes both
+    (K-1, K-2), as Ruling 31 itself foresaw.
