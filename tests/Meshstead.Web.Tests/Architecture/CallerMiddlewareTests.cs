@@ -273,9 +273,9 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/skills/{skillId}/versions/{number}",   // GetSkillVersionEndpoint
         "GET /api/threads/{threadId}/skill-changes",     // ListThreadSkillChangesEndpoint
 
-        // Task 1.3, Admin (every endpoint file in Meshstead.Web/Admin that takes a caller): the files' routes by intent. The eight that
-        // read no caller (the provider list, provider settings, a provider's models and its delete, the sandbox, the tools, the usage
-        // and the soul templates) take none, so the middleware is on none of them. UpdateAgent, AgentPlatformPrompt and ReissueInvite
+        // Task 1.3, Admin (every endpoint file in Meshstead.Web/Admin that takes a caller): the files' routes by intent. The seven that
+        // read no caller (the provider list, provider settings, a provider's models and its delete, the sandbox, the usage and the
+        // soul templates) take none, so the middleware is on none of them. UpdateAgent, AgentPlatformPrompt and ReissueInvite
         // get only the caller here (their loads are Task 2.4).
         "DELETE /api/admin/network/{destinationId}",       // RemoveNetworkDestinationEndpoint
         "DELETE /api/admin/standing-approvals/{handle}",   // AdminRevokeStandingApprovalEndpoint
@@ -283,7 +283,6 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/admin/network",                          // ListNetworkEndpoint
         "GET /api/admin/org-audit",                        // AdminOrgAuditEndpoint
         "GET /api/admin/room-audit",                       // AdminRoomAuditEndpoint
-        "GET /api/admin/room-settings",                    // AdminRoomSettingsEndpoint
         "GET /api/admin/rooms",                            // AdminRoomsEndpoint
         "GET /api/admin/standing-approvals",               // AdminStandingApprovalsEndpoint
         "GET /api/agents",                                 // ListAgentsEndpoint
@@ -295,13 +294,12 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/people/{id}/invite",                    // ReissueInviteEndpoint
         "POST /api/rooms",                                 // CreateSharedRoomEndpoint
         "PUT /api/admin/providers/{name}",                 // PutProviderEndpoint
-        "PUT /api/admin/room-settings",                    // PutRoomSettingsEndpoint
         "PUT /api/agents/{id}",                            // UpdateAgentEndpoint
         "PUT /api/org/tag-rules",                          // PutTagRulesEndpoint
         "PUT /api/rooms/{roomId}/people",                  // SetRoomPeopleEndpoint
 
         // Scheduling S1 Task 7 (a person's Jobs page and the admin's switch; written with the middleware from the start): the files' routes by
-        // intent. The five job routes take the caller for the owner gate; the switch takes it in its loader, as PutRoomSettingsEndpoint does.
+        // intent. The five job routes take the caller for the owner gate; the switch (PutJobsPausedEndpoint) takes it in its loader.
         "DELETE /api/jobs/{jobId}",                        // DeleteJobEndpoint
         "GET /api/jobs",                                   // ListJobsEndpoint
         "POST /api/jobs/{jobId}/pause",                    // PauseJobEndpoint
@@ -313,6 +311,9 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         // loader, which loads the caller's org's setting.
         "GET /api/admin/search",                           // AdminSearchEndpoint
         "PUT /api/admin/search",                           // PutSearchEndpoint
+
+        // Web search Task 5 (the tool list's note about search): the list's loader takes the caller to load the caller's org's setting.
+        "GET /api/admin/tools",                            // AdminToolsEndpoint
 
         // Task 1.3, Auth/Setup (every endpoint file in Meshstead.Web/Auth and Meshstead.Web/Setup): the files' routes by intent. Only
         // GET /api/me is signed in. The other seven are [AllowAnonymous] (sign-out, the two passkey sign-in and two registration routes,

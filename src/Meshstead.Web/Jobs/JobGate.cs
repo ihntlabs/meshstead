@@ -45,7 +45,7 @@ public static class JobGate
 
     /// <summary>
     /// The caller's org, whose switch (<see cref="Organization.JobsPaused"/>) decides whether a job may be run. It always exists for a
-    /// signed-in caller; were it gone, the request fails (a 500), as <c>PutRoomSettingsEndpoint</c>'s always has.
+    /// signed-in caller; were it gone, the request fails (a 500), as <c>PutJobsPausedEndpoint</c>'s always has.
     /// </summary>
     public static async Task<Organization> OrgAsync(Person caller, IQuerySession session, CancellationToken ct) =>
         await session.LoadAsync<Organization>(caller.OrgId, ct)

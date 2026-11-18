@@ -8,8 +8,7 @@ namespace Meshstead.Web.Tests.Leak;
 
 /// <summary>
 /// Leak suite, summaries: a summary is built from what its whole audience may see, and is used only by an
-/// audience inside that one, allowed by every tag its sources carried, and never for a guest unless it was
-/// built with one. Asserted with <see cref="TurnTestData.Everything"/>.
+/// audience inside that one, allowed by every tag its sources carried. Asserted with <see cref="TurnTestData.Everything"/>.
 /// </summary>
 [Collection("meshstead")]
 public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
@@ -89,33 +88,6 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Calls.Count.ShouldBeGreaterThan(2);
         CallsFrom(2).ShouldNotContain(t => t.Contains("SUMMARY-OLD"));
         CallsFrom(2).ShouldNotContain(t => t.Contains("quarterly"));
-    }
-
-    [Fact]
-    public async Task a_member_later_made_a_guest_does_not_get_the_members_summary()
-    {
-        var fam = await f.FamilyAsync(provider: "fake");
-        await f.SetContextWindowAsync(1_000);
-        await f.SeedLongAsync(fam.GThread, fam.Jeff);
-        f.Model.Script(new FakeStep("SUMMARY-MEMBERS"), new FakeStep("answer"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().BuiltWithGuest.ShouldBeFalse();
-
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            var amanda = (await session.LoadAsync<Person>(fam.Amanda)).ShouldNotBeNull();
-            amanda.Role = OrgRole.Guest;
-            session.Store(amanda);
-            await session.SaveChangesAsync();
-        }
-        f.Model.Script(new FakeStep("SUMMARY-GUEST"), new FakeStep("answer 2"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules and then?");
-
-        f.Model.Calls.Count.ShouldBeGreaterThan(2);
-        CallsFrom(2).ShouldNotContain(t => t.Contains("SUMMARY-MEMBERS"));
-        var summaries = (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ToList();
-        summaries.Count.ShouldBe(2);
-        summaries[1].BuiltWithGuest.ShouldBeTrue();
     }
 
     [Fact]

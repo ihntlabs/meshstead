@@ -10,13 +10,6 @@ public sealed class Organization
     public VisibilityPreset Preset { get; set; } = VisibilityPreset.Open;
     public List<TagRuleDoc> TagRules { get; set; } = [];
 
-    /// <summary>
-    /// Whether a guest sees a file shared in a shared room from a workspace written while no guest was there
-    /// (<c>TurnPartAdded.WrittenWithoutGuest</c>), such as one shared before they joined. Off unless an admin turns it on:
-    /// the agent itself would not show that workspace to a guest.
-    /// </summary>
-    public bool GuestsSeeEarlierFiles { get; set; }
-
     /// <summary>Whether no agent reviews its conversations to improve its skills. Off (reviewing) unless an admin turns it off.</summary>
     public bool SkillReviewOff { get; set; }
 

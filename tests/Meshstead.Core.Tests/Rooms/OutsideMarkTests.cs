@@ -24,11 +24,11 @@ public class OutsideMarkTests
         });
 
     private static ToolCallCompleted Completed(bool outside, DateTimeOffset at, string callId = "c1") =>
-        new(Guid.NewGuid(), 1, callId, ToolOutcome.Succeeded, "result", $"room:{Room}", [], [], false, false, at, outside);
+        new(Guid.NewGuid(), 1, callId, ToolOutcome.Succeeded, "result", $"room:{Room}", [], [], false, at, outside);
 
     /// <summary>A job's message carrying <paramref name="job"/> (null: a job's message whose part is missing).</summary>
     private static MessagePosted JobMessage(JobPost? job, DateTimeOffset at) =>
-        new(Guid.NewGuid(), Guid.NewGuid(), Room, Guid.NewGuid(), AuthorKind.Job, Guid.NewGuid().ToString(), "text", $"room:{Room}", [], [], false, at,
+        new(Guid.NewGuid(), Guid.NewGuid(), Room, Guid.NewGuid(), AuthorKind.Job, Guid.NewGuid().ToString(), "text", $"room:{Room}", [], [], at,
             null, Job: job);
 
     [Fact]

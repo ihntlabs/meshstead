@@ -66,7 +66,7 @@ internal static class SkillTestWorld
 
     public static SkillUse Use(RoomId? room, params PersonId[] audience) => new(Org, Helper, room, Set(audience));
 
-    /// <summary>A live skill of <see cref="Helper"/> with the given reach text, written with a guest listening, no tags.</summary>
+    /// <summary>A live skill of <see cref="Helper"/> with the given reach text, no tags.</summary>
     public static Skill SkillAt(string reach, Guid? privateTo = null) => new()
     {
         Id = Guid.NewGuid(),

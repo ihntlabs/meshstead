@@ -211,8 +211,6 @@ public sealed class PendingApproval
     /// <summary>Who may see the approval card.</summary>
     public List<Guid> Audience { get; set; } = [];
     public List<string> SourceTags { get; set; } = [];
-    /// <summary>The audience held a guest when the card was made, so a guest may see it (as with summaries).</summary>
-    public bool BuiltWithGuest { get; set; }
     public string Reason { get; set; } = "";
     public DateTimeOffset RequestedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
@@ -245,7 +243,6 @@ public sealed class PendingApproval
         Target = e.Target,
         Audience = [.. e.Audience],
         SourceTags = [.. e.SourceTags],
-        BuiltWithGuest = e.BuiltWithGuest,
         Reason = e.Reason,
         RequestedAt = e.At,
         ExpiresAt = e.ExpiresAt,

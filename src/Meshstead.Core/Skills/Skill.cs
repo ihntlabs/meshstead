@@ -46,8 +46,6 @@ public sealed class Skill
     public long FilesBytes { get; set; }
     /// <summary>The union of the source tags of every turn that wrote the skill: it only grows.</summary>
     public List<string> Tags { get; set; } = [];
-    /// <summary>Set when any write to the skill had no guest listening.</summary>
-    public bool WrittenWithoutGuest { get; set; }
     /// <summary>The one person of a private room the skill was written in, else null.</summary>
     public Guid? PrivateTo { get; set; }
     public bool Imported { get; set; }

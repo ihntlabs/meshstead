@@ -27,7 +27,7 @@ public class TurnOutputsTests
             [new Initiator(InitiatorKind.Person, Jeff.ToString())], new TurnId(Guid.NewGuid()));
 
     private static Visibility Of(Scope scope, params PersonId[] shared) =>
-        new(scope, new HashSet<string> { "own" }, shared.ToHashSet(), false);
+        new(scope, new HashSet<string> { "own" }, shared.ToHashSet());
 
     private static bool Sees(PersonId p, Visibility v) => VisibilityPolicy.CanSee(p, v, Org);
 
@@ -49,17 +49,6 @@ public class TurnOutputsTests
         out_.Scope.ShouldBe(Scope.Person(Jeff));
         out_.SharedWith.ShouldBe([Amanda]);
         out_.Tags.Order(StringComparer.Ordinal).ShouldBe(["own", "work"]);
-        out_.GuestVisible.ShouldBeFalse();
-    }
-
-    [Fact]
-    public void an_org_output_that_is_not_guest_visible_is_not_shared_with_a_guest()
-    {
-        var out_ = TurnOutputs.For(Of(Scope.Org(OrgId)), Turn(Jeff, Amanda, Gus), [], readPrivate: true, Org);
-
-        out_.Scope.ShouldBe(Scope.Person(Jeff));
-        out_.SharedWith.ShouldBe([Amanda]);
-        Sees(Gus, out_).ShouldBeFalse();
     }
 
     [Fact]

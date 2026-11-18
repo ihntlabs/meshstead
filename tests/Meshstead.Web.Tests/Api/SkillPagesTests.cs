@@ -497,28 +497,6 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_guest_who_joined_later_is_not_shown_a_notice_of_a_skill_saved_without_one()
-    {
-        var w = await f.SkillWorldAsync();
-        var thread = await f.StartThreadAsync(w.MemberA, w.Shared);
-        var saved = await f.ExecutedListAsync(w.SkillCall(SkillTools.Manage,
-            new { action = "create", name = "alpha-steps", description = "Steps", body = "1. Go." }, w.Shared, [w.MemberA, w.MemberB], thread: thread));
-        saved.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        // The guest joins the room afterwards: the chat is theirs to read now, the skill (saved with no guest listening) is not.
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(w.Admin);
-            s.Put.Json(new[] { w.Admin, w.MemberA, w.MemberB, w.Guest }).ToUrl($"/api/rooms/{w.Shared}/people");
-            s.StatusCodeShouldBe(204);
-        });
-
-        var guests = await GetAsync(w.Guest, $"/api/threads/{thread}/skill-changes");
-
-        (guests.Status, guests.Body).ShouldBe((200, "[]"));
-        (await OkAsync(w.MemberB, $"/api/threads/{thread}/skill-changes")).GetArrayLength().ShouldBe(1, "control: a member of the room is shown it");
-    }
-
-    [Fact]
     public async Task a_removed_skill_is_listed_only_to_whoever_would_see_it_live()
     {
         var w = await f.SkillWorldAsync();

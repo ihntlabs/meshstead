@@ -176,7 +176,6 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         ours.Scope.ShouldBe($"room:{fam.G}");
         foreach (var reply in new[] { mine, ours, code })
         {
-            reply.GuestVisible.ShouldBeFalse();
             reply.Tags.ShouldBeEmpty();
             reply.SharedWith.ShouldBeEmpty();
         }

@@ -18,7 +18,6 @@ public sealed partial class MessageRecordProjection : EventProjection
         Scope = Canonical(e.Data.Scope),
         Tags = [.. e.Data.Tags],
         SharedWith = [.. e.Data.SharedWith],
-        GuestVisible = e.Data.GuestVisible,
         At = e.Data.At,
         TurnId = e.Data.TurnId,
         InReplyTo = e.Data.InReplyTo,
