@@ -15,6 +15,12 @@ public sealed class Organization
 
     /// <summary>Whether no scheduled job runs. Off (jobs run) unless an admin turns it on; the tick, a run and "run now" all check it.</summary>
     public bool JobsPaused { get; set; }
+
+    /// <summary>
+    /// Whether workspace network is off: commands an agent runs in a workspace can't reach the internet. False (network on) unless an
+    /// admin turns network off, so an org stored before the field has network.
+    /// </summary>
+    public bool WorkspaceNetworkOff { get; set; }
 }
 
 public sealed class TagRuleDoc

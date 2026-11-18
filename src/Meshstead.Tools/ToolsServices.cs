@@ -27,6 +27,8 @@ public static class ToolsServices
     /// <c>skill_view</c> and <c>skill_manage</c>, always; their <c>SkillStore</c> comes from the host. And <see cref="InternalDestinations"/>,
     /// scoped, the one reader of the org's internal destinations, which needs a Marten session from the host. And the connections core: the
     /// <see cref="SecretKey"/> (loaded when the host starts), the <see cref="ConnectionStore"/> and <see cref="ConnectionSecrets"/>, which need a Marten store from the host.
+    /// And the egress gate's <see cref="EgressWindows"/>, always, with <see cref="EgressOptions"/> from <c>Meshstead:Egress</c>; its
+    /// <see cref="IEgressPolicySource"/> is the host's, and <see cref="NoEgressPolicySource"/> (everything off) when the host registers none.
     /// Binds <see cref="SandboxOptions"/> from <c>Meshstead:Sandbox</c>. With a <c>Url</c> there, <see cref="ISandboxClient"/>
     /// is a <see cref="SandboxClient"/> and the sandbox tools (<c>terminal</c>, <c>execute_code</c>, <c>read_file</c>, <c>write_file</c>, <c>list_files</c>, <c>share_file</c>) are registered; without one it is a client that says the
     /// sandbox isn't set up, and no sandbox tool exists for an admin to tick.
@@ -83,6 +85,11 @@ public static class ToolsServices
         services.AddHostedService<SecretKeyStartup>();
         services.AddScoped<ConnectionStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ConnectionSecrets>();
+
+        // The egress gate's windows. A host that registers no policy source gets one that reads everything as off: missing is closed.
+        services.AddOptions<EgressOptions>().BindConfiguration(EgressOptions.Section);
+        services.TryAddSingleton<IEgressPolicySource, NoEgressPolicySource>();
+        services.AddSingleton<EgressWindows>();
 
         services.AddScoped<ArtifactStore>();
         services.AddSingleton<ITool, ArtifactReadTool>();
