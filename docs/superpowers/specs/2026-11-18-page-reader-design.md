@@ -1,76 +1,65 @@
 # Page reader: a second way to read a page that refuses web_fetch
 
-Status: design proposal, revision 1. Docs only. On `origin/dev` 46d26ec. No key was created or used, and no provider was
-called. Section 10 says what was not verified.
+Status: design proposal, revision 2. Docs only. On `origin/dev` 46d26ec. No key was created or used, and no provider was
+called. Revision 2 applies review 1 (`.superpowers/sdd/page-reader/review-1.md`, "sound with changes") with the
+coordinator's rulings. Section 10 lists what changed and what was not verified.
 
 ---
 
 ## 0. The problem, and the answer in one paragraph
 
 `web_fetch` says who it is (`Meshstead-web_fetch/1.0`, `Tools/BuiltIn/WebFetchTool.cs:301`). Some large news sites refuse
-it. One CDN drops the connection: HTTP/2 fails at once with `INTERNAL_ERROR`, and HTTP/1.1 (which `web_fetch` uses,
-`:298-299`) connects and then never answers, so the tool reports a 30-second timeout. Another site answers 403. An honest
-`Mozilla/5.0 (compatible; Meshstead-web_fetch/1.0; +url)` was tried and is refused the same way. **Meshstead does not
-pretend to be a browser.**
+it. `www.npr.org`'s CDN drops the connection: HTTP/2 fails at once with `INTERNAL_ERROR`, and HTTP/1.1 (which `web_fetch`
+uses, `:298-299`) connects and then never answers. `apnews.com` answers 403. An honest
+`Mozilla/5.0 (compatible; Meshstead-web_fetch/1.0; +url)` is refused the same way. **Meshstead does not pretend to be a
+browser.**
 
-**The answer:** when an admin has set up a **page reader** (a provider that reads the page on its own servers and sends
-back its text), `web_fetch` hands a refused address to that reader once, by itself, and says so in its result. The model
-sees no new tool. The reader is sent only an address that `web_fetch` has already cleared and found on the public
-internet. Its text is outside content, exactly like a page `web_fetch` read. The first reader is **Exa's `/contents`**.
-A real browser in the workspace (`agent-browser`) is a separate, later path, for pages that need JavaScript or clicks. It
-is not a reader behind `web_fetch`.
+**The answer:** when an admin has set up a **page reader** (a provider that reads the page on its own side and sends back
+its text), `web_fetch` hands a refused address to it once, by itself, and says so in its result. The model sees no new
+tool. The reader is sent only an address that `web_fetch` has already cleared, with its fragment removed, and that no
+admin-allowed LAN host touched. Its text is outside content, like a page. The first reader is **Exa's `/contents`**,
+provided Task 0's probe shows it can read the two sites above. A real browser in the workspace (`agent-browser`) is a
+separate path (section 7).
 
 ## 1. Decided
 
 **Taken by the owner (2026-11-18):**
 1. A provider extractor is the second way to read a page, as Hermes's web plugins do.
-2. A real browser in the workspace is also wanted, on the desktop-for-agents ladder: the `agent-browser` CLI in the
-   image, then a desktop workspace with a live view, then judged approvals. This doc says only how it relates (section 7).
+2. A real browser in the workspace is also wanted, on the desktop-for-agents ladder. This doc says only how the two relate.
 3. Meshstead never impersonates a browser. A provider's own identity is the provider's.
 4. Brave stays the search service. The reader is a different job, with its own setting and key.
+5. The browser is not gated on outside-content marking (Cut 4 stands). Hermes is the guide.
+6. Triggers are only 403, or the site accepted the connection and then closed it or never answered. 401, 429, 451 and
+   TLS failures are not triggers.
 
-**This design's defaults (the owner can override; the open ones are in section 8):**
-1. **One primitive: `web_fetch`.** No `web_read` tool, no parameter. The reader is a fallback inside `web_fetch`.
-2. **It is used only when the site refused `web_fetch`, and only after the guard found the host public** (section 3.2).
-   It is never used first, never because of a guess about the page, and never for an address that failed a check.
-3. **Off until an admin chooses a reader** on the Providers page. With none set, `web_fetch` is unchanged except for its
-   clearer sentences and one hint (section 5).
-4. **Exa first** (section 4). Firecrawl is the second adapter if one is ever wanted, because it can be self-hosted.
-   Tavily is not shipped. Brave has no reader product.
-5. **Same in every room and in jobs.** The reader adds no card, no standing key and no approval kind. Every rule that
-   decided whether `web_fetch` may send the address has already run.
-6. **The workspace browser is not a reader kind.** It is two separate paths: `web_fetch` in the core (direct, then the
-   reader), and the browser in a person's own workspace, driven through `terminal`.
+**This design's defaults, settled in review:**
+1. **One primitive: `web_fetch`.** No `web_read` tool and no parameter. The fallback is in `FetchCoreAsync`, once
+   (`:277`), so both `InvokeAsync` (`:248`) and `FetchAsync` (`:268`, jobs and `job_check`) get it.
+2. **Never used first or on a guess.** It is not used for a page that loaded with no text either: JavaScript-only pages
+   are the browser's.
+3. **Off until an admin chooses a reader** on the Providers page.
+4. **The same in every room and in jobs,** as search is. No card, no standing key, no approval kind.
+5. **Two paths, not "reader kinds":** `web_fetch` in the core (direct, then the reader), and the browser in a person's
+   own workspace through `terminal`.
+6. **No freshness parameter is sent to Exa.** The result says whether the text is a live read or Exa's stored copy
+   (section 2.3).
 
 ## 2. The seam
 
 ### 2.1 What the model sees
 
-Nothing new. `web_fetch`'s description, schema and flags stay as they are (`:147-157`). A successful read through the
-reader starts with one line, so the model and the person both know where the text came from:
-
-`[Read through the page reader (Exa), because example.org refuses automated readers.]`
-
-Why one primitive and not `web_read`:
-- The model already knows when to read a page. A second tool would make it learn when the first one gets refused, then
-  repeat a call it already made.
-- Every rule about an address lives in `web_fetch`: the key checks, the seen-address rule, the composed-address card,
-  the off-host redirect rule, the shared-room limit (authority §3.4). The reader inherits them because it runs after
-  them, inside the same call. A second tool would have to copy each one, and a copy can drift.
-- Jobs and `job_check` already go through `web_fetch` (`FetchAsync`, `:262`). They get the reader without a switch.
-- A tool that is offered "only when set up" needs an offer filter (the search slice's Task 4). A fallback needs none.
-
-What it costs: the model can't ask for the reader when `web_fetch` succeeds with a useless page (a JavaScript-only shell).
-That page is the browser's job (section 7). Section 8, question 2, asks whether to add an exact trigger for it.
+`web_fetch`'s description, schema and flags stay as they are (`:147-157`). A read through the reader starts with one line
+(section 5) saying which service read it, and whether the text is a live read or a stored copy. That line is the only
+place the person learns that a third party was used. It holds no `https?://`, so it adds no seen address.
 
 ### 2.2 The adapter contract (modelled on `ISearchProvider`)
 
 In `Meshstead.Abstractions/Tools/PageReader.cs` (namespace `Meshstead.Tools`):
 
 ```csharp
-public enum ReadFault { KeyRefused, Limit, Down, Unreadable, PageFailed }
-public sealed record ReadAnswer(string? Text, ReadFault? Fault = null, int? SiteStatus = null);
-public sealed record ReaderAccess(string? Url, string? Key);            // ToString leaves Key out
+public enum ReadFault { NeedsAdmin, Limit, Failed }
+public sealed record ReadAnswer(string? Text, bool FromCopy = false, ReadFault? Fault = null);
+public sealed record ReaderAccess(string? Key);                         // ToString leaves Key out
 public interface IPageReader
 {
     string Kind { get; }                                                 // "exa"
@@ -78,146 +67,175 @@ public interface IPageReader
 }
 ```
 
-- **It is given only the address**, normalized by `UrlText.Normalize`, the same string `web_fetch` compared and tried.
-  It gets no `TurnContext`, no query, no room, person, org or agent id, and no locale or country.
-- **It returns text only.** Markdown counts as text. No images, screenshots, HTML or summaries are asked for.
-  `SiteStatus` is the status the provider says the site gave it, for the copy.
-- **Size.** It asks the provider for at most 200,000 characters and reads at most **2 MB of decompressed bytes**, as
-  `web_fetch` does (`MaxBytes`, `:104`). The tool's result cap and spill apply to its text as to any page.
-- **Time.** The provider is told to stop after 12 s. The adapter gives up after 15 s. The direct attempt gets 25 s. The
-  tool's timeout rises from 30 s to 45 s, so both fit in one call.
-- **Transport.** A `ReaderTransport` like `SearchTransport`: no redirects (a key header must never follow a 3xx), no
-  cookies, connect within 10 s. The address is the provider's fixed API host. No admin-set address in this slice.
-- **Fault mapping, as search's:** 401 or 403 is `KeyRefused`. 402 or 429 is `Limit`. A 5xx, a 408, a connection failure
-  or a timeout is `Down`. A 3xx, another 4xx, a body that isn't the expected JSON, or more than 2 MB is `Unreadable`.
-  A 200 whose per-page status says the provider couldn't read the page is `PageFailed`. **No error body is read, kept,
-  logged or returned.**
+- **It is given only the address,** with no fragment. It gets no `TurnContext`, query, room, person, org or agent id,
+  locale or country.
+- **It returns text only.** Markdown counts as text. No images, HTML or summaries are asked for.
+- **Size.** It asks for at most 200,000 characters and reads at most 2 MB of decompressed bytes, as `web_fetch` does
+  (`MaxBytes`, `:104`). The tool's result cap and spill apply as they do to any page.
+- **Time.** All of it fits inside today's 30 s tool timeout:
+  - the direct attempt waits up to 15 s for an answer (the response headers);
+  - once the site has answered, its body may use the rest of the 30 s, as now;
+  - the reader runs only after a refusal, which comes before any answer, and it gets 15 s.
+  - Exa is sent no timeout of its own: its default is 10 s.
+- **Transport.** `ReaderTransport`, like `SearchTransport`: no redirects (a key header must never follow a 3xx), no
+  cookies, connect within 10 s, Exa's fixed API host only.
+- **Fault mapping** (Exa's documented codes). No error body is read, kept, logged or returned.
 
-**The Exa adapter:** `POST https://api.exa.ai/contents`, headers `x-api-key`, `Content-Type: application/json`,
-`Accept: application/json` and `User-Agent: Meshstead-page_reader/1.0`. The body is exactly
-`{"urls":[<url>],"text":{"maxCharacters":200000},"livecrawlTimeout":12000}`. No `maxAgeHours` is sent, so Exa uses its
-own copy of the page when it has one, and reads it live when it doesn't. The text comes from `results[0].text`, and the
-outcome from `statuses[0]` (`status`, and `error.httpStatusCode` when it failed).
+  | Exa answers | Fault |
+  |---|---|
+  | 401 (key missing or invalid), 403 (team not permitted or feature disabled) | `NeedsAdmin` |
+  | 402 (out of credit or over budget), 429 | `Limit` |
+  | 5xx, a timeout, a connection failure, a 3xx, another 4xx, unexpected JSON, over 2 MB | `Failed` |
+  | 200 whose `statuses[0].status` is `error` | `Failed` |
 
-### 2.3 Where it lives
+**The Exa adapter.** It sends `POST https://api.exa.ai/contents` with the headers `x-api-key`,
+`Content-Type: application/json`, `Accept: application/json` and `User-Agent: Meshstead-page_reader/1.0`. The body is
+exactly `{"urls":[<url>],"text":{"maxCharacters":200000}}`. The text comes from `results[0].text`. `FromCopy` is true when
+`statuses[0].source` is `cached`, and false when it is `crawled`.
+
+### 2.3 The stored copy, news and job checks
+
+Exa's `/contents` reference: "When omitted, cached content is used when available and pages without it are fetched
+live." `0` forces a live read, `-1` always uses the copy, and `1` to `720` accepts a copy that many hours old. Exa's
+copy is gathered by its crawler, `ExaSearchBot`, which "respects the Robots Exclusion Protocol". So a copy is what a site
+let Exa's crawler keep.
+
+What this means, plainly:
+- **"Read the news every morning"** may get a front page of unknown age. The success line says "stored copy, which may
+  be older than the page is now", so the person and the model know.
+- **A `job_check` watching a page for a change** sees Exa's refresh schedule, not the site's, whenever it gets the copy.
+  A change shows up late, or two runs show the same copy. Nothing is made up: the check reports what the copy says.
+- **Why no freshness parameter.** For a site that drops live automated readers, the copy is the likeliest way to read
+  it at all. Forcing a live read would turn a stale page into no page. Task 0 records `source` for each site, with and
+  without `maxAgeHours: 0`. If a live read gets through both sites, a later change may send `maxAgeHours: 1`. Until then
+  the default stands, and the line tells the truth.
+
+### 2.4 Where it lives
 
 | Piece | Where | Like |
 |---|---|---|
 | `IPageReader`, `ReadAnswer`, `ReaderAccess` | Abstractions | `Search.cs` |
 | `ExaReader`, `ReaderTransport` | `Tools/Reader/` | `BraveSearch`, `SearchTransport` |
-| `ReaderSetting` (one per org: `Kind`, `ProtectedKey`, `KeyLast4`, `UpdatedAt`, `UpdatedBy`) | Core | `SearchSetting` |
+| `ReaderSetting` (one per org: `Kind`, `ProtectedKey`, `KeyLast4`, `UpdatedAt`, `UpdatedBy`) | Core; joins `OwnDocuments` | `SearchSetting` |
 | `ReaderKeySecret : IKnownSecrets` | Tools | `SearchKeySecret` |
 | `GET` / `PUT /api/admin/reader` | Web/Admin | `AdminSearch`, `PutSearch` |
-| The fallback | `WebFetchTool` | its only change of behaviour |
+| The fallback | `WebFetchTool.FetchCoreAsync` | |
 
-`ReaderSetting` joins `ToolsModuleTests.OwnDocuments`. `ReaderAccess` is not merged with `SearchAccess`: renaming one
-type to share four lines would touch every search file for no behaviour.
+`GuardedConnector` does not change. The allow-list check (`NormaliseHost` plus the set, `GuardedConnector.cs:119`) is
+exposed through `IWebFetchTransport`, read from the same `WebFetchOptions.AllowHosts`.
 
 ## 3. Privacy and guard rules
 
 ### 3.1 What leaves the install
 
-The page's **address** goes to a third party, Exa, which then reads the page from its own network (or from its own copy).
-That is new: a direct `web_fetch` tells only the site. Nothing else goes with it. The admin card says so (section 5).
+The page's address goes to Exa, a third party. A direct `web_fetch` tells only the site. Nothing else goes with it.
+
+**Accepted risk: capability links.** `KeyShapes` catches known key prefixes and every held secret. It does not catch a
+magic-login link, a password-reset link, an unlisted-document link or a `?token=`. If such a site answers 403, the whole
+address goes to Exa, and Exa opens it. No query-string rule is added. It would be a heuristic list. The address has
+already gone to the model provider. In a private chat it is the owner's own link. Hermes has no such rule either. The
+admin card says Exa may keep the address.
 
 ### 3.2 When the reader may be used (the floor)
 
-The reader is tried only when **all** of these hold. Each is a floor with a full mutation proof (section 6).
+The reader is tried only when **all** of these hold.
+1. **The address passed every check `web_fetch` makes before it sends anything:**
+   - a full http or https address of at most 2,048 characters;
+   - nothing that `KeyShapes.Carries`: the key shapes, and every held secret, which now includes the reader's own key
+     through `ReaderKeySecret`;
+   - the seen-address rule or an approved card.
 
-1. **The address passed every check `web_fetch` makes before sending anything:** a full http or https address, at most
-   2,048 characters, nothing that `KeyShapes.Carries` (key shapes, and every held secret, which now includes the reader's
-   own key through `ReaderKeySecret`), and the seen-address rule or an approved card. "Can't check for keys" sends
-   nothing anywhere, as now (`:217-221`).
-2. **It has no user name or password** (`Uri.UserInfo` is empty). `web_fetch` doesn't refuse these today. The reader
-   path does, because credentials in an address would go to a second party.
-3. **The guard dialled the host as public.** `GuardedConnector` resolved it and found every address public
-   (`UrlGuard.IsPublic`), and it was not let through only because an admin listed it in `AllowHosts`. So a LAN name, a
-   private or loopback address, a name with no address (`NoAddress`), a floor refusal (`GuardFloor`) and an
-   admin-allowed LAN host **never** reach a third party. The connector records that "dialled as public" on the request.
-   That is its only change.
-4. **The site refused, in one of these ways, on the address that was asked for or on a redirect `web_fetch` followed:**
-   - status 401, 403, 429 or 451;
-   - the connection was opened, then closed or reset before any answer;
-   - the connection was opened, and no answer came within the direct attempt's 25 s.
+   If the held secrets can't be listed, nothing is sent anywhere, as now (`:217-221`).
+2. **It has no user name or password** (`Uri.UserInfo` is empty). Hermes refuses these too.
+3. **A response came back, or the site closed or stalled after accepting the connection, and no hop's host is in
+   `AllowHosts`.** That includes the asked-for host. Every hop `web_fetch` dialled is checked, each host normalised as the
+   connector normalises it. The guard passes a host for exactly two reasons: every address it resolved to is public, or
+   the host is in `AllowHosts`. So with no hop allowed, every hop resolved to public addresses for us. A LAN name, a
+   private or loopback address, a name with no address and a floor refusal all end in `FetchRefusedException` before any
+   response, and never reach the reader. An admin-allowed LAN host never does either, even when it redirects to a public
+   site that refuses.
+4. **The site refused, in one of three ways:**
+   - status **403**;
+   - the site closed the connection before answering: `HttpRequestError.ResponseEnded`;
+   - no answer within 15 s, after the connection was opened. That is the 15 s wait running out before the response
+     headers arrived, while the handler's own 10 s connect timeout did not fire.
 
-   It is never used after a 404, a 5xx, content that isn't text, a redirect off an approved host, too many redirects, a
-   "couldn't find the host", or a connect that failed before the connection opened.
+   Nothing else triggers it, including:
+   - 401, 429, 451, a 404 or a 5xx;
+   - a TLS failure (`SecureConnectionError`: a bad or expired certificate is not a refusal of robots);
+   - a failed connect (`ConnectionError`, or the connect timeout), or a name that can't be found (`NameResolutionError`);
+   - content that isn't text, a redirect off an approved host, or too many redirects.
 5. **A reader is set up for the org,** and its key can be decrypted.
 
-**What is sent:** the address that was asked for, normalized. It is never a redirect target. The provider follows the
-site's redirects on its own network, which says nothing about ours.
+**What is sent:** the asked-for address, normalized by `UrlText.Normalize` with its **fragment removed**
+(`GetLeftPart(UriPartial.Query)`). A direct fetch never sends a fragment, and fragments are where client-only secrets
+live: a share link's key after `#`, or an `#access_token=`. The reader is never sent a redirect target.
+
+**DNS on the provider's side** is the provider's own concern. Exa resolves the name on its own network and may reach a
+different address than we did. Nothing of ours is reachable from there, and what comes back is outside content either
+way. A name that resolves to the LAN for us is never sent, and that is the part we own. Hermes does the same.
 
 ### 3.3 What comes back
 
-- **It is outside content,** exactly as a page is. `web_fetch` already sets `BringsOutsideContent` (`:157`), so a reply
-  that read through the reader marks the chat (authority §3.4), cannot set up a job (`JobManageTool.Outside`), and asks
-  before saving a skill. A reader failure carries only our own sentence, and is marked as `web_fetch`'s failures are now
-  (`:250`).
-- **Its addresses count as seen** (`ProvidesAddresses` stays true). The reader's text is the page's text, so its links
-  are the page's links, as `web_fetch`'s `Links:` block is. The provider is the admin's chosen service, as the search
-  index is for search results. The success line in 2.1 holds no `https?://`, so it adds no address.
-- **Visibility** is the room's, as for any `web_fetch` result (`:228`).
+- **It is outside content,** as a page is. `web_fetch` declares `BringsOutsideContent` (`:157`), so a reply that read
+  through the reader marks the chat (authority §3.4). That reply cannot set up a job, and it asks before saving a skill.
+  A reader failure carries only our own sentence, and is marked as `web_fetch`'s failures already are (`:250`).
+- **Its addresses count as seen** (`ProvidesAddresses` stays true). The text is treated as a plain-text page, with no
+  shaping: a page's text may hold any address already.
+- **Visibility** is the room's (`:228`).
 
 ### 3.4 Rooms, approvals, jobs
 
-- **Shared rooms:** the same as private chats. The reader runs only on an address the room's own rules already let
+- **Shared rooms:** the same as private chats. The reader runs only on an address that the room's rules already let
   `web_fetch` send. In a marked shared-room chat, an address the agent wrote itself still needs "allow this reply" for
-  its site (authority §3.4). The reader widens who sees an allowed address by one admin-chosen service. That is no
-  wider than a search query, which is model-written and goes to the search service with no card.
-- **The composed-address card** changes one sentence, with no setting lookup: "Fetching it sends the whole address to
-  that site (and to the page reader, if one is set up and the site refuses):".
-- **Always allow and yolo:** unchanged. They decide whether `web_fetch` may send the address. The reader adds no key
-  for them to cover.
-- **Jobs:** a job's turn and `job_check` (`FetchAsync`) use the reader with no card and no switch. "Every morning, read
-  this news page" works. Each run costs one page with the provider.
-- **The sandbox:** gets neither the reader nor its key. `terminal` cannot use the reader.
+  its site (authority §3.4). **An address another member typed can reach Exa on someone else's turn,** as it can reach
+  the site. That adds one admin-chosen recipient, as a search query does.
+- **The composed-address card** gains one static clause (section 5).
+- **Always allow and yolo:** unchanged. They decide whether `web_fetch` may send the address, and the reader adds no key.
+- **Jobs:** a job's turn and `job_check` use the reader with no card. A job runs at most every 5 minutes
+  (`JobLimits.Floor`), so one job makes at most 288 reads a day, about $0.29 at Exa's price. Exa's own budget and the
+  `Limit` sentence are the cap. No cap of ours is added.
+- **The sandbox** gets neither the reader nor its key.
 
 ### 3.5 Admin, key, audit and logs
 
-- The reader is turned on and off, and its key set, **only on the Providers page** by an admin: a "Page reader" card
-  under "Web search". There is never a key in chat, a tool argument or a config file.
-- The key is encrypted as model and search keys are (`ISecretProtector`). It is never returned, never in a
-  `ToString`, never logged. `ReaderKeySecret` makes `web_fetch` refuse an address that carries it, and scrubs it from
-  call arguments.
-- **No audit row**, as for model and search keys: `UpdatedAt` and `UpdatedBy` say who changed it and when.
-- **Logs** hold the call id, the reader kind, the site's host, the provider's status code and the text length. They never
-  hold the full address (its path and query can carry anything), the key or any body. The chat itself shows that a page
-  was read through the reader (the success line).
+- The reader is turned on and off, and its key is set, **only on the Providers page**, by an admin. The card sits under
+  "Web search". A key never goes in a chat, a tool argument or a config file.
+- The key is encrypted as model and search keys are (`ISecretProtector`). It is never returned, never in a `ToString`,
+  and never logged. `ReaderKeySecret` makes `web_fetch` refuse an address that carries the key, and scrubs it from call
+  arguments.
+- There is **no audit row**, as for search. `UpdatedAt` and `UpdatedBy` say who changed it and when.
+- **Logs** hold the call id, the reader kind, the site's host, Exa's status code, `cached` or `crawled`, and the text
+  length. They never hold the full address, the key or any body.
 
 ### 3.6 Honest identity
 
-We send `Meshstead-web_fetch/1.0` to sites and `Meshstead-page_reader/1.0` to the provider. We never set a browser user
-agent and never ask a provider to look like a browser. A provider reads under its own name. Exa's live reads say
-`Mozilla/5.0 (compatible; ExaUser/1.0; +https://exauser.crawler.exa.ai)`, are signed with Web Bot Auth (RFC 9421), and Exa
-states they happen "Only when a user asks for a page". That is the provider's identity and its own policy. The admin card
-says so plainly. This is also why Exa ranks first (section 4).
+We send `Meshstead-web_fetch/1.0` to sites and `Meshstead-page_reader/1.0` to Exa. We never set a browser user agent, and
+we never ask a provider to look like a browser. Exa's live reads go out as
+`Mozilla/5.0 (compatible; ExaUser/1.0; +https://exauser.crawler.exa.ai)`, signed with Web Bot Auth (RFC 9421), "Only when
+a user asks for a page". Exa says robots.txt "may not apply" to them. A stored copy came from `ExaSearchBot`, which obeys
+robots.txt. That is asking someone else who is allowed in. The card says all of this.
 
 ## 4. The providers compared
 
-Read 2026-11-18 from each provider's public docs, pricing page and terms. Nothing was signed up for or called.
+Read 2026-11-18 from each provider's public docs, pricing page, terms and privacy policy, and checked again in review.
+Nothing was signed up for or called.
 
 | | **Exa** `/contents` | **Firecrawl** `/v2/scrape` | **Tavily** `/extract` | **Brave** |
 |---|---|---|---|---|
-| Reads a given address | Yes, 1-100 `urls` | Yes, one `url` | Yes, 1-20 `urls` | **No.** LLM Context takes only a query `q` (its docs list no address parameter); Answers is a chat endpoint |
-| One key for search and reading | Yes (Exa search) | Yes (`/search`) | Yes | Search only |
-| Price, free tier | Text $1 per 1,000 pages. $10 of credit each month, reset on the 1st, no card | 1 credit per page. 1,000 credits a month free. $19 a month for 5,000 | 1 credit per 5 basic reads. 1,000 credits a month free. $0.008 a credit | |
-| What is sent to them | The address | The address, plus any options (headers, actions, proxy) | The address, plus an optional query | |
-| What comes back | `text`, plus a per-address status with the site's HTTP code; may come from Exa's own copy | `markdown`, `metadata.statusCode` | `raw_content`, plus `failed_results` | |
-| Identity and robots | Its own named agent, `ExaUser`, signed (Web Bot Auth). Says robots.txt "may not apply" to reads a user asked for | Reads robots.txt for the `FirecrawlAgent` token when it crawls. Says not to assume that token is its user agent. Its `proxy: auto` retries with "enhanced proxies" when the basic one fails | Its search crawler "does not advertise a differentiated user agent", so that sites allowing only Google don't turn it away | |
-| Terms on what is sent | Not read (section 10). ZDR is an enterprise offer | ZDR is an enterprise option | May use and retain inputs, and train models on them (terms of 4 May 2026, §6.5, §9.2) | |
-| Self-host | No | Yes, `firecrawl/firecrawl`, AGPL-3.0 | No | |
+| Reads a given address | Yes | Yes | Yes | **No.** Web Search, LLM Context, Local and Rich all take a query |
+| One key for search and reading | Yes | Yes | Yes | Search only |
+| Price, free tier | Text $1 per 1,000 pages. $10 of credit, reset monthly, no card | 1 credit per page. 1,000 credits a month free | 1 credit per 5 basic reads. 1,000 credits a month free | |
+| What comes back | `text`; `statuses[]` with `source` (`cached` or `crawled`) | `markdown`; answers from a copy by default (`maxAge` 2 days) | `raw_content`, `failed_results` | |
+| What it may do with the address | A perpetual licence to store, use and publish inputs (terms §1.2(c)). Its privacy policy (29 Jun 2026) allows training on query data, with no retention period. ZDR is Enterprise only, $12,000 a year | ZDR on request | A perpetual licence (§9.2); training (§6.5, terms of 4 May 2026) | |
+| Identity | A named, signed agent: `ExaUser` for live reads, `ExaSearchBot` for the copy | `FirecrawlAgent` is a robots.txt token only; `proxy: auto` retries through "enhanced proxies" | Its search crawler "does not advertise a differentiated user agent" | |
+| Self-host | No | Yes, AGPL-3.0 | No | |
 
-**Recommendation: Exa first.**
-- It is the most honest reader. It uses a named, signed agent, used only on request, and sends no browser look-alike.
-- It has the cheapest free tier for this job: about 10,000 page texts a month on the free credit.
-- Its per-address status carries the site's own code, so our sentences can say what happened.
-- It may answer from its own copy, which is the likeliest way past a site that drops live automated readers. That is
-  not verified for the two sites in section 0 (Task 7 checks it).
-
-**Firecrawl second, not now.** Its self-hosted server keeps addresses inside the org. But it fetches from the org's own
-network, so it would need the egress floors: a host that resolved public for us could resolve to the LAN for it. And
-choosing its `proxy` setting is an honest-identity question of its own. **Tavily not shipped:** it trains on inputs, and
-it deliberately does not identify itself. **Brave:** no reader product, so nothing to build.
+**Recommendation: Exa first, if Task 0's probe shows it reads both sites.** The reason is identity. Exa names and signs
+its fetcher, and its copy obeys robots.txt. On what they may do with what is sent, Exa's terms are no kinder than
+Tavily's. **Tavily is not shipped,** because its crawler does not identify itself. **Firecrawl comes second, if ever.**
+Self-hosting it keeps addresses inside the org, but it would then fetch from our own network and need the egress
+floors. Its `auto` proxy also needs a ruling of its own. **Brave** has no reader.
 
 ## 5. Copy
 
@@ -225,173 +243,189 @@ Every new sentence a person or the model reads. A task may not invent another wi
 
 | Where | Text |
 |---|---|
-| `web_fetch`: connected, no answer (replaces "didn't answer within 30 seconds" for this case) | {host} accepted the connection but never answered, which usually means it blocks automated readers. |
-| `web_fetch`: connected, then closed | {host} closed the connection without answering, which usually means it blocks automated readers. |
-| `web_fetch`: 401, 403, 429, 451 | {host} refused web_fetch (status {n}). Sites often refuse automated readers. |
-| `web_fetch`: connect timed out (unchanged meaning, now its own sentence) | web_fetch couldn't reach {host}: the connection timed out. |
-| Hint after any of the first three, while no reader is set up | An admin can set up a page reader on the Providers page to read pages like this one. |
-| Reader success, the first line | [Read through the page reader ({service}), because {host} refuses automated readers.] |
-| Reader `PageFailed` | {host} refused web_fetch, and the page reader couldn't read the page either{ (the site answered {n})}. |
-| Reader `KeyRefused` | {host} refused web_fetch. The page reader refused this server's key. An admin needs to check it on the Providers page. |
-| Reader `Limit` | {host} refused web_fetch, and the page reader's limit has been reached for now. Try again later. |
-| Reader `Down` | {host} refused web_fetch, and the page reader didn't answer. Try again in a moment. |
-| Reader `Unreadable` | {host} refused web_fetch, and the page reader sent an answer web_fetch couldn't read. |
-| Reader key can't be decrypted | {host} refused web_fetch. The page reader's key can't be read. An admin needs to enter it again on the Providers page. |
+| `web_fetch`: no answer after connecting (replaces "didn't answer within 30 seconds" for this case) | {host} accepted the connection but never answered, which usually means it blocks automated readers. |
+| `web_fetch`: closed before answering | {host} closed the connection without answering, which usually means it blocks automated readers. |
+| `web_fetch`: 403 | {host} refused web_fetch (status 403). Sites often refuse automated readers. |
+| `web_fetch`: connect failed or timed out | web_fetch couldn't reach {host}: the connection failed. |
+| `web_fetch`: bad certificate | web_fetch couldn't open a secure connection to {host}: its certificate wasn't accepted. |
+| Hint after the first three, while no reader is set up | An admin can set up a page reader on the Providers page to read pages like this one. |
+| Success, live read (first line) | [Read through the page reader (Exa), because {host} refuses automated readers.] |
+| Success, stored copy (first line) | [Read from the page reader's stored copy (Exa), because {host} refuses automated readers. The copy may be older than the page is now.] |
+| `NeedsAdmin` (and a key that can't be decrypted) | {host} refused web_fetch, and the page reader can't be used. An admin needs to check it on the Providers page. |
+| `Limit` | {host} refused web_fetch, and the page reader's limit has been reached for now. Try again later. |
+| `Failed` | {host} refused web_fetch, and the page reader couldn't read the page either. |
 | Composed-address card reason | The agent wrote this address itself; it did not come from you or from a page it read. Fetching it sends the whole address to that site (and to the page reader, if one is set up and the site refuses): |
 | Card title · description | Page reader · When a site refuses web_fetch, an agent can still read the page through a reader service. Off until a service is chosen here. |
-| Card notice (Exa) | When a site refuses web_fetch, the page's address is sent to Exa, which reads the page from its own servers, or from its own copy, and sends back the text. Exa reads under its own name, not as Meshstead and not as a browser. Nothing else is sent with the address. Exa's terms apply. |
+| Card notice (Exa) | When a site refuses web_fetch, the page's address is sent to Exa, without the part after #. Exa sends back the page's text. It either reads the page just now under its own name, ExaUser, or uses a copy its crawler stored earlier, which may be older. Exa says robots.txt may not apply to a read a person asked for. It never reads as Meshstead or as a browser. Nothing else is sent with the address. Exa may keep the address and use it to improve its service. |
 | Select · options | Service · Off · Exa |
 | Key field · help · placeholder | API key · From the Exa dashboard. · •••• {last4} |
 | Toasts | Page reader saved. · Page reader turned off. |
-| 400s | As search's: "Choose Exa or off." · "Exa needs an API key." · "A key is at least 8 characters." · "A key holds only letters, digits and symbols, with no spaces." |
-| Release note | Page reader: when a site refuses web_fetch, it can read the page through Exa, with a key from Exa. Off until an admin chooses it; the admin page says the page's address is sent to Exa. |
+| 400s | Choose Exa or off. · Exa needs an API key. · A key is at least 8 characters. · A key holds only letters, digits and symbols, with no spaces. |
+| Release note | Page reader: when a site refuses web_fetch, it can read the page through Exa, with a key from Exa. Off until an admin chooses it. The admin page says the address is sent to Exa, and that Exa may keep it. |
 
 ## 6. Testing
 
-House rules (`docs/testing.md`): specs for rules, plain facts for mechanisms, the real host and store, stand-ins only at
-the edges. A new `TestReader` replaces `IReaderTransport`, as `TestSearch` does. **A test that cannot fail on the bug it is
-named for is a finding, not a nit.** Few rows: one per rule, a theory only where one rule has several examples.
+House rules (`docs/testing.md`): specs for rules, plain facts for mechanisms, the real host and store, and stand-ins only
+at the edges. A new `TestReader` replaces `IReaderTransport`, as `TestSearch` does. **A test that cannot fail on the bug it
+is named for is a finding, not a nit.** About 15 rows.
 
-**Floors (full proof; a T3 reviewer re-runs each mutation):**
+**Floors (full proof; T3 re-runs each mutation):**
 
-| Spec or fact | Its mutation |
+| Row | Mutation that turns it red |
 |---|---|
-| `an_address_the_guard_refused_never_reaches_the_reader` (theory: private address, loopback, LAN name, no address, floor, admin-allowed LAN host) | Fall back on any failure |
+| `[Theory] an_address_the_guard_or_an_admin_allowed_host_touched_never_reaches_the_reader`, with three rows: a private address the guard refused; an admin-allowed host answering 403; an admin-allowed host redirecting to a public site that answers 403 | Fall back on any failure (the first row); skip the allow-list check (the second); check only the last hop (the third) |
 | `an_address_carrying_a_key_or_a_held_secret_never_reaches_the_reader` (the reader's own key among them) | Skip `Carries` on the reader path; don't register `ReaderKeySecret` |
 | `an_address_with_a_name_and_password_never_reaches_the_reader` | Drop the `UserInfo` check |
-| `a_composed_address_reaches_the_reader_only_after_its_card_is_approved` | Run the reader before the approval need |
-| `the_reader_is_sent_exactly_the_address_key_and_fixed_fields` (Core, exact request; nothing about who asked) | Add a header, or send the redirect target |
-| `a_page_read_through_the_reader_is_outside_content` (the reply then cannot set up a job) | Return the reader's text without the tool's mark |
-| `the_reader_key_is_never_returned_stored_in_the_clear_or_logged` (GET, raw row, `CapturedLogs` across a PUT, a read and a failure) | Return `ProtectedKey`; log the key |
+| `a_bad_certificate_never_reaches_the_reader` | Treat every failure after connecting as a refusal |
+| `the_reader_is_sent_exactly_the_address_without_its_fragment_the_key_and_fixed_fields` (Core; nothing about who asked) | Keep the fragment; add a header; send the redirect target |
+| `the_reader_key_is_never_returned_stored_in_the_clear_or_logged` (the GET, the raw row, `CapturedLogs` across a PUT, a read and a failure) | Return `ProtectedKey`; log the key |
 | `a_providers_error_body_is_never_in_the_answer_or_the_log` | Quote the body |
 
 **Plain code (sampled proofs):**
-- `[Theory] each_refusal_kind_falls_back_and_each_other_failure_does_not`. Its rows are 401, 403, 429, 451, closed,
-  silent, 404, 500, not text, couldn't find the host. Mutation: add 404 to the trigger, and its row goes red.
-- `[Theory] each_reader_fault_reaches_the_model_as_its_sentence`.
-- `a_silent_site_gets_the_blocks_automated_readers_sentence`, and its control `a_connect_timeout_gets_the_couldnt_reach_sentence`
-  (`TestClock`).
-- `with_no_reader_set_a_refusal_carries_the_hint_and_sends_nothing_else`.
-- `a_job_check_reads_a_refusing_page_through_the_reader`.
-- Admin routes: as search's Task 2 rows, adapted (about six), plus the route tables and `NotBodyTests`.
-- `ReaderTransport`'s handler follows no redirect and keeps no cookie (one fact).
+- `[Theory] only_a_403_a_close_or_a_silence_falls_back`. Its rows: 403, closed and silent fall back; 401, 429, 404, 500
+  and a connect timeout don't. Mutation: add 429 to the trigger, and its row goes red.
+- `[Theory] each_reader_fault_reaches_the_model_as_its_sentence`. Its rows are Exa's 401, 403, 402, 429 and 500, and a
+  page error.
+- `a_read_from_exas_copy_says_it_is_a_stored_copy`, and its control, a `crawled` read. Mutation: ignore `source`.
+- `a_silent_site_gets_the_blocks_automated_readers_sentence`, and its control, a connect timeout (`TestClock`).
+- `with_no_reader_set_a_refusal_carries_the_hint`.
+- `a_reply_that_read_through_the_reader_cannot_set_up_a_job`. This is one sample with no proof: the mark belongs to the
+  tool's definition, and no reader code can remove it.
+- Admin routes: `an_empty_key_keeps_the_stored_one`, `off_deletes_the_setting`, a bad-body theory, plus the route tables
+  and `NotBodyTests`.
+- `ReaderTransport`'s handler follows no redirect and keeps no cookie.
 
-Not written: a wrapper test for generic prompt code, a row per Copy sentence beyond the fault theory, or any test against a
-real provider.
+**Deleted as unable to fail:** a row that composed addresses reach the reader only after their card (the fallback runs
+inside `InvokeAsync`, after approval, and the existing composed-address tests cover it), and a separate `job_check` row
+(the fallback is in `FetchCoreAsync`, which both paths share). No test reaches a real provider.
 
 ## 7. Hermes parity, and the workspace browser
 
-**Hermes.** Hermes reads pages through provider plugins (Firecrawl, Tavily, Exa, Parallel, Perplexity) that fetch and
-extract on the provider's side. Meshstead keeps the direct, honest fetch first and uses a provider only for a refusal, so
-an address goes to a third party only when it has to. Parity for "read this news page": yes, once a reader is set up.
+**Hermes.** Hermes's `web_extract` sends every address to its provider. Before sending, it checks for key prefixes, does a
+local SSRF check, applies its site policy and refuses user info. It asks for no approval and sets no mark. Meshstead adds
+a direct-first step, so an address goes to a third party only after the site refused. It also strips the fragment and
+marks the result as outside content. For "read this news page" this is parity, once a reader is set up.
 
-**`agent-browser`, compared as a third kind of reader.** Read from `github.com/vercel-labs/agent-browser` (Apache-2.0,
-v0.43.0 of 12 Nov 2026) and `agent-browser.dev`.
-- **What it is:** a native Rust CLI. A background daemon drives Chrome for Testing over the DevTools Protocol, one
-  command at a time (`open`, `snapshot`, `click`, `fill`, `read`, `screenshot`, ...).
-- **What it reads:** `snapshot` gives the page as an accessibility tree with refs (`@e1`) to act on. `read` fetches an
-  address *without* Chrome, as markdown or text. With no address, `read` reads the open tab's rendered DOM.
-- **How it runs:** headless by default. Headed mode starts Xvfb by itself on a Linux host with no display. It honours
-  `HTTP_PROXY`/`HTTPS_PROXY`, which is how a workspace reaches the egress forwarder. It has `--user-agent`,
-  `--allowed-domains`, `--max-output` and `--content-boundaries` ("Wrap page output in boundary markers for LLM safety").
-  A "stealth" plugin exists.
+**The browser is a separate path.** `agent-browser` (`vercel-labs/agent-browser`, Apache-2.0, v0.43.0) is a Rust CLI whose
+daemon drives Chrome for Testing over the DevTools Protocol. `snapshot` gives an accessibility tree with refs, and
+`open`, `click` and `fill` act on them. Its configuration page lists `--user-agent`, a proxy taken from `HTTP_PROXY`, and
+Xvfb started by itself for headed mode. It belongs in a person's own networked workspace and is driven through
+`terminal`. It is not a reader behind `web_fetch`, for three reasons:
+- it exists only there, and not in shared rooms or jobs;
+- it would make the core depend on the sandbox;
+- its value is clicking and testing, not reading.
 
-| | Provider reader (this design) | Workspace browser (`agent-browser`) |
-|---|---|---|
-| Where the page is fetched | The provider's network | The person's own workspace, through the egress guard and its floors |
-| Who learns the address | The site and the provider | The site only |
-| Rooms | Every room, and jobs | Milestone 1: a person's own workspace from their private chat. Shared rooms and a job's scratch have no network |
-| JavaScript, clicks, app testing | No | Yes. This is what it is for |
-| Identity | The provider's own named agent | A browser's own. Headless Chrome's user agent is believed to say `HeadlessChrome` (not verified) |
-| Gets past a site that drops automated readers | Likely, through the provider's copy (not verified) | Unknown. It leaves from the same install address. The CDN in section 0 may fingerprint headless Chrome |
-| Cost | One page of provider credit | About Chrome's size in the image and its memory, per workspace |
+The page reaches it through the egress guard, and the address goes to no third party.
 
-**Is a browser's own user agent impersonation?** No. A real browser saying it is that browser is what a browser is. It
-becomes impersonation when we set `--user-agent`, install the stealth plugin, or hide the automation. Meshstead's image
-and shipped skill do neither. Inside a person's own workspace with sudo, the agent could. The product doesn't do it,
-teach it or ship it, and it doesn't police the owner's own machine.
+> **Accepted risk (owner, 2026-11-18).** A page the browser reads can try to steer the agent, as a page read with `curl`
+> already can (one-workspace plan, Cut 4). The browser runs only in a person's own private workspace. There, the limits
+> are the ones a private chat already has, and nothing is added for the browser: it is the owner's dial, as in Hermes,
+> which asks nothing and marks nothing when its browser reads a page. The recorded cost is Cut 4's, unchanged: a skill
+> or job saved in such a reply gets no card, and a skill saved that way can later be used in a shared room.
 
-**Why it is not a reader kind behind `web_fetch`:**
-- It exists only in a person's own networked workspace. A fallback that works in some rooms and not others, and not in
-  jobs, is a special case.
-- It would make the core's `web_fetch` depend on the sandbox.
-- Its real value (clicking, filling, testing an app) is not reading.
+**Floors that still hold for the browser:**
+- No platform secret is in a container, and the egress gate refuses a name that carries a key.
+- The egress gate refuses private, loopback, metadata and the core's own addresses, as `GuardedConnector` does.
+- Shared rooms and a job's scratch have no network.
+- A private chat's approval and send rules stay as they are.
+- **Honest identity:** the image and the shipped `agent-browser` skill set no `--user-agent`, install no stealth plugin,
+  and configure no cloud browser provider. Those providers sell stealth and proxies, and they would send pages to a
+  third party.
 
-So it is **two paths**: `web_fetch` in the core, and the browser through `terminal` with the CLI in the image. A thin
-Meshstead `browser` tool is not needed for rung 1.
+A browser saying it is that browser is not impersonation. **Before the CLI goes into the image,** check that its default
+headless user agent is Chrome's own (believed to say `HeadlessChrome`) and that the CLI does not rewrite it by default.
 
-**The marking question, which rung 1 must settle first.** Under milestone 1's Cut 4 (`2026-11-19-one-workspace.md`,
-E1-7), a command does not set `FromOutside`. So a page the browser read inside a command does not mark the chat.
-Reading the web inside a command is exactly the prompt-injection path the mark exists for, and a browser makes it routine.
-**Before `agent-browser` goes into the image, the mark returns for commands, by one rule:** a command whose network window
-made at least one connection marks its result as outside content. This is decided by the window's own count, not by the
-command's name, so `curl`, `git clone` and `agent-browser` are all covered, and nothing has to parse a shell line. A
-dedicated tool is not the answer: the agent could still call the CLI from `terminal`. The cost in a private chat: a reply
-that ran a networked command (`npm install` included) can't set up a job, and asks before saving a skill. That is the same
-cost a reply that fetched a page already pays. Section 8, question 4, asks the owner to confirm.
-
-**What carries over to the browser:** the address floors (in the egress gate, the same floors as `GuardedConnector`), the
-outside-content mark (by the rule above), the honest-identity rule, and plain failure sentences. **What doesn't:**
-`IPageReader`, the fallback trigger, the reader's key and card. The browser needs no provider and no key; the workspace
-network switch already exists (E1-8).
+**What carries over from the reader to the browser:** the honest-identity rule and the plain failure sentences. The
+address floors are the same floors, held in the egress gate. **What doesn't:** `IPageReader`, the trigger, the key and
+the card.
 
 ## 8. Open questions for the owner
 
-1. **The first reader: Exa?** Default: **Exa.** The alternatives are Firecrawl (self-hostable, but needs egress work and
-   its own proxy ruling) and Tavily (not recommended: it trains on inputs and doesn't identify itself).
-2. **Also use the reader when `web_fetch` read a page with no text** (exactly `(The page has no text.)`)? Default:
-   **no.** JavaScript-only pages are the browser's. This is one more exact trigger if wanted, never a guess.
-3. **The reader in shared rooms and jobs, as in private chats?** Default: **yes**, as search. It runs only on addresses
-   the room's rules already let `web_fetch` send.
-4. **Commands that made a connection mark the chat again, before `agent-browser` goes into the image?** Default:
-   **yes**, by the network window's count. It costs a job refusal and a skill card after a networked command in a private
-   chat.
+1. **Exa first?** Default: yes, if Task 0 shows it reads both sites, live or from its copy. If it reads neither, this
+   design stops and comes back with the probe's numbers. Nothing will have been built.
 
 ## 9. Slices, models and estimate
 
-Order: {1, 2, 3} → 4 → {5, 6} → 7 (optional). Each task is one PR to `dev` from a fresh worktree, ships alone and leaves
-the app working. Tests come first, with named mutation proofs. Every task gets an Opus review. Tasks 2, 3 and 4 also get a
-T3 deep review that re-runs their full proofs.
+Each task is one PR to `dev` from a fresh worktree, ships alone, and leaves the app working. Tests come first, with named
+mutation proofs. Every PR gets an Opus review. B also gets a T3 deep review that re-runs its full proofs.
 
 | Task | What | Model | Size |
 |---|---|---|---|
-| 1 | `web_fetch`'s clearer sentences: connected but silent, closed, refused, connect timeout (the connector marks "connection opened" on the request). Useful today, with no reader | Sonnet | S |
-| 2 | `IPageReader`, `ExaReader`, `ReaderTransport` and the fault mapping. Exact-request and no-error-body proofs | Opus | S |
-| 3 | `ReaderSetting`, `ReaderKeySecret`, `GET`/`PUT /api/admin/reader`. A mirror of search Task 2 | Sonnet | S |
-| 4 | The fallback in `WebFetchTool` (both `InvokeAsync` and `FetchAsync`): the trigger set, "dialled as public", the `UserInfo` check, the success line, timeouts 25/15/45 s, logs, the hint, the card sentence. Holds every floor in 3.2 | Opus | M |
-| 5 | The Page reader card on the Providers page | Pi | S |
-| 6 | Docs: release note; an exit-checklist line ("Read Exa's terms on what it keeps of the addresses sent to it, or keep the reader off by default in the release notes"); a one-line amendment in the parity roadmap | Pi | XS |
-| 7 | One live probe, run by the coordinator with the owner's key in a file: one page from each site in section 0 through Exa. Record the outcome, never the text | Opus | XS |
+| 0 | **The live probe, first.** The coordinator runs it on APPSVR2. The owner supplies the key out of band | Opus (coordinator) | Minutes |
+| A | `web_fetch`'s sentences (section 5, the first five rows), from `HttpRequestError` and the 15 s answer wait. Useful with no reader | Sonnet | S |
+| B | `IPageReader`, `ExaReader`, `ReaderTransport` and the fallback in `FetchCoreAsync`, with every floor in 3.2, the success lines, the hint and the card clause | Opus | M |
+| C | `ReaderSetting`, `ReaderKeySecret`, the two routes, the Providers card (a mirror of search), the release note | Sonnet; the card can go to Pi | S |
 
-**Estimate:** about two working days of agent time, with Task 4 the only medium one. That is about 6 new production files
-and about 25 test rows. No new NuGet or npm package, and one new table (`mt_doc_readersetting`).
+Order: 0 → A → B → C. B and C share only `ToolsServices.cs`, so C may run beside B once A has merged.
 
-## 10. What was not verified
+**Task 0's probe.** The key lives in a file only the owner can read (`$EXA_KEY_FILE`, default
+`~/.config/meshstead/exa-key`). The script never prints the key, never puts it on a command line, and prints no page text
+beyond 20 characters:
 
-- **Exa's terms** on keeping or training on the addresses sent to it. The terms page was not read. ZDR is an enterprise
-  offer, from Exa's blog and docs.
-- **Whether Exa reads the two sites in section 0.** Its copy, its signed agent and its status codes are from its docs
-  only. Task 7 checks.
-- **Exa's exact status codes** for a bad key and for an exhausted credit. The mapping assumes search's.
-- **Firecrawl's user agent on a single scrape,** and whether `/scrape` (not just a crawl) reads robots.txt.
-- **Tavily Extract's user agent.** Its docs speak only for its search crawler.
-- **`agent-browser`:** Chrome for Testing's size and memory in our image; whether its headless user agent says
-  `HeadlessChrome`; the user agent its Chrome-less `read` sends; whether the CDN in section 0 lets headless Chrome
-  through; and whether Chrome honours the proxy variables in our workspace without its own `--proxy`. Its README and
-  configuration page say it honours them.
-- **Hermes's plugin set** is from the owner's description. Its source was not on this machine.
-- **Hindsight** was not searched: its tools weren't available to this session.
+```bash
+K=${EXA_KEY_FILE:-$HOME/.config/meshstead/exa-key}; T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+for u in https://www.npr.org/ https://apnews.com/; do for age in default 0; do
+  jq -nc --arg u "$u" --arg a "$age" '{urls:[$u],text:{maxCharacters:2000}} + (if $a=="0" then {maxAgeHours:0} else {} end)' > "$T/b"
+  code=$(curl -s -o "$T/r" -w '%{http_code}' https://api.exa.ai/contents -H @<(printf 'x-api-key: %s\n' "$(cat "$K")") \
+    -H 'Content-Type: application/json' --data-binary @"$T/b")
+  printf '%s age=%s http=%s ' "$u" "$age" "$code"
+  jq -c '{s:.statuses[0].status, src:.statuses[0].source, tag:.statuses[0].error.tag, site:.statuses[0].error.httpStatusCode,
+          len:(.results[0].text // "" | length), head:(.results[0].text // "" | .[0:20])}' "$T/r" 2>/dev/null || echo '(not JSON)'
+done; done
+```
 
-## 11. What to delete, or not build
+Record the date and the four lines. That settles Exa-first and the freshness choice (2.3).
 
-- **Not built:** a `web_read` tool; a `reader` parameter on `web_fetch`; a "reader kinds" abstraction joining providers
-  and the browser; an offer filter; provider capability flags; several readers at once, or a chain between them; a
-  cache of read pages; a per-room or per-circle reader; an audit row per read; a new approval kind or standing key; a
-  platform-prompt line; any browser-like user agent or stealth option; a Brave reader (Brave has none); an Exa search
-  adapter (later, if wanted; it could share the key).
-- **Not merged:** `ReaderAccess` with `SearchAccess`, and `ReaderKeySecret` with `SearchKeySecret`. Each is a few
-  honest lines, and merging them would rename shipped search code.
-- **Deleted by this design:** the ambiguous "didn't answer within 30 seconds" for a site that accepted the connection
-  (Task 1), and, in the browser rung, Cut 4's "commands never mark" (section 7, after question 4).
-- **Concept count:** one new concept, a page reader. It has one setting, one card and one trigger rule. The model sees
-  nothing new.
+**Estimate:** about one and a half days of agent time. B is the only medium task. That is about 6 new production files,
+about 15 test rows, no new NuGet or npm package, and one new table (`mt_doc_readersetting`).
+
+## 10. What changed in revision 2, and what was not verified
+
+**Changed, from review 1 and the coordinator's rulings:**
+- **The floor.** The fragment is stripped before sending (M1). "The guard dialled it as public" is replaced by "a
+  response came back and no hop's host is in `AllowHosts`" (M2), and the connector marks are deleted. Provider-side DNS
+  is stated as the provider's concern.
+- **The triggers** are 403, close and silence, read through `HttpRequestError`. 401, 429, 451 and TLS failures are
+  dropped (M3).
+- **Exa's copy.** `source` (cached or crawled) is read and shown, and section 2.3 covers news and job checks. No
+  freshness parameter is sent until the probe says otherwise (M4).
+- **The probe** moves to Task 0 (M5).
+- **Provider facts and copy** are corrected. Exa's terms are as permissive as Tavily's, so identity alone separates them.
+  The card says that Exa may keep the address. Exa's 403 and 402 are mapped (M6).
+- **Cut 4's reversal is withdrawn.** The accepted-risk paragraph and the browser floors replace it. The no-stealth,
+  no-user-agent and no-cloud-provider rule is added for the shipped skill (M7).
+- **Capability links** are stated as an accepted risk.
+- **Simplified.** The fallback is in one place. The timeouts are 15 + 15 s inside the existing 30 s. Six fault
+  sentences become three. `SiteStatus`, `livecrawlTimeout` and the exit-checklist line are deleted.
+- **Fewer tasks and tests.** Seven tasks become four. Three tests that could not fail are deleted or demoted, and the
+  redirect-through-`AllowHosts` and bad-certificate rows are added. Open questions 2 to 4 are settled.
+
+**Not verified:**
+- Whether Exa reads `www.npr.org` and `apnews.com`, live or from its copy. Task 0 checks this.
+- Whether an address sent to `/contents` counts as "User Input" or "Query Data" in Exa's terms. This design reads it as
+  covered.
+- Whether a page Exa reads live for one customer enters its shared copy. If it does, the capability-link risk in 3.1
+  would need a floor.
+- That the handler's connect timeout surfaces as `HttpRequestError.ConnectionError` and never as the 15 s wait. The
+  connect-timeout control row in section 6 pins it.
+- Firecrawl's user agent on a single scrape, and Tavily Extract's.
+- **`agent-browser`:** whether its headless user agent is Chrome's own; the user agent of its Chrome-less `read`; its
+  size and memory in our image; whether the CDN in section 0 lets headless Chrome through.
+- **Hindsight** was not searched, because its tools weren't available.
+
+**Not built:**
+- a `web_read` tool or a `reader` parameter;
+- "reader kinds";
+- an offer filter, or provider capability flags;
+- several readers at once, or a chain of them;
+- a cache, or a per-room reader;
+- an audit row per read;
+- a new approval kind;
+- a prompt line;
+- a browser-like user agent;
+- a Brave or Exa search adapter;
+- a mark-chats-that-browsed setting;
+- a query-string heuristic for capability links.
+
+`ReaderAccess` and `ReaderKeySecret` are not merged with their search twins: merging would rename shipped code for a few
+lines.
