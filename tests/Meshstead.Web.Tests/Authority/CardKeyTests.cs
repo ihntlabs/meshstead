@@ -10,12 +10,13 @@ using Wolverine.Tracking;
 namespace Meshstead.Web.Tests.Authority;
 
 /// <summary>
-/// An approval binds the standing key its card showed (connections release-1, Ruling 12), in every mode. A tool that acts on a
-/// connection names the account in its standing key and not in its turn key, so after "Approve once" or "for this turn" only the
-/// card's standing key, carried on the approved call (<see cref="ExecuteTool.CardStandingKey"/>), tells the account the person saw
-/// from the one connected when the call runs. The call is refused when the tool's need now names another key: a card for one account
-/// never authorises a call on another. Full turns with the fake model and <see cref="TestTools.AccountTool"/>, whose account a test
-/// changes as reconnecting another account would.
+/// An approval binds the standing key its card showed (connections release-1, Ruling 12), in every mode. The card's standing key is
+/// carried on the approved call (<see cref="ExecuteTool.CardStandingKey"/>), and the call is refused when the tool's need now names
+/// another standing key, or none: between a card and its grant, a card for one account never authorises a call on another. A grant
+/// "for the rest of this reply" goes further by its turn key: each later call it covers is bound to its own fresh card's standing key
+/// from that call's ask to its run, not to the first card's. So a tool whose authority depends on an account offers no turn key, or
+/// puts the account in it (no connection tool offers one). Full turns with the fake model and <see cref="TestTools.AccountTool"/>,
+/// whose account a test changes as reconnecting another account would.
 /// </summary>
 [Collection("meshstead")]
 public class CardKeyTests(MeshsteadFixture f) : IAsyncLifetime
@@ -126,6 +127,107 @@ public class CardKeyTests(MeshsteadFixture f) : IAsyncLifetime
         SentApproved(tracked, "c1").CardStandingKey.ShouldBe(TestTools.AccountTool.StandingKeyFor(AccountA));
         (await ResultAsync(thread, "c1")).Outcome.ShouldBe(ToolOutcome.Succeeded);
         Tool.RanOn.ShouldBe([AccountA]);
+    }
+
+    /// <summary>
+    /// The comparison is ordinal and whole: a key that differs only in case, extends the card's, differs only by a trailing space, or
+    /// is now absent, is another key. (A recipient set that grows is the prefix case: <c>mail-to:me|a</c> against <c>mail-to:me|a,b</c>.)
+    /// </summary>
+    [Theory]
+    [InlineData("ACCOUNT-A")]
+    [InlineData("account-a-2")]
+    [InlineData("account-a ")]
+    [InlineData("")]
+    public async Task an_approved_call_whose_key_differs_from_the_card_in_any_way_is_refused(string now)
+    {
+        // Given a card raised for account A
+        var w = await WorldAsync();
+        var thread = await AskAsync(w, new FakeStep(Calls: [Act("c1")]));
+        var card = (await f.ThreadEventsAsync(thread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        card.StandingKey.ShouldBe(TestTools.AccountTool.StandingKeyFor(AccountA));
+
+        // When what is connected now names a key that is almost A's, or no key at all, and the card is approved once
+        Tool.Using = now;
+        (await GrantAsync(w.MemberA, thread, card, ApprovalModes.Once)).Status.ShouldBe(204);
+
+        // Then the call is refused and acted on nothing
+        var result = await ResultAsync(thread, "c1");
+        (result.Outcome, result.Content).ShouldBe((ToolOutcome.Refused, NoLongerApproved));
+        Tool.RanOn.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_empty_card_key_binds_as_any_other_key_does()
+    {
+        // Given a call approved once under a card whose standing key was empty
+        var w = await WorldAsync();
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
+        var cmd = new ExecuteTool(thread, Guid.NewGuid(), 1, new ToolCall("c1", "account_tool", "{}"),
+            new TurnContextWire(w.Org, w.PrivateA, thread, w.MemberA, [w.MemberA], SkillWorld.Agent, Guid.NewGuid()),
+            DateTimeOffset.UtcNow.AddMinutes(1), Approved: true, ApprovedTarget: $"person:{w.MemberA}", CardStandingKey: "");
+
+        // When it runs while the tool's need names account A's key
+        var ran = await RunAsync(cmd);
+
+        // Then it is refused: an empty key is a key, not "none"
+        (ran.Outcome, ran.Content).ShouldBe((ToolOutcome.Refused, NoLongerApproved));
+        Tool.RanOn.ShouldBeEmpty();
+    }
+
+    /// <summary>Member A asks the agent in the shared room for the room's account; the admin is in the room too. Returns the thread and the card.</summary>
+    private async Task<(Guid Thread, ApprovalRequested Card)> SharedRoomCardAsync(SkillWorld w)
+    {
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.Admin);
+            s.Put.Json(new[] { w.Admin, w.MemberA, w.MemberB }).ToUrl($"/api/rooms/{w.Shared}/people");
+            s.StatusCodeShouldBe(204);
+        });
+        Tool.RoomTarget = true;
+        var thread = await f.StartThreadAsync(w.MemberA, w.Shared);
+        f.Model.Script(new FakeStep(Calls: [Act("c1")]));
+        f.Model.Reply = _ => "all done";
+        await f.PostAndWaitAsync(w.MemberA, thread, $"@{SkillWorld.Agent} do it on the room's account.");
+        var card = (await f.ThreadEventsAsync(thread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
+        (card.Owner, card.Target).ShouldBe((w.MemberA, $"room:{w.Shared}"));
+        card.Audience.ShouldContain(w.Admin);
+        return (thread, card);
+    }
+
+    [Fact]
+    public async Task an_admins_approval_on_the_askers_behalf_in_a_shared_room_is_refused_when_the_key_changed()
+    {
+        // Given a card for the room's account A, asked by a member in a shared room
+        var w = await WorldAsync();
+        var (thread, card) = await SharedRoomCardAsync(w);
+
+        // When account B is connected in its place, and an admin approves it once, on the asker's behalf
+        Tool.Using = AccountB;
+        (await GrantAsync(w.Admin, thread, card, ApprovalModes.Once)).Status.ShouldBe(204);
+
+        // Then the call is refused and acted on nothing
+        var decided = (await f.ThreadEventsAsync(thread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        (decided.Granted, decided.By, decided.OnBehalfOf).ShouldBe((true, (Guid?)w.Admin, (Guid?)w.MemberA));
+        var result = await ResultAsync(thread, "c1");
+        (result.Outcome, result.Content).ShouldBe((ToolOutcome.Refused, NoLongerApproved));
+        Tool.RanOn.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_admins_approval_on_the_askers_behalf_in_a_shared_room_runs_when_the_key_is_unchanged()
+    {
+        // Given a card for the room's account A, asked by a member in a shared room
+        var w = await WorldAsync();
+        var (thread, card) = await SharedRoomCardAsync(w);
+
+        // When an admin approves it once, on the asker's behalf, with A still connected
+        var (status, tracked) = await GrantAsync(w.Admin, thread, card, ApprovalModes.Once);
+
+        // Then it runs, on A, and the call carried A's key
+        status.ShouldBe(204);
+        (await ResultAsync(thread, "c1")).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        Tool.RanOn.ShouldBe([AccountA]);
+        SentApproved(tracked, "c1").CardStandingKey.ShouldBe(TestTools.AccountTool.StandingKeyFor(AccountA));
     }
 
     [Fact]

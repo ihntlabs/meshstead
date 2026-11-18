@@ -349,16 +349,20 @@ public sealed class TestTools
     }
 
     /// <summary>
-    /// Write, and always asks first, for the speaker's own things, as a tool that uses a connection does: its standing key names the
-    /// account it would act on (<see cref="Using"/>, which a test changes, as reconnecting another account would), and its turn key
-    /// does not, so only the card's standing key can tell the two accounts apart. <see cref="AfterAsk"/>, when set, runs each time the
-    /// tool has said what it needs. Counts its runs and the account each ran on.
+    /// Write, and always asks first, for the speaker's own things (or, with <see cref="RoomTarget"/>, the room's): its standing key names
+    /// the account it would act on (<see cref="Using"/>, which a test changes, as reconnecting another account would; an empty account
+    /// names no standing key at all). Its turn key does not name the account, so between a card and that card's own grant only the
+    /// card's standing key tells the two accounts apart. That is a test device, not a pattern: "for the rest of this reply" covers a
+    /// later call by its turn key, so a real tool whose authority depends on an account offers no turn key, or puts the account in it
+    /// (no connection tool offers one). <see cref="AfterAsk"/>, when set, runs each time the tool has said what it needs. Counts its runs
+    /// and the account each ran on.
     /// </summary>
     public sealed class AccountTool() : TestTool("account_tool", ToolEffect.Write)
     {
         public const string TurnKey = "test:account";
 
         public string Using = "account-a";
+        public bool RoomTarget;
         public Action<ToolCall>? AfterAsk;
         public System.Collections.Concurrent.ConcurrentQueue<string> RanOn { get; } = new();
         public int Runs => RanOn.Count;
@@ -368,6 +372,7 @@ public sealed class TestTools
         public void Reset()
         {
             Using = "account-a";
+            RoomTarget = false;
             AfterAsk = null;
             RanOn.Clear();
         }
@@ -375,12 +380,12 @@ public sealed class TestTools
         public override Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
         {
             var account = Using;
-            var need = new ApprovalNeed($"account_tool acts on {account}.", Scope.Person(ctx.Speaker))
+            var need = new ApprovalNeed($"account_tool acts on {account}.", RoomTarget ? Scope.Room(ctx.Room) : Scope.Person(ctx.Speaker))
             {
                 TurnKey = TurnKey,
                 TurnLabel = "Use account_tool, for the rest of this reply",
-                StandingKey = StandingKeyFor(account),
-                StandingLabel = $"Use account_tool on {account} without asking first",
+                StandingKey = account.Length == 0 ? null : StandingKeyFor(account),
+                StandingLabel = account.Length == 0 ? null : $"Use account_tool on {account} without asking first",
             };
             AfterAsk?.Invoke(call);
             return Task.FromResult<ApprovalNeed?>(need);
