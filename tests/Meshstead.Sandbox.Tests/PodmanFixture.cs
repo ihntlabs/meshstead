@@ -1,8 +1,8 @@
-using System.Formats.Tar;
 using System.Net.Http.Headers;
 using Docker.DotNet;
 using Docker.DotNet.Models;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -20,7 +20,8 @@ public sealed class PodmanCollection : ICollectionFixture<PodmanFixture>;
 /// </summary>
 public sealed class PodmanFixture : IAsyncLifetime
 {
-    public const string Image = "localhost/meshstead-sandbox-runtime:test";
+    /// <summary>Content-addressed: the same for every worktree with the same build context (see <see cref="SandboxImageBuild"/>).</summary>
+    public static readonly string Image = SandboxImageBuild.Tag(Path.Combine(RepoRoot(), "deploy"));
     public const string Token = "podman-test-token-0123456789abcdef0123456789";
     public const string NoPodman =
         "These tests need rootless Podman. Install it (Debian/Ubuntu: sudo apt install podman uidmap passt), then: systemctl --user enable --now podman.socket. On WSL, systemd must be on ([boot] systemd=true in /etc/wsl.conf).";
@@ -42,7 +43,7 @@ public sealed class PodmanFixture : IAsyncLifetime
         {
             throw new InvalidOperationException(NoPodman, e);
         }
-        await BuildImageAsync();
+        await SandboxImageBuild.EnsureAsync(Docker, Path.Combine(RepoRoot(), "deploy"));
     }
 
     public async ValueTask DisposeAsync()
@@ -125,35 +126,6 @@ public sealed class PodmanFixture : IAsyncLifetime
         if (string.IsNullOrWhiteSpace(runtime)) return null;
         var path = Path.Combine(runtime, "podman", "podman.sock");
         return File.Exists(path) ? "unix://" + path : null;
-    }
-
-    /// <summary>Builds deploy/sandbox-runtime.Dockerfile through the engine API (not a CLI), as <see cref="Image"/>.</summary>
-    private async Task BuildImageAsync()
-    {
-        const string dockerfile = "sandbox-runtime.Dockerfile";
-        var path = Path.Combine(RepoRoot(), "deploy", dockerfile);
-        using var context = new MemoryStream();
-        await using (var tar = new TarWriter(context, TarEntryFormat.Pax, leaveOpen: true))
-            await tar.WriteEntryAsync(path, dockerfile);
-        context.Position = 0;
-
-        var errors = new List<string>();
-        var progress = new BuildErrors(errors);
-        await Docker.Images.BuildImageFromDockerfileAsync(
-            new ImageBuildParameters { Dockerfile = dockerfile, Tags = [Image], Remove = true }, context, null, null, progress);
-        var image = await Docker.Images.InspectImageAsync(Image);
-        lock (errors)
-            if (errors.Count > 0 || image is null)
-                throw new InvalidOperationException("Building the sandbox runtime image failed: " + string.Join("; ", errors));
-    }
-
-    /// <summary>Synchronous, unlike <see cref="Progress{T}"/>: every error is in the list when the build call returns.</summary>
-    private sealed class BuildErrors(List<string> errors) : IProgress<JSONMessage>
-    {
-        public void Report(JSONMessage value)
-        {
-            if (value.Error?.Message is { Length: > 0 } message) lock (errors) errors.Add(message);
-        }
     }
 
     public static string RepoRoot()
