@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using Meshstead.Jobs;
 using Meshstead.Product;
 using Meshstead.Skills;
 
@@ -20,7 +19,6 @@ public static class PlatformPrompt
 {
     public const string CoreKey = "core";
     public const string ToolsKey = "tools";
-    public const string JobsKey = "jobs";
     public const string WorkspaceKey = "workspace";
     public const string FilesKey = "files";
     public const string ToolResultsKey = "tool-results";
@@ -45,7 +43,7 @@ public static class PlatformPrompt
 
     /// <summary>
     /// The blocks for an agent, in head order. The core is always there. When tools are offered this turn the tools block and the
-    /// tool-results rule are too; the jobs block needs <see cref="JobTools.Manage"/> among the agent's tools; the workspace block needs one of <see cref="WorkspaceTools"/> among the agent's tools and the
+    /// tool-results rule are too; the workspace block needs one of <see cref="WorkspaceTools"/> among the agent's tools and the
     /// files block needs <see cref="ShareFileTool"/>. (Only the sealed-scratch workspace exists; a development variant arrives
     /// with development workspaces.)
     /// </summary>
@@ -56,7 +54,6 @@ public static class PlatformPrompt
         if (!toolsOffered) return blocks;
 
         blocks.Add(t.Tools);
-        if (agentTools.Contains(JobTools.Manage)) blocks.Add(t.Jobs);
         if (agentTools.Any(WorkspaceTools.Contains)) blocks.Add(t.Workspace);
         if (agentTools.Contains(ShareFileTool)) blocks.Add(t.Files);
         blocks.Add(t.ToolResults);
@@ -160,12 +157,6 @@ public static class PlatformPrompt
             "Report what happened, not what you meant to do. Say a file changed only when a tool result shows it. " +
             "A command succeeded only when its result starts with exit code 0; any other code, or no exit code, is a failure or an unknown, and you say which. " +
             "If you couldn't finish, say what is done and what is left. Never fill a gap with made-up output.");
-
-        public PromptBlock Jobs { get; } = new(JobsKey, "Scheduled work",
-            "## Scheduled work\n" +
-            $"Scheduled work exists as jobs. With {JobTools.Manage} you can set up, change, pause, resume or delete a job: an instruction that runs on a schedule (repeating, or once) and posts what it finds to the person. " +
-            "It works only in a private chat with the person, and the person approves a card showing the job before it is saved. " +
-            "A job can't be set up from a shared room or by another job. Say a job is set up only after its card is approved.");
 
         public PromptBlock Workspace { get; } = new(WorkspaceKey, "Your workspace",
             "## Your workspace\n" +

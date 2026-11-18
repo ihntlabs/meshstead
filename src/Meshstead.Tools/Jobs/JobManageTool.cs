@@ -90,7 +90,7 @@ public sealed partial class JobManageTool : ITool
     private const string Description =
         "Sets up, changes, pauses, resumes or deletes one of the person's scheduled jobs with this agent; only in their private chat with you. "
         + "A job runs the instruction for the person at its times, and posts in their Briefs & alerts chat. create, update, resume and delete "
-        + "wait for the person to approve a card that shows exactly what will be stored; pause takes effect at once. Give the schedule as "
+        + "wait for the person to approve a card that shows exactly what will be stored; pause takes effect at once. Say a job is set up only after its card is approved. Give the schedule as "
         + "either cron (five fields: minute hour day-of-month month day-of-week, read in the person's time zone; no more often than every "
         + "5 minutes) or once (a date and time on the person's own clock, such as 2026-11-24T07:00). update sends the whole job as jobs_list "
         + "shows it, with its id and version, and the fields that change; resume and delete send its id and version; pause sends its id. "
