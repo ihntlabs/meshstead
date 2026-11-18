@@ -54,7 +54,7 @@ public static class SkillTestData
     /// order skills.
     /// </summary>
     public static async Task<Skill> SeedSkillAsync(this MeshsteadFixture f, Guid org, string agent, string reach, string name, string body,
-        string description = "A test skill", string note = "", string[]? tags = null, bool writtenWithoutGuest = false, Guid? privateTo = null,
+        string description = "A test skill", string note = "", string[]? tags = null, Guid? privateTo = null,
         bool imported = false, DateTimeOffset? createdAt = null, Guid? id = null, IReadOnlyList<SkillFile>? files = null)
     {
         files ??= [];
@@ -74,7 +74,6 @@ public static class SkillTestData
             BodyBytes = System.Text.Encoding.UTF8.GetByteCount(body),
             FilesBytes = files.Sum(x => (long)System.Text.Encoding.UTF8.GetByteCount(x.Text)),
             Tags = [.. tags ?? []],
-            WrittenWithoutGuest = writtenWithoutGuest,
             PrivateTo = privateTo,
             Imported = imported,
             CreatedAt = at,

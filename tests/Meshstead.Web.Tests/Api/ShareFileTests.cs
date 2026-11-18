@@ -15,7 +15,7 @@ namespace Meshstead.Web.Tests.Api;
 /// <summary>
 /// <c>share_file</c> through the host, with <see cref="FakeSandbox"/> as the sandbox: a file in the workspace's
 /// <c>outputs/</c> folder is copied into the chat's own store and shows as a part. The tool, not the sandbox, decides the
-/// path rule, the limits, the guest rule and what is left on disk when a copy goes wrong.
+/// path rule, the limits and what is left on disk when a copy goes wrong.
 /// </summary>
 [Collection("meshstead")]
 public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
@@ -48,16 +48,6 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
         return new ExecuteTool(fam.PJThread, t, 1, new ToolCall(callId, "share_file", args),
             new TurnContextWire(await OrgAsync(fam.PJThread), fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", t),
             DateTimeOffset.UtcNow.AddMinutes(1), BudgetSeconds: budgetSeconds);
-    }
-
-    /// <summary>A call by Jeff in the family room: the room's workspace, with Gus listening when <paramref name="guest"/>.</summary>
-    private async Task<ExecuteTool> RoomAsync(Family fam, string args, bool guest)
-    {
-        var t = Guid.NewGuid();
-        Guid[] audience = guest ? [fam.Jeff, fam.Amanda, fam.Gus] : [fam.Jeff, fam.Amanda];
-        return new ExecuteTool(fam.GThread, t, 1, new ToolCall("c1", "share_file", args),
-            new TurnContextWire(await OrgAsync(fam.GThread), fam.G, fam.GThread, fam.Jeff, [.. audience], "jules", t),
-            DateTimeOffset.UtcNow.AddMinutes(1), BudgetSeconds: 210, AudienceHasGuest: guest);
     }
 
     private async Task<ToolExecuted> ExecutedAsync(ExecuteTool cmd)
@@ -371,7 +361,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
             FileProvenance.Workspace());
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(thread, new TurnPartAdded(turn, 1, id, TurnPartKinds.File, TurnPartKinds.FileVersion, "call_0", "File: old.bin",
-            data.ToJson(), $"person:{owner}", [], [], false, DateTimeOffset.UtcNow));
+            data.ToJson(), $"person:{owner}", [], [], DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
     }
 
@@ -495,91 +485,6 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_guest_cannot_share_what_they_may_not_use()
-    {
-        var fam = await FamilyAsync();
-        var key = WorkspaceKey.ForRoom(fam.G);
-        Put(key, "outputs/plan.txt", "the plan"u8.ToArray());
-        // The room's files were written while no guest was in the room.
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            session.Store(new WorkspaceTaint { Id = key, Tags = ["work"], WrittenWithoutGuest = true });
-            await session.SaveChangesAsync();
-        }
-
-        var refused = await ExecutedAsync(await RoomAsync(fam, Share("outputs/plan.txt"), guest: true));
-
-        refused.Outcome.ShouldBe(ToolOutcome.Failed);
-        refused.Content.ShouldBe(Workspaces.GuestText);
-        ShowsNothing(refused);
-        // Refused before the sandbox was asked.
-        Sandbox.ExportCalls.ShouldBeEmpty();
-        OnDisk(fam.GThread).ShouldBeEmpty();
-
-        // Control: the same file with no guest listening is shared, for the workspace's audience.
-        var shared = await ExecutedAsync(await RoomAsync(fam, Share("outputs/plan.txt"), guest: false));
-        shared.Outcome.ShouldBe(ToolOutcome.Succeeded, shared.Content);
-        shared.Scope.ShouldBe($"room:{fam.G}");
-        shared.Tags.ShouldBe(["work"]);
-    }
-
-    [Fact]
-    public async Task a_file_from_a_workspace_written_without_a_guest_is_marked_so()
-    {
-        var fam = await FamilyAsync();
-        var key = WorkspaceKey.ForRoom(fam.G);
-        Put(key, "outputs/plan.txt", "the plan"u8.ToArray());
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            session.Store(new WorkspaceTaint { Id = key, Tags = [], WrittenWithoutGuest = true });
-            await session.SaveChangesAsync();
-        }
-
-        // No guest is listening, so it is shared, room-scoped; the part carries the mark, so a guest added later is not shown it.
-        var marked = await ExecutedAsync(await RoomAsync(fam, Share("outputs/plan.txt"), guest: false));
-        marked.Outcome.ShouldBe(ToolOutcome.Succeeded, marked.Content);
-        marked.Scope.ShouldBe($"room:{fam.G}");
-        marked.Parts.ShouldNotBeNull().ShouldHaveSingleItem().WrittenWithoutGuest.ShouldBeTrue();
-
-        // Control: a workspace a guest was in when it was written shares unmarked.
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            var taint = (await session.LoadAsync<WorkspaceTaint>(key)).ShouldNotBeNull();
-            taint.WrittenWithoutGuest = false;
-            session.Store(taint);
-            await session.SaveChangesAsync();
-        }
-        var unmarked = await ExecutedAsync(await RoomAsync(fam, Share("outputs/plan.txt"), guest: true));
-        unmarked.Outcome.ShouldBe(ToolOutcome.Succeeded, unmarked.Content);
-        unmarked.Parts.ShouldNotBeNull().ShouldHaveSingleItem().WrittenWithoutGuest.ShouldBeFalse();
-    }
-
-    [Fact]
-    public async Task a_write_without_a_guest_landing_during_the_copy_keeps_the_file_from_a_guest_and_deletes_it()
-    {
-        var fam = await FamilyAsync();
-        var key = WorkspaceKey.ForRoom(fam.G);
-        Put(key, "outputs/plan.txt", "the plan"u8.ToArray());
-        // Another turn, with no guest listening, writes into the room's workspace while the file is being copied.
-        Sandbox.WrapExport = stream =>
-        {
-            using var scope = f.Host.Services.CreateScope();
-            var call = scope.ServiceProvider.GetRequiredService<ToolCallScope>();
-            call.SourceTags = [];
-            call.AudienceHasGuest = false;
-            Workspaces.TaintAsync(new Workspace(key, Scope.Room(new RoomId(fam.G))), scope.ServiceProvider, default).GetAwaiter().GetResult();
-            return stream;
-        };
-
-        var refused = await ExecutedAsync(await RoomAsync(fam, Share("outputs/plan.txt"), guest: true));
-
-        refused.Outcome.ShouldBe(ToolOutcome.Failed);
-        refused.Content.ShouldBe(Workspaces.GuestText);
-        ShowsNothing(refused);
-        OnDisk(fam.GThread).ShouldBeEmpty();
-    }
-
-    [Fact]
     public async Task the_title_argument_is_cleaned_and_defaults_to_the_name()
     {
         var fam = await FamilyAsync();
@@ -627,7 +532,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
         Put(key, "outputs/a.txt", "x"u8.ToArray());
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
-            session.Store(new WorkspaceTaint { Id = key, Tags = ["work"], WrittenWithoutGuest = false });
+            session.Store(new WorkspaceTaint { Id = key, Tags = ["work"] });
             await session.SaveChangesAsync();
         }
 

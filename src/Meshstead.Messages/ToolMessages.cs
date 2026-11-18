@@ -25,9 +25,8 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// <see cref="BudgetSeconds"/> is the call's stored budget, copied from its open call by every send: the tool runs for at
 /// most that or its own timeout, whichever is shorter. A long tool's message from before budgets existed has none, and
 /// gets the default long budget, never the tool's full timeout.
-/// <see cref="SourceTags"/> is every tag on what the turn had read up to the step that asked for the call, and
-/// <see cref="AudienceHasGuest"/> whether the turn's audience holds a guest: a workspace the call changes takes on both
-/// (Task 12). A message from before they existed reads as no tags and no guest. The result carries those tags too, and
+/// <see cref="SourceTags"/> is every tag on what the turn had read up to the step that asked for the call: a workspace the call
+/// changes takes them on (Task 12). A message from before they existed reads as no tags. The result carries those tags too, and
 /// when <see cref="ReadPrivate"/> (the turn has read something narrower than its room) it is only for the turn's
 /// audience. A message from before it existed reads it as false.
 /// <see cref="SeenUrls"/> is the normalized addresses (<see cref="UrlText.Normalize"/>) in this call's arguments that the turn
@@ -56,7 +55,7 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
-    bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false,
+    bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null,
     bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null, bool ReadOutside = false,
     int? MaxResultChars = null, string? CardStandingKey = null);
 
@@ -64,15 +63,14 @@ public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall 
 /// One part a tool result carries into the chat, as the tools module checked it: <see cref="PartId"/> is its id (a file's
 /// artifact id), <see cref="Kind"/> and <see cref="KindVersion"/> say what <see cref="DataJson"/> holds
 /// (<c>TurnPartKinds</c>), and <see cref="Summary"/> is what the model reads for it. It has no visibility of its own: it
-/// takes its <see cref="ToolExecuted"/>'s, narrowed by <see cref="WrittenWithoutGuest"/> (the tool's <c>FileOutput</c>'s:
-/// a guest is not shown it). A message from before it existed reads it as false.
+/// takes its <see cref="ToolExecuted"/>'s.
 /// </summary>
-public sealed record PartOutput(string PartId, string Kind, int KindVersion, string Summary, string DataJson, bool WrittenWithoutGuest = false);
+public sealed record PartOutput(string PartId, string Kind, int KindVersion, string Summary, string DataJson);
 
 /// <summary>
 /// Tools → Agent: the call finished (or was refused). <see cref="Parts"/> is what the result shows in the chat besides its
-/// text, each for exactly this result's final visibility (its <see cref="Scope"/>, <see cref="Tags"/>,
-/// <see cref="SharedWith"/> and <see cref="GuestVisible"/>). A message from before it existed reads it as null: no parts.
+/// text, each for exactly this result's final visibility (its <see cref="Scope"/>, <see cref="Tags"/> and
+/// <see cref="SharedWith"/>). A message from before it existed reads it as null: no parts.
 /// <see cref="Outside"/>: the result came from outside the org, because its tool declares outside content
 /// (<c>ToolDefinition.BringsOutsideContent</c>, for every outcome) or the result says so (<c>ToolResult.FromOutside</c>); the chat that
 /// records it is marked (<c>ConversationThread.ReadOutsideAt</c>). Stamped before a write's run stores its answer, so a redelivery
@@ -80,7 +78,7 @@ public sealed record PartOutput(string PartId, string Kind, int KindVersion, str
 /// </summary>
 [MessageIdentity("meshstead.tool.executed.v1")]
 public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string CallId, ToolOutcome Outcome, string Content,
-    string Scope, List<string> Tags, List<Guid> SharedWith, bool GuestVisible, bool Truncated, List<PartOutput>? Parts = null,
+    string Scope, List<string> Tags, List<Guid> SharedWith, bool Truncated, List<PartOutput>? Parts = null,
     bool Outside = false) : IThreadMessage;
 
 /// <summary>

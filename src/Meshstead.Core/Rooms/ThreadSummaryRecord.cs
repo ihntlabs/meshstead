@@ -6,8 +6,8 @@ namespace Meshstead.Rooms;
 /// <summary>
 /// A summary of a thread's older history, projected from <see cref="ThreadCompacted"/>. It was built for one
 /// audience and is read only through <see cref="IConversationReader"/>, which uses it only for an audience inside
-/// <see cref="Audience"/>, allowed by every tag in <see cref="SourceTags"/>, and holding a guest only when it was
-/// <see cref="BuiltWithGuest"/>. There is deliberately no property named <c>Version</c>: Marten would overwrite it.
+/// <see cref="Audience"/> and allowed by every tag in <see cref="SourceTags"/>. There is deliberately no property named
+/// <c>Version</c>: Marten would overwrite it.
 /// </summary>
 public sealed class ThreadSummaryRecord
 {
@@ -18,8 +18,6 @@ public sealed class ThreadSummaryRecord
     public Guid OrgId { get; set; }
     /// <summary>Everyone the summary was built for, sorted.</summary>
     public List<Guid> Audience { get; set; } = [];
-    /// <summary>The audience held a guest, so nothing a guest may not see went in.</summary>
-    public bool BuiltWithGuest { get; set; }
     /// <summary>The thread is summarised up to and including this stream version.</summary>
     public long UpToVersion { get; set; }
     public string Text { get; set; } = "";
@@ -43,7 +41,6 @@ public sealed partial class ThreadSummaryRecordProjection : EventProjection
         RoomId = e.Data.RoomId,
         OrgId = e.Data.OrgId,
         Audience = [.. e.Data.Audience],
-        BuiltWithGuest = e.Data.BuiltWithGuest,
         UpToVersion = e.Data.UpToVersion,
         Text = e.Data.Text,
         SourceTags = [.. e.Data.SourceTags],

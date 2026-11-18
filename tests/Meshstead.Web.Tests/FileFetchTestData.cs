@@ -24,7 +24,7 @@ public static class FileFetchTestData
     /// <paramref name="thread"/>'s stream (the inline projection makes the <see cref="ChatArtifact"/>). Returns the artifact id.
     /// </summary>
     public static async Task<string> SeedFileAsync(this MeshsteadFixture f, Guid thread, string scope, SeedFile? file = null,
-        List<string>? tags = null, bool guestVisible = false, bool writeBytes = true, bool writtenWithoutGuest = false)
+        List<string>? tags = null, bool writeBytes = true)
     {
         file ??= SeedFile.Text();
         var id = ArtifactIds.New();
@@ -35,7 +35,7 @@ public static class FileFetchTestData
             Convert.ToHexStringLower(SHA256.HashData(file.Bytes)), file.Display, file.Source, FileProvenance.Workspace(), file.FileExtension);
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(thread, new TurnPartAdded(Guid.NewGuid(), 1, id, TurnPartKinds.File, TurnPartKinds.FileVersion, "c1",
-            data.Summary(), data.ToJson(), scope, tags ?? [], [], guestVisible, DateTimeOffset.UtcNow, writtenWithoutGuest));
+            data.Summary(), data.ToJson(), scope, tags ?? [], [], DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
         return id;
     }
@@ -90,10 +90,6 @@ public static class FileFetchTestData
     public static string Normalized(Meshstead.Web.Chat.TurnPartView view) => JsonSerializer.Serialize(view, Web);
 
     public static string PartIdOf(this JsonElement item) => item.GetProperty("part").GetProperty("partId").GetString()!;
-
-    /// <summary>Sets the org's "guests see earlier files" option, as the admin.</summary>
-    public static Task SetGuestsSeeEarlierFilesAsync(this MeshsteadFixture f, Guid admin, bool on) =>
-        f.Host.Scenario(s => { s.AsPerson(admin); s.Put.Json(new { guestsSeeEarlierFiles = on }).ToUrl("/api/admin/room-settings"); s.StatusCodeShouldBe(204); });
 
     /// <summary>Test-only: replaces a shared room's people, as the admin.</summary>
     public static Task SetRoomPeopleAsync(this MeshsteadFixture f, Guid admin, Guid room, params Guid[] people) =>

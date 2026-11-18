@@ -283,7 +283,6 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/admin/network",                          // ListNetworkEndpoint
         "GET /api/admin/org-audit",                        // AdminOrgAuditEndpoint
         "GET /api/admin/room-audit",                       // AdminRoomAuditEndpoint
-        "GET /api/admin/room-settings",                    // AdminRoomSettingsEndpoint
         "GET /api/admin/rooms",                            // AdminRoomsEndpoint
         "GET /api/admin/standing-approvals",               // AdminStandingApprovalsEndpoint
         "GET /api/agents",                                 // ListAgentsEndpoint
@@ -295,13 +294,12 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/people/{id}/invite",                    // ReissueInviteEndpoint
         "POST /api/rooms",                                 // CreateSharedRoomEndpoint
         "PUT /api/admin/providers/{name}",                 // PutProviderEndpoint
-        "PUT /api/admin/room-settings",                    // PutRoomSettingsEndpoint
         "PUT /api/agents/{id}",                            // UpdateAgentEndpoint
         "PUT /api/org/tag-rules",                          // PutTagRulesEndpoint
         "PUT /api/rooms/{roomId}/people",                  // SetRoomPeopleEndpoint
 
         // Scheduling S1 Task 7 (a person's Jobs page and the admin's switch; written with the middleware from the start): the files' routes by
-        // intent. The five job routes take the caller for the owner gate; the switch takes it in its loader, as PutRoomSettingsEndpoint does.
+        // intent. The five job routes take the caller for the owner gate; the switch (PutJobsPausedEndpoint) takes it in its loader.
         "DELETE /api/jobs/{jobId}",                        // DeleteJobEndpoint
         "GET /api/jobs",                                   // ListJobsEndpoint
         "POST /api/jobs/{jobId}/pause",                    // PauseJobEndpoint

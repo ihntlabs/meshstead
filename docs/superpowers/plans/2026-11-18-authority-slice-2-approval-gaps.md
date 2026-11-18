@@ -326,7 +326,7 @@ Owner ruling: built in this slice (spec §3.4, "To add in slice 2"). Starts afte
 - Modify: `src/Meshstead.Messages/ToolMessages.cs` (`ExecuteTool`, `:50-52`, and its doc); `src/Meshstead.Tools/ToolCallScope.cs`
   (beside `ReadOutside`, `:35-39`); `src/Meshstead.Tools/ExecuteToolHandler.cs` (`:94-95`); `src/Meshstead.Agent/Turns/DecideNextHandler.cs`
   (`:591-594`); `src/Meshstead.Agent/Turns/ApprovalHandlers.cs` (`SendGrantedAsync`'s send, `:241-250`);
-  `src/Meshstead.Tools/Lists/SharedList.cs` (beside `WrittenWithoutGuest`, `:35`); `src/Meshstead.Tools/Lists/ListStore.cs` (`Mark`,
+  `src/Meshstead.Tools/Lists/SharedList.cs` (beside `Tags`); `src/Meshstead.Tools/Lists/ListStore.cs` (`Mark`,
   `:94-98`; the new list in `AddAsync`, `:126-133`); `src/Meshstead.Tools/Lists/ListTools.cs` (`ListReadTool.InvokeAsync`, `:215-248`);
   `src/Meshstead.Tools/Sandbox/WorkspaceTaint.cs`; `src/Meshstead.Tools/Sandbox/Workspaces.cs` (`AddTaintAsync`, `:117-150`, its early
   return `:130`; beside `VisibilityAsync`, `:223-228`); `src/Meshstead.Tools/Sandbox/CommandRun.cs` (`:160-163`);
@@ -347,7 +347,7 @@ Owner ruling: built in this slice (spec §3.4, "To add in slice 2"). Starts afte
   marked"). A new list is made with `FromOutside = false` (`ListStore.cs:126-133`). `Mark` gains one line:
   `if (call.ChatReadOutside) list.FromOutside = true;`. `ListStore.IsMarked(SharedList l) => l.FromOutside != false`.
 - **Workspaces.** `WorkspaceTaint.FromOutside` (`bool?`, same doc). In `AddTaintAsync`: `var marksOutside = call.ChatReadOutside &&
-  taint?.FromOutside != true;` counts in the early return (`if (added.Count == 0 && !marksNoGuest && !marksOutside) return;`); an insert
+  taint?.FromOutside != true;` counts in the early return (`if (added.Count == 0 && !marksOutside) return;`); an insert
   sets `FromOutside = call.ChatReadOutside`; an update sets it true when `call.ChatReadOutside`. A new
   `Workspaces.ReadAsync(Workspace, IServiceProvider, CancellationToken) → (Visibility Visibility, bool FromOutside)` reads the record once
   (as `VisibilityAsync` does, which becomes `(await ReadAsync(…)).Visibility`): `FromOutside` is `taint is not null && taint.FromOutside

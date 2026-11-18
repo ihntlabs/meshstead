@@ -28,7 +28,7 @@ public class UsageTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task AppendCompactionAsync(Family fam, string agent, string model, DateTimeOffset at, long input, long output)
     {
         await using var session = f.Host.DocumentStore().LightweightSession();
-        session.Events.Append(fam.PJThread, new ThreadCompacted(Guid.NewGuid(), fam.PJThread, Guid.Empty, Guid.Empty, Guid.NewGuid(), agent, [], false, 1,
+        session.Events.Append(fam.PJThread, new ThreadCompacted(Guid.NewGuid(), fam.PJThread, Guid.Empty, Guid.Empty, Guid.NewGuid(), agent, [], 1,
             "summary", [], new TokenUsage("fake", model, input, output, null), at));
         await session.SaveChangesAsync();
     }

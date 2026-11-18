@@ -768,7 +768,6 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.Runs.Count.ShouldBe(1);
         var card = Asked(await f.ThreadEventsAsync(fam.GThread), "c2");
         card.Audience.ShouldBe([fam.Jeff], "the card is for who is in the room now, not who was when the turn was loaded");
-        card.BuiltWithGuest.ShouldBeFalse();
         (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().Audience.ShouldBe([fam.Jeff]);
     }
 }

@@ -86,7 +86,6 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         reply.Scope.ShouldBe(RoomScope);
         reply.Tags.ShouldBeEmpty();
         reply.SharedWith.ShouldBeEmpty();
-        reply.GuestVisible.ShouldBeFalse();
         reply.Truncated.ShouldBeFalse();
     }
 
@@ -738,7 +737,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         var data = new FilePartData(id, "earlier.txt", "text/plain", 7, new string('a', 64), FileDisplay.Text, false, FileProvenance.FromTool("file_tool"));
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(thread, new TurnPartAdded(Guid.NewGuid(), 1, id, TurnPartKinds.File, TurnPartKinds.FileVersion, "c0", data.Summary(),
-            data.ToJson(), JeffScope, [], [], false, DateTimeOffset.UtcNow));
+            data.ToJson(), JeffScope, [], [], DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
         await using var q = f.Query();
         (await q.LoadAsync<ChatArtifact>(id)).ShouldNotBeNull();
@@ -824,7 +823,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var wolverine = new WolverineOptions().DefaultSerializer;
         var part = new PartOutput(ArtifactIds.New(), TurnPartKinds.File, TurnPartKinds.FileVersion, "File: a.txt, 1 bytes, fetched by x", "{}");
-        var message = new ToolExecuted(_thread, _turn, 2, "c1", ToolOutcome.Succeeded, "done", RoomScope, ["work"], [_jeff], false, false, [part]);
+        var message = new ToolExecuted(_thread, _turn, 2, "c1", ToolOutcome.Succeeded, "done", RoomScope, ["work"], [_jeff], false, [part]);
         var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
         json.ShouldContain("\"Parts\"", Case.Insensitive);
 
@@ -843,29 +842,6 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         // Control: today's message keeps them.
         var current = wolverine.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ToolExecuted>();
         current.Parts.ShouldNotBeNull().ShouldHaveSingleItem().ShouldBe(part);
-    }
-
-    [Fact]
-    public void a_part_from_before_the_mark_reads_as_unmarked()
-    {
-        var wolverine = new WolverineOptions().DefaultSerializer;
-        var part = new PartOutput(ArtifactIds.New(), TurnPartKinds.File, TurnPartKinds.FileVersion, "File: a.txt, 1 bytes, fetched by x", "{}",
-            WrittenWithoutGuest: true);
-        var message = new ToolExecuted(_thread, _turn, 2, "c1", ToolOutcome.Succeeded, "done", RoomScope, [], [], false, false, [part]);
-        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
-
-        // As a message from before the mark existed: the part has no such property.
-        var node = JsonNode.Parse(json)!.AsObject();
-        var parts = node.Single(p => p.Key.Equals("Parts", StringComparison.OrdinalIgnoreCase)).Value!.AsArray();
-        var onPart = parts[0]!.AsObject();
-        onPart.Remove(onPart.Select(p => p.Key).Single(k => k.Equals("WrittenWithoutGuest", StringComparison.OrdinalIgnoreCase)));
-        var old = wolverine.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(node.ToJsonString()) })
-            .ShouldBeOfType<ToolExecuted>();
-        old.Parts.ShouldNotBeNull().ShouldHaveSingleItem().WrittenWithoutGuest.ShouldBeFalse();
-
-        // Control: today's message keeps the mark.
-        var current = wolverine.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ToolExecuted>();
-        current.Parts.ShouldNotBeNull().ShouldHaveSingleItem().WrittenWithoutGuest.ShouldBeTrue();
     }
 
     /// <summary>A query session that fails whatever it is asked, as a database that can't be reached does.</summary>

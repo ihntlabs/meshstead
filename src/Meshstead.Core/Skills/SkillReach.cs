@@ -38,13 +38,12 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
 
     /// <summary>
     /// The one rule for where a skill is used: fails closed. True only when the skill is live, of this org and agent, every
-    /// person in the (non-empty) audience is on its tag rules, no guest listens to a skill written without one, and its reach
-    /// holds: the agent's own; or the room it was written in, which the audience is all in. Share is the only way a skill reaches
+    /// person in the (non-empty) audience is in the org and on its tag rules, and its reach holds: the agent's own; or the room it was written in, which the audience is all in. Share is the only way a skill reaches
     /// other people.
     /// </summary>
     public static bool Usable(Skill skill, SkillUse use, OrgSnapshot org) => Usable(skill, use, org, evenIfRemoved: false);
 
-    // The rule above; with evenIfRemoved, as if the skill were live (its tags, guest mark, org, agent and reach still hold).
+    // The rule above; with evenIfRemoved, as if the skill were live (its tags, org, agent and reach still hold).
     private static bool Usable(Skill skill, SkillUse use, OrgSnapshot org, bool evenIfRemoved)
     {
         if (!Basics(skill, use, org, evenIfRemoved)) return false;
@@ -75,7 +74,7 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
 
     /// <summary>
     /// <see cref="Visible"/> judged as if the skill were live: a removed skill is seen by no one, but who may still act on it (erase
-    /// it, undo its removal) is whoever would see it, so its tags and guest mark keep hiding it. The same as <see cref="Visible"/> for
+    /// it, undo its removal) is whoever would see it, so its tags keep hiding it. The same as <see cref="Visible"/> for
     /// a live skill.
     /// </summary>
     public static bool VisibleIfLive(Skill skill, PersonId viewer, OrgSnapshot org) => Visible(skill, viewer, org, evenIfRemoved: true);
@@ -91,8 +90,7 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
 
     /// <summary>
     /// Whether a bundled skill (reach <see cref="Agent"/>, no owner) may be used: the use is of this org, the audience is not
-    /// empty and everyone in it is in the org. Guests may use it, as they use the agent's own. The one "may use" rule that has
-    /// no stored skill to look at.
+    /// empty and everyone in it is in the org. The one "may use" rule that has no stored skill to look at.
     /// </summary>
     public static bool BundledUsable(SkillUse use, OrgSnapshot org) =>
         use.Org == org.Id && use.Audience.Count > 0 && use.Audience.All(org.People.ContainsKey);
@@ -110,21 +108,15 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
             || use.Audience.Count == 0)
             return false;
 
-        // Everyone is in the org and on every tag's rule. A guest may be in the audience: the next line is the guest rule.
-        var visibility = new Visibility(
-            Scope.Org(org.Id), skill.Tags.ToHashSet(), new HashSet<PersonId>(), GuestVisible: true);
-        if (!VisibilityPolicy.UsableFor(use.Audience, visibility, org)) return false;
-
-        return !(skill.WrittenWithoutGuest && use.Audience.Any(p => IsGuest(p, org)));
+        // Everyone is in the org and on every tag's rule.
+        var visibility = new Visibility(Scope.Org(org.Id), skill.Tags.ToHashSet(), new HashSet<PersonId>());
+        return VisibilityPolicy.UsableFor(use.Audience, visibility, org);
     }
 
     private static bool InItsRoom(SkillReach reach, SkillUse use, OrgSnapshot org) =>
         use.Room == new RoomId(reach.Room)
         && org.RoomMembers.TryGetValue(new RoomId(reach.Room), out var members)
         && use.Audience.All(members.Contains);
-
-    private static bool IsGuest(PersonId person, OrgSnapshot org) =>
-        org.People.TryGetValue(person, out var role) && role == OrgRole.Guest;
 }
 
 /// <summary>Who is using a skill: the org, the agent, the room (null when there is none) and everyone who hears the turn.</summary>

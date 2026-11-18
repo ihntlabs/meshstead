@@ -279,18 +279,19 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_share_carries_no_mark_of_the_source_that_would_hide_it_from_a_guest()
+    public async Task a_share_carries_no_mark_of_its_source()
     {
         var w = await f.SkillWorldAsync();
-        // The source was written with no guest listening, and imported once; the person who shares it was shown it all.
+        // The source is private to member A and was imported once; the person who shares it was shown it all.
         var source = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", "1. Build.", privateTo: w.MemberA,
-            writtenWithoutGuest: true, imported: true);
+            imported: true);
 
         (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
 
         var shared = (await AgentSkillsAsync()).ShouldHaveSingleItem();
-        (shared.WrittenWithoutGuest, shared.Imported, shared.PrivateTo, shared.ForkedFrom, shared.SharedVersion).ShouldBe((false, false, null, null, null));
-        (await HeadAsync(source.Id)).WrittenWithoutGuest.ShouldBeTrue("the source is left as it was");
+        (shared.Imported, shared.PrivateTo, shared.ForkedFrom, shared.SharedVersion).ShouldBe((false, null, null, null));
+        var head = await HeadAsync(source.Id);
+        (head.Imported, head.PrivateTo).ShouldBe((true, (Guid?)w.MemberA), "the source is left as it was");
     }
 
     [Fact]
@@ -599,7 +600,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The acts' gates ask whether the caller may see the skill as well as whether they may act: someone in the room whom a tag rule
-    /// (or, for a guest, a skill written with no guest) hides it from is told it is not there, by Delete, Undo and Share alike.
+    /// hides it from is told it is not there, by Delete, Undo and Share alike.
     /// </summary>
     [Theory]
     [InlineData("delete", "a member off the rule", 404)]
@@ -608,26 +609,20 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("undo", "a member on the rule", 204)]
     [InlineData("share", "the room's owner off the rule", 404)]
     [InlineData("share", "the room's owner on the rule", 200)]
-    [InlineData("delete", "a guest, of a skill written with no guest", 404)]
-    [InlineData("delete", "a guest, of a skill written with one", 204)]
     [InlineData("delete a removed skill", "a member off the rule", 404)]
     [InlineData("delete a removed skill", "a member on the rule", 204)]
-    [InlineData("delete a removed skill", "a guest, of a skill written with no guest", 404)]
-    [InlineData("delete a removed skill", "a guest, of a skill written with one", 204)]
     [InlineData("undo a removal", "a member off the rule", 404)]
     [InlineData("undo a removal", "a member on the rule", 204)]
     public async Task someone_in_the_room_the_skill_is_hidden_from_is_told_it_is_not_there(string act, string caller, int expected)
     {
         var w = await f.SkillWorldAsync();
-        // Member A's room, with member B, the admin and the guest in it.
-        var room = await f.CreateSharedRoomAsync(w.MemberA, "A's room", [w.MemberB, w.Admin, w.Guest], [Agent]);
-        var guest = caller.StartsWith("a guest", StringComparison.Ordinal);
-        var person = guest ? w.Guest : act == "share" ? w.MemberA : w.MemberB;
+        // Member A's room, with member B and the admin in it.
+        var room = await f.CreateSharedRoomAsync(w.MemberA, "A's room", [w.MemberB, w.Admin], [Agent]);
+        var person = act == "share" ? w.MemberA : w.MemberB;
         var hidden = expected == 404;
-        // A rule shows "secret" to the admin, and to the caller only on the rows where they are on it. The guest's rows tag nothing.
-        if (!guest) await f.TagRuleAsync(w.Admin, "secret", hidden ? [w.Admin] : [w.Admin, person]);
-        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "deploy-checks", "1. Hidden.", tags: guest ? null : ["secret"],
-            writtenWithoutGuest: guest && hidden);
+        // A rule shows "secret" to the admin, and to the caller only on the rows where they are on it.
+        await f.TagRuleAsync(w.Admin, "secret", hidden ? [w.Admin] : [w.Admin, person]);
+        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "deploy-checks", "1. Hidden.", tags: ["secret"]);
         var change = (await VersionsAsync(skill.Id)).Single().Id;
         // A removed skill is seen by no one; who may still erase it, or undo its removal, is whoever would see it live.
         if (act == "delete a removed skill") await f.DeleteSkillAsync(skill);
@@ -642,7 +637,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
             _ => await ShareAsync(person, skill.Id, 1),
         };
 
-        reply.Status.ShouldBe(expected, reply.Body);
+        reply.Status.ShouldBe(expected, $"{caller}: {reply.Body}");
         if (hidden)
         {
             reply.Body.ShouldBe(ProblemBodies.NotFound, "a refusal says nothing but its status: the fixed RFC body");

@@ -217,7 +217,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// the caller may not see (<see cref="SkillReach.Visible"/>: not in its room, off a tag rule, deleted, another org's) is
     /// <see cref="SkillGate.NotFound"/>; one they may see and may not <paramref name="act"/> on is <see cref="SkillGate.Forbidden"/>.
     /// A person's Delete is for good, so it also erases a skill the agent already removed: for Delete, a removed skill is judged as if
-    /// it were live (<see cref="SkillReach.VisibleIfLive"/>: its room, tags and guest mark still decide who may), and one the caller may
+    /// it were live (<see cref="SkillReach.VisibleIfLive"/>: its room and tags still decide who may), and one the caller may
     /// not erase is not found rather than forbidden. Anything but Allowed returns <see cref="SkillActTarget.None"/>.
     /// </summary>
     public static async Task<(SkillGate Gate, SkillActTarget Target)> ActTargetAsync(IQuerySession q, Guid skillId, Person caller, SkillAct act,
@@ -243,7 +243,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// The gate of Undo: reads the change, its skill, the org and the room. A skill the caller may not see is
     /// <see cref="SkillGate.NotFound"/>, and one they may see and not undo is <see cref="SkillGate.Forbidden"/>. A removed skill is
     /// not <see cref="SkillReach.Visible"/> to anyone, so it is judged as if it were live (<see cref="SkillReach.VisibleIfLive"/>: its
-    /// tags and guest mark still hide it), and then by <see cref="SkillAuthority.MayUndo"/> (the room's people, or an admin, or whoever
+    /// tags still hide it), and then by <see cref="SkillAuthority.MayUndo"/> (the room's people, or an admin, or whoever
     /// shared it): anyone else reads it as not there, never as forbidden. <c>MayUndo</c> is handed the loaded change, which must be a
     /// version of the skill.
     /// </summary>
@@ -380,8 +380,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// Share: writes what the person was shown (the shown name, description, body and files, never the note) as a new version of kind
     /// <see cref="SkillChangeKind.Shared"/> on the agent's own skill of that name, making it when there is none (at most
     /// <see cref="SkillLimits.MaxSkills"/>), and marks the source with the version shared. The agent's own skill adds the source's tags
-    /// to its own (tags only grow: content shared under a tag earlier is still in its history, and an Undo can bring it back), is not
-    /// marked as written without a guest, and belongs to no thread or turn: the person did it. The shown version must still be the
+    /// to its own (tags only grow: content shared under a tag earlier is still in its history, and an Undo can bring it back), and
+    /// belongs to no thread or turn: the person did it. The shown version must still be the
     /// skill's, else it is a conflict and nothing is written. An agent's own skill of the name that the caller may not see is not
     /// theirs to write over: a conflict, as the tool path's own refusal of a name held by a skill its audience may not use. A share
     /// that would change nothing (<see cref="SameContent"/>, and no tag the agent's own skill lacks: a repeat, a double click) writes no
@@ -412,8 +412,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
         var isNew = r.Holder is null;
         if (isNew && r.Count >= SkillLimits.MaxSkills) return (SkillActAnswer.Conflict(SkillCopy.TooManyShared), null);
-        // Only Share and Undo write the agent's own skills, so one never holds a private, imported, dropped or written-without-a-guest
-        // mark to clear (Undo copies none of them).
+        // Only Share and Undo write the agent's own skills, so one never holds a private, imported or dropped mark to clear (Undo
+        // copies none of them).
         var head = r.Holder ?? new Skill { Id = Guid.NewGuid(), OrgId = source.OrgId, Agent = source.Agent, Reach = SkillReach.Agent.ToString(), CreatedAt = now };
 
         // What was shown, minus the note: a finding in the note is a finding of the note.
@@ -888,8 +888,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                 people = await session.Query<Person>().Where(p => p.OrgId == orgId).Select(p => p.DisplayName).ToListAsync(ct);
             }
             await PurgeRemovedAsync(session, w.Use.Agent, reach, now, ct);
-            var noGuest = !w.Use.Audience.Any(p => org.People.TryGetValue(p, out var role) && role == OrgRole.Guest);
-            return Stage(w, head, isNew, made, draft, people, noGuest, now);
+            return Stage(w, head, isNew, made, draft, people, now);
         }, ct);
 
     // Rules 1 and 2: a room that is here with everyone in it, and a turn that read nothing private it may not keep here.
@@ -942,9 +941,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     // Rule 8 (and 9 for a delete): the marks, the check, the new version, and the oldest versions beyond the newest fifty.
-    // The guest mark comes from who is listening, as the org snapshot has them, not from a flag the caller sets.
     private SkillOutcome Stage(SkillWrite w, Skill head, bool isNew, SkillChangeKind kind, Draft d, IReadOnlyCollection<string> people,
-        bool noGuest, DateTimeOffset now)
+        DateTimeOffset now)
     {
         // A delete keeps the content, so it keeps the findings of the version before it.
         var findings = kind == SkillChangeKind.Deleted ? d.Findings : SkillSpecifics.Check(d.Description, d.Body, d.Note, d.Files, people, name: d.Name);
@@ -957,7 +955,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         head.BodyBytes = Encoding.UTF8.GetByteCount(d.Body);
         head.FilesBytes = FilesBytes(d.Files);
         head.Tags = [.. head.Tags.Concat(w.SourceTags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-        head.WrittenWithoutGuest |= noGuest;
         head.FindingKinds = [.. findings.Select(f => f.Kind).Distinct().Order()];
         head.Version++;
         head.CurrentVersion = change;
