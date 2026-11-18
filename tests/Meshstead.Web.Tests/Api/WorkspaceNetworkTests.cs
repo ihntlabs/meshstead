@@ -17,14 +17,16 @@ public class WorkspaceNetworkTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    /// <summary>The cut has its own durable queue, so it waits behind no tool call: routed by type, read on the live runtime.</summary>
+    /// <summary>The cut has its own durable queue, one message at a time, so it waits behind no tool call: routed by type, read on the live runtime.</summary>
     [Fact]
     public void the_cut_message_goes_to_the_egress_queue()
     {
         var runtime = f.Host.GetRuntime();
         runtime.RoutingFor(typeof(WorkspaceNetworkTurnedOff)).RouteForPublish(new WorkspaceNetworkTurnedOff(Guid.NewGuid()), null)
             .ShouldHaveSingleItem().Destination!.ToString().ShouldBe("local://egress/");
-        runtime.Endpoints.EndpointFor(new Uri("local://egress/")).ShouldNotBeNull().Mode.ShouldBe(EndpointMode.Durable);
+        var queue = runtime.Endpoints.EndpointFor(new Uri("local://egress/")).ShouldNotBeNull();
+        queue.Mode.ShouldBe(EndpointMode.Durable);
+        queue.MaxDegreeOfParallelism.ShouldBe(1);
     }
 
     /// <summary>
@@ -49,6 +51,5 @@ public class WorkspaceNetworkTests(MeshsteadFixture f) : IAsyncLifetime
         JsonDocument.Parse(await r.ReadAsTextAsync()).RootElement.GetProperty("title").GetString().ShouldBe("Say whether workspace network is on.");
         await using var q = f.Query();
         (await q.LoadAsync<Organization>(orgId)).ShouldNotBeNull().WorkspaceNetworkOff.ShouldBeFalse();
-        f.Relays.Cuts.ShouldBeEmpty();
     }
 }

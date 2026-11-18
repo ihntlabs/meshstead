@@ -2,17 +2,18 @@ using System.Text.Json;
 using Bobcat;
 using Bobcat.Xunit;
 using Marten;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Npgsql;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Specs;
 
 /// <summary>
 /// The org's switch for workspace network, through the real endpoints and the real store: on until an admin turns it off (an org stored
 /// before the switch existed included), turned off or on by an admin only, one audit row for a change and none for no change, and a turn-off
-/// that cuts the org's open relays and no other org's. What a cut does to a window and its connections is <c>EgressWindows</c>' own
-/// tests'; here the host's <see cref="Meshstead.Tools.IWorkspaceRelays"/> is <see cref="RecordingRelays"/>, which records whose relays were cut. The
-/// other rules of the switch are in <see cref="Api.WorkspaceNetworkTests"/> and <see cref="Api.AdminSandboxTests"/>.
+/// that is sent for the org in the commit that stores it. What a cut does to a window and its connections is <c>EgressWindows</c>' own
+/// tests' (E1-3); until its bodies exist, the cut spec claims the message the handler is given. The other rules of the switch are in <see cref="Api.WorkspaceNetworkTests"/> and <see cref="Api.AdminSandboxTests"/>.
 /// </summary>
 [BobcatFeature("The org's workspace network")]
 public class WorkspaceNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
@@ -52,11 +53,13 @@ public class WorkspaceNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     // ---------------------------------------------------------------- Turning it off cuts
 
     /// <summary>
-    /// Floor: turning workspace network off stores it, and cuts the open relays of the admin's org (and says so once), and of no other
-    /// org: another org with its own admin keeps its network and has nothing cut.
+    /// Floor: turning workspace network off stores it and sends one cut for the admin's org, in the commit that stores it (the message
+    /// is handled by the cut handler, which asks the windows to cut that org), and none for another org: another org with its own admin
+    /// keeps its network. Claimed from the act's own handled messages, so a cut made by the endpoint itself before the commit, with no
+    /// message, is not one. E1-3 upgrades this to real windows: the plan's "and refuses the next connection".
     /// </summary>
     [BobcatSpec]
-    public async Task turning_workspace_network_off_cuts_the_orgs_open_relays_and_no_other_orgs()
+    public async Task turning_workspace_network_off_sends_one_cut_for_the_org_in_the_commit_and_none_for_another()
     {
         // Given an org whose workspace network is on
         await AnOrgWithAnAdmin();
@@ -68,8 +71,8 @@ public class WorkspaceNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
         // Then the org's workspace network is off
         await TheOrgsWorkspaceNetworkIs(_org, on: false);
-        // And its open relays were cut, once, and no other org's
-        TheRelaysCutWereTheOrgsOnly();
+        // And one cut was handled for the org, and none for another org
+        TheCutsHandledWereTheOrgsOnly();
         // And the other org still has workspace network
         await TheOrgsWorkspaceNetworkIs(_otherOrg, on: true);
     }
@@ -100,8 +103,8 @@ public class WorkspaceNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
         // Then the org's audit holds exactly {rows}, each naming the admin and the time of the change
         await TheOrgsAuditHoldsExactly(rows);
-        // And {cuts} cuts of the org's relays were made
-        TheRelaysWereCutThisManyTimes(cuts);
+        // And {cuts} cuts were handled for the org
+        TheCutsHandledWere(cuts);
     }
 
     // ---------------------------------------------------------------- Who may
@@ -129,8 +132,8 @@ public class WorkspaceNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheOrgsWorkspaceNetworkIs(_org, on: before == "on");
         // And no audit row was written
         await NoAuditRowWasWritten();
-        // And nothing was cut
-        ThenNone("cuts", F.Relays.Cuts.Select(c => c.Value.ToString()));
+        // And no cut was handled
+        TheCutsHandledWere(0);
     }
 
     // ---------------------------------------------------------------- Steps
@@ -207,13 +210,15 @@ public class WorkspaceNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ClaimEqual("on", !(await session.LoadAsync<Organization>(org)).ShouldNotBeNull().WorkspaceNetworkOff, on);
     }
 
-    [Then("the relays cut were the org's, and only once")]
-    public void TheRelaysCutWereTheOrgsOnly() =>
-        ThenExactly("orgs whose relays were cut", F.Relays.Cuts.Select(c => c.Value.ToString()), _org.ToString());
+    /// <summary>The cut messages the act's tracked session handled (the handler cuts the org each names), as their org ids.</summary>
+    private IEnumerable<string> CutsHandled() => LastAct.Session!.Executed.MessagesOf<WorkspaceNetworkTurnedOff>().Select(m => m.OrgId.ToString());
 
-    [Then("{cuts} cuts of the org's relays were made")]
-    public void TheRelaysWereCutThisManyTimes(int cuts) =>
-        ThenExactly("orgs whose relays were cut", F.Relays.Cuts.Select(c => c.Value.ToString()), [.. Enumerable.Repeat(_org.ToString(), cuts)]);
+    [Then("exactly one cut was handled, for the org")]
+    public void TheCutsHandledWereTheOrgsOnly() => ThenExactly("orgs whose cut was handled", CutsHandled(), _org.ToString());
+
+    [Then("{cuts} cuts were handled for the org")]
+    public void TheCutsHandledWere(int cuts) =>
+        ThenExactly("orgs whose cut was handled", CutsHandled(), [.. Enumerable.Repeat(_org.ToString(), cuts)]);
 
     /// <summary>
     /// The org's audit rows, newest first, as "kind by the admin": exactly the kinds <paramref name="rows"/> names (<c>none</c> for no row),

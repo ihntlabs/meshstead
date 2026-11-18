@@ -9,5 +9,5 @@ public static class CutRelaysHandler
     /// with nothing open does nothing, so a message that is delivered twice cuts nothing more. It does not read the switch: a cut that
     /// runs after an admin has turned the network on again still cuts (closed is the safe side, and the next command opens a new window).
     /// </summary>
-    public static void Handle(WorkspaceNetworkTurnedOff message, IWorkspaceRelays relays) => relays.CutOrg(new OrgId(message.OrgId));
+    public static void Handle(WorkspaceNetworkTurnedOff message, EgressWindows windows) => windows.CutOrg(new OrgId(message.OrgId));
 }

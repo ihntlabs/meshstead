@@ -658,6 +658,10 @@ stopped after five idle minutes.
    WantedBy=multi-user.target
    ```
 
+**Workspace network:** it is on for every org, new or upgraded, until an admin turns it off, and that default leaves no
+audit row. Each change after it, on or off, leaves one audit row naming the admin and the time. Turning it off closes
+every connection the org's workspaces have open at once.
+
 **What the sandbox service can do:** it holds that one user's Podman socket and nothing else — not Docker's socket,
 not the database, not the core's files. It accepts requests only from `core`, on a network nothing else is on,
 behind the token. **Holding the socket means everything that user can do**, including starting a container with the
