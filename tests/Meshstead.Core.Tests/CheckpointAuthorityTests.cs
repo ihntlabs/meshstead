@@ -5,7 +5,7 @@ namespace Meshstead.Core.Tests;
 
 /// <summary>
 /// Who may undo and redo a turn's changes to a workspace (<see cref="CheckpointAuthority"/>). Jeff is an admin, Amanda a
-/// member, Gus a guest; the family room holds all three, Jeff's private room only Jeff. Each test is written to fail when
+/// member, Gus a member; the family room holds all three, Jeff's private room only Jeff. Each test is written to fail when
 /// its rule is loosened.
 /// </summary>
 public class CheckpointAuthorityTests
@@ -21,7 +21,7 @@ public class CheckpointAuthorityTests
 
     private static OrgSnapshot Org(Dictionary<RoomId, PersonId[]>? rooms = null) => new(
         new OrgId(Guid.NewGuid()),
-        new Dictionary<PersonId, OrgRole> { [Jeff] = OrgRole.Admin, [Amanda] = OrgRole.Member, [Gus] = OrgRole.Guest },
+        new Dictionary<PersonId, OrgRole> { [Jeff] = OrgRole.Admin, [Amanda] = OrgRole.Member, [Gus] = OrgRole.Member },
         (rooms ?? new Dictionary<RoomId, PersonId[]>
         {
             [Family] = [Jeff, Amanda, Gus],
@@ -115,11 +115,18 @@ public class CheckpointAuthorityTests
     }
 
     [Fact]
-    public void a_guest_cannot_even_undo_their_own()
+    public void someone_not_in_the_org_cannot_undo()
     {
-        // A guest can't use the workspace: not to change it, and not to put it back.
-        CheckpointAuthority.CanUndo(Gus, RoomTurn(Gus), [], Org()).Allowed.ShouldBeFalse();
-        CheckpointAuthority.CanRedo(Gus, Undone(RoomTurn(Gus), Gus), Org()).ShouldBeFalse();
+        // Gus asked for the turn and is still listed in the room, but is not in the org now (removed, or with a stored role this
+        // build does not know): not their own turn's change, and not a redo of what they undid.
+        var org = Org();
+        var gone = org with { People = org.People.Where(p => p.Key != Gus).ToDictionary() };
+        CheckpointAuthority.CanUndo(Gus, RoomTurn(Gus), [], gone).Allowed.ShouldBeFalse();
+        CheckpointAuthority.CanRedo(Gus, Undone(RoomTurn(Gus), Gus), gone).ShouldBeFalse();
+
+        // Control: in the org, the turn's asker may undo it and redo what they undid.
+        CheckpointAuthority.CanUndo(Gus, RoomTurn(Gus), [], org).Allowed.ShouldBeTrue();
+        CheckpointAuthority.CanRedo(Gus, Undone(RoomTurn(Gus), Gus), org).ShouldBeTrue();
     }
 
     [Fact]
@@ -233,6 +240,6 @@ public class CheckpointAuthorityTests
 
         var room = RoomTurn(Amanda, room: Study);
         CheckpointAuthority.CanSee(Jeff, room, Org()).ShouldBeTrue();
-        CheckpointAuthority.CanSee(Gus, RoomTurn(Amanda), Org()).ShouldBeFalse();
+        CheckpointAuthority.CanSee(Gus, room, Org()).ShouldBeFalse("a member who is not in the room");
     }
 }

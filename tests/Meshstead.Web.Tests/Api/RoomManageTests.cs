@@ -1,4 +1,3 @@
-using System.Net;
 using System.Text.Json;
 using Marten;
 using Microsoft.AspNetCore.SignalR;
@@ -31,27 +30,19 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
 
     private sealed record Org(Guid Admin, Guid Owner, Guid Member, Guid Guest, Guid Outsider);
 
-    /// <summary>An admin, and the owner, a member, a guest and an outsider (a member of the org who is in no room).</summary>
+    /// <summary>
+    /// An admin, and the owner, a member, a second member (<c>Guest</c>, named for the role it had before that role was removed) and an
+    /// outsider (a member of the org who is in no room).
+    /// </summary>
     private async Task<Org> OrgAsync()
     {
         var admin = (await f.SetupOrgAsync(AdminName, OrgName)).PersonId;
         var owner = (await f.AddPersonAsync(admin, OwnerName)).PersonId;
         var member = (await f.AddPersonAsync(admin, MemberName)).PersonId;
-        var guest = (await f.AddPersonAsync(admin, GuestName, OrgRole.Guest)).PersonId;
+        var guest = (await f.AddPersonAsync(admin, GuestName)).PersonId;
         var outsider = (await f.AddPersonAsync(admin, OutsiderName)).PersonId;
         await f.CreateAgentAsync(admin);
         return new Org(admin, owner, member, guest, outsider);
-    }
-
-    private async Task<HttpStatusCode> CreateAsync(Guid caller, string name, params Guid[] people)
-    {
-        var r = await f.Host.Scenario(s =>
-        {
-            s.AsPerson(caller);
-            s.Post.Json(new { name, people, agents = new[] { "jules" } }).ToUrl("/api/rooms");
-            s.IgnoreStatusCode();
-        });
-        return (HttpStatusCode)r.Context.Response.StatusCode;
     }
 
     private async Task<(int Status, string? Title)> SendAsync(Guid caller, Action<Alba.Scenario> request)
@@ -126,11 +117,6 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         room.JoinedAt.Keys.ShouldBe([org.Owner, org.Member], ignoreOrder: true);
         room.JoinedAt[org.Owner].ShouldBeLessThanOrEqualTo(room.JoinedAt[org.Member]);
         (await AuditAsync(id)).ShouldHaveSingleItem().Kind.ShouldBe(RoomEventKind.Created);
-
-        // Control: a guest may not create one, and none is made.
-        (await CreateAsync(org.Guest, "Guest room", org.Guest)).ShouldBe(HttpStatusCode.Forbidden);
-        await using var q = f.Query();
-        (await q.Query<Room>().CountAsync(r => r.Name == "Guest room")).ShouldBe(0);
     }
 
     /// <summary>
@@ -329,33 +315,34 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await OrgAsync();
         var id = await OwnedRoomAsync(org, org.Guest, org.Member);
 
-        // The admin removes the owner: the member takes over (a guest never does).
+        // The admin removes the owner: one of the two members takes over (they joined together, so the person id decides which).
         (await PutPeopleAsync(org.Admin, id, org.Guest, org.Member)).Status.ShouldBe(204);
-        (await RoomAsync(id)).Owner.ShouldBe(org.Member);
+        var taker = (await RoomAsync(id)).Owner.ShouldNotBeNull();
+        taker.ShouldBeOneOf(org.Guest, org.Member);
+        var other = taker == org.Member ? org.Guest : org.Member;
 
         // Control: someone who is neither the owner nor the last person may leave.
-        (await LeaveAsync(org.Guest, id)).Status.ShouldBe(204);
-        (await RoomAsync(id)).People.ShouldBe([org.Member]);
+        (await LeaveAsync(other, id)).Status.ShouldBe(204);
+        (await RoomAsync(id)).People.ShouldBe([taker]);
 
-        (await LeaveAsync(org.Member, id)).ShouldBe((409, "You're the last person here. Delete the room instead."));
-        (await RoomAsync(id)).People.ShouldBe([org.Member]);
+        (await LeaveAsync(taker, id)).ShouldBe((409, "You're the last person here. Delete the room instead."));
+        (await RoomAsync(id)).People.ShouldBe([taker]);
     }
 
     [Fact]
-    public async Task ownership_cannot_be_handed_to_a_guest_or_a_non_member()
+    public async Task ownership_cannot_be_handed_to_a_non_member()
     {
         var org = await OrgAsync();
         var id = await OwnedRoomAsync(org, org.Member, org.Guest);
-        const string why = "Only someone in the room, who isn't a guest, can look after it.";
+        const string why = "Only someone in the room can look after it.";
 
-        (await TransferAsync(org.Owner, id, org.Guest)).ShouldBe((400, why));
         (await TransferAsync(org.Owner, id, org.Outsider)).ShouldBe((400, why));
         (await TransferAsync(org.Admin, id, org.Admin)).ShouldBe((400, why)); // an admin outside the room, too
         (await TransferAsync(org.Owner, id, Guid.NewGuid())).ShouldBe((400, why));
         (await RoomAsync(id)).Owner.ShouldBe(org.Owner);
         (await NoticesAsync(id)).ShouldBeEmpty();
 
-        // Control: a member who isn't a guest can.
+        // Control: a member of the room can.
         (await TransferAsync(org.Owner, id, org.Member)).Status.ShouldBe(204);
         (await RoomAsync(id)).Owner.ShouldBe(org.Member);
     }
@@ -535,7 +522,7 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         f.RoomGate.Held.ShouldBe(2);
 
         var room = await RoomAsync(id);
-        room.People.ShouldBe([org.Owner, org.Member], ignoreOrder: true); // the guest stays removed; the outsider was never added
+        room.People.ShouldBe([org.Owner, org.Member], ignoreOrder: true); // the second member stays removed; the outsider was never added
         (await AuditAsync(id)).Count(a => a.Kind == RoomEventKind.PeopleChanged).ShouldBe(1);
     }
 
@@ -715,7 +702,7 @@ public class RoomManageTests(MeshsteadFixture f) : IAsyncLifetime
         await using var guest = await HubClient.ConnectAsync(f, org.Guest);
         await using var outsider = await HubClient.ConnectAsync(f, org.Outsider);
 
-        // The member is removed and the guest added: both hear of it, as does the owner who stays.
+        // The member is removed and the second member added: both hear of it, as does the owner who stays.
         (await PutPeopleAsync(org.Owner, id, org.Owner, org.Guest)).Status.ShouldBe(204);
         foreach (var client in new[] { owner, member, guest })
         {

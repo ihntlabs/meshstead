@@ -8,7 +8,7 @@ namespace Meshstead.Web.Tests.Architecture;
 
 /// <summary>
 /// Who may call each route, read from the endpoint metadata the app builds. The fallback policy fails closed, but only to "any
-/// person in the org, guests included": a route is admin-only because its author added <c>Policies.Admin</c>, and anonymous
+/// person in the org": a route is admin-only because its author added <c>Policies.Admin</c>, and anonymous
 /// because its author added <c>AllowAnonymous</c>. Neither shows in a diff of the route list. Every route is in
 /// <see cref="Audiences"/> exactly once, so a new route, or a route whose audience changes, fails here until that table says so.
 /// The metadata facts say what each route declares; <see cref="the_middleware_refuses_as_the_table_says"/> sends requests to prove
@@ -28,11 +28,11 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         Anonymous,
         /// <summary><c>[Authorize(Policy = Policies.Admin)]</c>: an admin of the org, refused to everyone else before the endpoint runs.</summary>
         AdminPolicy,
-        /// <summary>The fallback policy: any person in the org, guests included. The endpoint answers only for what the caller is in.</summary>
+        /// <summary>The fallback policy: any person in the org. The endpoint answers only for what the caller is in.</summary>
         Member,
         /// <summary>
         /// The fallback policy as far as metadata goes, but the endpoint's gate, in its loader or its body, decides by the caller's
-        /// role or ownership: a shared room's owner or any admin, a request's asker or an admin, or anyone but a guest. Not proved
+        /// role or ownership: a shared room's owner or any admin, a request's asker or an admin, or a job's owner. Not proved
         /// here: its own tests do. The row says it has a gate, so a change that drops it is read against this.
         /// </summary>
         InlineGate,
@@ -97,20 +97,17 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["DELETE /api/rooms/{roomId}"] = Audience.InlineGate,
         // ThreadDeleteAuthority: the chat's starter, the room's owner, or any admin (who need not be in a shared room).
         ["DELETE /api/threads/{threadId}"] = Audience.InlineGate,
-        // CreateSharedRoomEndpoint.ValidateAsync: anyone but a guest.
-        ["POST /api/rooms"] = Audience.InlineGate,
         // ApprovalAuthority.For (Meshstead.Core), from ApprovalDecisions: the card's asker, or an admin to deny or for a room or the org.
         ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/grant"] = Audience.InlineGate,
         ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/deny"] = Audience.InlineGate,
-        // CheckpointAuthority.CanUndo / CanRedo (Meshstead.Tools), from CheckpointView: the turn's asker or an admin; never a guest.
+        // CheckpointAuthority.CanUndo / CanRedo (Meshstead.Tools), from CheckpointView: the turn's asker or an admin; never someone not in the org.
         ["POST /api/threads/{threadId}/checkpoints/{turnId}/undo"] = Audience.InlineGate,
         ["POST /api/threads/{threadId}/checkpoints/{turnId}/redo"] = Audience.InlineGate,
         // RevokeStandingApprovalEndpoint: only the rule's owner (any other caller is told 404).
         ["DELETE /api/me/standing-approvals/{ruleId}"] = Audience.InlineGate,
 
-        // A person's own jobs (JobGate, behind JobStore.OwnedAsync): never a guest (403), and only the owner's job: another person's, the
-        // admin's view of a member's, another org's and a missing one are the same 404.
-        ["GET /api/jobs"] = Audience.InlineGate,
+        // A person's own jobs (JobGate, behind JobStore.OwnedAsync): only the owner's job: another person's, the admin's view of a
+        // member's, another org's and a missing one are the same 404.
         ["POST /api/jobs/{jobId}/pause"] = Audience.InlineGate,
         ["POST /api/jobs/{jobId}/resume"] = Audience.InlineGate,
         ["POST /api/jobs/{jobId}/run"] = Audience.InlineGate,
@@ -129,6 +126,11 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/skills/{skillId}"] = Audience.Member,
         ["GET /api/skills/{skillId}/versions/{number}"] = Audience.Member,
         ["GET /api/threads/{threadId}/skill-changes"] = Audience.Member,
+
+        // CreateSharedRoomEndpoint: any person of the org; the people and agents named must be the caller's org's.
+        ["POST /api/rooms"] = Audience.Member,
+        // ListJobsEndpoint: the caller's own jobs (JobStore.MineAsync).
+        ["GET /api/jobs"] = Audience.Member,
 
         ["GET /api/me"] = Audience.Member,
         ["GET /api/me/standing-approvals"] = Audience.Member,

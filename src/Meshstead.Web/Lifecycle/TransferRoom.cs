@@ -22,7 +22,7 @@ public sealed record TransferTarget(IReadOnlyDictionary<PersonId, OrgRole> Roles
 
 public static class TransferRoomEndpoint
 {
-    public const string CannotOwnTitle = "Only someone in the room, who isn't a guest, can look after it.";
+    public const string CannotOwnTitle = "Only someone in the room can look after it.";
 
     /// <summary>
     /// The managed-room gate (<see cref="RoomAccess.ManagedAsync"/>): the owner, or any admin of the room's org. Anything but
@@ -42,14 +42,14 @@ public static class TransferRoomEndpoint
             : new TransferTarget(new Dictionary<PersonId, OrgRole> { [new PersonId(target.Id)] = target.Role }));
     }
 
-    /// <summary>After the gate: 400 unless the person is in the room and is not a guest.</summary>
+    /// <summary>After the gate: 400 unless the person is in the room and known to the org (<see cref="RoomOwnership.CanOwn"/>).</summary>
     public static ProblemDetails Validate(TransferRoom cmd, [NotBody] Room room, [NotBody] TransferTarget target) =>
         RoomOwnership.CanOwn(room, cmd.PersonId, target.Roles)
             ? WolverineContinue.NoProblems
             : Refusals.BadRequest(CannotOwnTitle);
 
     /// <summary>
-    /// Hands a shared room to someone in it who isn't a guest. Audited and noted as <see cref="RoomEventKind.OwnerChanged"/>,
+    /// Hands a shared room to someone in it. Audited and noted as <see cref="RoomEventKind.OwnerChanged"/>,
     /// and open pages told, in the endpoint's one commit. The current owner is left exactly as is: no change and nothing
     /// sent. 204.
     /// </summary>

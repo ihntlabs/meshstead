@@ -5,8 +5,8 @@ using Meshstead.Skills;
 namespace Meshstead.Core.Tests.Skills;
 
 /// <summary>
-/// One small org for the skill rules: an admin, two members, a guest; a shared room of the two members, a second shared room,
-/// a shared room with the guest in it, and each person's private room with <see cref="Helper"/>.
+/// One small org for the skill rules: an admin, two members and an outsider (a third member, in none of the rooms); a shared room
+/// of the two members, a second shared room, and each member's private room with <see cref="Helper"/>.
 /// </summary>
 internal static class SkillTestWorld
 {
@@ -17,15 +17,13 @@ internal static class SkillTestWorld
     public static readonly PersonId Admin = new(Guid.NewGuid());
     public static readonly PersonId Member = new(Guid.NewGuid());
     public static readonly PersonId OtherMember = new(Guid.NewGuid());
-    public static readonly PersonId Guest = new(Guid.NewGuid());
+    public static readonly PersonId Outsider = new(Guid.NewGuid());
     public static readonly PersonId Stranger = new(Guid.NewGuid());
 
     public static readonly RoomId Shared = new(Guid.NewGuid());
     public static readonly RoomId OtherShared = new(Guid.NewGuid());
-    public static readonly RoomId SharedWithGuest = new(Guid.NewGuid());
     public static readonly RoomId MemberPrivate = new(Room.PrivateRoomId(Member, Helper));
     public static readonly RoomId OtherMemberPrivate = new(Room.PrivateRoomId(OtherMember, Helper));
-    public static readonly RoomId GuestPrivate = new(Room.PrivateRoomId(Guest, Helper));
 
     public static OrgSnapshot Snapshot(
         IEnumerable<TagRule>? tagRules = null,
@@ -38,10 +36,8 @@ internal static class SkillTestWorld
         {
             [Shared] = sharedMembers ?? Set(Member, OtherMember),
             [OtherShared] = Set(Member, OtherMember),
-            [SharedWithGuest] = Set(Member, OtherMember, Guest),
             [MemberPrivate] = Set(Member),
             [OtherMemberPrivate] = Set(OtherMember),
-            [GuestPrivate] = Set(Guest),
         };
         foreach (var room in extraRooms ?? []) rooms[room] = Set();
         foreach (var room in without ?? []) rooms.Remove(room);
@@ -53,7 +49,7 @@ internal static class SkillTestWorld
                 [Admin] = OrgRole.Admin,
                 [Member] = OrgRole.Member,
                 [OtherMember] = OrgRole.Member,
-                [Guest] = OrgRole.Guest,
+                [Outsider] = OrgRole.Member,
             },
             rooms,
             (tagRules ?? []).ToList());

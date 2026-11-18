@@ -298,18 +298,4 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var (_, request) = Sandbox.Runs.ShouldHaveSingleItem();
         (request.Command, request.Stdin).ShouldBe(("python3 -", python));
     }
-
-    [Fact]
-    public async Task a_guest_is_refused_before_anyone_is_asked()
-    {
-        var fam = await FamilyAsync();
-        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda, fam.Gus }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); });
-
-        (await AskAsync(fam.Gus, fam.GThread, Command("rm -rf ."))).ShouldBeNull();
-
-        var result = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        result.Outcome.ShouldBe(ToolOutcome.Failed);
-        result.Content.ShouldBe("Guests can't use the workspace.");
-        Sandbox.Runs.ShouldBeEmpty();
-    }
 }

@@ -73,16 +73,16 @@ public class RoomOwnershipApiTests(MeshsteadFixture f) : IAsyncLifetime
         f.Clock.Advance(TimeSpan.FromDays(1));
         var later = (await f.AddPersonAsync(first.PersonId, "Admin two", OrgRole.Admin)).PersonId;
         var member = (await f.AddPersonAsync(first.PersonId, "Member", OrgRole.Member)).PersonId;
-        var guest = (await f.AddPersonAsync(first.PersonId, "Guest", OrgRole.Guest)).PersonId;
-        var room = await StoreRoomAsync(org, RoomKind.Shared, member, guest);
+        var second = (await f.AddPersonAsync(first.PersonId, "Member two", OrgRole.Member)).PersonId;
+        var room = await StoreRoomAsync(org, RoomKind.Shared, member, second);
 
         (await RoomUpgrade.RunAsync(Store, f.Clock, CancellationToken.None)).ShouldBe(1);
 
         var after = await RoomAsync(room);
         after.Owner.ShouldBe(first.PersonId); // created before the other admin
         after.Owner.ShouldNotBe(later);
-        after.People.ShouldBe([member, guest]); // the fallback owns the room without joining it
-        after.JoinedAt.Keys.ShouldBe([member, guest], ignoreOrder: true);
+        after.People.ShouldBe([member, second]); // the fallback owns the room without joining it
+        after.JoinedAt.Keys.ShouldBe([member, second], ignoreOrder: true);
 
         (await RoomUpgrade.RunAsync(Store, f.Clock, CancellationToken.None)).ShouldBe(0);
     }

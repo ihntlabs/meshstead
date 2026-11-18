@@ -140,28 +140,26 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     private const string AdminName = "Admin display name";
     private const string OwnerName = "Owner display name";
     private const string MemberName = "Member display name";
-    private const string GuestName = "Guest display name";
     private const string OutsiderName = "Outsider display name";
     private const string RoomName = "Room display name";
 
     /// <summary>
-    /// An org of an admin, a room's owner, its member, a guest and an outsider (in the org, in no room). The owner's shared room
+    /// An org of an admin, a room's owner, its member and an outsider (in the org, in no room). The owner's shared room
     /// holds the owner and the member and has one chat the owner started; the owner also has a private room.
     /// </summary>
-    private sealed record Org(Guid Admin, Guid Owner, Guid Member, Guid Guest, Guid Outsider, Guid Shared, Guid Thread, Guid Private);
+    private sealed record Org(Guid Admin, Guid Owner, Guid Member, Guid Outsider, Guid Shared, Guid Thread, Guid Private);
 
     private async Task<Org> OrgAsync()
     {
         var admin = (await f.SetupOrgAsync(AdminName)).PersonId;
         var owner = (await f.AddPersonAsync(admin, OwnerName)).PersonId;
         var member = (await f.AddPersonAsync(admin, MemberName)).PersonId;
-        var guest = (await f.AddPersonAsync(admin, GuestName, OrgRole.Guest)).PersonId;
         var outsider = (await f.AddPersonAsync(admin, OutsiderName)).PersonId;
         await f.CreateAgentAsync(admin);
         var shared = await f.CreateSharedRoomAsync(owner, RoomName, [member], ["jules"]);
         var thread = await f.StartThreadAsync(owner, shared);
         var mine = await f.PrivateRoomAsync(owner);
-        return new Org(admin, owner, member, guest, outsider, shared, thread, mine);
+        return new Org(admin, owner, member, outsider, shared, thread, mine);
     }
 
     /// <summary>The routes a refusal is pinned for. Each name is the verb and the last part of the path.</summary>
@@ -169,10 +167,10 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         PutName, PutAgents, PutOwner, PutPeople, PostArchive, PostRestore, DeleteRoom,
         PostLeave, PostThreads, PostMessages, PostSendAway, PutHidden, DeleteHidden, DeleteThread,
-        PostRooms, PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns,
+        PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns,
     }
 
-    public enum Caller { Member, Outsider, OwnerOnPrivateRoom, Guest }
+    public enum Caller { Member, Outsider, OwnerOnPrivateRoom }
 
     private static readonly Route[] Managed =
         [Route.PutName, Route.PutAgents, Route.PutOwner, Route.PutPeople, Route.PostArchive, Route.PostRestore, Route.DeleteRoom];
@@ -193,7 +191,6 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         // Leave's own refusal, from its Validate (after the member gate): a private room is not left, even by its only person.
         rows.Add(Route.PostLeave, Caller.OwnerOnPrivateRoom, 404);
         rows.Add(Route.DeleteThread, Caller.Member, 403);
-        rows.Add(Route.PostRooms, Caller.Guest, 403);
         rows.Add(Route.PostArchiveWithARoomBody, Caller.Outsider, 404);
         // A read, in the same table: a 404 for someone in the org but not in the room, never the list of running turns.
         rows.Add(Route.GetRunningTurns, Caller.Outsider, 404);
@@ -211,7 +208,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         {
             case Route.PutName: s.Put.Json(new { name = " " }).ToUrl($"/api/rooms/{room}/name"); break;
             case Route.PutAgents: s.Put.Json(new[] { "no-such-agent" }).ToUrl($"/api/rooms/{room}/agents"); break;
-            case Route.PutOwner: s.Put.Json(new { personId = org.Guest }).ToUrl($"/api/rooms/{room}/owner"); break;
+            case Route.PutOwner: s.Put.Json(new { personId = org.Outsider }).ToUrl($"/api/rooms/{room}/owner"); break;
             case Route.PutPeople: s.Put.Json(new[] { Guid.NewGuid() }).ToUrl($"/api/rooms/{room}/people"); break;
             case Route.PostArchive: s.Post.Url($"/api/rooms/{room}/archive"); break;
             case Route.PostRestore: s.Post.Url($"/api/rooms/{room}/restore"); break;
@@ -232,7 +229,6 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteHidden: s.Delete.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteThread: s.Delete.Url($"/api/threads/{thread}"); break;
-            case Route.PostRooms: s.Post.Json(new { name = " ", people = Array.Empty<Guid>(), agents = Array.Empty<string>() }).ToUrl("/api/rooms"); break;
             // A route that takes no body, sent one: the room's own document, which a bodyless endpoint's loaded room could be mistaken for.
             case Route.PostArchiveWithARoomBody: s.Post.Json(roomDocument).ToUrl($"/api/rooms/{room}/archive"); break;
             default: throw new ArgumentOutOfRangeException(nameof(route));
@@ -267,7 +263,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             Caller.Member => org.Member,
             Caller.Outsider => org.Outsider,
             Caller.OwnerOnPrivateRoom => org.Owner,
-            _ => org.Guest,
+            _ => throw new ArgumentOutOfRangeException(nameof(caller)),
         };
         var room = caller == Caller.OwnerOnPrivateRoom ? org.Private : org.Shared;
         if (route is Route.PostThreadsToAnArchivedRoom or Route.PostMessagesToAnArchivedRoom)
@@ -309,21 +305,16 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         { ActRoute.Share, Caller.Member, 403 },
         { ActRoute.Share, Caller.Outsider, 404 },
-        { ActRoute.Share, Caller.Guest, 404 },
         { ActRoute.UndoRoomsSkill, Caller.Outsider, 404 },
-        { ActRoute.UndoRoomsSkill, Caller.Guest, 404 },
         // A removed skill is seen by no one, so its gate asks only who may undo: anyone else is still told it is not there.
         { ActRoute.UndoRemovedRoomsSkill, Caller.Outsider, 404 },
         { ActRoute.UndoAgentsOwn, Caller.Member, 403 },
-        { ActRoute.UndoAgentsOwn, Caller.Guest, 403 },
         // A removed skill is never "forbidden": a member who may see the agent's own skill and may not undo its removal is told it is not there.
         { ActRoute.UndoRemovedAgentsOwn, Caller.Member, 404 },
         { ActRoute.DeleteRoomsSkill, Caller.Outsider, 404 },
-        { ActRoute.DeleteRoomsSkill, Caller.Guest, 404 },
         // A person may erase a skill the agent already removed, but only whoever could see it live: anyone else is told it is not there.
         { ActRoute.DeleteRemovedRoomsSkill, Caller.Outsider, 404 },
         { ActRoute.DeleteAgentsOwn, Caller.Member, 403 },
-        { ActRoute.DeleteAgentsOwn, Caller.Guest, 403 },
         // Nor for Delete: a member who may not erase a removed agent's own skill is told it is not there, as for an unknown id.
         { ActRoute.DeleteRemovedAgentsOwn, Caller.Member, 404 },
     };
@@ -342,7 +333,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         var orgId = await f.OrgOfAsync(org.Admin);
         var inRoom = await f.SeedSkillAsync(orgId, "jules", ReachOf(org.Shared), "room-steps", "1. Build.");
         var agents = await f.SeedSkillAsync(orgId, "jules", "agent", "shared-steps", "1. Ship.");
-        var person = caller switch { Caller.Member => org.Member, Caller.Outsider => org.Outsider, _ => org.Guest };
+        var person = caller switch { Caller.Member => org.Member, Caller.Outsider => org.Outsider, _ => throw new ArgumentOutOfRangeException(nameof(caller)) };
         var skill = route is ActRoute.UndoAgentsOwn or ActRoute.UndoRemovedAgentsOwn or ActRoute.DeleteAgentsOwn or ActRoute.DeleteRemovedAgentsOwn
             ? agents
             : inRoom;
@@ -384,11 +375,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     public static TheoryData<ReadRoute, Caller> ReadRefusals() => new()
     {
         { ReadRoute.Page, Caller.Outsider },
-        { ReadRoute.Page, Caller.Guest },
         { ReadRoute.Version, Caller.Outsider },
-        { ReadRoute.Version, Caller.Guest },
         { ReadRoute.ChatNotices, Caller.Outsider },
-        { ReadRoute.ChatNotices, Caller.Guest },
         { ReadRoute.UnknownAgentsSkills, Caller.Member },
         { ReadRoute.UnknownAgentsChanges, Caller.Member },
     };
@@ -404,7 +392,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await OrgAsync();
         var orgId = await f.OrgOfAsync(org.Admin);
         var inRoom = await f.SeedSkillAsync(orgId, "jules", ReachOf(org.Shared), "room-steps", "1. Build.");
-        var person = caller switch { Caller.Member => org.Member, Caller.Outsider => org.Outsider, _ => org.Guest };
+        var person = caller switch { Caller.Member => org.Member, Caller.Outsider => org.Outsider, _ => throw new ArgumentOutOfRangeException(nameof(caller)) };
 
         var result = await f.Host.Scenario(s =>
         {

@@ -216,20 +216,20 @@ public class RoomEndpointDecisionTests
     {
         var owner = Owner();
         var member = Guid.NewGuid();
-        var guest = Guid.NewGuid();
+        var unknown = Guid.NewGuid();
         var outsider = Guid.NewGuid();
-        var room = SharedRoom(owner, owner.Id, member, guest);
+        var room = SharedRoom(owner, owner.Id, member, unknown);
 
         void Refused(Guid person, TransferTarget target) =>
             TransferRoomEndpoint.Validate(new TransferRoom(person), room, target)
                 .ShouldSatisfyAllConditions(p => p.ShouldNotBeSameAs(WolverineContinue.NoProblems), p => p.Status.ShouldBe(400),
                     p => p.Title.ShouldBe(TransferRoomEndpoint.CannotOwnTitle));
 
-        Refused(guest, Roles((guest, OrgRole.Guest)));           // in the room, but a guest
+        Refused(unknown, Roles((unknown, (OrgRole)2)));          // in the room, but stored with a role this build does not know
         Refused(outsider, Roles((outsider, OrgRole.Member)));    // an owner-grade role, but not in the room
         Refused(member, Roles());                                // in the room, but no role was found (missing, or in another org)
 
-        // Control: in the room and not a guest.
+        // Control: in the room and known to the org.
         TransferRoomEndpoint.Validate(new TransferRoom(member), room, Roles((member, OrgRole.Member))).ShouldBeSameAs(WolverineContinue.NoProblems);
         TransferRoomEndpoint.Validate(new TransferRoom(member), room, Roles((member, OrgRole.Admin))).ShouldBeSameAs(WolverineContinue.NoProblems);
     }
@@ -269,18 +269,19 @@ public class RoomEndpointDecisionTests
     public void removing_the_owner_hands_on_and_notes_both()
     {
         var owner = Owner();
-        var guest = Someone(OrgRole.Guest, owner.OrgId);
+        // Stored with a role this build does not know (2, the removed role): not in the org, so never an owner.
+        var unknown = Someone((OrgRole)2, owner.OrgId);
         var caller = Someone(OrgRole.Admin, owner.OrgId, Now.AddDays(-1));
         var fallback = Someone(OrgRole.Admin, owner.OrgId, Now.AddDays(-30)); // the earlier admin: neither the caller nor the owner
-        var room = SharedRoom(owner, owner.Id, guest.Id);
-        room.JoinedAt = new() { [owner.Id] = Now.AddDays(-9), [guest.Id] = Now.AddDays(-8) };
+        var room = SharedRoom(owner, owner.Id, unknown.Id);
+        room.JoinedAt = new() { [owner.Id] = Now.AddDays(-9), [unknown.Id] = Now.AddDays(-8) };
 
-        // Only a guest is left: a guest never takes a room over, so it falls to the earliest admin, who does not join it.
-        var (change, messages) = SetRoomPeopleEndpoint.Put([guest.Id], room, caller, Everyone(owner, guest, caller, fallback), new FixedClock());
+        // Only that person is left: they never take a room over, so it falls to the earliest admin, who does not join it.
+        var (change, messages) = SetRoomPeopleEndpoint.Put([unknown.Id], room, caller, Everyone(owner, unknown, caller, fallback), new FixedClock());
 
         room.Owner.ShouldBe(fallback.Id);
-        room.People.ShouldBe([guest.Id]);
-        room.JoinedAt.Keys.ShouldBe([guest.Id]);
+        room.People.ShouldBe([unknown.Id]);
+        room.JoinedAt.Keys.ShouldBe([unknown.Id]);
         change.Room.ShouldBeSameAs(room);
         change.IsNew.ShouldBeFalse();
         change.Audits.Select(a => a.Kind).ShouldBe([RoomEventKind.OwnerChanged, RoomEventKind.PeopleChanged]);
@@ -295,25 +296,21 @@ public class RoomEndpointDecisionTests
         gone.Removed.ShouldBe([owner.Id]);
         var told = messages[1].ShouldBeOfType<LifecycleNotice>();
         (told.Event, told.RoomId, told.ThreadId).ShouldBe(("roomChanged", room.Id, null));
-        told.People.ShouldBe([owner.Id, guest.Id, fallback.Id], ignoreOrder: true); // the owner who went, the guest who stays, the new owner
+        told.People.ShouldBe([owner.Id, unknown.Id, fallback.Id], ignoreOrder: true); // the owner who went, the person who stays, the new owner
     }
 
     [Fact]
-    public void removing_the_owner_hands_on_to_the_longest_standing_member_who_is_not_a_guest()
+    public void removing_the_owner_hands_on_to_the_longest_standing_member()
     {
         var owner = Owner();
-        var guest = Someone(OrgRole.Guest, owner.OrgId);
         var later = Someone(OrgRole.Member, owner.OrgId);
         var earlier = Someone(OrgRole.Member, owner.OrgId);
         var caller = Someone(OrgRole.Admin, owner.OrgId, Now.AddDays(-1));
-        var room = SharedRoom(owner, owner.Id, guest.Id, later.Id, earlier.Id);
-        room.JoinedAt = new()
-        {
-            [owner.Id] = Now.AddDays(-9), [guest.Id] = Now.AddDays(-8), [later.Id] = Now.AddDays(-2), [earlier.Id] = Now.AddDays(-4),
-        };
+        var room = SharedRoom(owner, owner.Id, later.Id, earlier.Id);
+        room.JoinedAt = new() { [owner.Id] = Now.AddDays(-9), [later.Id] = Now.AddDays(-2), [earlier.Id] = Now.AddDays(-4) };
 
-        var (change, _) = SetRoomPeopleEndpoint.Put([guest.Id, later.Id, earlier.Id], room, caller,
-            Everyone(owner, guest, later, earlier, caller), new FixedClock());
+        var (change, _) = SetRoomPeopleEndpoint.Put([later.Id, earlier.Id], room, caller,
+            Everyone(owner, later, earlier, caller), new FixedClock());
 
         room.Owner.ShouldBe(earlier.Id);
         change.Audits.First().Subject.ShouldBe(earlier.Id);
@@ -513,17 +510,6 @@ public class RoomEndpointDecisionTests
     }
 
     private static CreateSharedRoom Create(string name = "Room", List<Guid>? people = null, List<string>? agents = null) => new(name, people, agents);
-
-    [Fact]
-    public async Task a_guest_cannot_create_a_room()
-    {
-        var guest = Someone(OrgRole.Guest, Guid.NewGuid());
-
-        // No session at all: the guest is refused before anything is read, and before the name is looked at.
-        var refused = await CreateSharedRoomEndpoint.ValidateAsync(Create(" ", [Guid.NewGuid()]), guest, null!, CancellationToken.None);
-
-        (refused.Status, refused.Title).ShouldBe((403, null), "the fixed RFC 403 (the writer fills in the default title): nothing about the request");
-    }
 
     [Theory]
     [InlineData("")]

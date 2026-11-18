@@ -18,7 +18,7 @@ public class VisibilityPolicyTests
         {
             [Jeff] = OrgRole.Admin,
             [Amanda] = OrgRole.Member,
-            [Gus] = OrgRole.Guest,
+            [Gus] = OrgRole.Member,
         },
         new Dictionary<RoomId, IReadOnlySet<PersonId>>
         {

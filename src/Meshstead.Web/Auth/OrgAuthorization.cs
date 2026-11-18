@@ -22,7 +22,8 @@ public sealed class OrgPersonHandler(IQuerySession session) : AuthorizationHandl
         if (context.User.GetPersonId() is not { } personId) return;
 
         var person = await session.LoadAsync<Person>(personId.Value);
-        if (person is null) return;
+        // A role this build does not know (a removed one, or one from a later build) is not in the org: it fails closed.
+        if (person is null || !Enum.IsDefined(person.Role)) return;
         if (requirement.Role is { } role && person.Role != role) return;
 
         context.Succeed(requirement);
