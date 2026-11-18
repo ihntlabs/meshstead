@@ -108,6 +108,7 @@ describe('the settings space', () => {
       '/admin/rooms',
       '/admin/usage',
       '/admin/sandbox',
+      '/admin/network',
       '/admin/approvals',
     ])
     expect(links.at(-1)!.text()).toContain('Always allowed (everyone)')

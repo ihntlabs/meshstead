@@ -955,7 +955,7 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
 | HA results | {entity_id} · {state} · {friendly_name} · {n} more · Called {domain}.{service}. Changed: {…}. · Nothing reported a change. |
 | Sensitive card, reason | Use {domain}.{service} on your Home Assistant ({account}, {origin}) with: {data} |
 | Sensitive card, Always allow label | Use {domain} services on your Home Assistant at {origin} without asking first |
-| Admin → Network (N1) | Title `Network` · intro `Addresses on your local network that Meshstead may reach. Each was allowed by an admin, when connecting something there.` · empty `None yet. Connecting something on your network adds its address here.` · Remove confirm `Remove {host}:{port}? Connections that use it stop working until an admin connects them again.` · (D3) host-machine line `This is the machine Meshstead runs on.` |
+| Admin → Network (N1) | Title `Network` · intro `Addresses on your local network that Meshstead may reach. Each was allowed by an admin, when connecting something there.` · empty `None yet. Connecting something on your network adds its address here.` · Remove confirm `Remove {host}:{port}? Connections that use it stop working until an admin connects them again.` · Remove failed `It could not be removed.` · (D3) host-machine line `This is the machine Meshstead runs on.` |
 | README / compose (D3) | `MESHSTEAD_OWN_PORTS`: Meshstead's own ports on this machine (the published web port, 8091, and Postgres and the sandbox if published). Agents never reach them, even at a listed address. 22 is always included. |
 
 ## What is NOT needed for Milestone H

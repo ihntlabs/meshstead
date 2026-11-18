@@ -56,9 +56,11 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         [$"GET {SpaFallback}"] = Audience.Anonymous,
         [$"HEAD {SpaFallback}"] = Audience.Anonymous,
 
+        ["DELETE /api/admin/network/{destinationId}"] = Audience.AdminPolicy,
         ["DELETE /api/admin/providers/{name}"] = Audience.AdminPolicy,
         ["DELETE /api/admin/standing-approvals/{handle}"] = Audience.AdminPolicy,
         ["GET /api/admin/jobs"] = Audience.AdminPolicy,
+        ["GET /api/admin/network"] = Audience.AdminPolicy,
         ["GET /api/admin/org-audit"] = Audience.AdminPolicy,
         ["GET /api/admin/provider-settings"] = Audience.AdminPolicy,
         ["GET /api/admin/providers"] = Audience.AdminPolicy,

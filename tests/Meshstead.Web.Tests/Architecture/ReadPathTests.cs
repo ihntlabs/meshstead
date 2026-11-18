@@ -44,7 +44,7 @@ public class ReadPathTests
         new(typeof(Job), typeof(JobStore), StoreReads.AnyRead,
             "Jobs are read only through JobStore, which applies the owner and the org (and the org's switch, for what is due)."),
         new(typeof(InternalDestination), typeof(InternalDestinations), StoreReads.AnyRead,
-            "Internal destinations are read only through InternalDestinations, which matches exactly one org, host and port: the private-address refusal is lifted for what it finds."),
+            "Internal destinations are read only through InternalDestinations, which matches exactly one org, host and port: the private-address refusal is lifted for what it finds. (The admin's remove also has Wolverine load one by id, to delete it: the next test pins that as the only such load.)"),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));
@@ -93,6 +93,15 @@ public class ReadPathTests
         var type = Rules.Single(r => r.Name == document).Document;
         WolverineLoadedParameters(type).ShouldBeEmpty(
             $"{type.Name} is read only through its store; never ask Wolverine to load it for a parameter ([Entity], [Aggregate], ...):\n");
+    }
+
+    [Fact]
+    public void an_internal_destination_is_loaded_by_a_wolverine_attribute_only_by_the_admins_remove()
+    {
+        // The scan of IL cannot see a declarative load, so the declaration is what is checked, as above. Unlike a skill or a job, an entry has
+        // one such load on purpose: the admin's remove loads the entry by the route's id to delete it, and checks its org before it does
+        // (RemoveNetworkDestinationEndpoint.Validate). Any other parameter that has Wolverine load an entry skips InternalDestinations.
+        WolverineLoadedParameters(typeof(InternalDestination)).ShouldBe(["Meshstead.Web.Admin.RemoveNetworkDestinationEndpoint.Delete(destination)"]);
     }
 
     [Fact]

@@ -71,6 +71,12 @@ export type AdminStandingApproval = { id: string; ownerName: string; tool: strin
 export const listAllStandingApprovals = () => api<AdminStandingApproval[]>('/api/admin/standing-approvals')
 export const takeBackStandingApproval = (id: string) => api(`/api/admin/standing-approvals/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
+/** One address on the org's local network that Meshstead may reach: `addresses` are what it was pinned to when it was allowed, `allowedByName` a display name. */
+export type NetworkEntry = { id: string; host: string; port: number; addresses: string[]; allowedByName: string; allowedAt: string }
+export const listNetwork = () => api<NetworkEntry[]>('/api/admin/network')
+/** Removes one address (204). 404 when it is already gone. */
+export const removeNetworkEntry = (id: string) => api(`/api/admin/network/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
 export const listSharedRooms = () => api<Room[]>('/api/admin/rooms')
 /** A chat as the admin list shows it. The server sends no title: an admin picks a chat to delete without reading it. */
 export type AdminThreadRow = { id: string; startedAt: string }
