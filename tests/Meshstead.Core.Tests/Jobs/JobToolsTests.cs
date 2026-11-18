@@ -46,6 +46,41 @@ public class JobToolsTests
         Initiators.ByJob([new Initiator(InitiatorKind.Agent, "sage")]).ShouldBeFalse();
     }
 
+    /// <summary>
+    /// "The owner's own words" (friction slice 2): the turn's one initiator is its speaker. Every other shape (another person, an agent, a
+    /// job, the speaker beside anyone else, none at all) is not, so it never changes a plain job or keeps a skill with no card.
+    /// </summary>
+    [Theory]
+    [InlineData("the speaker alone", true)]
+    [InlineData("another person", false)]
+    [InlineData("an agent", false)]
+    [InlineData("a job", false)]
+    [InlineData("the speaker and another person", false)]
+    [InlineData("another person and the speaker", false)]
+    [InlineData("the speaker and a job", false)]
+    [InlineData("nobody", false)]
+    [InlineData("no list", false)]
+    public void only_a_turn_whose_one_initiator_is_its_speaker_is_by_the_speaker(string initiatedBy, bool bySpeaker)
+    {
+        var speaker = new PersonId(Guid.NewGuid());
+        var other = Initiators.Person(new PersonId(Guid.NewGuid()));
+        var self = Initiators.Person(speaker);
+        IReadOnlyList<Initiator>? list = initiatedBy switch
+        {
+            "the speaker alone" => [self],
+            "another person" => [other],
+            "an agent" => [new Initiator(InitiatorKind.Agent, "sage")],
+            "a job" => [Initiators.Job(Guid.NewGuid())],
+            "the speaker and another person" => [self, other],
+            "another person and the speaker" => [other, self],
+            "the speaker and a job" => [self, Initiators.Job(Guid.NewGuid())],
+            "nobody" => [],
+            "no list" => null,
+            _ => throw new ArgumentOutOfRangeException(nameof(initiatedBy)),
+        };
+        Initiators.BySpeaker(list, speaker).ShouldBe(bySpeaker);
+    }
+
     [Theory]
     [InlineData("[SILENT]", true)]
     [InlineData("[SILENT]\n", true)]

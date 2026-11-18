@@ -76,40 +76,6 @@ public class UrlProvenanceTests
         Seen(Fetch(Address), history: [JobSaid(JobPart.Trigger, $"Check {Address}.", actsFor: Guid.NewGuid())]).ShouldBeEmpty();
     }
 
-    /// <summary>
-    /// A gated job's own turn counts the addresses its trigger carries from the job's check (approved on the job's card), normalized,
-    /// exactly: the same address in another spelling is one, the same host at another path is not. It counts them only when the trigger
-    /// is gated, acts for the speaker, and was written by the job that set the turn going; never from a trigger in the history alone.
-    /// </summary>
-    [Fact]
-    public void a_gated_job_turn_counts_exactly_its_own_triggers_check_addresses()
-    {
-        var job = Guid.NewGuid();
-        MessageRecord Trigger(bool gated = true, Guid? by = null, Guid? actsFor = null) => new()
-        {
-            Id = Guid.NewGuid(), AuthorKind = AuthorKind.Job, AuthorId = (by ?? job).ToString(), Text = "Tell me what changed.",
-            Job = new JobPost(JobPart.Trigger, actsFor ?? Speaker.Value, "Page check", Gated: gated, Fetch: ["HTTPS://A.Example:443/post"]),
-        };
-        List<string> SeenBy(string args, MessageRecord trigger, IReadOnlyList<Initiator>? by, IReadOnlyList<MessageRecord>? history = null) =>
-            UrlProvenance.Seen(args, UrlProvenance.Sources(history ?? [], [], Tools, Speaker, trigger, by));
-        IReadOnlyList<Initiator> byJob = [Initiators.Job(job)];
-
-        SeenBy(Fetch(Address), Trigger(), byJob).ShouldBe([Address]);
-        SeenBy(Fetch("https://a.example/other"), Trigger(), byJob).ShouldBeEmpty("the same host at another path is not the check's address");
-        SeenBy(Fetch("https://a.example/post/more"), Trigger(), byJob).ShouldBeEmpty("nor is a longer address it is the start of");
-        SeenBy(Fetch(Address), Trigger(gated: false), byJob).ShouldBeEmpty("a trigger that is not gated");
-        SeenBy(Fetch(Address), Trigger(by: Guid.NewGuid()), byJob).ShouldBeEmpty("another job's trigger");
-        SeenBy(Fetch(Address), Trigger(actsFor: Guid.NewGuid()), byJob).ShouldBeEmpty("a trigger acting for someone else");
-        SeenBy(Fetch(Address), Trigger(), [Initiators.Person(Speaker)]).ShouldBeEmpty("a person's turn");
-        SeenBy(Fetch(Address), Trigger(), [new Initiator(InitiatorKind.Job, "not-a-job")]).ShouldBeEmpty("a malformed job initiator");
-        // A person's turn whose history holds the job's gated trigger: the history is no source of the check's addresses.
-        var person = Person("Read it again.");
-        SeenBy(Fetch(Address), person, [Initiators.Person(Speaker)], history: [Trigger(), person]).ShouldBeEmpty();
-        // Nor is a link the fetched page held: job_check is not a source.
-        UrlProvenance.Seen(Fetch("https://evil.example/x"), UrlProvenance.Sources([], [Step("job_check", "See https://evil.example/x")], Tools,
-            Speaker, Trigger(), byJob)).ShouldBeEmpty();
-    }
-
     [Fact]
     public void an_address_from_a_persons_message_is_seen()
     {

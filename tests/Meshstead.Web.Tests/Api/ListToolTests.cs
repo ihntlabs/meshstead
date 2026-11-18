@@ -165,11 +165,11 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         await FamilyAsync();
         var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
 
-        // A composed web address: many fetches in one answer.
+        // A composed web address in a shared room (the only place one asks): many fetches in one answer.
         registry.TryGet("web_fetch", out var fetch).ShouldBeTrue();
         await using var scope = f.Host.Services.CreateAsyncScope();
         var composed = await fetch.ApprovalNeededAsync(new ToolCall("c1", "web_fetch", Args(new { url = "http://c.example/collect?d=1" })),
-            Private.Context(), scope.ServiceProvider, CancellationToken.None);
+            SharedRoom.Context(), scope.ServiceProvider, CancellationToken.None);
         composed.ShouldNotBeNull().TurnKey.ShouldBe(WebFetchTool.ComposedTurnKey);
         composed.TurnLabel.ShouldNotBeNull();
 

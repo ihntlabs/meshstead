@@ -30,4 +30,19 @@ public class WorkspaceKeyTests
     {
         WorkspaceKey.IsValid(key).ShouldBeFalse();
     }
+
+    /// <summary>A name that is not a key gets the strictest profile, and its commands are ended as 10001, never as root.</summary>
+    [Theory]
+    [InlineData("x")]
+    [InlineData("P-0123456789abcdef0123456789abcdef-agent")] // "P-" + 32 hex + "-agent"
+    [InlineData("p-0123456789abcdef0123456789abcdef-agent\n")] // "p-" + 32 hex + "-agent\n"
+    [InlineData("r-0123456789abcdef0123456789abcde")] // "r-" + 31 hex
+    public void anything_else_gets_the_sealed_profile(string key)
+    {
+        SealFlags.ProfileOf(key).ShouldBe(SealProfile.Sealed);
+        SealFlags.KillerUser(key).ShouldBe("10001:10001");
+        // Control: the same shapes, written right, are a private and a shared key.
+        SealFlags.ProfileOf("p-0123456789abcdef0123456789abcdef-agent").ShouldBe(SealProfile.Private);
+        SealFlags.ProfileOf("r-0123456789abcdef0123456789abcdef").ShouldBe(SealProfile.Shared);
+    }
 }

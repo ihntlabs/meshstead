@@ -27,7 +27,8 @@ public static class ToolsServices
     /// <c>artifact_read</c>, always, with its <see cref="ArtifactStore"/>, scoped, where a result too long for the prompt is kept. And
     /// <c>skill_view</c> and <c>skill_manage</c>, always; their <c>SkillStore</c> comes from the host. And <see cref="InternalDestinations"/>,
     /// scoped, the one reader of the org's internal destinations, which needs a Marten session from the host. And the connections core: the
-    /// <see cref="SecretKey"/> (loaded when the host starts), the <see cref="ConnectionStore"/> and <see cref="ConnectionSecrets"/>, which need a Marten store from the host.
+    /// <see cref="SecretKey"/> (loaded when the host starts), the <see cref="ConnectionStore"/> and <see cref="ConnectionSecrets"/>, which need a Marten store from the host,
+    /// and <see cref="IConnectionAccess"/> (<see cref="ConnectionAccess"/>, scoped) over the guarded <see cref="IConnectionTransport"/>.
     /// And the egress gate's <see cref="EgressWindows"/>, always, with <see cref="EgressOptions"/> from <c>Meshstead:Egress</c> (checked at
     /// start by <see cref="EgressOptionsCheck"/>) and the egress token as a known secret (<see cref="EgressTokenSecret"/>); its
     /// <see cref="IEgressPolicySource"/> is the host's, and <see cref="NoEgressPolicySource"/> (everything off) when the host registers none.
@@ -89,6 +90,11 @@ public static class ToolsServices
         services.AddHostedService<SecretKeyStartup>();
         services.AddScoped<ConnectionStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ConnectionSecrets>();
+        // A tool reaches its speaker's connection through ConnectionAccess, and each use's requests go out through a guarded handler of
+        // their own: web_fetch's connector, with the floor, and no allowed host but the use's own internal destinations.
+        services.TryAddSingleton<IConnectionTransport>(sp => new GuardedConnectionTransport(new GuardedConnector(
+            sp.GetRequiredService<IHostResolver>(), new HashSet<string>(), GuardedConnector.DialAsync, sp.GetRequiredService<GuardFloor>())));
+        services.AddScoped<IConnectionAccess, ConnectionAccess>();
 
         // The egress gate's windows. A host that registers no policy source gets one that reads everything as off: missing is closed.
         // A setting the gate cannot use stops the host at start; the egress token is a secret no request may carry, always.
@@ -136,7 +142,7 @@ public static class ToolsServices
             services.AddSingleton<ITool, ReadFileTool>();
             services.AddSingleton<ITool, WriteFileTool>();
             services.AddSingleton<ITool, ListFilesTool>();
-            // Shares a file from the workspace's outputs/ folder into the chat; never registered without a sandbox.
+            // Shares a file from the workspace into the chat; never registered without a sandbox.
             services.AddSingleton<ITool, ShareFileTool>();
         }
         else

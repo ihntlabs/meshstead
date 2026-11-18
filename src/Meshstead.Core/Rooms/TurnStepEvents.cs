@@ -115,7 +115,7 @@ public sealed record ApprovalRequested(
 /// <see cref="CallsEndBy"/>, on a grant, is when the call it sends must have ended: <see cref="At"/> plus the start
 /// window, the call's stored budget, and a margin. Null on a decline, and on every event written before it existed.
 /// <see cref="Mode"/> is how far a grant reaches (<see cref="ApprovalModes"/>): a person's "once", "turn" or "always", or, for
-/// a grant nobody pressed, "turn-allowance" or "standing-rule"; <see cref="Rule"/> names the standing rule (Task 19). A grant
+/// a grant nobody pressed, "turn-allowance" or "standing-rule"; <see cref="Rule"/> names the standing rule (Task 19); for a command covered by one rule for each of its dangers, only the first, in key order. A grant
 /// with <see cref="Mode"/> "turn" carries what it allows, from the approval it decides: <see cref="AllowTool"/>,
 /// <see cref="AllowTarget"/> and <see cref="AllowKey"/> (its <c>TurnKey</c>). The turn's record keeps them as a
 /// <see cref="TurnAllowance"/>. An event written before they existed reads as "once", with no rule and nothing allowed.

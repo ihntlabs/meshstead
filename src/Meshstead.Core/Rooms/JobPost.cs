@@ -12,12 +12,10 @@ public enum JobPart { Trigger, Output, Notice }
 /// What a job's message (<see cref="AuthorKind.Job"/>, whose author id is the job's id) carries besides its text: its part, the
 /// person the job acts for, and the job's name when it was posted, so an old post keeps the name it had. <paramref name="Gated"/>: a
 /// trigger posted because the job's check found something new, whose turn's first step reads that check's output (<c>job_check</c>,
-/// decided with no model call); false on every other post, and on a post from before it was kept. <paramref name="Fetch"/>: on a gated
-/// trigger, the addresses of the job's check as they were stored (approved on the job's card) when the trigger was posted, which the
-/// turn it starts may fetch as confirmed (<c>UrlProvenance.CheckAddresses</c>); a run keeps them however the job changes while it runs.
-/// Null on every other post, and on a post from before it was kept. Never shown: the chat shows a post's part and name only.
+/// decided with no model call); false on every other post, and on a post from before it was kept. A post stored with the check's
+/// addresses (a <c>fetch</c> member, kept until friction slice 1) reads back without them: the member is ignored.
 /// </summary>
-public sealed record JobPost(JobPart Part, Guid ActsFor, string Name, bool Gated = false, List<string>? Fetch = null);
+public sealed record JobPost(JobPart Part, Guid ActsFor, string Name, bool Gated = false);
 
 /// <summary>How a job's message is read, decided by its stored <see cref="JobPost.Part"/>, never by its text.</summary>
 public static class JobPosts
@@ -27,7 +25,8 @@ public static class JobPosts
 
     /// <summary>
     /// A job's trigger acting for <paramref name="speaker"/>, the person the turn reading it acts for: that person's own instruction,
-    /// as confirmed on the card. A trigger acting for anyone else is not (only a bug could put one in this person's history).
+    /// confirmed on the card, or written from the owner's own words in a clean private chat (friction slice 2). A trigger acting for anyone else is not (only a bug could put one in this
+    /// person's history).
     /// </summary>
     public static bool IsInstructionFor(MessageRecord m, PersonId speaker) => IsTrigger(m) && m.Job!.ActsFor == speaker.Value;
 

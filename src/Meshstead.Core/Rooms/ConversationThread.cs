@@ -164,7 +164,8 @@ public sealed class ConversationThread
     /// <summary>
     /// People's messages count towards drift; the agent's own post resets it and the idle clock. A job's post does neither: no person
     /// spoke, and no listening agent did. A job's post that is not its trigger (an output post, a notice, or one whose part is missing:
-    /// when in doubt it is outside) marks the chat (<see cref="ReadOutsideAt"/>); a trigger is its owner's confirmed instruction.
+    /// when in doubt it is outside) marks the chat (<see cref="ReadOutsideAt"/>); a trigger is its owner's own instruction (confirmed on
+    /// the card, or written from their own words in a clean private chat).
     /// </summary>
     public void Apply(MessagePosted e)
     {

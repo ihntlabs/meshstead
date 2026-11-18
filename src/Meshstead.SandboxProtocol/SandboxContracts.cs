@@ -137,7 +137,7 @@ public static class LifecycleProblems
 }
 
 /// <summary>
-/// The export route's query parameters: <c>path</c> is the file's path inside the workspace's <c>outputs/</c> folder,
+/// The export route's query parameters: <c>path</c> is the file's path inside the workspace (<c>outputs/plot.png</c>),
 /// <c>max</c> the most bytes the caller takes (1 to <see cref="SandboxLimits.MaxExportBytes"/>).
 /// </summary>
 public static class ExportQuery

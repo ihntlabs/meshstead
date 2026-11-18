@@ -556,23 +556,36 @@ recording `dial` that forwards the checked address to that listener, so the tran
     exactly `[Job(_)]`. A job turn is built only in its owner's private room with the owner as its whole audience
     (`TurnContextBuilder.cs:43-49, 69`), so the owner's own job run passes; an `Agent` initiator, or anything longer, gets the
     private-chat refusal.
-  - **The destination rule:** for each recorded origin, `InternalDestinations.FindAsync(org, host, port)`. Found → the origin's request
-    mark is `ApprovedDestination(Host, Port, Addresses)`. Not found and the origin is `http` → the "may not reach now" refusal (Copy).
-    Not found and `https` → no mark (public rules).
+  - **The destination rule:** for each recorded origin, `InternalDestinations.FindAsync(org, host, port)`, looked up for every use.
+    Found → `ApprovedDestination.Of(entry)` (`Host`, `Port`, the pinned `Addresses`) joins this use's destinations. Not found and the
+    origin is `http` → the "may not reach now" refusal (Copy). Not found and `https` → no destination (public rules).
   - For an address kind, `Http.BaseAddress` is the origin.
-- `SigningHandler(secret, origins, marks)`: first **removes any `ConnectionTransport.Destination` option already on the request** (the
-  option key is a name a plugin could set), then refuses before the transport unless scheme, normalised host and port equal one
-  recorded origin, there is no user-info, and no `Authorization`, `Host` or `Proxy-Authorization` header is set; `http` only for an
-  origin with a mark. Sets the option to that origin's mark (or nothing), then `Bearer`; clears both in `finally` (release-1).
-  A **connector refusal** (`FetchRefusedException`) from below surfaces as its own `ConnectionNotAllowedException("{host}:{port}")`,
-  not as release-1's `ConnectionFailedException`; every other failure stays `ConnectionFailedException` with the type name only.
-- `GuardedConnectionTransport`: one `SocketsHttpHandler` from `WebFetchTool.CreateHandler`'s settings, `PooledConnectionLifetime =
-  TimeSpan.Zero` and HTTP/1.1 exact (Decided 8), its `ConnectCallback` reading `c.InitialRequestMessage.Options`: with a mark →
-  `connector.ConnectListedAsync(host, port, mark, ct)`; without → `connector.ConnectAsync(host, port, ct)` (public only, the floor).
-  `web_fetch`'s `WebFetchTransport` is unchanged and never sees the list.
+- **As built (review 1 judged it correct; it replaces the per-request mark this plan first described):** each use of a connection gets
+  a guarded handler of its own, so nothing a request carries reaches the connect decision.
+  - `IConnectionTransport.Create(IReadOnlyList<ApprovedDestination> destinations)` → a new `HttpMessageHandler` for one use (one tool
+    call, or one check of a candidate), disposed with the client that holds it. `GuardedConnectionTransport` (the production one) builds
+    it from `WebFetchTool.CreateHandler`'s settings, with `PooledConnectionLifetime = TimeSpan.Zero`; its `ConnectCallback` takes the
+    rule from the connection's own host and port (`c.DnsEndPoint`), looked up in that use's `destinations`: one listed →
+    `connector.ConnectListedAsync(host, port, d, ct)`; none → `connector.ConnectAsync(host, port, ct)` (public only, the floor). A
+    handler is never shared between uses. `web_fetch`'s `WebFetchTransport` is unchanged and never sees the list.
+  - `ConnectionAccess.SignedClient(IConnectionKind kind, string secret, IReadOnlyList<Origin> origins,
+    IReadOnlyList<ApprovedDestination> destinations, IConnectionTransport transport)`: a `SigningHandler` over
+    `transport.Create(destinations)`; 30 s a request; HTTP/1.1 exact (Decided 8); `BaseAddress` the origin for an address kind.
+  - `SigningHandler`: refuses before the transport (`ConnectionRefusedException`, in Abstractions) unless scheme, normalised host and
+    port equal one recorded origin, there is no user-info, and the request carries no `Authorization`, `Host` or `Proxy-Authorization`
+    header **by name** (`Headers.NonValidated.Contains`, so a value set without validation that does not parse is refused too);
+    `http` only for an origin among the destinations. Then `Bearer`, cleared in `finally` (release-1). A **connector refusal**
+    (`FetchRefusedException`) from below is a `ConnectionNotAllowedException` carrying one of two sentences (Copy): "may not reach now"
+    (connect again) for a pin that no longer matches or an address kind's origin no longer listed; "won't help" for the floor (its
+    `Floor` flag), a catalog host answering a private address, or IPv6-only. A name with no address (`NoAddress`), and every other
+    failure, is `ConnectionFailedException` with the type name only. A cancelled send stays an `OperationCanceledException` only when
+    the caller's token is cancelled.
+  - **The 5 MB cap holds however the answer is read:** a declared length over it is refused at the headers, and the content is
+    wrapped so a buffered read, `ReadAsStringAsync` after `ResponseHeadersRead`, `GetStreamAsync` and `GetFromJsonAsync` all fail
+    past 5 MB, counted after decompression (`ConnectionFailedException`, "its answer is over 5 MB").
 - `GuardedConnector.ConnectListedAsync(string host, int port, ApprovedDestination d, CancellationToken ct)`: the normalised host and port
   must equal `d`'s; resolve once; every address must be in `d.Addresses` and pass `!floor.Refuses(a)`; dial a checked address.
-  Refusals reuse `FetchRefusedException` (`Local`).
+  Refusals reuse `FetchRefusedException` (`Local`), with `Floor` set when the floor refused (as `ConnectAsync` sets it too).
 
 **Tests added (Given/When/Then; all (S)):**
 - `the_home_assistant_connection_reaches_its_listed_address` (Given an admin's HA connection at `http://10.0.0.20:8123` and its entry;
@@ -580,7 +593,7 @@ recording `dial` that forwards the checked address to that listener, so the tran
   `Bearer <token>`). The control row of the theory below.
 - theory `the_credential_reaches_only_its_recorded_origin`: the same host on 8124; unlisted 10.0.0.21:8123; `https://10.0.0.20:8123`
   against a recorded `http` origin; `http://api.fastmail.com` for a catalog kind; user-info; a pre-set `Authorization`; a pre-set `Host`;
-  a pre-set `Proxy-Authorization`; a request carrying a forged destination option for 10.0.0.21:8123; an entry for the host machine
+  a pre-set `Proxy-Authorization`; ~~a request carrying a forged destination option~~ (no option exists as built); an entry for the host machine
   10.0.0.11:8123 written by raw SQL (the floor still refuses); a listed name now answering an address outside its pin; **an entry
   seeded by raw SQL with `Addresses ["127.0.0.1"]` for a name answering 127.0.0.1** (only the floor can refuse it). Each refused,
   nothing dialled, FakeHa count 0.
@@ -589,7 +602,12 @@ recording `dial` that forwards the checked address to that listener, so the tran
   private address; Then the connector refuses, `SigningHandler` raises `ConnectionNotAllowedException`, and the tool result is the same
   sentence, not the retry sentence).
 - `a_listed_destination_is_still_refused_to_web_fetch` (Given the entry for 10.0.0.20:8123; When `web_fetch` asks for
-  `http://10.0.0.20:8123/`; Then the `Local` refusal, nothing dialled).
+  `http://10.0.0.20:8123/`; Then the `Local` refusal, nothing dialled). It shows that `web_fetch` does not consult the list; the
+  fixture replaces `web_fetch`'s transport, so that the production one is `WebFetchTransport` (which never sees the list) is held by
+  the Core fact `the_registered_transport_is_guarded_follows_no_redirects_and_reuses_no_connection`.
+- Added after review 1: the unparsable `Host` / `Authorization` / empty `Proxy-Authorization` rows (Core); a destination listed for one
+  use does not apply to a later use of the same transport (Core); the 5 MB cap through each read path, gzip included (Core); a
+  sentence per refusal (Copy's two sentences, Core and Web rows); `ToolCallScope.Context` is set once.
 - `a_connection_is_not_reused_past_the_check` (two requests → two connector calls).
 - `an_owners_own_job_run_uses_the_connection` (Given a job of the owner; When its run's turn calls the test tool; Then reached) with
   refused rows: an `Agent` initiator; a job initiator whose turn audience is not the owner alone (a built context).
@@ -597,11 +615,12 @@ recording `dial` that forwards the checked address to that listener, so the tran
   `production_sends_through_the_guard` row: `10.0.0.5` for a catalog host is refused).
 
 **Mutations added:** compare host only → the 8124 row red; skip the scheme rule → the `https`-vs-`http` row red; mark every origin → the
-catalog `http` row red; skip `FindAsync` per call → `a_removed_destination_says_reconnect` red; keep a forged option → the forged-option
-row red; allow a pre-set `Host` → its row red; keep pooling → the reuse row red; drop the floor from `ConnectListedAsync` → the
+catalog `http` row red; skip `FindAsync` per call → `a_removed_destination_says_reconnect` red; ~~keep a forged option~~ (no option as
+built; instead: let one use's destinations apply to a later use → the later-use row red); allow a pre-set `Host` → its row red (and
+check by the typed property → the unparsable rows red); keep pooling → the reuse row red; drop the floor from `ConnectListedAsync` → the
 `["127.0.0.1"]` row red; drop the pin check → the outside-its-pin row red; map the connector refusal to `ConnectionFailedException` →
-`a_moved_address_says_reconnect` red; register the connection transport as `IWebFetchTransport` → `a_listed_destination_is_still_refused_to_web_fetch`
-red; drop the `Job` admission → the job row red; admit any initiator → the `Agent` row red.
+`a_moved_address_says_reconnect` red; ~~register the connection transport as `IWebFetchTransport`~~ (cannot be written: the types
+differ; the Core registration fact holds it); drop the `Job` admission → the job row red; admit any initiator → the `Agent` row red.
 
 Commit `feat(connections): a tool reaches only its speaker's own connection, at its recorded origin, through the guard`.
 
@@ -640,8 +659,15 @@ Needs T3, T4 and D1. **Brief: release-1 Task 4 without Ruling 12** (that is R12)
     is; with none, the caller must pass `ApprovalAuthority.MayAllowDestination` → else **403** with the admin sentence, nothing sent,
     nothing stored, card pending; then a candidate `ApprovedDestination(host, port, addresses now)`. The admin check comes **before**
     any request to the address.
-  - (6) `kind.CheckAsync` through `ConnectionAccess.SignedClient(candidate, origins, marks, transport)`, the candidate mark included (the
-    connector reads the mark, not the store), 15 s.
+  - (6) `kind.CheckAsync` through `ConnectionAccess.SignedClient(kind, candidate, origins, destinations, transport)` (T4 as built), 15
+    s. The candidate's `destinations` come **only from the classifier's answer at check time** (the addresses it pins now, or the
+    existing entry), never from anything in the request; the candidate's client is disposed after the check. Write against T4's
+    as-built Interfaces: Risk 11 is closed by the per-use handler, and there is no per-request mark.
+  - `CheckAsync` keeps "an `OperationCanceledException` only when `ct` is cancelled": the 15 s token, and the client's own timeout
+    (a `TaskCanceledException` while `ct` is not cancelled), are the route's to answer as a problem, not to rethrow. The HA kind
+    already does this; any new kind must.
+  - The card's own refusals reuse Copy's two connector sentences where they apply: "connect again" only for a pin that no longer
+    matches or a removed entry; an address the floor refuses gets the `Floor` sentence, never "connect again".
   - (7) `ConnectionStore.SaveAsync(…, DestinationGrant? grant, ct)`, where `grant` (only for a new entry) holds the `InternalDestination`
     (`AllowedBy` caller, `FromThread`) and its `DestinationAudit(Allowed)`: **one commit**. A unique-index loss on either document →
     409, card pending (Decided 5).
@@ -709,8 +735,20 @@ same project.
 connection, address, URL or host property. `HaArgs` validates in code: declared properties only, types, ranges; a domain or service
 `^[a-z][a-z0-9_]{0,63}$`; an entity id `^[a-z][a-z0-9_]*\.[a-z0-9_]+$`, at most 255 characters. Failures are `ToolResult.Fail` or
 `ApprovalNeed.Fails` with the Copy sentence. Results are `Visibility.Of(Scope.Person(ctx.Speaker))`, every HA string through
-`HaText.Flat` (Decided 12). No connection → `use.Refusal`; 401 → the reconnect sentence; `ConnectionNotAllowedException` → the "may not
-reach now" sentence; other failures → the unreachable sentence, never the response body.
+`HaText.Flat` (Decided 12). No connection → `use.Refusal`; 401 → the reconnect sentence; `ConnectionNotAllowedException` → its own
+message (one of Copy's two connector sentences: "may not reach now" or "won't help"); other failures → the unreachable sentence, never
+the response body.
+- **Using the connection (from T4's review):**
+  - Call `ForSpeakerAsync` once per tool call and dispose the `ConnectionUse` (`using`). Never cache the client: it carries that
+    use's destinations from the moment it was made.
+  - Read through `HaApi.GetAsync`. The core caps every read path at 5 MB (T4), but add a cap row per tool all the same,
+    `ha_list_entities` especially (Risk 3): an over-cap answer arrives as `ConnectionFailedException` ("its answer is over 5 MB").
+  - Catch `ConnectionNotAllowedException` (its message is the model's sentence) and `ConnectionFailedException` (retry). A
+    `ConnectionRefusedException` (in Abstractions) means the tool built a request the core does not send: a plugin bug.
+  - Never copy a model-supplied header onto a request. The core refuses `Host`, `Authorization` and `Proxy-Authorization` whatever
+    their form, but every other header goes through.
+  - One assertion that `ConnectionUse.Origin` is set (the canonical origin) for the HA kind and null for a catalog kind: the
+    every-time key `ha-every:{id}|{origin}|{domain}` depends on it, and nothing pins it yet.
 - `ha_list_entities` (`Read`, 30 s, **not** `BringsOutsideContent`, `ProvidesAddresses: false`; Decided 7) — `{domain?: string, name?:
   string, entity_ids?: string[] (1..100; an exact list that supersedes the other filters), max?: integer 1..500 (default 200)}`. GET
   `api/states`, then in the plugin: `domain` (prefix `{domain}.`) and `name` (case-insensitive, in the id or `friendly_name`), sorted by
@@ -994,7 +1032,8 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
 | Secret route 409 | Someone else was connecting at the same moment. Try again. |
 | `CheckAsync` problems | Home Assistant didn't accept that token. Make a new long-lived access token and try again. · That address doesn't answer like Home Assistant. Check the address and the port. · Home Assistant couldn't be reached at that address. Check the address and that Home Assistant is running. |
 | `ask_for_secret` results | {DisplayName} is connected. Its tools can use it now. · {DisplayName} is connected. This agent doesn't have the {DisplayName} tools yet: an admin can add them in Admin → Agents. · No {DisplayName} connection was saved. |
-| "May not reach now" (`ConnectionUse.Refusal` and the connector refusal) | Meshstead may not reach {host}:{port} now: its address changed or an admin removed it. Connect {DisplayName} again. |
+| "May not reach now" (`ConnectionUse.Refusal` and the connector refusal, only when connecting again mends it: the entry was removed, or the address moved off its pin) | Meshstead may not reach {host}:{port} now: its address changed or an admin removed it. Connect {DisplayName} again. |
+| "Won't help" (the connector refusal for an address this server never reaches: its own machine, loopback, the compose subnet, a catalog host answering a private or 0.0.0.0 address; a reconnect would burn a long-lived token for nothing) | {host}:{port} is not an address Meshstead may reach from this server. Connecting {DisplayName} again won't help. |
 | My connections, empty | Nothing connected yet. In your private chat, ask an agent to connect a service. To use it, an admin gives that agent the service's tools. |
 | My connections, row | {DisplayName} · {account} · {origin} |
 | `ha_list_entities` description | Lists things in your Home Assistant with their state: filter by domain (such as light, media_player or tts), by words in the id or name, or give exact entity ids. One line each: id, state and name. |
@@ -1071,9 +1110,11 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
    `conversation`), `recorder.purge` (history is not recoverable), `cloud.remote_connect` (opens HA to the internet). The lists are pinned
    constants reviewed with each HA-plugin change; the entity allow list (H2) is the owner's stronger tool.
 10. **Jeff's Hermes setup is not verified** (the VM was unreachable). The Hermes page has no lock default; ~~the plan asks once (Taken 11)~~ locks ask every time (Taken 13).
-11. **A new connection handed to another queued request** of the same pool: the mark is read from `InitialRequestMessage`, and .NET may
-    give a new connection to another queued request for the same scheme, host and port. The only exposure is two orgs holding the same
-    LAN `https` origin, one listed and one not. HTTP/1.1 only and no reuse (Decided 8) narrow it; noted, not closed.
+11. ~~**A new connection handed to another queued request** of the same pool~~ **CLOSED by T4's per-use handler.** T4's probe showed it
+    is real (.NET hands a new connection to whichever request heads the pool's queue, so `InitialRequestMessage` is not the request
+    that uses it), so T4 built no shared handler and no per-request mark: each use of a connection gets its own handler, which takes the
+    rule from the connection's own host and port in that use's destinations alone. Every request in one pool is the same speaker,
+    connection, token and origin. Pinned by the Core row "a destination listed for one use does not apply to a later use".
 12. **Four streams at the fix-round rate seen today** do not shorten the five-task critical chain; they keep the side lanes inside it.
 
 ## What was not verified
@@ -1083,7 +1124,6 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
   check.
 - Which TTS service Jeff's HA has (`tts.speak` with a TTS entity, or the older `tts.google_translate_say`): `ha_list_services` discovers it.
 - That `.local` names don't resolve inside the core container (they then get the `NoAddress` sentence, which says to use the IP).
-- The `ConnectCallback`'s access to `InitialRequestMessage.Options` (`SocketsHttpConnectionContext`, .NET 5+): believed; T4 tests it first.
 - That `f.CommitFailure` exists in the fixture (T5 says what to do if not); `ApprovalHandlers.cs:240-244`.
 - The per-chat extent of `ToolSends.ReadOutside` across a chat's history (review 1 read `SkillManageTool.cs` and
   `DecideNextHandler.cs:209`, not the full extent).
@@ -1189,7 +1229,7 @@ document already uses that convention (the egress spec); elsewhere the line is r
 | SHOULD 2 | Decided 12, `HaText.Flat`, the forge row. |
 | SHOULD 3 | Decided 1 broad-target rule; `a_broad_generic_call_asks`. |
 | SHOULD 4 | `HaTargets.Named` keys; 255 cap; linear glob (H2). |
-| SHOULD 5 | `SigningHandler` strips the option, refuses `Host` and `Proxy-Authorization`; rows. |
+| SHOULD 5 | `SigningHandler` ~~strips the option~~ (T4 as built has no option), refuses `Host` and `Proxy-Authorization` (by name, after T4's review 1); rows. |
 | SHOULD 6 | Decided 8 HTTP/1.1; Risk 11. |
 | SHOULD 7 | `debugpy` blocked; `mqtt` sensitive (asks once); `conversation`, `script`, `automation` sensitive (coordinator: not blocked); `homeassistant.restart` dropped; Risk 9's four services. |
 | SHOULD 8 | E-11, P-11, S-2 applied. |

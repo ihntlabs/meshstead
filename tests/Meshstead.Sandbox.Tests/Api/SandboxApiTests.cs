@@ -828,8 +828,8 @@ public class SandboxApiTests
         var argv = runner.OnlyRun.Argv;
         argv.Take(4).ShouldBe(["/usr/bin/python3", "-I", "-S", "-c"]);
         argv[5].ShouldBe("1000");
-        argv.Skip(argv.Count - 3).ShouldBe(["outputs", "a b", "c.png"]);
-        argv.Count.ShouldBe(9, "the fixed script, the max, outputs and the two segments: nothing else");
+        argv.Skip(argv.Count - 2).ShouldBe(["a b", "c.png"]);
+        argv.Count.ShouldBe(8, "the fixed script, the max and the two segments, from the workspace's root: nothing else");
         argv.ShouldNotContain(a => a.Contains("a b/c.png"), "the path is never passed whole");
         runner.OnlyRun.Stdin.ShouldBeNull();
         runner.OnlyRun.Checkpoint.ShouldBeNull();

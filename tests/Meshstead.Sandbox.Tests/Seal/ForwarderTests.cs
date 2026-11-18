@@ -9,9 +9,9 @@ using Docker.DotNet.Models;
 namespace Meshstead.Sandbox.Tests.Seal;
 
 /// <summary>
-/// The runtime image's network forwarder, on real Podman. Each row makes a container by hand from the seal's own flags
-/// (no network, read-only root, every capability dropped, the pinned seccomp profile, 10001:10001, a pids limit of 256)
-/// with the forwarder as its command and a temporary folder bound read-only at /run/meshstead. A stub listener in this
+/// The runtime image's network forwarder, on real Podman. Each row makes a container by hand from a shared workspace's
+/// seal flags (no network, read-only root, every capability dropped, the pinned seccomp profile, 10001:10001, the
+/// forwarder as its command, run as the seal runs it) with a temporary folder bound read-only at /run/meshstead. A stub listener in this
 /// process stands in for the sandbox service's socket there. Clients are python3 processes run inside the container as
 /// 10001, the only place 127.0.0.1:3128 exists.
 /// </summary>
@@ -90,17 +90,21 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
     public async Task a_symlinked_python_finds_its_standard_library()
     {
         var id = await StartForwarderAsync();
-        // The symlink is not where python3 lives: it must still find its standard library, and isolated mode must hold.
-        var (exit, stdout, stderr) = await ExecAsync(id, SealFlags.User, [$"{Libexec}/meshstead-egress", "-I", "-c", """
+        // The symlink is not where python3 lives: it must still find its standard library with the seal's own flags (the
+        // forwarder's command, its script replaced by this one), isolated and with no site, so no .pth file runs in it.
+        var (exit, stdout, stderr) = await ExecAsync(id, SealFlags.User, [.. SealFlags.ForwarderCommand.SkipLast(1), "-c", """
             import sys, os, socket, selectors, time, encodings, collections
             link = "/usr/local/libexec/meshstead/meshstead-egress"
             print("symlink", os.path.islink(link), os.path.realpath(link).startswith("/usr/bin/python3"))
-            print("isolated", sys.flags.isolated, "stdlib", os.path.dirname(os.__file__).startswith("/usr/lib/python3"))
+            print("isolated", sys.flags.isolated, "no site", sys.flags.no_site, "site", "site" in sys.modules,
+                "stdlib", os.path.dirname(os.__file__).startswith("/usr/lib/python3"))
             """]);
         exit.ShouldBe(0, stderr);
         // Run through the link, and the link is a symlink to python3 (a wrapper script that execs python would find the
         // library too, and would give the process python's name).
-        stdout.Trim().ShouldBe("symlink True True\nisolated 1 stdlib True");
+        stdout.Trim().ShouldBe("symlink True True\nisolated 1 no site 1 site False stdlib True");
+        SealFlags.ForwarderCommand[0].ShouldBe($"{Libexec}/meshstead-egress");
+        SealFlags.ForwarderCommand[^1].ShouldBe($"{Libexec}/egress.py");
     }
 
     // ---- what it relays ---------------------------------------------------------------------------------------
@@ -282,7 +286,7 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
     {
         var id = await StartForwarderAsync();
         // The container's own forwarder holds 3128: a second one cannot listen, and says so on stderr.
-        var (exit, stdout, stderr) = await ExecAsync(id, SealFlags.User, [$"{Libexec}/meshstead-egress", "-I", $"{Libexec}/egress.py"]);
+        var (exit, stdout, stderr) = await ExecAsync(id, SealFlags.User, [.. SealFlags.ForwarderCommand]);
         exit.ShouldBe(1);
         stdout.ShouldBeEmpty();
         stderr.ShouldContain("cannot listen on 127.0.0.1:3128");
@@ -317,7 +321,7 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
         print("echoed", s.recv(4).decode())
         """;
 
-    /// <summary>A container made from the seal's flags, with the forwarder as its command and the folder read-only at /run/meshstead.</summary>
+    /// <summary>A container made from a shared workspace's seal flags, its command the forwarder, with the test's folder read-only at /run/meshstead.</summary>
     private async Task<string> StartForwarderAsync()
     {
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
@@ -325,7 +329,7 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
         parameters.Name = $"{_prefix}-fwd-{Guid.NewGuid():N}";
         // No owner label: the runner's own clean-up would take this for one of its containers.
         parameters.Labels = new Dictionary<string, string>();
-        parameters.Cmd = [$"{Libexec}/meshstead-egress", "-I", $"{Libexec}/egress.py"];
+        parameters.Cmd.ShouldBe(SealFlags.ForwarderCommand);
         parameters.HostConfig.Mounts = [new Mount { Type = "bind", Source = _folder, Target = "/run/meshstead", ReadOnly = true }];
         var created = await podman.Docker.Containers.CreateContainerAsync(parameters);
         await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());

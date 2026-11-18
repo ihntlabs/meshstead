@@ -40,7 +40,7 @@ public class PlatformPromptTests
 
     private const string FilesText =
         "## Files\n" +
-        "To give someone a file, save it under outputs/ and call share_file. It then shows in the chat: don't write a link or a path to it.";
+        "To give someone a file from your workspace, call share_file with its path. It then shows in the chat: don't write a link or a path to it.";
 
     private const string ToolResultsText =
         "## Tool results\n" +

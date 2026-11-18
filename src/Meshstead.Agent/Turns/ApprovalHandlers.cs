@@ -244,9 +244,11 @@ public static class Approvals
             startBy, Approved: true, ApprovedTarget: approval.Target, BudgetSeconds: budget, MaxResultChars: open.MaxResultChars,
             SourceTags: ToolSends.SourceTags(record), ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
             ApprovedMode: approvedKey is null ? null : mode,
-            // What the turn had read from outside when it asked, as its card carries it (the grant has no step records to read it from):
-            // skill_manage asks only after outside content and job_manage only without it, and each must find its need again to run. A
-            // card from before it was carried reads as read, the reading that fails closed.
+            // What the turn had read from outside when it asked, as its card carries it (the grant has no step records to read it from), so
+            // the tool finds its need again: skill_manage asks after outside content (outside the owner's own private chat, or for a delete),
+            // and job_manage after outside content (the reply's reading or the chat's mark) or for a job with a check. A card from before it
+            // was carried reads as read. Either default would be safe (review 1, M3): "read" finds the card again and the owner's yes stores
+            // what it showed; "not read" would find no need for a card that now needs none, and the grant would store nothing.
             ReadOutside: approval.ReadOutside ?? true,
             // The standing key the card showed, on every grant whatever its mode: the call runs only while the tool still names it, so a
             // grant once or for the turn binds what the card named (the account a connection acts on) as "always" does.
@@ -398,14 +400,13 @@ public static class ToolApprovalNeededHandler
             // this turn, or else a standing rule of the turn's asker. A call stored with placeholders where its arguments
             // couldn't be checked for keys never runs (Task 17), so nothing covers it.
             var cover = room is null || call.ArgumentsJson.Contains(SecretForms.Unchecked, StringComparison.Ordinal) ? null
-                : msg.TurnKey is { } turnKey
-                  && record.Allowances.FirstOrDefault(a => a.Tool == call.Tool && a.Target == msg.Target && a.Key == turnKey) is { } allowance
+                : msg.TurnKey is { } turnKey && AllowanceFor(record, call.Tool, msg.Target, turnKey) is { } allowance
                     ? new Cover(allowance.GrantedBy, ApprovalModes.TurnAllowance, turnKey, null)
                 // Looked up by the turn's asker, so a rule approves only its owner's own calls. Only on a named turn: "always" was
                 // given for an agent named with @, so a listening turn gets a card instead (an untagged "ok" never reaches a rule).
                 : msg.StandingKey is { } standingKey
                   && (record.Mode ?? TurnMode.Required) == TurnMode.Required
-                  && await StandingRules.FindAsync(session, thread.OrgId, record.Speaker, call.Tool, msg.Target, standingKey, ct) is { } rule
+                  && await RuleFor(session, thread.OrgId, record.Speaker, call.Tool, msg.Target, standingKey, ct) is { } rule
                     ? new Cover(record.Speaker, ApprovalModes.StandingRule, standingKey, rule.Id)
                 : null;
             if (cover is not null)
@@ -468,6 +469,39 @@ public static class ToolApprovalNeededHandler
                 if (await TurnLoader.NoticeContextAsync(store, record!, CancellationToken.None) is { } notice)
                     await notifier.ToolFinished(notice, msg.CallId, ToolOutcome.Denied);
             });
+    }
+
+    /// <summary>
+    /// The allowance of this turn that covers a call under <paramref name="key"/>: one given under that key, or else, for a command with
+    /// several dangers (<see cref="ApprovalKeys.Parts"/>), the first of a set holding one for each of its rules. Null when a rule has none.
+    /// </summary>
+    private static TurnAllowance? AllowanceFor(TurnRecord record, string tool, string target, string key)
+    {
+        TurnAllowance? Given(string k) => record.Allowances.FirstOrDefault(a => a.Tool == tool && a.Target == target && a.Key == k);
+        if (Given(key) is { } exact) return exact;
+        var parts = ApprovalKeys.Parts(key);
+        var each = parts.Count > 1 ? parts.Select(Given).ToList() : [];
+        return each.Count > 0 && each.All(a => a is not null) ? each[0] : null;
+    }
+
+    /// <summary>
+    /// The standing rule of <paramref name="owner"/>'s that covers a call under <paramref name="key"/>: the rule for that key, or else, for a
+    /// command with several dangers (<see cref="ApprovalKeys.Parts"/>), the first of the rules held for each of them. Null when one has none.
+    /// Each is read with <see cref="StandingRules.FindAsync"/>, in key order, so two calls never take them in different orders.
+    /// </summary>
+    private static async Task<StandingApprovalRule?> RuleFor(IDocumentSession session, Guid orgId, Guid owner, string tool, string target,
+        string key, CancellationToken ct)
+    {
+        if (await StandingRules.FindAsync(session, orgId, owner, tool, target, key, ct) is { } exact) return exact;
+        var parts = ApprovalKeys.Parts(key);
+        if (parts.Count < 2) return null;
+        StandingApprovalRule? first = null;
+        foreach (var part in parts)
+        {
+            if (await StandingRules.FindAsync(session, orgId, owner, tool, target, part, ct) is not { } rule) return null;
+            first ??= rule;
+        }
+        return first;
     }
 
     /// <summary>What covers a call without a card: who gave the grant, its mode, the key it was given under, and the rule, if one.</summary>

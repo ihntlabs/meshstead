@@ -7,8 +7,8 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Sandbox.Tests.Seal;
 
 /// <summary>
-/// Copying a file out of a workspace's <c>outputs/</c> through the service's export route, on real rootless Podman. The
-/// export never follows a link, at any segment of the path; each refusal carries its control.
+/// Copying a file out of a workspace through the service's export route, on real rootless Podman. The path is from the
+/// workspace's root. The export never follows a link, at any segment of the path; each refusal carries its control.
 /// </summary>
 [Collection("podman")]
 public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
@@ -45,7 +45,7 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
         made.ExitCode.ShouldBe(0, made.Stderr);
         var expected = made.Stdout.Split(' ')[0];
 
-        using var response = await _client.GetAsync(Export("blob.bin", SandboxLimits.MaxExportBytes));
+        using var response = await _client.GetAsync(Export("outputs/blob.bin", SandboxLimits.MaxExportBytes));
         response.StatusCode.ShouldBe(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
         response.Content.Headers.ContentType!.MediaType.ShouldBe("application/octet-stream");
         response.Content.Headers.ContentLength.ShouldBe(3_145_728);
@@ -53,7 +53,7 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
         bytes.Length.ShouldBe(3_145_728);
         Convert.ToHexStringLower(SHA256.HashData(bytes)).ShouldBe(expected);
 
-        (await _client.GetByteArrayAsync(Export("empty"))).ShouldBeEmpty();
+        (await _client.GetByteArrayAsync(Export("outputs/empty"))).ShouldBeEmpty();
     }
 
     [Fact]
@@ -63,21 +63,23 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
             "&& echo fine > outputs/ok.txt")).ExitCode.ShouldBe(0);
 
         foreach (var link in new[] { "p", "s" })
-            await ShouldRefuse(Export(link), IsALink, link);
+            await ShouldRefuse(Export("outputs/" + link), IsALink, link);
         // Control: the file beside them exports.
-        (await _client.GetStringAsync(Export("ok.txt"))).ShouldBe("fine\n");
+        (await _client.GetStringAsync(Export("outputs/ok.txt"))).ShouldBe("fine\n");
     }
 
     [Fact]
-    public async Task outputs_itself_being_a_link_is_refused()
+    public async Task a_link_at_the_first_segment_is_refused()
     {
-        // outputs -> . : outputs/ok.txt would be the workspace's own ok.txt.
+        // outputs -> . : outputs/ok.txt would be the workspace's own ok.txt, reached through a link.
         (await Run("echo fine > ok.txt && ln -s . outputs")).ExitCode.ShouldBe(0);
-        await ShouldRefuse(Export("ok.txt"), IsALink);
+        await ShouldRefuse(Export("outputs/ok.txt"), IsALink);
+        // The same file asked for by its own path, at the workspace's root, exports.
+        (await _client.GetStringAsync(Export("ok.txt"))).ShouldBe("fine\n");
 
         // Control: a real outputs/ with the same file exports.
         (await Run("rm outputs && mkdir outputs && echo fine > outputs/ok.txt")).ExitCode.ShouldBe(0);
-        (await _client.GetStringAsync(Export("ok.txt"))).ShouldBe("fine\n");
+        (await _client.GetStringAsync(Export("outputs/ok.txt"))).ShouldBe("fine\n");
     }
 
     [Fact]
@@ -85,9 +87,9 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
     {
         (await Run("mkdir -p outputs/real private && echo private > private/x.txt && echo fine > outputs/real/x.txt " +
             "&& ln -s ../private outputs/sub")).ExitCode.ShouldBe(0);
-        await ShouldRefuse(Export("sub/x.txt"), IsALink);
+        await ShouldRefuse(Export("outputs/sub/x.txt"), IsALink);
         // Control: the same file name under a real folder exports.
-        (await _client.GetStringAsync(Export("real/x.txt"))).ShouldBe("fine\n");
+        (await _client.GetStringAsync(Export("outputs/real/x.txt"))).ShouldBe("fine\n");
     }
 
     [Fact]
@@ -101,11 +103,11 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
         foreach (var path in new[] { "p", "d", "s" })
         {
             var clock = Stopwatch.StartNew();
-            await ShouldRefuse(Export(path), NotAFile, path);
+            await ShouldRefuse(Export("outputs/" + path), NotAFile, path);
             clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5), path);
         }
         // Control: a regular file next to them exports.
-        (await _client.GetStringAsync(Export("f"))).ShouldBe("text\n");
+        (await _client.GetStringAsync(Export("outputs/f"))).ShouldBe("text\n");
     }
 
     [Fact]
@@ -118,7 +120,7 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
         await ShouldRefuse(Export(tooLong), SandboxPath.TooLong);
         await ShouldRefuse(Export($"{tooLong}/f"), SandboxPath.TooLong, "as a folder");
         // Control: a regular file with a short name exports.
-        (await _client.GetStringAsync(Export("f"))).ShouldBe("text\n");
+        (await _client.GetStringAsync(Export("outputs/f"))).ShouldBe("text\n");
     }
 
     [Fact]
@@ -126,16 +128,16 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
     {
         (await Run("mkdir outputs && head -c 1001 /dev/zero > outputs/big && head -c 1000 /dev/zero > outputs/fits")).ExitCode.ShouldBe(0);
 
-        await ShouldRefuse(Export("big", 1_000), "The file is larger than the most that can be shared.");
+        await ShouldRefuse(Export("outputs/big", 1_000), "The file is larger than the most that can be shared.");
         // Control: a file of exactly max exports whole.
-        (await _client.GetByteArrayAsync(Export("fits", 1_000))).Length.ShouldBe(1_000);
+        (await _client.GetByteArrayAsync(Export("outputs/fits", 1_000))).Length.ShouldBe(1_000);
 
         // Before it is read: the script stops on the size alone and copies none of it (the API's own size check, behind
         // it, would hide a script that copied it first).
-        var big = await _runner.RunRawAsync(Spec(["big"], 1_000), CancellationToken.None);
+        var big = await _runner.RunRawAsync(Spec(["outputs", "big"], 1_000), CancellationToken.None);
         big.ExitCode.ShouldBe(ExportArgv.TooLarge, big.Stderr);
         big.Stdout.Length.ShouldBe(0);
-        var fits = await _runner.RunRawAsync(Spec(["fits"], 1_000), CancellationToken.None);
+        var fits = await _runner.RunRawAsync(Spec(["outputs", "fits"], 1_000), CancellationToken.None);
         fits.ExitCode.ShouldBe(0, fits.Stderr);
         fits.Stdout.Length.ShouldBe("1000\n".Length + 1_000);
     }
@@ -156,10 +158,10 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
             "mkdir outputs && printf 'exact bytes\\n' > outputs/a.txt");
         plant.ExitCode.ShouldBe(0, plant.Stderr);
 
-        // Control: an ordinary python3 in that workspace runs it.
-        (await Run("python3 -c pass")).Stdout.ShouldContain("PLANTED");
+        // Control: a python3 in that workspace with the user site on (the seal's PYTHONNOUSERSITE=1 taken away) runs it.
+        (await Run("env -u PYTHONNOUSERSITE python3 -c pass")).Stdout.ShouldContain("PLANTED");
 
-        var bytes = await _client.GetByteArrayAsync(Export("a.txt"));
+        var bytes = await _client.GetByteArrayAsync(Export("outputs/a.txt"));
         System.Text.Encoding.UTF8.GetString(bytes).ShouldBe("exact bytes\n");
     }
 

@@ -27,7 +27,7 @@ enum HelperAccess
 /// capability dropped but the four it needs to read and put back files the sandbox user made unreadable, and to own a
 /// new checkpoint volume. Its mounts are the workspace's volume at
 /// <c>/workspace</c> and the workspace's checkpoint volume at <c>/checkpoints</c> (writable only for a snapshot), and
-/// nothing else. Its command is fixed
+/// nothing else: never a network socket's folder, whatever the workspace's profile, and no proxy variable. Its command is fixed
 /// text from <see cref="Checkpoints"/>, with the checkpoint id as its own argument.
 /// </summary>
 sealed class HelperFlags(SandboxSettings settings, SealFlags seal)

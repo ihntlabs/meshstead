@@ -133,8 +133,9 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>
     /// A new page wakes the model, but not at the first step: that step is decided with no model call, as one call of job_check, whose
     /// result is the page, for the owner alone. The trigger is marked gated. The model is first called at the second step, offered
-    /// job_check, with the page in its prompt as a tool's result. An address in the page is not one the turn has seen, so fetching it waits
-    /// for the owner's card; the address in the approved instruction is seen, so fetching it does not.
+    /// job_check, with the page in its prompt as a tool's result. An address in the page is not one the turn has seen, and the address in
+    /// the approved instruction is; in the owner's own job run neither waits for a card (an address the agent wrote itself asks only in a
+    /// shared room).
     /// </summary>
     [Fact]
     public async Task a_change_wakes_the_model_through_job_check_and_its_links_are_unseen()
@@ -156,15 +157,13 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         var briefs = (await RoomAsync(w.PrivateA)).BriefsThreadId.ShouldNotBeNull();
         var events = await f.ThreadEventsAsync(briefs);
         var trigger = events.OfType<MessagePosted>().Single(m => m.AuthorKind == AuthorKind.Job);
-        // A record holding a list compares it by reference: the list is checked on its own.
-        (trigger.Job! with { Fetch = null }).ShouldBe(new JobPost(JobPart.Trigger, w.MemberA, "Shop news", Gated: true));
-        trigger.Job!.Fetch.ShouldBe([$"http://{Shop}/news"], "a gated trigger carries the check's addresses");
+        trigger.Job.ShouldBe(new JobPost(JobPart.Trigger, w.MemberA, "Shop news", Gated: true));
         var first = events.OfType<TurnStepDecided>().Single(s => s.Step == 1);
         (first.Usage, first.Text, first.Calls.ShouldHaveSingleItem().Tool, first.Calls.Single().CallId, first.Calls.Single().ArgumentsJson)
             .ShouldBe(((TokenUsage?)null, (string?)null, "job_check", "job_check_1", "{}"));
         var read = events.OfType<ToolCallCompleted>().Single(c => c.CallId == "job_check_1");
         (read.Outcome, read.Content, read.Scope).ShouldBe((ToolOutcome.Succeeded, Found, $"person:{w.MemberA}"));
-        (await ProviderCallsAsync()).ShouldBe(1, "only the second step called the model");
+        (await ProviderCallsAsync()).ShouldBe(2, "the first step called no model: the second did, and the one after its fetches");
 
         var asked = f.Model.Calls.First();
         asked.Everything().ShouldContain(t => t.Contains(Found));
@@ -173,7 +172,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         var fetches = tracked.Sent.MessagesOf<ExecuteTool>().Where(e => e.Call.Tool == WebFetchTool.Name).ToDictionary(e => e.Call.CallId);
         (fetches["c1"].SeenUrls ?? []).ShouldBeEmpty("an address in the check's output is never seen");
         fetches["c2"].SeenUrls.ShouldBe([$"http://{Shop}/news"]);
-        events.OfType<ApprovalRequested>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
+        events.OfType<ApprovalRequested>().ShouldBeEmpty("the owner's own job run asks for no address it fetches");
     }
 
     /// <summary>
@@ -526,11 +525,11 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_redelivered_check_answer_changes_nothing()
     {
-        var w = await f.SkillWorldAsync(provider: "fake", tools: [WebFetchTool.Name]);
+        var w = await f.SkillWorldAsync(provider: "fake", tools: ["account_tool"]);
         Page(Shop, "/news", "See http://elsewhere.example/now");
         var job = Watch(w, "Shop news", Watching, null, $"http://{Shop}/news");
         await f.InsertJobsAsync(job);
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", WebFetchTool.Name, """{"url":"http://elsewhere.example/now"}""")]));
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "account_tool", "{}")]));
         await TickAsync(T0.AddSeconds(5));
         var before = await JobAsync(job.Id);
         var run = before.Run.ShouldNotBeNull();
@@ -1194,12 +1193,12 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_woken_run_claimed_late_keeps_its_first_claim_while_its_card_waits()
     {
-        var w = await f.SkillWorldAsync(provider: "fake", tools: [WebFetchTool.Name]);
+        var w = await f.SkillWorldAsync(provider: "fake", tools: ["account_tool"]);
         Page(Shop, "/news", "See http://elsewhere.example/now");
         var job = Watch(w, "Shop news", Watching, null, $"http://{Shop}/news");
         job.NextRunAt = T0.AddDays(-2);
         await f.InsertJobsAsync(job);
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", WebFetchTool.Name, """{"url":"http://elsewhere.example/now"}""")]));
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "account_tool", "{}")]));
 
         var claimedAt = T0.AddSeconds(5);
         await TickAsync(claimedAt);

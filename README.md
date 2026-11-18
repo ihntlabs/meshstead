@@ -320,6 +320,20 @@ docker compose -f deploy/compose.yaml config -q && echo ok
 Then deploy as usual (`docker compose up -d --build`). Nothing is opened by this alone: no workspace mounts its socket
 until the version after it. To roll back, the folder and the two keys can stay: an older version ignores them.
 
+**Upgrading to the version where workspaces have network.** A person's and a room's workspace container now runs the
+image's network forwarder and mounts its own socket's folder, so **rebuild the runtime image first** (step 4 of "The
+sandbox", as the sandbox user), then deploy. Until the image is rebuilt, the admin Sandbox page says the image has no
+network forwarder, and every command in those workspaces fails. Every workspace container is replaced once, at its next command
+(files in `/workspace` stay; what `sudo` changed outside it does not). After any later rebuild of the runtime image, restart
+the sandbox service (`docker compose restart sandbox`): the seal compares the image by name only, so without a restart a
+busy workspace's container can keep the old image indefinitely. Set `MESHSTEAD_HOST_ADDRESSES` first if the machine
+has a public address (see "The connector floor" above): workspaces reach the internet through the same floor.
+
+**Upgrading to the version that shares any workspace file.** Deploy the sandbox with the core (`docker compose up -d
+--build`): `share_file` now takes any path inside the workspace, and the sandbox's export route reads its path from the
+workspace's root, no longer from `outputs/`. A core and a sandbox of different versions share no file or the wrong one, always
+from the same workspace. No other step is needed.
+
 **Upgrading to the version without guests.** Guests are gone. An org has admins and members. No rebuild is needed.
 
 **Upgrading to the version with chat and room lifecycle.** This version lets people delete a chat or a room, download
@@ -609,8 +623,8 @@ operational data: ids and timings, enough to tell when someone used Meshstead, t
 ## The sandbox
 
 A third container, `sandbox`, drives a **rootless Podman** owned by an unprivileged host user. Each workspace gets
-one container there, with only its own files, reused while in use and removed after five idle minutes ("The workspace"
-below says what each kind of workspace can do).
+one container there (no network interface, only its own files and its own network socket), reused while
+in use and removed after five idle minutes ("The workspace" below says what each kind of workspace can do).
 
 **Install, once, on the host** (Debian/Ubuntu; this is a deploy step, done by the operator):
 
@@ -666,7 +680,8 @@ below says what each kind of workspace can do).
 
    Then `MESHSTEAD_EGRESS_DIR` (that folder; it is mounted at `/run/meshstead-egress`) and `MESHSTEAD_EGRESS_TOKEN` (a new
    `openssl rand -hex 32`, not the sandbox token; 32 to 256 characters, no spaces), which the core and the sandbox share.
-   The sandbox makes one socket for each workspace in that folder. The core's egress listener is port 8091, never
+   The sandbox makes one socket for each workspace in that folder. **One folder per install:** never give a second
+   install on the same machine (a staging stack, say) the same folder; its start would delete this one's sockets. The core's egress listener is port 8091, never
    published: the machine itself and the core's other networks can reach it, but it answers only the sandbox service's
    address, with that token. Write those six values first, then check with
    `docker compose config -q`, then `up`: every compose command, including `backup.sh`, fails until they exist. A
@@ -710,8 +725,12 @@ and keep nothing readable by "other" that you would not hand to an agent.
 **Workspaces:** one per person per agent, and one per shared room, as Podman volumes named `meshstead-ws-…` in the
 sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an
 agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does is stopped with
-the container after five idle minutes. Sharing a file out of a workspace (the `share_file` tool's
-export) runs inside the workspace container and follows no links.
+the container after five idle minutes. A workspace has no network interface: a command reaches the internet only
+through its proxy (`127.0.0.1:3128`, the image's forwarder), which hands each connection to the sandbox service on the
+workspace's own socket, and the core decides it. In milestone 1 only a person's private chat gets through, while
+**Workspace network** is on; a shared room's workspace and a scheduled check's get nothing (a scheduled check's has no
+socket at all). Sharing a file out of a workspace (the `share_file` tool's export) runs inside the workspace container
+and follows no links.
 
 ### The workspace
 
@@ -754,9 +773,11 @@ workspaces and scheduled checks' scratch workspaces have no `sudo`: their root f
 is dropped and no process in them can gain privileges. Root in a person's workspace holds seven capabilities (owning,
 reading and writing any file, changing users, and signalling processes) and nothing more. It still cannot make a user
 namespace or a mount, add a network interface or address (there is none but loopback, so unsetting a proxy setting
-reaches nothing), raise its own memory or process limit, or write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv`
+reaches nothing), raise its own memory or process limit, write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv`
 (read-only copies of fixed files: Podman's own are writable files on the sandbox account's shared runtime tmpfs, which root
-could fill for every workspace). A dev server there may listen on any port, 80 included (the agent is told to use 1024 and up, which works in every workspace).
+could fill for every workspace), or change its network socket's folder (`/run/meshstead`, read-only: on the host the folder
+is the sandbox account's, and a writable one would let root swap the socket for a link). A dev server there may listen on any
+port, 80 included (the agent is told to use 1024 and up, which works in every workspace).
 
 - **Container root is the sandbox account on the host.** A break out of the container runtime (runc, conmon, the kernel)
   from a person's workspace would land as `meshstead-sandbox`, which owns every workspace's volume and the Podman socket.
@@ -822,8 +843,9 @@ belongs to the person who asked, covers only the one thing the card named, and a
 asking and names the agent with `@` (or is in a private room, or is the only person there and one agent answers); it is listed under "Always allowed" and can be taken back there. Things only an admin may grant, and things
 that are refused outright, never offer it.
 
-**`web_fetch`:** an address carrying a key is always refused; an address the agent wrote itself asks first. Known
-and accepted: a hostile page can still steer which of its links is followed.
+**`web_fetch`:** an address carrying a key is always refused. An address the agent wrote itself asks first in a shared
+room; in a person's own private chat with the agent, and in their own
+jobs, it is fetched without asking. Known and accepted: a hostile page can still steer which of its links is followed.
 
 **For contributors:** the seal suite needs rootless Podman for your own user — `sudo apt install podman uidmap
 passt`, then `systemctl --user enable --now podman.socket` (on WSL, `[boot] systemd=true` in `/etc/wsl.conf`
