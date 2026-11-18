@@ -153,16 +153,22 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         p == SealProfile.Private ? [profile.SecurityOption] : ["no-new-privileges", profile.SecurityOption];
 
     /// <summary>
-    /// Exactly these, nothing from the service: seven for a sealed container, and fourteen (the seven and the proxy
-    /// variables) where it has a network socket. <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.
+    /// Exactly these, nothing from the service: eight for a sealed container, fifteen for a shared one, fourteen for a private
+    /// one (the seven, the proxy variables where there is a socket, and <c>PIP_REQUIRE_VIRTUALENV=1</c> where the root is
+    /// read-only). <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.
     /// <c>PYTHONNOUSERSITE</c> keeps one planted file, a <c>usercustomize</c> under <c>$HOME</c> (<c>/workspace</c>, shared
     /// between the people of a room), from running in the next person's Python; it is not an integrity guarantee, since
     /// other settings under <c>$HOME</c> (git, npm, pip, curl) still carry over between the people of a room. Telemetry is off here, not in the image: an
     /// image <c>ENV</c> would be part of every container's environment too, and is not allowed.
+    /// <c>PIP_REQUIRE_VIRTUALENV</c> is for the read-only root: there, with <c>PYTHONNOUSERSITE</c> set, <c>pip install --user</c>
+    /// reports success for a package Python never finds, so pip stops, a plain install too, until it runs in a venv under
+    /// <c>/workspace</c> (a venv's own pip works). A private container's root is writable and its <c>pip.conf</c> lets plain pip
+    /// install as typed, so it does not have it.
     /// </summary>
     public static IList<string> Environment(SealProfile p, string imagePath)
     {
         List<string> env = ["HOME=" + WorkspacePath, imagePath, "LANG=C.UTF-8", "TZ=UTC", "PYTHONNOUSERSITE=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1"];
+        if (p != SealProfile.Private) env.Add("PIP_REQUIRE_VIRTUALENV=1");
         if (p != SealProfile.Sealed)
             env.AddRange(["HTTP_PROXY=" + Proxy, "HTTPS_PROXY=" + Proxy, "http_proxy=" + Proxy, "https_proxy=" + Proxy,
                 "NO_PROXY=" + NoProxy, "no_proxy=" + NoProxy, "NODE_USE_ENV_PROXY=1"]);

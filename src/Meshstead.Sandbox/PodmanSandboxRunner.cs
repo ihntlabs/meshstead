@@ -398,7 +398,7 @@ sealed class PodmanSandboxRunner(
         CancellationToken untilBudget, CancellationToken untilDeadline, StdoutSink? sink = null)
     {
         List<string> argv = ["sh", "-c", Wrapper, Seconds(left), .. spec.Argv];
-        // No Env here: an exec gets the container's environment, which the seal fixes to exactly six variables.
+        // No Env here: an exec gets the container's environment, which the seal fixes to exactly the profile's variables.
         ContainerExecCreateResponse exec;
         try
         {
