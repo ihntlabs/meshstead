@@ -226,7 +226,7 @@ public class SandboxApiTests
         // Control: exactly at the limits is accepted.
         (await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest(new string('a', SandboxLimits.MaxCommandBytes), new string('a', SandboxLimits.MaxStdinBytes), 10)))
             .StatusCode.ShouldBe(HttpStatusCode.OK);
-        runner.OnlyRun.Argv[2].Length.ShouldBe(SandboxLimits.MaxCommandBytes);
+        runner.OnlyRun.Argv[^1].Length.ShouldBe(SandboxLimits.MaxCommandBytes);
     }
 
     [Fact]
@@ -260,7 +260,7 @@ public class SandboxApiTests
     // ---- what reaches the runner -----------------------------------------------------------------------------
 
     [Fact]
-    public async Task a_run_reaches_the_runner_as_bash_lc()
+    public async Task a_run_reaches_the_runner_as_bash_without_startup_files()
     {
         var runner = new FakeRunner();
         runner.Answer(new RunResult(3, "hi\n", "warn\n", RunEnd.Exited, true, CheckpointState.Created));
@@ -272,7 +272,7 @@ public class SandboxApiTests
 
         var spec = runner.OnlyRun;
         spec.Workspace.ShouldBe(Key);
-        spec.Argv.ShouldBe(["bash", "-lc", "echo hi"]);
+        spec.Argv.ShouldBe(["bash", "--noprofile", "--norc", "-c", "echo hi"]);
         spec.Stdin.ShouldBe("the input");
         spec.Timeout.ShouldBe(TimeSpan.FromSeconds(40));
         spec.Checkpoint.ShouldBe(Ckpt);

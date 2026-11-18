@@ -136,16 +136,20 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
     // ---- the filesystem -------------------------------------------------------------------------------------
 
-    [Fact]
-    public async Task a_run_cannot_write_outside_its_workspace()
+    [Theory]
+    [InlineData("shared")]
+    [InlineData("scratch")]
+    [InlineData("private")]
+    public async Task a_run_cannot_write_outside_its_workspace(string kind)
     {
-        var key = PodmanFixture.NewKey();
+        var key = PodmanFixture.NewKey(kind);
         foreach (var path in new[] { "/x", "/usr/x", "/etc/x", "/home/x" })
         {
             var run = await PodmanFixture.Bash(_runner, key, $"touch {path}");
             run.ExitCode.ShouldNotBe(0, path);
-            // Refused by the read-only root, not only by file ownership (which a run as root would get past).
-            run.Stderr.ShouldContain("Read-only file system", customMessage: path);
+            // Shared and scratch: refused by the read-only root, not only by file ownership. Private: the root is writable
+            // by design (sudo, apt), so what refuses the agent is ownership, until it asks for sudo.
+            run.Stderr.ShouldContain(kind == "private" ? "Permission denied" : "Read-only file system", customMessage: path);
         }
         // Control: the two places a run may write.
         foreach (var path in new[] { "/workspace/x", "/tmp/x" })
@@ -155,16 +159,27 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task a_run_is_not_root_inside_or_out()
+    /// <summary>
+    /// Every command runs as 10001 with no capability, in every profile. The bounding set is what sudo can reach: none
+    /// (and no-new-privileges) for shared and scratch, exactly the seven for a private workspace, whose container is root.
+    /// </summary>
+    [Theory]
+    [InlineData("shared", "0000000000000000", "1")]
+    [InlineData("scratch", "0000000000000000", "1")]
+    [InlineData("private", "00000000000000fb", "0")]
+    public async Task a_command_runs_as_the_agent_with_no_capabilities_until_sudo(string kind, string bounding, string noNewPrivs)
     {
-        var key = PodmanFixture.NewKey();
+        var key = PodmanFixture.NewKey(kind);
         (await PodmanFixture.Bash(_runner, key, "id -u")).Stdout.ShouldBe("10001\n");
         var status = (await PodmanFixture.Bash(_runner, key, "cat /proc/self/status")).Stdout;
+        status.ShouldContain("CapPrm:\t0000000000000000\n");
         status.ShouldContain("CapEff:\t0000000000000000\n");
-        // Every capability dropped, so not even a setuid program could gain one: the bounding set is empty.
-        status.ShouldContain("CapBnd:\t0000000000000000\n");
-        status.ShouldContain("NoNewPrivs:\t1\n");
+        status.ShouldContain("CapAmb:\t0000000000000000\n");
+        // CHOWN, DAC_OVERRIDE, FOWNER, FSETID, KILL, SETGID and SETUID are bits 0, 1, 3, 4, 5, 6 and 7: 0xfb.
+        status.ShouldContain($"CapBnd:\t{bounding}\n");
+        status.ShouldContain($"NoNewPrivs:\t{noNewPrivs}\n");
+        var inspect = await podman.Docker.Containers.InspectContainerAsync(SandboxNames.Container(_prefix, key));
+        inspect.Config.User.ShouldBe(kind == "private" ? "0:0" : "10001:10001", "control: the container's own user is not the command's");
 
         // A regression pin, no control: container uid 0 must not be host uid 0.
         var map = (await PodmanFixture.Bash(_runner, key, "cat /proc/self/uid_map")).Stdout;
@@ -175,14 +190,21 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             (inside == 0 && outside == 0 && count > 0).ShouldBeFalse($"uid_map maps container root to host root: {map}");
     }
 
-    /// <summary>What the engine itself mounts in every container. Podman's read-only root adds /run and /var/tmp as tmpfs, and --init bind-mounts its init binary.</summary>
-    private static readonly string[] EngineMounts =
-        ["/", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/run/.containerenv", "/run/secrets", "/run", "/var/tmp", "/run/podman-init"];
+    /// <summary>
+    /// What the engine itself mounts in every container. Under a read-only root Podman adds /run and /var/tmp as tmpfs; a
+    /// private container's root is writable, so it has neither, and its /etc/hosts and /etc/hostname are the seal's own
+    /// read-only binds, not the engine's. --init bind-mounts the init binary.
+    /// </summary>
+    private static string[] EngineMounts(string kind) => kind == "private"
+        ? ["/", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/run/.containerenv", "/run/secrets", "/run/podman-init"]
+        : ["/", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/run/.containerenv", "/run/secrets", "/run", "/var/tmp", "/run/podman-init"];
 
-    [Fact]
-    public async Task nothing_of_the_host_or_the_core_is_mounted()
+    [Theory]
+    [InlineData("shared")]
+    [InlineData("private")]
+    public async Task nothing_of_the_host_or_the_core_is_mounted(string kind)
     {
-        var key = PodmanFixture.NewKey();
+        var key = PodmanFixture.NewKey(kind);
         var sockets = await PodmanFixture.Bash(_runner, key,
             "find /run /var/run \\( -name podman.sock -o -name docker.sock \\) 2>/dev/null; true");
         sockets.Stdout.ShouldBeEmpty();
@@ -194,10 +216,20 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         points.ShouldContain("/workspace");
         var unexpected = points.Where(p => !Allowed(p)).ToArray();
         unexpected.ShouldBeEmpty("mounted, and not on the engine's own list: " + string.Join(", ", unexpected));
+        if (kind == "private")
+        {
+            // Root may write any read-write bind of a file or folder from outside (the engine's are on the sandbox account's
+            // runtime tmpfs, shared by every workspace): outside the kernel's own trees, only the volume may be one.
+            var writableBinds = mountinfo.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' '))
+                .Where(f => f[3] != "/" && !Under(Unescape(f[4]), "/proc") && !Under(Unescape(f[4]), "/dev") && !Under(Unescape(f[4]), "/sys")
+                    && Unescape(f[4]) != "/workspace" && !f[5].Split(',').Contains("ro"))
+                .Select(f => Unescape(f[4]) + " from " + Unescape(f[3])).ToArray();
+            writableBinds.ShouldBeEmpty("read-write binds root could fill: " + string.Join(", ", writableBinds));
+        }
 
-        static bool Allowed(string point) =>
+        bool Allowed(string point) =>
             point is "/workspace" or "/tmp"
-            || EngineMounts.Contains(point)
+            || EngineMounts(kind).Contains(point)
             || Under(point, "/proc") || Under(point, "/dev") || Under(point, "/sys");
         static bool Under(string point, string root) => point == root || point.StartsWith(root + "/", StringComparison.Ordinal);
         static string Unescape(string field) => field.Replace("\\040", " ").Replace("\\011", "\t").Replace("\\012", "\n").Replace("\\134", "\\");
@@ -242,16 +274,28 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
     // ---- the flags ------------------------------------------------------------------------------------------
 
-    [Fact]
-    public async Task the_container_is_created_with_the_seal_flags()
+    /// <summary>
+    /// What the real engine reports for a container the runner made, per profile, and every one-flag difference from it
+    /// that the seal must refuse. A private container is made as 0:0 with seven capabilities, which Podman 5.7 reports
+    /// against its default set: <c>CapAdd</c> empty and <c>CapDrop</c> the default set less the seven, without <c>CAP_</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("shared")]
+    [InlineData("scratch")]
+    [InlineData("private")]
+    public async Task the_container_is_created_with_the_seal_flags(string kind)
     {
-        var key = PodmanFixture.NewKey();
+        var key = PodmanFixture.NewKey(kind);
+        var isPrivate = kind == "private";
         var id = await _runner.Containers.EnsureAsync(key, CancellationToken.None);
         var inspect = await podman.Docker.Containers.InspectContainerAsync(id);
         var config = inspect.Config;
         var host = inspect.HostConfig;
         var settings = podman.Settings(_prefix);
         var volume = SandboxNames.WorkspaceVolume(_prefix, key);
+        // The runner's default folder: the Podman socket's, the same path as Podman sees it when the service is not in a container.
+        var folder = Path.GetDirectoryName(new Uri(podman.Endpoint).LocalPath);
+        var profile = _runner.Seal.Profile;
 
         inspect.Name.TrimStart('/').ShouldBe(SandboxNames.Container(_prefix, key));
         config.Image.ShouldBe(PodmanFixture.Image);
@@ -261,27 +305,41 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         host.NetworkMode.ShouldBe("none");
         host.Privileged.ShouldBeFalse();
-        host.ReadonlyRootfs.ShouldBeTrue();
+        host.ReadonlyRootfs.ShouldBe(!isPrivate);
         (host.CapAdd ?? []).ShouldBeEmpty();
-        // Podman reports a drop of ALL as every capability of its default set, by name.
-        (host.CapDrop.Contains("ALL") || SealFlags.PodmanDefaultCapabilities.All(host.CapDrop.Contains)).ShouldBeTrue(string.Join(",", host.CapDrop));
-        // No new privileges, and the pinned seccomp profile at its path in the Podman socket's folder (the runner's default,
-        // and the same path as Podman sees it when the service does not run in a container).
-        var folder = Path.GetDirectoryName(new Uri(podman.Endpoint).LocalPath);
-        host.SecurityOpt.ShouldBe(["no-new-privileges", "seccomp=" + Path.Join(folder, SeccompProfile.Embedded.FileName)]);
-        config.User.ShouldBe("10001:10001");
+        string[] kept = isPrivate ? ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID"] : [];
+        host.CapDrop.Order(StringComparer.Ordinal).ShouldBe(SealFlags.PodmanDefaultCapabilities.Except(kept).Order(StringComparer.Ordinal));
+        string seccomp = "seccomp=" + Path.Join(folder, SeccompProfile.Embedded.FileName);
+        host.SecurityOpt.ShouldBe(isPrivate ? [seccomp] : ["no-new-privileges", seccomp]);
+        config.User.ShouldBe(isPrivate ? "0:0" : "10001:10001");
+        if (isPrivate) config.Hostname.ShouldBe("localhost");
         host.Init.ShouldBe(true);
         config.Cmd.ShouldBe(["tail", "-f", "/dev/null"]);
         (config.Entrypoint ?? []).ShouldBeEmpty();
 
-        // Exactly one mount: the workspace's own volume, read-write at /workspace. No bind mount, no socket.
-        var mount = inspect.Mounts.ShouldHaveSingleItem();
+        // The workspace's own volume, read-write at /workspace; a private container also the two fixed /etc files, read-only.
+        inspect.Mounts.Count.ShouldBe(isPrivate ? 4 : 1);
+        var mount = inspect.Mounts.Single(m => m.Destination == "/workspace");
         mount.Type.ShouldBe("volume");
         mount.Name.ShouldBe(volume);
-        mount.Destination.ShouldBe("/workspace");
         mount.RW.ShouldBeTrue();
-        (host.Binds ?? []).ShouldAllBe(b => b.StartsWith(volume + ":/workspace:", StringComparison.Ordinal));
-        (host.Mounts ?? []).ShouldAllBe(m => m.Type == "volume" && m.Source == volume && m.Target == "/workspace");
+        string[] binds = [volume + ":/workspace:"];
+        if (isPrivate)
+        {
+            foreach (var (source, target) in new[] { (profile.HostsHostPath, "/etc/hosts"), (profile.HostnameHostPath, "/etc/hostname"),
+                (profile.ContainerenvHostPath, "/run/.containerenv") })
+            {
+                var file = inspect.Mounts.Single(m => m.Destination == target);
+                file.Type.ShouldBe("bind");
+                file.Source.ShouldBe(source);
+                file.RW.ShouldBeFalse(target);
+                Path.GetDirectoryName(source).ShouldBe(folder);
+            }
+            binds = [.. binds, profile.HostsHostPath + ":/etc/hosts:ro,", profile.HostnameHostPath + ":/etc/hostname:ro,",
+                profile.ContainerenvHostPath + ":/run/.containerenv:ro,"];
+        }
+        (host.Binds ?? []).ShouldAllBe(b => binds.Any(prefix => b.StartsWith(prefix, StringComparison.Ordinal)));
+        (host.Mounts ?? []).ShouldBeEmpty();
         (host.VolumesFrom ?? []).ShouldBeEmpty();
         (host.Devices ?? []).ShouldBeEmpty();
 
@@ -291,18 +349,22 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         host.MemorySwap.ShouldBe(host.Memory);
         host.PidsLimit.ShouldBe(settings.PidsLimit);
         host.NanoCPUs.ShouldBe((long)(settings.Cpus * 1_000_000_000));   // this machine delegates the cpu controller
+        // The defaults these pin: 2 GB, 2 CPUs, 1024 pids and a 512 MB /tmp per workspace.
+        (settings.MemoryMb, settings.Cpus, settings.PidsLimit, settings.TmpfsMb).ShouldBe((2048, 2.0, 1024, 512));
 
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
         var imagePath = image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal));
-        config.Env.Where(e => !SealFlags.IsEngineVariable(e)).Order(StringComparer.Ordinal)
-            .ShouldBe(new[] { "HOME=/workspace", imagePath, "LANG=C.UTF-8", "TZ=UTC" }.Order(StringComparer.Ordinal));
+        config.Env.Where(e => !SealFlags.IsEngineVariable(e)).Order(StringComparer.Ordinal).ShouldBe(new[]
+        {
+            "HOME=/workspace", imagePath, "LANG=C.UTF-8", "TZ=UTC", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1",
+        }.Order(StringComparer.Ordinal));
 
-        // The one function Task 4's reuse check calls agrees, and refuses each of these differences.
+        // The one function the reuse check calls agrees, and refuses each of these differences.
         var seal = _runner.Seal;
-        seal.Matches(inspect, key).ShouldBeTrue();
-        seal.Matches(inspect, PodmanFixture.NewKey()).ShouldBeFalse("another workspace's key");
+        seal.Difference(inspect, key).ShouldBeNull();
+        seal.Matches(inspect, PodmanFixture.NewKey(kind)).ShouldBeFalse("another workspace's key");
         // Every row is tried, so a failure names each difference the seal let through.
-        var letThrough = Tampered(volume, folder).Where(row =>
+        var letThrough = Tampered(kind, volume, folder, profile).Where(row =>
         {
             var copy = Copy(inspect);
             row.Item2(copy);
@@ -311,52 +373,127 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         letThrough.ShouldBeEmpty("the seal let these differences through");
     }
 
-    private static IEnumerable<(string, Action<ContainerInspectResponse>)> Tampered(string volume, string folder) =>
-    [
-        ("image", i => i.Config.Image = "docker.io/library/debian:bookworm-slim"),
-        ("owner label", i => i.Config.Labels["meshstead.sandbox.owner"] = "someone-else"),
-        ("role label", i => i.Config.Labels["meshstead.role"] = "helper"),
-        ("network", i => i.HostConfig.NetworkMode = "bridge"),
-        ("host network", i => i.HostConfig.NetworkMode = "host"),
-        ("privileged", i => i.HostConfig.Privileged = true),
-        ("writable root", i => i.HostConfig.ReadonlyRootfs = false),
-        ("a capability added", i => i.HostConfig.CapAdd = ["SYS_ADMIN"]),
-        ("no capability dropped", i => i.HostConfig.CapDrop = []),
-        ("one capability kept", i => i.HostConfig.CapDrop = i.HostConfig.CapDrop.Where(c => c != "SETUID").ToList()),
-        ("no no-new-privileges", i => i.HostConfig.SecurityOpt = []),
-        // A container made before the profile (today's code) carries no seccomp entry at all.
-        ("no seccomp profile", i => i.HostConfig.SecurityOpt = ["no-new-privileges"]),
-        ("another seccomp profile", i => i.HostConfig.SecurityOpt = ["no-new-privileges", $"seccomp={folder}/seccomp-0000000000000000.json"]),
-        ("the same file name in another folder",
-            i => i.HostConfig.SecurityOpt = ["no-new-privileges", "seccomp=/elsewhere/" + SeccompProfile.Embedded.FileName]),
-        ("seccomp unconfined", i => i.HostConfig.SecurityOpt = ["no-new-privileges", "seccomp=unconfined"]),
-        ("two seccomp profiles",
-            i => i.HostConfig.SecurityOpt = [.. i.HostConfig.SecurityOpt, $"seccomp={folder}/seccomp-0000000000000000.json"]),
-        ("root user", i => i.Config.User = "0:0"),
-        ("no user", i => i.Config.User = ""),
-        ("no init", i => i.HostConfig.Init = false),
-        ("another command", i => i.Config.Cmd = ["sleep", "infinity"]),
-        ("an entrypoint", i => i.Config.Entrypoint = ["/bin/sh"]),
-        ("a second mount", i => i.Mounts = [.. i.Mounts, new MountPoint { Type = "bind", Source = "/", Destination = "/host", RW = true }]),
-        ("a bind", i => i.HostConfig.Binds = [.. i.HostConfig.Binds ?? [], "/run/user/1000/podman/podman.sock:/run/podman.sock"]),
-        ("a host mount", i => i.HostConfig.Mounts = [new Mount { Type = "bind", Source = "/", Target = "/host" }]),
-        ("another volume", i => i.Mounts[0].Name = volume + "-other"),
-        ("read-only workspace", i => i.Mounts[0].RW = false),
-        ("volumes from", i => i.HostConfig.VolumesFrom = ["other"]),
-        ("a device", i => i.HostConfig.Devices = [new DeviceMapping { PathOnHost = "/dev/kvm", PathInContainer = "/dev/kvm" }]),
-        ("host pids", i => i.HostConfig.PidMode = "host"),
-        ("host ipc", i => i.HostConfig.IpcMode = "host"),
-        ("host user namespace", i => i.HostConfig.UsernsMode = "host"),
-        ("another tmpfs", i => i.HostConfig.Tmpfs["/var/x"] = "size=1"),
-        ("a bigger tmp", i => i.HostConfig.Tmpfs["/tmp"] = "size=999999999999,rw"),
-        ("no memory limit", i => i.HostConfig.Memory = 0),
-        ("swap", i => i.HostConfig.MemorySwap = i.HostConfig.Memory * 2),
-        ("no pids limit", i => i.HostConfig.PidsLimit = null),
-        ("more pids", i => i.HostConfig.PidsLimit = 100_000),
-        ("no cpu limit", i => i.HostConfig.NanoCPUs = 0),
-        ("a service variable", i => i.Config.Env = [.. i.Config.Env, "Sandbox__Token=x"]),
-        ("another home", i => i.Config.Env = i.Config.Env.Select(e => e.StartsWith("HOME=", StringComparison.Ordinal) ? "HOME=/" : e).ToList()),
-    ];
+    /// <summary>The flags of the other sets: a container of one key's set is never another key's.</summary>
+    private static IEnumerable<(string, Action<ContainerInspectResponse>)> Tampered(string kind, string volume, string folder, ProfileFile profile)
+    {
+        var isPrivate = kind == "private";
+        string seccomp = profile.SecurityOption;
+        // A private container's options have no no-new-privileges; every other's have it first.
+        string[] Opts(params string[] rest) => isPrivate ? rest : ["no-new-privileges", .. rest];
+        List<(string, Action<ContainerInspectResponse>)> rows =
+        [
+            ("image", i => i.Config.Image = "docker.io/library/debian:bookworm-slim"),
+            ("owner label", i => i.Config.Labels["meshstead.sandbox.owner"] = "someone-else"),
+            ("role label", i => i.Config.Labels["meshstead.role"] = "helper"),
+            ("network", i => i.HostConfig.NetworkMode = "bridge"),
+            ("host network", i => i.HostConfig.NetworkMode = "host"),
+            ("privileged", i => i.HostConfig.Privileged = true),
+            ("a capability added", i => i.HostConfig.CapAdd = ["SYS_ADMIN"]),
+            ("an eighth capability", i => i.HostConfig.CapAdd = ["NET_ADMIN"]),
+            ("a capability added, spelled with CAP_", i => i.HostConfig.CapAdd = ["CAP_NET_RAW"]),
+            ("no capability dropped", i => i.HostConfig.CapDrop = []),
+            // SYS_CHROOT is in Podman's default set and in no profile's.
+            ("one capability kept", i => i.HostConfig.CapDrop = i.HostConfig.CapDrop.Where(c => c != "SYS_CHROOT").ToList()),
+            ("everything dropped, the seven added back but one",
+                i => (i.HostConfig.CapDrop, i.HostConfig.CapAdd) = (["ALL"], ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID"])),
+            // A container made before the profile carries no seccomp entry at all.
+            ("no seccomp profile", i => i.HostConfig.SecurityOpt = Opts()),
+            ("another seccomp profile", i => i.HostConfig.SecurityOpt = Opts($"seccomp={folder}/seccomp-0000000000000000.json")),
+            ("the same file name in another folder", i => i.HostConfig.SecurityOpt = Opts("seccomp=/elsewhere/" + SeccompProfile.Embedded.FileName)),
+            ("seccomp unconfined", i => i.HostConfig.SecurityOpt = Opts("seccomp=unconfined")),
+            ("two seccomp profiles", i => i.HostConfig.SecurityOpt = Opts(seccomp, $"seccomp={folder}/seccomp-0000000000000000.json")),
+            ("another security option", i => i.HostConfig.SecurityOpt = Opts(seccomp, "unmask=ALL")),
+            ("no user", i => i.Config.User = ""),
+            ("no init", i => i.HostConfig.Init = false),
+            ("another command", i => i.Config.Cmd = ["sleep", "infinity"]),
+            ("an entrypoint", i => i.Config.Entrypoint = ["/bin/sh"]),
+            ("a second mount", i => i.Mounts = [.. i.Mounts, new MountPoint { Type = "bind", Source = "/", Destination = "/host", RW = true }]),
+            ("a bind", i => i.HostConfig.Binds = [.. i.HostConfig.Binds ?? [], "/run/user/1000/podman/podman.sock:/run/podman.sock"]),
+            ("a host mount", i => i.HostConfig.Mounts = [new Mount { Type = "bind", Source = "/", Target = "/host" }]),
+            ("another volume", i => i.Mounts.Single(m => m.Destination == "/workspace").Name = volume + "-other"),
+            ("the volume at another path", i => i.Mounts.Single(m => m.Destination == "/workspace").Destination = "/srv"),
+            ("read-only workspace", i => i.Mounts.Single(m => m.Destination == "/workspace").RW = false),
+            ("volumes from", i => i.HostConfig.VolumesFrom = ["other"]),
+            ("a device", i => i.HostConfig.Devices = [new DeviceMapping { PathOnHost = "/dev/kvm", PathInContainer = "/dev/kvm" }]),
+            ("host pids", i => i.HostConfig.PidMode = "host"),
+            ("host ipc", i => i.HostConfig.IpcMode = "host"),
+            ("host user namespace", i => i.HostConfig.UsernsMode = "host"),
+            ("host uts", i => i.HostConfig.UTSMode = "host"),
+            ("another tmpfs", i => i.HostConfig.Tmpfs["/var/x"] = "size=1"),
+            ("a bigger tmp", i => i.HostConfig.Tmpfs["/tmp"] = "size=999999999999,rw"),
+            ("no memory limit", i => i.HostConfig.Memory = 0),
+            ("swap", i => i.HostConfig.MemorySwap = i.HostConfig.Memory * 2),
+            ("no pids limit", i => i.HostConfig.PidsLimit = null),
+            ("more pids", i => i.HostConfig.PidsLimit = 100_000),
+            ("no cpu limit", i => i.HostConfig.NanoCPUs = 0),
+            ("a service variable", i => i.Config.Env = [.. i.Config.Env, "Sandbox__Token=x"]),
+            ("another home", i => i.Config.Env = i.Config.Env.Select(e => e.StartsWith("HOME=", StringComparison.Ordinal) ? "HOME=/" : e).ToList()),
+            ("telemetry on", i => i.Config.Env = i.Config.Env.Where(e => !e.StartsWith("DOTNET_CLI_TELEMETRY_OPTOUT=", StringComparison.Ordinal)).ToList()),
+        ];
+        if (isPrivate)
+        {
+            rows.AddRange(
+            [
+                // Each of the shared set's flags on a private key.
+                ("a read-only root", i => i.HostConfig.ReadonlyRootfs = true),
+                ("no-new-privileges present", i => i.HostConfig.SecurityOpt = ["no-new-privileges", seccomp]),
+                ("no-new-privileges present, spelled :true", i => i.HostConfig.SecurityOpt = [seccomp, "no-new-privileges:true"]),
+                ("the container user 10001", i => i.Config.User = "10001:10001"),
+                ("no capability", i => i.HostConfig.CapDrop = [.. SealFlags.PodmanDefaultCapabilities]),
+                ("a missing capability (KILL)", i => i.HostConfig.CapDrop = [.. i.HostConfig.CapDrop, "KILL"]),
+                ("a hostname other than localhost", i => i.Config.Hostname = "workspace"),
+                ("the /etc/hosts bind read-write", i => i.Mounts.Single(m => m.Destination == "/etc/hosts").RW = true),
+                ("the /etc/hostname bind read-write", i => i.Mounts.Single(m => m.Destination == "/etc/hostname").RW = true),
+                ("the /etc/hostname bind's options read-write",
+                    i => i.HostConfig.Binds = i.HostConfig.Binds.Select(b => b.Contains(":/etc/hostname:", StringComparison.Ordinal) ? b.Replace(":ro,", ":rw,") : b).ToList()),
+                ("no /etc/hostname bind", i =>
+                {
+                    i.Mounts = i.Mounts.Where(m => m.Destination != "/etc/hostname").ToList();
+                    i.HostConfig.Binds = i.HostConfig.Binds.Where(b => !b.Contains(":/etc/hostname:", StringComparison.Ordinal)).ToList();
+                }),
+                ("no /etc/hosts bind", i =>
+                {
+                    i.Mounts = i.Mounts.Where(m => m.Destination != "/etc/hosts").ToList();
+                    i.HostConfig.Binds = i.HostConfig.Binds.Where(b => !b.Contains(":/etc/hosts:", StringComparison.Ordinal)).ToList();
+                }),
+                ("/etc/hosts from another file", i => i.Mounts.Single(m => m.Destination == "/etc/hosts").Source = folder + "/hosts"),
+                ("the hosts file at /etc/hostname", i =>
+                {
+                    i.Mounts.Single(m => m.Destination == "/etc/hostname").Source = profile.HostsHostPath;
+                    i.HostConfig.Binds = i.HostConfig.Binds.Select(b => b.Replace(profile.HostnameHostPath + ":", profile.HostsHostPath + ":")).ToList();
+                }),
+                ("the hostname file as a volume", i => i.Mounts.Single(m => m.Destination == "/etc/hostname").Type = "volume"),
+                ("the /etc/hosts bind at another path", i => i.Mounts.Single(m => m.Destination == "/etc/hosts").Destination = "/etc/hosts.bak"),
+                ("the /run/.containerenv bind read-write", i => i.Mounts.Single(m => m.Destination == "/run/.containerenv").RW = true),
+                ("no /run/.containerenv bind", i =>
+                {
+                    i.Mounts = i.Mounts.Where(m => m.Destination != "/run/.containerenv").ToList();
+                    i.HostConfig.Binds = i.HostConfig.Binds.Where(b => !b.Contains(":/run/.containerenv:", StringComparison.Ordinal)).ToList();
+                }),
+            ]);
+        }
+        else
+        {
+            rows.AddRange(
+            [
+                // Each of the private set's flags on a shared or scratch key.
+                ("writable root", i => i.HostConfig.ReadonlyRootfs = false),
+                ("no no-new-privileges", i => i.HostConfig.SecurityOpt = [seccomp]),
+                ("root user", i => i.Config.User = "0:0"),
+                ("the seven capabilities", i => i.HostConfig.CapDrop = ["NET_BIND_SERVICE", "SETFCAP", "SETPCAP", "SYS_CHROOT"]),
+                ("one capability (SETUID)", i => i.HostConfig.CapDrop = i.HostConfig.CapDrop.Where(c => c != "SETUID").ToList()),
+                ("the private /etc binds", i =>
+                {
+                    i.Mounts = [.. i.Mounts,
+                        new MountPoint { Type = "bind", Source = profile.HostsHostPath, Destination = "/etc/hosts", RW = false },
+                        new MountPoint { Type = "bind", Source = profile.HostnameHostPath, Destination = "/etc/hostname", RW = false }];
+                    i.HostConfig.Binds = [.. i.HostConfig.Binds ?? [], profile.HostsHostPath + ":/etc/hosts:ro,rprivate,rbind",
+                        profile.HostnameHostPath + ":/etc/hostname:ro,rprivate,rbind"];
+                }),
+            ]);
+        }
+        return rows;
+    }
 
     private static ContainerInspectResponse Copy(ContainerInspectResponse inspect) =>
         JsonSerializer.Deserialize<ContainerInspectResponse>(JsonSerializer.Serialize(inspect))!;
