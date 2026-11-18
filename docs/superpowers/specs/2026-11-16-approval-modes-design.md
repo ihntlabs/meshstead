@@ -49,7 +49,7 @@ Yolo answers a card **only when the need carries a `TurnKey` and its target is `
 Destructive calls on your own things, such as clearing your own list (a room's list has a room target). Tools gained
 later. **Never covered**, having no key: `job_manage` (no `TurnKey`, no `StandingKey`, scheduling §3); the skill-save
 card, **verified at 791f5fb** (`SkillManageTool.cs:27-28`; `SkillSaveCardTests.cs:89` asserts all four null);
-multi-danger commands that include `delete-all`, `fork-bomb`, `pipe-to-shell` (deleted on `feat/rooms-network`, pending the owner's confirmation) or `force-push` (a floor rule is never covered along with another; `CommandRun.NeverTogether`), and every multi-danger command in a room's workspace. In a person's own workspace any other multi-danger command is widened under its rules' keys together (`CommandRun.TogetherNeed`, `ApprovalKeys`) and is covered when it has an allowance or standing rule for that combination, or when every one of its rules has its own: all by allowances for this reply, or all by standing rules (a mix of the two does not cover, and the card still appears). Revoking the combined rule does not stop the command while each rule has its own, and revoking one single rule leaves an existing combined rule in force; and, after Task 2, the default destructive need.
+multi-danger commands that include `delete-all`, `fork-bomb`, `pipe-to-shell` or `force-push` (a floor rule is never covered along with another; `CommandRun.NeverTogether`), and every multi-danger command in a room's workspace. In a person's own workspace any other multi-danger command is widened under its rules' keys together (`CommandRun.TogetherNeed`, `ApprovalKeys`) and is covered when it has an allowance or standing rule for that combination, or when every one of its rules has its own: all by allowances for this reply, or all by standing rules (a mix of the two does not cover, and the card still appears). Revoking the combined rule does not stop the command while each rule has its own, and revoking one single rule leaves an existing combined rule in force; and, after Task 2, the default destructive need.
 
 **Y1 builds after approval-clarity Task 2 merges, with these edits to Task 2** (it owns these keys and their tests, so
 Y1 doing it too would duplicate it). Today the default destructive need carries `TurnKey = "destructive:<tool>"` and
@@ -95,8 +95,8 @@ create/update refusal (scheduling §3), and is set by a job's `job_check` step.
    constants: `danger:delete-all`, `danger:pipe-to-shell` and `danger:fork-bomb`. Fable's case for dropping them (no
    sandbox network today, an undo point every turn) may not last: sandbox network is under consideration, and an undo
    point can't reach a remote effect. A person's own standing rule may still cover them (`CommandRun.cs:120`).
-   **Pending owner confirmation (rooms-network, 2026-11-18):** branch `feat/rooms-network` deletes the `pipe-to-shell` rule in a
-   separate commit, which would leave two constants; this reverses the "keep" above only once the owner confirms it.
+   **Kept (rooms-network, 2026-11-18); deletion proposed in branch `feat/rooms-network-pipe-deletion`**, which would leave two constants. It reverses
+   the "keep" above, so it is merged only if the owner confirms it.
 5. **Listening turns, a switched-off or unreadable `YoloAllowed`, and `JobsPaused`** for jobs.
 
 ## 4. Chat yolo

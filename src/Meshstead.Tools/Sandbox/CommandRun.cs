@@ -104,10 +104,14 @@ internal static class CommandRun
     /// change to the workspace shows, and whatever else is checked by name (a path, say), go through the same words and keys.
     /// </summary>
     /// <paramref name="what"/> names what the turn would cover, in the card's words ("any command").
+    /// In a person's own workspace a script piped from the network into a shell (<see cref="DangerousCommands.PipeToShellId"/>) is
+    /// not asked about: there the card stops nothing (<c>| sudo sh</c>, <c>bash &lt;(curl …)</c> and an install's own scripts run
+    /// without it), so it asks only in a room's workspace.
     public static ApprovalNeed? Need(TurnContext ctx, IReadOnlyList<DangerFinding> findings, string shown, string what = "any command")
     {
         var workspace = Workspaces.For(ctx);
         var own = workspace.Scope.Kind == ScopeKind.Person;
+        if (own) findings = [.. findings.Where(f => f.Id != DangerousCommands.PipeToShellId)];
         if (findings.Count == 0) return null;
         var reason = string.Join("\n", findings.Select(f => f.Reason)) + "\n\n" + shown;
         if (findings.Count > 1) return TogetherNeed(findings, reason, workspace.Scope, own, what);
@@ -124,12 +128,12 @@ internal static class CommandRun
     }
 
     /// <summary>
-    /// The rules that are never covered along with another: they ask whenever they share a command (the hardline rules and force-push).
+    /// The rules that are never covered along with another: they ask whenever they share a command (the three hardline rules and force-push).
     /// This is what keeps yolo's whole-key hardline check sound (approval modes §3.4): a combined key never holds a hardline rule, so
-    /// it can never equal, or hide, one of the constants. The third hardline rule, pipe-to-shell, is deleted (rooms-network, pending the
-    /// owner's confirmation of reversing approval modes Decided 4).
+    /// it can never equal, or hide, one of the three constants. Pipe-to-shell is listed although a person's own workspace drops it before
+    /// this point, so the floor does not depend on that drop.
     /// </summary>
-    private static readonly string[] NeverTogether = ["delete-all", "fork-bomb", "force-push"];
+    private static readonly string[] NeverTogether = ["delete-all", "fork-bomb", DangerousCommands.PipeToShellId, "force-push"];
 
     /// <summary>
     /// The card for a command with several dangers. In a person's own workspace, with none of <see cref="NeverTogether"/> among them, it
