@@ -11,10 +11,13 @@ public sealed class ExecuteCodeTool : ITool
 {
     public const string Name = "execute_code";
 
-    /// <summary>Each language, and the command that reads a program from stdin.</summary>
+    /// <summary>
+    /// Each language, and the command that reads a program from stdin. Python runs with <c>-P</c>, so a file the workspace holds
+    /// (a planted <c>struct.py</c>, say) is not imported in place of the standard library's.
+    /// </summary>
     private static readonly Dictionary<string, string> Interpreters = new(StringComparer.Ordinal)
     {
-        ["python"] = "python3 -",
+        ["python"] = "python3 -P -",
         ["node"] = "node -",
         ["bash"] = "bash -s",
     };

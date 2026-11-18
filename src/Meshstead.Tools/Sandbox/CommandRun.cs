@@ -103,16 +103,20 @@ internal static class CommandRun
     /// change to the workspace shows, and whatever else is checked by name (a path, say), go through the same words and keys.
     /// </summary>
     /// <paramref name="what"/> names what the turn would cover, in the card's words ("any command").
+    /// In a person's own workspace a script piped from the network into a shell (<see cref="DangerousCommands.PipeToShellId"/>) is
+    /// not asked about: there the card stops nothing (<c>| sudo sh</c>, <c>bash &lt;(curl …)</c> and an install's own scripts run
+    /// without it), so it asks only in a room's workspace.
     public static ApprovalNeed? Need(TurnContext ctx, IReadOnlyList<DangerFinding> findings, string shown, string what = "any command")
     {
-        if (findings.Count == 0) return null;
         var workspace = Workspaces.For(ctx);
+        var own = workspace.Scope.Kind == ScopeKind.Person;
+        if (own) findings = [.. findings.Where(f => f.Id != DangerousCommands.PipeToShellId)];
+        if (findings.Count == 0) return null;
         var reason = string.Join("\n", findings.Select(f => f.Reason)) + "\n\n" + shown;
         if (findings.Count > 1) return new ApprovalNeed(reason, workspace.Scope);
 
         var only = findings[0];
         var key = "danger:" + only.Id;
-        var own = workspace.Scope.Kind == ScopeKind.Person;
         return new ApprovalNeed(reason, workspace.Scope)
         {
             TurnKey = key,
@@ -126,34 +130,50 @@ internal static class CommandRun
     /// Runs <paramref name="command"/> in the turn's workspace with the turn's undo point, for at most
     /// <paramref name="seconds"/>. A command that ran is a result whatever its exit code: the model needs its output.
     /// A sandbox that can't be reached is a failed result. Who may see either is read after the sandbox call.
+    /// <para>
+    /// The command's network window (<see cref="ICommandWindows"/>) is open only while the sandbox call is: opened before it, for the
+    /// workspace, the org and the room, and closed however the call ends. What the window recorded becomes the Network line
+    /// (<see cref="NetworkLine"/>), always the result's last line, so nothing the command printed can come after it. A command that made at
+    /// least one allowed connection brought in content from outside (<see cref="ToolResult.FromOutside"/>); a refused one did not.
+    /// </para>
     /// </summary>
     public static async Task<ToolResult> RunAsync(TurnContext ctx, IServiceProvider services, string command, string? stdin, int seconds,
         CancellationToken ct)
     {
         var workspace = Workspaces.For(ctx);
         var sandbox = services.GetRequiredService<ISandboxClient>();
+        var windows = services.GetRequiredService<ICommandWindows>();
 
         await Workspaces.TaintAsync(workspace, services, ct);
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         RunResult? answered = null;
+        ICommandWindow? window = null;
+        string? unavailable = null;
         try
         {
+            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct);
             answered = await sandbox.RunAsync(workspace.Key,
                 new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds), ct);
         }
         catch (SandboxUnavailableException e)
         {
-            return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
+            unavailable = e.Message;
         }
         finally
         {
+            window?.Dispose();
             // However it ended: a call still counted as under way keeps its turn's files from being measured.
             await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, answered?.Fingerprint, services);
         }
-        var result = answered;
+        // Read once the window is closed, when it is final.
+        var network = window!.Record;
 
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
-        return ToolResult.Ok(Describe(result, seconds), visibility);
+        var line = NetworkLine.Of(network);
+        var result = unavailable is null
+            ? ToolResult.Ok(Describe(answered!, seconds) + "\n" + line, visibility)
+            : ToolResult.Fail(unavailable + "\n" + line, visibility);
+        return result with { FromOutside = network.Allowed > 0 };
     }
 
     /// <summary>A failed result for arguments that won't do, scoped to the workspace like every other answer of these tools.</summary>

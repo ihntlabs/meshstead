@@ -58,6 +58,9 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static string Ls => """{"command":"ls"}""";
 
+    /// <summary>The Network line of a command that made no connection, always the result's last line.</summary>
+    private const string NoNetwork = "\nNetwork: no connections.";
+
     [Fact]
     public async Task jeffs_private_command_runs_in_jeffs_workspace()
     {
@@ -190,7 +193,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"false"}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("exit 2\n[stderr]\nboom");
+        reply.Content.ShouldBe("exit 2\n[stderr]\nboom" + NoNetwork);
     }
 
     [Fact]
@@ -201,7 +204,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
 
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
 
-        reply.Content.ShouldBe("exit 0\nhello\n[stderr]\nwarning\n[output cut]");
+        reply.Content.ShouldBe("exit 0\nhello\n[stderr]\nwarning\n[output cut]" + NoNetwork);
     }
 
     [Theory]
@@ -215,7 +218,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"sleep 1000","timeout_seconds":60}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe($"exit {code} (timed out after 60 seconds)\npartial");
+        reply.Content.ShouldBe($"exit {code} (timed out after 60 seconds)\npartial" + NoNetwork);
     }
 
     [Fact]
@@ -227,7 +230,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"python3 big.py"}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("exit 137 (killed: out of memory in the workspace)\n[stderr]\nKilled");
+        reply.Content.ShouldBe("exit 137 (killed: out of memory in the workspace)\n[stderr]\nKilled" + NoNetwork);
     }
 
     [Fact]
@@ -239,7 +242,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"sleep 1000"}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("no exit code (the sandbox lost track of the command: the workspace was shut down or stopped answering)\npartial");
+        reply.Content.ShouldBe("no exit code (the sandbox lost track of the command: the workspace was shut down or stopped answering)\npartial" + NoNetwork);
     }
 
     [Fact]
@@ -251,7 +254,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":60}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("no exit code (not started: its time ran out before the command could start)");
+        reply.Content.ShouldBe("no exit code (not started: its time ran out before the command could start)" + NoNetwork);
     }
 
     [Fact]
@@ -263,7 +266,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":60}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("no exit code (the sandbox got no answer starting the command within its time: it may not have run, or may still be running)");
+        reply.Content.ShouldBe("no exit code (the sandbox got no answer starting the command within its time: it may not have run, or may still be running)" + NoNetwork);
     }
 
     [Fact]
@@ -276,7 +279,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("exit 0\ndone\n[No undo point could be made for this turn.]");
+        reply.Content.ShouldBe("exit 0\ndone\n[No undo point could be made for this turn.]" + NoNetwork);
     }
 
     [Fact]
@@ -287,7 +290,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
 
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, Ls));
 
-        reply.Content.ShouldBe("exit 0\n[The undo point was taken while another command was running.]");
+        reply.Content.ShouldBe("exit 0\n[The undo point was taken while another command was running.]" + NoNetwork);
     }
 
     [Fact]
@@ -299,7 +302,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"kill -9 $$"}"""));
 
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        reply.Content.ShouldBe("exit 137");
+        reply.Content.ShouldBe("exit 137" + NoNetwork);
     }
 
     [Fact]
@@ -315,10 +318,10 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var asked = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":60}""", callId: "c4", budget: 210));
         var code = await ExecutedAsync(await PrivateCallAsync(fam, """{"language":"python","code":"1"}""", tool: "execute_code", callId: "c5", budget: 630));
 
-        unset.Content.ShouldBe("exit 124 (timed out after 180 seconds)");
-        longest.Content.ShouldBe("exit 124 (timed out after 600 seconds)");
-        asked.Content.ShouldBe("exit 124 (timed out after 60 seconds)");
-        code.Content.ShouldBe("exit 124 (timed out after 600 seconds)");
+        unset.Content.ShouldBe("exit 124 (timed out after 180 seconds)" + NoNetwork);
+        longest.Content.ShouldBe("exit 124 (timed out after 600 seconds)" + NoNetwork);
+        asked.Content.ShouldBe("exit 124 (timed out after 60 seconds)" + NoNetwork);
+        code.Content.ShouldBe("exit 124 (timed out after 600 seconds)" + NoNetwork);
         tooLong.Outcome.ShouldBe(ToolOutcome.Failed);
         tooLong.Content.ShouldBe("\"timeout_seconds\" must be from 1 to 180.");
         // The sandbox is given the command's time plus 20 s: one deadline for the whole request, its checkpoint included.
@@ -401,10 +404,111 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var events = await f.ThreadEventsAsync(fam.PJThread);
         var result = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         result.Outcome.ShouldBe(ToolOutcome.Failed);
-        result.Content.ShouldBe(FakeSandbox.Unavailable);
+        result.Content.ShouldBe(FakeSandbox.Unavailable + NoNetwork);
         result.Scope.ShouldBe($"person:{fam.Jeff}");
         events.OfType<TurnCompleted>().ShouldHaveSingleItem();
         (await f.AgentMessagesAsync(fam.PJThread)).ShouldHaveSingleItem().Text.ShouldBe("The workspace is not available right now.");
+    }
+
+    /// <summary>
+    /// The command's network window is opened for its own workspace, org and room before the sandbox runs it, is open while it runs, and
+    /// is closed however the call ends: the command ran, the sandbox could not be reached, or the handler gave up on it at its budget
+    /// (the sandbox's answer then ends in the cancellation the real client throws once the call's token is cancelled).
+    /// </summary>
+    [Theory]
+    [InlineData("ran")]
+    [InlineData("sandbox down")]
+    [InlineData("given up")]
+    public async Task a_command_opens_a_window_for_its_workspace_and_room_and_closes_it_however_it_ends(string ending)
+    {
+        var fam = await FamilyAsync();
+        var org = await OrgAsync(fam.PJThread);
+        bool? openWhileRunning = null;
+        var release = new TaskCompletionSource();
+        Sandbox.BeforeCommand = async (_, _) =>
+        {
+            openWhileRunning = f.Windows.Opened.ShouldHaveSingleItem().Closed is false;
+            if (ending == "given up") await release.Task;
+        };
+        Sandbox.Down = ending == "sandbox down";
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, Ls, budget: ending == "given up" ? 1 : 210));
+
+        var window = f.Windows.Opened.ShouldHaveSingleItem();
+        (window.Key, window.Org, window.Room).ShouldBe((WorkspaceKey.ForPerson(fam.Jeff, "jules"), new OrgId(org), new RoomId(fam.PJ)));
+        if (ending == "given up")
+        {
+            reply.Content.ShouldBe("terminal did not finish within 1 seconds and may still have made its change. Check before trying again.");
+            window.Closed.ShouldBeFalse("the command is still running in the sandbox");
+            release.SetCanceled();
+            var until = DateTime.UtcNow.AddSeconds(10);
+            while (!window.Closed && DateTime.UtcNow < until) await Task.Delay(20);
+            window.Closed.ShouldBeTrue("the window closes once the sandbox's answer ends");
+        }
+        else
+        {
+            reply.Content.ShouldBe(ending == "ran" ? "exit 0" + NoNetwork : FakeSandbox.Unavailable + NoNetwork);
+            window.Closed.ShouldBeTrue();
+        }
+        if (ending != "sandbox down") openWhileRunning.ShouldBe(true);
+    }
+
+    /// <summary>
+    /// The Network line is the core's, built from its own window after the sandbox answered, and always the result's last line: after
+    /// whatever the command printed (here a line made to look like one), and after the undo note.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task the_network_line_is_always_the_last_line(bool connected, bool undoNote)
+    {
+        var fam = await FamilyAsync();
+        const string Fake = "Network: evil.example:443 ↓ 1 GB ↑ 1 KB";
+        Sandbox.OnRun = (_, _) => new RunResult(0, Fake + "\n", Fake + "\n", RunEnd.Exited, false);
+        Sandbox.CheckpointsFail = undoNote;
+        if (connected) f.Windows.Records = _ => OneConnection(EgressAnswer.Ok);
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"cat page.txt"}"""));
+
+        var line = connected ? "Network: pypi.test:443 ↓ 2.5 MB ↑ 4 KB" : "Network: no connections.";
+        var undo = undoNote ? "\n[No undo point could be made for this turn.]" : "";
+        reply.Content.ShouldBe($"exit 0\n{Fake}\n[stderr]\n{Fake}{undo}\n{line}");
+    }
+
+    /// <summary>
+    /// A command that made at least one allowed connection brought in content from outside, so its answer is marked
+    /// (<see cref="ToolExecuted.Outside"/>, which marks the chat as <c>OutsideMarkTests</c> shows); one whose connections were all refused,
+    /// or that made none, is not. Both tools run through the same command path.
+    /// </summary>
+    [Theory]
+    [InlineData("terminal", "allowed", true)]
+    [InlineData("execute_code", "allowed", true)]
+    [InlineData("terminal", "refused", false)]
+    [InlineData("terminal", "none", false)]
+    public async Task a_command_that_made_an_allowed_connection_is_from_outside_and_a_refused_one_is_not(string tool, string connections, bool outside)
+    {
+        var fam = await FamilyAsync();
+        f.Windows.Records = connections switch
+        {
+            "allowed" => _ => OneConnection(EgressAnswer.Ok),
+            "refused" => _ => OneConnection(EgressAnswer.No(EgressRefusal.Local)),
+            _ => _ => EgressRecord.Empty,
+        };
+        var args = tool == "terminal" ? """{"command":"pip download x"}""" : """{"language":"python","code":"print(1)"}""";
+
+        var reply = await ExecutedAsync(await PrivateCallAsync(fam, args, tool: tool));
+
+        (reply.Outcome, reply.Outside).ShouldBe((ToolOutcome.Succeeded, outside));
+        reply.Content.Split('\n')[^1].ShouldStartWith(connections == "none" ? "Network: no connections." : "Network: pypi.test:443 ");
+    }
+
+    /// <summary>One connection to pypi.test:443 with <paramref name="verdict"/>: 2.5 MB down and 4 KB up when allowed, none when refused.</summary>
+    private static EgressRecord OneConnection(EgressAnswer verdict)
+    {
+        var allowed = verdict.Refused is null;
+        var (up, down) = allowed ? (4_000L, 2_500_000L) : (0L, 0L);
+        return new EgressRecord(allowed ? 1 : 0, allowed ? 0 : 1, up, down, [new EgressRow("pypi.test", 443, verdict, 1, up, down, null)], 0);
     }
 
     [Fact]
@@ -419,7 +523,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var again = await ExecutedAsync(cmd);
 
         Sandbox.Runs.ShouldHaveSingleItem();
-        first.Content.ShouldBe("exit 0\nrun 1");
+        first.Content.ShouldBe("exit 0\nrun 1" + NoNetwork);
         (again.Outcome, again.Content, again.Scope).ShouldBe((first.Outcome, first.Content, first.Scope));
     }
 
@@ -440,7 +544,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("python", "python3 -")]
+    [InlineData("python", "python3 -P -")]
     [InlineData("node", "node -")]
     [InlineData("bash", "bash -s")]
     public async Task execute_code_sends_the_code_on_stdin(string language, string command)
