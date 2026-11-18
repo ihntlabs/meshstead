@@ -658,7 +658,8 @@ mask don't refuse, no new card):**
   (the prompt is cleaned), but the message is stored as written. Key-shape masking is not applied to prompts (a person's own words).
   `AllSecretsAsync` is not cached: measured (see the task report), it costs a few milliseconds a call.
 - **Tests:** `KeyShapeMaskTests` and the `ScrubContent` rows of `SecretFormsTests` (Core); `SecretScrubSpecs` (Bobcat: a command printing
-  a held token and a fresh `ghp_` key, each spelling, a long answer across the cut, an answer whose secrets can't be listed, a seeded
+  a held token and a fresh `ghp_` key, each spelling, a secret saved between two commands of a turn, a long answer across the cut, an
+  answer whose secrets can't be listed, a failing tool's message, a call and answer stored before their secret was saved, a seeded
   message, the summarizer, a prompt whose secrets can't be listed) and `ConnectionAccessSpecs.a_token_the_service_sends_back_is_not_in_the_tools_answer`
   (Web). The first spec scans recorded spans for real (`SpansSeen > 0`): the span half of `SecretScan` no longer rests on its control alone.
 
