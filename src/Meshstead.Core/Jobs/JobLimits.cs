@@ -29,7 +29,11 @@ public static class JobLimits
 public sealed class JobSettings
 {
     public const string Section = "Meshstead:Jobs";
-    public const long DefaultDailyTokens = 100_000;
+    /// <summary>
+    /// One million. 100,000 was one browsing run: a job that opened a few pages spent its day's tokens in a single run, and a
+    /// job that ran twice a day was over budget by lunch. Still a cap, so a job that loops is stopped.
+    /// </summary>
+    public const long DefaultDailyTokens = 1_000_000;
 
     /// <summary>Input plus output tokens one job may spend on one day in its owner's zone.</summary>
     public long DailyTokens { get; set; } = DefaultDailyTokens;

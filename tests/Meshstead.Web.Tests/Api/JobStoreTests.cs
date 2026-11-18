@@ -219,8 +219,8 @@ public class JobStoreTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public void the_daily_token_cap_defaults_to_one_hundred_thousand()
+    public void the_daily_token_cap_defaults_to_one_million()
     {
-        f.Host.Services.GetRequiredService<JobSettings>().DailyTokens.ShouldBe(100_000);
+        f.Host.Services.GetRequiredService<JobSettings>().DailyTokens.ShouldBe(1_000_000);
     }
 }

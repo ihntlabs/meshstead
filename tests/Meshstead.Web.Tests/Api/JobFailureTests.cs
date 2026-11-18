@@ -803,7 +803,7 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync(provider: "fake");
         var ahead = T0.AddDays(1);
         var once = Once(w, ahead);
-        (once.TokensToday, once.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        (once.TokensToday, once.TokensDay) = (1_000_000, new DateOnly(2030, 11, 25));
         f.ClockAt(T0);
         JobChanges.RunNow(once, T0, orgPaused: false).Refusal.ShouldBeNull();
         await InsertAsync(once);
@@ -812,8 +812,8 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
 
         var after = await JobAsync(once.Id);
         (after.State, after.NextRunAt).ShouldBe((JobState.On, (DateTimeOffset?)ahead));
-        after.Last.ShouldNotBeNull().Error.ShouldBe("It's over today's budget of 100,000 tokens, so this run was skipped.");
-        (await NoticesAsync()).ShouldHaveSingleItem().Text.ShouldBe("Defrost is over today's budget of 100,000 tokens, so this run was skipped.");
+        after.Last.ShouldNotBeNull().Error.ShouldBe("It's over today's budget of 1,000,000 tokens, so this run was skipped.");
+        (await NoticesAsync()).ShouldHaveSingleItem().Text.ShouldBe("Defrost is over today's budget of 1,000,000 tokens, so this run was skipped.");
         f.Model.Calls.ShouldBeEmpty();
     }
 
@@ -882,9 +882,9 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await f.SkillWorldAsync(provider: "fake");
         var job = Every(w, "*/10 * * * *", "Price check");
-        (job.TokensToday, job.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        (job.TokensToday, job.TokensDay) = (1_000_000, new DateOnly(2030, 11, 25));
         await InsertAsync(job);
-        const string skipped = "Price check is over today's budget of 100,000 tokens, so this run was skipped.";
+        const string skipped = "Price check is over today's budget of 1,000,000 tokens, so this run was skipped.";
 
         await TickAsync(T0.AddSeconds(5));
         await TickAsync(T0.AddMinutes(10).AddSeconds(5));
@@ -893,10 +893,10 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
 
         // The owner's next day (00:05 in New York): the count starts afresh, and this run spends the whole day's budget.
         var tomorrow = new DateTimeOffset(2030, 11, 26, 5, 5, 0, TimeSpan.Zero);
-        f.Model.Script(new FakeStep("All quiet.", InputTokens: 99_000, OutputTokens: 1_000));
+        f.Model.Script(new FakeStep("All quiet.", InputTokens: 990_000, OutputTokens: 10_000));
         await TickAsync(tomorrow);
         var spent = await JobAsync(job.Id);
-        (spent.Last.ShouldNotBeNull().Outcome, spent.TokensToday, spent.TokensDay).ShouldBe(("posted", 100_000L, (DateOnly?)new DateOnly(2030, 11, 26)));
+        (spent.Last.ShouldNotBeNull().Outcome, spent.TokensToday, spent.TokensDay).ShouldBe(("posted", 1_000_000L, (DateOnly?)new DateOnly(2030, 11, 26)));
         await TickAsync(tomorrow.AddMinutes(10));
         await TickAsync(tomorrow.AddMinutes(20));
 
@@ -914,14 +914,14 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
         var job = Every(w, "0 */2 * * *", "Price check");
         var six = new DateTimeOffset(2030, 11, 25, 23, 0, 0, TimeSpan.Zero); // 18:00 on Monday in New York
         job.NextRunAt = six;
-        (job.TokensToday, job.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        (job.TokensToday, job.TokensDay) = (1_000_000, new DateOnly(2030, 11, 25));
         await InsertAsync(job);
 
         await TickAsync(six.AddSeconds(5));
         await TickAsync(six.AddHours(2).AddSeconds(5)); // 20:00 on Monday in New York, Tuesday in UTC
 
         (await JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("over-budget");
-        (await NoticesAsync()).ShouldHaveSingleItem().Text.ShouldBe("Price check is over today's budget of 100,000 tokens, so this run was skipped.");
+        (await NoticesAsync()).ShouldHaveSingleItem().Text.ShouldBe("Price check is over today's budget of 1,000,000 tokens, so this run was skipped.");
     }
 
     [Fact]
@@ -929,14 +929,14 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await f.SkillWorldAsync(provider: "fake");
         var once = Once(w, T0);
-        (once.TokensToday, once.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        (once.TokensToday, once.TokensDay) = (1_000_000, new DateOnly(2030, 11, 25));
         await InsertAsync(once);
 
         await TickAsync(T0.AddSeconds(5));
 
         (await JobAsync(once.Id)).State.ShouldBe(JobState.Done);
         (await NoticesAsync()).ShouldHaveSingleItem().Text.ShouldBe(
-            "Defrost is over today's budget of 100,000 tokens, so it didn't run. A one-time job isn't run again; make a new one to run it.");
+            "Defrost is over today's budget of 1,000,000 tokens, so it didn't run. A one-time job isn't run again; make a new one to run it.");
         f.Model.Calls.ShouldBeEmpty();
     }
 }

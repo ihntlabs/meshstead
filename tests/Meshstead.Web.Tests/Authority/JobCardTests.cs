@@ -25,7 +25,7 @@ public class JobCardTests(MeshsteadFixture f) : IAsyncLifetime
 
     private const string WeeklyCard =
         "Weekly summary: Mondays at 8:00 · America/New_York. Next: 25 Nov 2030 at 8:00, 2 Dec 2030 at 8:00, 9 Dec 2030 at 8:00. "
-        + "Posts in Briefs & alerts. Up to 100,000 tokens a day.\nWhat it does each time: Summarise the week.";
+        + "Posts in Briefs & alerts. Up to 1,000,000 tokens a day.\nWhat it does each time: Summarise the week.";
     private const string Outside = "This reply read content from outside, so it can't set up or change a job; ask in a new chat.";
     private const string CantWiden = "This approval can't be widened.";
 
@@ -123,7 +123,7 @@ public class JobCardTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await WorldAsync();
         const string Card = "Defrost reminder: Once, on 24 Nov 2030 at 7:00 · America/New_York. Next: 24 Nov 2030 at 7:00. "
-            + "Posts in Briefs & alerts. Up to 100,000 tokens a day.\nWhat it does each time: Remind me to defrost the ham.";
+            + "Posts in Briefs & alerts. Up to 1,000,000 tokens a day.\nWhat it does each time: Remind me to defrost the ham.";
         string[] onces = ["2030-11-24T07:00", "2030-11-24T07:00:00+09:00", "2030-11-24T07:00:00Z", "2030-11-24T07:00:00-05:00", "2030-11-24 07:00"];
 
         var n = 0;
@@ -163,7 +163,7 @@ public class JobCardTests(MeshsteadFixture f) : IAsyncLifetime
         everything.Reason.ShouldBe(
             "Change the job Weekly summary.\n"
             + "Weekly report: Fridays at 17:00 · America/New_York. Next: 22 Nov 2030 at 17:00, 29 Nov 2030 at 17:00, 6 Dec 2030 at 17:00. "
-            + "Posts in Briefs & alerts. Up to 100,000 tokens a day.\n"
+            + "Posts in Briefs & alerts. Up to 1,000,000 tokens a day.\n"
             + "Name was Weekly summary, now Weekly report.\n"
             + "Schedule was Mondays at 8:00 · America/New_York, now Fridays at 17:00 · America/New_York.\n"
             + "What it does each time was: Summarise the week.\n"
@@ -174,7 +174,7 @@ public class JobCardTests(MeshsteadFixture f) : IAsyncLifetime
         schedule.Reason.ShouldBe(
             "Change the job Weekly summary.\n"
             + "Weekly summary: Fridays at 17:00 · America/New_York. Next: 22 Nov 2030 at 17:00, 29 Nov 2030 at 17:00, 6 Dec 2030 at 17:00. "
-            + "Posts in Briefs & alerts. Up to 100,000 tokens a day.\n"
+            + "Posts in Briefs & alerts. Up to 1,000,000 tokens a day.\n"
             + "Schedule was Mondays at 8:00 · America/New_York, now Fridays at 17:00 · America/New_York.\n"
             + "What it does each time: Summarise the week.");
 
@@ -184,7 +184,7 @@ public class JobCardTests(MeshsteadFixture f) : IAsyncLifetime
             .ShouldBeOfType<ToolApprovalNeeded>().Reason.ShouldBe(
                 "Change the job Paused summary.\n"
                 + "Paused report: Mondays at 8:00 · America/New_York. Paused: it runs again only once it's resumed. "
-                + "Posts in Briefs & alerts. Up to 100,000 tokens a day.\n"
+                + "Posts in Briefs & alerts. Up to 1,000,000 tokens a day.\n"
                 + "Name was Paused summary, now Paused report.\n"
                 + "What it does each time: Summarise the week.");
 

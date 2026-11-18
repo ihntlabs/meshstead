@@ -517,7 +517,7 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync(provider: "fake");
         var ahead = Once(w, MondayAt8NewYork);
         ahead.TokensDay = new DateOnly(2030, 11, 23);
-        ahead.TokensToday = 100_000;
+        ahead.TokensToday = 1_000_000;
         await InsertAsync(ahead);
         f.ClockAt(MondayAt8NewYork.AddDays(-2)); // Saturday 23 November in New York
 
@@ -772,7 +772,7 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
 
         var rows = await RowsAsync(w.MemberA);
 
-        rows.GetProperty("dailyTokens").GetInt64().ShouldBe(100_000);
+        rows.GetProperty("dailyTokens").GetInt64().ShouldBe(1_000_000);
         rows.GetProperty("jobs").EnumerateArray().Select(r => r.GetProperty("name").GetString())
             .ShouldBe(["A posted", "B nothing new", "C failed", "D running", "E paused", "F done", "G given back"], "by name");
 
