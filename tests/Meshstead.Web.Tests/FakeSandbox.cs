@@ -16,10 +16,10 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>Workspace → path → text.</summary>
     public Dictionary<string, Dictionary<string, string>> Files { get; } = new();
 
-    /// <summary>Workspace → path → bytes, for <see cref="ExportAsync"/>; the paths are given with the <c>outputs/</c> prefix.</summary>
+    /// <summary>Workspace → path → bytes, for <see cref="ExportAsync"/>; the paths are from the workspace's root.</summary>
     public Dictionary<string, Dictionary<string, byte[]>> Bytes { get; } = new();
 
-    /// <summary>(Workspace, path with the <c>outputs/</c> prefix) of each link: an export refuses them, as the real route does.</summary>
+    /// <summary>(Workspace, path from the workspace's root) of each link: an export refuses them, as the real route does.</summary>
     public HashSet<(string Workspace, string Path)> Links { get; } = new();
 
     /// <summary>Every <see cref="ExportAsync"/> call that reached the fake, in order: workspace, the path as given, and the most it was asked for.</summary>
@@ -435,28 +435,28 @@ public sealed class FakeSandbox : ISandboxClient
     }
 
     /// <summary>
-    /// As the real route, checked in its order: the path is inside <c>outputs/</c>, given without that prefix, and normalised
+    /// As the real route, checked in its order: the path is inside the workspace, from its root, and normalised
     /// by <see cref="SandboxPath.TryNormalize"/> (a bad path is refused with its error); an empty path or a folder is "not a
     /// file"; <paramref name="maxBytes"/> outside 1 to <see cref="SandboxLimits.MaxExportBytes"/> is refused; a link, or a
     /// path through one, is refused; a file larger than <paramref name="maxBytes"/> is refused; nothing there is null.
-    /// <see cref="Bytes"/> are exported as they are and text in <see cref="Files"/> under <c>outputs/</c> as UTF-8.
+    /// <see cref="Bytes"/> are exported as they are and text in <see cref="Files"/> as UTF-8.
     /// Not mirrored: the file changing under the copy, an unreadable file, and the sandbox's own time limit.
     /// </summary>
-    public async Task<SandboxExport?> ExportAsync(string workspace, string pathInOutputs, long maxBytes, CancellationToken ct)
+    public async Task<SandboxExport?> ExportAsync(string workspace, string path, long maxBytes, CancellationToken ct)
     {
-        if (_real is { } real) return await real.ExportAsync(workspace, pathInOutputs, maxBytes, ct);
-        lock (Gate) ExportCalls.Add((workspace, pathInOutputs, maxBytes));
+        if (_real is { } real) return await real.ExportAsync(workspace, path, maxBytes, ct);
+        lock (Gate) ExportCalls.Add((workspace, path, maxBytes));
         await Guard();
-        if (!SandboxPath.TryNormalize(pathInOutputs, out var normalized, out var error)) throw Refusal(error);
+        if (!SandboxPath.TryNormalize(path, out var normalized, out var error)) throw Refusal(error);
         if (normalized == ".") throw Refusal(ExportProblems.NotAFile);
         if (maxBytes is < 1 or > SandboxLimits.MaxExportBytes) throw Refusal(ExportProblems.BadMax);
-        var path = "outputs/" + normalized;
+        path = normalized;
         byte[] bytes;
         lock (Gate)
         {
-            // A link anywhere on the way, the file itself included.
+            // A link anywhere on the way, the first segment and the file itself included.
             var parts = path.Split('/');
-            for (var i = 2; i <= parts.Length; i++)
+            for (var i = 1; i <= parts.Length; i++)
                 if (Links.Contains((workspace, string.Join('/', parts[..i])))) throw Refusal(ExportProblems.IsALink);
             if (Bytes.GetValueOrDefault(workspace)?.TryGetValue(path, out var stored) is true) bytes = stored;
             else if (Files.GetValueOrDefault(workspace)?.TryGetValue(path, out var text) is true) bytes = System.Text.Encoding.UTF8.GetBytes(text);

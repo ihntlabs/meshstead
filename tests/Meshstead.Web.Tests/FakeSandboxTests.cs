@@ -130,37 +130,39 @@ public class FakeSandboxTests
     {
         var sandbox = new FakeSandbox();
         var png = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0, 255 };
-        // Bytes and Files are keyed with the outputs/ prefix; the export's path is not.
+        // Bytes, Files and Links are keyed by the path from the workspace's root, as the export's path is.
         sandbox.Bytes["w"] = new() { ["outputs/chart.png"] = png, ["outputs/sub/real.bin"] = [7] };
         sandbox.Files["w"] = new() { ["outputs/notes.md"] = "caf\u00e9", ["elsewhere.txt"] = "not an output" };
         sandbox.Links.Add(("w", "outputs/shortcut"));
 
-        await using (var chart = (await sandbox.ExportAsync("w", "chart.png", 1000, default)).ShouldNotBeNull())
+        await using (var chart = (await sandbox.ExportAsync("w", "outputs/chart.png", 1000, default)).ShouldNotBeNull())
         {
             chart.Size.ShouldBe(6);
             (await ReadAll(chart.Content)).ShouldBe(png);
         }
-        await using (var notes = (await sandbox.ExportAsync("w", "notes.md", 1000, default)).ShouldNotBeNull())
+        await using (var notes = (await sandbox.ExportAsync("w", "outputs/notes.md", 1000, default)).ShouldNotBeNull())
         {
             // UTF-8 bytes, not characters.
             notes.Size.ShouldBe(5);
             (await ReadAll(notes.Content)).ShouldBe("caf\u00e9"u8.ToArray());
         }
-        await using (var nested = (await sandbox.ExportAsync("w", "sub/real.bin", 1000, default)).ShouldNotBeNull())
+        await using (var nested = (await sandbox.ExportAsync("w", "outputs/sub/real.bin", 1000, default)).ShouldNotBeNull())
             (await ReadAll(nested.Content)).ShouldBe([7]);
 
         // As the real route answers: a link is refused, not followed, and says so as the client would.
-        var link = await Should.ThrowAsync<SandboxUnavailableException>(() => sandbox.ExportAsync("w", "shortcut", 1000, default));
+        var link = await Should.ThrowAsync<SandboxUnavailableException>(() => sandbox.ExportAsync("w", "outputs/shortcut", 1000, default));
         link.Message.ShouldBe($"{SandboxClient.Refused} {ExportProblems.IsALink}");
-        var tooBig = await Should.ThrowAsync<SandboxUnavailableException>(() => sandbox.ExportAsync("w", "chart.png", 5, default));
+        var tooBig = await Should.ThrowAsync<SandboxUnavailableException>(() => sandbox.ExportAsync("w", "outputs/chart.png", 5, default));
         tooBig.Message.ShouldBe($"{SandboxClient.Refused} {ExportProblems.TooLarge}");
 
-        // Nothing there: another path, another workspace, and a file that is not under outputs/.
-        (await sandbox.ExportAsync("w", "missing.png", 1000, default)).ShouldBeNull();
-        (await sandbox.ExportAsync("other", "chart.png", 1000, default)).ShouldBeNull();
-        (await sandbox.ExportAsync("w", "elsewhere.txt", 1000, default)).ShouldBeNull();
-        // The prefix belongs to the keys here, not to the path asked for.
-        (await sandbox.ExportAsync("w", "outputs/chart.png", 1000, default)).ShouldBeNull();
+        // A file outside outputs/ is exported too: the path is the whole path from the workspace's root.
+        await using (var elsewhere = (await sandbox.ExportAsync("w", "elsewhere.txt", 1000, default)).ShouldNotBeNull())
+            (await ReadAll(elsewhere.Content)).ShouldBe("not an output"u8.ToArray());
+
+        // Nothing there: another path, another workspace, and the same name at the root (no folder is put in front of it).
+        (await sandbox.ExportAsync("w", "outputs/missing.png", 1000, default)).ShouldBeNull();
+        (await sandbox.ExportAsync("other", "outputs/chart.png", 1000, default)).ShouldBeNull();
+        (await sandbox.ExportAsync("w", "chart.png", 1000, default)).ShouldBeNull();
     }
 
     [Fact]
@@ -176,11 +178,11 @@ public class FakeSandboxTests
         string Said(string title) => $"{SandboxClient.Refused} {title}";
 
         // The most: 1 to the sandbox's cap, with the sandbox's own title.
-        (await Refused("notes.md", 0)).ShouldBe(Said(ExportProblems.BadMax));
-        (await Refused("notes.md", -1)).ShouldBe(Said(ExportProblems.BadMax));
-        (await Refused("notes.md", SandboxLimits.MaxExportBytes + 1L)).ShouldBe(Said(ExportProblems.BadMax));
-        await using (await sandbox.ExportAsync("w", "notes.md", SandboxLimits.MaxExportBytes, default)) { }
-        await using (await sandbox.ExportAsync("w", "notes.md", 2, default)) { }
+        (await Refused("outputs/notes.md", 0)).ShouldBe(Said(ExportProblems.BadMax));
+        (await Refused("outputs/notes.md", -1)).ShouldBe(Said(ExportProblems.BadMax));
+        (await Refused("outputs/notes.md", SandboxLimits.MaxExportBytes + 1L)).ShouldBe(Said(ExportProblems.BadMax));
+        await using (await sandbox.ExportAsync("w", "outputs/notes.md", SandboxLimits.MaxExportBytes, default)) { }
+        await using (await sandbox.ExportAsync("w", "outputs/notes.md", 2, default)) { }
 
         // The path, by SandboxPath's rules: not empty, not above or outside the workspace, no dash, no backslash.
         foreach (var bad in new[] { "../x", "/etc/passwd", "~/x", "a\\b", "-rf", "sub/../../x", new string('a', 513) })
@@ -189,16 +191,18 @@ public class FakeSandboxTests
             (await Refused(bad)).ShouldBe(Said(why));
         }
         // Empty, "." and a folder are not files.
-        foreach (var notFile in new[] { "", " ", ".", "./", "sub", "sub/" })
+        foreach (var notFile in new[] { "", " ", ".", "./", "outputs/sub", "outputs/sub/", "outputs" })
             (await Refused(notFile)).ShouldBe(Said(ExportProblems.NotAFile), $"'{notFile}'");
 
         // An unnormalised path finds the same file as its normal form.
-        await using (var export = (await sandbox.ExportAsync("w", "./sub//real.bin", 1000, default)).ShouldNotBeNull())
+        await using (var export = (await sandbox.ExportAsync("w", "./outputs/sub//real.bin", 1000, default)).ShouldNotBeNull())
             (await ReadAll(export.Content)).ShouldBe([7]);
 
-        // A link anywhere on the way is refused: a folder that is a link too, not only a file.
-        (await Refused("linked/inside.bin")).ShouldBe(Said(ExportProblems.IsALink));
-        (await Refused("linked")).ShouldBe(Said(ExportProblems.IsALink));
+        // A link anywhere on the way is refused: a folder that is a link too, not only a file, and the first segment too.
+        (await Refused("outputs/linked/inside.bin")).ShouldBe(Said(ExportProblems.IsALink));
+        (await Refused("outputs/linked")).ShouldBe(Said(ExportProblems.IsALink));
+        sandbox.Links.Add(("w", "outputs"));
+        (await Refused("outputs/notes.md")).ShouldBe(Said(ExportProblems.IsALink));
     }
 
     [Fact]
@@ -208,7 +212,7 @@ public class FakeSandboxTests
         sandbox.Bytes["w"] = new() { ["outputs/a.bin"] = [1, 2, 3] };
         sandbox.WrapExport = inner => new FailsAfterOneByte(inner);
 
-        await using (var export = (await sandbox.ExportAsync("w", "a.bin", 1000, default)).ShouldNotBeNull())
+        await using (var export = (await sandbox.ExportAsync("w", "outputs/a.bin", 1000, default)).ShouldNotBeNull())
         {
             export.Size.ShouldBe(3);
             await Should.ThrowAsync<IOException>(() => ReadAll(export.Content));
@@ -216,7 +220,7 @@ public class FakeSandboxTests
 
         sandbox.Reset();
         sandbox.Bytes["w"] = new() { ["outputs/a.bin"] = [1, 2, 3] };
-        await using var again = (await sandbox.ExportAsync("w", "a.bin", 1000, default)).ShouldNotBeNull();
+        await using var again = (await sandbox.ExportAsync("w", "outputs/a.bin", 1000, default)).ShouldNotBeNull();
         (await ReadAll(again.Content)).ShouldBe([1, 2, 3]);
     }
 
@@ -226,14 +230,14 @@ public class FakeSandboxTests
         var sandbox = new FakeSandbox();
         sandbox.Bytes["w"] = new() { ["outputs/a.bin"] = [1] };
         sandbox.Down = true;
-        (await Should.ThrowAsync<SandboxUnavailableException>(() => sandbox.ExportAsync("w", "a.bin", 1000, default)))
+        (await Should.ThrowAsync<SandboxUnavailableException>(() => sandbox.ExportAsync("w", "outputs/a.bin", 1000, default)))
             .Message.ShouldBe(FakeSandbox.Unavailable);
         sandbox.Down = false;
 
         var real = new FakeSandbox();
         real.Bytes["w"] = new() { ["outputs/a.bin"] = [9, 9] };
         sandbox.Use(real);
-        await using var export = (await sandbox.ExportAsync("w", "a.bin", 1000, default)).ShouldNotBeNull();
+        await using var export = (await sandbox.ExportAsync("w", "outputs/a.bin", 1000, default)).ShouldNotBeNull();
         (await ReadAll(export.Content)).ShouldBe([9, 9]);
     }
 
