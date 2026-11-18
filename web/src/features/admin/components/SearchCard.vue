@@ -23,7 +23,7 @@ const kind = ref<SearchKind>('off')
 const url = ref('')
 const key = ref('') // only ever what a person typed; never filled from the server
 
-// The form follows the server's answer: once when it first arrives (unless the person has already started), and again after each save.
+// The form follows the server's answer: once when it first arrives, and again after each save.
 function follow() {
   const v = view.value
   if (!v) return
@@ -31,20 +31,19 @@ function follow() {
   url.value = v.url ?? ''
   key.value = ''
 }
-const initialized = ref(false)
+let followed = false
 watch(
   view,
   (v) => {
-    if (initialized.value || !v) return
-    initialized.value = true
-    if (kind.value === 'off' && url.value === '' && key.value === '') follow()
+    if (!v || followed) return
+    followed = true
+    follow()
   },
   { immediate: true },
 )
 
 const keySaved = computed(() => view.value?.kind === 'brave' && view.value.keySet)
 const keyPlaceholder = computed(() => (keySaved.value ? (view.value?.keyLast4 ? `•••• ${view.value.keyLast4}` : '••••') : ''))
-const keySavedLine = computed(() => (view.value?.keyLast4 ? `A key is saved (ending ${view.value.keyLast4}).` : 'A key is saved.'))
 
 const NOTICE: Record<Exclude<SearchKind, 'off'>, string> = {
   brave:
@@ -53,20 +52,21 @@ const NOTICE: Record<Exclude<SearchKind, 'off'>, string> = {
     'The words of each search are sent to the server named here, which passes them on to the search engines it is set to use. An agent chooses those words from the conversation. Nothing else is sent with them.',
 }
 
-// A 400 carries one sentence from the server. It is shown under the field it is about: the key for Brave, the address for SearXNG,
-// and under the service when the kind itself is refused.
+// A 400 carries one sentence from the server. It is shown under the field it is about: the key for Brave, the address for SearXNG.
 const refusal = ref<string | null>(null)
-const KIND_REFUSED = 'Choose Brave, SearXNG or off.'
-const refusalFor = computed(() => (refusal.value === KIND_REFUSED ? 'kind' : kind.value === 'searxng' ? 'url' : 'key'))
+const refusalFor = computed(() => (kind.value === 'searxng' ? 'url' : 'key'))
 function clearRefusal() {
   refusal.value = null
 }
 
+// The mutation is given only the kind. The typed key is read from the field at the moment of the request, so it is never in the
+// mutation's variables, and TanStack Query's mutation cache never holds it.
 const save = useMutation({
-  mutationFn: (input: { kind: SearchKind; url: string | null; apiKey: string | null }) => saveSearch(input),
+  mutationFn: (k: SearchKind) =>
+    saveSearch({ kind: k, url: k === 'searxng' ? url.value : null, apiKey: k === 'brave' ? key.value || null : null }),
   onMutate: clearRefusal,
-  onSuccess: async (_result, input) => {
-    toast.success(input.kind === 'off' ? 'Web search turned off.' : 'Web search saved.')
+  onSuccess: async (_result, k) => {
+    toast.success(k === 'off' ? 'Web search turned off.' : 'Web search saved.')
     await queryClient.refetchQueries({ queryKey: keys.search.root() })
     follow()
     // The tools list carries a note while search is off, so the agent page must read it again.
@@ -74,7 +74,7 @@ const save = useMutation({
   },
   onError: (e) => {
     if (e instanceof ApiError && e.status === 400) refusal.value = e.message
-    else toast.error(e instanceof ApiError ? e.message : 'Web search was not saved.')
+    else toast.error(e.message)
   },
 })
 const busy = computed(() => save.isPending.value)
@@ -83,17 +83,12 @@ const loadError = computed(() => (setting.error.value ? (setting.error.value ins
 
 function submit() {
   if (busy.value) return
-  const k = kind.value
-  save.mutate({
-    kind: k,
-    url: k === 'searxng' ? url.value.trim() : null,
-    apiKey: k === 'brave' ? key.value.trim() || null : null,
-  })
+  save.mutate(kind.value)
 }
 
 function turnOff() {
   if (busy.value) return
-  save.mutate({ kind: 'off', url: null, apiKey: null })
+  save.mutate('off')
 }
 </script>
 
@@ -105,16 +100,16 @@ function turnOff() {
     </CardHeader>
     <CardContent>
       <p v-if="loadError" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ loadError }}</p>
-      <div v-else-if="setting.isPending.value" class="flex flex-col gap-4" aria-busy="true" aria-label="Loading the web search setting">
+      <div v-else-if="setting.isPending.value" class="flex flex-col gap-4" aria-busy="true">
         <Skeleton class="h-11 w-full rounded-lg" />
         <Skeleton class="h-11 w-full rounded-lg" />
       </div>
-      <form v-else @submit.prevent="submit">
+      <form v-else novalidate @submit.prevent="submit">
         <FieldGroup>
-          <Field :data-invalid="refusalFor === 'kind' && refusal ? true : undefined">
+          <Field>
             <FieldLabel for="search-kind">Service</FieldLabel>
             <Select v-model="kind" @update:model-value="clearRefusal">
-              <SelectTrigger id="search-kind" class="w-full" :aria-invalid="refusalFor === 'kind' && refusal ? true : undefined">
+              <SelectTrigger id="search-kind" class="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -125,7 +120,6 @@ function turnOff() {
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <FieldError v-if="refusalFor === 'kind' && refusal">{{ refusal }}</FieldError>
           </Field>
 
           <Field v-if="kind === 'brave'" :data-invalid="refusalFor === 'key' && refusal ? true : undefined">
@@ -141,7 +135,7 @@ function turnOff() {
             />
             <FieldError v-if="refusalFor === 'key' && refusal">{{ refusal }}</FieldError>
             <FieldDescription>From the Brave Search API dashboard.</FieldDescription>
-            <FieldDescription v-if="keySaved">{{ keySavedLine }} Leave empty to keep it.</FieldDescription>
+            <FieldDescription v-if="keySaved">Leave empty to keep the current key.</FieldDescription>
           </Field>
 
           <Field v-else-if="kind === 'searxng'" :data-invalid="refusalFor === 'url' && refusal ? true : undefined">
@@ -151,7 +145,6 @@ function turnOff() {
               v-model="url"
               type="url"
               autocomplete="off"
-              required
               :aria-invalid="refusalFor === 'url' && refusal ? true : undefined"
               @input="clearRefusal"
             />

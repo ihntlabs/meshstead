@@ -10,7 +10,6 @@ const NOTICE_BRAVE =
   "The words of each search are sent to the service chosen here. An agent chooses those words from the conversation. Nothing else is sent with them. That service's terms apply."
 const NOTICE_SEARXNG =
   'The words of each search are sent to the server named here, which passes them on to the search engines it is set to use. An agent chooses those words from the conversation. Nothing else is sent with them.'
-const KIND_REFUSED = 'Choose Brave, SearXNG or off.'
 const NO_KEY = 'Brave needs an API key.'
 const SHORT_KEY = 'A key is at least 8 characters.'
 const KEY_CHARACTERS = 'A key holds only letters, digits and symbols, with no spaces.'
@@ -32,10 +31,18 @@ async function settle() {
 
 async function mountCard(view: unknown, routes: Parameters<typeof stubApi>[0] = {}) {
   const stub = stubApi({ [GET]: { status: 200, body: view }, [PUT]: { status: 204 }, ...routes })
-  const wrapper = mount(SearchCard, { global: { plugins: [queryPlugin(testQueryClient())] }, attachTo: document.body })
+  const client = testQueryClient()
+  const wrapper = mount(SearchCard, { global: { plugins: [queryPlugin(client)] }, attachTo: document.body })
   await settle()
-  return { wrapper, ...stub }
+  return { wrapper, client, ...stub }
 }
+
+/** Everything TanStack Query holds: every query's key and state, and every mutation's key, variables and state. */
+const held = (client: ReturnType<typeof testQueryClient>) =>
+  JSON.stringify({
+    queries: client.getQueryCache().getAll().map((q) => ({ key: q.queryKey, state: q.state })),
+    mutations: client.getMutationCache().getAll().map((m) => ({ key: m.options.mutationKey, state: m.state })),
+  })
 
 /** The body of the PUT the card sent last. */
 const putBody = (fetchMock: ReturnType<typeof stubApi>['fetchMock']) => {
@@ -124,7 +131,7 @@ describe('SearchCard', () => {
     expect(wrapper.get('#search-kind').text()).toBe('Brave Search API')
     expect(keyInput(wrapper).type).toBe('password')
     expect(keyInput(wrapper).placeholder).toBe('•••• 7890')
-    expect(wrapper.text()).toContain('A key is saved (ending 7890). Leave empty to keep it.')
+    expect(wrapper.text()).toContain('Leave empty to keep the current key.')
     expect(button(wrapper, 'Turn off')).toBeDefined()
   })
 
@@ -132,7 +139,6 @@ describe('SearchCard', () => {
     const { wrapper } = await mountCard({ ...brave, keyLast4: null })
 
     expect(keyInput(wrapper).placeholder).toBe('••••')
-    expect(wrapper.text()).toContain('A key is saved. Leave empty to keep it.')
   })
 
   it('searxng_with_an_address_fills_the_address_and_asks_for_no_key', async () => {
@@ -145,7 +151,7 @@ describe('SearchCard', () => {
   })
 
   it('never_puts_the_key_in_the_field', async () => {
-    const { wrapper } = await mountCard(brave)
+    const { wrapper, client } = await mountCard(brave)
 
     expect(keyInput(wrapper).value).toBe('')
     expect(wrapper.html()).not.toContain('value="')
@@ -158,6 +164,9 @@ describe('SearchCard', () => {
     expect(wrapper.text()).not.toContain(TYPED_KEY)
     expect(wrapper.html()).not.toContain(TYPED_KEY)
     expect(document.body.innerHTML).not.toContain(TYPED_KEY)
+    // Nor does TanStack Query: the save is in its mutation cache, and no query key, mutation key, variables or state holds the key.
+    expect(client.getMutationCache().getAll()).toHaveLength(1)
+    expect(held(client)).not.toContain(TYPED_KEY)
   })
 
   it('never_echoes_a_key_it_was_sent_into_its_refusal', async () => {
@@ -196,7 +205,7 @@ describe('SearchCard', () => {
     const { wrapper, fetchMock } = await mountCard(off)
 
     await choose(wrapper, 'Brave Search API')
-    await wrapper.get('input#search-key').setValue(` ${TYPED_KEY} `)
+    await wrapper.get('input#search-key').setValue(TYPED_KEY)
     await wrapper.get('form').trigger('submit')
     await settle()
 
@@ -281,16 +290,6 @@ describe('SearchCard', () => {
     expect(field.attributes('aria-invalid')).toBe('true')
     expect(field.element.closest('[data-slot="field"]')!.textContent).toContain(sentence)
     expect(toast.success).not.toHaveBeenCalled()
-  })
-
-  it('a_400_for_the_kind_shows_its_sentence_under_the_service', async () => {
-    const { wrapper } = await mountCard(brave, { [PUT]: { status: 400, body: { title: KIND_REFUSED } } })
-
-    await wrapper.get('form').trigger('submit')
-    await settle()
-
-    expect(alerts(wrapper)).toEqual([KIND_REFUSED])
-    expect(wrapper.get('#search-kind').element.closest('[data-slot="field"]')!.textContent).toContain(KIND_REFUSED)
   })
 
   it('a_refusal_clears_when_the_field_is_edited', async () => {

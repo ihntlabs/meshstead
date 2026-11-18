@@ -4,7 +4,7 @@ import type { AgentSummary, PersonSummary, Room } from '@/features/chat/types'
 
 export type Role = PersonSummary['role']
 export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; contextWindow: number | null; commandSeconds: number | null }
-export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive'; note?: string | null }
+export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive'; note: string | null }
 
 export const listPeople = () => api<PersonSummary[]>('/api/people')
 export const addPerson = (displayName: string, role: Role) =>

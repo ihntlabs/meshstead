@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Meshstead.Orgs;
+using Marten;
 using Meshstead.Search;
 using Meshstead.Tools;
 using Meshstead.Web.Admin;
@@ -51,19 +52,27 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_route_answers_an_admin_with_and_without_a_setting_and_sends_a_note_field()
+    public async Task the_note_is_the_callers_own_orgs_and_a_second_org_still_sees_it_after_the_first_sets_search_up()
     {
         var setup = await f.SetupOrgAsync();
-
-        async Task<List<JsonElement>> ListAsync()
+        var (otherOrg, otherAdmin) = (Guid.NewGuid(), Guid.NewGuid());
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
-            var r = await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Get.Url("/api/admin/tools"); });
-            return JsonDocument.Parse(await r.ReadAsTextAsync()).RootElement.EnumerateArray().ToList();
+            session.Store(new Organization { Id = otherOrg, Name = "Other org" });
+            session.Store(new Person { Id = otherAdmin, OrgId = otherOrg, Role = OrgRole.Admin, DisplayName = "Other admin" });
+            await session.SaveChangesAsync();
         }
 
-        var before = await ListAsync();
-        var echo = before.Single(t => t.GetProperty("name").GetString() == "echo_tool");
-        echo.GetProperty("note").ValueKind.ShouldBe(JsonValueKind.Null); // the field is there, and empty
+        async Task<List<JsonElement>> ListAsync(Guid person)
+        {
+            var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Get.Url("/api/admin/tools"); });
+            return JsonDocument.Parse(await r.ReadAsTextAsync()).RootElement.EnumerateArray().ToList();
+        }
+        static string? NoteOf(List<JsonElement> rows, string tool) =>
+            rows.Single(t => t.GetProperty("name").GetString() == tool).GetProperty("note").GetString();
+
+        // Before the org has a setting, web_search says how to turn it on (and the field is there, empty, on the others).
+        NoteOf(await ListAsync(setup.PersonId), SearchSetting.ToolName).ShouldBe(AdminToolsEndpoint.SearchNotSetUp);
 
         await f.Host.Scenario(s =>
         {
@@ -71,6 +80,9 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
             s.Put.Json(new { kind = "searxng", url = "http://searxng:8080" }).ToUrl("/api/admin/search");
             s.StatusCodeShouldBe(204);
         });
-        (await ListAsync()).ShouldAllBe(t => t.GetProperty("note").ValueKind == JsonValueKind.Null);
+
+        // Once this org has saved its setting, no tool has a note, and another org's admin still has the hint.
+        (await ListAsync(setup.PersonId)).ShouldAllBe(t => t.GetProperty("note").ValueKind == JsonValueKind.Null);
+        NoteOf(await ListAsync(otherAdmin), SearchSetting.ToolName).ShouldBe(AdminToolsEndpoint.SearchNotSetUp);
     }
 }
