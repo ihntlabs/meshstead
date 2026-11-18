@@ -407,7 +407,7 @@ A card shows exactly what will be stored. Once he approves it, the job runs on t
 ## Deferred
 
 - **S2:**
-  - a job's yolo mode, with a passkey step-up;
+  - a job's yolo mode, with a passkey step-up (**Proposed 2026-11-18, owner to confirm:** drop the passkey under "ask and done" (HA-first plan, question 3); until then this stands);
   - `OnCard = skip` ("if it needs me and I'm not there"). S1's done-when jobs raise no cards, and S2's yolo defines which cards it doesn't cover;
   - Telegram, quiet hours and `Notify`;
   - the "waiting for you since" pill;

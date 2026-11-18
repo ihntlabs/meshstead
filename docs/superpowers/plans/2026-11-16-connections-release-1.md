@@ -15,6 +15,12 @@ narrow interface whose HTTP client the core has already bound to the recorded ho
 use the existing approval card and standing rules; the one change there is that an approved call must still match the
 card's standing key in every mode (Ruling 12).
 
+**Revision 2 (2026-11-18): Home Assistant first (Jeff, 2026-11-17).** Tasks 1, 2a, 2b's seam, 3, 4, 5 and 6 are executed by
+`docs/superpowers/plans/2026-11-18-connections-ha-first.md` with its deltas, which win where they differ (origins in place of
+hosts, an address field on the secret card, internal destinations, the owner's own job runs). 2b's Fastmail half, Task 7 and
+Task 8 follow as that plan's Milestone F. Rulings 3, 5 and 6, the contract table, the idiom line and the "Verified" row on
+`InitiatedBy` are amended below; the rest of this plan stands.
+
 **Tech Stack:** .NET 10, WolverineFx 6.64 + Marten 9.59, Wolverine.HTTP, `System.Security.Cryptography.AesGcm`,
 `HttpClient` + `System.Text.Json` (JMAP needs no mail library), xunit.v3 + Shouldly + Alba + Testcontainers, Vue 3 +
 Vitest. **No new NuGet or npm package.**
@@ -50,7 +56,7 @@ Review: `.superpowers/plan-review-1.md` in this worktree. Owner rulings on the f
 
 ## Owner decisions this plan carries (2026-11-15/16)
 
-- Fastmail first; keep `Connection` provider-agnostic. **Email is a plugin by design**: the core does not know what
+- ~~Fastmail first~~ **Home Assistant first, then Fastmail (Jeff, 2026-11-17; revision 2)**; keep `Connection` provider-agnostic. **Email is a plugin by design**: the core does not know what
   IMAP, SMTP or JMAP is. The plugin is referenced statically; no loader, manifest, versioning or plugin settings page
   (roadmap 0.3, built when a second plugin needs it).
 - Six floors (spec §4). The permission model is the existing approval card. Few concepts, no dials.
@@ -78,18 +84,23 @@ Review: `.superpowers/plan-review-1.md` in this worktree. Owner rulings on the f
 3. **Owner ruling: every mail tool and the secret card work only in the speaker's private chat** (turn audience exactly
    `{speaker}`), sends included, so the send card and the secret card are never shown to anyone else (card audience is
    the turn's audience, `ApprovalHandlers.cs:476`). Enforced in `IConnectionAccess` (Task 3) and in `ask_for_secret`
-   before any card (Task 4).
+   before any card (Task 4). **Revision 2:** a turn initiated by the speaker's own job (built only in their private room, with
+   them as its whole audience, `TurnContextBuilder.cs:43-49`) counts as their private chat for the connection tools;
+   `ask_for_secret` still needs a person's turn.
 4. **The tool never chooses the account.** `IConnectionAccess.ForSpeakerAsync(kind)` takes no person, id or context:
    the core binds it to the call's own `TurnContext` (rebuilt from the authenticated `ExecuteTool`,
    `ExecuteToolHandler.cs:81`), so a plugin cannot ask for someone else's connection. One connection per (person, kind).
 5. **Associated data binds the sealed payload to its connection** (archived core §1, N-8): org, owner, connection id,
-   kind, account and the hosts recorded at connect time, fixed-width binary, supplied from the `Connection` the caller
+   kind, account and the ~~hosts~~ **origins (scheme, host, port; revision 2)** recorded at connect time, fixed-width binary, supplied from the `Connection` the caller
    resolved, never from the blob. The wrapped data key carries no associated data: moving it alone gives the wrong data
    key, moving the whole blob hits the payload's binding. A repointed `SecretBlobId`, an edited host list or account
    reads as "can't be read".
-6. **The credential reaches only the hosts recorded at connect time**, over `https` on 443, through `GuardedConnector`
+6. ~~**The credential reaches only the hosts recorded at connect time**, over `https` on 443, through `GuardedConnector`
    (public addresses only, rebinding-safe), no redirects, no cookies, default certificate validation, at most 5 MB per
-   response. No TLS or port field in the contract: release 1 has one transport.
+   response. No TLS or port field in the contract: release 1 has one transport.~~ **Revision 2: the credential reaches only a
+   recorded origin**: a public host over `https`, or an internal destination (an admin-listed exact host and port, with the
+   addresses pinned when it was allowed) over `http` or `https`; through `GuardedConnector` and its floor; no redirects, no
+   cookies, no connection reuse, default certificate validation, at most 5 MB per response. One transport still.
 7. **The key file (owner: accepted).** 32 random bytes in `/etc/meshstead/keys/kek` on the host; the directory (0700)
    and the file (0400) both owned by the core container's uid; bind-mounted read-only at `/run/meshstead-keys`. Never in
    `/data`, `deploy/.env` or the backup directory. `deploy/keys.sh init` makes them, prints the recovery key once (the key
@@ -139,12 +150,14 @@ Review: `.superpowers/plan-review-1.md` in this worktree. Owner rulings on the f
 | `string SecretLabel` (`"API token"`) | The masked field's label (server-rendered part of the card). |
 | `string SecretHelp` | One line saying where to make it; server-rendered, so the agent can't rewrite it. |
 | `string? HelpUrl` | The provider's own help page, shown as a link beside `SecretHelp` (menu paths change; the page is the authority). |
-| `IReadOnlyList<string> Hosts` (`["api.fastmail.com"]`) | The only hosts the credential may reach. Copied onto the `Connection` at connect time and bound into its associated data. |
+| `IReadOnlyList<string> Hosts` (`["api.fastmail.com"]`) | The only hosts the credential may reach. Copied onto the `Connection` at connect time and bound into its associated data. **Revision 2:** recorded as origins (`https://api.fastmail.com:443`); empty for an address kind. |
+| `string? AddressLabel`, `string? AddressHelp` (**revision 2**) | Null on both: a catalog kind (`Hosts`). Set on both: the card asks the person for the address (Home Assistant), recorded as the connection's one origin. |
+| `IReadOnlyList<ConnectionSetting> Settings` (**revision 2**) | Plain lists the owner edits on My connections (Home Assistant's entity allow and deny lists); empty for Fastmail. Stored on the `Connection`, not bound into its associated data (no secret; a setting only narrows). `ConnectionUse` carries them to the plugin. |
 | `ConnectionAuth Auth` (`enum { Bearer }`) | The core, not the plugin, attaches the secret, so it must know how. |
 | `Task<ConnectionCheck> CheckAsync(HttpClient http, CancellationToken ct)` | The validate step, run against the *candidate* before anything is stored; returns the account to show or the `Problem` sentence. |
 | `sealed record ConnectionCheck(string? Account, string? Problem)` | Exactly one is set. |
 | `interface IConnectionAccess { Task<ConnectionUse> ForSpeakerAsync(string kind, CancellationToken ct); }` | The only way a tool reaches a connection: the call's own speaker, this kind. Resolved from the call's `services`. |
-| `sealed class ConnectionUse : IDisposable { HttpClient? Http; string? Account; string? Refusal; }` | `Http` is bound to the recorded hosts and signs each request; `Account` is for the From line and the card; `Refusal` is the fixed sentence for the model. Disposing drops the secret. |
+| `sealed class ConnectionUse : IDisposable { HttpClient? Http; string? Account; string? Refusal; }` | `Http` is bound to the recorded ~~hosts~~ origins (revision 2; with `BaseAddress` for an address kind) and signs each request; `Account` is for the From line and the card; `Refusal` is the fixed sentence for the model. Disposing drops the secret. |
 | `src/Meshstead.Abstractions/Plugins/IMeshsteadPlugin.cs`: `string Id; IReadOnlyList<Type> Tools; IReadOnlyList<Type> ConnectionKinds` | Ruling 11. |
 
 Tools are the existing `ITool` (`ToolContracts.cs:104-115`): no tool-provider interface is added. **The core does not
@@ -186,7 +199,8 @@ plugin tool validates its own arguments in code.
 - **Codegen after every signature change:** `rm -rf src/Meshstead.Web/Internal/Generated && (cd src/Meshstead.Web &&
   dotnet run -- codegen write)` → exit 0; read the generated file of each touched chain.
 - **Endpoints follow the idiom template** (`docs/superpowers/plans/2026-11-13-wolverine-idiom-cleanup.md`, Global
-  Constraints and Template notes): `LoadAsync` first, returning `IResult` first, never null; `[NotBody]` on loaded
+  Constraints and Template notes), **as superseded by the idiom gate** (`.superpowers/briefs/idiom-gate.md`, revision 2):
+  refusals as `ProblemDetails` from `LoadAsync`/`Validate`, no `IResult` (~~`LoadAsync` first, returning `IResult` first, never null~~); `[NotBody]` on loaded
   parameters; no read before the gate decides; writes returned as `IMartenOp`; one endpoint per file (`LayoutTests`);
   every new route gets a row in `Api/WireSurfaceTests` and `Architecture/EndpointAuthorizationTests`. Exception: the
   secret route reads its body raw (Task 4) and takes `HttpRequest`.
@@ -225,7 +239,7 @@ plugin tool validates its own arguments in code.
     `Agents will no longer be able to use it. To stop the token working at {DisplayName} too, delete it in {DisplayName}'s settings.`
     and `Mail you chose to always allow from this account is allowed again if you connect the same account later.`
   - Mail tool copy: Tasks 7 and 8.
-- **Implementer routing.** Tasks 1, 3 and 4 **[Opus]** (crypto, the guard, the card route and Ruling 12); 2a, 2b, 6, 7,
+- **Implementer routing** (revision 2: the HA-first plan's routing table governs Tasks 1-6). Tasks 1, 3 and 4 **[Opus]** (crypto, the guard, the card route and Ruling 12); 2a, 2b, 6, 7,
   8 **[Sonnet, thinking high]**; 5 **[Sonnet]**. **Every task gets an Opus review that re-runs its named mutations**;
   Tasks 1, 3, 4, 6 and 8 the deepest (Task 8 holds floor 4). Every brief says: "If this brief disagrees with the code, or
   a test it asks for could not fail on its bug, stop and report; don't work around it."
@@ -265,7 +279,7 @@ plugin tool validates its own arguments in code.
 | Telemetry: Wolverine, Marten and ASP.NET spans; request path/query/user agent dropped; exceptions as type only; outgoing HTTP not traced. | `Telemetry.cs:36-60,91-96`, `Program.cs:265-271` |
 | Test hooks: a span recorder in the host's tracer provider, captured logs, a whole-table scan helper. | `TelemetryRecorders.cs:14`, `MeshsteadFixture.cs:48,56,126`, `LifecycleLeakTests.cs:101-124` |
 | Module reference rules are a theory over csproj files; Abstractions must stay package-free "so plugins reference only it". | `LayoutTests.cs:35-51,70-75` |
-| `TurnContext.InitiatedBy` is hard-coded `[Person, speaker]`; only people start turns. | `TurnContext.cs:11-20`, `TurnContextBuilder.cs:35` |
+| ~~`TurnContext.InitiatedBy` is hard-coded `[Person, speaker]`; only people start turns.~~ **Stale (revision 2):** `InitiatedBy` is `[Person]` or `[Job]` on 2d1d174. | `TurnContext.cs:3`, `TurnContextBuilder.cs:43-46` |
 | No paste check exists. | `PostMessage.cs:27-30`; `KeyShapes` used only in `WebFetchTool.cs` and `HtmlText.cs` |
 
 ---
@@ -273,7 +287,8 @@ plugin tool validates its own arguments in code.
 ## What is NOT in release 1 (one line each)
 
 - A card for someone other than the asker (Amanda's ham) — spec §2 item 6, release 2.
-- Job turns and `schedule_followup`; a real `InitiatedBy` — §2 item 7, M2.
+- ~~Job turns and `schedule_followup`; a real `InitiatedBy` — §2 item 7, M2.~~ **Revision 2:** an owner's own job turn may use
+  connections for tools that ask nothing or are covered (HA-first plan); `schedule_followup` stays later.
 - Google OAuth, Gmail, Calendar — §2 item 8; Decisions (spike S1 when release 2 is planned).
 - IMAP/SMTP providers (iCloud, Outlook, Gmail app password) — §2.4 lists them; they need contract item 1 above.
 - The agent's own inbox and inbound sender authentication (floor 6) — §2 item 9, "Later".
@@ -289,8 +304,8 @@ plugin tool validates its own arguments in code.
 - Adding a connection from My connections (only the chat card) — §2.2 "the only new card".
 - Mail organisation (move, flags, folders, filters), forward, attachments, unsubscribe, identity choice, default Cc, the
   inbox check job — "Hermes operations" below.
-- Customer-service inbox, a person's own model key, password-manager import, Microsoft, LAN mail servers, Telegram paste
-  handling — §6 intent notes.
+- Customer-service inbox, a person's own model key, password-manager import, Microsoft, Telegram paste handling — §6
+  intent notes. LAN mail servers: possible through internal destinations (revision 2), no separate design.
 
 ## The owner's Hermes mail operations: release 1 or later
 
@@ -666,7 +681,7 @@ backup and rollback routine (`.superpowers/deploy-preview.sh`, then `docker comp
   - `POST /api/threads/{threadId}/approvals/{turnId}/{callId}/secret`, body `{"value":"…"}` as `application/json`, read raw
     from `HttpRequest` (at most 8 KB, `JsonDocument`, exactly one property `value`, a string; anything else 400
     `That's too short or too long to be a {SecretLabel}.`, never a parser message). Order: (1) `Origin` equals
-    `PublicUrl`'s origin **and** `X-Meshstead-Request: 1`, else empty 403, nothing read; (2) caller, member of the thread
+    `PublicUrl`'s origin **and** `X-Meshstead-Request: 1`, else ~~empty 403~~ a 403 `ProblemDetails` with no title (revision 2, the idiom gate), nothing read; (2) caller, member of the thread
     (`MemberThreadAsync`), else 404; (3) no key → 503; (4) the card from `thread.PendingApprovals` (as `ListApprovals.cs:27-29`)
     for (turn, call): absent, its tool not `ask_for_secret`, or `ApprovalAuthority.For(caller, card, room, org).Approve`
     false → 404; expired → 409; (5) length 20..4096 (`SecretForms.ContentMinLength`); (6) `kind.CheckAsync(ConnectionAccess.SignedClient(candidate, kind.Hosts, transport))`,
@@ -702,7 +717,7 @@ backup and rollback routine (`.superpowers/deploy-preview.sh`, then `docker comp
   ordinary chat message (one with no key shape) is found (≥ 2 rows).
 - [ ] **Step 2: Run** → FAIL.
 - [ ] **Step 3: Implement.** `SubmitSecret` is one endpoint file; its `LoadAsync` does (1)–(4) and returns
-  `(IResult, SecretSubmitAsk)`; the endpoint method writes through `ConnectionStore` (a store write, as tools' are), then
+  ~~`(IResult, SecretSubmitAsk)`~~ `(ProblemDetails, SecretSubmitAsk)` (revision 2, the idiom gate: refusals are `ProblemDetails` with their status, no `IResult`); the endpoint method writes through `ConnectionStore` (a store write, as tools' are), then
   calls `DecideAsync`.
 - [ ] **Step 4: Run** → PASS. **Mutations:** a `StandingKey` on the need → `asking_parks_…` red; drop the audience check
   → the shared-room row red; remove `ask_for_secret` from `AlwaysOffered` → `…offered_to_every_agent` red; make it

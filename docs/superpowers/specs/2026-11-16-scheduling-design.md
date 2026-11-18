@@ -49,7 +49,7 @@ One Marten document, with optimistic concurrency and indexes on `Owner` and `(St
 | `Schedule`, `TimeZone` | `Once(at)` or `Cron(expr)`; the zone is the owner's at creation, stored |
 | `Instruction` | What the agent does each run, as confirmed on the card. Null: the job posts the script's output, no model |
 | `Check` | Optional: `{ Fetch: up to 3 URLs, Script: text up to 8,000 characters }`, exactly as in the approved call (§5) |
-| `OnCard`; `Approvals`, `YoloSince` | `wait` (default) or `skip` (§7C). **S2:** `ask` or `yolo`, set on the Jobs page with a step-up |
+| `OnCard`; `Approvals`, `YoloSince` | `wait` (default) or `skip` (§7C). **S2:** `ask` or `yolo`, set on the Jobs page with a step-up (**Proposed 2026-11-18, owner to confirm:** drop the passkey under "ask and done" (HA-first plan, question 3); until then this stands) |
 | `ThreadId` | The owner's "Briefs & alerts" chat with that agent, created on first run |
 | `State` | `on`, `paused` (by whom, why), or `done` (a finished one-shot, deleted after 7 days) |
 | `NextRunAt` | UTC, computed by code only |
@@ -223,7 +223,7 @@ the rules and floors are in `2026-11-16-approval-modes-design.md`. Job-specific 
   can do, tools gained later included. `job_manage` has no mode argument. A yolo badge shows on the page and posts.
 - **Read live from the `Job` at each call**, unlike the speaker. A paused or deleted job reads Ask; an update to its
   instruction, check or agent returns it to Ask. **Decided (Jeff, 2026-11-16):** jobs keep the step-up, and tools
-  the agent gains later are covered (the page shows the current tool list; approval modes §5).
+  the agent gains later are covered (**Proposed 2026-11-18, owner to confirm:** drop the passkey under "ask and done" (HA-first plan, question 3); until then this stands.) (the page shows the current tool list; approval modes §5).
 - **A floor card stops the job** until answered (§4): the Jobs page shows "waiting for you since 02:10", the card's
   `RequestedAt` from the thread's pending approvals. Built first thing in S2; S1's done-when jobs need no writes.
 
