@@ -28,16 +28,11 @@ namespace Meshstead.Web.Tests.Seal;
 /// socket, the core's real <see cref="EgressListener"/> serving the test host's own <see cref="EgressWindows"/> (the windows a command's
 /// <c>CommandRun</c> opens) under the policy the host reads from the stored org, the host's floor, a strict resolver that knows one name
 /// (<see cref="IndexHost"/>, a public test address), and a dial that turns that address into a loopback HTTPS package index under a test CA
-/// (<see cref="TestIndex"/>). The workspace trusts the CA only through the file a command writes. Behind the network rows' switch,
-/// MESHSTEAD_TEST_NETWORK=1; with it off, nothing here starts.
+/// (<see cref="TestIndex"/>). The workspace trusts the CA only through the file a command writes. Like
+/// <c>SandboxEndToEndTests</c>, the rows need rootless Podman and fail without it; nothing here reaches the internet.
 /// </summary>
 public sealed class WorkspaceNetwork : IAsyncLifetime
 {
-    public static bool On => Environment.GetEnvironmentVariable("MESHSTEAD_TEST_NETWORK") == "1";
-
-    public const string SkipReason =
-        "Behind the network rows' switch; set MESHSTEAD_TEST_NETWORK=1. See the README, \"For contributors\".";
-
     /// <summary>The one name the resolver answers, and the name in the index's certificate.</summary>
     public const string IndexHost = "pypi.test";
 
@@ -55,7 +50,6 @@ public sealed class WorkspaceNetwork : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        if (!On) return;
         Index = await TestIndex.StartAsync();
         _core.Start();
         _ = AcceptAsync();
@@ -67,6 +61,7 @@ public sealed class WorkspaceNetwork : IAsyncLifetime
     /// The gate, over <paramref name="host"/>'s own windows, policy and floor: what <c>ToolsServices</c> registers when the host has a sandbox
     /// URL and an egress token, with the test's resolver and dial, and the sandbox service at <c>127.0.0.1</c> as its one peer.
     /// </summary>
+    // The hosted wiring this skips (the IPAddress.Any bind, Egress:Port, the peers, the shared windows) is pinned by EgressGateWiringTests.
     public void Serve(IServiceProvider host) => _listener ??= new EgressListener(
         host.GetRequiredService<EgressWindows>(),
         new EgressPeers(IPAddress.Loopback.ToString(), (_, _) => throw new InvalidOperationException("a literal is never looked up"), TimeProvider.System),
@@ -276,7 +271,6 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
     public async ValueTask InitializeAsync()
     {
         await f.ResetAsync();
-        if (!WorkspaceNetwork.On) return;
         f.Sandbox.Use(net.Sandbox.Client);
         net.Serve(f.Host.Services);
         net.Index.ResetSlow();
@@ -300,7 +294,7 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
     /// </summary>
     private const string Download = "download -d /workspace/dl " + FromIndex;
 
-    [Fact(Skip = WorkspaceNetwork.SkipReason, SkipUnless = nameof(WorkspaceNetwork.On), SkipType = typeof(WorkspaceNetwork))]
+    [Fact]
     public async Task a_private_workspace_can_pip_install_through_the_guard()
     {
         var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
@@ -339,7 +333,7 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
         net.Dialled.ShouldAllBe(e => e.Equals(new IPEndPoint(WorkspaceNetwork.Public, 443)));
     }
 
-    [Fact(Skip = WorkspaceNetwork.SkipReason, SkipUnless = nameof(WorkspaceNetwork.On), SkipType = typeof(WorkspaceNetwork))]
+    [Fact]
     public async Task a_shared_rooms_workspace_installs_into_a_venv_through_the_guard_without_sudo()
     {
         var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
@@ -358,8 +352,8 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
         var sudo = await RunAsync(fam.Jeff, fam.GThread, "sudo -n true 2>/dev/null; echo \"sudo exit $?\"; id -u", mention: true);
         Parts(sudo).Output.ShouldBe("sudo exit 1\n10001", sudo.Content);
 
-        // The floor holds for the room too: an address on the local network or a special one (the cloud metadata address) is refused by
-        // the gate before anything is dialled.
+        // The gate refuses an address on the local network or a special one (the cloud metadata address) for the room too, before
+        // anything is dialled.
         var metadata = await RunAsync(fam.Jeff, fam.GThread, "curl -sS --max-time 20 -o /dev/null https://169.254.169.254/latest/meta-data/", mention: true);
         var (metaExit, metaLine, _) = Parts(metadata);
         metaExit.ShouldNotBe("exit 0", metadata.Content);
@@ -382,14 +376,14 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
     /// <c>[::1]</c> would go to the proxy and be refused. curl given <c>localhost</c> skips the proxy by the name, whichever address it then
     /// connects to.) The first command waits for its own server to answer before it ends, as an agent would.
     /// </summary>
-    [Fact(Skip = WorkspaceNetwork.SkipReason, SkipUnless = nameof(WorkspaceNetwork.On), SkipType = typeof(WorkspaceNetwork))]
+    [Fact]
     public async Task a_dev_server_started_in_one_command_answers_in_the_next()
     {
         var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
         var started = await RunAsync(fam.Jeff, fam.PJThread,
             "mkdir -p site && echo 'hello from the dev server' > site/index.html && cd site"
             + " && (python3 -m http.server 8000 </dev/null >/dev/null 2>&1 &)"
-            + " && for i in $(seq 100); do curl -s -o /dev/null localhost:8000 && break; sleep 0.1; done; echo started");
+            + " && for i in $(seq 100); do curl -s -o /dev/null localhost:8000 && { echo started; break; }; sleep 0.1; done");
         started.Content.ShouldBe("exit 0\nNetwork: no connections.\nstarted");
 
         var answered = await RunAsync(fam.Jeff, fam.PJThread, "curl -s localhost:8000");
