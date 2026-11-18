@@ -52,7 +52,7 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     private const string DevSettings =
         "{\n  \"ConnectionStrings\": { \"Default\": \"Host=localhost;Database=app;Username=app;Password=app\" },\n"
-        + "  \"Jwt\": { \"Key\": \"dev-only-jwt-signing-key-32chars\" },\n  \"Smtp\": { \"Host\": \"localhost\", \"Port\": 1025, \"Password\": \"mailhog\" }\n}";
+        + "  \"Jwt\": { \"Key\": \"dev-only-jwt-signing-key-32chars\", \"Secret\": \"dev-only-secret-change-me-please\" },\n  \"Smtp\": { \"Host\": \"localhost\", \"Port\": 1025, \"Password\": \"mailhog\" }\n}";
 
     private const string DevCompose = "services:\n  db:\n    image: postgres\n    environment:\n      POSTGRES_PASSWORD: example";
 
