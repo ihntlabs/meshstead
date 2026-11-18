@@ -486,8 +486,8 @@ keep today's expectations):
   `lo`); write `/run/meshstead` (`EROFS`, after E1-6); write `memory.max` and `pids.max` (refused; control: the files are
   owned by container root, so the read-only mount is what refuses); append to `/etc/hosts` (`EROFS`; control: a container made
   without the binds lets root write it; the spike showed the `hosts` bind holds, `umount` and remount refused); append to
-  `/etc/hostname` (`EROFS`, same control: **not yet proven**, R3: if the read-only bind cannot be made to hold, this row becomes
-  one that pins the accepted residual, and the release checklist carries it); `/proc/1/root` shows only the container's own root.
+  `/etc/hostname` (`EROFS`, same control; **proved by W2**, R3) and `/run/.containerenv` (the same, added by W2's review); `/proc/1/root`
+  shows only the container's own root (not built: see W2's as-built notes).
 - **(S)** `a_timed_out_sudo_command_and_its_root_children_are_ended` (`sudo sh -c 'sleep 600 & sleep 600'` with a 2 s budget:
   nothing of it left afterwards). Mutation: the killer as 10001 → red.
 - **(S)** `an_abandoned_command_with_agent_and_root_members_is_ended` (R4: the immediate path, a group holding a 10001 member and a
@@ -810,6 +810,16 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
     runc 1.4.0, the spike's limits stated. **The `resolv.conf` bind is deleted** (coordinator ruling, 2026-11-18, from the spike), and
     the pip and npm config-file route (R6) is accepted by the coordinator, amended by the W1 probes (npm's file is `/usr/local/etc/npmrc`; pip needs the
     agent-owned system folders because of `PYTHONNOUSERSITE=1`; the image `PATH` has the system folders first); `p-` has exactly five mounts once E1-6 lands (four before it: the volume and the three fixed files).
+14. **A live tunnel is not cut when a narrower command opens in the same workspace** (Decided, coordinator, 2026-11-18, from the E1-3
+    deep review's (3a)). A `p-` workspace serving a shared-room command (an audience of one) while a private chat's tunnel is open keeps
+    that tunnel; only new connections are refused (the AND of the windows). Never closed in milestone 1: the workspace's files already
+    carry data between a person's chats, so a cut would buy nothing over that channel, would kill the owner's own download, and would need
+    new copy. What is closed: a tunnel never outlives the commands it was decided under (E1-3, review finding 1). Revisit only if rooms
+    that share a key with private chats get network.
+15. **The held secrets are read once per command window, with the policy** (Decided, coordinator, 2026-11-18, from the E1-3 deep review's
+    (3b)). A refusal then costs no database read. A secret saved while a command runs is checked from the next window opened anywhere; the
+    residue is at most one log line and one Network line for that command, and a command that already holds the secret could send it in a
+    TLS body anyway. A fresh read per allowed connection is not added.
 
 ## Release checklist (not milestone 1; each must be true before a public release)
 

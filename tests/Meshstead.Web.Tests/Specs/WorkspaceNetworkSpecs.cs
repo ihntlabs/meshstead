@@ -4,6 +4,9 @@ using Bobcat.Xunit;
 using Marten;
 using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools;
 using Npgsql;
 using Wolverine.Tracking;
 
@@ -12,8 +15,8 @@ namespace Meshstead.Web.Tests.Specs;
 /// <summary>
 /// The org's switch for workspace network, through the real endpoints and the real store: on until an admin turns it off (an org stored
 /// before the switch existed included), turned off or on by an admin only, one audit row for a change and none for no change, and a turn-off
-/// that is sent for the org in the commit that stores it. What a cut does to a window and its connections is <c>EgressWindows</c>' own
-/// tests' (E1-3); until its bodies exist, the cut spec claims the message the handler is given. The other rules of the switch are in <see cref="Api.WorkspaceNetworkTests"/> and <see cref="Api.AdminSandboxTests"/>.
+/// that cuts the org's open connections through the real windows (<see cref="EgressWindows"/>, the host's own) and refuses the next one. The
+/// other rules of the switch are in <see cref="Api.WorkspaceNetworkTests"/> and <see cref="Api.AdminSandboxTests"/>.
 /// </summary>
 [BobcatFeature("The org's workspace network")]
 public class WorkspaceNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
@@ -22,7 +25,11 @@ public class WorkspaceNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     private Guid _org;
     private Guid _member;
     private Guid _otherOrg;
+    private Guid _otherAdmin;
     private DateTimeOffset _before;
+    private readonly List<IDisposable> _open = [];
+    private EgressWindow? _running;
+    private EgressConnection? _tunnel, _dialling, _theirTunnel;
 
     // ---------------------------------------------------------------- Default: on
 
@@ -53,28 +60,48 @@ public class WorkspaceNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     // ---------------------------------------------------------------- Turning it off cuts
 
     /// <summary>
-    /// Floor: turning workspace network off stores it and sends one cut for the admin's org, in the commit that stores it (the message
-    /// is handled by the cut handler, which asks the windows to cut that org), and none for another org: another org with its own admin
-    /// keeps its network. Claimed from the act's own handled messages, so a cut made by the endpoint itself before the commit, with no
-    /// message, is not one. E1-3 upgrades this to real windows: the plan's "and refuses the next connection".
+    /// Floor: turning workspace network off stores it and sends one cut for the admin's org, in the commit that stores it, and the cut
+    /// handler cuts that org's connections through the host's real windows: a tunnel open in the admin's private chat (one that a command
+    /// which has since ended counted too, and which the command still running counts), and one still dialling. The next connection of the
+    /// command still running is refused as off. Another org with its own admin keeps its network, its tunnel and its next connection. The
+    /// cuts are claimed from the act's own handled messages, so a cut made by the endpoint itself before the commit, with no message, is not
+    /// one.
     /// </summary>
     [BobcatSpec]
-    public async Task turning_workspace_network_off_sends_one_cut_for_the_org_in_the_commit_and_none_for_another()
+    public async Task turning_workspace_network_off_cuts_the_orgs_connections_and_refuses_the_next_and_leaves_another_org_alone()
     {
-        // Given an org whose workspace network is on
-        await AnOrgWithAnAdmin();
-        // And another org, with an admin of its own, whose workspace network is on
-        await AnotherOrgWithWorkspaceNetworkOn();
+        try
+        {
+            // Given an org whose workspace network is on
+            await AnOrgWithAnAdmin();
+            // And a command running in the admin's private chat, with a tunnel open that a command which has since ended counted too
+            await ACommandInTheAdminsPrivateChatHasATunnelOpen();
+            // And a connection of that workspace still dialling
+            AConnectionOfTheAdminsWorkspaceIsDialling();
+            // And another org, with an admin of its own, whose workspace network is on
+            await AnotherOrgWithWorkspaceNetworkOn();
+            // And a command of the other admin's workspace has a tunnel open
+            await TheOtherAdminsCommandHasATunnelOpen();
 
-        // When the admin turns workspace network off
-        await TheAdminTurnsWorkspaceNetworkTo(on: false, answers: 204);
+            // When the admin turns workspace network off
+            await TheAdminTurnsWorkspaceNetworkTo(on: false, answers: 204);
 
-        // Then the org's workspace network is off
-        await TheOrgsWorkspaceNetworkIs(_org, on: false);
-        // And one cut was handled for the org, and none for another org
-        TheCutsHandledWereTheOrgsOnly();
-        // And the other org still has workspace network
-        await TheOrgsWorkspaceNetworkIs(_otherOrg, on: true);
+            // Then the org's workspace network is off
+            await TheOrgsWorkspaceNetworkIs(_org, on: false);
+            // And one cut was handled for the org, and none for another org
+            TheCutsHandledWereTheOrgsOnly();
+            // And the org's tunnel and its dialling connection were cut as turned off
+            TheOrgsConnectionsWereCut();
+            // And the next connection of the command still running is refused: workspace network is off
+            TheNextConnectionOfTheRunningCommandIsRefusedAsOff();
+            // And the other org still has workspace network, its tunnel and its next connection
+            await TheOrgsWorkspaceNetworkIs(_otherOrg, on: true);
+            TheOtherOrgsTunnelIsOpenAndItsNextConnectionIsLetThrough();
+        }
+        finally
+        {
+            foreach (var open in _open) open.Dispose();
+        }
     }
 
     // ---------------------------------------------------------------- The audit
@@ -155,8 +182,89 @@ public class WorkspaceNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         _otherOrg = Guid.NewGuid();
         await using var session = F.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
         session.Insert(new Organization { Id = _otherOrg, Name = "Other org" });
-        session.Insert(new Person { Id = Guid.NewGuid(), OrgId = _otherOrg, DisplayName = "Other admin", Role = OrgRole.Admin, HasLogin = true });
+        _otherAdmin = Guid.NewGuid();
+        session.Insert(new Person { Id = _otherAdmin, OrgId = _otherOrg, DisplayName = "Other admin", Role = OrgRole.Admin, HasLogin = true });
         await session.SaveChangesAsync();
+    }
+
+    [Given("a command running in the admin's private chat, with a tunnel open that a command which has since ended counted too")]
+    public async Task ACommandInTheAdminsPrivateChatHasATunnelOpen()
+    {
+        var key = WorkspaceKey.ForPerson(_admin, "helper");
+        var room = await PrivateChatAsync(_org, _admin);
+        var ended = Keep(await Windows.OpenAsync(key, new OrgId(_org), room, default));
+        _running = Keep(await Windows.OpenAsync(key, new OrgId(_org), room, default));
+        _tunnel = OpenedIn(key);
+        ended.Dispose();
+        Claim(!_tunnel.Cut.IsCancellationRequested, "the tunnel is still open while the second command runs");
+    }
+
+    [Given("a connection of the admin's workspace still dialling")]
+    public void AConnectionOfTheAdminsWorkspaceIsDialling()
+    {
+        _dialling = Keep(Windows.Register(WorkspaceKey.ForPerson(_admin, "helper")));
+        Claim(_dialling.Admit(EgressKind.Connect, "pypi.test", 443, overRate: false, maxOpen: 64) is null, "the connection was let through to its dial");
+    }
+
+    [Given("a command of the other admin's workspace has a tunnel open")]
+    public async Task TheOtherAdminsCommandHasATunnelOpen()
+    {
+        var key = WorkspaceKey.ForPerson(_otherAdmin, "helper");
+        Keep(await Windows.OpenAsync(key, new OrgId(_otherOrg), await PrivateChatAsync(_otherOrg, _otherAdmin), default));
+        _theirTunnel = OpenedIn(key);
+    }
+
+    [Then("the org's tunnel and its dialling connection were cut as turned off")]
+    public void TheOrgsConnectionsWereCut()
+    {
+        Claim(_tunnel!.Cut.IsCancellationRequested, "the tunnel was cut");
+        ClaimEqual("the tunnel's end", _tunnel.End, EgressEnd.SwitchedOff);
+        Claim(_dialling!.Cut.IsCancellationRequested, "the dialling connection was cut");
+        ClaimEqual("the dialling connection's answer after its dial", Says(_dialling.Open()), "NO Off");
+    }
+
+    [Then("the next connection of the command still running is refused: workspace network is off")]
+    public void TheNextConnectionOfTheRunningCommandIsRefusedAsOff()
+    {
+        Claim(_running!.Policy == EgressPolicy.Off, "the running command's window is off");
+        using var next = Windows.Register(WorkspaceKey.ForPerson(_admin, "helper"));
+        ClaimEqual("the next connection's answer", Says(next.Admit(EgressKind.Connect, "pypi.test", 443, overRate: false, maxOpen: 64)), "NO Off");
+    }
+
+    [Then("the other org's tunnel is open and its next connection is let through")]
+    public void TheOtherOrgsTunnelIsOpenAndItsNextConnectionIsLetThrough()
+    {
+        Claim(!_theirTunnel!.Cut.IsCancellationRequested, "the other org's tunnel is open");
+        using var next = Windows.Register(WorkspaceKey.ForPerson(_otherAdmin, "helper"));
+        ClaimEqual("the other org's next connection", Says(next.Admit(EgressKind.Connect, "pypi.test", 443, overRate: false, maxOpen: 64)), "let through");
+    }
+
+    private EgressWindows Windows => F.Host.Services.GetRequiredService<EgressWindows>();
+
+    private T Keep<T>(T open) where T : IDisposable
+    {
+        _open.Add(open);
+        return open;
+    }
+
+    /// <summary>A connection of <paramref name="key"/> let through, dialled and opened, as the gate's listener does.</summary>
+    private EgressConnection OpenedIn(string key)
+    {
+        var c = Keep(Windows.Register(key));
+        Claim(c.Admit(EgressKind.Connect, "pypi.test", 443, overRate: false, maxOpen: 64) is null && c.Open().Refused is null, "the tunnel was opened");
+        return c;
+    }
+
+    private static string Says(EgressAnswer? answer) => answer is null ? "let through" : System.Text.Encoding.ASCII.GetString(EgressWire.FormatAnswer(answer)).TrimEnd('\n');
+
+    /// <summary>A private chat of <paramref name="person"/> in <paramref name="org"/>, stored as the policy source reads it.</summary>
+    private async Task<RoomId> PrivateChatAsync(Guid org, Guid person)
+    {
+        var room = new Room { Id = Guid.NewGuid(), OrgId = org, Kind = RoomKind.Private, Name = "Private chat", People = [person] };
+        await using var session = F.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
+        session.Store(room);
+        await session.SaveChangesAsync();
+        return new RoomId(room.Id);
     }
 
     /// <summary><c>no field</c> is a stored document with no <c>WorkspaceNetworkOff</c> key at all, as one from before the field was.</summary>
