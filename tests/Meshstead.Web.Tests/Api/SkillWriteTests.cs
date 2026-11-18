@@ -1057,16 +1057,17 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// A job's message other than its speaker's own trigger (scheduling S1, Task 2) is outside content: an output post, a notice, a
-    /// job's message with no part, or a trigger acting for someone else. A later turn whose history holds one has read from outside,
-    /// so a skill it saves waits for its speaker on a card, as one after a web page does (Ruling 32). The speaker's own trigger is
-    /// their instruction and does not.
+    /// job's message with no part, or a trigger acting for someone else. A later turn whose history holds one has read from outside. In
+    /// the speaker's own private chat (where a job posts) a skill it saves is kept with no card (friction slice 2), and its answer tells
+    /// the agent so, to tell the person. The speaker's own trigger is their instruction: the same save after it is kept as any save is.
     /// </summary>
     [Theory]
     [InlineData(JobPart.Output, false)]
     [InlineData(JobPart.Notice, false)]
     [InlineData(null, false)]
     [InlineData(JobPart.Trigger, true)]
-    public async Task a_turn_whose_history_holds_a_job_output_saves_no_skill_without_a_card(JobPart? part, bool actsForSomeoneElse)
+    public async Task a_turn_whose_history_holds_a_job_output_keeps_a_skill_and_says_it_came_after_outside_content(JobPart? part,
+        bool actsForSomeoneElse)
     {
         var w = await f.SkillWorldAsync(provider: "fake", tools: [SkillTools.View, SkillTools.Manage]);
         var job = Guid.NewGuid();
@@ -1082,14 +1083,15 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         var afterOutside = await SaveAfterAsync(part, actsForSomeoneElse ? w.MemberB : w.MemberA, "planted");
-        var card = afterOutside.OfType<ApprovalRequested>().ShouldHaveSingleItem();
-        (card.Tool, card.Owner).ShouldBe((SkillTools.Manage, w.MemberA));
-        (await SkillsAsync()).ShouldBeEmpty();
+        afterOutside.OfType<ApprovalRequested>().ShouldBeEmpty();
+        afterOutside.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("Saved the skill planted. It was kept after outside "
+            + "content in this reply, so tell the person what you saved; they can ask you to change or remove it.");
 
-        // Control: the same save, after the speaker's own trigger instead, is kept with no card.
+        // Control: the same save, after the speaker's own trigger instead, is kept as any save is.
         var afterTrigger = await SaveAfterAsync(JobPart.Trigger, w.MemberA, "kept");
         afterTrigger.OfType<ApprovalRequested>().ShouldBeEmpty();
-        (await SkillsAsync()).ShouldHaveSingleItem().Name.ShouldBe("kept");
+        afterTrigger.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("Saved the skill kept");
+        (await SkillsAsync()).Select(s => s.Name).Order().ShouldBe(["kept", "planted"]);
     }
 
     /// <summary>
