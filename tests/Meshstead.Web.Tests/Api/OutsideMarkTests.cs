@@ -189,16 +189,18 @@ public class OutsideMarkTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// A result too long for the prompt is cut and kept whole as an artifact (<c>SpillAsync</c>). Its answer is final, so it is marked
-    /// before the spill or not at all: most real pages are that long.
+    /// before the spill or not at all: most real pages are that long. Here the tool's definition is what marks it (the result does not
+    /// say so), as for web_fetch and web_search; <see cref="a_write_result_cut_for_length_is_stored_marked"/> covers a result that does.
     /// </summary>
     [Fact]
     public async Task a_result_cut_for_length_still_marks_the_chat()
     {
-        var fam = await f.FamilyAsync(provider: "fake", tools: ["outside_result_tool"]);
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["fake_search"]);
+        f.Tools.FakeSearch.Definition.BringsOutsideContent.ShouldBeTrue("only the tool's definition marks it: the result does not say so");
         f.Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = 10;
         await ShouldBeCleanAsync(fam.GThread);
 
-        f.Model.Script(new FakeStep(Calls: [Calling("c1", "outside_result_tool")]), new FakeStep("done"));
+        f.Model.Script(new FakeStep(Calls: [Calling("c1", "fake_search", """{"query":"x"}""")]), new FakeStep("done"));
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules look it up");
 
         var result = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().Single(c => c.CallId == "c1");

@@ -42,8 +42,8 @@ public static class ExecuteToolHandler
         {
             // Its visibility was decided once, with its artifact's: never worked out again.
             Final final => final.Reply,
-            // Marked as from outside, or not, where its result was (Stamped): an earlier run's answer as it was stored, and every other
-            // answer (given before the tool ran, or for a tool that stopped, timed out, threw or gave nothing) unmarked.
+            // Marked as from outside, or not, where its result was (Stamped): an earlier run's answer as it was stored, a throw with its
+            // tool's mark, and every other answer (given before the tool ran, or for a tool that stopped, timed out or gave nothing) unmarked.
             ToolExecuted done => await FinalAsync(done, cmd, scopes, logger, ct),
             _ => answer,
         };
@@ -54,7 +54,8 @@ public static class ExecuteToolHandler
     /// the tool read: it succeeded and its tool declares outside content (<see cref="ToolDefinition.BringsOutsideContent"/>), or it says
     /// it came from outside (<see cref="ToolResult.FromOutside"/>, a failure carrying a site's own words included). The one definition of
     /// a result from outside. Every other answer is a sentence of this server's own (a refusal, a failure the tool wrote, a timeout) and
-    /// read nothing, so it is never marked: a search that was never sent, or that no service answered, leaves the chat as it was. Stamped
+    /// read nothing, so it is never marked: a search that was never sent, or that no service answered, leaves the chat as it was. A
+    /// tool's exception text is not the server's own sentence, so it keeps its tool's mark (the throw in <see cref="InvokeAsync"/>). Stamped
     /// only inside <see cref="InvokeAsync"/>, on its two returns that have a result, before a write's run stores the answer, so a
     /// redelivery answered from that run carries the mark too.
     /// </summary>
@@ -269,7 +270,8 @@ public static class ExecuteToolHandler
         catch (Exception e)
         {
             logger.LogWarning(e, "Tool {Tool} failed on call {CallId} for turn {TurnId}", def.Name, cmd.Call.CallId, cmd.TurnId);
-            return (Reply(cmd, ToolOutcome.Failed, Cut(e.Message, MaxErrorChars), room), running, false);
+            // Not a sentence of this server's own: it keeps its tool's mark (Stamped).
+            return (Reply(cmd, ToolOutcome.Failed, Cut(e.Message, MaxErrorChars), room) with { Outside = def.BringsOutsideContent }, running, false);
         }
 
         if (result is null)
