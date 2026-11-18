@@ -89,7 +89,7 @@ public static class RoomTestData
         var id = Guid.NewGuid();
         session.Events.Append(threadId, new MessagePosted(
             id, threadId, thread.RoomId, thread.OrgId, AuthorKind.Person, author.ToString(), text,
-            scope ?? $"room:{thread.RoomId}", [.. tags ?? []], [.. sharedWith ?? []], false, DateTimeOffset.UtcNow, null));
+            scope ?? $"room:{thread.RoomId}", [.. tags ?? []], [.. sharedWith ?? []], DateTimeOffset.UtcNow, null));
         await session.SaveChangesAsync();
         return id;
     }

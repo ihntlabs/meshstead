@@ -68,7 +68,6 @@ public sealed record ToolCallCompleted(
     string Scope,
     List<string> Tags,
     List<Guid> SharedWith,
-    bool GuestVisible,
     bool Truncated,
     DateTimeOffset At,
     bool Outside = false) : ITurnStepEvent;
@@ -76,9 +75,8 @@ public sealed record ToolCallCompleted(
 /// <summary>
 /// A tool call needs a person's approval before it runs. <see cref="Owner"/> is the person who asked;
 /// <see cref="Target"/> is the scope, as text, of what the call acts on, found by the tool from its own data.
-/// <see cref="Audience"/> (who the turn spoke to when it asked), <see cref="SourceTags"/> (every tag on what the
-/// turn had read) and <see cref="BuiltWithGuest"/> (whether that audience held a guest) decide who may see the
-/// approval card. An event written before <see cref="BuiltWithGuest"/> existed reads it as false: no guest sees it.
+/// <see cref="Audience"/> (who the turn spoke to when it asked) and <see cref="SourceTags"/> (every tag on what the
+/// turn had read) decide who may see the approval card.
 /// <see cref="SeenUrls"/> is the call's list of addresses the turn had seen (Task 17), kept so that the approved call is sent
 /// with it; an event written before it existed reads it as null.
 /// <see cref="TurnKey"/>, <see cref="StandingKey"/> and <see cref="StandingLabel"/> are what "allow for this turn" and "always
@@ -103,7 +101,6 @@ public sealed record ApprovalRequested(
     string Reason,
     DateTimeOffset ExpiresAt,
     DateTimeOffset At,
-    bool BuiltWithGuest = false,
     List<string>? SeenUrls = null,
     string? TurnKey = null,
     string? StandingKey = null,
@@ -174,7 +171,6 @@ public sealed record ThreadCompacted(
     Guid TurnId,
     string Agent,
     List<Guid> Audience,
-    bool BuiltWithGuest,
     long UpToVersion,
     string Text,
     List<string> SourceTags,
@@ -185,12 +181,8 @@ public sealed record ThreadCompacted(
 /// <summary>
 /// A part a tool result carried into the chat (a file, say), appended straight after its <see cref="ToolCallCompleted"/>.
 /// <see cref="PartId"/> names it; for a file it is the artifact id. <see cref="Summary"/> is what a reader that does not know
-/// the kind or its version draws. <see cref="Scope"/>, <see cref="Tags"/>, <see cref="SharedWith"/> and
-/// <see cref="GuestVisible"/> are the final visibility of the result that carried it: a part is never wider than its result.
-/// <see cref="WrittenWithoutGuest"/> is true when what the part shows came from somewhere written while no guest was there
-/// (a shared room's workspace, say): a guest is then not shown it, unless the org lets guests see such files
-/// (<c>Organization.GuestsSeeEarlierFiles</c>). It narrows the visibility above and never widens it. An event written before
-/// it existed reads it as false.
+/// the kind or its version draws. <see cref="Scope"/>, <see cref="Tags"/> and <see cref="SharedWith"/> are the final
+/// visibility of the result that carried it: a part is never wider than its result.
 /// <para>Versioning under Marten:</para>
 /// <list type="bullet">
 /// <item>The stored name <c>turn_part_added</c> never changes. If this class is ever renamed, it is mapped with
@@ -199,7 +191,8 @@ public sealed record ThreadCompacted(
 /// CLR type, so a kind's schema can change without an upcaster. Payloads are versioned by <see cref="Kind"/> and
 /// <see cref="KindVersion"/>. A version, once shipped, is never edited; a change is a new version, and every version is kept.</item>
 /// <item>The envelope changes only by adding nullable properties with defaults, the way
-/// <see cref="TurnStepDecided.CallsEndBy"/> was added. A breaking change would be
+/// <see cref="TurnStepDecided.CallsEndBy"/> was added, or by removing a property nothing reads (old payloads still carry it;
+/// the serializer ignores it). A breaking change would be
 /// <c>MapEventTypeWithSchemaVersion&lt;TurnPartAddedV2&gt;(2)</c> with an upcaster registered under the explicit stored name.
 /// None is planned.</item>
 /// </list>
@@ -216,9 +209,7 @@ public sealed record TurnPartAdded(
     string Scope,
     List<string> Tags,
     List<Guid> SharedWith,
-    bool GuestVisible,
-    DateTimeOffset At,
-    bool WrittenWithoutGuest = false) : ITurnStepEvent;
+    DateTimeOffset At) : ITurnStepEvent;
 
 /// <summary>
 /// The kinds of part a tool result can carry (<c>TurnPartAdded.Kind</c>), each with the version of its data. A kind's

@@ -36,7 +36,6 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
         var compacted = events.OfType<ThreadCompacted>().ShouldHaveSingleItem();
         events.IndexOf(compacted).ShouldBeLessThan(events.IndexOf(events.OfType<TurnStepDecided>().ShouldHaveSingleItem()));
         compacted.Audience.ShouldBe(new[] { fam.Jeff, fam.Amanda }.Order().ToList());
-        compacted.BuiltWithGuest.ShouldBeFalse();
         compacted.Text.ShouldBe("SUMMARY-ONE");
         var trigger = (await f.MessageAsync(fam.GThread, "@jules what now?")).Version;
         compacted.UpToVersion.ShouldBeLessThan(trigger);
@@ -576,13 +575,13 @@ public static class CompactionTestData
     }
 
     /// <summary>Test-only: appends a summary covering the thread so far, for <paramref name="audience"/>.</summary>
-    public static async Task AppendSummaryAsync(this MeshsteadFixture f, Guid threadId, Guid[] audience, string text, string[] tags, bool builtWithGuest = false)
+    public static async Task AppendSummaryAsync(this MeshsteadFixture f, Guid threadId, Guid[] audience, string text, string[] tags)
     {
         await using var session = f.Host.DocumentStore().LightweightSession();
         var thread = (await session.LoadAsync<ConversationThread>(threadId)).ShouldNotBeNull();
         var version = (await session.Events.FetchStreamStateAsync(threadId)).ShouldNotBeNull().Version;
         session.Events.Append(threadId, new ThreadCompacted(Guid.NewGuid(), threadId, thread.RoomId, thread.OrgId, Guid.NewGuid(), "jules",
-            [.. audience.Order()], builtWithGuest, version, text, [.. tags], null, DateTimeOffset.UtcNow));
+            [.. audience.Order()], version, text, [.. tags], null, DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
     }
 }

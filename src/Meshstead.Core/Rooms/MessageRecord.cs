@@ -14,7 +14,6 @@ public sealed class MessageRecord
     public string Scope { get; set; } = "";
     public List<string> Tags { get; set; } = [];
     public List<Guid> SharedWith { get; set; } = [];
-    public bool GuestVisible { get; set; }
     public DateTimeOffset At { get; set; }
     public Guid? TurnId { get; set; }
     /// <summary>For an agent's reply: the message its turn answered.</summary>
@@ -25,5 +24,5 @@ public sealed class MessageRecord
     public long Version { get; set; }
 
     /// <summary>Who may see this message. A scope that cannot be parsed is visible to nobody.</summary>
-    public Visibility ToVisibility() => RecordVisibility.From(Scope, Tags, SharedWith, GuestVisible);
+    public Visibility ToVisibility() => RecordVisibility.From(Scope, Tags, SharedWith);
 }

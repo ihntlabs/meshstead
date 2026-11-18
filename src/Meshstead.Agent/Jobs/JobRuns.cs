@@ -217,7 +217,7 @@ public static class JobRuns
         object[] posted =
         [
             new MessagePosted(trigger, threadId, place.Id, place.OrgId, AuthorKind.Job, job.Id.ToString(), job.Instruction ?? "",
-                Scope.Room(new RoomId(place.Id)).ToString(), [], [], false, now, null,
+                Scope.Room(new RoomId(place.Id)).ToString(), [], [], now, null,
                 Job: new JobPost(JobPart.Trigger, job.Owner, job.Name, Gated: gated, Fetch: job.Check is { } kept ? [.. kept.Fetch] : null)),
             new TurnQueued(turn, job.Agent, trigger, TurnMode.Required),
         ];

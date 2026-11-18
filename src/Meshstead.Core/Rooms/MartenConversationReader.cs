@@ -28,7 +28,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
 
         // Walk back from the newest candidate, keeping only what the whole audience may see, until
         // we have `last` of them or run out. Candidates the policy rejects (shares to someone else,
-        // tag rules, guests) are why this can still take more than one page.
+        // tag rules) are why this can still take more than one page.
         var visible = new List<MessageRecord>(last);
         long? before = null;
         while (visible.Count < last)
@@ -106,7 +106,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         // for, and what it asked was written from what it read. The turn being decided keeps its own (it is that audience's).
         var withheld = StepWithholding.Apply(steps, s =>
             (s.SourceTags.Count > 0 && !VisibilityPolicy.UsableFor(audience,
-                new Visibility(Scope.Room(room!.Value), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), org))
+                new Visibility(Scope.Room(room!.Value), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares), org))
             || (s.ReadPrivate && s.TurnId != liveTurn?.Value && s.Calls.Any(c => c.State != StepCallState.Done)),
             exempt: s => s.TurnId == liveTurn?.Value);
         return new ConversationContext(messages, withheld, summary);
@@ -114,10 +114,9 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
 
     /// <summary>
     /// The newest summary of the thread (highest <see cref="ThreadSummaryRecord.UpToVersion"/>) this audience may
-    /// use, or null. All three must hold: everyone in the audience was in the summary's audience; everyone may see
-    /// a record of the thread's room carrying the summary's source tags (so a tag rule added later hides it); and, if
-    /// anyone in the audience is a guest today, the summary was built with a guest, because one built among members
-    /// may hold what a guest must not see. A summary of another room is never used.
+    /// use, or null. Both must hold: everyone in the audience was in the summary's audience; and everyone may see
+    /// a record of the thread's room carrying the summary's source tags (so a tag rule added later hides it). A summary
+    /// of another room is never used.
     /// </summary>
     private async Task<ThreadSummaryRecord?> UsableSummaryAsync(ThreadId thread, RoomId room, IReadOnlySet<PersonId> audience, OrgSnapshot org, CancellationToken ct)
     {
@@ -126,13 +125,11 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             .OrderByDescending(s => s.UpToVersion)
             .ToListAsync(ct);
 
-        var guestPresent = audience.Any(p => !org.People.TryGetValue(p, out var role) || role == OrgRole.Guest);
         return candidates.FirstOrDefault(s =>
             s.RoomId == room.Value
             && audience.All(p => s.Audience.Contains(p.Value))
             && VisibilityPolicy.UsableFor(audience,
-                new Visibility(Scope.Room(room), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares, false), org)
-            && (!guestPresent || s.BuiltWithGuest));
+                new Visibility(Scope.Room(room), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares), org));
     }
 
     /// <summary>
@@ -170,7 +167,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 Scope = c.Scope,
                 Tags = [.. c.Tags],
                 SharedWith = [.. c.SharedWith],
-                GuestVisible = c.GuestVisible,
                 Truncated = c.Truncated,
                 // Whether the result came from outside is kept even when its content is withheld, as its tool's name is.
                 Outside = c.Outside,
@@ -182,13 +178,12 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     };
 
     /// <summary>The visibility a call's result carries. A scope that cannot be parsed is visible to nobody, shares included.</summary>
-    private static Visibility CallVisibility(StepCall call) => RecordVisibility.From(call.Scope, call.Tags, call.SharedWith, call.GuestVisible);
+    private static Visibility CallVisibility(StepCall call) => RecordVisibility.From(call.Scope, call.Tags, call.SharedWith);
 
     /// <summary>
     /// A superset of the unshared scopes <see cref="VisibilityPolicy.UsableFor"/> can accept for this
     /// audience: the org, every room the whole audience is in, and the person when the audience is
-    /// one person. Any shared record is also a candidate. Tags, roles and the guest flag only narrow,
-    /// so they are left to the policy. Matching is on the canonical spelling, which the projection stores.
+    /// one person. Any shared record is also a candidate. Tags only narrow, so they are left to the policy. Matching is on the canonical spelling, which the projection stores.
     /// </summary>
     private static string[] CandidateScopes(IReadOnlySet<PersonId> audience, OrgSnapshot org)
     {

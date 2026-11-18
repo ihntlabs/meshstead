@@ -82,10 +82,10 @@ public static class ArtifactTestData
     /// <summary>Test-only: delivers a tool reply carrying exactly <paramref name="parts"/> and waits until everything it set going has finished.</summary>
     public static async Task ReplyWithPartsAsync(this MeshsteadFixture f, Guid thread, Guid turn, string callId, string scope, params PartOutput[] parts) =>
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
-            new ToolExecuted(thread, turn, 1, callId, ToolOutcome.Succeeded, "made it", scope, [], [], false, false, [.. parts]));
+            new ToolExecuted(thread, turn, 1, callId, ToolOutcome.Succeeded, "made it", scope, [], [], false, [.. parts]));
 
     /// <summary>Test-only: delivers a tool reply carrying <paramref name="partIds"/> and waits until everything it set going has finished.</summary>
     public static async Task ReplyWithFilesAsync(this MeshsteadFixture f, Guid thread, Guid turn, string callId, string scope, params string[] partIds) =>
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
-            new ToolExecuted(thread, turn, 1, callId, ToolOutcome.Succeeded, "made it", scope, [], [], false, false, [.. partIds.Select(i => FilePartOutput(i))]));
+            new ToolExecuted(thread, turn, 1, callId, ToolOutcome.Succeeded, "made it", scope, [], [], false, [.. partIds.Select(i => FilePartOutput(i))]));
 }

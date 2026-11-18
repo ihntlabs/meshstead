@@ -54,7 +54,6 @@ public static class StepWithholding
             Scope = c.Scope,
             Tags = [.. c.Tags],
             SharedWith = [.. c.SharedWith],
-            GuestVisible = c.GuestVisible,
             Truncated = c.Truncated,
             Outside = c.Outside,
             Withheld = c.Withheld,

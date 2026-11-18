@@ -12,8 +12,8 @@ public interface IConversationReader
 
     /// <summary>
     /// What a turn may put in its prompt. First the newest summary the whole audience may use: every person in the
-    /// audience is in the summary's audience, every person may see a room-scoped record carrying the summary's
-    /// source tags, and, when anyone in the audience is a guest today, the summary was built with a guest. Then the
+    /// audience is in the summary's audience, and every person may see a room-scoped record carrying the summary's
+    /// source tags. Then the
     /// messages after that summary (after the thread's start when there is none), at most
     /// <see cref="MartenConversationReader.MaxLast"/> of the newest, exactly as <see cref="ReadAsync"/> returns
     /// them, and the tool steps after the summary that reply to one of them. A summary or a step comes back only

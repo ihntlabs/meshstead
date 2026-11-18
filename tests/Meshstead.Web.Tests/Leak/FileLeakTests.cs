@@ -163,63 +163,6 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_guest_added_later_sees_no_file_from_a_workspace_written_without_a_guest()
-    {
-        var fam = await f.FamilyAsync();
-        var (owner, member, guest) = (fam.Jeff, fam.Amanda, fam.Gus);
-        // The turn spoke to the room as it was, with no guest in it; the guest is added while it runs.
-        var turn = await f.StartTurnWithTwoOpenCallsAsync(fam.GThread, owner, owner, member);
-        await f.SetRoomPeopleAsync(owner, fam.G, owner, member, guest);
-        await using var memberHub = await HubClient.ConnectAsync(f, member);
-        await using var guestHub = await HubClient.ConnectAsync(f, guest);
-        await memberHub.JoinAsync(fam.GThread);
-        await guestHub.JoinAsync(fam.GThread);
-        var files = f.Host.Services.GetRequiredService<IArtifactFileStore>();
-        var earlier = ArtifactIds.New();
-        await files.WriteAsync(fam.GThread, earlier, new MemoryStream("hello, room\n"u8.ToArray()), 1_000, CancellationToken.None);
-
-        // Room-scoped, as share_file gives a shared room's file: the scope alone lets in everyone in the room, guests included.
-        // Only the part's mark that its workspace was written without a guest keeps it from the guest.
-        await f.ReplyWithPartsAsync(fam.GThread, turn, "c1", $"room:{fam.G}", ArtifactTestData.FilePartOutput(earlier) with { WrittenWithoutGuest = true });
-        await HubClient.SentinelAsync(f, fam.GThread, memberHub, guestHub);
-
-        PartIds(memberHub).ShouldBe([earlier]); // control: the member gets it live, fetches it and sees it listed
-        (await FetchStatusAsync(member, fam.GThread, earlier)).ShouldBe(200);
-        (await f.ListFilesAsync(member, fam.GThread))!.Select(i => i.PartIdOf()).ShouldBe([earlier]);
-        PartIds(guestHub).ShouldBeEmpty();
-        (await FetchStatusAsync(guest, fam.GThread, earlier)).ShouldBe(404);
-        (await f.ListFilesAsync(guest, fam.GThread))!.ShouldBeEmpty();
-
-        // Control: with the org's option on, the guest gets it, at once: the fetch and the listing, and a live part sent after.
-        await f.SetGuestsSeeEarlierFilesAsync(owner, true);
-        (await FetchStatusAsync(guest, fam.GThread, earlier)).ShouldBe(200);
-        (await f.ListFilesAsync(guest, fam.GThread))!.Select(i => i.PartIdOf()).ShouldBe([earlier]);
-        var next = ArtifactIds.New();
-        await f.ReplyWithPartsAsync(fam.GThread, turn, "c2", $"room:{fam.G}", ArtifactTestData.FilePartOutput(next) with { WrittenWithoutGuest = true });
-        await HubClient.SentinelAsync(f, fam.GThread, memberHub, guestHub);
-        PartIds(guestHub).ShouldBe([next]);
-    }
-
-    [Fact]
-    public async Task turning_the_option_off_again_hides_the_file_from_the_guest()
-    {
-        var fam = await f.FamilyAsync();
-        var (owner, member, guest) = (fam.Jeff, fam.Amanda, fam.Gus);
-        await f.SetRoomPeopleAsync(owner, fam.G, owner, member, guest);
-        var marked = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", writtenWithoutGuest: true);
-        var unmarked = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}");
-        await f.SetGuestsSeeEarlierFilesAsync(owner, true);
-        (await FetchStatusAsync(guest, fam.GThread, marked)).ShouldBe(200); // control: on, the guest gets it
-
-        await f.SetGuestsSeeEarlierFilesAsync(owner, false);
-
-        (await FetchStatusAsync(guest, fam.GThread, marked)).ShouldBe(404);
-        (await f.ListFilesAsync(guest, fam.GThread))!.Select(i => i.PartIdOf()).ShouldBe([unmarked]);
-        (await FetchStatusAsync(guest, fam.GThread, unmarked)).ShouldBe(200); // a file from a workspace a guest was in is theirs
-        (await FetchStatusAsync(member, fam.GThread, marked)).ShouldBe(200); // the mark keeps out guests only
-    }
-
-    [Fact]
     public async Task every_refusal_is_the_same_404()
     {
         var fam = await f.FamilyAsync();

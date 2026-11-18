@@ -786,7 +786,7 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
         var turn = Guid.NewGuid();
         await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
         {
-            session.Store(new WorkspaceTaint { Id = CheckpointTestData.RoomKey(fam.G), Tags = ["work"], WrittenWithoutGuest = true });
+            session.Store(new WorkspaceTaint { Id = CheckpointTestData.RoomKey(fam.G), Tags = ["work"] });
             await session.SaveChangesAsync();
         }
         await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "a.txt", "w", turn);
@@ -796,6 +796,5 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
         await using var q = f.Query();
         var taint = (await q.LoadAsync<WorkspaceTaint>(CheckpointTestData.RoomKey(fam.G)))!;
         taint.Tags.ShouldBe(["work"]);
-        taint.WrittenWithoutGuest.ShouldBeTrue();
     }
 }

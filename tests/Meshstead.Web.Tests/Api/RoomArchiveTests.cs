@@ -283,7 +283,7 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         var (room, thread) = await RoomAsync(org, withGuest: true);
         await f.SeedMessageAsync(thread, org.Owner, "first message");
         await f.SeedMessageAsync(thread, org.Member, "second message");
-        var shared = await f.SeedFileAsync(thread, $"room:{room}", guestVisible: true);
+        var shared = await f.SeedFileAsync(thread, $"room:{room}");
         await f.SeedFileAsync(thread, $"room:{room}", SeedFile.Text("members only\n", "members.txt"));
         await f.StartThreadAsync(org.Member, room, "A second chat");
 

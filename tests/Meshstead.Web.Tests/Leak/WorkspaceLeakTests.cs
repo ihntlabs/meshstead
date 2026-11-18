@@ -14,7 +14,7 @@ namespace Meshstead.Web.Tests.Leak;
 /// <summary>
 /// Leak suite, workspaces: a workspace is shared storage, so what a turn has read follows what it writes there. A changing
 /// call adds its turn's tags to the workspace's taint before the sandbox runs, and every result out of the workspace
-/// carries the taint as it is after the sandbox call. Files written with no guest present can't be used while a guest is.
+/// carries the taint as it is after the sandbox call.
 /// The family room: Jeff and Amanda, with <c>work</c> visible only to Jeff unless a test widens it.
 /// </summary>
 [Collection("meshstead")]
@@ -57,17 +57,17 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>A call as the agent module sends it: <paramref name="tags"/> are what its turn had read.</summary>
     private async Task<ExecuteTool> CallAsync(Guid room, Guid thread, Guid speaker, Guid[] audience, string tool, string args,
-        string[]? tags = null, bool guest = false, Guid? turn = null)
+        string[]? tags = null, Guid? turn = null)
     {
         var t = turn ?? Guid.NewGuid();
         return new ExecuteTool(thread, t, 1, new ToolCall("c1", tool, args),
             new TurnContextWire(await OrgAsync(thread), room, thread, speaker, [.. audience], "jules", t),
-            DateTimeOffset.UtcNow.AddMinutes(1), BudgetSeconds: 210, SourceTags: [.. tags ?? []], AudienceHasGuest: guest);
+            DateTimeOffset.UtcNow.AddMinutes(1), BudgetSeconds: 210, SourceTags: [.. tags ?? []]);
     }
 
     /// <summary>A call by Jeff in the family room, Jeff and Amanda listening: the room's workspace.</summary>
-    private Task<ExecuteTool> SharedRoomCallAsync(Family fam, string tool, string args, string[]? tags = null, bool guest = false, Guid? turn = null) =>
-        CallAsync(fam.G, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], tool, args, tags, guest, turn);
+    private Task<ExecuteTool> SharedRoomCallAsync(Family fam, string tool, string args, string[]? tags = null, Guid? turn = null) =>
+        CallAsync(fam.G, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], tool, args, tags, turn);
 
     private async Task<ToolExecuted> ExecutedAsync(ExecuteTool cmd)
     {
@@ -76,13 +76,12 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
             .Where(m => m is ToolExecuted or ToolApprovalNeeded).Distinct().ShouldHaveSingleItem().ShouldBeOfType<ToolExecuted>();
     }
 
-    /// <summary>What another turn's changing call does first: adds its tags (and whether a guest was listening) to the taint.</summary>
-    private async Task TaintAsync(Workspace workspace, string[] tags, bool guest = false)
+    /// <summary>What another turn's changing call does first: adds its tags to the taint.</summary>
+    private async Task TaintAsync(Workspace workspace, string[] tags)
     {
         await using var scope = f.Host.Services.CreateAsyncScope();
         var call = scope.ServiceProvider.GetRequiredService<ToolCallScope>();
         call.SourceTags = tags;
-        call.AudienceHasGuest = guest;
         await Workspaces.TaintAsync(workspace, scope.ServiceProvider, default);
     }
 
@@ -237,76 +236,6 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task files_written_with_no_guest_present_cannot_be_read_while_a_guest_is()
-    {
-        var fam = await FamilyAsync();
-        // Written by a room turn with no guest listening.
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "write_file", WriteArgs("plan.txt", "4242"))]), new FakeStep("saved"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules save the plan");
-        Sandbox.Files[RoomKey(fam.G)]["plan.txt"].ShouldBe("4242");
-
-        // Gus joins the room: its turns now speak to a guest.
-        await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
-        var seen = Seen();
-        var thread = await f.StartThreadAsync(fam.Jeff, fam.G, "Later");
-        var before = f.Model.Calls.Count;
-        f.Model.Script(new FakeStep(Calls:
-        [
-            new FakeCall("r1", "read_file", PathArgs("plan.txt")),
-            new FakeCall("l1", "list_files", "{}"),
-            new FakeCall("t1", "terminal", CommandArgs("cat plan.txt")),
-        ]), new FakeStep("done"));
-        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules what's in the plan?");
-
-        var read = await CompletedAsync(thread, "r1");
-        read.Outcome.ShouldBe(ToolOutcome.Failed);
-        read.Content.ShouldBe(Workspaces.GuestText);
-        var listed = await CompletedAsync(thread, "l1");
-        listed.Outcome.ShouldBe(ToolOutcome.Failed);
-        listed.Content.ShouldBe(Workspaces.GuestText);
-        seen.ShouldBeEmpty();
-
-        // A changing call is refused too, before it runs.
-        Sandbox.Runs.ShouldBeEmpty();
-        var ran = await CompletedAsync(thread, "t1");
-        ran.Outcome.ShouldBe(ToolOutcome.Failed);
-        ran.Content.ShouldBe(Workspaces.GuestText);
-        NextPrompt(before).ShouldNotContain(t => t.Contains("4242"));
-    }
-
-    [Fact]
-    public async Task files_written_with_no_guest_present_can_when_every_writing_turn_had_the_guest()
-    {
-        var fam = await FamilyAsync();
-        await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "write_file", WriteArgs("plan.txt", "4242"))]), new FakeStep("saved"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules save the plan");
-        Sandbox.Files[RoomKey(fam.G)]["plan.txt"].ShouldBe("4242");
-
-        var (read, next) = await AskInNewThreadAsync(fam.Jeff, fam.G, "read_file", PathArgs("plan.txt"));
-
-        read.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        read.Content.ShouldBe("4242");
-        next.ShouldContain(t => t.Contains("4242"));
-    }
-
-    [Fact]
-    public async Task the_visibility_rule_itself_is_untouched()
-    {
-        // The guest half lives in the tools. A room record that is not guest-visible is still visible to a guest who is
-        // in the room: if this ever fails, someone "fixed" the guest tests by changing the one visibility rule.
-        var fam = await FamilyAsync();
-        await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
-        await using var scope = f.Host.Services.CreateAsyncScope();
-        var org = await scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>().GetAsync(new OrgId(await OrgAsync(fam.GThread)), default);
-        org.People[new PersonId(fam.Gus)].ShouldBe(OrgRole.Guest);
-
-        var record = Visibility.Of(Scope.Room(new RoomId(fam.G)));
-        record.GuestVisible.ShouldBeFalse();
-        VisibilityPolicy.CanSee(new PersonId(fam.Gus), record, org).ShouldBeTrue();
-    }
-
-    [Fact]
     public async Task the_writing_turns_own_result_carries_its_tags()
     {
         var fam = await FamilyAsync();
@@ -345,10 +274,13 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         for (var round = 0; round < 20; round++)
         {
             var workspace = RoomWorkspace(Guid.NewGuid());
-            if (round % 2 == 1) await TaintAsync(workspace, []);
+            // A record already there: an untagged turn writes none, so the earlier write carries a tag of its own.
+            var written = round % 2 == 1;
+            if (written) await TaintAsync(workspace, ["earlier"]);
             await Task.WhenAll(Task.Run(() => TaintAsync(workspace, ["work"])), Task.Run(() => TaintAsync(workspace, ["health"])));
 
-            (await VisibilityAsync(workspace)).Tags.Order(StringComparer.Ordinal).ToList().ShouldBe(["health", "work"], $"round {round}");
+            (await VisibilityAsync(workspace)).Tags.Order(StringComparer.Ordinal).ToList()
+                .ShouldBe(written ? ["earlier", "health", "work"] : ["health", "work"], $"round {round}");
         }
     }
 
@@ -438,74 +370,6 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         return (room, await f.StartThreadAsync(fam.Jeff, room));
     }
 
-    /// <summary>A call by Jeff with Gus listening, in <paramref name="room"/>.</summary>
-    private Task<ExecuteTool> GuestCallAsync(Family fam, Guid room, Guid thread, string tool, string args) =>
-        CallAsync(room, thread, fam.Jeff, [fam.Jeff, fam.Amanda, fam.Gus], tool, args, guest: true);
-
-    [Fact]
-    public async Task a_write_without_a_guest_landing_during_a_guests_call_still_keeps_it_from_them()
-    {
-        // Each call starts on a workspace a guest may use; another turn, with no guest, writes while the sandbox works.
-        var fam = await FamilyAsync();
-
-        var (readRoom, readThread) = await RoomAsync(fam, "Read");
-        Sandbox.Files[RoomKey(readRoom)] = new() { ["plan.txt"] = "nothing yet" };
-        Sandbox.OnRead = async (workspace, _) =>
-        {
-            await TaintAsync(new Workspace(workspace, Scope.Room(new RoomId(readRoom))), []);
-            Sandbox.Files[workspace]["plan.txt"] = "4242";
-        };
-        var read = await ExecutedAsync(await GuestCallAsync(fam, readRoom, readThread, "read_file", PathArgs("plan.txt")));
-        read.Outcome.ShouldBe(ToolOutcome.Failed);
-        read.Content.ShouldBe(Workspaces.GuestText);
-
-        var (listRoom, listThread) = await RoomAsync(fam, "List");
-        Sandbox.Files[RoomKey(listRoom)] = new() { ["launch-4242.txt"] = "x" };
-        Sandbox.OnRead = async (workspace, _) => await TaintAsync(new Workspace(workspace, Scope.Room(new RoomId(listRoom))), []);
-        var listed = await ExecutedAsync(await GuestCallAsync(fam, listRoom, listThread, "list_files", "{}"));
-        listed.Outcome.ShouldBe(ToolOutcome.Failed);
-        listed.Content.ShouldBe(Workspaces.GuestText);
-
-        var (runRoom, runThread) = await RoomAsync(fam, "Run");
-        Sandbox.OnRun = (workspace, _) =>
-        {
-            TaintAsync(new Workspace(workspace, Scope.Room(new RoomId(runRoom))), []).GetAwaiter().GetResult();
-            return new RunResult(0, "4242", "", RunEnd.Exited, false);
-        };
-        var ran = await ExecutedAsync(await GuestCallAsync(fam, runRoom, runThread, "terminal", CommandArgs("cat plan.txt")));
-        Sandbox.Runs.ShouldHaveSingleItem();
-        ran.Content.ShouldBe(Workspaces.GuestText);
-
-        var (writeRoom, writeThread) = await RoomAsync(fam, "Write");
-        Sandbox.OnWrite = async (workspace, _) => await TaintAsync(new Workspace(workspace, Scope.Room(new RoomId(writeRoom))), []);
-        var wrote = await ExecutedAsync(await GuestCallAsync(fam, writeRoom, writeThread, "write_file", WriteArgs("note.txt", "hi")));
-        Sandbox.Files[RoomKey(writeRoom)]["note.txt"].ShouldBe("hi");
-        wrote.Content.ShouldBe(Workspaces.GuestText);
-    }
-
-    [Fact]
-    public async Task a_guests_change_to_a_workspace_already_kept_from_guests_is_refused_before_it_runs()
-    {
-        var fam = await FamilyAsync();
-        // Written with no guest listening.
-        await ExecutedAsync(await SharedRoomCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242")));
-        Sandbox.Runs.Clear();
-
-        foreach (var (tool, args) in new[]
-        {
-            ("terminal", CommandArgs("cat plan.txt")),
-            ("execute_code", JsonSerializer.Serialize(new { language = "python", code = "print(open('plan.txt').read())" })),
-            ("write_file", WriteArgs("plan.txt", "overwritten")),
-        })
-        {
-            var refused = await ExecutedAsync(await GuestCallAsync(fam, fam.G, fam.GThread, tool, args));
-            refused.Outcome.ShouldBe(ToolOutcome.Failed, tool);
-            refused.Content.ShouldBe(Workspaces.GuestText, tool);
-        }
-        Sandbox.Runs.ShouldBeEmpty();
-        Sandbox.Files[RoomKey(fam.G)]["plan.txt"].ShouldBe("4242");
-    }
-
     [Fact]
     public async Task a_workspace_record_that_cant_be_used_is_reported_without_naming_it()
     {
@@ -530,18 +394,12 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         changed.Content.ShouldBe(Workspaces.TaintFailedText);
         Sandbox.Runs.ShouldBeEmpty();
 
-        // With a guest listening, the check before a change can't be made either: nothing is run.
-        var guarded = await ExecutedAsync(await GuestCallAsync(fam, fam.G, fam.GThread, "terminal", CommandArgs("cat plan.txt")));
-        guarded.Outcome.ShouldBe(ToolOutcome.Failed);
-        guarded.Content.ShouldBe(Workspaces.NothingRunText);
-        Sandbox.Runs.ShouldBeEmpty();
-
         // A read is not shown.
         var read = await ExecutedAsync(await SharedRoomCallAsync(fam, "read_file", PathArgs("plan.txt")));
         read.Outcome.ShouldBe(ToolOutcome.Failed);
         read.Content.ShouldBe(Workspaces.ReadFailedText);
 
-        foreach (var answer in new[] { changed.Content, guarded.Content, read.Content })
+        foreach (var answer in new[] { changed.Content, read.Content })
         {
             answer.ShouldNotContain(room.Key);
             answer.ShouldNotContain(nameof(WorkspaceTaint));
@@ -549,28 +407,4 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task a_dangerous_command_on_a_workspace_kept_from_a_guest_asks_nobody()
-    {
-        var fam = await FamilyAsync();
-        await ExecutedAsync(await SharedRoomCallAsync(fam, "write_file", WriteArgs("plan.txt", "4242")));
-        await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
-
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", CommandArgs("rm -rf ."))]), new FakeStep("done"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules clear it out");
-
-        var events = await f.ThreadEventsAsync(fam.GThread);
-        events.OfType<ApprovalRequested>().ShouldBeEmpty();
-        var done = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        done.Outcome.ShouldBe(ToolOutcome.Failed);
-        done.Content.ShouldBe(Workspaces.GuestText);
-        Sandbox.Runs.ShouldBeEmpty();
-
-        // Control: with no guest in the room, the same command asks.
-        await SetPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda);
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", CommandArgs("rm -rf ."))]));
-        var other = await f.StartThreadAsync(fam.Jeff, fam.G, "Again");
-        await f.PostAndWaitAsync(fam.Jeff, other, "@jules clear it out");
-        (await f.ThreadEventsAsync(other)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
-    }
 }

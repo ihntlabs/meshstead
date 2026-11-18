@@ -24,7 +24,7 @@ namespace Meshstead.Turns;
 /// the thread after this summary, and the reader drops everything the summary covers, its trigger and steps included.
 /// That limit is checked again under the thread lock before the summary is stored. Tool results are cleared before
 /// anything is sent. The summary is stored for that audience (<see cref="ThreadCompacted"/>), with every tag its
-/// sources carried and whether a guest was present, so the reader can tell who else may use it.
+/// sources carried, so the reader can tell who else may use it.
 /// </para>
 /// <para>
 /// A transient summarizer error is retried as a step's call is (<see cref="TurnStepRetried"/>, then this message again
@@ -140,7 +140,6 @@ public static class CompactThreadHandler
 
             compacted = new ThreadCompacted(summaryId, ctx.Thread.Value, ctx.Room.Value, ctx.Org.Value, cmd.TurnId, agent.Id,
                 [.. ctx.Audience.Select(p => p.Value).Order()],
-                ctx.Audience.Any(p => !org.People.TryGetValue(p, out var role) || role == OrgRole.Guest),
                 upTo, text, CompactionInput.Tags(woven, upTo, context.Summary?.SourceTags),
                 new TokenUsage(summarizer.Provider, summarizer.Model, response.Usage?.InputTokenCount, response.Usage?.OutputTokenCount, response.Usage?.CachedInputTokenCount),
                 clock.GetUtcNow(),

@@ -471,7 +471,7 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
         var listed = await f.ExecutedListAsync(f.JobCall(w, JobTools.List, new { }, w.PrivateA, w.MemberA));
 
         listed.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        (listed.Scope, listed.GuestVisible).ShouldBe(($"person:{w.MemberA}", false));
+        listed.Scope.ShouldBe($"person:{w.MemberA}");
         listed.SharedWith.ShouldBeEmpty();
         using var json = JsonDocument.Parse(listed.Content);
         var rows = json.RootElement.EnumerateArray().ToList();

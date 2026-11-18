@@ -192,7 +192,8 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         }
         var scope = $"room:{room}";
         var turn = Guid.NewGuid();
-        await f.WriteAsync(thread, speaker, audience, $"{marker}.txt", $"written {marker}", turn: turn, callId: "c3");
+        // After a tagged read, so the workspace has a record of what it was given (an untagged write leaves none).
+        await f.WriteAsync(thread, speaker, audience, $"{marker}.txt", $"written {marker}", turn: turn, callId: "c3", sourceTags: ["notes"]);
 
         var trigger = await f.SeedMessageAsync(thread, speaker, $"asked {marker}");
         await f.SeedMessageAsync(thread, speaker, $"again {marker}");
@@ -206,11 +207,11 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
                     [new RequestedCall("c1", "write_file", "{}"), new RequestedCall("c2", "terminal", "{}")], usage, [], now),
                 new ApprovalRequested(turn, 1, "c2", "jules", "terminal", "{}", speaker, scope, [.. audience], [], $"why {marker}",
                     now.AddHours(1), now),
-                new ThreadCompacted(Guid.NewGuid(), thread, room, org, turn, "jules", [.. audience], false, 1, $"summary {marker}", [], usage, now));
+                new ThreadCompacted(Guid.NewGuid(), thread, room, org, turn, "jules", [.. audience], 1, $"summary {marker}", [], usage, now));
             session.Store(new ToolRun
             {
                 Id = ToolRun.IdFor(turn, "c1"), Tool = "write_file", StartedAt = now, FinishedAt = now,
-                Reply = new ToolExecuted(thread, turn, 1, "c1", ToolOutcome.Succeeded, $"reply {marker}", scope, [], [], false, false),
+                Reply = new ToolExecuted(thread, turn, 1, "c1", ToolOutcome.Succeeded, $"reply {marker}", scope, [], [], false),
             });
             session.Store(new HiddenThread { Id = HiddenThread.IdFor(speaker, thread), PersonId = speaker, ThreadId = thread, At = now });
             await session.SaveChangesAsync();
@@ -923,7 +924,7 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
 
         // A command that was running at the erase finishes: its run and reply, a spilled result, and a shared file's bytes.
         var late = ToolRun.IdFor(gone.Turn, "late");
-        var reply = new ToolExecuted(gone.Thread, gone.Turn, 1, "late", ToolOutcome.Succeeded, "late reply", $"room:{fam.G}", [], [], false, false);
+        var reply = new ToolExecuted(gone.Thread, gone.Turn, 1, "late", ToolOutcome.Succeeded, "late reply", $"room:{fam.G}", [], [], false);
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             session.Store(new ToolRun { Id = late, Tool = "terminal", StartedAt = DateTimeOffset.UtcNow, FinishedAt = DateTimeOffset.UtcNow, Reply = reply });

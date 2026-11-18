@@ -27,8 +27,8 @@ public class VisibilityPolicyTests
         },
         [new TagRule("work", new HashSet<PersonId> { Jeff })]);
 
-    private static Visibility V(Scope s, string[]? tags = null, PersonId[]? sharedWith = null, bool guestVisible = false) =>
-        new(s, (tags ?? []).ToHashSet(), (sharedWith ?? []).ToHashSet(), guestVisible);
+    private static Visibility V(Scope s, string[]? tags = null, PersonId[]? sharedWith = null) =>
+        new(s, (tags ?? []).ToHashSet(), (sharedWith ?? []).ToHashSet());
 
     private static bool See(PersonId p, Visibility v, OrgSnapshot? c = null) =>
         VisibilityPolicy.CanSee(p, v, c ?? Snapshot());
@@ -70,11 +70,17 @@ public class VisibilityPolicyTests
     }
 
     [Fact]
-    public void org_scope_hides_from_guests_unless_marked()
+    public void an_org_record_is_seen_by_every_person_of_its_org_and_no_one_else()
     {
-        See(Gus, Visibility.Of(Scope.Org(C))).ShouldBeFalse();
-        See(Amanda, Visibility.Of(Scope.Org(C))).ShouldBeTrue();
-        See(Gus, V(Scope.Org(C), guestVisible: true)).ShouldBeTrue();
+        var own = Visibility.Of(Scope.Org(C));
+        foreach (var person in new[] { Jeff, Amanda, Gus })
+            See(person, own).ShouldBeTrue("every person of the org reads its org records, whatever their role");
+        See(new PersonId(Guid.NewGuid()), own).ShouldBeFalse("someone the org does not know");
+
+        var anotherOrgs = Visibility.Of(Scope.Org(new OrgId(Guid.NewGuid())));
+        foreach (var person in new[] { Jeff, Amanda, Gus })
+            See(person, anotherOrgs).ShouldBeFalse("another org's record");
+        See(Jeff, Visibility.Of(new Scope(ScopeKind.Org, "not-a-guid"))).ShouldBeFalse("a scope id that cannot be read");
     }
 
     [Fact]
@@ -139,7 +145,6 @@ public class VisibilityPolicyTests
     {
         var stranger = new PersonId(Guid.NewGuid());
         See(stranger, Visibility.Of(Scope.Org(C))).ShouldBeFalse();
-        See(stranger, V(Scope.Org(C), guestVisible: true)).ShouldBeFalse();
         See(stranger, V(Scope.Person(Jeff), sharedWith: [stranger])).ShouldBeFalse();
         See(stranger, Visibility.Of(Scope.Person(stranger))).ShouldBeFalse();
         VisibilityPolicy.UsableFor(new HashSet<PersonId> { Jeff, stranger }, Visibility.Of(Scope.Org(C)), Snapshot()).ShouldBeFalse();
