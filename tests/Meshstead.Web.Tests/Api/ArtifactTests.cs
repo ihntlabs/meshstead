@@ -44,7 +44,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
 
         var page = await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000);
         page.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        page.Content.ShouldBe(whole[64_000..76_000] + "\n[characters 64000–76000 of 100000]");
+        page.Content.ShouldBe(whole[64_000..100_000] + "\n[characters 64000–100000 of 100000]");
         page.Scope.ShouldBe($"room:{fam.G}");
 
         var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
@@ -270,6 +270,60 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     private const string Emoji = "\U0001F600";
 
     [Fact]
+    public async Task a_page_is_sixty_thousand_characters_and_is_never_itself_cut()
+    {
+        var (fam, sharedRoom) = await FamilyAsync();
+        // 12,000 a page was five steps per 64,000 characters; a page and its footer now fit under the prompt cap together.
+        ArtifactReadTool.PageChars.ShouldBe(60_000);
+        var artifact = await f.SeedArtifactAsync(sharedRoom.Org, $"room:{fam.G}", Numbered(15_000));
+
+        var page = await f.ReadArtifactAsync(sharedRoom, artifact.Id);
+
+        page.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        page.Truncated.ShouldBeFalse();
+        page.Content.ShouldEndWith("\n[characters 0–60000 of 150000]");
+        page.Content.Length.ShouldBe(60_000 + "\n[characters 0–60000 of 150000]".Length);
+    }
+
+    [Fact]
+    public async Task a_call_sent_with_a_smaller_cap_is_cut_there_and_a_larger_one_never_lifts_the_cap()
+    {
+        var (_, sharedRoom) = await FamilyAsync();
+
+        // A small window: the turn sends a smaller cap, and the result is cut there, still on whole characters.
+        var small = sharedRoom.ListCall("echo_tool", Echo(new string('x', 9_999) + Emoji + new string('y', 5_000))) with { MaxResultChars = 10_000 };
+        var cut = await f.ExecutedListAsync(small);
+        cut.Truncated.ShouldBeTrue();
+        WellFormed(cut.Content).ShouldBeTrue();
+        cut.Content.ShouldStartWith(new string('x', 9_999) + "\n[Result cut at 10,000 characters.");
+
+        // A big window: the cap the turn sends is above the module's, and the module's 64,000 holds.
+        var large = sharedRoom.ListCall("echo_tool", Echo(new string('z', 70_000))) with { MaxResultChars = 1_000_000 };
+        var kept = await f.ExecutedListAsync(large);
+        kept.Truncated.ShouldBeTrue();
+        kept.Content.ShouldStartWith(new string('z', 64_000) + "\n[Result cut at 64,000 characters.");
+
+        // No cap sent (an approved call, or a message from before): the module's own.
+        var none = await f.ExecutedListAsync(sharedRoom.ListCall("echo_tool", Echo(new string('n', 64_000))));
+        none.Truncated.ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task a_page_stays_inside_a_smaller_cap_so_it_is_not_cut_again()
+    {
+        var (fam, sharedRoom) = await FamilyAsync();
+        var artifact = await f.SeedArtifactAsync(sharedRoom.Org, $"room:{fam.G}", Numbered(5_000));
+        var call = sharedRoom.ListCall(ArtifactReadTool.Name, ReadArgs(artifact.Id)) with { MaxResultChars = 10_000 };
+
+        var page = await f.ExecutedListAsync(call);
+
+        page.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        page.Truncated.ShouldBeFalse();
+        page.Content.Length.ShouldBeLessThanOrEqualTo(10_000);
+        page.Content.ShouldEndWith("\n[characters 0–9900 of 50000]");
+    }
+
+    [Fact]
     public async Task the_prompt_cut_never_splits_a_character()
     {
         var (_, sharedRoom) = await FamilyAsync();
@@ -304,20 +358,20 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_page_never_splits_a_character()
     {
         var (fam, sharedRoom) = await FamilyAsync();
-        // The emoji's halves sit at 11,999 and 12,000: the first page's end, and a page that would start between them.
-        var text = new string('a', 11_999) + Emoji + new string('b', 100);
+        // The emoji's halves sit at 59,999 and 60,000: the first page's end, and a page that would start between them.
+        var text = new string('a', 59_999) + Emoji + new string('b', 100);
         var artifact = await f.SeedArtifactAsync(sharedRoom.Org, $"room:{fam.G}", text);
 
         var first = await f.ReadArtifactAsync(sharedRoom, artifact.Id);
         WellFormed(first.Content).ShouldBeTrue();
-        first.Content.ShouldBe(new string('a', 11_999) + "\n[characters 0–11999 of 12101]");
+        first.Content.ShouldBe(new string('a', 59_999) + "\n[characters 0–59999 of 60101]");
 
-        var next = await f.ReadArtifactAsync(sharedRoom, artifact.Id, offset: 11_999);
-        next.Content.ShouldBe(Emoji + new string('b', 100) + "\n[characters 11999–12101 of 12101]");
+        var next = await f.ReadArtifactAsync(sharedRoom, artifact.Id, offset: 59_999);
+        next.Content.ShouldBe(Emoji + new string('b', 100) + "\n[characters 59999–60101 of 60101]");
 
         // An offset between the halves starts at the whole character.
-        var between = await f.ReadArtifactAsync(sharedRoom, artifact.Id, offset: 12_000);
+        var between = await f.ReadArtifactAsync(sharedRoom, artifact.Id, offset: 60_000);
         WellFormed(between.Content).ShouldBeTrue();
-        between.Content.ShouldBe(Emoji + new string('b', 100) + "\n[characters 11999–12101 of 12101]");
+        between.Content.ShouldBe(Emoji + new string('b', 100) + "\n[characters 59999–60101 of 60101]");
     }
 }

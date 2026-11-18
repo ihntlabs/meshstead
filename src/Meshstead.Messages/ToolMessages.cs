@@ -45,11 +45,15 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// person's trigger), so a skill write asks its speaker first (skills plan, Rulings 25 and 32) and a job is not made or changed (scheduling
 /// §3). An approved call's send has no step records: it says what the card carries (<see cref="ToolApprovalNeeded.ReadOutside"/>), and true
 /// for a card from before that, the reading that fails closed. A message from before it existed reads it as false: not read.
+/// <see cref="MaxResultChars"/>: the most characters of this call's result the prompt may take, a share of the model's window
+/// (<c>ResultCap</c>); the tools module takes the smaller of it and its own cap, never the larger. Null (a message from before it
+/// existed, or an approved call, which has no window at hand) is the tools module's own cap alone.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
     bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false,
-    bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null, bool ReadOutside = false);
+    bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null, bool ReadOutside = false,
+    int? MaxResultChars = null);
 
 /// <summary>
 /// One part a tool result carries into the chat, as the tools module checked it: <see cref="PartId"/> is its id (a file's

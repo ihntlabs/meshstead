@@ -139,7 +139,7 @@ public static class DecideNextHandler
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null,
                 [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
                 usage: null, sourceTags: [], readPrivate: false, readOutside: false, seenUrls: new HashSet<string>(), secrets, org,
-                ToolSends.AudienceHasGuest(ctx, org), clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional);
+                ToolSends.AudienceHasGuest(ctx, org), clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
             return;
         }
 
@@ -356,7 +356,7 @@ public static class DecideNextHandler
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags,
                 readPrivate, readOutside, seenUrls, secrets, org, ToolSends.AudienceHasGuest(ctx, org), now, Live, writer, notifier, settings, logger, ct,
-                FailAsync, optional);
+                FailAsync, optional, ResultCap.For(window));
             return;
         }
 
@@ -527,7 +527,7 @@ public static class DecideNextHandler
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
         List<string> sourceTags, bool readPrivate, bool readOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets, OrgSnapshot org,
         bool audienceHasGuest, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
-        ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional)
+        ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap)
     {
         var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
         var held = await HeldSecretsAsync(secrets, cmd, logger, ct);
@@ -597,7 +597,7 @@ public static class DecideNextHandler
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
                         new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds,
                         SourceTags: read, AudienceHasGuest: audienceHasGuest, ReadPrivate: narrow,
-                        SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: readOutside),
+                        SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: readOutside, MaxResultChars: resultCap),
                         ToolLimits.IsLong(tools[call.Tool]));
                     open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = stored[i].ArgumentsJson,
                         BudgetSeconds = call.BudgetSeconds });

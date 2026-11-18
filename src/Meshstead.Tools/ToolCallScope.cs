@@ -37,4 +37,9 @@ public sealed class ToolCallScope
     /// write then asks its speaker first (skills plan, Ruling 32).
     /// </summary>
     public bool ReadOutside;
+    /// <summary>
+    /// The most characters this call's result may have before it is cut (the handler's answer to <c>ToolSettings.MaxResultChars</c> and
+    /// <c>ExecuteTool.MaxResultChars</c>); 0 until the handler sets it. A tool that pages (<c>artifact_read</c>) keeps a page inside it.
+    /// </summary>
+    public int MaxResultChars;
 }
