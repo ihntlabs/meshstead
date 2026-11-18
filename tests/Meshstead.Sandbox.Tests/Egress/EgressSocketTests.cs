@@ -219,7 +219,7 @@ public class EgressSocketTests
 
         var expected = row switch
         {
-            "NO Off" => Response("403 Forbidden", "workspace network is off; an admin can turn it on for private chats in Admin \u2192 Sandbox"),
+            "NO Off" => Response("403 Forbidden", "workspace network is off; an admin can turn it on in Admin \u2192 Sandbox"),
             "NO Port 22" => Response("403 Forbidden", "port 22 is closed"),
             "NO TooMany 64" => Response("403 Forbidden", "64 connections were already open in this workspace"),
             "NO CarriesKey" => Response("403 Forbidden", "the name carries something shaped like a key or token"),
