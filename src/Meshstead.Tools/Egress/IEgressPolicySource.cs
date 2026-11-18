@@ -2,14 +2,13 @@ namespace Meshstead.Tools;
 
 /// <summary>
 /// What a command's network window reads once, when it opens (<see cref="EgressWindows.OpenAsync"/>): whether workspace network is on
-/// for the org, whether the room is a private chat, and whether the room's own switch is on (false until rooms have one). All false is
-/// <see cref="Off"/>, and every field defaults to the refusing side: a connection is allowed only when the gate finds each one true that
-/// it needs.
+/// for the org. The one switch governs a private chat's commands and a shared room's alike, whatever the room's kind or its member
+/// count. <see cref="Off"/> is the refusing side.
 /// </summary>
-public sealed record EgressPolicy(bool OrgOn, bool PrivateRoom, bool RoomOn)
+public sealed record EgressPolicy(bool OrgOn)
 {
-    /// <summary>Nothing on: what a missing org or room reads as, and what a cut window becomes.</summary>
-    public static EgressPolicy Off { get; } = new(false, false, false);
+    /// <summary>Off: what a missing org, or a missing or deleted room, reads as, and what a cut window becomes.</summary>
+    public static EgressPolicy Off { get; } = new(false);
 }
 
 /// <summary>

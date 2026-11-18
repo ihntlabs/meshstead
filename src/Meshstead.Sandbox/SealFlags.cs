@@ -17,8 +17,12 @@ enum SealProfile
     Sealed,
     /// <summary>
     /// A shared room's workspace (<c>r-</c>): the flags of <see cref="Sealed"/>, plus its own network socket's folder,
-    /// read-only, the proxy variables and the forwarder (the core decides whether its connections go anywhere). Root
-    /// here would let one person's agent plant code for the next person's command.
+    /// read-only, the proxy variables and the forwarder (the core decides whether its connections go anywhere). No root
+    /// here keeps one person's agent from planting code in the system paths that the next person's command runs. It
+    /// covers system paths only: the room's files and settings, <c>$HOME</c> (<c>/workspace</c>) included, are shared by
+    /// everyone in the room, so a setting one person's agent leaves there (a <c>~/.gitconfig</c> hook, an <c>.npmrc</c>
+    /// <c>script-shell</c>, a <c>pip.conf</c> index, a <c>~/.curlrc</c>) is honoured by the next person's command. That is
+    /// accepted under the owner's rooms ruling (2026-11-18).
     /// </summary>
     Shared,
     /// <summary>
@@ -151,8 +155,9 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// <summary>
     /// Exactly these, nothing from the service: seven for a sealed container, and fourteen (the seven and the proxy
     /// variables) where it has a network socket. <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.
-    /// <c>PYTHONNOUSERSITE</c> keeps a <c>usercustomize</c> the agent planted under <c>$HOME</c> (<c>/workspace</c>, shared
-    /// between the people of a room) from running in the next person's Python. Telemetry is off here, not in the image: an
+    /// <c>PYTHONNOUSERSITE</c> keeps one planted file, a <c>usercustomize</c> under <c>$HOME</c> (<c>/workspace</c>, shared
+    /// between the people of a room), from running in the next person's Python; it is not an integrity guarantee, since
+    /// other settings under <c>$HOME</c> (git, npm, pip, curl) still carry over between the people of a room. Telemetry is off here, not in the image: an
     /// image <c>ENV</c> would be part of every container's environment too, and is not allowed.
     /// </summary>
     public static IList<string> Environment(SealProfile p, string imagePath)

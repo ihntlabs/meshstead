@@ -417,7 +417,8 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     /// makes one), and afterwards no window of the workspace is open.
     /// <list type="bullet">
     /// <item><c>ran</c>: a shared room's turn heard by one person runs in that person's workspace, and its window carries the turn's
-    /// room, so the connection is refused as a shared room's: what keeps a shared room off the network.</item>
+    /// room: the connection is let through under the org's switch, as a private chat's is (a window for any other room would read a
+    /// missing room, which is off).</item>
     /// <item><c>sandbox down</c>: the sandbox stops answering mid-command, its connection still relaying; the window's close cuts it, and
     /// the line, read after the close, says so.</item>
     /// <item><c>given up</c>: the handler gives up at the call's budget (3 s, which also covers the undo record and the window's reads
@@ -458,8 +459,8 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
             switch (ending)
             {
                 case "ran":
-                    verdict.ShouldBe(EgressAnswer.No(EgressRefusal.SharedRoom));
-                    reply.Content.ShouldBe("exit 0\nNetwork: pypi.test:443 refused: workspace network is off for this room");
+                    verdict.ShouldBeNull();
+                    reply.Content.ShouldBe("exit 0\n" + Connected);
                     break;
                 case "sandbox down":
                     verdict.ShouldBeNull();
@@ -518,10 +519,10 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// Milestone 1 does not mark a command's result as from outside for the connections it made, even when it reached the internet
-    /// (one-workspace plan, Cut 4): network is on only for a private chat's command in a person's own workspace, on the owner's own dial,
-    /// and a mark after every package install would put the chat's skill saves on a card and refuse <c>job_manage</c> in the reply. So
-    /// neither the reply nor the chat is marked; the Network line still says what the command reached.
+    /// A command's result is not marked as from outside for the connections it made, even when it reached the internet (one-workspace
+    /// plan, Cut 4): the org's switch is the owner's dial, and a mark after every package install would put the chat's skill saves on a
+    /// card and refuse <c>job_manage</c> in the reply. So neither the reply nor the chat is marked; the Network line still says what the
+    /// command reached.
     /// </summary>
     [Fact]
     public async Task a_command_that_reached_the_internet_leaves_the_reply_and_the_chat_unmarked_in_milestone_1()

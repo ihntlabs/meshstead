@@ -11,8 +11,7 @@ namespace Meshstead.Web.Tests.Authority;
 /// A script piped from the network into a shell (<c>curl … | sh</c>, the <c>pipe-to-shell</c> danger rule). In a person's own workspace
 /// the card stops nothing (<c>| sudo sh</c>, <c>bash &lt;(curl …)</c> and an install's own scripts run without one), so it runs at once;
 /// in a room's workspace, which others share, it still waits for a card (one-workspace plan, E1-7). The rule follows the workspace, not
-/// the room: a shared room's turn heard by one person runs in that person's own workspace and is not asked either (its network is off,
-/// since the window carries the turn's room).
+/// the room: a shared room's turn heard by one person runs in that person's own workspace and is not asked either.
 /// </summary>
 [BobcatFeature("A script piped from the network into a shell")]
 public class PipeToShellCardSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
