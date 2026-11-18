@@ -13,6 +13,7 @@ import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { deleteProvider, listProviderSettings, saveProvider, type ProviderSetting } from '../api'
 import AdminPage from '../components/AdminPage.vue'
+import SearchCard from '../components/SearchCard.vue'
 
 const queryClient = useQueryClient()
 
@@ -169,5 +170,7 @@ function drop() {
         </form>
       </CardContent>
     </Card>
+
+    <SearchCard />
   </AdminPage>
 </template>

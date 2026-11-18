@@ -11,6 +11,7 @@ async function mountPage(providers: unknown[]) {
   const stub = stubApi({
     'GET /api/admin/provider-settings': { status: 200, body: providers },
     'PUT /api/admin/providers/deepseek': { status: 204 },
+    'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -76,6 +77,7 @@ describe('ProvidersPage', () => {
     const { release } = stubApiDeferred(
       {
         'GET /api/admin/provider-settings': { status: 200, body: [stored] },
+        'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
         'GET /api/rooms': { status: 200, body: [] },
         'GET /api/people': { status: 200, body: [] },
         'GET /api/agents': { status: 200, body: [] },
@@ -97,9 +99,21 @@ describe('ProvidersPage', () => {
     expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(false)
   })
 
+  it('the_web_search_card_sits_under_the_providers', async () => {
+    const { wrapper } = await mountPage([stored])
+
+    const providers = wrapper.get('input#provider-key').element
+    const search = wrapper.get('#search-kind').element
+    expect(providers.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(wrapper.text()).toContain('Web search')
+    // The providers page's own error line is not the search card's: a provider's failed load says nothing about search.
+    expect(wrapper.find('[data-error]').exists()).toBe(false)
+  })
+
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
     stubApi({
       'GET /api/admin/provider-settings': { status: 500, body: { title: 'The list could not be read.' } },
+      'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
