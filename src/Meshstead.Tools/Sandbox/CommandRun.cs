@@ -86,7 +86,8 @@ internal static class CommandRun
     /// danger the card does not name, or a part of the command it does not show. The target is the workspace's scope, so
     /// in a person's workspace only that person approves; in a room's, the asker or an admin in that room.
     /// With exactly one danger the need may be widened to that one rule: for the turn, and (only in a person's own
-    /// workspace) always. With two or more it can only be approved once. The caller bounds <paramref name="shown"/>:
+    /// workspace) always. With two or more it is widened to those rules together in a person's own workspace unless one is
+    /// <see cref="NeverTogether"/> (<see cref="TogetherNeed"/>), and otherwise can only be approved once. The caller bounds <paramref name="shown"/>:
     /// <c>terminal</c> refuses a command over 32,000 bytes, and <c>execute_code</c> refuses dangerous code over that.
     /// </summary>
     public static ApprovalNeed? Danger(TurnContext ctx, string shown) => Need(ctx, DangerousCommands.Check(shown), shown);
@@ -103,13 +104,17 @@ internal static class CommandRun
     /// change to the workspace shows, and whatever else is checked by name (a path, say), go through the same words and keys.
     /// </summary>
     /// <paramref name="what"/> names what the turn would cover, in the card's words ("any command").
+    /// In a person's own workspace a script piped from the network into a shell (<see cref="DangerousCommands.PipeToShellId"/>) is
+    /// not asked about: there the card stops nothing (<c>| sudo sh</c>, <c>bash &lt;(curl …)</c> and an install's own scripts run
+    /// without it), so it asks only in a room's workspace.
     public static ApprovalNeed? Need(TurnContext ctx, IReadOnlyList<DangerFinding> findings, string shown, string what = "any command")
     {
         var workspace = Workspaces.For(ctx);
         var own = workspace.Scope.Kind == ScopeKind.Person;
+        if (own) findings = [.. findings.Where(f => f.Id != DangerousCommands.PipeToShellId)];
         if (findings.Count == 0) return null;
         var reason = string.Join("\n", findings.Select(f => f.Reason)) + "\n\n" + shown;
-        if (findings.Count > 1) return new ApprovalNeed(reason, workspace.Scope);
+        if (findings.Count > 1) return TogetherNeed(findings, reason, workspace.Scope, own, what);
 
         var only = findings[0];
         var key = "danger:" + only.Id;
@@ -119,6 +124,34 @@ internal static class CommandRun
             TurnLabel = TurnLabelFor(only, what),
             StandingKey = own ? key : null,
             StandingLabel = own ? only.Reason + " (in your own workspaces, with any agent)" : null,
+        };
+    }
+
+    /// <summary>
+    /// The rules that are never covered along with another: they ask whenever they share a command (the three hardline rules and force-push).
+    /// This is what keeps yolo's whole-key hardline check sound (approval modes §3.4): a combined key never holds a hardline rule, so
+    /// it can never equal, or hide, one of the three constants. Pipe-to-shell is listed although a person's own workspace drops it before
+    /// this point, so the floor does not depend on that drop.
+    /// </summary>
+    private static readonly string[] NeverTogether = ["delete-all", "fork-bomb", DangerousCommands.PipeToShellId, "force-push"];
+
+    /// <summary>
+    /// The card for a command with several dangers. In a person's own workspace, with none of <see cref="NeverTogether"/> among them, it
+    /// is widened under the key of the rules together (<see cref="ApprovalKeys.Join"/>), as one rule's is; and a call is covered with no
+    /// card when each of its rules is covered on its own (the agent module's lookup, <see cref="ApprovalKeys.Parts"/>). Anywhere else, or
+    /// with one of those rules in it, it has no key: it is approved once, as before.
+    /// </summary>
+    private static ApprovalNeed TogetherNeed(IReadOnlyList<DangerFinding> findings, string reason, Scope target, bool own, string what)
+    {
+        if (!own || findings.Any(f => NeverTogether.Contains(f.Id))) return new ApprovalNeed(reason, target);
+        var key = ApprovalKeys.Join(findings.Select(f => "danger:" + f.Id));
+        var dangers = string.Join(" ", findings.Select(f => f.Reason));
+        return new ApprovalNeed(reason, target)
+        {
+            TurnKey = key,
+            TurnLabel = $"{string.Join(", ", findings.Select((f, i) => i == 0 ? f.Reason.TrimEnd('.') : char.ToLowerInvariant(f.Reason[0]) + f.Reason[1..].TrimEnd('.')))}, all together, for {what} in the rest of this reply",
+            StandingKey = key,
+            StandingLabel = dangers + " (all together, in your own workspaces, with any agent)",
         };
     }
 
