@@ -555,6 +555,56 @@ sandbox user first (README step), W1's image included; every container is replac
   own card) **must land before E1-6 deploys**: from then on a workspace on a host with a public address can reach that address through the
   guard while `MESHSTEAD_HOST_ADDRESSES` is unset.
 
+**As built (E1-6):**
+- **Shared (`r-`) gets the mount, the proxy variables and the forwarder too** (the Architecture's three sets: "the egress folder mount, network
+  decided by the room"); only `s-` has none, and the seal refuses the mount, the forwarder and any proxy variable on an `s-` key. Mounts: `s-`
+  one, `r-` two, `p-` five. Environment: `s-` seven (W2's six and `PYTHONNOUSERSITE=1`), `r-` and `p-` fourteen (and the seven proxy
+  variables). Command: `s-` `tail -f /dev/null`; `r-`/`p-` `meshstead-egress -I -S /usr/local/libexec/meshstead/egress.py`.
+- **The key folder is bound read-only and compared exactly** (both the engine's `Mounts` report and `HostConfig.Binds`): rows for another key's
+  folder, the whole egress folder, a folder inside its own, the Podman folder, read-write (each report alone), another destination, none. The
+  behaviour row is `PrivateProfileTests.what_root_still_cannot_do("its network socket")` (root's `rm` + `ln -s` get `EROFS`; control: the same
+  container with the bind read-write lets root swap the socket).
+- **The sweep:** kept as E1-4 built it (whole key folders), and made safe by a use-time check instead of relying on the start's removal: a
+  container is never used while this process holds no socket for its key (`EgressSockets.IsListening`); it is replaced, so a container that
+  outlived a start (its removal failed) never runs with a bind to a deleted folder. Row:
+  `LifecycleTests.a_container_that_outlived_the_services_start_is_replaced_not_used_without_its_socket`.
+- **Socket lifecycle:** `EnsureAsync` before every create (Podman 5.7 would otherwise make the missing folder itself, 0755, at create: so
+  ensure-after-create is not observable, and only "no ensure" is; the order row is kept for an engine that refuses a missing source, and
+  is not a floor: on Podman the order guards no identity); `CloseAsync` only after the container is confirmed gone, on the idle reap
+  (under the key's lock) and on a workspace's delete (inside the preempt, while new commands are held out). The lock and the hold keep
+  the close tidy; the use-time check is what keeps it safe (a container made beside a closed socket answers 503 and is replaced). Not on the start's orphan reap:
+  the sweep has already deleted every key's folder. Not on stop, restore or a replacement: the workspace goes on, and the next create reuses
+  the socket.
+- `/status` warns (Copy) when the configured image lacks `meshstead.egress-forwarder=1`.
+- **One egress folder per install** (review 1, finding 3, ruled by the coordinator): the folder is not scoped by `Sandbox:Prefix`, so a
+  second install given it would sweep this one's sockets and, for a key both hold, replace this one's socket with its own. Documented in
+  the README host step and on `SandboxSettings.EgressDirectory`; no code.
+
+**Notes for later tasks (from E1-6):**
+- **W4 (BINDING, from E1-6's review):** keeping private containers across a service restart now meets the whole-folder sweep and the
+  use-time check (`EnsureLockedAsync` replaces any container whose key has no socket of this process; keep it as the fail-safe). W4 must:
+  - make the start sweep delete only each folder's `egress.sock` (`EgressSockets.StartAsync`), not the whole folder;
+  - not close the socket of a private container the idle reap **stops** (the close in `ReapIdleAsync` is for a removal);
+  - make the socket before **starting** a stopped container, not only before a create: Podman re-resolves the bind path at every start
+    and makes a missing folder itself, so a container started after its folder went comes up with an empty folder and a 503;
+  - make the socket of every container the start keeps, or each is replaced at its first use;
+  - settle the one-folder-per-install question (finding 3: prefix in the path, or a refusal) before it keeps containers across restarts.
+  Row for W4: a stopped `p-` container started on the next command reaches the service (`NetworkProbe`'s 502), its id unchanged.
+- **W5:** E1-6 rewrote one README sentence ("There is no network inside a workspace yet"), which had become false; W5 owns the final text of
+  "The workspace".
+- **W6:** a fresh container's first command may race the forwarder's bind of `127.0.0.1:3128` (no readiness wait; in practice the exec's own
+  start is slower than the forwarder's). If the pip row ever sees `Connection refused` on 3128, add a readiness wait in the product
+  (`EnsureLockedAsync`: a probe of 3128, not of the socket's folder), never a retry in the test. `NO_PROXY` has no `::1`: a dev server
+  reached as `[::1]` goes to the proxy and is refused; W6's `localhost:8000` row works (curl falls back to 127.0.0.1), and its comment must say so. E1-6's rows reach the service through a dead core: a `502 Bad Gateway` first line means forwarder, socket and service all
+  answered (`LifecycleTests.NetworkProbe`).
+
+**Known (for the rooms-network follow-up, `feat/rooms-network`; harmless while the core refuses every `r-` connection):**
+- A shared room's `HOME` (`/workspace`) is every member's: one member can steer another's tools through `.npmrc`, `.curlrc`, `pip.conf` or
+  `.gitconfig` (a proxy, `insecure`, an index, hooks); `PYTHONNOUSERSITE=1` closes only Python's user site. Give each command its own `HOME`,
+  or accept it and say so.
+- In a shared room the forwarder is 10001's, like every member's commands: any member can `kill -STOP` it (the room's network hangs) or kill
+  it (the container ends). No member can read or steer another's traffic through it. An option: run it under its own uid in `r-`.
+
 ---
 
 ### E1-7 [Opus]: A command's window, its Network line, and the private-chat card rule (as E1 Task 7, with one cut, one addition)

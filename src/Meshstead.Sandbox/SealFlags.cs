@@ -12,16 +12,20 @@ enum SealProfile
 {
     /// <summary>
     /// A scheduled check's scratch workspace (<c>s-</c>): user 10001, no capability, a read-only root,
-    /// <c>no-new-privileges</c>, its own volume as its only mount.
+    /// <c>no-new-privileges</c>, its own volume as its only mount, no network socket and no forwarder.
     /// </summary>
     Sealed,
-    /// <summary>A shared room's workspace (<c>r-</c>): the same flags as <see cref="Sealed"/>. Root here would let one person's agent plant code for the next person's command.</summary>
+    /// <summary>
+    /// A shared room's workspace (<c>r-</c>): the flags of <see cref="Sealed"/>, plus its own network socket's folder,
+    /// read-only, the proxy variables and the forwarder (the core decides whether its connections go anywhere). Root
+    /// here would let one person's agent plant code for the next person's command.
+    /// </summary>
     Shared,
     /// <summary>
     /// A person's own workspace (<c>p-</c>): made as <c>0:0</c> with seven capabilities, no <c>no-new-privileges</c> and
     /// a writable root, so the agent (every command still runs as 10001 with no capability) can <c>sudo</c>; the
     /// engine's writable <c>/etc/hosts</c>, <c>/etc/hostname</c> and <c>/run/.containerenv</c> are replaced by read-only
-    /// binds of fixed files.
+    /// binds of fixed files. The network socket, the proxy variables and the forwarder as <see cref="Shared"/>.
     /// </summary>
     Private,
 }
@@ -31,11 +35,18 @@ enum SealProfile
 /// (<see cref="Matches"/>) that a container found by name still carries exactly its key's set. For every profile: no
 /// network, every capability dropped but the profile's own, the pinned seccomp profile (<see cref="ProfileFile"/>,
 /// compared by its whole host path), an init process, a size-limited /tmp, memory without swap, a pids limit, a CPU
-/// limit where the engine can apply one, and an environment of exactly six variables. Commands always run as
-/// <see cref="User"/>; only a private container is itself made as root, and only its killers run as root
-/// (<see cref="KillerUser"/>).
+/// limit where the engine can apply one, and an environment of exactly the profile's variables (<see cref="Environment"/>).
+/// Commands always run as <see cref="User"/>; only a private container is itself made as root, and only its killers run
+/// as root (<see cref="KillerUser"/>).
+/// <para>
+/// A shared or private container also binds its own key's network socket folder (<see cref="EgressSockets.HostFolder"/>)
+/// at <see cref="EgressPath"/>, read-only, and runs the forwarder as its command. Read-only is the floor: in rootless
+/// Podman container root is the sandbox user on the host and owns that folder, so through a writable bind it could swap
+/// the socket for a link while the service makes it, and the service would then make any file of the sandbox user's
+/// 0666. The seal compares the bind exactly: that source, that destination, read-only.
+/// </para>
 /// </summary>
-sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile profile)
+sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile profile, EgressSockets egress)
 {
     /// <summary>The user every command runs as, in every profile. A private container's own user is <see cref="PrivateContainerUser"/>.</summary>
     public const string User = "10001:10001";
@@ -50,13 +61,28 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public const string HostsPath = "/etc/hosts";
     public const string HostnamePath = "/etc/hostname";
     public const string ContainerenvPath = "/run/.containerenv";
+    /// <summary>Where a shared or private container sees its own key's network socket folder (the forwarder's <c>/run/meshstead/egress.sock</c>).</summary>
+    public const string EgressPath = "/run/meshstead";
+    /// <summary>The forwarder's address inside a container, which the proxy variables name.</summary>
+    public const string Proxy = "http://127.0.0.1:3128";
+    public const string NoProxy = "localhost,127.0.0.1";
     public const string OwnerLabel = "meshstead.sandbox.owner";
     public const string RoleLabel = "meshstead.role";
     public const string WorkspaceLabel = "meshstead.workspace";
     public const string WorkspaceRole = "workspace";
 
-    /// <summary>Not <c>sleep</c>, so a test that looks for a leftover <c>sleep</c> cannot find the container's own.</summary>
+    /// <summary>A sealed container's command. Not <c>sleep</c>, so a test that looks for a leftover <c>sleep</c> cannot find the container's own.</summary>
     public static readonly IReadOnlyList<string> Command = ["tail", "-f", "/dev/null"];
+
+    /// <summary>
+    /// A shared or private container's command: the image's forwarder, from <c>127.0.0.1:3128</c> to <see cref="EgressPath"/>'s
+    /// socket. <c>-I</c> leaves out the environment, the user site and the working folder; <c>-S</c> leaves out <c>site</c>
+    /// too, so no <c>.pth</c> file of the system site-packages (which the agent owns in a private workspace, where the
+    /// forwarder runs as container root) runs in it. It needs only <c>selectors</c>, <c>socket</c> and <c>sys</c>. When it
+    /// ends, so does the container (<c>--init</c> exits with it), and the next command gets a new one.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ForwarderCommand =
+        ["/usr/local/libexec/meshstead/meshstead-egress", "-I", "-S", "/usr/local/libexec/meshstead/egress.py"];
 
     /// <summary>
     /// Podman's default capability set. Its inspect reports a container's capabilities against it: <c>CapAdd</c> holds what
@@ -99,6 +125,12 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         : key[0] == 'p' ? SealProfile.Private
         : SealProfile.Shared;
 
+    /// <summary>Whether the key's container has a network socket: every profile but <see cref="SealProfile.Sealed"/>.</summary>
+    public static bool HasNetworkSocket(string key) => ProfileOf(key) != SealProfile.Sealed;
+
+    /// <summary>The container's command: <see cref="ForwarderCommand"/> where it has a network socket, else <see cref="Command"/>.</summary>
+    public static IReadOnlyList<string> CommandOf(SealProfile p) => p == SealProfile.Sealed ? Command : ForwarderCommand;
+
     /// <summary>The container's own user: <see cref="PrivateContainerUser"/> for a private key, else <see cref="User"/>.</summary>
     public static string ContainerUser(SealProfile p) => p == SealProfile.Private ? PrivateContainerUser : User;
 
@@ -117,12 +149,20 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         p == SealProfile.Private ? [profile.SecurityOption] : ["no-new-privileges", profile.SecurityOption];
 
     /// <summary>
-    /// Exactly these six, nothing from the service, in every profile. <paramref name="imagePath"/> is the image's own
-    /// <c>PATH=</c> entry. Telemetry is off here, not in the image: an image <c>ENV</c> would be part of every container's
-    /// environment too, and is not allowed.
+    /// Exactly these, nothing from the service: seven for a sealed container, and fourteen (the seven and the proxy
+    /// variables) where it has a network socket. <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.
+    /// <c>PYTHONNOUSERSITE</c> keeps a <c>usercustomize</c> the agent planted under <c>$HOME</c> (<c>/workspace</c>, shared
+    /// between the people of a room) from running in the next person's Python. Telemetry is off here, not in the image: an
+    /// image <c>ENV</c> would be part of every container's environment too, and is not allowed.
     /// </summary>
-    public static IList<string> Environment(string imagePath) =>
-        ["HOME=" + WorkspacePath, imagePath, "LANG=C.UTF-8", "TZ=UTC", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1"];
+    public static IList<string> Environment(SealProfile p, string imagePath)
+    {
+        List<string> env = ["HOME=" + WorkspacePath, imagePath, "LANG=C.UTF-8", "TZ=UTC", "PYTHONNOUSERSITE=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1"];
+        if (p != SealProfile.Sealed)
+            env.AddRange(["HTTP_PROXY=" + Proxy, "HTTPS_PROXY=" + Proxy, "http_proxy=" + Proxy, "https_proxy=" + Proxy,
+                "NO_PROXY=" + NoProxy, "no_proxy=" + NoProxy, "NODE_USE_ENV_PROXY=1"]);
+        return env;
+    }
 
     /// <summary>The variables the engine itself puts in every container (Podman: <c>container</c> and <c>HOSTNAME</c>).</summary>
     public static bool IsEngineVariable(string entry) =>
@@ -137,9 +177,9 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
             Name = SandboxNames.Container(settings.Prefix, key),
             Image = settings.Image,
             User = ContainerUser(p),
-            Cmd = [.. Command],
+            Cmd = [.. CommandOf(p)],
             WorkingDir = WorkspacePath,
-            Env = Environment(imagePath),
+            Env = Environment(p, imagePath),
             Labels = new Dictionary<string, string>
             {
                 [OwnerLabel] = settings.Prefix,
@@ -171,21 +211,24 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         return parameters;
     }
 
-    /// <summary>One mount a profile's container has: its own volume, or a read-only bind of a fixed file the service writes.</summary>
+    /// <summary>One mount a profile's container has: its own volume, or a read-only bind of a folder or a file the service writes.</summary>
     private sealed record Expected(string Type, string Source, string Target, bool ReadOnly);
 
     /// <summary>
-    /// Sealed and shared: the workspace's own volume, read-write at /workspace, alone. Private: that volume and three fixed
-    /// files, read-only, in place of the engine's writable ones (<c>/etc/hosts</c>, <c>/etc/hostname</c>,
-    /// <c>/run/.containerenv</c>: binds from the sandbox account's runtime tmpfs, which root could fill for everyone).
+    /// Sealed: the workspace's own volume, read-write at /workspace, alone. Shared: that volume and the key's own network
+    /// socket folder, read-only at <see cref="EgressPath"/>. Private: those two and three fixed files, read-only, in place
+    /// of the engine's writable ones (<c>/etc/hosts</c>, <c>/etc/hostname</c>, <c>/run/.containerenv</c>: binds from the
+    /// sandbox account's runtime tmpfs, which root could fill for everyone).
     /// </summary>
     private IReadOnlyList<Expected> MountsOf(SealProfile p, string key)
     {
         var volume = new Expected("volume", SandboxNames.WorkspaceVolume(settings.Prefix, key), WorkspacePath, ReadOnly: false);
+        if (p == SealProfile.Sealed) return [volume];
+        var socket = new Expected("bind", egress.HostFolder(key), EgressPath, ReadOnly: true);
         return p == SealProfile.Private
-            ? [volume, new("bind", profile.HostsHostPath, HostsPath, ReadOnly: true), new("bind", profile.HostnameHostPath, HostnamePath, ReadOnly: true),
+            ? [volume, socket, new("bind", profile.HostsHostPath, HostsPath, ReadOnly: true), new("bind", profile.HostnameHostPath, HostnamePath, ReadOnly: true),
                 new("bind", profile.ContainerenvHostPath, ContainerenvPath, ReadOnly: true)]
-            : [volume];
+            : [volume, socket];
     }
 
     /// <summary>True only when the inspected container is this workspace's and carries exactly its key's flags.</summary>
@@ -217,7 +260,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         if (config.User != ContainerUser(p)) return "user";
         if (isPrivate && config.Hostname != PrivateHostname) return "hostname";
         if (host.Init != true) return "init";
-        if (!(config.Cmd ?? []).SequenceEqual(Command)) return "command";
+        if (!(config.Cmd ?? []).SequenceEqual(CommandOf(p))) return "command";
         if (config.Entrypoint is { Count: > 0 } entrypoint && !(entrypoint.Count == 1 && entrypoint[0].Length == 0)) return "entrypoint";
         if (config.WorkingDir != WorkspacePath) return "working directory";
         if (IsHost(host.PidMode) || IsHost(host.IpcMode) || IsHost(host.UsernsMode) || IsHost(host.UTSMode) || IsHost(host.CgroupnsMode))
@@ -246,9 +289,10 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         if (host.PidsLimit != settings.PidsLimit) return "pids";
         if (host.NanoCPUs != NanoCpus) return "cpus";
 
+        // Exactly the profile's variables: each fixed one, one PATH (the image's), and nothing else.
         var env = (config.Env ?? []).Where(e => !IsEngineVariable(e)).ToList();
-        if (env.Count != 6 || !env.Contains("HOME=" + WorkspacePath) || !env.Contains("LANG=C.UTF-8") || !env.Contains("TZ=UTC")
-            || !env.Contains("DOTNET_CLI_TELEMETRY_OPTOUT=1") || !env.Contains("DOTNET_NOLOGO=1")
+        var fixedVariables = Environment(p, "PATH=").Where(e => !e.StartsWith("PATH=", StringComparison.Ordinal)).ToList();
+        if (env.Count != fixedVariables.Count + 1 || !fixedVariables.All(env.Contains)
             || env.Count(e => e.StartsWith("PATH=", StringComparison.Ordinal)) != 1)
             return "environment";
         return null;

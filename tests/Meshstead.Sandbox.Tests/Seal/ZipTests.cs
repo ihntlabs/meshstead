@@ -223,9 +223,9 @@ public sealed class ZipTests(PodmanFixture podman) : IAsyncLifetime
             "&& cp \"$d/usercustomize.py\" zipfile.py && printf 'real\\n' > real.txt", stdin: plant);
         made.ExitCode.ShouldBe(0, made.Stderr);
 
-        // Controls: an ordinary python3 runs the user-site plant (from a folder with no zipfile.py), and one that skips the
-        // user site but keeps the working folder on its path runs the shadow.
-        (await Run("cd / && python3 -c pass")).Stderr.ShouldContain("PLANTED");
+        // Controls: a python3 with the user site on (the seal's PYTHONNOUSERSITE=1 taken away) runs the user-site plant (from a
+        // folder with no zipfile.py), and one that skips the user site but keeps the working folder on its path runs the shadow.
+        (await Run("cd / && env -u PYTHONNOUSERSITE python3 -c pass")).Stderr.ShouldContain("PLANTED");
         (await Run("python3 -s -c 'import zipfile'")).Stderr.ShouldContain("PLANTED");
 
         using var zip = await ZipOf(_client, _key);

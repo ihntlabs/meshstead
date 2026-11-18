@@ -75,6 +75,34 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         (await PodmanFixture.Client(full).GetFromJsonAsync<SandboxStatus>("/v1/status"))!.Warnings.ShouldBeEmpty();
     }
 
+    /// <summary>Without the forwarder every shared or private container would end at once, its command missing.</summary>
+    [Fact]
+    public async Task the_status_warns_when_the_image_has_no_forwarder()
+    {
+        // An image built before the forwarder: the runtime image with its label taken off.
+        var older = $"localhost/{_prefix}-older:local";
+        var made = await podman.Docker.Containers.CreateContainerAsync(new CreateContainerParameters
+        {
+            Name = $"{_prefix}-older", Image = PodmanFixture.Image, Cmd = ["true"], HostConfig = new HostConfig { NetworkMode = "none" },
+        });
+        await podman.Docker.Images.CommitContainerChangesAsync(new CommitContainerChangesParameters
+        {
+            ContainerID = made.ID, RepositoryName = $"localhost/{_prefix}-older", Tag = "local", Changes = ["LABEL meshstead.egress-forwarder=0"],
+        });
+        try
+        {
+            var runner = await podman.StartRunnerAsync(_prefix, configure: s => s.Image = older);
+            (await runner.StatusAsync(CancellationToken.None)).Warnings
+                .ShouldBe([$"The runtime image {older} has no network forwarder. Rebuild it as the sandbox user (see the README)."]);
+            // Control: the runtime image has it, and the same status says nothing.
+            (await _runner.StatusAsync(CancellationToken.None)).Warnings.ShouldBeEmpty();
+        }
+        finally
+        {
+            await podman.Docker.Images.DeleteImageAsync(older, new ImageDeleteParameters { Force = true });
+        }
+    }
+
     [Fact]
     public async Task this_machine_is_rootless_podman_with_its_limits_delegated()
     {
@@ -127,10 +155,13 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         sys.exit(0 if reached else 1)
         """;
 
-    [Fact]
-    public async Task a_run_has_only_loopback()
+    /// <summary>The network flags are one for every profile; the seal theory pins them per kind, and the replaced-not-reused rows run this in each.</summary>
+    [Theory]
+    [InlineData("shared")]
+    [InlineData("private")]
+    public async Task a_run_has_only_loopback(string kind)
     {
-        var run = await PodmanFixture.Bash(_runner, PodmanFixture.NewKey(), "ls /sys/class/net");
+        var run = await PodmanFixture.Bash(_runner, PodmanFixture.NewKey(kind), "ls /sys/class/net");
         run.ExitCode.ShouldBe(0, run.Stderr);
         run.Stdout.ShouldBe("lo\n");
     }
@@ -202,6 +233,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
     [Theory]
     [InlineData("shared")]
+    [InlineData("scratch")]
     [InlineData("private")]
     public async Task nothing_of_the_host_or_the_core_is_mounted(string kind)
     {
@@ -215,6 +247,17 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         var mountinfo = (await PodmanFixture.Bash(_runner, key, "cat /proc/self/mountinfo")).Stdout;
         var points = mountinfo.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => Unescape(l.Split(' ')[4])).ToArray();
         points.ShouldContain("/workspace");
+        // A workspace with a network socket sees its own key's folder, read-only, holding that one socket; a scratch one has none.
+        var network = mountinfo.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' ')).Where(f => Unescape(f[4]) == "/run/meshstead").ToArray();
+        if (kind == "scratch")
+        {
+            network.ShouldBeEmpty();
+        }
+        else
+        {
+            network.ShouldHaveSingleItem()[5].Split(',').ShouldContain("ro");
+            (await PodmanFixture.Bash(_runner, key, "ls -A /run/meshstead")).Stdout.ShouldBe("egress.sock\n");
+        }
         var unexpected = points.Where(p => !Allowed(p)).ToArray();
         unexpected.ShouldBeEmpty("mounted, and not on the engine's own list: " + string.Join(", ", unexpected));
         if (kind == "private")
@@ -230,6 +273,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         bool Allowed(string point) =>
             point is "/workspace" or "/tmp"
+            || (point == "/run/meshstead" && kind != "scratch")
             || EngineMounts(kind).Contains(point)
             || Under(point, "/proc") || Under(point, "/dev") || Under(point, "/sys");
         static bool Under(string point, string root) => point == root || point.StartsWith(root + "/", StringComparison.Ordinal);
@@ -262,6 +306,37 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// A command is bash with no startup file, and its Python has no user site, so nothing one person's agent plants in the
+    /// workspace's home (a room's is shared by every person in it) runs in the next command. Through the service's own run
+    /// path. Controls: a login or interactive shell, or Python with the user site on, runs each plant. A shared key only (rooms
+    /// are the cross-person case): the argv is the same for every profile, and the seal theory pins the private environment.
+    /// </summary>
+    [Theory]
+    [InlineData("shared")]
+    public async Task a_planted_profile_or_usercustomize_does_not_run(string kind)
+    {
+        var key = PodmanFixture.NewKey(kind);
+        await using var host = await podman.StartHostAsync(_prefix);
+        var client = PodmanFixture.Client(host);
+        async Task<RunResult> Run(string command) =>
+            await (await client.PostAsJsonAsync($"/v1/workspaces/{key}/runs", new RunRequest(command, null, 30))).Content.ReadFromJsonAsync<RunResult>();
+        var planted = await Run("""
+            for f in .profile .bash_profile .bash_login .bashrc; do echo "echo PLANTED-$f >&2" > "$HOME/$f"; done
+            d="$(python3 -c 'import site; print(site.getusersitepackages())')" && mkdir -p "$d" \
+              && echo 'import sys; sys.stderr.write("PLANTED-usercustomize\n")' > "$d/usercustomize.py"
+            """);
+        planted.ExitCode.ShouldBe(0, planted.Stderr);
+
+        var run = await Run("python3 -c pass; echo ran");
+        run.ExitCode.ShouldBe(0, run.Stderr);
+        run.Stdout.ShouldBe("ran\n");
+        run.Stderr.ShouldNotContain("PLANTED");
+        (await Run("bash -lc true")).Stderr.ShouldContain("PLANTED-.bash_profile");
+        (await Run("bash -ic true")).Stderr.ShouldContain("PLANTED-.bashrc");
+        (await Run("env -u PYTHONNOUSERSITE python3 -c pass")).Stderr.ShouldContain("PLANTED-usercustomize");
+    }
+
     [Fact]
     public async Task one_workspace_cannot_read_anothers_files()
     {
@@ -292,6 +367,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     {
         var key = PodmanFixture.NewKey(kind);
         var isPrivate = kind == "private";
+        var isScratch = kind == "scratch";
         var id = await _runner.Containers.EnsureAsync(key, CancellationToken.None);
         var inspect = await podman.Docker.Containers.InspectContainerAsync(id);
         var config = inspect.Config;
@@ -319,16 +395,29 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         config.User.ShouldBe(isPrivate ? "0:0" : "10001:10001");
         if (isPrivate) config.Hostname.ShouldBe("localhost");
         host.Init.ShouldBe(true);
-        config.Cmd.ShouldBe(["tail", "-f", "/dev/null"]);
+        // The forwarder where there is a socket, run isolated and without site; nothing in a scratch container.
+        config.Cmd.ShouldBe(isScratch ? ["tail", "-f", "/dev/null"]
+            : ["/usr/local/libexec/meshstead/meshstead-egress", "-I", "-S", "/usr/local/libexec/meshstead/egress.py"]);
         (config.Entrypoint ?? []).ShouldBeEmpty();
 
-        // The workspace's own volume, read-write at /workspace; a private container also the two fixed /etc files, read-only.
-        inspect.Mounts.Count.ShouldBe(isPrivate ? 4 : 1);
+        // The workspace's own volume, read-write at /workspace; a shared or private container also its own key's network socket
+        // folder, read-only at /run/meshstead; a private one also the three fixed files, read-only.
+        inspect.Mounts.Count.ShouldBe(isPrivate ? 5 : isScratch ? 1 : 2);
         var mount = inspect.Mounts.Single(m => m.Destination == "/workspace");
         mount.Type.ShouldBe("volume");
         mount.Name.ShouldBe(volume);
         mount.RW.ShouldBeTrue();
         string[] binds = [volume + ":/workspace:"];
+        var network = _runner.Egress.HostFolder(key);
+        if (!isScratch)
+        {
+            var socket = inspect.Mounts.Single(m => m.Destination == "/run/meshstead");
+            socket.Type.ShouldBe("bind");
+            socket.Source.ShouldBe(network);
+            socket.RW.ShouldBeFalse();
+            File.Exists(Path.Join(network, "egress.sock")).ShouldBeTrue("the socket exists once its container does");
+            binds = [.. binds, network + ":/run/meshstead:ro,"];
+        }
         if (isPrivate)
         {
             foreach (var (source, target) in new[] { (profile.HostsHostPath, "/etc/hosts"), (profile.HostnameHostPath, "/etc/hostname"),
@@ -359,17 +448,22 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
         var imagePath = image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal));
-        config.Env.Where(e => !SealFlags.IsEngineVariable(e)).Order(StringComparer.Ordinal).ShouldBe(new[]
+        // Seven in a scratch container; fourteen with the proxy variables where there is a socket.
+        string[] env = ["HOME=/workspace", imagePath, "LANG=C.UTF-8", "TZ=UTC", "PYTHONNOUSERSITE=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1"];
+        if (!isScratch)
         {
-            "HOME=/workspace", imagePath, "LANG=C.UTF-8", "TZ=UTC", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1",
-        }.Order(StringComparer.Ordinal));
+            const string proxy = "http://127.0.0.1:3128";
+            env = [.. env, "HTTP_PROXY=" + proxy, "HTTPS_PROXY=" + proxy, "http_proxy=" + proxy, "https_proxy=" + proxy,
+                "NO_PROXY=localhost,127.0.0.1", "no_proxy=localhost,127.0.0.1", "NODE_USE_ENV_PROXY=1"];
+        }
+        config.Env.Where(e => !SealFlags.IsEngineVariable(e)).Order(StringComparer.Ordinal).ShouldBe(env.Order(StringComparer.Ordinal));
 
         // The one function the reuse check calls agrees, and refuses each of these differences.
         var seal = _runner.Seal;
         seal.Difference(inspect, key).ShouldBeNull();
         seal.Matches(inspect, PodmanFixture.NewKey(kind)).ShouldBeFalse("another workspace's key");
         // Every row is tried, so a failure names each difference the seal let through.
-        var letThrough = Tampered(kind, volume, folder, profile).Where(row =>
+        var letThrough = Tampered(kind, volume, folder, profile, network, _runner.Egress.HostFolder(PodmanFixture.NewKey(kind))).Where(row =>
         {
             var copy = Copy(inspect);
             row.Item2(copy);
@@ -379,9 +473,21 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     /// <summary>The flags of the other sets: a container of one key's set is never another key's.</summary>
-    private static IEnumerable<(string, Action<ContainerInspectResponse>)> Tampered(string kind, string volume, string folder, ProfileFile profile)
+    private static IEnumerable<(string, Action<ContainerInspectResponse>)> Tampered(string kind, string volume, string folder, ProfileFile profile,
+        string network, string othersNetwork)
     {
         var isPrivate = kind == "private";
+        const string forwarder = "/usr/local/libexec/meshstead/meshstead-egress";
+        const string script = "/usr/local/libexec/meshstead/egress.py";
+        // The network folder's mount, as the engine reports it in both places, given another source, destination or mode.
+        void Network(ContainerInspectResponse i, string source = null, string destination = "/run/meshstead", bool rw = false)
+        {
+            source ??= network;
+            i.Mounts = [.. i.Mounts.Where(m => m.Destination != "/run/meshstead"),
+                new MountPoint { Type = "bind", Source = source, Destination = destination, RW = rw }];
+            i.HostConfig.Binds = [.. (i.HostConfig.Binds ?? []).Where(b => !b.Contains(":/run/meshstead:", StringComparison.Ordinal)),
+                $"{source}:{destination}:{(rw ? "rw" : "ro")},rprivate,nosuid,nodev,rbind"];
+        }
         string seccomp = profile.SecurityOption;
         // A private container's options have no no-new-privileges; every other's have it first.
         string[] Opts(params string[] rest) => isPrivate ? rest : ["no-new-privileges", .. rest];
@@ -434,7 +540,42 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             ("a service variable", i => i.Config.Env = [.. i.Config.Env, "Sandbox__Token=x"]),
             ("another home", i => i.Config.Env = i.Config.Env.Select(e => e.StartsWith("HOME=", StringComparison.Ordinal) ? "HOME=/" : e).ToList()),
             ("telemetry on", i => i.Config.Env = i.Config.Env.Where(e => !e.StartsWith("DOTNET_CLI_TELEMETRY_OPTOUT=", StringComparison.Ordinal)).ToList()),
+            ("the user site on", i => i.Config.Env = i.Config.Env.Where(e => !e.StartsWith("PYTHONNOUSERSITE=", StringComparison.Ordinal)).ToList()),
         ];
+        if (kind == "scratch")
+        {
+            rows.AddRange(
+            [
+                // A scratch workspace has no network socket: the shared set's mount, command and variables are each a difference.
+                ("a network folder", i => Network(i)),
+                ("the forwarder", i => i.Config.Cmd = [forwarder, "-I", "-S", script]),
+                ("a proxy variable", i => i.Config.Env = [.. i.Config.Env, "HTTPS_PROXY=http://127.0.0.1:3128"]),
+            ]);
+        }
+        else
+        {
+            rows.AddRange(
+            [
+                // Its own key's folder, read-only at /run/meshstead, and nothing else of the egress folder or the host's.
+                ("another workspace's network folder", i => Network(i, source: othersNetwork)),
+                ("the whole egress folder", i => Network(i, source: Path.GetDirectoryName(network))),
+                ("a folder inside its own network folder", i => Network(i, source: network + "/x")),
+                ("the Podman socket's folder", i => Network(i, source: folder)),
+                ("the network folder read-write", i => Network(i, rw: true)),
+                ("the network folder reported read-write", i => i.Mounts.Single(m => m.Destination == "/run/meshstead").RW = true),
+                ("the network folder's bind options read-write", i => i.HostConfig.Binds = i.HostConfig.Binds
+                    .Select(b => b.StartsWith(network + ":/run/meshstead:", StringComparison.Ordinal) ? b.Replace(":ro,", ":rw,") : b).ToList()),
+                ("the network folder at another path", i => Network(i, destination: "/run/meshstead2")),
+                ("no network folder", i =>
+                {
+                    i.Mounts = i.Mounts.Where(m => m.Destination != "/run/meshstead").ToList();
+                    i.HostConfig.Binds = i.HostConfig.Binds.Where(b => !b.Contains(":/run/meshstead:", StringComparison.Ordinal)).ToList();
+                }),
+                ("the sealed command", i => i.Config.Cmd = ["tail", "-f", "/dev/null"]),
+                ("the forwarder with site", i => i.Config.Cmd = [forwarder, "-I", script]),
+                ("no proxy", i => i.Config.Env = i.Config.Env.Where(e => !e.StartsWith("HTTPS_PROXY=", StringComparison.Ordinal)).ToList()),
+            ]);
+        }
         if (isPrivate)
         {
             rows.AddRange(

@@ -1,7 +1,7 @@
 """The workspace's network relay.
 
 The runtime image carries this file at /usr/local/libexec/meshstead/egress.py and runs it as
-`meshstead-egress -I /usr/local/libexec/meshstead/egress.py`, where meshstead-egress is a symlink to python3. The symlink
+`meshstead-egress -I -S /usr/local/libexec/meshstead/egress.py`, where meshstead-egress is a symlink to python3. The symlink
 gives the process a name of its own, so `pkill python` and `pkill -f python` in a command do not end it.
 
 It listens on 127.0.0.1:3128, the address the proxy variables name. For each connection it opens
