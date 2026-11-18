@@ -226,8 +226,9 @@ public static class Approvals
         // No envelope here: a person's grant runs in its HTTP request, an allowance's in ToolApprovalNeeded's handler. The current
         // span is that request's or that message's (nothing in the grant makes another current), and either is the one to tag.
         JobSpans.Tag(System.Diagnostics.Activity.Current, context);
-        // The call's budget was decided with its step and stored on it; the grant copies it and needs no agent.
-        var budget = record.OpenCalls.First(o => o.CallId == callId).BudgetSeconds;
+        // The call's budget and result cap were decided with its step and stored on it; the grant copies them and needs no agent.
+        var open = record.OpenCalls.First(o => o.CallId == callId);
+        var budget = open.BudgetSeconds;
         var startBy = now + settings.ToolStartWindow;
         // An ordinary call (no budget) runs for at most an ordinary tool's time.
         var callsEndBy = startBy + (budget is { } b ? TimeSpan.FromSeconds(b) : ToolLimits.Ordinary) + TurnSettings.CallMargin;
@@ -240,7 +241,7 @@ public static class Approvals
         // It carries what the turn has read and who it speaks to now, for the workspace it may change.
         await ToolSends.SendAsync(w, new ExecuteTool(threadId, record.Id, approval.Step,
             new ToolCall(callId, approval.Tool, approval.ArgumentsJson), TurnContextWire.From(context),
-            startBy, Approved: true, ApprovedTarget: approval.Target, BudgetSeconds: budget,
+            startBy, Approved: true, ApprovedTarget: approval.Target, BudgetSeconds: budget, MaxResultChars: open.MaxResultChars,
             SourceTags: ToolSends.SourceTags(record), AudienceHasGuest: ToolSends.AudienceHasGuest(context, org),
             ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
             ApprovedMode: approvedKey is null ? null : mode,

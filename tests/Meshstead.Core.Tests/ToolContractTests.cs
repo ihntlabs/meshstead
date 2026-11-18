@@ -195,6 +195,47 @@ public class ToolContractTests
     }
 
     [Fact]
+    public void calls_and_records_written_before_result_caps_read_as_null()
+    {
+        var now = new DateTimeOffset(2026, 11, 18, 12, 0, 0, TimeSpan.Zero);
+        var marten = new Marten.StoreOptions().Serializer();
+        T ReadStored<T>(T value, string added)
+        {
+            var json = marten.ToJson(value!);
+            json.ShouldContain($"\"{added}\"", Case.Insensitive);
+            return marten.FromJson<T>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, added))));
+        }
+
+        // The step's event, with its calls: what an older build stored has no cap on a call, and keeps its budget.
+        var decided = ReadStored(new TurnStepDecided(Guid.NewGuid(), 1, Guid.NewGuid(), "jules", null,
+            [new RequestedCall("c1", "long_tool", "{}", 210, 32_000)], null, [], now, now.AddSeconds(300)), "MaxResultChars");
+        decided.Calls.ShouldHaveSingleItem().ShouldBe(new RequestedCall("c1", "long_tool", "{}", 210));
+        decided.Calls[0].MaxResultChars.ShouldBeNull();
+
+        // The turn's stored record, with an open call.
+        var record = ReadStored(new TurnRecord
+        {
+            Id = Guid.NewGuid(),
+            Status = TurnStatus.Started,
+            LastActivityAt = now,
+            OpenCalls = [new OpenCall { Step = 1, CallId = "c1", Tool = "long_tool", ArgumentsJson = "{}", BudgetSeconds = 210, MaxResultChars = 32_000 }],
+        }, "MaxResultChars");
+        var open = record.OpenCalls.ShouldHaveSingleItem();
+        (open.CallId, open.BudgetSeconds, open.MaxResultChars).ShouldBe(("c1", 210, null));
+
+        // The durable message, as Wolverine stores and reads it: a call sent before the cap existed carries none.
+        var wolverine = new WolverineOptions().DefaultSerializer;
+        var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "long_tool", "{}"),
+            new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
+            now, Approved: true, BudgetSeconds: 210, MaxResultChars: 32_000);
+        var bytes = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
+        bytes.ShouldContain("\"MaxResultChars\"", Case.Insensitive);
+        var old = Encoding.UTF8.GetBytes(WrittenBefore(bytes, "MaxResultChars"));
+        var read = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = old }).ShouldBeOfType<ExecuteTool>();
+        (read.MaxResultChars, read.BudgetSeconds, read.Approved).ShouldBe((null, 210, true));
+    }
+
+    [Fact]
     public void an_execute_tool_written_before_seen_urls_reads_as_null()
     {
         var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);

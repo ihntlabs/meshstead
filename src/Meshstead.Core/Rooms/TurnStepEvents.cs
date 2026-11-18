@@ -16,8 +16,11 @@ public sealed record TokenUsage(string Provider, string Model, long? InputTokens
 /// A tool call the model asked for in a step. <see cref="BudgetSeconds"/> is how long the call may take, decided once
 /// when the step is decided and carried by every send of it: set for a long tool (the agent's command time plus 30 s,
 /// capped at the tool's timeout), null for every other tool and for every call stored before budgets existed.
+/// <see cref="MaxResultChars"/> is the most characters of its result the prompt may take (a share of the model's window), decided with the
+/// step and copied by every send of the call, an approved one included; null for a call stored before it existed, which then has only
+/// the tools module's own cap.
 /// </summary>
-public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJson, int? BudgetSeconds = null);
+public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJson, int? BudgetSeconds = null, int? MaxResultChars = null);
 
 /// <summary>
 /// The model decided a step: some text, some tool calls, or both. A step with no calls is the turn's

@@ -47,7 +47,8 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// for a card from before that, the reading that fails closed. A message from before it existed reads it as false: not read.
 /// <see cref="MaxResultChars"/>: the most characters of this call's result the prompt may take, a share of the model's window
 /// (<c>ResultCap</c>); the tools module takes the smaller of it and its own cap, never the larger. Null (a message from before it
-/// existed, or an approved call, which has no window at hand) is the tools module's own cap alone.
+/// existed, or a call stored before the cap was) is the tools module's own cap alone. The cap is stored with the call
+/// (<c>RequestedCall.MaxResultChars</c>, <c>OpenCall.MaxResultChars</c>) and copied by the grant, so an approved call carries it too.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,

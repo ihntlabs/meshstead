@@ -34,6 +34,7 @@ public sealed class TestTools
     public LongAskTool LongAsk { get; } = new();
     public HeldTool Held { get; } = new();
     public EchoWriteTool EchoWrite { get; } = new();
+    public AskEchoTool AskEcho { get; } = new();
     public FakeSearchTool FakeSearch { get; } = new();
     public FileTool Files { get; } = new();
     public SkillChangeTool SkillChange { get; } = new();
@@ -45,7 +46,7 @@ public sealed class TestTools
 
     public IEnumerable<ITool> All =>
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
-            Long, LongAsk, Held, EchoWrite, FakeSearch, Files, SkillChange, ContextProbe, ContextProbeAsk, OutsideResult, OutsideWrite];
+            Long, LongAsk, Held, EchoWrite, AskEcho, FakeSearch, Files, SkillChange, ContextProbe, ContextProbeAsk, OutsideResult, OutsideWrite];
 
     /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
     public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
@@ -353,6 +354,17 @@ public sealed class TestTools
         public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
         {
             Interlocked.Increment(ref Runs);
+            using var args = JsonDocument.Parse(call.ArgumentsJson);
+            var text = args.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+            return Task.FromResult(ToolResult.Ok(text, Room(ctx)));
+        }
+    }
+
+    /// <summary>Destructive, so it asks first. Returns its <c>text</c> argument, scoped to the room once its card is granted.</summary>
+    public sealed class AskEchoTool() : TestTool("ask_echo_tool", ToolEffect.Destructive, TextSchema)
+    {
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
             using var args = JsonDocument.Parse(call.ArgumentsJson);
             var text = args.RootElement.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
             return Task.FromResult(ToolResult.Ok(text, Room(ctx)));

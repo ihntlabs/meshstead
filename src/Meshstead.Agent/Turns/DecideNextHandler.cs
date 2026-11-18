@@ -536,7 +536,7 @@ public static class DecideNextHandler
         // under its own placeholder id so that its result still pairs with it.
         var requested = calls.Select((c, i) => new RequestedCall(
             held is null ? $"{SecretForms.Unchecked}:{cmd.Step}:{i}" : SecretForms.ScrubText(c.CallId, held), c.Name, ArgumentsJson(c),
-            tools.TryGetValue(c.Name, out var tool) ? agent.BudgetSecondsFor(tool) : null)).ToList();
+            tools.TryGetValue(c.Name, out var tool) ? agent.BudgetSecondsFor(tool) : null, resultCap)).ToList();
         // What is stored and sent: the same calls, held secrets taken out of their arguments, and of a tool name that isn't
         // one offered (an offered name is ours). Unlisted secrets take every string with them, and every call is refused.
         var offeredNames = offered.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
@@ -595,9 +595,9 @@ public static class DecideNextHandler
                     // Sent scrubbed, as stored: what a person approves is what runs, and no envelope holds a key.
                     var args = stored[i].ArgumentsJson;
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
-                        new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds,
+                        new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds, MaxResultChars: call.MaxResultChars,
                         SourceTags: read, AudienceHasGuest: audienceHasGuest, ReadPrivate: narrow,
-                        SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: readOutside, MaxResultChars: resultCap),
+                        SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: readOutside),
                         ToolLimits.IsLong(tools[call.Tool]));
                     open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = stored[i].ArgumentsJson,
                         BudgetSeconds = call.BudgetSeconds });
