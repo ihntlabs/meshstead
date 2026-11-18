@@ -35,8 +35,9 @@ public readonly record struct Origin(string Scheme, string Host, int Port)
     /// inside it, and spaces only around it; at most <see cref="MaxLength"/> characters as typed. The host goes through <see cref="Meshstead.Tools.GuardedConnector.NormaliseHost"/>,
     /// so an IPv4 address in any form (<c>0x0a.0.0.20</c>, <c>167772180</c>) is its dotted-decimal standard form, and the port is the
     /// one in the address or the scheme's default. Refused as ambiguous: an IPv4 part written with a leading zero (<c>10.0.0.020</c> is
-    /// octal to .NET and decimal to a person), a percent escape (which also writes a zoned IPv6 address), a port that is empty, and
-    /// a name whose last part is a number.
+    /// octal to .NET and decimal to a person), with or without a trailing dot; a dotted number of two or three parts (<c>10.1</c> is
+    /// <c>10.0.0.1</c> to .NET, and <c>192.168.1</c> is more often a typo than meant); anything but a port after an IPv6 address's
+    /// <c>]</c>; a percent escape (which also writes a zoned IPv6 address); a port that is empty; and a name whose last part is a number.
     /// </summary>
     public static bool TryParse(string? text, out Origin origin)
     {
@@ -53,20 +54,23 @@ public readonly record struct Origin(string Scheme, string Host, int Port)
         var end = rest.IndexOfAny(['/', '?', '#']);
         var authority = end < 0 ? rest : rest[..end];
         if ((end < 0 ? "" : rest[end..]) is not ("" or "/")) return false;
-        if (authority.Length == 0 || authority.Contains('@') || authority.Contains('%')) return false;
+        if (authority.Contains('@') || authority.Contains('%')) return false;
         // Uri reads "host:" as the default port, and a person who typed the colon meant a port.
         if (authority.EndsWith(':')) return false;
+        // Uri ignores what follows an IPv6 address's "]" ([fd00::5]x reads as [fd00::5]): only a port may.
+        if (authority.StartsWith('[') && authority[(authority.IndexOf(']') + 1)..] is { Length: > 0 } after && after[0] != ':') return false;
 
         if (!Uri.TryCreate(s, UriKind.Absolute, out var uri)) return false;
         var port = uri.Port;
         if (port is < 1 or > 65535) return false;
 
-        // A leading zero on an address part is octal to .NET's parser and decimal to the person: refuse it, as typed and as mapped.
-        var typed = authority.StartsWith('[') ? EmbeddedIPv4(authority) : authority.Split(':')[0];
-        if (HasLeadingZeroPart(typed)) return false;
+        // A number that .NET and the person could read as two addresses is refused, as typed (without its trailing dot, which the
+        // host loses next) and as mapped (a fullwidth digit is an ASCII one only after the mapping).
+        var typed = authority.StartsWith('[') ? EmbeddedIPv4(authority) : authority.Split(':')[0].TrimEnd('.');
+        if (IsAmbiguousNumber(typed)) return false;
 
         var host = Meshstead.Tools.GuardedConnector.NormaliseHost(uri.Host);
-        if (host is null || HasLeadingZeroPart(host)) return false;
+        if (host is null || IsAmbiguousNumber(host)) return false;
 
         if (IPAddress.TryParse(host, out var address)) host = Meshstead.Tools.Reach.Standard(address).ToString();
         else if (EndsInANumber(host)) return false;
@@ -75,10 +79,10 @@ public readonly record struct Origin(string Scheme, string Host, int Port)
         return true;
     }
 
-    // Whitespace, a control character, a backslash (which a URI reader takes for a slash) and a format character (zero-width, bidi
-    // marks): none can be seen, so none is part of an address a person meant.
+    // Whitespace, a control character and a format character (zero-width, bidi marks): none can be seen, so none is part of an
+    // address a person meant.
     private static bool IsNotPlainText(char c) =>
-        char.IsWhiteSpace(c) || char.IsControl(c) || c == '\\' || char.GetUnicodeCategory(c) == UnicodeCategory.Format;
+        char.IsWhiteSpace(c) || char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format;
 
     // The dotted part at the end of a bracketed address (::ffff:10.0.0.20), or nothing: IPv6 groups may start with zeros, this part may not.
     private static string EmbeddedIPv4(string authority)
@@ -89,12 +93,12 @@ public readonly record struct Origin(string Scheme, string Host, int Port)
         return tail.Contains('.') ? tail : "";
     }
 
-    // Every part a number (decimal or 0x-hex), and one of the decimal parts with a leading zero.
-    private static bool HasLeadingZeroPart(string host)
+    // Every part a number (decimal or 0x-hex), and either two or three parts, or a decimal part with a leading zero.
+    private static bool IsAmbiguousNumber(string host)
     {
         var parts = host.Split('.');
         return parts.All(p => p.Length > 0 && (p.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? p.Length > 2 && p[2..].All(char.IsAsciiHexDigit) : p.All(char.IsAsciiDigit)))
-            && parts.Any(p => p.Length > 1 && p[0] == '0' && char.IsAsciiDigit(p[1]));
+            && (parts.Length is 2 or 3 || parts.Any(p => p.Length > 1 && p[0] == '0' && char.IsAsciiDigit(p[1])));
     }
 
     // A name whose last part is a number (10.0.0.300.5, example.123) could be read as an address in some spelling by something later
