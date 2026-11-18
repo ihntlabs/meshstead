@@ -273,8 +273,8 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/skills/{skillId}/versions/{number}",   // GetSkillVersionEndpoint
         "GET /api/threads/{threadId}/skill-changes",     // ListThreadSkillChangesEndpoint
 
-        // Task 1.3, Admin (every endpoint file in Meshstead.Web/Admin that takes a caller): the files' routes by intent. The seven that
-        // read no caller (the provider list, provider settings, a provider's models and its delete, the sandbox, the usage and the
+        // Task 1.3, Admin (every endpoint file in Meshstead.Web/Admin that takes a caller): the files' routes by intent. The six that
+        // read no caller (the provider list, provider settings, a provider's models and its delete, the usage and the
         // soul templates) take none, so the middleware is on none of them. UpdateAgent, AgentPlatformPrompt and ReissueInvite
         // get only the caller here (their loads are Task 2.4).
         "DELETE /api/admin/network/{destinationId}",       // RemoveNetworkDestinationEndpoint
@@ -284,6 +284,7 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/admin/org-audit",                        // AdminOrgAuditEndpoint
         "GET /api/admin/room-audit",                       // AdminRoomAuditEndpoint
         "GET /api/admin/rooms",                            // AdminRoomsEndpoint
+        "GET /api/admin/sandbox",                          // AdminSandboxEndpoint (the org's workspace network, E1-8)
         "GET /api/admin/standing-approvals",               // AdminStandingApprovalsEndpoint
         "GET /api/agents",                                 // ListAgentsEndpoint
         "GET /api/agents/{id}/platform-prompt",            // AgentPlatformPromptEndpoint
@@ -311,6 +312,9 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         // loader, which loads the caller's org's setting.
         "GET /api/admin/search",                           // AdminSearchEndpoint
         "PUT /api/admin/search",                           // PutSearchEndpoint
+
+        // Workspace network (E1-8, the org's switch; written with the middleware from the start): the switch takes the caller in its loader.
+        "PUT /api/admin/workspace-network",                // PutWorkspaceNetworkEndpoint
 
         // Web search Task 5 (the tool list's note about search): the list's loader takes the caller to load the caller's org's setting.
         "GET /api/admin/tools",                            // AdminToolsEndpoint

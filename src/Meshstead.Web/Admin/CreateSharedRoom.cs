@@ -24,13 +24,11 @@ public static class CreateSharedRoomEndpoint
     public const string NameTitle = RenameRoomEndpoint.NameTitle;
 
     /// <summary>
-    /// The guard: there is no room to gate, so it is the caller's role and the request. In this order: a 403 problem with the fixed RFC
-    /// body (<see cref="Refusals.Forbidden"/>) for a guest, before anything is read; 400 for a blank or over-long name; 400 for a person
+    /// The guard: there is no room to gate, so it is the request. In this order: 400 for a blank or over-long name; 400 for a person
     /// or an agent that is not in the caller's org. The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
     /// </summary>
     public static async Task<ProblemDetails> ValidateAsync(CreateSharedRoom cmd, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        if (caller.Role == OrgRole.Guest) return Refusals.Forbidden();
         if (Names.Invalid(cmd.Name)) return Refusals.BadRequest(NameTitle);
 
         var people = (cmd.People ?? []).Distinct().ToList();
@@ -41,9 +39,8 @@ public static class CreateSharedRoomEndpoint
     }
 
     /// <summary>
-    /// Any member or admin creates a shared room and owns it (a guest may not: <see cref="ValidateAsync"/>). The creator is
-    /// joined first, whether or not they listed themselves, then everyone listed. Inserted with its <see cref="RoomEventKind.Created"/>
-    /// audit in the endpoint's one commit. 201 with the new room's location and <see cref="SharedRoomCreated"/>.
+    /// Any person of the org creates a shared room and owns it. The creator is joined first, whether or not they listed themselves,
+    /// then everyone listed. Inserted with its <see cref="RoomEventKind.Created"/> audit in the endpoint's one commit. 201 with the new room's location and <see cref="SharedRoomCreated"/>.
     /// </summary>
     [WolverinePost("/api/rooms")]
     public static (SharedRoomCreated, RoomChange) Post(CreateSharedRoom cmd, [NotBody] Person caller, TimeProvider clock)

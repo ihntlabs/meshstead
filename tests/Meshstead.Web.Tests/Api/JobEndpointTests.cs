@@ -234,29 +234,6 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         stranger.Status.ShouldBe(403, "a signed-in id that is nobody in this org");
     }
 
-    /// <summary>A guest has no jobs (Task 4 pauses a job whose owner became one): the page and every route refuse them.</summary>
-    [Fact]
-    public async Task a_guest_cannot_list_or_touch_jobs()
-    {
-        var w = await f.SkillWorldAsync();
-        var theirs = Pause(Owned(JobTestData.Weekly(w), w.Guest));
-        await InsertAsync(theirs);
-        var before = await JobsAsJsonAsync();
-
-        var list = await ListAsync(w.Guest);
-        (list.Status, list.Body).ShouldBe((403, ProblemBodies.Forbidden));
-        list.ContentType.ShouldStartWith(ProblemBodies.ContentType);
-        foreach (var act in new[] { Act.Pause, Act.Resume, Act.Run, Act.Delete })
-        {
-            var reply = await SendAsync(act, w.Guest, theirs.Id);
-            (reply.Status, reply.Body).ShouldBe((403, ProblemBodies.Forbidden), $"{act}: even a guest's own job");
-        }
-        (await JobsAsJsonAsync()).ShouldBe(before, "a refusal changes nothing");
-
-        // Control: a member lists.
-        (await ListAsync(w.MemberA)).Status.ShouldBe(200);
-    }
-
     // ---------------------------------------------------------------- The switch
 
     [Fact]
@@ -276,7 +253,6 @@ public class JobEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         (await PutAsync(w.MemberA, true)).ShouldBe(403);
-        (await PutAsync(w.Guest, true)).ShouldBe(403);
         (await OrgPausedAsync(w.Org)).ShouldBeFalse("a member's request changes nothing");
 
         (await PutAsync(w.Admin, true)).ShouldBe(204);

@@ -10,8 +10,7 @@ namespace Meshstead.Web.Jobs;
 /// Who may ask about a job, for every route of the Jobs page. A job is its owner's alone, so there is one reader for a person's request
 /// (<see cref="JobStore.OwnedAsync"/>) and one answer for everything else: another member's job, an admin's view of a member's, another
 /// org's and an id that is not there are all <see cref="Refusals.NotFound"/>, the same bytes, so the answer never says that a job
-/// exists. A guest has no jobs (a job whose owner became one is paused by its next run), so they get <see cref="Refusals.Forbidden"/>
-/// before anything is read.
+/// exists.
 /// <para>
 /// An admin's routes for jobs are <c>Web/Admin/AdminJobs.cs</c> (the table, with each job's id) and <c>Web/Admin/AdminPauseJob.cs</c>
 /// (pause only). The owner's routes here stay the owner's alone whatever id they are given, one read off the admin's table included.
@@ -20,25 +19,16 @@ namespace Meshstead.Web.Jobs;
 public static class JobGate
 {
     /// <summary>
-    /// The refusal for a caller who may not use the Jobs page at all (a guest), or <see cref="WolverineContinue.NoProblems"/>. The
-    /// caller is the caller middleware's (<c>[NotBody] Person caller</c>).
-    /// </summary>
-    public static ProblemDetails ForCaller(Person caller) =>
-        caller.Role == OrgRole.Guest ? Refusals.Forbidden() : WolverineContinue.NoProblems;
-
-    /// <summary>
     /// The caller's own job and the refusal that goes with it (skill wolverine-http-return-types, decision table row 1: a
     /// <c>ProblemDetails</c> as the first item of a <c>LoadAsync</c> tuple). The job is read through <see cref="JobStore"/> alone,
-    /// never with <c>[Entity]</c> (<c>ReadPathTests.DeclarativelyGuarded</c>).
+    /// never with <c>[Entity]</c> (<c>ReadPathTests.DeclarativelyGuarded</c>). The caller is the caller middleware's
+    /// (<c>[NotBody] Person caller</c>).
     /// </summary>
     // Idiom deviation: the job is not loaded with [Entity] (skill wolverine-handlers-declarative-persistence, "use [Entity]
     // aggressively"): a Job is read only through JobStore, which applies the owner and the org (house rule, ReadPathTests), so the
     // store's gate inside LoadAsync is the shape, its verdict the ProblemDetails first (as DeleteSkillEndpoint does for a skill).
     public static async Task<(ProblemDetails, Job?)> OwnedAsync(Guid jobId, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        var refused = ForCaller(caller);
-        if (!ReferenceEquals(refused, WolverineContinue.NoProblems)) return (refused, null);
-
         var job = await JobStore.OwnedAsync(session, jobId, caller.Id, caller.OrgId, ct);
         return job is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, job);
     }

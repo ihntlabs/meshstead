@@ -11,7 +11,10 @@ public class AdminSandboxTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
-    private sealed record Sandbox(bool Configured, bool Reachable, bool ImagePresent, IReadOnlyList<string> Warnings, string? Problem);
+    private sealed record Sandbox(bool Configured, bool Reachable, bool ImagePresent, IReadOnlyList<string> Warnings, string? Problem,
+        NetworkState Network);
+
+    private sealed record NetworkState(bool On, DateTimeOffset? Since, string? ByName);
 
     private async Task<Sandbox> SandboxAsync(Guid person)
     {
@@ -61,5 +64,36 @@ public class AdminSandboxTests(MeshsteadFixture f) : IAsyncLifetime
 
         body.ShouldNotContain("sandbox.test");
         body.ShouldNotContain("test-sandbox-token");
+    }
+
+    /// <summary>
+    /// The view says whether the org's workspace network is on, and since when and by whom it was last turned on or off: nothing for an
+    /// org that never had it touched, and the admin's display name and the time of the latest change after that. Answered while the
+    /// sandbox is down too (the switch is the org's).
+    /// </summary>
+    [Fact]
+    public async Task the_sandbox_view_says_whether_network_is_on()
+    {
+        var admin = (await f.SetupOrgAsync("Admin Person")).PersonId;
+        async Task PutAsync(bool on) =>
+            await f.Host.Scenario(s => { s.AsPerson(admin); s.Put.Json(new { on }).ToUrl("/api/admin/workspace-network"); s.StatusCodeShouldBe(204); });
+
+        (await SandboxAsync(admin)).Network.ShouldBe(new NetworkState(true, null, null));
+
+        var offAt = f.Clock.GetUtcNow();
+        await PutAsync(false);
+        f.Sandbox.Down = true;
+        var off = (await SandboxAsync(admin)).Network;
+        off.On.ShouldBeFalse();
+        off.ByName.ShouldBe("Admin Person");
+        off.Since.ShouldNotBeNull().ShouldBeInRange(offAt, f.Clock.GetUtcNow());
+
+        f.Clock.Advance(TimeSpan.FromMinutes(5));
+        var onAt = f.Clock.GetUtcNow();
+        await PutAsync(true);
+        var on = (await SandboxAsync(admin)).Network;
+        on.On.ShouldBeTrue();
+        on.ByName.ShouldBe("Admin Person");
+        on.Since.ShouldNotBeNull().ShouldBeInRange(onAt, f.Clock.GetUtcNow());
     }
 }

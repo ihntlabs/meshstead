@@ -215,7 +215,6 @@ public class SkillReachTests
         var org = Snapshot();
 
         SkillReach.BundledUsable(Use(Shared, Member, OtherMember), org).ShouldBeTrue("the control: people of the org");
-        SkillReach.BundledUsable(Use(SharedWithGuest, Member, Guest), org).ShouldBeTrue("a guest uses it as the agent's own");
         SkillReach.BundledUsable(Use(null, Member), org).ShouldBeTrue("a job with no room");
 
         SkillReach.BundledUsable(Use(Shared), org).ShouldBeFalse("nobody listening");

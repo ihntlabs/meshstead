@@ -11,7 +11,8 @@ public class SkillAuthorityTests
     private static Person AdminPerson => PersonOf(Admin, OrgRole.Admin);
     private static Person MemberPerson => PersonOf(Member, OrgRole.Member);
     private static Person OtherMemberPerson => PersonOf(OtherMember, OrgRole.Member);
-    private static Person GuestPerson => PersonOf(Guest, OrgRole.Guest);
+    /// <summary>A member of the org who is in none of the rooms these tests use.</summary>
+    private static Person OutsiderPerson => PersonOf(Outsider, OrgRole.Member);
 
     private static SkillVersion ChangeBy(Skill skill, PersonId? person) =>
         new() { Id = Guid.NewGuid(), SkillId = skill.Id, Person = person?.Value };
@@ -64,7 +65,6 @@ public class SkillAuthorityTests
         SkillAuthority.MayUndo(skill, sharedByMember, null, AdminPerson).ShouldBeTrue("an admin");
         SkillAuthority.MayUndo(skill, sharedByMember, null, OtherMemberPerson).ShouldBeFalse("another member");
         SkillAuthority.MayUndo(skill, ChangeBy(skill, null), null, OtherMemberPerson).ShouldBeFalse("a change nobody is recorded for");
-        SkillAuthority.MayUndo(skill, sharedByMember, null, GuestPerson).ShouldBeFalse("a guest");
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public class SkillAuthorityTests
             SkillAuthority.MayErase(skill, room, inRoom).ShouldBeTrue("erase, a person in the room");
         }
 
-        foreach (var outside in new[] { AdminPerson, GuestPerson })
+        foreach (var outside in new[] { AdminPerson, OutsiderPerson })
         {
             SkillAuthority.MayUndo(skill, change, room, outside).ShouldBeFalse($"undo, {outside.Role} not in the room");
             SkillAuthority.MayErase(skill, room, outside).ShouldBeFalse($"erase, {outside.Role} not in the room");

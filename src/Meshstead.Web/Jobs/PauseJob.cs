@@ -12,7 +12,7 @@ public static class PauseJobEndpoint
     /// <summary>What the job says about why it is off, when its owner turned it off here.</summary>
     public const string Why = "Paused on the Jobs page.";
 
-    /// <summary>The gate (<see cref="JobGate.OwnedAsync"/>): the caller's own job, or the fixed 404 (403 for a guest).</summary>
+    /// <summary>The gate (<see cref="JobGate.OwnedAsync"/>): the caller's own job, or the fixed 404.</summary>
     public static Task<(ProblemDetails, Job?)> LoadAsync(Guid jobId, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
         JobGate.OwnedAsync(jobId, caller, session, ct);
 

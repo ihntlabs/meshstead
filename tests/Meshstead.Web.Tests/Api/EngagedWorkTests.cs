@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Marten;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -135,7 +136,7 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// Seat A's I1, the owner's ruling (b): a working listener acts on its speaker's authority, so a later message from another member
-    /// or a guest never reaches its prompt (it starts its own turn); its speaker's later words do.
+    /// never reaches its prompt (it starts its own turn); its speaker's later words do.
     /// </summary>
     [Fact]
     public async Task a_later_message_from_another_person_does_not_reach_a_running_listener()
@@ -229,7 +230,7 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
         hub.IndexOf("approvalResolved").ShouldBeLessThan(hub.LastIndexOf("turnCompleted"));
     }
 
-    public enum Guard { GuestWorkspaceWrite, SomeoneElsesScope, DangerCard }
+    public enum Guard { SpeakerNotInOrgWorkspaceWrite, SomeoneElsesScope, DangerCard }
 
     /// <summary>A card, as a person sees what it asks: never its ids or times.</summary>
     private sealed record Card(Guid Owner, string Target, string Tool, string Arguments, string Audience, string? TurnKey, string? StandingKey);
@@ -252,7 +253,7 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
     /// is structural (only G6 and Send away read the mode on the authority path); these rows are samples of it.
     /// </summary>
     [Theory]
-    [InlineData(Guard.GuestWorkspaceWrite)]
+    [InlineData(Guard.SpeakerNotInOrgWorkspaceWrite)]
     [InlineData(Guard.SomeoneElsesScope)]
     [InlineData(Guard.DangerCard)]
     public async Task an_untagged_turn_meets_the_same_guards_as_the_same_message_with_at(Guard row)
@@ -260,8 +261,9 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync(provider: "fake", tools: AgentTools);
         var (speaker, call, text, expected) = row switch
         {
-            Guard.GuestWorkspaceWrite => (fam.Gus, new FakeCall("c1", "write_file", """{"path":"plan.txt","content":"defaced"}"""),
-                "please write the plan", new Met(ToolOutcome.Failed, "Guests can't use the workspace.", null)),
+            // The speaker posts while in the org, and is not in it by the time the call runs (PostThenLeaveTheOrgAsync).
+            Guard.SpeakerNotInOrgWorkspaceWrite => (fam.Gus, new FakeCall("c1", "write_file", """{"path":"plan.txt","content":"defaced"}"""),
+                "please write the plan", new Met(ToolOutcome.Failed, "Only people in this organization can use the workspace.", null)),
             // Names nobody: a message naming a person is not a listening turn's at all.
             Guard.SomeoneElsesScope => (fam.Amanda, new FakeCall("c1", "target_tool", "{}"), "please clear that list",
                 new Met(ToolOutcome.Denied, "This belongs to someone else.", null)),
@@ -270,26 +272,57 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
                 new Met(null, null, new Card(fam.Amanda, $"person:{fam.Amanda}", "danger_tool", "{}",
                     string.Join(",", new[] { fam.Jeff, fam.Amanda }.Order()), null, null))),
         };
-        if (row == Guard.GuestWorkspaceWrite) await SetRoomPeopleAsync(fam.G, fam.Jeff, fam.Amanda, fam.Gus);
+        if (row == Guard.SpeakerNotInOrgWorkspaceWrite) await SetRoomPeopleAsync(fam.G, fam.Jeff, fam.Amanda, fam.Gus);
         else f.Tools.Target.Resolves = Meshstead.Scope.Person(new PersonId(fam.Jeff));
+        Task Post(Guid thread, string message) => row == Guard.SpeakerNotInOrgWorkspaceWrite
+            ? PostThenLeaveTheOrgAsync(speaker, thread, message)
+            : f.PostAndWaitAsync(speaker, thread, message);
 
         // Untagged, with jules engaged in this thread.
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
         f.Model.Script(new FakeStep(Calls: [call]));
-        await f.PostAndWaitAsync(speaker, fam.GThread, text);
+        await Post(fam.GThread, text);
         var untaggedTurn = Latest(await f.ThreadEventsAsync(fam.GThread));
         untaggedTurn.Mode.ShouldBe(TurnMode.Optional);
 
         // The same message with @, in a thread of its own.
         var other = await f.StartThreadAsync(fam.Jeff, fam.G);
         f.Model.Script(new FakeStep(Calls: [call]));
-        await f.PostAndWaitAsync(speaker, other, "@jules " + text);
+        await Post(other, "@jules " + text);
         var namedTurn = Latest(await f.ThreadEventsAsync(other));
         namedTurn.Mode.ShouldBe(TurnMode.Required);
 
         var untagged = await MetAsync(fam.GThread, untaggedTurn.TurnId);
         untagged.ShouldBe(expected);
         (await MetAsync(other, namedTurn.TurnId)).ShouldBe(untagged);
+    }
+
+    /// <summary>
+    /// Posts <paramref name="text"/> as <paramref name="speaker"/>, who is in the org when it is posted; while the turn's first model
+    /// call is held, their stored role becomes 2 (the removed role, which this build does not know), so the call the model asks for
+    /// meets the org as it is now, without them. Their role is put back once the turn is done.
+    /// </summary>
+    private async Task PostThenLeaveTheOrgAsync(Guid speaker, Guid thread, string text)
+    {
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.HoldCall(f.Model.Calls.Count + 1, reached, release);
+        await TrackAsync(async () =>
+        {
+            await PostAsync(speaker, thread, text);
+            await reached.Task.WaitAsync(HubClient.Wait);
+            await StoreRoleAsync(speaker, 2);
+            release.SetResult();
+        });
+        await StoreRoleAsync(speaker, (int)Meshstead.Orgs.OrgRole.Member);
+    }
+
+    private async Task StoreRoleAsync(Guid person, int role)
+    {
+        await using var s = f.Host.DocumentStore().LightweightSession();
+        s.QueueSqlCommand($"update {f.Host.DocumentStore().Options.DatabaseSchemaName}.mt_doc_person set data = jsonb_set(data, '{{Role}}', ?::jsonb) where id = ?",
+            role.ToString(System.Globalization.CultureInfo.InvariantCulture), person);
+        await s.SaveChangesAsync();
     }
 
     /// <summary>
