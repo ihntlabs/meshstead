@@ -299,6 +299,14 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         return InternalDestination.Of(org, host, port, internalAddress, allowedBy, AllowedAt);
     }
 
+    private async Task<Guid> StoreAsync(InternalDestination entry)
+    {
+        await using var session = F.Host.DocumentStore().LightweightSession();
+        session.Insert(entry);
+        await session.SaveChangesAsync();
+        return entry.Id;
+    }
+
     /// <summary>The org's entries as the reader lists them, so the order is the reader's.</summary>
     private async Task<IReadOnlyList<InternalDestination>> StoredAsync(Guid org)
     {
