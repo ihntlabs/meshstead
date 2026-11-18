@@ -773,7 +773,7 @@ This is not a test. No suite reaches a real service.
 | 400: key characters (added in Task 2, review round 1) | A key holds only letters, digits and symbols, with no spaces. |
 | 400: address | A SearXNG server's address is a full http or https address, with no name, password, query or fragment in it. |
 | Agent page, under `web_search` while off | Not set up yet: an admin can choose a search service on the Providers page. |
-| Tool description (the model and the picker) | Searches the web and returns up to 10 results, each with a title, an address and a short extract. Use it to find pages, then read one with web_fetch. The search words are sent to a search service, so put no private details in them. |
+| Tool description (the model and the picker) | Searches the web and returns up to 10 results, each with a title, an address and a short extract. Use it to find pages, then read one with web_fetch. The search words are sent to a search service. |
 | Tool parameter `query` · `count` | The words to search for. · How many results, 1 to 10 (5 if not given). |
 | Result, no hits | No results for this search. |
 | Fails: no query | web_search needs a query: the words to search for. |
@@ -905,8 +905,9 @@ The risk is moderate, and sits in one place: a model-written query now leaves th
 - **Key shapes** are refused.
 - **Nothing about who asked** is added to the request.
 - **Private details can still travel.** The words an agent chooses from the conversation can carry a room's private
-  details to that service, as the conversation itself goes to the model provider. The card says so, and the tool's
-  description asks the model to keep private details out.
+  details to that service, as the conversation itself goes to the model provider. The card says so; the tool's
+  description states the fact (the words are sent to a search service) and no longer instructs the model, which lectured
+  its owner about it (the owner, 2026-11-18). The mechanical protections are what hold.
 - **The address rule has a remaining gap.** Only a result's address line becomes "seen", and an address that repeats the
   whole query is dropped. A service that builds a result address from part of the query (one word of it) is not caught,
   and could carry that word to another host. The exposure is a word the agent already chose to send to a search service.

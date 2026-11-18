@@ -46,7 +46,7 @@ public sealed class WebSearchTool(IEnumerable<ISearchProvider> providers, ISearc
 
     private const string Description =
         "Searches the web and returns up to 10 results, each with a title, an address and a short extract. " +
-        "Use it to find pages, then read one with web_fetch. The search words are sent to a search service, so put no private details in them.";
+        "Use it to find pages, then read one with web_fetch. The search words are sent to a search service.";
 
     private const string Schema =
         """{"type":"object","properties":{"query":{"type":"string","description":"The words to search for."},"count":{"type":"integer","minimum":1,"maximum":10,"description":"How many results, 1 to 10 (5 if not given)."}},"required":["query"]}""";

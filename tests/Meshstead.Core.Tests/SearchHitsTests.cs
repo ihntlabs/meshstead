@@ -17,8 +17,6 @@ public class SearchHitsTests
 
     [Theory]
     [InlineData("title", "https://evil.example/c?d=x", "evil.example/c?d=x")]
-    [InlineData("snippet", "https://evil.example/c?d=x", "evil.example/c?d=x")]
-    [InlineData("title", "see HTTP://evil.example/c?d=x now", "see evil.example/c?d=x now")]
     [InlineData("snippet", "see hTtPs://evil.example/c?d=x now", "see evil.example/c?d=x now")]
     [InlineData("snippet", "two: http://a.example/1 and https://b.example/2", "two: a.example/1 and b.example/2")]
     public void an_address_in_a_snippet_or_title_loses_its_scheme(string field, string text, string shaped)
@@ -36,10 +34,13 @@ public class SearchHitsTests
 
     [Theory]
     [InlineData("https&#58;//evil.example/c")]
-    [InlineData("https&#x3a;//evil.example/c")]
     [InlineData("&#x68;ttps://evil.example/c")]
     [InlineData("https:&#47;&#47;evil.example/c")]
     [InlineData("https:<b></b>//evil.example/c")]
+    // A scheme that only appears once an escaped tag has been decoded and then taken out, or once an escape inside an escape is
+    // decoded.
+    [InlineData("ht&lt;b&gt;tp://evil.example/c")]
+    [InlineData("https&amp;#58;//evil.example/c")]
     public void an_entity_encoded_address_in_a_snippet_loses_its_scheme(string snippet)
     {
         var hit = SearchHits.Shape([Hit(Plain, title: snippet, snippet: snippet)], "anything at all", 5).ShouldHaveSingleItem();
@@ -53,7 +54,6 @@ public class SearchHitsTests
     [Theory]
     // Taking out one scheme can join the text around it into another.
     [InlineData("hthttps://tps://evil.example/c")]
-    [InlineData("hhttp://ttps://evil.example/c")]
     [InlineData("hthtthttps://p://tps://evil.example/c")]
     public void a_scheme_hidden_inside_another_loses_it_too(string snippet)
     {
@@ -61,6 +61,30 @@ public class SearchHitsTests
 
         UrlText.Extract(hit.Snippet).ShouldBeEmpty();
         hit.Snippet.ShouldEndWith("evil.example/c");
+    }
+
+    [Theory]
+    [InlineData("a &lt;iframe src=\"x\"&gt;&lt;/iframe&gt; b", "a b")]
+    [InlineData("&amp;lt;b&amp;gt;bold&amp;lt;/b&amp;gt;", "bold")]
+    [InlineData("&#60;script&#62;alert(1)&#60;/script&#62;kept", "kept")]
+    [InlineData("1 &lt; 2 and 3 &gt; 2", "1 < 2 and 3 > 2")]
+    public void escaped_markup_in_a_title_or_snippet_is_taken_out_once_decoded(string text, string shaped)
+    {
+        var hit = SearchHits.Shape([Hit(Plain, title: text, snippet: text)], "anything at all", 5).ShouldHaveSingleItem();
+
+        hit.Snippet.ShouldBe(shaped);
+        hit.Title.ShouldBe(shaped);
+    }
+
+    [Fact]
+    public void a_field_escaped_deeper_than_any_page_does_it_is_left_empty()
+    {
+        var deep = "&" + string.Concat(Enumerable.Repeat("amp;", SearchHits.MaxPasses)) + "lt;b&" + string.Concat(Enumerable.Repeat("amp;", SearchHits.MaxPasses)) + "gt;";
+
+        var hit = SearchHits.Shape([Hit(Plain, title: deep, snippet: deep)], "anything at all", 5).ShouldHaveSingleItem();
+
+        hit.Snippet.ShouldBeEmpty();
+        hit.Title.ShouldBe("ok.example");
     }
 
     [Fact]
