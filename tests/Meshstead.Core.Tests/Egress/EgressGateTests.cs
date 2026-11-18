@@ -179,22 +179,27 @@ public class EgressGateTests
 
     /// <summary>
     /// Before any token is checked, at most so many connections are held while they send their preamble: one more is closed at once with no
-    /// answer, and a place is free again as soon as a waiting connection goes.
+    /// answer, and a place is free again as soon as a waiting connection goes: when its client closes it, and when it sends nothing and
+    /// the preamble limit passes (else silent sockets would take every place for good).
     /// </summary>
     [Fact]
     public async Task connections_still_sending_their_preamble_are_capped_before_any_token_is_checked()
     {
-        await using var gate = await EgressHarness.StartAsync(o => (o.MaxWaitingPreambles, o.PreambleSeconds) = (2, 30));
+        var time = new ManualTime();
+        await using var gate = await EgressHarness.StartAsync(o => (o.MaxWaitingPreambles, o.PreambleSeconds) = (2, 5), time);
         using var window = await gate.OpenAsync();
-        using var first = new System.Net.Sockets.TcpClient();
-        using var second = new System.Net.Sockets.TcpClient();
-        await first.ConnectAsync(gate.Endpoint);
-        await second.ConnectAsync(gate.Endpoint);
+        using var closed = new System.Net.Sockets.TcpClient();
+        using var silent = new System.Net.Sockets.TcpClient();
+        await closed.ConnectAsync(gate.Endpoint);
+        await silent.ConnectAsync(gate.Endpoint);
         await Eventually.TrueAsync(() => gate.Listener.WaitingPreambles == 2, "both silent connections are waiting");
 
         using (var over = await gate.AskAsync("pypi.test")) over.Answer.ShouldBeNull();
-        first.Dispose();
+        // A place is freed however the connection goes: closed by the client, or closed by the gate at the preamble limit.
+        closed.Dispose();
         await Eventually.TrueAsync(() => gate.Listener.WaitingPreambles == 1, "the closed connection's place is free");
+        time.Advance(TimeSpan.FromSeconds(5));
+        await Eventually.TrueAsync(() => gate.Listener.WaitingPreambles == 0, "the silent connection's place is free at the preamble limit");
         using var after = await gate.AskAsync("pypi.test");
 
         after.Answer.ShouldBe("OK");
@@ -207,9 +212,10 @@ public class EgressGateTests
         await using var gate = await EgressHarness.StartAsync(o => o.IdleSeconds = 1);
         using var window = await gate.OpenAsync();
         using var asked = await gate.AskAsync("pypi.test");
+        // Read before the last bytes are written: the relay restarts its idle limit only after it passed them on, so this is never later.
+        var quietFrom = DateTime.UtcNow;
         await asked.Stream.WriteAsync("ping\n"u8.ToArray());
         (await EgressHarness.ReadLineAsync(asked.Stream)).ShouldBe("ping");
-        var quietFrom = DateTime.UtcNow;
 
         (await EgressHarness.ReadLineAsync(asked.Stream)).ShouldBeNull();
 

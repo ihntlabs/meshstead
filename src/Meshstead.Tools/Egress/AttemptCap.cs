@@ -14,7 +14,7 @@ public sealed class AttemptCap(int perSecond, int burst, TimeProvider time)
     private DateTimeOffset? _swept;
 
     /// <summary>How many keys have a bucket now: those not refilled to their burst at the last sweep, and those used since.</summary>
-    public int Keys
+    internal int Keys
     {
         get { lock (_buckets) return _buckets.Count; }
     }

@@ -294,7 +294,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         }
     }
 
-    /// <summary>Workspaces with a refusal counted in the last minute or still waiting to be logged (for the tests of the sweep).</summary>
+    /// <summary>Workspaces whose refusals were logged in the last minute, or counted since the last sweep (for the tests of the sweep).</summary>
     internal int UnloggedKeys
     {
         get { lock (_gate) return _unlogged.Count; }
@@ -307,6 +307,11 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         if (!_unlogged.TryGetValue(key, out var u)) _unlogged[key] = u = new Unlogged();
         u.Counts[why] = u.Counts.GetValueOrDefault(why) + 1;
         if (u.LoggedAt is { } at && now - at < LogEvery) return;
+        LogUnwindowedLocked(key, u, now);
+    }
+
+    private void LogUnwindowedLocked(string key, Unlogged u, DateTimeOffset now)
+    {
         var total = u.Counts.Values.Sum();
         var verdicts = string.Join(", ", u.Counts.OrderBy(p => p.Key).Select(p => $"{p.Key} {p.Value}"));
         u.Counts.Clear();
@@ -315,15 +320,20 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     }
 
     /// <summary>
-    /// At most once a minute, drops the workspaces whose counts were all logged a minute or more ago: such an entry limits nothing any more
-    /// (its next refusal is logged at once either way), and a scratch run's key is new for every run.
+    /// At most once a minute, drops the workspaces whose last line was logged a minute or more ago, logging first any count still waiting:
+    /// such an entry limits nothing any more (its next refusal is logged at once either way), and a scratch run's key is new for every run.
     /// </summary>
     private void SweepUnloggedLocked(DateTimeOffset now)
     {
         if (_unloggedSwept is { } at && now - at < LogEvery) return;
         _unloggedSwept = now;
         foreach (var (key, u) in _unlogged.ToList())
-            if (u.Counts.Count == 0 && u.LoggedAt is { } logged && now - logged >= LogEvery) _unlogged.Remove(key);
+        {
+            if (u.LoggedAt is { } logged && now - logged < LogEvery) continue;
+            // A count still waiting is logged now, so a workspace that never comes back is not kept for it, and its tail is not lost.
+            if (u.Counts.Count > 0) LogUnwindowedLocked(key, u, now);
+            _unlogged.Remove(key);
+        }
     }
 
     private void LogRecord(string key, EgressRecord record)

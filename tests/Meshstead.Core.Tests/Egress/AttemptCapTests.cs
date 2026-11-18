@@ -32,15 +32,16 @@ public class AttemptCapTests
 
     /// <summary>
     /// A scratch run's key is new for every run, so the per-workspace tables drop, once a minute, what limits nothing any more: a bucket
-    /// refilled to its burst, and a workspace whose refusals were all logged a minute ago. A drained bucket, and a workspace with a refusal
-    /// still waiting to be logged, are kept.
+    /// refilled to its burst, and a workspace whose last line was logged a minute ago; a count still waiting is logged first, so its tail is
+    /// not lost. A drained bucket is kept.
     /// </summary>
     [Fact]
     public void per_workspace_entries_that_limit_nothing_any_more_are_dropped()
     {
         var time = new ManualTime();
         var cap = new AttemptCap(perSecond: 1, burst: 100, time);
-        var windows = new EgressWindows(new Policies(), time: time);
+        var log = new RecordingLogger<EgressWindows>();
+        var windows = new EgressWindows(new Policies(), logger: log, time: time);
         var runs = Enumerable.Range(1, 3).Select(_ => WorkspaceKey.ForScratch(Guid.NewGuid())).ToList();
         foreach (var key in runs)
         {
@@ -59,8 +60,10 @@ public class AttemptCapTests
         cap.TryTake(next).ShouldBeTrue();
         RefuseWithNoCommand(windows, next);
 
-        // The busy bucket has 61 of its 100 back: still a limit, so kept; the runs' buckets are full again, and gone.
-        (cap.Keys, windows.UnloggedKeys).ShouldBe((2, 2));
+        // The busy bucket has 61 of its 100 back: still a limit, so kept; the runs' buckets are full again, and gone. The busy workspace's
+        // waiting count is logged by the sweep, and the workspace dropped.
+        (cap.Keys, windows.UnloggedKeys).ShouldBe((2, 1));
+        log.Messages($"Egress {busy} ").ShouldBe([.. Enumerable.Repeat($"Egress {busy} refused 1 connections with no command running: NoCommand 1", 2)]);
     }
 
     private static void RefuseWithNoCommand(EgressWindows windows, string key)
