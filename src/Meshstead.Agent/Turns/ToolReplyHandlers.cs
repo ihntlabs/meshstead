@@ -26,14 +26,14 @@ public static class ToolExecutedHandler
     {
         var now = clock.GetUtcNow();
         var completed = new ToolCallCompleted(msg.TurnId, msg.Step, msg.CallId, msg.Outcome, msg.Content, msg.Scope,
-            [.. msg.Tags], [.. msg.SharedWith], msg.GuestVisible, msg.Truncated, now, msg.Outside);
+            [.. msg.Tags], [.. msg.SharedWith], msg.Truncated, now, msg.Outside);
         await ToolReplies.CompleteAsync(msg.ThreadId, msg.TurnId, msg.Step, msg.CallId, _ => completed, store, writer, notifier, clock, logger, ct,
             PartsOf(msg, now));
     }
 
     /// <summary>
     /// The parts of <paramref name="msg"/> as events, in order: each for exactly the result's final visibility (never wider
-    /// than its result) and the part's own <see cref="PartOutput.WrittenWithoutGuest"/>, one with no id or the id of one before
+    /// than its result), one with no id or the id of one before
     /// it skipped, and each summary cut to <see cref="MaxSummaryChars"/>. Only a result that succeeded shows anything: the tools
     /// module sends none otherwise, and parts on any other outcome are dropped here too.
     /// </summary>
@@ -49,7 +49,7 @@ public static class ToolExecutedHandler
             var summary = p.Summary ?? "";
             if (summary.Length > MaxSummaryChars) summary = summary[..TextCuts.End(summary, MaxSummaryChars)];
             parts.Add(new TurnPartAdded(msg.TurnId, msg.Step, id, p.Kind, p.KindVersion, msg.CallId, summary, p.DataJson,
-                msg.Scope, [.. msg.Tags], [.. msg.SharedWith], msg.GuestVisible, now, p.WrittenWithoutGuest));
+                msg.Scope, [.. msg.Tags], [.. msg.SharedWith], now));
         }
 
         return parts;

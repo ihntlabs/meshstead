@@ -30,6 +30,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>Every <c>[WolverineGet|Post|Put|Delete("...")]</c> in <c>src</c>, as "VERB /route", sorted ordinally.</summary>
     private static readonly string[] Routes =
     [
+        "DELETE /api/admin/network/{destinationId}",
         "DELETE /api/admin/providers/{name}",
         "DELETE /api/admin/standing-approvals/{handle}",
         "DELETE /api/jobs/{jobId}",
@@ -39,12 +40,12 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "DELETE /api/threads/{threadId}",
         "DELETE /api/threads/{threadId}/hidden",
         "GET /api/admin/jobs",
+        "GET /api/admin/network",
         "GET /api/admin/org-audit",
         "GET /api/admin/provider-settings",
         "GET /api/admin/providers",
         "GET /api/admin/providers/{name}/models",
         "GET /api/admin/room-audit",
-        "GET /api/admin/room-settings",
         "GET /api/admin/rooms",
         "GET /api/admin/rooms/{roomId}/threads",
         "GET /api/admin/sandbox",
@@ -109,7 +110,6 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/threads/{threadId}/messages",
         "PUT /api/admin/jobs-paused",
         "PUT /api/admin/providers/{name}",
-        "PUT /api/admin/room-settings",
         "PUT /api/admin/search",
         "PUT /api/agents/{id}",
         "PUT /api/org/tag-rules",

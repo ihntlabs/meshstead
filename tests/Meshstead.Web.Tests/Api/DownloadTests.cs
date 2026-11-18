@@ -102,16 +102,6 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
 
     private async Task<int> StatusAsync(Guid person, string url) => (await GetAsync(person, url)).Status;
 
-    /// <summary>Marks a list as written when no guest was listening (what a turn with no guest in it does).</summary>
-    private async Task WriteWithoutGuestAsync(Guid list)
-    {
-        await using var session = f.Host.DocumentStore().LightweightSession();
-        var l = (await session.LoadAsync<SharedList>(list))!;
-        l.WrittenWithoutGuest = true;
-        session.Store(l);
-        await session.SaveChangesAsync();
-    }
-
     private async Task TagRuleAsync(Guid admin, params Guid[] onlyTo) =>
         await f.Host.Scenario(s =>
         {
@@ -124,7 +114,7 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task TaintAsync(string key)
     {
         await using var session = f.Host.DocumentStore().LightweightSession();
-        session.Insert(new WorkspaceTaint { Id = key, Tags = ["work"], WrittenWithoutGuest = true });
+        session.Insert(new WorkspaceTaint { Id = key, Tags = ["work"] });
         await session.SaveChangesAsync();
     }
 
@@ -181,21 +171,22 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SeedFileAsync(org.First, $"person:{org.OnRule}", SeedFile.Text($"SHARED-ONLY-{marker}", $"shared-only-{marker}.txt"));
         await f.SeedFileAsync(org.Second, scope, SeedFile.Text($"WORK-{marker}", $"work-{marker}.txt"), tags: ["work"]);
         await f.SeedListAsync(org.Id, scope, "Open list", org.Admin, "anyone may read this");
-        var quiet = await f.SeedListAsync(org.Id, scope, $"Quiet {marker}", org.Admin, $"QUIET-{marker}");
-        await WriteWithoutGuestAsync(quiet.Id);
+        var workList = (await f.SeedListAsync(org.Id, scope, $"Work {marker}", org.Admin, $"WORK-LIST-{marker}")).Id;
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var work = (await session.LoadAsync<SharedList>(workList))!;
+            work.Tags = ["work"];
+            session.Update(work);
+            await session.SaveChangesAsync();
+        }
 
-        // The guest is on neither the person-scoped file nor the tag rule, and the quiet list was written with no guest listening.
-        var asGuest = await GetAsync(org.Guest, $"/api/rooms/{org.Room}/download");
-        asGuest.Status.ShouldBe(200);
-        var seen = Entries(asGuest.Body);
-        seen.Keys.Order(StringComparer.Ordinal).ShouldBe(["chats/01 First chat/everyone.txt", "lists/Open list.md"]);
-        var everything = string.Concat(seen.Keys) + string.Concat(seen.Values.Select(Text)) + Latin1(asGuest.Body);
+        // A plain member is on neither the person-scoped file nor the tag rule: nothing of any of them is anywhere in their zip.
+        var asMember = await GetAsync(org.Member, $"/api/rooms/{org.Room}/download");
+        asMember.Status.ShouldBe(200);
+        var seen = Entries(asMember.Body);
+        seen.Keys.Order(StringComparer.Ordinal).ShouldBe(["chats/01 First chat/everyone.txt", "lists/Open list.md", "workspace.zip"]);
+        var everything = string.Concat(seen.Keys) + string.Concat(seen.Values.Select(Text)) + Latin1(asMember.Body);
         everything.ShouldNotContain(marker);
-
-        // A plain member is on neither the person-scoped file nor the tag rule, but the quiet list is theirs.
-        var asMember = Entries((await GetAsync(org.Member, $"/api/rooms/{org.Room}/download")).Body);
-        asMember.Keys.ShouldContain($"lists/Quiet {marker}.md");
-        asMember.Keys.ShouldNotContain(k => k.Contains("shared-only") || k.Contains("work-"));
 
         // Control: the member whom the file was shared with and who is on the rule, gets all of them.
         var asOnRule = Entries((await GetAsync(org.OnRule, $"/api/rooms/{org.Room}/download")).Body);
@@ -205,9 +196,10 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
             "chats/01 First chat/shared-only-" + marker + ".txt",
             "chats/02 Second chat/work-" + marker + ".txt",
             "lists/Open list.md",
-            "lists/Quiet " + marker + ".md",
+            "lists/Work " + marker + ".md",
             "workspace.zip",
         ]);
+        Text(asOnRule[$"lists/Work {marker}.md"]).ShouldContain($"WORK-LIST-{marker}");
         Text(asOnRule[$"chats/01 First chat/shared-only-{marker}.txt"]).ShouldBe($"SHARED-ONLY-{marker}");
         Text(asOnRule[$"chats/02 Second chat/work-{marker}.txt"]).ShouldBe($"WORK-{marker}");
     }
@@ -692,7 +684,7 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         await using var command = new Npgsql.NpgsqlCommand(
             $"insert into \"{schema}\".mt_doc_workspacetaint (id, data, mt_dotnet_type) values (@id, @data::jsonb, 'Meshstead.Tools.WorkspaceTaint, Meshstead.Tools')", connection);
         command.Parameters.AddWithValue("id", key);
-        command.Parameters.AddWithValue("data", $"{{\"Id\":\"{key}\",\"Tags\":\"not a list\",\"WrittenWithoutGuest\":false}}");
+        command.Parameters.AddWithValue("data", $"{{\"Id\":\"{key}\",\"Tags\":\"not a list\"}}");
         await command.ExecuteNonQueryAsync();
     }
 
@@ -731,7 +723,7 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             session.DeleteWhere<WorkspaceTaint>(t => t.Id == org.Key);
-            session.Insert(new WorkspaceTaint { Id = org.Key, Tags = [], WrittenWithoutGuest = false });
+            session.Insert(new WorkspaceTaint { Id = org.Key, Tags = [] });
             await session.SaveChangesAsync();
         }
         (await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download")).Keys.ShouldContain("workspace.zip");

@@ -110,7 +110,6 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         asked.Owner.ShouldBe(fam.Amanda);
         asked.Target.ShouldBe($"person:{fam.Amanda}");
         asked.Audience.Order().ShouldBe(new[] { fam.Jeff, fam.Amanda }.Order());
-        asked.BuiltWithGuest.ShouldBeFalse();
         (asked.ExpiresAt - asked.At).ShouldBe(TimeSpan.FromHours(24));
         Tools.Danger.Runs.ShouldBe(0);
 
@@ -284,40 +283,6 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await PendingAsync(fam.GThread)).ShouldHaveSingleItem();
         Tools.RoomDanger.Runs.ShouldBe(0);
-    }
-
-    [Fact]
-    public async Task a_card_made_with_a_guest_present_is_one_the_guest_may_see()
-    {
-        var fam = await FamilyAsync();
-        await SetRoomPeopleAsync(fam.Jeff, fam.G, fam.Jeff, fam.Amanda, fam.Gus);
-
-        var asked = await AskAsync(fam.Amanda, fam.GThread, "room_danger_tool");
-
-        asked.BuiltWithGuest.ShouldBeTrue();
-        asked.Audience.ShouldContain(fam.Gus);
-        var his = (await ListAsync(fam.Gus, fam.GThread)).Cards.ShouldHaveSingleItem();
-        (his.GetProperty("canApprove").GetBoolean(), his.GetProperty("canDeny").GetBoolean()).ShouldBe((false, false));
-    }
-
-    [Fact]
-    public async Task a_card_made_with_someone_the_org_does_not_know_counts_them_as_a_guest()
-    {
-        // The same reading as the call's own (ToolSends.AudienceHasGuest): when in doubt, someone is a guest.
-        var fam = await FamilyAsync();
-        var stranger = Guid.NewGuid();
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            var room = (await session.LoadAsync<Room>(fam.G))!;
-            room.People = [fam.Jeff, fam.Amanda, stranger];
-            session.Store(room);
-            await session.SaveChangesAsync();
-        }
-
-        var asked = await AskAsync(fam.Amanda, fam.GThread, "room_danger_tool");
-
-        asked.Audience.ShouldContain(stranger);
-        asked.BuiltWithGuest.ShouldBeTrue();
     }
 
     [Fact]

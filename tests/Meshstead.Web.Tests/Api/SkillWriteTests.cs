@@ -314,22 +314,19 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_skills_tags_only_grow_and_it_is_marked_when_written_without_a_guest()
+    public async Task a_skills_tags_only_grow()
     {
         var w = await f.SkillWorldAsync();
-        var withGuest = await f.CreateSharedRoomAsync(w.Admin, "With a guest", [w.MemberA, w.Guest], [Agent]);
         SkillWrite Heard(string[] tags, params Guid[] audience) =>
-            Write(w, withGuest, audience) with { SourceTags = tags };
+            Write(w, w.Shared, audience) with { SourceTags = tags };
 
-        var created = await CreateAsync(Heard(["first"], w.MemberA, w.Guest), "deploy-checks");
+        var created = await CreateAsync(Heard(["first"], w.MemberA, w.MemberB), "deploy-checks");
         created.Skill!.Tags.ShouldBe(["first"]);
-        created.Skill.WrittenWithoutGuest.ShouldBeFalse();
 
-        (await PatchBodyAsync(Heard(["second"], w.MemberA, w.Guest), "deploy-checks", "v2")).Skill!.Tags.ShouldBe(["first", "second"]);
+        (await PatchBodyAsync(Heard(["second"], w.MemberA, w.MemberB), "deploy-checks", "v2")).Skill!.Tags.ShouldBe(["first", "second"]);
 
         var alone = (await PatchBodyAsync(Heard([], w.MemberA), "deploy-checks", "v3")).Skill!;
         alone.Tags.ShouldBe(["first", "second"]);
-        alone.WrittenWithoutGuest.ShouldBeTrue();
     }
 
     [Fact]
@@ -726,9 +723,10 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
                 expected = "\"patch\" needs body, find and replace, description or new_name.";
                 break;
             case "name-unusable":
-                var withGuest = await f.CreateSharedRoomAsync(w.Admin, "With a guest", [w.MemberA, w.Guest], [Agent]);
-                await f.SeedSkillAsync(w.Org, Agent, ReachOf(withGuest), "members-only", "b", writtenWithoutGuest: true);
-                write = Write(w, withGuest, w.MemberA, w.Guest);
+                // Tagged work, which only Member A may see: the skill is not usable while Member B listens, and holds its name all the same.
+                await f.TagRuleAsync(w.Admin, "work", w.MemberA);
+                await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "members-only", "b", tags: ["work"]);
+                write = Write(w, w.Shared, w.MemberA, w.MemberB);
                 json = """{"action":"create","name":"members-only","description":"d","body":"b"}""";
                 expected = "The name 'members-only' can't be used here. Send the call again with another name.";
                 break;
@@ -950,44 +948,29 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_name_held_by_a_skill_this_audience_cannot_use_is_answered_at_once()
     {
         var w = await f.SkillWorldAsync();
-        var withGuest = await f.CreateSharedRoomAsync(w.Admin, "With a guest", [w.MemberA, w.Guest], [Agent]);
-        // Written with no guest listening, so it is not usable while the guest is: its name is taken in the room all the same.
-        var hidden = await f.SeedSkillAsync(w.Org, Agent, ReachOf(withGuest), "members-only", "b", writtenWithoutGuest: true);
+        // Tagged work, which only Member A may see: not usable while Member B listens, and its name is taken in the room all the same.
+        await f.TagRuleAsync(w.Admin, "work", w.MemberA);
+        var hidden = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "members-only", "b", tags: ["work"]);
         // The same name as the agent's own too, which does resolve here: a write to it would fork onto the hidden one's name.
-        var forkedHidden = await f.SeedSkillAsync(w.Org, Agent, ReachOf(withGuest), "members-forked", "b", writtenWithoutGuest: true);
+        var forkedHidden = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "members-forked", "b", tags: ["work"]);
         await f.SeedSkillAsync(w.Org, Agent, "agent", "members-forked", "the agent's own");
-        var heard = Write(w, withGuest, w.MemberA, w.Guest);
-        await CreateAsync(heard, "guest-steps");
+        var heard = Write(w, w.Shared, w.MemberA, w.MemberB);
+        await CreateAsync(heard, "team-steps");
         f.CommitFailure.ArmDocuments<Skill>(SkillStore.WriteAttempts);
 
         // A create, a fork of the agent's own and a rename onto a hidden name: each refused before any commit.
         (await CreateAsync(heard, "members-only")).Message.ShouldBe(SkillCopy.NameUnusable("members-only"));
         (await PatchBodyAsync(heard, "members-forked", "changed")).Message.ShouldBe(SkillCopy.NameUnusable("members-forked"));
-        (await WithStoreAsync(s => s.PatchAsync(heard, "guest-steps", null, null, null, null, "members-only", CancellationToken.None)))
+        (await WithStoreAsync(s => s.PatchAsync(heard, "team-steps", null, null, null, null, "members-only", CancellationToken.None)))
             .Message.ShouldBe(SkillCopy.NameUnusable("members-only"));
         f.CommitFailure.Fired.ShouldBe(0, "no write was tried, so none lost to the unique index");
         (await HeadAsync(hidden.Id)).Version.ShouldBe(1);
         (await HeadAsync(forkedHidden.Id)).Version.ShouldBe(1);
         (await SkillsAsync()).Count.ShouldBe(4, "no variant was made");
 
-        // Control: the same create with the members alone is the ordinary already-exists answer.
+        // Control: the same create heard by Member A alone, who may use it, is the ordinary already-exists answer.
         f.CommitFailure.Disarm();
-        (await CreateAsync(Write(w, withGuest, w.MemberA), "members-only")).Message.ShouldBe(SkillCopy.Exists("members-only"));
-    }
-
-    [Fact]
-    public async Task the_guest_mark_comes_from_who_is_listening()
-    {
-        var w = await f.SkillWorldAsync();
-        var withGuest = await f.CreateSharedRoomAsync(w.Admin, "With a guest", [w.MemberA, w.Guest], [Agent]);
-
-        // Nobody is listening but a member: the write is marked.
-        var alone = await CreateAsync(Write(w, withGuest, w.MemberA), "members-steps");
-        alone.Skill!.WrittenWithoutGuest.ShouldBeTrue();
-
-        // Control: a guest is listening: not marked, so the guest may go on using it.
-        var heard = await CreateAsync(Write(w, withGuest, w.MemberA, w.Guest), "shared-steps");
-        heard.Skill!.WrittenWithoutGuest.ShouldBeFalse();
+        (await CreateAsync(Write(w, w.Shared, w.MemberA), "members-only")).Message.ShouldBe(SkillCopy.Exists("members-only"));
     }
 
     [Fact]

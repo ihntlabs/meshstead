@@ -42,7 +42,8 @@ public abstract class MeshsteadSpec(MeshsteadFixture f) : WolverineSpec(f.Host),
     [When("{description} (answered {answers})")]
     public async Task WhenRequested(string description, Guid person, Action<Scenario> request, int answers)
     {
-        await WhenTracked(description, async () => await F.Host.Scenario(s =>
+        Answered = null;
+        await WhenTracked(description, async () => Answered = await F.Host.Scenario(s =>
         {
             s.AsPerson(person);
             request(s);
@@ -50,6 +51,9 @@ public abstract class MeshsteadSpec(MeshsteadFixture f) : WolverineSpec(f.Host),
         }));
         Claim(LastAct.Error is null, $"not answered {answers}: {LastAct.Error?.Message}");
     }
+
+    /// <summary>The answer to the last <see cref="WhenRequested"/>, for a Then that reads its body; null before one, or when it failed.</summary>
+    protected IScenarioResult? Answered { get; private set; }
 
     /// <summary>
     /// Nothing of <paramref name="what"/> was <paramref name="found"/>, after an act that ran and did not fail. A hand-written

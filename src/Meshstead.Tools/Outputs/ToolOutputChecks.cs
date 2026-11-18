@@ -111,8 +111,7 @@ public static class ToolOutputChecks
 
             if (data is not null)
             {
-                parts.Add(new PartOutput(data.ArtifactId, TurnPartKinds.File, TurnPartKinds.FileVersion, data.Summary(), data.ToJson(),
-                    file.WrittenWithoutGuest));
+                parts.Add(new PartOutput(data.ArtifactId, TurnPartKinds.File, TurnPartKinds.FileVersion, data.Summary(), data.ToJson()));
                 continue;
             }
 

@@ -9,7 +9,7 @@ internal static class SkillResults
 
     public static ToolResult Of(SkillAnswer answer, TurnContext ctx)
     {
-        var visibility = new Visibility(Scope.Room(ctx.Room), answer.Tags.ToHashSet(StringComparer.Ordinal), NoShares, false);
+        var visibility = new Visibility(Scope.Room(ctx.Room), answer.Tags.ToHashSet(StringComparer.Ordinal), NoShares);
         return answer.Ok ? ToolResult.Ok(answer.Text, visibility) : ToolResult.Fail(answer.Text, visibility);
     }
 }

@@ -292,6 +292,7 @@ function save() {
                       <Badge v-if="tool.effect === 'Destructive'" variant="outline" class="border-notice-border bg-notice text-notice-foreground">asks first</Badge>
                     </span>
                     <span class="text-sm leading-snug text-muted-foreground">{{ tool.description }}</span>
+                    <span v-if="tool.note" data-tool-note class="text-sm leading-snug font-medium text-notice-foreground">{{ tool.note }}</span>
                   </span>
                 </label>
               </div>

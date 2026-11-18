@@ -34,6 +34,12 @@ export const keys = {
     /** The providers' names, for the agent form's provider choice. */
     names: () => ['providers', 'names'] as const,
   },
+  search: {
+    /** The org's web search setting, for the Providers page's card. */
+    setting: () => ['search', 'setting'] as const,
+    /** Every search query. */
+    root: () => ['search'] as const,
+  },
   tools: {
     /** Every tool query. */
     root: () => ['tools'] as const,
@@ -57,6 +63,12 @@ export const keys = {
     root: () => ['sandbox'] as const,
     /** The sandbox's status. */
     status: () => ['sandbox', 'status'] as const,
+  },
+  network: {
+    /** Every Admin → Network query. Invalidate this when an address is removed. */
+    root: () => ['network'] as const,
+    /** The org's internal destinations, for the admin's list of them. */
+    all: () => ['network', 'all'] as const,
   },
   standingApprovals: {
     /** Every standing-approval query, a person's and an admin's alike. Invalidate this when a rule changes. */

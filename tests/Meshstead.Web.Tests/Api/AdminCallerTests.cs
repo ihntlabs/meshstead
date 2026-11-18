@@ -81,8 +81,9 @@ public class AdminCallerTests(MeshsteadFixture f) : IAsyncLifetime
             json.RootElement.EnumerateArray().Select(e => e.GetProperty("id").GetGuid()).ShouldBe([fam.G]);
 
         // The admin's org's settings change (a blank caller's org does not exist: a 500).
-        (await SendAsync(fam.Jeff, s => s.Put.Json(new { guestsSeeEarlierFiles = true }).ToUrl("/api/admin/room-settings"))).Context.Response.StatusCode.ShouldBe(204);
-        await using (var q = f.Query()) (await q.LoadAsync<Organization>(org)).ShouldNotBeNull().GuestsSeeEarlierFiles.ShouldBeTrue();
+        (await SendAsync(fam.Jeff, s => s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { fam.Jeff } } }).ToUrl("/api/org/tag-rules")))
+            .Context.Response.StatusCode.ShouldBe(204);
+        await using (var q = f.Query()) (await q.LoadAsync<Organization>(org)).ShouldNotBeNull().TagRules.ShouldHaveSingleItem().Tag.ShouldBe("work");
 
         // A rule of the admin's org is taken back, by the admin, and its owner is told.
         var (rule, handle) = await RuleAsync(org, fam.Amanda, "room:x");

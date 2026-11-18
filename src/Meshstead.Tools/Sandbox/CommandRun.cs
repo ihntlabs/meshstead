@@ -125,9 +125,7 @@ internal static class CommandRun
     /// <summary>
     /// Runs <paramref name="command"/> in the turn's workspace with the turn's undo point, for at most
     /// <paramref name="seconds"/>. A command that ran is a result whatever its exit code: the model needs its output.
-    /// A sandbox that can't be reached is a failed result. Who may see either is read after the sandbox call. While a guest
-    /// is listening to files written without one, the command is refused with <see cref="Workspaces.GuestText"/> and never
-    /// runs; when such a write lands while it runs, its output is replaced with that text.
+    /// A sandbox that can't be reached is a failed result. Who may see either is read after the sandbox call.
     /// </summary>
     public static async Task<ToolResult> RunAsync(TurnContext ctx, IServiceProvider services, string command, string? stdin, int seconds,
         CancellationToken ct)
@@ -135,9 +133,6 @@ internal static class CommandRun
         var workspace = Workspaces.For(ctx);
         var sandbox = services.GetRequiredService<ISandboxClient>();
 
-        // A guest is listening and the files were written without one: nothing runs.
-        if (await Workspaces.GuestBlockedBeforeChangeAsync(workspace, services, ct))
-            return ToolResult.Fail(Workspaces.GuestText, await Workspaces.VisibilityAsync(workspace, services, ct));
         await Workspaces.TaintAsync(workspace, services, ct);
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         RunResult? answered = null;
@@ -158,8 +153,6 @@ internal static class CommandRun
         var result = answered;
 
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
-        // Checked again: a write without a guest may have landed while the command ran. It ran; what it printed is not shown.
-        if (await Workspaces.GuestBlockedAsync(workspace, services, ct)) return ToolResult.Ok(Workspaces.GuestText, visibility);
         return ToolResult.Ok(Describe(result, seconds), visibility);
     }
 

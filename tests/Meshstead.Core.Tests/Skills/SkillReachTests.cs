@@ -74,19 +74,6 @@ public class SkillReachTests
     }
 
     [Fact]
-    public void a_skill_written_without_a_guest_is_not_usable_while_a_guest_listens()
-    {
-        var withGuestRoom = InRoom(SharedWithGuest);
-        withGuestRoom.WrittenWithoutGuest = true;
-
-        Usable(withGuestRoom, Use(SharedWithGuest, Member, OtherMember)).ShouldBeTrue("the control: no guest listens");
-        Usable(withGuestRoom, Use(SharedWithGuest, Member, Guest)).ShouldBeFalse("a guest listens");
-
-        var writtenWithOne = InRoom(SharedWithGuest);
-        Usable(writtenWithOne, Use(SharedWithGuest, Member, Guest)).ShouldBeTrue("the control: written with a guest listening");
-    }
-
-    [Fact]
     public void someone_who_left_the_room_no_longer_uses_its_skills()
     {
         var skill = InRoom(Shared);
@@ -140,18 +127,13 @@ public class SkillReachTests
     }
 
     [Fact]
-    public void a_note_keeps_the_same_tag_and_guest_rules_as_its_skill()
+    public void a_note_keeps_the_same_tag_rules_as_its_skill()
     {
         var skill = InRoom(Shared);
         skill.Tags = ["work"];
         var onlyMember = Snapshot(tagRules: [new TagRule("work", Set(Member))]);
         SkillReach.NoteUsable(skill, Use(Shared, Member), onlyMember).ShouldBeTrue("the control: the room's one on the rule, alone");
         SkillReach.NoteUsable(skill, Use(Shared, Member, OtherMember), onlyMember).ShouldBeFalse("someone is off the rule");
-
-        var written = InRoom(SharedWithGuest);
-        written.WrittenWithoutGuest = true;
-        SkillReach.NoteUsable(written, Use(SharedWithGuest, Member, OtherMember), Snapshot()).ShouldBeTrue("the control: no guest");
-        SkillReach.NoteUsable(written, Use(SharedWithGuest, Member, Guest), Snapshot()).ShouldBeFalse("a guest listens");
     }
 
     [Fact]
@@ -185,12 +167,6 @@ public class SkillReachTests
         SkillReach.VisibleIfLive(skill, Member, onlyMember).ShouldBeTrue("as if live: the person on the rule, in its room");
         SkillReach.VisibleIfLive(skill, OtherMember, onlyMember).ShouldBeFalse("its tag rule still holds");
         SkillReach.VisibleIfLive(skill, Admin, onlyMember).ShouldBeFalse("and its room");
-
-        var guestRoom = InRoom(SharedWithGuest);
-        guestRoom.WrittenWithoutGuest = true;
-        guestRoom.DeletedAt = DateTimeOffset.UtcNow;
-        SkillReach.VisibleIfLive(guestRoom, Guest, Snapshot()).ShouldBeFalse("and its guest mark");
-        SkillReach.VisibleIfLive(guestRoom, Member, Snapshot()).ShouldBeTrue("control: a member of that room");
     }
 
     [Fact]

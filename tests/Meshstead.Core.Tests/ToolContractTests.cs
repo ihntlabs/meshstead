@@ -80,7 +80,7 @@ public class ToolContractTests
         var owner = Guid.NewGuid();
 
         var posted = ReadStored(new MessagePosted(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), AuthorKind.Person, owner.ToString(), "hi",
-            "room:x", [], [], false, now, null, Job: new JobPost(JobPart.Trigger, owner, "Weekly summary")), "Job");
+            "room:x", [], [], now, null, Job: new JobPost(JobPart.Trigger, owner, "Weekly summary")), "Job");
         posted.Job.ShouldBeNull();
         posted.Text.ShouldBe("hi");
 
@@ -297,10 +297,12 @@ public class ToolContractTests
         old.SourceTags.ShouldBe(["work"]);
         old.Context.Speaker.ShouldBe(Guid.Parse("a1b2c3d4-0000-4000-8000-000000000003"));
 
-        // The payload is the whole shape that build wrote: what this build writes, less the one field it added, names the same members.
+        // The payload is the whole shape that build wrote: what this build writes, less the one field it added, names the same members,
+        // but for audienceHasGuest, which that build wrote and this one does not (removed with the guest role; it reads as ignored).
         var current = JsonNode.Parse(Encoding.UTF8.GetString(wolverine.Write(new Envelope(old with { CardStandingKey = "test-account:account-a" }))))!;
         current["cardStandingKey"]!.GetValue<string>().ShouldBe("test-account:account-a");
-        Members(JsonNode.Parse(ApprovedCallFromBeforeTheCardKey)!).ShouldBe(Members(current).Where(m => m != "cardStandingKey"));
+        Members(JsonNode.Parse(ApprovedCallFromBeforeTheCardKey)!).Where(m => m != "audienceHasGuest")
+            .ShouldBe(Members(current).Where(m => m != "cardStandingKey"));
     }
 
     /// <summary>Every member name in <paramref name="node"/>'s objects, as a path, in order.</summary>
@@ -336,12 +338,11 @@ public class ToolContractTests
         var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
         var marten = new Marten.StoreOptions().Serializer();
         var json = marten.ToJson(new ApprovalRequested(Guid.NewGuid(), 1, "c1", "jules", "web_fetch", "{}", Guid.NewGuid(), "person:x", [], [],
-            "why", now.AddHours(1), now, true, ["https://a.example/"]));
+            "why", now.AddHours(1), now, ["https://a.example/"]));
         json.ShouldContain("\"SeenUrls\"", Case.Insensitive);
 
         var old = marten.FromJson<ApprovalRequested>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "SeenUrls"))));
         old.SeenUrls.ShouldBeNull();
-        old.BuiltWithGuest.ShouldBeTrue();
         old.Reason.ShouldBe("why");
         PendingApproval.From(old).SeenUrls.ShouldBeNull();
 
@@ -367,23 +368,20 @@ public class ToolContractTests
         var wolverine = new WolverineOptions().DefaultSerializer;
         var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "terminal", "{}"),
             new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
-            now, BudgetSeconds: 210, SourceTags: ["work"], AudienceHasGuest: true);
+            now, BudgetSeconds: 210, SourceTags: ["work"]);
         var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
         json.ShouldContain("\"SourceTags\"", Case.Insensitive);
-        json.ShouldContain("\"AudienceHasGuest\"", Case.Insensitive);
 
-        var old = Encoding.UTF8.GetBytes(WrittenBefore(json, "SourceTags", "AudienceHasGuest"));
+        var old = Encoding.UTF8.GetBytes(WrittenBefore(json, "SourceTags"));
         var read = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = old }).ShouldBeOfType<ExecuteTool>();
 
         (read.SourceTags ?? []).ShouldBeEmpty();
-        read.AudienceHasGuest.ShouldBeFalse();
         read.Call.ShouldBe(message.Call);
         read.BudgetSeconds.ShouldBe(210);
 
         // And the new fields survive the wire when they are there.
         var current = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ExecuteTool>();
         current.SourceTags.ShouldBe(["work"]);
-        current.AudienceHasGuest.ShouldBeTrue();
     }
 
     [Fact]
@@ -446,7 +444,7 @@ public class ToolContractTests
         var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
         var marten = new Marten.StoreOptions().Serializer();
         var json = marten.ToJson(new ThreadCompacted(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "jules",
-            [Guid.NewGuid()], false, 7, "SUMMARY", ["work"], null, now, ReadPrivate: true));
+            [Guid.NewGuid()], 7, "SUMMARY", ["work"], null, now, ReadPrivate: true));
         json.ShouldContain("\"ReadPrivate\"", Case.Insensitive);
 
         var old = marten.FromJson<ThreadCompacted>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadPrivate"))));
@@ -522,7 +520,7 @@ public class ToolContractTests
         Apply(new ApprovalDecided(turn, 1, "c1", true, first, null, "granted", now, Mode: ApprovalModes.Once));
         var call = record!.Calls.Single();
         (call.State, call.ApprovedBy, call.ApprovedMode).ShouldBe((StepCallState.Running, (Guid?)first, ApprovalModes.Once));
-        Apply(new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", $"person:{first}", [], [], false, false, now));
+        Apply(new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", $"person:{first}", [], [], false, now));
         call.State.ShouldBe(StepCallState.Done);
 
         Apply(new ApprovalDecided(turn, 1, "c1", true, second, null, "granted", now, Mode: ApprovalModes.Always));
@@ -531,17 +529,15 @@ public class ToolContractTests
     }
 
     [Fact]
-    public void a_list_stored_before_list_taint_reads_as_untagged_and_written_with_a_guest()
+    public void a_list_stored_before_list_taint_reads_as_untagged()
     {
         var marten = new Marten.StoreOptions().Serializer();
-        var json = marten.ToJson(new SharedList { Id = Guid.NewGuid(), Name = "Plans", Tags = ["work"], WrittenWithoutGuest = true });
+        var json = marten.ToJson(new SharedList { Id = Guid.NewGuid(), Name = "Plans", Tags = ["work"] });
         json.ShouldContain("\"Tags\"", Case.Insensitive);
-        json.ShouldContain("\"WrittenWithoutGuest\"", Case.Insensitive);
 
-        var old = marten.FromJson<SharedList>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "Tags", "WrittenWithoutGuest"))));
+        var old = marten.FromJson<SharedList>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "Tags"))));
 
         old.Tags.ShouldNotBeNull().ShouldBeEmpty();
-        old.WrittenWithoutGuest.ShouldBeFalse();
         old.Name.ShouldBe("Plans");
     }
 
@@ -560,7 +556,7 @@ public class ToolContractTests
 
         // The card's event, and the thread's pending approval made from it: no widening offered.
         var asked = ReadStored(new ApprovalRequested(Guid.NewGuid(), 1, "c1", "jules", "terminal", "{}", Guid.NewGuid(), "person:x", [], [],
-            "why", now.AddHours(1), now, true, ["https://a.example/"], "danger:clean", "danger:clean", "Clean (in your own workspaces, with any agent)",
+            "why", now.AddHours(1), now, ["https://a.example/"], "danger:clean", "danger:clean", "Clean (in your own workspaces, with any agent)",
             "Clean, for any command in the rest of this reply"), keys);
         (asked.TurnKey, asked.StandingKey, asked.StandingLabel, asked.TurnLabel).ShouldBe((null, null, null, null));
         asked.SeenUrls.ShouldBe(["https://a.example/"]);
@@ -683,5 +679,64 @@ public class ToolContractTests
         After(turnGrant with { AllowTarget = null }).ShouldBeEmpty();
         After(turnGrant with { AllowKey = null }).ShouldBeEmpty();
         After(turnGrant with { By = null }).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// A durable message frozen from the build before the guest fields were removed (remove-guests Step 0): serialized with the types as
+    /// they were, through <c>new WolverineOptions().DefaultSerializer</c>, with every guest field true. Nothing in it is hand-typed.
+    /// The control row is the same file with the guest keys taken out.
+    /// </summary>
+    private static string FrozenWire(string file, bool withTheGuestKeys, params string[] guestKeys)
+    {
+        var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TestData", "removed-guest-fields", file));
+        foreach (var key in guestKeys) json.ShouldContain($"\"{key}\":true", Case.Sensitive, "the frozen payload holds the removed field, set");
+        return withTheGuestKeys ? json : WrittenBefore(json, guestKeys);
+    }
+
+    /// <summary>The serializer a durable message is read back with: Wolverine's default, as the app leaves it.</summary>
+    private static Wolverine.Runtime.Serialization.IMessageSerializer Wire => new WolverineOptions().DefaultSerializer;
+
+    /// <summary>The type no longer has the member, so the stored key is one nothing reads.</summary>
+    private static void NoLongerHas(Type type, string member) =>
+        type.GetProperty(member).ShouldBeNull($"{type.Name}.{member} was removed with the guest role: the stored key is one this build does not read");
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void an_execute_tool_queued_with_the_guest_field_still_reads(bool withTheGuestKey)
+    {
+        var json = FrozenWire("execute_tool_audience_has_guest.json", withTheGuestKey, "audienceHasGuest");
+
+        var read = Wire.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ExecuteTool>();
+
+        (read.ThreadId, read.TurnId, read.Step).ShouldBe((Guid.Parse("0a000000-0000-4000-8000-000000000003"), Guid.Parse("0a000000-0000-4000-8000-000000000006"), 1));
+        read.Call.ShouldBe(new ToolCall("call_1", "echo_tool", "{}"));
+        read.Context.Speaker.ShouldBe(Guid.Parse("0a000000-0000-4000-8000-000000000004"));
+        read.Context.Audience.ShouldBe([Guid.Parse("0a000000-0000-4000-8000-000000000004"), Guid.Parse("0a000000-0000-4000-8000-000000000005")]);
+        read.SourceTags.ShouldBe(["work"]);
+        (read.Approved, read.ReadPrivate, read.ReadOutside).ShouldBe((false, false, false));
+        read.StartBy.ShouldBe(new DateTimeOffset(2026, 11, 17, 9, 31, 0, TimeSpan.Zero));
+        NoLongerHas(typeof(ExecuteTool), "AudienceHasGuest");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void a_tool_executed_queued_with_the_guest_flags_still_reads(bool withTheGuestKeys)
+    {
+        var json = FrozenWire("tool_executed_guest_flags.json", withTheGuestKeys, "guestVisible", "writtenWithoutGuest");
+
+        var read = Wire.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ToolExecuted>();
+
+        (read.CallId, read.Outcome, read.Content).ShouldBe(("call_1", ToolOutcome.Succeeded, "A result from before the guest flags went."));
+        read.Scope.ShouldBe("room:0a000000-0000-4000-8000-000000000002");
+        read.Tags.ShouldBe(["work"]);
+        read.SharedWith.ShouldBeEmpty();
+        (read.Truncated, read.Outside).ShouldBe((false, false));
+        var part = read.Parts.ShouldNotBeNull().ShouldHaveSingleItem();
+        (part.PartId, part.Kind, part.KindVersion).ShouldBe(("0a0000000000400080000000000000a9", "file", 1));
+        Meshstead.Artifacts.FilePartData.TryParse(part.DataJson).ShouldNotBeNull().Title.ShouldBe("old.txt");
+        NoLongerHas(typeof(ToolExecuted), "GuestVisible");
+        NoLongerHas(typeof(PartOutput), "WrittenWithoutGuest");
     }
 }

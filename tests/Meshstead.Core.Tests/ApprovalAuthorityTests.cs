@@ -39,7 +39,7 @@ public class ApprovalAuthorityTests
         rules);
 
     /// <summary>A card asked for by <paramref name="owner"/> in a thread of G, seen by everyone in G when it was made.</summary>
-    private static PendingApproval Card(PersonId owner, string target, string[]? tags = null, bool builtWithGuest = false, PersonId[]? audience = null,
+    private static PendingApproval Card(PersonId owner, string target, string[]? tags = null, PersonId[]? audience = null,
         string? turnKey = null, string? standingKey = null) => new()
     {
         TurnId = Guid.NewGuid(),
@@ -52,7 +52,6 @@ public class ApprovalAuthorityTests
         Target = target,
         Audience = [.. (audience ?? [Jeff, Amanda, Sam, Gus]).Select(p => p.Value)],
         SourceTags = [.. tags ?? []],
-        BuiltWithGuest = builtWithGuest,
         Reason = "why",
         RequestedAt = DateTimeOffset.UtcNow,
         ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
@@ -142,14 +141,6 @@ public class ApprovalAuthorityTests
         For(Jeff, tagged, healthWall).ShouldBe((false, false));
         For(Amanda, tagged, healthWall).ShouldBe((true, true));
 
-        // A guest today, and the card was made while everyone was a member: it may quote org content.
-        var guestTarget = Card(Gus, RoomOf(G));
-        For(Gus, guestTarget).ShouldBe((false, false));
-        ApprovalAuthority.CanSeeCard(Gus, guestTarget, G, Org()).ShouldBeFalse();
-        var builtWithGuest = Card(Gus, RoomOf(G), builtWithGuest: true);
-        ApprovalAuthority.CanSeeCard(Gus, builtWithGuest, G, Org()).ShouldBeTrue();
-        For(Gus, builtWithGuest).ShouldBe((true, true));
-        // A member is not held to it.
         ApprovalAuthority.CanSeeCard(Amanda, Card(Amanda, RoomOf(G)), G, Org()).ShouldBeTrue();
 
         // Someone not in the org at all.

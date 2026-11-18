@@ -104,7 +104,8 @@ public class NotBodyTests
     /// <summary>
     /// The number of endpoints with a loader today. Adding or removing one is a change to this rule's reach: update it. (45 before the Jobs
     /// page: the list, pause, resume, run now and delete, and the org's jobs switch, each with a loader, make 51; the admin's table of the
-    /// org's jobs makes 52, and the admin's pause of one job 53; the org's search setting, read and saved, makes 55.)
+    /// org's jobs makes 52, and the admin's pause of one job 53; the org's search setting, read and saved, makes 55; the tool list's note about
+    /// search makes 56; the room settings' save going makes one fewer: 55.)
     /// </summary>
     private const int EndpointCount = 55;
 

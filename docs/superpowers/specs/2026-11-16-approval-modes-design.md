@@ -116,9 +116,8 @@ noted for the platform-prompt work, not written here.
 
 ## 5. Job yolo and the org switch
 
-**A job** (scheduling §7) is set only on the Jobs page (`PUT /api/jobs/{id}/approval-mode`, passkey step-up and the
-acknowledgement; the challenge is bound to the person, the job and "yolo on", single use, short-lived; turning it off
-needs none; **Proposed 2026-11-18, owner to confirm:** drop the passkey under "ask and done" (HA-first plan, question 3); until then this stands). It is read live from the `Job` at each call: a paused or deleted job reads Ask, and an update to its
+**A job** (scheduling §7) is set only on the Jobs page (`PUT /api/jobs/{id}/approval-mode`, the acknowledgement; ~~passkey step-up (Decided 2026-11-16): the challenge is bound to the person, the job and "yolo on", single use, short-lived~~; turning it off
+needs none; **Decided (Jeff, 2026-11-18): "Yolo no passkey"**: a job's yolo takes no passkey step-up, as chat yolo takes none; the acknowledgement stays). It is read live from the `Job` at each call: a paused or deleted job reads Ask, and an update to its
 instruction, check or agent returns it to Ask. **Tools the agent gains later are covered without asking again. Decided
 (Jeff, 2026-11-16).** The acknowledgement says so; the Jobs page shows the yolo job's **current** tool list; a new
 tool is covered only if its need sets a `TurnKey`; and agents' tools are set by admins (`UpdateAgent`,
@@ -131,7 +130,7 @@ off **ends existing yolos**: `YoloAllowedSince` voids any yolo begun before it. 
 ## 6. Slices and tests
 
 **Y1, chat yolo** (after approval-clarity Task 2 with §2's edits; independent of scheduling S1): §1-§4. **Y2, job
-yolo** (scheduling S2): the passkey step-up endpoint (new; **Proposed 2026-11-18, owner to confirm:** drop the passkey under "ask and done" (HA-first plan, question 3)) and the Jobs-page switch. **Later: Auto.**
+yolo** (scheduling S2): ~~the passkey step-up endpoint (new)~~ (**Decided (Jeff, 2026-11-18): "Yolo no passkey"**: not built) and the Jobs-page switch. **Later: Auto.**
 
 **Tests that must fail on the bug:** `yolo_never_covers_a_card_whose_target_is_another_persons_or_the_rooms` (shared
 room, two members); `yolo_covers_clearing_your_own_list_and_not_a_rooms`;
