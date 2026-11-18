@@ -47,7 +47,7 @@ One Marten document, with optimistic concurrency and indexes on `Owner` and `(St
 | `Id`, `OrgId`, `Owner`, `Agent` | One person of the org and one agent |
 | `Name` | Free text; copied into every post, so old posts keep it |
 | `Schedule`, `TimeZone` | `Once(at)` or `Cron(expr)`; the zone is the owner's at creation, stored |
-| `Instruction` | What the agent does each run, as confirmed on the card. Null: the job posts the script's output, no model |
+| `Instruction` | What the agent does each run, as confirmed on the card or, for a plain job, written from the owner's own words in a clean private chat (friction slice 2). Null: the job posts the script's output, no model |
 | `Check` | Optional: `{ Fetch: up to 3 URLs, Script: text up to 8,000 characters }`, exactly as in the approved call (§5) |
 | `OnCard`; `Approvals`, `YoloSince` | `wait` (default) or `skip` (§7C). **S2:** `ask` or `yolo`, set on the Jobs page ~~with a step-up~~ (**Decided (Jeff, 2026-11-18): "Yolo no passkey"**: no passkey step-up) |
 | `ThreadId` | The owner's "Briefs & alerts" chat with that agent, created on first run |
@@ -142,7 +142,7 @@ No run-history table: the chat is the history. "Late" is shown from `DueAt` and 
      `BringsOutsideContent` on, `ProvidesAddresses` off). The history call is then legal for every provider, and the
      existing rules apply with no new path.
    - **Two kinds of job message, told apart by a stored field (`JobPart`), never by text.** The **trigger** (name
-     and instruction, confirmed on the card) is the owner's scheduled instruction, and its links count as seen
+     and instruction, confirmed on the card or written from the owner's own words in a clean private chat) is the owner's scheduled instruction, and its links count as seen
      (`UrlProvenance`), so "check https://status.example.com each morning" doesn't ask every day. An **output post**
      (check output with no instruction) is outside content: later prompts show it inside the untrusted wrapper a
      tool result gets, never in the owner's voice; `UrlProvenance` takes no address from it; and a later turn whose
