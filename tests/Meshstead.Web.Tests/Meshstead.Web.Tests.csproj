@@ -5,6 +5,11 @@
     <IsTestProject>true</IsTestProject>
     <!-- Test-cancellation responsiveness lint; not a correctness rule. -->
     <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+    <!-- Specifications (docs/testing.md). The suite runs from the command line, so it carries no Microsoft.NET.Test.Sdk (BOBCAT033). -->
+    <BobcatSuppressTestSdkWarning>true</BobcatSuppressTestSdkWarning>
+    <!-- BobcatProjectAssertions (a Shouldly call rendered as a step) stays off: in Bobcat.Generators 1.0.3 it fails the build
+         with CS9159 on nullable Shouldly parameters, and with that warning suppressed the generated interceptor recurses until
+         the test host overflows its stack (docs/testing.md, "Traps"). Claims go through MeshsteadSpec instead. -->
   </PropertyGroup>
   <ItemGroup>
     <Using Include="Xunit" />
@@ -20,6 +25,10 @@
     <PackageReference Include="Alba" />
     <PackageReference Include="Testcontainers.PostgreSql" />
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
+    <PackageReference Include="Bobcat" />
+    <PackageReference Include="Bobcat.Xunit" />
+    <PackageReference Include="Bobcat.Generators" />
+    <PackageReference Include="WolverineFx.Bobcat" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Web\Meshstead.Web.csproj" />

@@ -32,6 +32,13 @@
     <PackageVersion Include="xunit.v3" Version="4.0.3" />
     <PackageVersion Include="Alba" Version="8.5.3" />
     <PackageVersion Include="Shouldly" Version="4.3.0" />
+    <!-- Specifications (docs/testing.md): Bobcat renders a test as Given / When / Then. These four only: Bobcat, Bobcat.Xunit,
+         Bobcat.Generators, and WolverineFx.Bobcat (the Wolverine vocabulary, kept at the other WolverineFx packages' version).
+         Not WolverineFx.Bobcat.Http: it is a prerelease that needs Alba 9 (a release candidate), and the tests are on Alba 8. -->
+    <PackageVersion Include="Bobcat" Version="1.0.3" />
+    <PackageVersion Include="Bobcat.Xunit" Version="1.0.3" />
+    <PackageVersion Include="Bobcat.Generators" Version="1.0.3" />
+    <PackageVersion Include="WolverineFx.Bobcat" Version="$(WolverineVersion)" />
     <!-- Architecture rules over the compiled assemblies (LayoutTests) -->
     <PackageVersion Include="TngTech.ArchUnitNET.xUnitV3" Version="0.13.5" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.16.0" />
