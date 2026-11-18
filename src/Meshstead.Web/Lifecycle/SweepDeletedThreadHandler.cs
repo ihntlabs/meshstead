@@ -9,7 +9,7 @@ namespace Meshstead.Web.Lifecycle;
 
 /// <summary>
 /// Delete again what a tool call still running at the erase may have written after it: its run and reply, a spilled result,
-/// a shared file's bytes and record, its checkpoint record, and the checkpoints' files in the sandbox. Sent
+/// a shared file's bytes and record, its checkpoint record, its network use, and the checkpoints' files in the sandbox. Sent
 /// <see cref="DeleteThreadHandler.SweepDelay"/> after the erase. <see cref="Checkpoints"/> are the ones the erase asked the
 /// sandbox to delete (trailing and optional: a sweep sent without it asks again only for records found now).
 /// </summary>
@@ -40,6 +40,7 @@ public static class SweepDeletedThreadHandler
         ThreadEraser.DeleteTurnKeyed(session, m.TurnIds);
         session.DeleteWhere<ChatArtifact>(a => a.ThreadId == m.ThreadId);
         session.DeleteWhere<WorkspaceCheckpoint>(c => c.ThreadId == m.ThreadId);
+        session.DeleteWhere<NetworkUse>(n => n.ThreadId == m.ThreadId);
         return [.. DeleteThreadHandler.RemoveFiles([.. m.Checkpoints ?? [], .. late])];
     }
 }

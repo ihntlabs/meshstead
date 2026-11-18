@@ -37,7 +37,7 @@ public static class DeleteRoomHandler
     /// one before), send <see cref="DeleteThread"/> again, and <see cref="DeleteRoom"/> again later in case that chat's erase
     /// finished with the room not yet marked. Then stop: when the chat's erase is done it sends <see cref="DeleteRoom"/> again
     /// (<see cref="DeleteThreadHandler"/>), so the chats go one at a time and a failed one is tried again before the next.</item>
-    /// <item>With no chat left, one commit: the room's shared lists, its workspace's taint and checkpoint records, its notices,
+    /// <item>With no chat left, one commit: the room's shared lists, its workspace's taint and checkpoint records, its network use, its notices,
     /// and each standing rule whose target is the room (the rule's stream and its snapshot: it can apply to nothing now), the
     /// counts and <see cref="RoomDeletion.CompletedAt"/> on the record, and last the <see cref="Room"/> itself, so that a delivery
     /// that fails anywhere above still finds the room and so the chats it has left. In the same commit,
@@ -75,6 +75,7 @@ public static class DeleteRoomHandler
         session.DeleteWhere<SharedList>(l => l.Scope == scope);
         session.Delete<WorkspaceTaint>(workspace);
         session.DeleteWhere<WorkspaceCheckpoint>(c => c.Workspace == workspace);
+        session.DeleteWhere<NetworkUse>(n => n.RoomId == roomId);
         session.DeleteWhere<RoomNotice>(n => n.RoomId == roomId);
         foreach (var rule in rules)
         {

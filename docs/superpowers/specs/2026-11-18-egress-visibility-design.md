@@ -168,7 +168,10 @@ most people do not need a line under every reply. The E1 footer (E1 plan Task 14
   when the chat went.
 - **Deleting a room:** its chats are erased one by one (each takes its rows); the final commit in `DeleteRoomHandler`
   gains `DeleteWhere<NetworkUse>(n => n.RoomId == roomId)` beside `:77`. A row written after that commit (the later sweep
-  returns at `:73` when the room is gone) is unreadable (no member left) and goes with the 30-day prune.
+  returns at `:73` when the room is gone) is unreadable (no member left) and goes with the 30-day prune. That holds for room-scoped rows. A person-scoped row made in a
+  shared room by a one-person audience (`RoomId` = the room) stays readable to that person after the room is deleted, until each
+  chat's 720 s sweep (by `ThreadId`) or the 30-day prune removes it; it is their own command, not a privacy leak, only a gap in
+  "deleting a room deletes its rows" (NA-2 may drop rows whose room no longer exists).
 - **Clearing a workspace** on chat delete does not touch other chats' rows: they belong to those chats.
 - **A person leaving the org:** their private rows have no reader (`CanSee` step 1) and are gone within 30 days.
 - The delete dialog's loss counts do not list network rows. Backups hold rows like everything else.

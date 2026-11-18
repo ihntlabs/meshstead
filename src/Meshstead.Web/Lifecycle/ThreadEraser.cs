@@ -35,6 +35,7 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         session.DeleteWhere<ChatArtifact>(a => a.ThreadId == threadId);
         session.DeleteWhere<HiddenThread>(h => h.ThreadId == threadId);
         session.DeleteWhere<WorkspaceCheckpoint>(c => c.ThreadId == threadId);
+        session.DeleteWhere<NetworkUse>(n => n.ThreadId == threadId);
         DeleteTurnKeyed(session, turns);
         session.Delete<ConversationThread>(threadId);
         return new ErasedThread(turns, files);
