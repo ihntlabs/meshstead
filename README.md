@@ -733,9 +733,8 @@ sandbox user's storage. A command runs for up to three minutes by default; an ad
 agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does is stopped with
 the container after five idle minutes. A workspace has no network interface: a command reaches the internet only
 through its proxy (`127.0.0.1:3128`, the image's forwarder), which hands each connection to the sandbox service on the
-workspace's own socket, and the core decides it. In milestone 1 only a person's private chat gets through, while
-**Workspace network** is on; a shared room's workspace and a scheduled check's get nothing (a scheduled check's has no
-socket at all). Sharing a file out of a workspace (the `share_file` tool's export) runs inside the workspace container
+workspace's own socket, and the core decides it. Every private chat and shared room gets through while
+**Workspace network** is on; a scheduled check's workspace gets nothing (it has no socket at all). Sharing a file out of a workspace (the `share_file` tool's export) runs inside the workspace container
 and follows no links.
 
 ### The workspace
@@ -743,22 +742,25 @@ and follows no links.
 What an agent's terminal and code tools run in. The agent is told this in its prompt (the workspace block), so a change here
 and a change there go together.
 
-- **Network.** Only a person's own workspace, used from their private chat, has the internet. It goes out through the core's
-  guard, by name, over https (port 443) only: `git clone`, `npm install`, `pip install`, `dotnet restore` and `apt` work;
-  ssh, ping, plain http, other ports and the local network do not. A shared room's workspace and a scheduled check's have no
-  network, and neither has a person's workspace used from a shared room. An admin can turn the network off for the whole org
-  (Admin → Sandbox). Each command's result starts with its exit line, and the next line is a `Network:` line written by the
-  server, naming what the command connected to and what was refused. The server writes that line before the command's
-  output, so a `Network:` line further down is the command's own text.
-- **sudo.** Passwordless, in a person's own workspace only, wherever it is used from: sudo follows whose workspace it is, the
-  network follows the chat. A shared room with one person present runs in that person's own workspace (so there the agent
-  has sudo and no network). A shared room's own workspace and a scheduled check's run as a user with no sudo, a read-only
-  system and no new privileges. A dev server in a person's workspace may listen below port 1024; the agent is told to use
-  1024 and up, which works everywhere. In a person's own workspace a command that pipes a download into a shell
-  (`curl … | sh`) runs without an approval card, as `npm install`'s own scripts do; in a room's own workspace it still asks.
+- **Network.** One switch decides it: when an admin leaves **Workspace network** on (Admin → Sandbox), the commands of a
+  person's own workspace and of a shared room's workspace reach the internet, and so do those of a person's workspace used from a
+  shared room. A scheduled check's scratch workspace never does. Connections go out through the core's guard, by name, over
+  https (port 443) only: `git clone`, `npm install`, `pip install` into a venv, `dotnet restore` and `apt` (in a person's own
+  workspace) work; ssh, ping, plain http, other ports and the local network do not. Each command's result starts with its exit
+  line, and the next line is a `Network:` line written by the server, naming what the command connected to and what was
+  refused. The server writes that line before the command's output, so a `Network:` line further down is the command's own text.
+- **sudo.** Passwordless, in a person's own workspace only (key `p-`), wherever it is used from: sudo follows whose workspace
+  it is, the network follows the switch. A shared room with one person present runs in that person's own workspace, so there
+  the agent has sudo and network. A shared room's own workspace and a scheduled check's run as a user with no sudo, a
+  read-only system and no new privileges. In a room's workspace a plain `pip install` fails (the system is read-only) and
+  `pip install --user` succeeds but cannot be imported (`PYTHONNOUSERSITE` is set); a venv under `/workspace` works through
+  the proxy, as do `npm install` into the project, `npm install -g` (it lands in `/workspace/.npm-global`) and `git clone`.
+  A dev server in a person's workspace may listen below port 1024; the agent is told to use 1024 and up, which works everywhere.
+  Everyone in a room shares its `/workspace` and `$HOME`, so a setting one person's agent leaves there (`.gitconfig`,
+  `.npmrc`, `pip.conf`, `.curlrc`) applies to the next person's commands.
 - **Toolchains.** One image for every workspace: .NET 10 SDK, Node 24 with npm and pnpm, Python 3 with pip, venv and uv,
   mise, git, curl, jq, ripgrep, sqlite3, socat and the usual build tools (`build-essential`). `pip install` and
-  `npm install -g` work as typed in a person's own workspace; a package that installs data files outside `/workspace`
+  `npm install -g` work as typed in a person's own workspace (in a room's, use a venv for pip); a package that installs data files outside `/workspace`
   (Jupyter, ipykernel) needs a venv under `/workspace` or `sudo pip install`, and a venv is the better habit for any project.
   `execute_code` runs Python with `-P`, so the current directory is not on the import path and a planted `struct.py` cannot
   stand in for the standard library.
