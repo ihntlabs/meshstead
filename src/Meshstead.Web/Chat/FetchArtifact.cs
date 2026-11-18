@@ -34,7 +34,7 @@ public static class FetchArtifactEndpoint
     /// <summary>
     /// A shared file's bytes, behind <see cref="LoadAsync"/>. 404, always the same answer (the fixed RFC problem body), unless the
     /// caller is in the thread's room now, the file is in this thread, its visibility lets them see it, and its bytes are there. A
-    /// picture is shown inline; anything else is an attachment, as plain text or as bytes. Every answer is sandboxed, never sniffed
+    /// picture is shown inline (named, for a Download click, by its title and extension); anything else is an attachment, as plain text or as bytes. Every answer is sandboxed, never sniffed
     /// and never cached.
     /// <para>A request with no signed-in person is answered 401 by the authorization policy before any of this runs, so it
     /// looks nothing up and says nothing about the thread or the file.</para>
@@ -64,13 +64,14 @@ public static class FetchArtifactEndpoint
         headers.CacheControl = "private, no-store";
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
         headers.ContentSecurityPolicy = "sandbox; default-src 'none'";
-        // The title is the agent's, and the extension is kept from the file's own name so the download still opens: encoded as filename*
-        // (RFC 5987), a line break in either is text, never a new header.
-        if (!picture)
-            headers.ContentDisposition = new ContentDispositionHeaderValue("attachment")
-            {
-                FileNameStar = ArtifactFileNames.DownloadName(artifact.Title, artifact.FileExtension),
-            }.ToString();
+        // The title is the agent's, and the extension is kept from the file's own name so a saved file still opens: encoded as
+        // filename* (RFC 5987), a line break in either is text, never a new header. A picture is shown inline, and its filename is
+        // only what a Download click saves it as (the client's download attribute has no extension to add); a picture over the
+        // inline size is marked Download in the chat but is served the same way.
+        headers.ContentDisposition = new ContentDispositionHeaderValue(picture ? "inline" : "attachment")
+        {
+            FileNameStar = ArtifactFileNames.DownloadName(artifact.Title, artifact.FileExtension),
+        }.ToString();
 
         // A seekable stream: its length is the Content-Length.
         return TypedResults.Stream(bytes, contentType);

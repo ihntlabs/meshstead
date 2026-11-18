@@ -85,7 +85,7 @@ public sealed partial class ChatArtifactProjection : MultiStreamProjection<ChatA
             CallId = part.CallId,
             Seq = e.Version,
             Title = data.Title,
-            FileExtension = ArtifactFileNames.Normalize(data.FileExtension),
+            FileExtension = data.FileExtension,
             MediaType = data.MediaType,
             Size = data.Size,
             Sha256 = data.Sha256,

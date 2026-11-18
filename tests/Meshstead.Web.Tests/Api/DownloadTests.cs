@@ -410,6 +410,28 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public void an_older_file_named_with_the_extension_and_a_newer_one_with_it_kept_do_not_share_a_name()
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        DownloadZip.EntryName("chats/01 Chat", "Headlines.html", used, null).ShouldBe("Headlines.html");
+        DownloadZip.EntryName("chats/01 Chat", "Headlines", used, "html").ShouldBe("Headlines (2).html");
+        DownloadZip.EntryName("chats/01 Chat", "Headlines.HTML", used, "html").ShouldBe("Headlines (3).HTML");
+    }
+
+    [Fact]
+    public void a_stored_extension_that_is_not_plain_is_left_off_a_zip_entry_and_cannot_make_a_path()
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        DownloadZip.EntryName("chats/01 Chat", "Notes", used, "../x").ShouldBe("Notes");
+        DownloadZip.EntryName("chats/01 Chat", "More", used, "..").ShouldBe("More");
+        var name = DownloadZip.EntryName("chats/01 Chat", "Plans", used, "/etc/passwd");
+        name.ShouldBe("Plans");
+        name.ShouldNotContain("/");
+    }
+
+    [Fact]
     public void a_long_title_is_cut_before_the_extension_not_through_it()
     {
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

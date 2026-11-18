@@ -50,11 +50,12 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
         Header(r, "Content-Type").ShouldBe("image/png");
         Header(r, "Content-Length").ShouldBe(SeedFile.PngBytes.Length.ToString());
         ShouldHaveTheFixedHeaders(r);
-        Header(r, "Content-Disposition").ShouldBeNull();
+        // A picture is shown inline, and its filename is only what a Download click saves it as.
+        Header(r, "Content-Disposition").ShouldBe("inline; filename*=UTF-8''chart.png");
         // Nothing else: no Accept-Ranges, ETag or Last-Modified (range requests and revalidation are not offered).
         r.Context.Response.Headers.Keys.Where(k => k != "Date").Order(StringComparer.OrdinalIgnoreCase)
-            .ShouldBe(new[] { "Cache-Control", "Content-Length", "Content-Security-Policy", "Content-Type", "Cross-Origin-Resource-Policy",
-                "X-Content-Type-Options" }, ignoreOrder: false, customMessage: "a header beyond the listed ones");
+            .ShouldBe(new[] { "Cache-Control", "Content-Disposition", "Content-Length", "Content-Security-Policy", "Content-Type",
+                "Cross-Origin-Resource-Policy", "X-Content-Type-Options" }, ignoreOrder: false, customMessage: "a header beyond the listed ones");
     }
 
     [Fact]
@@ -212,8 +213,103 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
         var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
 
         r.Status().ShouldBe(200);
-        r.Context.Response.Headers.ContainsKey("Set-Cookie").ShouldBeFalse();
+        r.Context.Response.Headers["Content-Disposition"].Count.ShouldBe(1);
+        foreach (var (name, values) in r.Context.Response.Headers)
+            foreach (var v in values)
+                v!.IndexOfAny(['\r', '\n']).ShouldBe(-1, $"header {name} carries a line break");
         DownloadedAs(r).ShouldBe("Notes");
+    }
+
+    private static string InlineAs(IScenarioResult r)
+    {
+        const string prefix = "inline; filename*=UTF-8''";
+        var header = Header(r, "Content-Disposition").ShouldNotBeNull();
+        header.ShouldStartWith(prefix);
+        return Uri.UnescapeDataString(header[prefix.Length..]);
+    }
+
+    private static void ShouldBeShownInline(IScenarioResult r)
+    {
+        r.Status().ShouldBe(200);
+        Header(r, "Content-Type").ShouldBe("image/png");
+        ShouldHaveTheFixedHeaders(r);
+        Header(r, "Content-Disposition").ShouldStartWith("inline;");
+    }
+
+    [Fact]
+    public async Task a_picture_shared_with_a_title_without_an_extension_is_still_inline_and_is_named_with_its_extension()
+    {
+        var fam = await f.FamilyAsync();
+        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", SeedFile.Png("Sales chart \u2014 Q3") with { FileExtension = "png" });
+
+        var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+
+        ShouldBeShownInline(r);
+        (await BodyAsync(r)).ShouldBe(SeedFile.PngBytes);
+        InlineAs(r).ShouldBe("Sales chart \u2014 Q3.png");
+    }
+
+    [Fact]
+    public async Task a_picture_title_already_ending_in_the_extension_is_not_doubled()
+    {
+        var fam = await f.FamilyAsync();
+        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", SeedFile.Png("Chart.PNG") with { FileExtension = "png" });
+
+        var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+
+        ShouldBeShownInline(r);
+        InlineAs(r).ShouldBe("Chart.PNG");
+    }
+
+    [Fact]
+    public async Task a_picture_shared_before_extensions_were_kept_keeps_its_title_alone()
+    {
+        var fam = await f.FamilyAsync();
+        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", SeedFile.Png("Old chart"));
+
+        var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+
+        ShouldBeShownInline(r);
+        InlineAs(r).ShouldBe("Old chart");
+    }
+
+    [Fact]
+    public async Task a_picture_over_the_inline_size_is_marked_download_but_is_served_inline_with_its_name()
+    {
+        var fam = await f.FamilyAsync();
+        var big = new SeedFile(SeedFile.PngBytes, "image/png", FileDisplay.Download, Title: "Big scan") with { FileExtension = "png" };
+        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", big);
+        await using (var q = f.Query())
+            (await q.LoadAsync<ChatArtifact>(id))!.Display.ShouldBe("download");
+
+        var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+
+        ShouldBeShownInline(r);
+        InlineAs(r).ShouldBe("Big scan.png");
+    }
+
+    [Fact]
+    public async Task a_picture_title_with_a_newline_or_a_stored_odd_extension_cannot_add_a_header()
+    {
+        var fam = await f.FamilyAsync();
+        const string title = "x.png\r\nSet-Cookie: stolen=1";
+        var seeded = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", SeedFile.Png(title) with { FileExtension = "png" });
+        var record = await f.SeedArtifactRecordAsync(fam.GThread, $"room:{fam.G}", SeedFile.PngBytes, "image/png", "image", "Chart",
+            fileExtension: "png\r\nSet-Cookie: stolen=1");
+
+        foreach (var id in new[] { seeded, record })
+        {
+            var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+
+            ShouldBeShownInline(r);
+            r.Context.Response.Headers.ContainsKey("Set-Cookie").ShouldBeFalse();
+            r.Context.Response.Headers["Content-Disposition"].Count.ShouldBe(1);
+            foreach (var (name, values) in r.Context.Response.Headers)
+                foreach (var v in values)
+                    v!.IndexOfAny(['\r', '\n']).ShouldBe(-1, $"header {name} carries a line break");
+        }
+        var plain = await f.FetchAsync(fam.Amanda, fam.GThread, record);
+        InlineAs(plain).ShouldBe("Chart");
     }
 
     [Fact]
