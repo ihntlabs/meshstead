@@ -22,6 +22,8 @@ public sealed record FileProvenance(string Class, string By, string? Tool, strin
 /// The data of a file part (<see cref="Meshstead.Rooms.TurnPartKinds.File"/>, version 1): what the chat shows for a file
 /// and what it needs to ask for it. The bytes are in the thread's artifact record, under <see cref="ArtifactId"/>.
 /// <see cref="MediaType"/> and <see cref="Display"/> come from <see cref="MediaSniffer"/>, never from a name.
+/// <see cref="FileExtension"/> is the one thing kept of the shared file's own name (<see cref="ArtifactFileNames"/>): lower-case, no dot,
+/// null for a file with none and for a part stored before it was kept, which has no such field.
 /// </summary>
 public sealed record FilePartData(
     string ArtifactId,
@@ -31,7 +33,8 @@ public sealed record FilePartData(
     string Sha256,
     FileDisplay Display,
     bool Source,
-    FileProvenance Provenance)
+    FileProvenance Provenance,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FileExtension = null)
 {
     private const int MaxSummaryChars = 500;
 

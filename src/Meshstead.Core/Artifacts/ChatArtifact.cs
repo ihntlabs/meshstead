@@ -26,6 +26,8 @@ public sealed class ChatArtifact
     public long Seq { get; set; }
 
     public string Title { get; set; } = "";
+    /// <summary>The shared file's own extension (<see cref="ArtifactFileNames"/>), kept for the download's name; null for none, and for a file shared before it was kept.</summary>
+    public string? FileExtension { get; set; }
     public string MediaType { get; set; } = "";
     public long Size { get; set; }
     public string Sha256 { get; set; } = "";
@@ -83,6 +85,7 @@ public sealed partial class ChatArtifactProjection : MultiStreamProjection<ChatA
             CallId = part.CallId,
             Seq = e.Version,
             Title = data.Title,
+            FileExtension = ArtifactFileNames.Normalize(data.FileExtension),
             MediaType = data.MediaType,
             Size = data.Size,
             Sha256 = data.Sha256,

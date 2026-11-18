@@ -142,6 +142,80 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
         ShouldHaveTheFixedHeaders(r);
     }
 
+    private static string DownloadedAs(IScenarioResult r)
+    {
+        const string prefix = "attachment; filename*=UTF-8''";
+        var header = Header(r, "Content-Disposition").ShouldNotBeNull();
+        header.ShouldStartWith(prefix);
+        return Uri.UnescapeDataString(header[prefix.Length..]);
+    }
+
+    [Fact]
+    public async Task an_attachment_is_named_by_its_title_and_the_files_extension()
+    {
+        var fam = await f.FamilyAsync();
+        var file = SeedFile.Text("<h1>Headlines</h1>\n", "Headlines \u2014 Tuesday 17 November 2026") with { FileExtension = "html" };
+        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", file);
+
+        var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+
+        r.Status().ShouldBe(200);
+        DownloadedAs(r).ShouldBe("Headlines \u2014 Tuesday 17 November 2026.html");
+        Header(r, "Content-Type").ShouldBe("text/plain; charset=utf-8");
+    }
+
+    [Fact]
+    public async Task a_title_already_ending_in_the_extension_is_downloaded_as_it_is()
+    {
+        var fam = await f.FamilyAsync();
+        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", SeedFile.Text("a,b\n", "Report.CSV") with { FileExtension = "csv" });
+
+        var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+
+        DownloadedAs(r).ShouldBe("Report.CSV");
+    }
+
+    [Fact]
+    public async Task a_file_shared_before_extensions_were_kept_downloads_by_its_title_alone()
+    {
+        var fam = await f.FamilyAsync();
+        var id = ArtifactIds.New();
+        var bytes = System.Text.Encoding.UTF8.GetBytes("<h1>old</h1>\n");
+        await f.Host.Services.GetRequiredService<IArtifactFileStore>()
+            .WriteAsync(fam.GThread, id, new MemoryStream(bytes), 1_000_000, CancellationToken.None);
+        // The part's data exactly as it was stored then: no fileExtension field at all.
+        var oldJson = "{\"artifactId\":\"" + id + "\",\"title\":\"Headlines\",\"mediaType\":\"text/plain\",\"size\":" + bytes.Length + ",\"sha256\":\""
+            + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes))
+            + "\",\"display\":\"text\",\"source\":true,\"provenance\":{\"class\":\"supplied\",\"by\":\"workspace\",\"tool\":null,\"label\":\"From the agent's workspace\"}}";
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Events.Append(fam.GThread, new Meshstead.Rooms.TurnPartAdded(Guid.NewGuid(), 1, id, Meshstead.Rooms.TurnPartKinds.File,
+                Meshstead.Rooms.TurnPartKinds.FileVersion, "c1", "File: Headlines", oldJson, $"room:{fam.G}", [], [], false, DateTimeOffset.UtcNow));
+            await session.SaveChangesAsync();
+        }
+        await using (var q = f.Query())
+            (await q.LoadAsync<ChatArtifact>(id)).ShouldNotBeNull().FileExtension.ShouldBeNull();
+
+        var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+
+        r.Status().ShouldBe(200);
+        DownloadedAs(r).ShouldBe("Headlines");
+    }
+
+    [Fact]
+    public async Task a_stored_extension_that_is_not_plain_is_left_off_and_cannot_add_a_header()
+    {
+        var fam = await f.FamilyAsync();
+        var id = await f.SeedArtifactRecordAsync(fam.GThread, $"room:{fam.G}", System.Text.Encoding.UTF8.GetBytes("x"), "text/plain", "text", "Notes",
+            fileExtension: "txt\r\nSet-Cookie: stolen=1");
+
+        var r = await f.FetchAsync(fam.Amanda, fam.GThread, id);
+
+        r.Status().ShouldBe(200);
+        r.Context.Response.Headers.ContainsKey("Set-Cookie").ShouldBeFalse();
+        DownloadedAs(r).ShouldBe("Notes");
+    }
+
     [Fact]
     public async Task a_title_with_a_newline_cannot_add_a_header()
     {

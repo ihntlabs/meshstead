@@ -64,8 +64,13 @@ public static class FetchArtifactEndpoint
         headers.CacheControl = "private, no-store";
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
         headers.ContentSecurityPolicy = "sandbox; default-src 'none'";
-        // The title is the agent's: encoded as filename* (RFC 5987), a line break in it is text, never a new header.
-        if (!picture) headers.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileNameStar = artifact.Title }.ToString();
+        // The title is the agent's, and the extension is kept from the file's own name so the download still opens: encoded as filename*
+        // (RFC 5987), a line break in either is text, never a new header.
+        if (!picture)
+            headers.ContentDisposition = new ContentDispositionHeaderValue("attachment")
+            {
+                FileNameStar = ArtifactFileNames.DownloadName(artifact.Title, artifact.FileExtension),
+            }.ToString();
 
         // A seekable stream: its length is the Content-Length.
         return TypedResults.Stream(bytes, contentType);

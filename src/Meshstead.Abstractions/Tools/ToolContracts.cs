@@ -70,9 +70,10 @@ public abstract record ToolOutput;
 /// <see cref="Title"/> is the tool's suggestion. Its type, size, hash and provenance are worked out by the server from the
 /// stored bytes and the tool's name, never taken from the tool. <see cref="WrittenWithoutGuest"/> is the one thing the tool
 /// says about who may see it: true when the file came from somewhere written while no guest was there, so that a guest is
-/// not shown it (it can only narrow the result's visibility, never widen it).
+/// not shown it (it can only narrow the result's visibility, never widen it). <see cref="FileExtension"/> is the file's own extension
+/// when the tool knows it (no dot; the server keeps it only when it is 1 to 10 ASCII letters and digits), so a download keeps it.
 /// </summary>
-public sealed record FileOutput(string ArtifactId, string Title, bool WrittenWithoutGuest = false) : ToolOutput;
+public sealed record FileOutput(string ArtifactId, string Title, bool WrittenWithoutGuest = false, string? FileExtension = null) : ToolOutput;
 
 /// <summary>
 /// A change to a skill that the call made, by the id of the version it wrote. Only <c>skill_manage</c>'s is shown (as a
