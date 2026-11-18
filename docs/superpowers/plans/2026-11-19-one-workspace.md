@@ -171,8 +171,8 @@ Laptop facts are marked "laptop Podman 4.9.3; confirmed on APPSVR2 by the spike"
     `10001:10001` and holds no capability until it runs `sudo`. `CapDrop ALL`, `CapAdd` CHOWN, DAC_OVERRIDE, FOWNER, FSETID,
     SETUID, SETGID, KILL (the seven; no `AUDIT_WRITE`, confirmed on APPSVR2's Podman 5.7 / runc 1.4.0 by the spike). **No
     `no-new-privileges`.** D0's seccomp option. A **writable** root. `--network none`. `Hostname` `localhost`. Mounts: the volume at
-    `/workspace`, its own egress folder read-only at `/run/meshstead` (E1-6), and **read-only binds** of three fixed files the
-    service writes once (`hosts`, `hostname`, `resolv.conf`) at their `/etc` paths, in place of the engine's writable ones (Risk 2;
+    `/workspace`, its own egress folder read-only at `/run/meshstead` (E1-6), and **read-only binds** of two fixed files the
+    service writes once (`hosts`, `hostname`) at their `/etc` paths, in place of the engine's writable ones (Risk 2;
     the `hostname` bind is W2's to prove, Step 0 R3).
   - **Shared** (`r-`): E1-6's workspace profile as planned there: today's flags (10001, no capabilities, read-only root,
     `no-new-privileges`), the egress folder mount, network decided by the room (off in milestone 1).
@@ -299,7 +299,7 @@ characters) and `MESHSTEAD_EGRESS_DIR` in the live `deploy/.env`.
 **Start now** (rebases on E1-5's Dockerfile change, whichever merges first).
 
 **Files:** `deploy/sandbox-runtime.Dockerfile`; `deploy/workspace/` (new: `sudoers-agent`, `apt-proxy.conf`, `npmrc`,
-`record-packages`, `replay-packages`, `policy-rc.d`, `hosts`, `hostname`, `resolv.conf`); `README.md` (the image section); the two
+`record-packages`, `replay-packages`, `policy-rc.d`, `hosts`, `hostname`); `README.md` (the image section); the two
 test build contexts (`PodmanFixture.cs`, `SandboxEndToEndTests.cs`) gain the folder. Test: Sandbox `Seal/RuntimeImageTests.cs` (new).
 
 **Contents:**
@@ -321,8 +321,8 @@ test build contexts (`PodmanFixture.cs`, `SandboxEndToEndTests.cs`) gain the fol
   writes the stamp `/var/lib/meshstead/replayed` in the root layer on success, and prints one line of counts only (installed,
   skipped, unknown, seconds, ok).
 - **Fixed `/etc` files** for W2's read-only binds: `hosts` (`127.0.0.1 localhost`, `::1 localhost`), `hostname` (`localhost`, to match
-  W2's `Hostname`, so `sudo` does not warn `unable to resolve host`), an empty `resolv.conf` (the spike found the engine does not
-  bind it from the runtime folder with `--network none`; the bind is kept for now, see "What can be deleted"). The service writes
+  W2's `Hostname`, so `sudo` does not warn `unable to resolve host`), no `resolv.conf` (**Decided (coordinator, 2026-11-18, from the spike):** deleted; under `--network none` the engine does not
+  bind it from the runtime folder, and root's writes there land in the overlay layer, harmless). The service writes
   them once beside the seccomp profile (W2). The image also ships an `/etc/hosts` (trixie-slim has none).
 - **Tool settings without env files** (E1 runs `bash --noprofile --norc`): `/etc/npmrc` (`update-notifier=false`, `fund=false`,
   `prefix=/workspace/.npm-global`); `/etc/pip.conf` (`[global]`, `break-system-packages = true`); the image's `ENV PATH` adding
@@ -337,8 +337,9 @@ test build contexts (`PodmanFixture.cs`, `SandboxEndToEndTests.cs`) gain the fol
 `uv`, `rg`, `sqlite3`, `gcc`, `mise`, `socat -V`, `node`, as 10001); `the_apt_and_sudo_files_are_root_owned_and_strict` (sudoers 0440
 and `visudo -c` passes; `/etc/apt` not writable by 10001; every source `https://`; both apt proxy lines present); `sudo_keeps_the_proxy_variables` (R1; a container made with the proxy,
 `NODE_USE_ENV_PROXY` and telemetry variables set: `sudo env` and `sudo -i env` still show each, and `sudo pip install` and `sudo npm -g`
-see the proxy); plus one fact, `pip_install_and_npm_global_work_as_typed_as_10001` (a local wheel and a local tarball, no network;
-the global lands under `/workspace/.npm-global`). Mutations (sampled): leave one
+see the proxy); plus one fact, `pip_install_and_npm_global_work_as_typed` (**Decided, R6, accepted by the coordinator:** proves the config-file route on a real image;
+`pip install` and `npm install -g` as typed, a local wheel and a local tarball, no network, both as 10001 and under `sudo`; the global
+lands under `/workspace/.npm-global`). Mutations (sampled): leave one
 `http://` source; make the sudoers file 0644; drop `libicu76`; drop one name from `env_keep`.
 
 Commit `feat(image): one workspace image: toolchains, sudo, apt over https through the proxy, and the package list`.
@@ -355,8 +356,8 @@ key test to today's single flag set and E1-6 turns it into the record.
 - `src/Meshstead.Sandbox/SealFlags.cs`: for `p-` keys only: `ContainerUser = "0:0"` (new; `User = "10001:10001"` stays the exec
   user); `Hostname = "localhost"` (with W1's `hosts` file, so `sudo` does not warn; R3); the sysctl `net.ipv4.ip_unprivileged_port_start=0`
   in `HostConfig.Sysctls` **on trial** (R2: kept only if its row passes through the compat API on real Podman, else dropped and
-  W5 says ports 1024 and up; if kept the seal compares it); `CapAdd` the seven; `ReadonlyRootfs = false`; `SecurityOpt` = the profile's option alone; three read-only file binds
-  (`hosts`, `hostname`, `resolv.conf`) from the service's profile folder, which `ProfileFile` already writes and passes to Podman.
+  W5 says ports 1024 and up; if kept the seal compares it); `CapAdd` the seven; `ReadonlyRootfs = false`; `SecurityOpt` = the profile's option alone; two read-only file binds
+  (`hosts`, `hostname`) from the service's profile folder, which `ProfileFile` already writes and passes to Podman.
   `Difference` compares what Podman 5.7 reports (Step 0 fact 3, **Decided, R8**): `CapAdd` empty and `CapDrop` equal to Podman's
   default set minus the seven, in the compat spelling without `CAP_` (so the effective set is the default set minus `CapDrop`),
   `SecurityOpt` exactly the seccomp entry; and `Hostname` `localhost` (below). It also requires the root writable and `no-new-privileges` absent for `p-`, and present for `r-` and `s-` (unchanged there). For every
@@ -411,7 +412,7 @@ keep today's expectations):
 - **Unchanged:** `Seal/CheckpointTests.cs:598` (helpers keep `no-new-privileges`); `Seal/ComposeSealTests.cs:195-200`
   `the_sandbox_cannot_gain_privileges` (the sandbox *service's* own compose container keeps `no-new-privileges:true`).
 - **E1-6's rows that change with this task:** "eleven or thirteen variables" → "thirteen or fifteen"; "a third security option"
-  stays for `r-`/`s-` and becomes "a second security option" for `p-`; "exactly two mounts" becomes "exactly the five" for `p-`.
+  stays for `r-`/`s-` and becomes "a second security option" for `p-`; "exactly two mounts" becomes "exactly the four" for `p-` (the volume, the egress folder, `hosts`, `hostname`).
 
 **New rows** (full proofs):
 - **(S)** `sudo_gives_root_inside_and_nothing_outside_the_seven` (`sudo id -u` = 0; under sudo `CapEff` = the seven exactly).
@@ -708,8 +709,8 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
    table marks five as candidates to loosen later, with L1's transcript in hand).
 7. **`KILL` is the seventh capability**; the killers run as `0:0` (the spike reproduced the hole on 5.7: a killer needs both).
 8. **The engine's writable `/etc` files are replaced by read-only binds** of fixed files the service writes. The spike proved the
-   `hosts` bind (the engine leaves the path alone; root gets `EROFS`); W2 proves `hostname`; `resolv.conf` is not an engine bind with
-   `--network none`. `Hostname` is `localhost`. If `hostname` cannot be closed the residual is accepted (R3).
+   `hosts` bind (the engine leaves the path alone; root gets `EROFS`); W2 proves `hostname`; there is no `resolv.conf` bind (it is not
+   an engine bind with `--network none`; deleted). `Hostname` is `localhost`. If `hostname` cannot be closed the residual is accepted (R3).
 9. **Limits:** 2 GB, 2 CPUs, 1024 pids, 512 MB `/tmp` per private or shared container (operator settings); helpers keep 1 GB and 256.
 10. **Idle stop instead of removal** for private keys (W4); if it slips, a longer `IdleSeconds`.
 11. **The replay reads names only, runs as 10001 through `sudo -n`, only in a command with network, retries until it succeeds,
@@ -717,7 +718,8 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
 12. **Telemetry off by default** (`DOTNET_CLI_TELEMETRY_OPTOUT`).
 13. **The spike's rulings R1-R9** (Step 0 facts, above): `env_keep` in the sudoers file, the port sysctl on trial, the hostname bind to
     prove, both kill paths and `Tty = false` pinned, pip and npm settings as config files, 2 GB kept with the slice step to verify,
-    runc 1.4.0, the spike's limits stated.
+    runc 1.4.0, the spike's limits stated. **The `resolv.conf` bind is deleted** (coordinator ruling, 2026-11-18, from the spike), and
+    the pip and npm config-file route (R6) is accepted by the coordinator; `p-` has exactly four mounts.
 
 ## Release checklist (not milestone 1; each must be true before a public release)
 
@@ -747,9 +749,8 @@ From the earlier plans, before they are built:
 Candidates the review should weigh:
 - **W3** whole (first to cut).
 - **E1-9** (the card): the switch works through the API and is on by default.
-- **The `resolv.conf` bind:** the spike found the engine does not bind it from the runtime folder with `--network none` (it lands in
-  the overlay layer), so the condition holds. Kept in this revision for the coordinator to decide; deleting it makes `p-`'s mounts
-  "exactly the four".
+- **Decided: deleted.** The `resolv.conf` bind (coordinator, 2026-11-18, from the spike): the engine does not bind it from the runtime
+  folder with `--network none` (it lands in the overlay layer), so the condition held; `p-`'s mounts are exactly the four.
 
 ## Named-test counts
 
@@ -834,7 +835,7 @@ today's flags, nomap a plan of its own.)
   touched; apt, npm and pip ran with `--network pasta`, not through the egress guard; `dotnet` was skipped; the tmpfs was not filled to
   2.9 GB (the bound was shown on a 64 MB container); the sysctl and a read-only `hostname` bind were not tried through the compat API.
 - That a read-only bind at `/etc/hostname` suppresses the engine's own on Podman 5.7 (the `hosts` bind does; the spike did not try
-  `hostname`): W2's row. `resolv.conf` is not an engine bind with `--network none`.
+  `hostname`): W2's row. `resolv.conf` is not an engine bind with `--network none`, so its bind is deleted.
 - That the sandbox account's containers sit under its `user@<uid>.service` slice, and its runtime tmpfs's size: confirmed by analogy
   only (R7); verify with `systemctl show user@<uid>.service -p MemoryMax` after applying the host step.
 - That every toolchain honours the proxy variables (L1); the image's size and build time; that 2 GB is enough for a typical
