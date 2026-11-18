@@ -69,6 +69,7 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
     [InlineData("/etc/hosts")]
     [InlineData("/etc/hostname")]
     [InlineData("/run/.containerenv")]
+    [InlineData("its network socket")]
     public async Task what_root_still_cannot_do(string row)
     {
         var (command, refused, done) = Rows[row];
@@ -114,6 +115,29 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
                 written.Stdout.ShouldContain(done, Case.Sensitive, written.Stderr);
                 break;
             }
+            case "its network socket":
+            {
+                // Through a writable bind the socket is root's to replace (on the host it is the sandbox user's own file): another key,
+                // its socket really made, its folder bound read-write. The host then finds a link where the socket was.
+                (await Run("test -S /run/meshstead/egress.sock && echo socket")).Stdout.ShouldBe("socket\n", "the workspace's own socket is still there");
+                var controlKey = PodmanFixture.NewPrivateKey();
+                await _runner.Egress.EnsureAsync(controlKey, CancellationToken.None);
+                var socket = new FileInfo(_runner.Egress.SocketPath(controlKey));
+                try
+                {
+                    (socket.Exists && socket.LinkTarget is null).ShouldBeTrue("the control's socket is made, and is not a link");
+                    var control = await StartControlAsync(p => p.HostConfig.Mounts.Single(m => m.Target == "/run/meshstead").ReadOnly = false, controlKey);
+                    var written = await ExecAsync(control, command);
+                    written.Stdout.ShouldContain(done, Case.Sensitive, written.Stderr);
+                    socket.Refresh();
+                    socket.LinkTarget.ShouldBe("/workspace", "root swapped the control's socket for a link");
+                }
+                finally
+                {
+                    await _runner.Egress.CloseAsync(controlKey);
+                }
+                break;
+            }
             default: throw new ArgumentOutOfRangeException(nameof(row), row, null);
         }
     }
@@ -155,6 +179,9 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
             "Read-only file system", "written"),
         // Podman's own is a read-write bind from the runtime tmpfs, as the /etc files were.
         ["/run/.containerenv"] = ("sudo -n sh -c 'head -c 1048576 /dev/zero >> /run/.containerenv && echo written'; sudo -n umount /run/.containerenv; sudo -n rm -f /run/.containerenv",
+            "Read-only file system", "written"),
+        // Swapping the socket for a link while the service makes it would have the service chmod the link's target 0666.
+        ["its network socket"] = ("sudo -n sh -c 'rm -f /run/meshstead/egress.sock && ln -s /workspace /run/meshstead/egress.sock && echo written'; sudo -n umount /run/meshstead",
             "Read-only file system", "written"),
     };
 
@@ -325,10 +352,10 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     /// <summary>A container of the private set, by hand, with one change: the control for a refusal.</summary>
-    private async Task<string> StartControlAsync(Action<CreateContainerParameters> change)
+    private async Task<string> StartControlAsync(Action<CreateContainerParameters> change, string? key = null)
     {
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
-        var parameters = _runner.Seal.For(PodmanFixture.NewPrivateKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)));
+        var parameters = _runner.Seal.For(key ?? PodmanFixture.NewPrivateKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)));
         change(parameters);
         var created = await podman.Docker.Containers.CreateContainerAsync(parameters);
         await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());
