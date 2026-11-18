@@ -266,6 +266,48 @@ public class ToolContractTests
         oldAsked.Target.ShouldBe("person:x");
     }
 
+    /// <summary>
+    /// An approved call stored in the outbox by a build from before an approval carried its card's standing key (release-1 Ruling 12),
+    /// as that build wrote it: every field it had, and no <c>CardStandingKey</c>. It reads with none, and everything else as written.
+    /// </summary>
+    private const string ApprovedCallFromBeforeTheCardKey = """
+        {"threadId":"0b3c7a52-6a1e-4c55-9d43-3c1a2b9e7f01","turnId":"5f2e8d10-27b4-4f0a-8e6c-9a7d1b3c4e02","step":2,
+         "call":{"callId":"c1","tool":"account_tool","argumentsJson":"{}"},
+         "context":{"org":"a1b2c3d4-0000-4000-8000-000000000001","room":"a1b2c3d4-0000-4000-8000-000000000002",
+           "thread":"0b3c7a52-6a1e-4c55-9d43-3c1a2b9e7f01","speaker":"a1b2c3d4-0000-4000-8000-000000000003",
+           "audience":["a1b2c3d4-0000-4000-8000-000000000003"],"agent":"helper","turn":"5f2e8d10-27b4-4f0a-8e6c-9a7d1b3c4e02",
+           "initiatedBy":null},
+         "startBy":"2026-11-17T12:01:30+00:00","approved":true,"approvedTarget":"person:a1b2c3d4-0000-4000-8000-000000000003",
+         "budgetSeconds":null,"sourceTags":["work"],"audienceHasGuest":false,"readPrivate":false,"seenUrls":null,
+         "approvedKey":null,"approvedMode":null,"readOutside":true,"maxResultChars":null}
+        """;
+
+    [Fact]
+    public void an_approved_call_from_before_the_card_key_reads_with_none()
+    {
+        var wolverine = new WolverineOptions().DefaultSerializer;
+
+        var old = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(ApprovedCallFromBeforeTheCardKey) })
+            .ShouldBeOfType<ExecuteTool>();
+
+        old.CardStandingKey.ShouldBeNull();
+        (old.Approved, old.ApprovedTarget, old.ApprovedKey, old.ApprovedMode).ShouldBe((true, "person:a1b2c3d4-0000-4000-8000-000000000003", null, null));
+        old.Call.ShouldBe(new ToolCall("c1", "account_tool", "{}"));
+        (old.Step, old.ReadOutside).ShouldBe((2, true));
+        old.SourceTags.ShouldBe(["work"]);
+        old.Context.Speaker.ShouldBe(Guid.Parse("a1b2c3d4-0000-4000-8000-000000000003"));
+
+        // The payload is the whole shape that build wrote: what this build writes, less the one field it added, names the same members.
+        var current = JsonNode.Parse(Encoding.UTF8.GetString(wolverine.Write(new Envelope(old with { CardStandingKey = "test-account:account-a" }))))!;
+        current["cardStandingKey"]!.GetValue<string>().ShouldBe("test-account:account-a");
+        Members(JsonNode.Parse(ApprovedCallFromBeforeTheCardKey)!).ShouldBe(Members(current).Where(m => m != "cardStandingKey"));
+    }
+
+    /// <summary>Every member name in <paramref name="node"/>'s objects, as a path, in order.</summary>
+    private static IEnumerable<string> Members(JsonNode node, string at = "") => node is JsonObject o
+        ? o.SelectMany(p => new[] { at + p.Key }.Concat(p.Value is null ? [] : Members(p.Value, at + p.Key + ".")))
+        : [];
+
     [Fact]
     public void an_execute_tool_written_before_read_outside_reads_as_not_read()
     {

@@ -43,10 +43,11 @@ public sealed class TestTools
     public ContextProbeTool ContextProbeAsk { get; } = new("context_probe_ask_tool", ToolEffect.Destructive);
     public OutsideResultTool OutsideResult { get; } = new();
     public OutsideWriteTool OutsideWrite { get; } = new();
+    public AccountTool Account { get; } = new();
 
     public IEnumerable<ITool> All =>
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
-            Long, LongAsk, Held, EchoWrite, AskEcho, FakeSearch, Files, SkillChange, ContextProbe, ContextProbeAsk, OutsideResult, OutsideWrite];
+            Long, LongAsk, Held, EchoWrite, AskEcho, FakeSearch, Files, SkillChange, ContextProbe, ContextProbeAsk, OutsideResult, OutsideWrite, Account];
 
     /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
     public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
@@ -89,6 +90,7 @@ public sealed class TestTools
         ContextProbeAsk.Seen.Clear();
         OutsideResult.FromOutside = true;
         OutsideWrite.Runs = 0;
+        Account.Reset();
     }
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
@@ -343,6 +345,51 @@ public sealed class TestTools
         {
             Interlocked.Increment(ref Runs);
             return Task.FromResult(ToolResult.Ok("written from outside", Room(ctx)) with { FromOutside = true });
+        }
+    }
+
+    /// <summary>
+    /// Write, and always asks first, for the speaker's own things, as a tool that uses a connection does: its standing key names the
+    /// account it would act on (<see cref="Using"/>, which a test changes, as reconnecting another account would), and its turn key
+    /// does not, so only the card's standing key can tell the two accounts apart. <see cref="AfterAsk"/>, when set, runs each time the
+    /// tool has said what it needs. Counts its runs and the account each ran on.
+    /// </summary>
+    public sealed class AccountTool() : TestTool("account_tool", ToolEffect.Write)
+    {
+        public const string TurnKey = "test:account";
+
+        public string Using = "account-a";
+        public Action<ToolCall>? AfterAsk;
+        public System.Collections.Concurrent.ConcurrentQueue<string> RanOn { get; } = new();
+        public int Runs => RanOn.Count;
+
+        public static string StandingKeyFor(string account) => $"test-account:{account}";
+
+        public void Reset()
+        {
+            Using = "account-a";
+            AfterAsk = null;
+            RanOn.Clear();
+        }
+
+        public override Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            var account = Using;
+            var need = new ApprovalNeed($"account_tool acts on {account}.", Scope.Person(ctx.Speaker))
+            {
+                TurnKey = TurnKey,
+                TurnLabel = "Use account_tool, for the rest of this reply",
+                StandingKey = StandingKeyFor(account),
+                StandingLabel = $"Use account_tool on {account} without asking first",
+            };
+            AfterAsk?.Invoke(call);
+            return Task.FromResult<ApprovalNeed?>(need);
+        }
+
+        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            RanOn.Enqueue(Using);
+            return Task.FromResult(ToolResult.Ok($"acted on {Using}", Room(ctx)));
         }
     }
 

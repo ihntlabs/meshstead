@@ -49,12 +49,16 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// (<c>ResultCap</c>); the tools module takes the smaller of it and its own cap, never the larger. Null (a message from before it
 /// existed, or a call stored before the cap was) is the tools module's own cap alone. The cap is stored with the call
 /// (<c>RequestedCall.MaxResultChars</c>, <c>OpenCall.MaxResultChars</c>) and copied by the grant, so an approved call carries it too.
+/// <see cref="CardStandingKey"/> is the standing key the approved call's card showed (<see cref="ToolApprovalNeeded.StandingKey"/>), set on
+/// every grant whatever its mode (connections release-1, Ruling 12): when set, the call is refused unless the need the tool finds again
+/// names that same standing key, so "Approve once" binds what the card named (the account a connection acts on, say) as "always" does. A
+/// card with no standing key, and a message from before it existed, read it as null: no such check.
 /// </summary>
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
     bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null, List<string>? SourceTags = null, bool AudienceHasGuest = false,
     bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null, bool ReadOutside = false,
-    int? MaxResultChars = null);
+    int? MaxResultChars = null, string? CardStandingKey = null);
 
 /// <summary>
 /// One part a tool result carries into the chat, as the tools module checked it: <see cref="PartId"/> is its id (a file's
