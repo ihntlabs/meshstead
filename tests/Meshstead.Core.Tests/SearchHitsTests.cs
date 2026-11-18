@@ -63,7 +63,7 @@ public class SearchHitsTests
 
     [Theory]
     [InlineData("a &lt;iframe src=\"x\"&gt;&lt;/iframe&gt; b", "a b")]
-    [InlineData("&#60;script&#62;alert(1)&#60;/script&#62;kept", "alert(1) kept")]
+    [InlineData("&#60;SCRIPT&#62;alert(1)&#60;/SCRIPT&#62;kept", "alert(1) kept")]
     public void an_embed_a_service_sent_escaped_is_taken_out_once_decoded(string text, string shaped)
     {
         var hit = SearchHits.Shape([Hit(Plain, title: text, snippet: text)], "anything at all", 5).ShouldHaveSingleItem();
