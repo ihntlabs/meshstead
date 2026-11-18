@@ -35,12 +35,17 @@ const networkLine = (n: WorkspaceNetworkView) => {
   const date = new Date(n.since).toLocaleDateString('en-US')
   return `${state} since ${date}${n.byName ? `, by ${n.byName}` : ''}`
 }
+/** Under the description while it is off: what turning it on means, and what it accepts. Text only; the button is the whole control. */
+const MEANS =
+  'When this is on, commands an agent runs in a private chat can reach the public internet: package installs (pip, npm, NuGet), git over https, downloads and public APIs, with no card for each request. Shared rooms stay off, even with only one person in them. Machines on the local network, this server and its services stay out of reach.'
+const ACCEPTS =
+  'An agent that reads a hostile page can be made to send anything in that chat or its workspace to any site on the internet, be driven remotely while a command runs, and act from this server\'s internet address.'
 const networkAbout = (on: boolean) =>
   on
     ? 'Commands an agent runs in a private chat can reach the public internet. Shared rooms stay off.'
     : "Commands in agents' workspaces can't reach the internet. Agents can still read public web pages with their fetch tool."
 
-// One button, one request. While it is under way the button is disabled, so a second press cannot send the opposite value. Whatever the
+// One button, one request. While it is under way the button is disabled (a second press would send the same value, so this only stops a duplicate request). Whatever the
 // answer, the sandbox view is read again (so a change by another admin shows too), and focus goes back to the button, which a disabled
 // button drops (below).
 const card = useTemplateRef<HTMLElement>('card')
@@ -60,7 +65,7 @@ watch(change.isPending, async (pending, was) => {
 const changeError = computed(() => {
   const e = change.error.value
   if (!e) return null
-  if (e instanceof ApiError) return e.status === 409 ? 'Another admin changed this at the same moment. The card now shows where it stands.' : e.message
+  if (e instanceof ApiError) return e.status === 409 ? "It wasn't changed: something else was saved at the same moment. The card now shows where it stands." : e.message
   return 'It could not be changed.'
 })
 
@@ -104,6 +109,10 @@ const tone = computed(() => {
             <h2 id="workspace-network-title" class="font-serif text-base font-semibold text-card-foreground">Workspace network</h2>
             <p data-network-state class="text-[0.9375rem] font-semibold leading-relaxed text-card-foreground">{{ networkLine(view.network) }}</p>
             <p data-network-about class="text-sm leading-snug text-muted-foreground">{{ networkAbout(view.network.on) }}</p>
+            <template v-if="!view.network.on">
+              <p data-network-means class="text-sm leading-snug text-muted-foreground">{{ MEANS }}</p>
+              <p data-network-accepts class="text-sm leading-snug text-muted-foreground">{{ ACCEPTS }}</p>
+            </template>
           </div>
           <p v-if="changeError" data-network-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ changeError }}</p>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2">

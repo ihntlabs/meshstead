@@ -67,7 +67,7 @@ export const getPlatformPrompt = (id: string) => api<PlatformPromptView>(`/api/a
 export type WorkspaceNetworkView = { on: boolean; since: string | null; byName: string | null }
 export type SandboxView = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network: WorkspaceNetworkView }
 export const getSandbox = () => api<SandboxView>('/api/admin/sandbox')
-/** Turns workspace network on or off for the org (204). A body without `on` is a 400 with one plain sentence; 409 when another admin changed it at the same moment. */
+/** Turns workspace network on or off for the org (204). A body without `on` is a 400 with one plain sentence; 409 when the org was saved by something else at the same moment. */
 export const setWorkspaceNetwork = (on: boolean) => api('/api/admin/workspace-network', { method: 'PUT', body: { on } })
 
 /** `label` is null for a rule on something the admin can't see; `where` then says so in words. */

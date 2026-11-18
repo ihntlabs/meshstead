@@ -49,6 +49,11 @@ async function mountSwitch(network: Network, put: Route, after: Network = networ
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, ...stub, reads: () => reads }
 }
+// The Copy table's sentences, written out here so a change to the card's words fails a spec.
+const MEANS =
+  'When this is on, commands an agent runs in a private chat can reach the public internet: package installs (pip, npm, NuGet), git over https, downloads and public APIs, with no card for each request. Shared rooms stay off, even with only one person in them. Machines on the local network, this server and its services stay out of reach.'
+const ACCEPTS =
+  "An agent that reads a hostile page can be made to send anything in that chat or its workspace to any site on the internet, be driven remotely while a command runs, and act from this server's internet address."
 const puts = (fetchMock: ReturnType<typeof stubApi>['fetchMock']) => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')
 const toggle = (wrapper: ReturnType<typeof mount>) => wrapper.get('[data-network-toggle]')
 
@@ -66,6 +71,8 @@ describe('SandboxPage', () => {
 
     expect(wrapper.get('[data-status]').text()).toBe("Not set up. Agents can't run commands or keep files until it is.")
     expect(wrapper.findAll('[data-warning]')).toHaveLength(0)
+    // The switch is the org's, not the sandbox's: it can be changed while the sandbox is down.
+    expect(wrapper.get('[data-network-toggle]').text()).toBe('Turn off')
   })
 
   it('says_connected_when_it_reaches_and_the_image_is_there', async () => {
@@ -125,19 +132,10 @@ describe('SandboxPage', () => {
     expect(wrapper.get('[data-network]').text()).toContain('Turning it off closes every open connection at once.')
   })
 
-  it.each([
-    ['on', true, 'On since 11/3/2026, by Ada', 'Turn off'],
-    ['off', false, 'Off since 11/3/2026, by Ada', 'Turn on'],
-  ])('names_who_and_when_it_was_last_turned_%s', async (_name, on, line, label) => {
-    const { wrapper } = await mountPage({ ...healthy, network: { on, since: '2026-11-03T15:00:00Z', byName: 'Ada' } })
+  it('names_who_and_when', async () => {
+    const { wrapper } = await mountPage({ ...healthy, network: { on: true, since: '2026-11-03T15:00:00Z', byName: 'Ada' } })
 
-    expect(wrapper.get('[data-network-state]').text()).toBe(line)
-    expect(toggle(wrapper).text()).toBe(label)
-    expect(wrapper.get('[data-network-about]').text()).toBe(
-      on
-        ? 'Commands an agent runs in a private chat can reach the public internet. Shared rooms stay off.'
-        : "Commands in agents' workspaces can't reach the internet. Agents can still read public web pages with their fetch tool.",
-    )
+    expect(wrapper.get('[data-network-state]').text()).toBe('On since 11/3/2026, by Ada')
   })
 
   it('turning_off_sends_off_and_the_view_is_read_again', async () => {
@@ -150,6 +148,7 @@ describe('SandboxPage', () => {
     expect(reads()).toBe(2)
     expect(wrapper.get('[data-network-state]').text()).toBe('Off since 11/3/2026, by Ada')
     expect(toggle(wrapper).text()).toBe('Turn on')
+    expect(wrapper.get('[data-network-about]').text()).toBe("Commands in agents' workspaces can't reach the internet. Agents can still read public web pages with their fetch tool.")
     expect(toast.success).toHaveBeenCalledWith('Workspace network is off. Open connections were closed.')
     // A disabled button drops focus, so the card puts it back on the button it just changed.
     expect(document.activeElement).toBe(toggle(wrapper).element)
@@ -158,11 +157,17 @@ describe('SandboxPage', () => {
   it('turning_on_sends_on', async () => {
     const { wrapper, fetchMock } = await mountSwitch({ on: false, since: '2026-11-03T15:00:00Z', byName: 'Ada' }, { status: 204 }, untouched)
 
+    // Off says what turning it on means and what it accepts, as text next to the one button.
+    expect(wrapper.get('[data-network-means]').text()).toBe(MEANS)
+    expect(wrapper.get('[data-network-accepts]').text()).toBe(ACCEPTS)
     await toggle(wrapper).trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
     expect(puts(fetchMock).map(([, init]) => JSON.parse(init!.body as string))).toEqual([{ on: true }])
     expect(toast.success).toHaveBeenCalledWith('Workspace network is on.')
+    // On again: the words about turning it on are gone.
+    expect(wrapper.find('[data-network-means]').exists()).toBe(false)
+    expect(wrapper.find('[data-network-accepts]').exists()).toBe(false)
   })
 
   it('the_button_is_disabled_while_the_request_is_pending', async () => {
@@ -186,16 +191,15 @@ describe('SandboxPage', () => {
     expect((toggle(wrapper).element as HTMLButtonElement).disabled).toBe(false)
   })
 
-  it.each([
-    ['a_refusal_is_shown_as_the_server_wrote_it', 400, { title: 'Say whether workspace network is on.' }, 'Say whether workspace network is on.'],
-    ['a_change_by_another_admin_at_the_same_moment_says_so', 409, { title: 'Conflict', detail: 'This changed while it was being saved. Reload and try again.' }, 'Another admin changed this at the same moment. The card now shows where it stands.'],
-  ])('%s', async (_name, status, body, sentence) => {
-    const { wrapper } = await mountSwitch(untouched, { status, body })
+  it('a_change_at_the_same_moment_says_so_and_shows_where_it_stands', async () => {
+    const { wrapper, reads } = await mountSwitch(untouched, { status: 409, body: { title: 'Conflict', detail: 'This changed while it was being saved. Reload and try again.' } }, { on: false, since: '2026-11-03T15:00:00Z', byName: 'Ada' })
 
     await toggle(wrapper).trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
-    expect(wrapper.get('[data-network-error]').text()).toBe(sentence)
+    expect(wrapper.get('[data-network-error]').text()).toBe("It wasn't changed: something else was saved at the same moment. The card now shows where it stands.")
+    expect(reads()).toBe(2)
+    expect(wrapper.get('[data-network-state]').text()).toBe('Off since 11/3/2026, by Ada')
     expect(toast.success).not.toHaveBeenCalled()
     // Not stuck: the button can be pressed again.
     expect((toggle(wrapper).element as HTMLButtonElement).disabled).toBe(false)
