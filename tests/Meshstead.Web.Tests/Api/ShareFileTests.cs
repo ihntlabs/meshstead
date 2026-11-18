@@ -240,6 +240,11 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
         inOutputs.Outcome.ShouldBe(ToolOutcome.Succeeded, inOutputs.Content);
         DataOf(inOutputs).Sha256.ShouldBe(Sha("notes in outputs"u8.ToArray()));
         Sandbox.ExportCalls.ShouldBe([(key, "notes.txt", Limits.MaxFileBytes), (key, "outputs/notes.txt", Limits.MaxFileBytes)]);
+        // And the model is told so: nothing in the tool's description or its path's schema limits it to outputs/.
+        f.Host.Services.GetRequiredService<ToolRegistry>().TryGet(ShareFileTool.Name, out var tool).ShouldBeTrue();
+        tool.Definition.Description.ShouldNotContain("outputs", Case.Insensitive);
+        tool.Definition.ParametersSchema.ShouldNotContain("only", Case.Insensitive);
+        tool.Definition.ParametersSchema.ShouldNotContain("starting outputs", Case.Insensitive);
     }
 
     [Fact]

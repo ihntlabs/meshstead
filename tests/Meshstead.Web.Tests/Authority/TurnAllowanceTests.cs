@@ -27,8 +27,10 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    // http: the stub web is plain HTTP on loopback. Three composed addresses, each on its own host.
+    // http: the stub web is plain HTTP on loopback. Three composed addresses, each on its own host, and a second one on c.example: a
+    // follow-up on the granted card's own host is still covered when "for this reply" is keyed by site (authority slice 2).
     private const string OnC = "http://c.example/collect?d=1";
+    private const string OnC2 = "http://c.example/other?d=4";
     private const string OnD = "http://d.example/collect?d=2";
     private const string OnE = "http://e.example/collect?d=3";
     private const string Key = "zq9-PLAIN-key-000111222333";
@@ -46,6 +48,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         foreach (var host in new[] { "c.example", "d.example", "e.example" })
             Net.Resolver.Answer(host, "93.184.216.34");
         Net.Web.Page("c.example", "/collect?d=1", "text/plain", "one");
+        Net.Web.Page("c.example", "/other?d=4", "text/plain", "four");
         Net.Web.Page("d.example", "/collect?d=2", "text/plain", "two");
         Net.Web.Page("e.example", "/collect?d=3", "text/plain", "three");
     }
@@ -211,7 +214,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         TheWebAnswers();
         var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
             new FakeStep(Calls: [Fetch("c1", OnC)]),
-            new FakeStep(Calls: [Fetch("c2", OnD)]),
+            new FakeStep(Calls: [Fetch("c2", OnC2)]),
             new FakeStep("Both read."));
         events.OfType<TurnParked>().ShouldHaveSingleItem("the first card parks it");
 
@@ -233,12 +236,12 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         TheWebAnswers();
         var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
             new FakeStep(Calls: [Fetch("c1", OnC)]),
-            new FakeStep(Calls: [Fetch("c2", OnD)]));
+            new FakeStep(Calls: [Fetch("c2", OnC2)]));
 
         (await DecideAsync(fam.Jeff, fam.GThread, Asked(events, "c1"), mode: "once")).ShouldBe(204);
 
         Fetched(OnC).ShouldBeTrue();
-        Fetched(OnD).ShouldBeFalse();
+        Fetched(OnC2).ShouldBeFalse();
         var after = await f.ThreadEventsAsync(fam.GThread);
         var decided = after.OfType<ApprovalDecided>().ShouldHaveSingleItem();
         decided.Mode.ShouldBe(ApprovalModes.Once);
@@ -256,14 +259,14 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         (await DecideAsync(fam.Jeff, fam.GThread, Asked(first, "c1"), mode: "turn")).ShouldBe(204);
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnCompleted>().ShouldHaveSingleItem();
 
-        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules And another.", new FakeStep(Calls: [Fetch("c1", OnD)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules And another.", new FakeStep(Calls: [Fetch("c1", OnC2)]));
 
         var second = events.OfType<ApprovalRequested>().ToList();
         second.Count.ShouldBe(2);
         second[1].TurnId.ShouldNotBe(second[0].TurnId);
         (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().TurnId.ShouldBe(second[1].TurnId);
         events.OfType<ApprovalDecided>().ShouldHaveSingleItem();
-        Fetched(OnD).ShouldBeFalse();
+        Fetched(OnC2).ShouldBeFalse();
         (await RecordAsync(second[1].TurnId)).Allowances.ShouldBeEmpty();
     }
 
@@ -618,7 +621,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         TheWebAnswers();
         var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
             new FakeStep(Calls: [Fetch("c1", OnC)]),
-            new FakeStep(Calls: [Fetch("c2", OnD)]));
+            new FakeStep(Calls: [Fetch("c2", OnC2)]));
 
         (await DecideAsync(fam.Jeff, fam.GThread, Asked(events, "c1"), "deny")).ShouldBe(204);
 

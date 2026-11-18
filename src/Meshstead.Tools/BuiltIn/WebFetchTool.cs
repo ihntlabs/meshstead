@@ -213,10 +213,13 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
 
     /// <summary>
     /// Whether a composed address runs without a card: the turn is in its speaker's own private chat with this agent, heard by them
-    /// alone (<see cref="JobTools.InPrivateChat"/>), which is also the only place their own jobs run. Only their own words and pages are
-    /// there, so what the address could carry out is theirs (authority design §3.4, "private chats stay on the owner's dial"). Every
-    /// other room keeps the card: other people's words are in it. The key check, the length check, the address guard and the outside
-    /// mark are the same here as anywhere.
+    /// alone (<see cref="JobTools.InPrivateChat"/>), which is also the only place their own jobs run (authority design §3.4, "private
+    /// chats stay on the owner's dial"). A private chat is not only the owner's own words: it can read content from every room the
+    /// speaker can see (<c>list_read</c> shows a shared room's list, with items other members added, and asks nothing). So in the
+    /// private chat the cut relies on the key and held-secret refusals, the length cap and the address guard alone; nothing stops
+    /// other ordinary text the turn has read from leaving in an address. Every other room keeps the card. The key check, the length
+    /// check, the address guard and the outside mark are the same here as anywhere. Authority slice 2 (Task 1b) re-bounds this: the
+    /// card comes back once the turn has read room-scoped content.
     /// </summary>
     internal static bool IsOwnersOwnPlace(TurnContext ctx) => JobTools.InPrivateChat(ctx);
 
