@@ -681,7 +681,7 @@ backup and rollback routine (`.superpowers/deploy-preview.sh`, then `docker comp
   - `POST /api/threads/{threadId}/approvals/{turnId}/{callId}/secret`, body `{"value":"…"}` as `application/json`, read raw
     from `HttpRequest` (at most 8 KB, `JsonDocument`, exactly one property `value`, a string; anything else 400
     `That's too short or too long to be a {SecretLabel}.`, never a parser message). Order: (1) `Origin` equals
-    `PublicUrl`'s origin **and** `X-Meshstead-Request: 1`, else empty 403, nothing read; (2) caller, member of the thread
+    `PublicUrl`'s origin **and** `X-Meshstead-Request: 1`, else ~~empty 403~~ a 403 `ProblemDetails` with no title (revision 2, the idiom gate), nothing read; (2) caller, member of the thread
     (`MemberThreadAsync`), else 404; (3) no key → 503; (4) the card from `thread.PendingApprovals` (as `ListApprovals.cs:27-29`)
     for (turn, call): absent, its tool not `ask_for_secret`, or `ApprovalAuthority.For(caller, card, room, org).Approve`
     false → 404; expired → 409; (5) length 20..4096 (`SecretForms.ContentMinLength`); (6) `kind.CheckAsync(ConnectionAccess.SignedClient(candidate, kind.Hosts, transport))`,
@@ -717,7 +717,7 @@ backup and rollback routine (`.superpowers/deploy-preview.sh`, then `docker comp
   ordinary chat message (one with no key shape) is found (≥ 2 rows).
 - [ ] **Step 2: Run** → FAIL.
 - [ ] **Step 3: Implement.** `SubmitSecret` is one endpoint file; its `LoadAsync` does (1)–(4) and returns
-  `(IResult, SecretSubmitAsk)`; the endpoint method writes through `ConnectionStore` (a store write, as tools' are), then
+  ~~`(IResult, SecretSubmitAsk)`~~ `(ProblemDetails, SecretSubmitAsk)` (revision 2, the idiom gate: refusals are `ProblemDetails` with their status, no `IResult`); the endpoint method writes through `ConnectionStore` (a store write, as tools' are), then
   calls `DecideAsync`.
 - [ ] **Step 4: Run** → PASS. **Mutations:** a `StandingKey` on the need → `asking_parks_…` red; drop the audience check
   → the shared-room row red; remove `ask_for_secret` from `AlwaysOffered` → `…offered_to_every_agent` red; make it
