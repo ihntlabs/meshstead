@@ -258,7 +258,7 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         request.Command.ShouldBe("rm -rf .");
         request.Checkpoint.ShouldBe(CheckpointId.ForTurn(asked.TurnId));
         var events = await f.ThreadEventsAsync(fam.PJThread);
-        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("exit 0\ngone\nNetwork: no connections.");
+        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("exit 0\nNetwork: no connections.\ngone");
         events.OfType<TurnCompleted>().ShouldHaveSingleItem();
     }
 

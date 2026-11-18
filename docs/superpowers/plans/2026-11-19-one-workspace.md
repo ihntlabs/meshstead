@@ -470,7 +470,7 @@ As E1 Task 7, after E1-3a.
   from the network uncarded, so in a person's own workspace it stops nothing; it stays in shared rooms. One Bobcat spec:
   `curl_piped_to_a_shell_runs_without_a_card_in_a_private_chat_and_asks_in_a_shared_room`. Mutation: skip by tool rather than
   scope → the shared-room half red.
-- **Kept:** the window opens and closes however the command ends (S), the Network line always last (S), `python3 -P`.
+- **Kept:** the window opens and closes however the command ends (S), the Network line right after the exit line, before the undo note and the output (S; revised from "always last" by the E1-7 review, F1), `python3 -P`.
 
 ---
 

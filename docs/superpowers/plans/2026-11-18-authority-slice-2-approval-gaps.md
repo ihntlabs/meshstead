@@ -18,7 +18,7 @@ for it.
 - **Every source of the mark that exists today is built.** A result of a tool that declares outside content, a job's output post, and
   (Task 1b) a list or workspace written by a marked chat: the store keeps the mark, and a chat that reads it is marked. A command
   that made at least one allowed connection uses the same seam when egress ships (the E1 plan's rule; a refused connection is not
-  outside content). **Superseded for milestone 1 by the one-workspace plan, Cut 4 (coordinator ruling 2026-11-18): a command does not set `FromOutside`.**
+  outside content). **Superseded for milestone 1 by the one-workspace plan, Cut 4 (coordinator ruling 2026-11-18): a command does not set `FromOutside` for the connections it made in milestone 1; the store mark (Task 1b) still applies to commands.**
 - **The job rule (owner's, separate and small).** A job's turn never waits on a card. When it would ask, the call is refused at once,
   the model is told, and the owner gets a notice in Briefs & alerts. It lives in the same one decision.
 
@@ -365,7 +365,7 @@ Owner ruling: built in this slice (spec §3.4, "To add in slice 2"). Starts afte
 - **Every store,** a person's own included: a turn heard by one person in a shared room uses that person's own list and workspace
   (`ListStore.cs:38-39`), and outside content must not pass through it into the room's next chat.
 - **Later source, same seam:** a command that made at least one allowed connection sets `FromOutside` on its result when egress ships
-  (follow-up 2; E1 plan Task 7). **Superseded for milestone 1 by the one-workspace plan, Cut 4 (coordinator ruling 2026-11-18): a command does not set `FromOutside`.**
+  (follow-up 2; E1 plan Task 7). **Superseded for milestone 1 by the one-workspace plan, Cut 4 (coordinator ruling 2026-11-18): a command does not set `FromOutside` for the connections it made in milestone 1; the store mark (Task 1b) still applies to commands.**
 
 - [ ] **Step 1: Failing tests** in `OutsideStoreTests` (the family fixture's shared room; a chat marked by reading a page; a clean chat
   started after). Each asserts the reading chat's `ReadOutsideAt` null before the read and set (or still null) after it:
@@ -775,7 +775,7 @@ Starts after Tasks 3 and 4 have merged. Docs and screenshots only.
    (top risk 1).
 2. **Egress:** `terminal` and `execute_code` set `FromOutside` when the command made at least one allowed connection (E1 plan
    Task 7, `docs/superpowers/plans/2026-11-18-egress-e1.md`). A command whose connections were all refused does not; the
-   network being on is not enough by itself. Settled in both plans. **Superseded for milestone 1 by the one-workspace plan, Cut 4 (coordinator ruling 2026-11-18): a command does not set `FromOutside`.**
+   network being on is not enough by itself. Settled in both plans. **Superseded for milestone 1 by the one-workspace plan, Cut 4 (coordinator ruling 2026-11-18): a command does not set `FromOutside` for the connections it made in milestone 1; the store mark (Task 1b) still applies to commands.**
 3. **Y1 yolo** as a candidate inside `StoredYes`: never for `WiderWrite`, never for a `Send` under the floor. Tests
    `yolo_never_covers_a_wider_write` and `yolo_asks_for_a_composed_address_in_a_marked_shared_chat` replace approval modes'
    `yolo_asks_for_a_composed_address_in_a_shared_room`.

@@ -56,8 +56,8 @@ public sealed record ToolResult(ToolOutcome Outcome, string Content, Visibility 
     /// This result came from outside the org although the tool does not always bring outside content
     /// (<see cref="ToolDefinition.BringsOutsideContent"/>): a store a marked chat wrote; or it is a failure that carries a site's own words
     /// (<c>web_fetch</c>: a type or a host the site sent). A tool sets it; it never unsets what the definition says. The chat that records
-    /// the result is marked as having read outside content. In milestone 1 a command (<c>terminal</c>, <c>execute_code</c>) never sets it,
-    /// even when it reached the internet (one-workspace plan, Cut 4).
+    /// the result is marked as having read outside content. In milestone 1 a command (<c>terminal</c>, <c>execute_code</c>) does not set it
+    /// for the connections it made (one-workspace plan, Cut 4); the store mark still applies to commands (a workspace a marked chat wrote).
     /// </summary>
     public bool FromOutside { get; init; }
 

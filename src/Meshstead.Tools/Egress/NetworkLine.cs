@@ -4,8 +4,9 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Tools;
 
 /// <summary>
-/// A command's Network line: what its window recorded, in one line the model reads as the last line of the command's result
-/// (<c>CommandRun.RunAsync</c>). It is the core's own, built from the core's record after the sandbox answered.
+/// A command's Network line: what its window recorded, in one line the model reads right after the command's exit line, before the
+/// undo note and anything the command printed (<c>CommandRun.Describe</c>). It is the core's own, built from the core's record after the
+/// sandbox answered.
 /// <list type="bullet">
 /// <item>No connection at all: <c>Network: no connections.</c></item>
 /// <item>Otherwise one entry per row of the record, in its order, joined by <c> · </c>: an allowed host and port with the bytes down and

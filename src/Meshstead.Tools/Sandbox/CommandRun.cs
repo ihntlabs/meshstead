@@ -133,9 +133,12 @@ internal static class CommandRun
     /// <para>
     /// The command's network window (<see cref="ICommandWindows"/>) is open only while the sandbox call is: opened before it, for the
     /// workspace, the org and the room, and closed however the call ends. What the window recorded becomes the Network line
-    /// (<see cref="NetworkLine"/>), always the result's last line, so nothing the command printed can come after it. In milestone 1 a
-    /// command never marks its result as from outside (<see cref="ToolResult.FromOutside"/>), allowed connections or not: network is on
-    /// only in a person's own workspace, on the owner's own dial (one-workspace plan, Cut 4).
+    /// (<see cref="NetworkLine"/>), the line right after the one that says how the command ended (<see cref="Describe"/>), before
+    /// anything the command printed: a <c>Network:</c> line the command prints can only come after the real one, and cutting a long
+    /// result for the model, which keeps its head, never drops it. The sandbox-down failure carries it too, after its sentence.
+    /// In milestone 1 a command does not set <see cref="ToolResult.FromOutside"/> for the connections it made (one-workspace plan, Cut 4):
+    /// network is on only for a private chat's command in a person's own workspace, on the owner's own dial. The store mark (a workspace
+    /// a marked chat wrote, authority slice 2 Task 1b) still applies to commands.
     /// </para>
     /// </summary>
     public static async Task<ToolResult> RunAsync(TurnContext ctx, IServiceProvider services, string command, string? stdin, int seconds,
@@ -172,7 +175,7 @@ internal static class CommandRun
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
         var line = NetworkLine.Of(network);
         return unavailable is null
-            ? ToolResult.Ok(Describe(answered!, seconds) + "\n" + line, visibility)
+            ? ToolResult.Ok(Describe(answered!, seconds, line), visibility)
             : ToolResult.Fail(unavailable + "\n" + line, visibility);
     }
 
@@ -181,12 +184,14 @@ internal static class CommandRun
         ToolResult.Fail(message, await Workspaces.VisibilityAsync(Workspaces.For(ctx), services, ct));
 
     /// <summary>
-    /// How the command ended (<see cref="Ending"/>), then stdout, then <c>[stderr]</c> and stderr when there is any,
-    /// <c>[output cut]</c> when the sandbox cut it, and last what became of the undo point when it is not what it should be.
+    /// The core's own lines first, then what the command printed: how the command ended (<see cref="Ending"/>), the
+    /// <paramref name="network"/> line, what became of the undo point when it is not what it should be; then stdout, then
+    /// <c>[stderr]</c> and stderr when there is any, and <c>[output cut]</c> when the sandbox cut it.
     /// </summary>
-    public static string Describe(RunResult result, int seconds)
+    public static string Describe(RunResult result, int seconds, string network)
     {
-        var lines = new List<string> { Ending(result, seconds) };
+        var lines = new List<string> { Ending(result, seconds), network };
+        if (UndoNote(result.Checkpoint) is { } note) lines.Add(note);
         var stdout = WithoutFinalNewline(result.Stdout);
         if (stdout.Length > 0) lines.Add(stdout);
         var stderr = WithoutFinalNewline(result.Stderr);
@@ -196,7 +201,6 @@ internal static class CommandRun
             lines.Add(stderr);
         }
         if (result.OutputCut) lines.Add("[output cut]");
-        if (UndoNote(result.Checkpoint) is { } note) lines.Add(note);
         return string.Join("\n", lines);
     }
 
