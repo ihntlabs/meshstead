@@ -46,9 +46,9 @@ the entity allow/deny list (H2), the starter skill (K1) and Admin → Network (N
   them, `ha_list_entities`, `ha_get_state`, `ha_list_services`, `ha_call_service`, over HA's REST API. It holds what only code can:
   the token handling (through the core) and deterministic guards:
   - **Blocked domains** (code execution on the HA host, or requests it makes for the call) are refused outright (H1).
-  - **Sensitive calls are a hybrid** (Taken 13) on the existing card. **Every time** (the card offers only "Allow this time"; no
-    standing key): `lock`, `alarm_control_panel`, `camera`, and garage, door and gate covers (or a cover whose class can't be read).
-    **Once** (the card offers "Allow this time" and "Always allow {domain}", which quiets that domain): `valve`, every other cover,
+  - **Sensitive calls are a hybrid** (Taken 13) on the existing card. **Every time** (the card offers only "Approve once" and
+    "Don't allow"; no standing or turn path): `lock`, `alarm_control_panel`, `camera`, and garage, door and gate covers (or a cover whose class can't be read).
+    **Once** (the card also offers "Always allow", which quiets that domain): `valve`, every other cover,
     `homeassistant.stop`, `mqtt`, `conversation`, `script`, `automation`, and the generic `homeassistant` services on a target the
     plugin can't enumerate (H1).
   - **A per-connection entity allow/deny list**, a plain setting the owner edits on My connections (H2, right after the first
@@ -130,7 +130,7 @@ says about friction (BOUNDARY).
 12. **Up to four concurrent implementation streams** (coordinator, 2026-11-18): every .NET test runs on APPSVR2 through
     `remote-test.sh` and every web test through `remote-web.sh`; nothing heavy runs on the laptop.
 13. **Sensitive calls are a hybrid** (Jeff, 2026-11-18: "I'm good with hybrid"). Physical-security domains ask every time, with no
-    standing key; the rest ask once and "Always allow" quiets them; code-running services are blocked. It supersedes "Ask once" for
+    "Always allow" (a standing key only to bind the card to its origin); the rest ask once and "Always allow" quiets them; code-running services are blocked. It supersedes "Ask once" for
     every sensitive domain and the earlier "all covers" simplification (the `device_class` rule returns, only to choose between every
     time and once for covers). The detail is Decided 1. Jules's prompt asks every time for lock/open/arm/camera; Meshstead matches
     that for the physical-security domains in code (`memory/reference-jules-ha-policy.md`).
@@ -144,14 +144,19 @@ says about friction (BOUNDARY).
 
 1. **Sensitive calls are a hybrid** (Jeff's ruling, 2026-11-18: "I'm good with hybrid"; Taken 13; it replaces "Ask once" for every
    sensitive domain). A call is classified by what it names. Where one call matches both rules, the stricter wins.
-   **Asks every time.** The card offers only "Allow this time": no `StandingKey`, no `StandingLabel`, no `TurnKey`, so no standing
-   approval can cover the call and a prompt-injected call can never ride a remembered approval. In a job run it is refused at once, as
-   every call that needs a card is. A call is every-time when:
+   **Asks every time.** The card offers only "Approve once" and "Don't allow": no "Always allow" and no "Allow for this reply". The
+   need still **carries a `StandingKey`** (the connection id, its recorded origin and the domain), so R12's `CardStandingKey` binds
+   the card to it and a reconnect to another origin between the card and the grant is refused ("Ask again"). What makes it every-time is a
+   need flag (`AlwaysNotOffered`) that the card builder and the standing-rule and turn-allowance covers both honour: the card does not
+   offer "Always allow", and no standing rule or turn key can be created for the call or match it. So a prompt-injected call can never ride
+   a remembered approval. (This replaces the earlier sentence that every-time calls carry no `StandingKey`, `StandingLabel` or
+   `TurnKey`: they carry a `StandingKey` for binding but offer no standing or turn path.) In a job run it is refused at once, as every
+   call that needs a card is. A call is every-time when:
    - its service domain is `lock`, `alarm_control_panel` or `camera` (every `camera` service: images, streams, snapshots, recording,
      configuration), or any entity it names is in one of those domains (so `homeassistant.turn_off` on `lock.front` asks every time);
    - its service domain is `cover`, or it names a `cover.*` entity, and any named cover's `device_class` (one state read before the
      card) is `garage`, `door` or `gate`, or can't be read, or the call names no cover.
-   **Asks once.** The card offers "Allow this time" and "Always allow {domain}"; "Always allow" is a standing approval keyed to the
+   **Asks once.** The card offers "Approve once", "Don't allow" and "Always allow" (its line names the domain); "Always allow" is a standing approval keyed to the
    connection and domain, and quiets that domain (no `TurnKey`). A call is once when:
    - it is a `cover` call and every named cover has a readable `device_class` other than `garage`, `door` and `gate` (blinds,
      curtains, shutters): keyed `cover`. The `device_class` rule only chooses between every time and once;
@@ -736,14 +741,14 @@ reach now" sentence; other failures → the unreachable sentence, never the resp
 - **`ApprovalNeededAsync`:** order is arguments → blocked → sensitive (H2 inserts the entity list between them). Not sensitive → null
   (no card). `Once` → `new ApprovalNeed(HaCard.Reason(account, origin, domain, service, body), Scope.Person(ctx.Speaker)) {
   StandingKey = HaCard.StandingKey(origin, standingDomain), StandingLabel = HaCard.StandingLabel(origin, standingDomain) }`, **no
-  `TurnKey`**. `EveryTime` → the same need with **no `StandingKey`, `StandingLabel` or `TurnKey`**: the card offers only "Allow this
-  time", and no Always-allow rule or standing approval can match it (`ExecuteToolHandler.KeyOf` returns null for a null key). The account and origin come from `ForSpeakerAsync` (no connection → `Fails(use.Refusal)`). R12 binds the key, so a once card
-  made under one HA origin is refused after a reconnect to another. *Open for H1's brief:* R12 binds only a non-null key, so an
-  every-time card has nothing to bind; decide how it is tied to the origin its reason shows (for example, compare the origin at run
-  with the one the card named) and add a row for it.
+  `TurnKey`**. `EveryTime` → the same need with `StandingKey = HaCard.EveryTimeKey(connectionId, origin, standingDomain)` (R12's binding), **no
+  `StandingLabel` or `TurnKey`**, and `AlwaysNotOffered = true`: the card offers only "Approve once" and "Don't allow", and neither the
+  card builder (no "Always allow"; `ApprovalAuthority`'s `CanAlwaysAllow`) nor the standing-rule and turn-allowance matching
+  (`ExecuteToolHandler.KeyOf`) honours the key for it. One flag on the existing need, no new concept. The account and origin come from `ForSpeakerAsync` (no connection → `Fails(use.Refusal)`). R12 binds the key, so a card
+  (once or every-time) made under one HA origin is refused after a reconnect to another.
 - `static class HaCard` (pure): `Reason` → `Use {domain}.{service} on your Home Assistant ({account}, {origin}) with:` then the body as
   indented JSON, whole (or `(no data)`); `StandingKey` → `ha-domain:{origin}|{standingDomain}`; `StandingLabel` → `Use {standingDomain}
-  services on your Home Assistant at {origin} without asking first` (both only for a once call).
+  services on your Home Assistant at {origin} without asking first` (`StandingLabel` only for a once call; an every-time call's `StandingKey` is `ha-every:{connectionId}|{origin}|{standingDomain}`, used only for R12's binding).
 - Descriptions (Copy).
 
 **Tests (Given/When/Then; Bobcat specs where `docs/testing.md` has landed, through a turn with `FakeChatClient` and FakeHa):**
@@ -756,11 +761,12 @@ reach now" sentence; other failures → the unreachable sentence, never the resp
   `a_service_error_is_reported_as_an_error` (500 → its sentence, not the retry sentence).
 - **(S)** theory `a_blocked_domain_is_refused_with_no_card_and_no_request` (the eight; Always-allow rules and yolo seeded for the
   speaker change nothing). Control: `light.turn_on` is sent. `blocked_domains_are_left_out_of_the_services_list`.
-- **(S)** `a_lock_call_asks_every_time_with_only_allow_this_time` (When `lock.unlock` is called; Then a card whose reason holds the
-  whole body, with `StandingKey`, `StandingLabel` and `TurnKey` all null; When allowed this time; Then it ran; When `lock.lock` next;
-  Then a card again). Control: `light.turn_on` never asks.
+- **(S)** `a_lock_call_asks_every_time_with_only_approve_once` (When `lock.unlock` is called; Then a card whose reason holds the
+  whole body, `AlwaysNotOffered` true, no `StandingLabel` and no `TurnKey` (so only "Approve once" and "Don't allow" show), and a
+  `StandingKey` binding the connection, origin and domain; When approved once; Then it ran; When `lock.lock` next; Then a card again). Control: `light.turn_on` never asks.
 - **(S)** theory `an_every_time_call_is_refused_when_a_standing_approval_exists_for_its_domain` (Given an Always-allow rule seeded for
-  the speaker keyed `ha-domain:http://10.0.0.20:8123|{lock, alarm_control_panel, camera, cover}`, and for `homeassistant`; When
+  the speaker keyed `ha-domain:http://10.0.0.20:8123|{lock, alarm_control_panel, camera, cover}` and one keyed exactly as the call's own
+  every-time key, and for `homeassistant`; When
   `lock.unlock`, `alarm_control_panel.alarm_disarm`, `camera.snapshot`, `cover.open_cover` on a `garage` cover; Then the rule does not
   run the call: a card is raised in a chat, and in a job run the call is refused at once, with no card; FakeHa saw no POST). Control:
   the same seeded rule for `script` runs `script.turn_on` with no card.
@@ -770,14 +776,17 @@ reach now" sentence; other failures → the unreachable sentence, never the resp
   whole body and whose `StandingKey` is `ha-domain:http://10.0.0.20:8123|script`, no `TurnKey`; When Always allow; Then it ran; When
   `script.turn_off` next; Then no card). Control: `light.turn_on` never asks.
 - **(S)** theory `a_lock_named_through_another_domain_still_asks_every_time` (`homeassistant.turn_off` on `lock.front`; `group.set` with
-  `add_entities: ["lock.front"]`; `scene.apply` with `entities: {"lock.front": "unlocked"}` → a card with no standing key).
+  `add_entities: ["lock.front"]`; `scene.apply` with `entities: {"lock.front": "unlocked"}` → a card with only "Approve once" and "Don't allow").
 - **(S)** theory `a_broad_generic_call_asks_once` (`homeassistant.turn_off`, `turn_on` and `toggle` with `area_id`, `device_id`,
   `label_id`, `entity_id: all`, or no entity → card keyed `homeassistant`); control: `light.turn_on` with `area_id` → no card.
 - theory `each_once_domain_asks_once` (`valve`, `mqtt`, `conversation`, `script`, `automation`, `homeassistant.stop` → card keyed by
   its domain); `homeassistant_restart_does_not_ask`.
 - theory `a_garage_door_or_gate_cover_asks_every_time_and_another_cover_asks_once` (`device_class` `garage`, `door`, `gate`, missing,
-  state read failing, no named cover → a card with no standing key; `shade`, `blind`, `curtain`, `shutter` → card keyed `cover`; a call
+  state read failing, no named cover → a card with only "Approve once" and "Don't allow"; `shade`, `blind`, `curtain`, `shutter` → card keyed `cover`; a call
   naming a garage and a blind → every time). `a_card_for_one_domain_does_not_cover_another`.
+- **(S)** `an_every_time_call_is_refused_when_its_connection_is_re_pointed_to_another_origin_between_the_card_and_the_grant` (a `lock.unlock`
+  card under origin A, the connection replaced by origin B before the approval → refused with R12's "Ask again" sentence, FakeHa saw no
+  POST; control: no re-point → runs).
 - **(S)** `a_card_made_under_one_home_assistant_is_refused_after_reconnecting_another` (a once-domain card, allowed once and always: card under origin A, the
   connection replaced by origin B before the grant → refused with R12's sentence, FakeHa saw no POST).
 - `the_tools_take_no_account_or_address_argument` (no schema property matching `(?i)account|owner|person|connection|user|url|address|host`,
@@ -793,8 +802,9 @@ reach now" sentence; other failures → the unreachable sentence, never the resp
 `ha_list_entities` outside → `listing_entities_does_not_mark_the_turn` red **(S)**; skip `FromOutside` on `return_response` → its row
 red **(S)**; map 500 to the retry sentence → its row red; read only the top-level `entity_id` in `HaTargets` → the `group.set` and
 `scene.apply` rows red **(S)**; skip `Broad` → `a_broad_generic_call_asks` red **(S)**; judge sensitivity by the service domain only →
-`a_lock_named_through_another_domain…` red **(S)**; give an every-time call a `StandingKey` (so "Always allow" is offered and a standing
-approval can match) → the no-standing-key assertion and `an_every_time_call_is_refused_when_a_standing_approval_exists…` red **(S)**;
+`a_lock_named_through_another_domain…` red **(S)**; drop `AlwaysNotOffered` (so "Always allow" is offered and a standing
+approval can match) → the only-approve-once assertion and `an_every_time_call_is_refused_when_a_standing_approval_exists…` red **(S)**;
+give an every-time need no `StandingKey` (so R12 has nothing to bind) → the re-point row red, the call runs on the new origin **(S)**;
 move `camera` to once → its `camera` rows red **(S)**; treat every cover as a blind → the `garage` row red; treat every cover as every
 time → the `shade` row red; treat a failed state read as "not a garage" → its row red **(S)**; key on the domain alone (no origin) → the reconnect theory red (through R12) **(S)**; set a `TurnKey` →
 the no-`TurnKey` assertion red; cut the body on the card → the whole-body assertion red **(S)**; accept undeclared properties →
@@ -813,8 +823,8 @@ card and run, and a test for it could not fail; review 1 MUST 12.)
   4. Admin → Agents: tick `ha_list_entities`, `ha_get_state`, `ha_list_services`, `ha_call_service` on the agent.
   5. **"Say something funny on the kitchen speaker."** **See:** no card; the agent lists the `media_player` and `tts` entities, calls
      `tts.speak`, and the speaker talks. **That is the milestone.**
-  6. If a lock, garage door, alarm or camera exists: ask for it → a card with the whole call and only "Allow this time"; ask again → a
-     card again. If a blind or a script exists: ask for it → a card with "Allow this time" and "Always allow"; Always allow → the next ask has no
+  6. If a lock, garage door, alarm or camera exists: ask for it → a card with the whole call and only "Approve once" and "Don't allow"; ask again → a
+     card again. If a blind or a script exists: ask for it → a card that also offers "Always allow"; Always allow → the next ask has no
      card; Settings → Always allowed lists it. Ask for `shell_command.anything` → the blocked sentence.
   7. The token check (release-1 Task 8 Step 6 item 8, with this token): `pg_dump`, `docker compose logs core` and the backups → `0`.
   8. After N1, K1 and H2 deploy (not gates): Admin → Network lists the entry and Remove makes the next HA ask say "may not reach";
@@ -995,9 +1005,9 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
 | Starter skill description (K1) | If you have the ha_* tools: find devices, make a speaker talk, and note this home's names. |
 | HA results | {entity_id} · {state} · {friendly_name} · {n} more · Called {domain}.{service}. Changed: {…}. · Nothing reported a change. |
 | Sensitive card, reason (both variants) | Use {domain}.{service} on your Home Assistant ({account}, {origin}) with: {data} |
-| Card variant 1, every time (`lock`, `alarm_control_panel`, `camera`, garage, door or gate cover) | Buttons: `Allow this time` · `Don't allow`. No Always-allow button. Line: `This kind of call always asks first.` |
-| Card variant 2, once (`valve`, other covers, `mqtt`, `conversation`, `script`, `automation`, broad `homeassistant`) | Buttons: `Allow this time` · `Don't allow` · `Always allow {domain}`. Always allow label: `Use {domain} services on your Home Assistant at {origin} without asking first` |
-| Card button note | Today's card reads `Approve once` for the first button (`ApprovalCard.vue`); H1's brief says whether it is renamed to `Allow this time` for these cards or everywhere. |
+| Card variant 1, every time (`lock`, `alarm_control_panel`, `camera`, garage, door or gate cover) | The existing card's words: `Approve once` · `Don't allow` only. No `Always allow` button and no `Allow for this reply`. Line: `This kind of call always asks first.` |
+| Card variant 2, once (`valve`, other covers, `mqtt`, `conversation`, `script`, `automation`, broad `homeassistant`) | The existing card's words: `Approve once` · `Don't allow`, plus the existing `Always allow` button, which the card builds as it does for a standing rule: line `Always allow: {StandingLabel}. You can take this back in Settings.` with `StandingLabel` = `Use {domain} services on your Home Assistant at {origin} without asking first` |
+| Card buttons | Not renamed: `ApprovalCard.vue` keeps `Approve once`, `Don't allow` and `Always allow`. |
 | Admin → Network (N1) | Title `Network` · intro `Addresses on your local network that Meshstead may reach. Each was allowed by an admin, when connecting something there.` · empty `None yet. Connecting something on your network adds its address here.` · Remove confirm `Remove {host}:{port}? Connections that use it stop working until an admin connects them again.` · Remove failed `It could not be removed.` · (D3) host-machine line `This is the machine Meshstead runs on.` |
 | README / compose (D3, deferred) | `MESHSTEAD_OWN_PORTS`: Meshstead's own ports on this machine (the published web port, 8091, and Postgres and the sandbox if published). Agents never reach them, even at a listed address. 22 is always included. |
 
@@ -1028,7 +1038,7 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
 - **`ha_list_services`.** *Kept:* discovery is what makes "say something funny" work on an unknown setup (which TTS service exists).
 - **The sensitive card.** *Kept:* a lock opened by mistake is physical and not recoverable by undo; one existing card, with "Always allow"
   only for the once domains (Taken 13).
-- **The every-time variant.** *Kept:* it is no new concept: the same card with no standing key. Removing it would let a remembered
+- **The every-time variant.** *Kept:* it is no new concept: the same card and key with one need flag (`AlwaysNotOffered`). Removing it would let a remembered
   approval answer for a lock or a camera, which is the case Jeff chose to close.
 - **The cover class check.** *Kept:* it now only chooses between every time and once (garage, door and gate ask every time; blinds ask
   once, so they are not a handicap).
