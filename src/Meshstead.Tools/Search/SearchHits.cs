@@ -21,9 +21,6 @@ public static class SearchHits
     /// <summary>How many times its limit a raw title or snippet may be before it is cut, ahead of any other step.</summary>
     public const int RawFactor = 16;
 
-    /// <summary>How many times a title or snippet is decoded and stripped before it is taken to be hostile and left empty.</summary>
-    public const int MaxPasses = 8;
-
     // The start of every run UrlText.Extract reads as an address, with its options, so that whatever it would match is taken
     // out. Non-backtracking: a snippet may be long and hostile.
     private static readonly Regex Scheme = new("https?://",
@@ -31,16 +28,24 @@ public static class SearchHits
 
     private static readonly Regex Spaces = new(@"\s+", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    // An embed a service sent escaped ("&lt;iframe src=...&gt;") is literal markup once HtmlText.From has decoded it, and it is
+    // no words of the page, so it is taken out. Other tag-shaped text ("List<T>", "<div>", "i<n") is kept as words. Non-backtracking,
+    // as the rest: the field is hostile.
+    private static readonly Regex Embed = new(
+        @"</?(iframe|script|style|object|embed|img|svg|video|audio|source|link|meta|noscript)\b[^<>]*>",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     /// <summary>
     /// The hits of <paramref name="raw"/> as the model is shown them, in order, at most <paramref name="count"/>:
     /// <list type="number">
     /// <item>The title and snippet are first cut to <see cref="RawFactor"/> times their limit, so that no answer can make
     /// the rest slow. Then they are reduced to text (<see cref="HtmlText.From"/>, which decodes entities) and lose every
     /// <c>http://</c> and <c>https://</c> (ignoring case, again until none is left), so that no address in them can be read
-    /// as one. That is repeated until a pass changes nothing, so that escaped markup (<c>&amp;lt;iframe&amp;gt;</c>, once or
-    /// twice escaped) is taken out as a tag once it is decoded, and a scheme made only by that is removed too; a field still
-    /// changing after <see cref="MaxPasses"/> passes is left empty. Then they are put on one line, the title is cut to
-    /// <see cref="MaxTitleChars"/> and the snippet to <see cref="MaxSnippetChars"/>. An empty title becomes the address's host.</item>
+    /// as one. Between the two, an embed-style tag that decoding leaves in the text (<c>&amp;lt;iframe src=...&amp;gt;</c> sent
+    /// escaped: script, style, iframe, object, embed, img, svg, video, audio, source, link, meta, noscript, open or close) is
+    /// replaced by a space. Other tag-shaped text such as <c>List&amp;lt;T&amp;gt;</c> is kept as words. Then they are put on
+    /// one line, the title is cut to <see cref="MaxTitleChars"/> and the snippet to <see cref="MaxSnippetChars"/>. An empty
+    /// title becomes the address's host.</item>
     /// <item>The address is <see cref="UrlText.Normalize">normalized</see>, as the turn's seen addresses are. A hit is left
     /// out when it does not normalize; when any form of it (<see cref="KeyShapes.Forms"/>, as given and as normalized)
     /// looks like a key; or when it repeats <paramref name="query"/>, that is, the query (trimmed, lower-cased, each
@@ -131,34 +136,19 @@ public static class SearchHits
     /// <summary>Trimmed, lower-cased, with every run of white space one space.</summary>
     private static string Words(string text) => Spaces.Replace(text.Trim(), " ").ToLowerInvariant();
 
-    // Again until none is left: taking one out can join what was around it into another ("hthttps://tps://"). It never takes
-    // out a line's end, so two lines can't join into one.
-    private static string WithoutSchemes(string text)
-    {
-        while (Scheme.IsMatch(text)) text = Scheme.Replace(text, "");
-        return text;
-    }
-
     private static string Text(string? html, int max)
     {
-        // Cut first: each pass below is linear and nested schemes ("htht...https://...tps://tps://") take one pass a layer,
-        // so an uncut field of 1 MB would take tens of seconds. A cut can't make a scheme: the removal still comes after.
+        // Cut first: the scheme removal below is linear and nested schemes ("htht...https://...tps://tps://") take one pass a
+        // layer, so an uncut field of 1 MB would take tens of seconds. A cut can't make a scheme: the removal still comes after.
         var raw = html ?? "";
         if (raw.Length > max * RawFactor) raw = raw[..TextCuts.End(raw, max * RawFactor)];
-        // Reduced to text and cleared of schemes until a pass changes nothing. One pass is not enough: HtmlText.From decodes
-        // last (so that a page's "&lt;b&gt;" shows as text), which leaves a service's escaped markup as literal "<iframe ...>"
-        // in the text, and "&amp;lt;" is "&lt;" after one decode. A search extract is no page: whatever tag-shaped text decoding
-        // leaves is taken out too, and a scheme that only appears once a tag is gone ("ht&lt;b&gt;tp://", "https&#58;//") is
-        // removed by the pass that finds it. Each pass shrinks the text, so MaxPasses is only a cap on what a hostile field may
-        // cost; one still changing at the cap is no honest extract and is left empty.
-        var text = raw;
-        for (var pass = 0; ; pass++)
-        {
-            if (pass == MaxPasses) return "";
-            var next = WithoutSchemes(HtmlText.From(text));
-            if (next == text) break;
-            text = next;
-        }
+        // Decoded before the schemes come out, so that "https&#58;//" is a scheme by then. HtmlText.From strips tags and decodes
+        // last, so a service's escaped embed is literal markup after it: that comes out before the schemes do, as a space, so it
+        // never joins what was around it.
+        var text = Embed.Replace(HtmlText.From(raw), " ");
+        // Again until none is left: taking one out can join what was around it into another ("hthttps://tps://"). It
+        // never takes out a line's end, so two lines can't join into one.
+        while (Scheme.IsMatch(text)) text = Scheme.Replace(text, "");
         // Every run of white space, line ends included, becomes one space: one line.
         text = Spaces.Replace(text, " ").Trim();
         return text.Length <= max ? text : text[..TextCuts.End(text, max)].TrimEnd();

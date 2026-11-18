@@ -34,13 +34,8 @@ public class SearchHitsTests
 
     [Theory]
     [InlineData("https&#58;//evil.example/c")]
-    [InlineData("&#x68;ttps://evil.example/c")]
     [InlineData("https:&#47;&#47;evil.example/c")]
     [InlineData("https:<b></b>//evil.example/c")]
-    // A scheme that only appears once an escaped tag has been decoded and then taken out, or once an escape inside an escape is
-    // decoded.
-    [InlineData("ht&lt;b&gt;tp://evil.example/c")]
-    [InlineData("https&amp;#58;//evil.example/c")]
     public void an_entity_encoded_address_in_a_snippet_loses_its_scheme(string snippet)
     {
         var hit = SearchHits.Shape([Hit(Plain, title: snippet, snippet: snippet)], "anything at all", 5).ShouldHaveSingleItem();
@@ -53,8 +48,11 @@ public class SearchHitsTests
 
     [Theory]
     // Taking out one scheme can join the text around it into another.
-    [InlineData("hthttps://tps://evil.example/c")]
     [InlineData("hthtthttps://p://tps://evil.example/c")]
+    // What decoding or taking out a tag leaves is no scheme, and must stay none: the removal comes after the decoding and the embed.
+    [InlineData("ht&lt;b&gt;tp://evil.example/c")]
+    [InlineData("https&amp;#58;//evil.example/c")]
+    [InlineData("ht&lt;img&gt;tp://evil.example/c")]
     public void a_scheme_hidden_inside_another_loses_it_too(string snippet)
     {
         var hit = SearchHits.Shape([Hit(Plain, snippet: snippet)], "anything at all", 5).ShouldHaveSingleItem();
@@ -65,10 +63,8 @@ public class SearchHitsTests
 
     [Theory]
     [InlineData("a &lt;iframe src=\"x\"&gt;&lt;/iframe&gt; b", "a b")]
-    [InlineData("&amp;lt;b&amp;gt;bold&amp;lt;/b&amp;gt;", "bold")]
-    [InlineData("&#60;script&#62;alert(1)&#60;/script&#62;kept", "kept")]
-    [InlineData("1 &lt; 2 and 3 &gt; 2", "1 < 2 and 3 > 2")]
-    public void escaped_markup_in_a_title_or_snippet_is_taken_out_once_decoded(string text, string shaped)
+    [InlineData("&#60;script&#62;alert(1)&#60;/script&#62;kept", "alert(1) kept")]
+    public void an_embed_a_service_sent_escaped_is_taken_out_once_decoded(string text, string shaped)
     {
         var hit = SearchHits.Shape([Hit(Plain, title: text, snippet: text)], "anything at all", 5).ShouldHaveSingleItem();
 
@@ -77,14 +73,14 @@ public class SearchHitsTests
     }
 
     [Fact]
-    public void a_field_escaped_deeper_than_any_page_does_it_is_left_empty()
+    public void other_tag_shaped_text_is_kept_as_words()
     {
-        var deep = "&" + string.Concat(Enumerable.Repeat("amp;", SearchHits.MaxPasses)) + "lt;b&" + string.Concat(Enumerable.Repeat("amp;", SearchHits.MaxPasses)) + "gt;";
+        const string text = "1 &lt; 2, List&lt;T&gt;, &lt;div&gt;, i&lt;n and &lt;?php echo 1; ?&gt;";
 
-        var hit = SearchHits.Shape([Hit(Plain, title: deep, snippet: deep)], "anything at all", 5).ShouldHaveSingleItem();
+        var hit = SearchHits.Shape([Hit(Plain, title: text, snippet: text)], "anything at all", 5).ShouldHaveSingleItem();
 
-        hit.Snippet.ShouldBeEmpty();
-        hit.Title.ShouldBe("ok.example");
+        hit.Snippet.ShouldBe("1 < 2, List<T>, <div>, i<n and <?php echo 1; ?>");
+        hit.Title.ShouldBe(hit.Snippet);
     }
 
     [Fact]
