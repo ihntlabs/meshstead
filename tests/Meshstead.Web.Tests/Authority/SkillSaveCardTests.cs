@@ -12,9 +12,10 @@ namespace Meshstead.Web.Tests.Authority;
 
 /// <summary>
 /// Ruling 32: a skill save in a turn that has read content from outside (a web page) waits for its speaker on a card that shows
-/// what it would save: Approve once or Don't allow, never for the reply or always. A grant lifts that one gate and no other.
-/// Unless a test says otherwise, member A asks in a private or shared room, the agent fetches a page (c1), then calls skill_manage
-/// (c2), and its next step answers "all done".
+/// what it would save: Approve once or Don't allow, never for the reply or always. A grant lifts that one gate and no other. Since
+/// friction slice 2 it asks only where other people's words could be kept (here, the shared room); in the speaker's own private chat
+/// only a delete asks (<see cref="Specs.OwnWordsSpecs"/>). Unless a test says otherwise, member A asks in the shared room, naming the
+/// agent, the agent fetches a page (c1), then calls skill_manage (c2), and its next step answers "all done".
 /// </summary>
 [Collection("meshstead")]
 public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
@@ -79,7 +80,7 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await WorldAsync();
 
-        var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.PrivateA, Create("planted"));
+        var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.Shared, Create("planted"), shared: true);
 
         var asked = card.ShouldNotBeNull();
         (asked.Tool, asked.CallId, asked.Owner).ShouldBe((SkillTools.Manage, "c2", w.MemberA));
@@ -99,7 +100,7 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task approved_it_is_saved_with_its_notice_and_the_agent_is_told_who_approved_it()
     {
         var w = await WorldAsync();
-        var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.PrivateA, Create("planted"));
+        var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.Shared, Create("planted"), shared: true);
 
         (await DecideAsync(w.MemberA, thread, card.ShouldNotBeNull(), "grant")).ShouldBe(204);
 
@@ -123,7 +124,7 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_approved_skill_save_after_outside_content_still_runs()
     {
         var w = await WorldAsync();
-        var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.PrivateA, Create("planted"));
+        var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.Shared, Create("planted"), shared: true);
         card.ShouldNotBeNull().ReadOutside.ShouldBe(true);
 
         (await DecideAsync(w.MemberA, thread, card, "grant")).ShouldBe(204);
@@ -137,7 +138,7 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task declined_it_is_not_saved_and_the_agent_is_told()
     {
         var w = await WorldAsync();
-        var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.PrivateA, Create("planted"));
+        var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.Shared, Create("planted"), shared: true);
 
         (await DecideAsync(w.MemberA, thread, card.ShouldNotBeNull(), "deny")).ShouldBe(204);
 
@@ -210,8 +211,8 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_grant_without_the_outside_mark_or_for_someone_else_saves_nothing()
     {
         var w = await WorldAsync();
-        Guid[] audience = [w.MemberA];
-        var call = w.SkillCall(SkillTools.Manage, Create("from-page"), w.PrivateA, audience, readOutside: true);
+        Guid[] audience = [w.MemberA, w.MemberB];
+        var call = w.SkillCall(SkillTools.Manage, Create("from-page"), w.Shared, audience, readOutside: true);
 
         var unmarked = await f.ExecutedListAsync(call with { ReadOutside = false, Approved = true, ApprovedTarget = $"person:{w.MemberA}" });
         var elsewhere = await f.ExecutedListAsync(call with { Call = call.Call with { CallId = "c2" }, Approved = true, ApprovedTarget = $"person:{w.MemberB}" });
@@ -257,9 +258,10 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
         }
         (await f.AllSkillVersionsAsync()).Count.ShouldBe(1, "only the seeded version");
 
-        // Control: a private read in the speaker's own private room is theirs to keep there, so that save asks.
+        // Control: a private read in the speaker's own private room is theirs to keep there, so that save is kept, and with no card there.
         var own = await f.ExecuteListAsync(w.SkillCall(SkillTools.Manage, Create("from-private"), w.PrivateA, [w.MemberA], callId: "c5",
             readPrivate: true, readOutside: true));
-        own.ShouldBeOfType<ToolApprovalNeeded>().Target.ShouldBe($"person:{w.MemberA}");
+        own.ShouldBeOfType<ToolExecuted>().Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await f.AllSkillsAsync()).Select(s => s.Name).Order().ShouldBe(["from-private", "tidy-up"]);
     }
 }

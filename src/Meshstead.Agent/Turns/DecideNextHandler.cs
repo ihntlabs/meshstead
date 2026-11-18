@@ -140,7 +140,7 @@ public static class DecideNextHandler
             // asks first or writes, and job_check (Read, no approval) does neither; step 2 works them out from everything, this result included.
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null,
                 [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
-                usage: null, sourceTags: [], readPrivate: false, readOutside: false, seenUrls: new HashSet<string>(), secrets, org,
+                usage: null, sourceTags: [], readPrivate: false, readOutside: false, chatReadOutside: false, seenUrls: new HashSet<string>(), secrets, org,
                 clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
             return;
         }
@@ -181,8 +181,15 @@ public static class DecideNextHandler
         // say is the assumed window, never an error.
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         long? lastInput;
+        // Whether the chat has ever read outside content (ConversationThread.ReadOutside, the chat's one mark), as a job_manage call is sent
+        // (ToolSends.ReadOutsideFor). A chat that can't be read here reads as marked: the failure is closed.
+        bool chatReadOutside;
         await using (var q = store.QuerySession())
-            lastInput = (await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct))?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
+        {
+            var chat = await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct);
+            lastInput = chat?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
+            chatReadOutside = chat?.ReadOutside != false;
+        }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         // Set just before the model is called: until then nothing has been bought, and a database blip is Wolverine's to retry.
@@ -357,7 +364,7 @@ public static class DecideNextHandler
         if (calls.Count > 0)
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags,
-                readPrivate, readOutside, seenUrls, secrets, org, now, Live, writer, notifier, settings, logger, ct,
+                readPrivate, readOutside, chatReadOutside, seenUrls, secrets, org, now, Live, writer, notifier, settings, logger, ct,
                 FailAsync, optional, ResultCap.For(window));
             return;
         }
@@ -527,7 +534,8 @@ public static class DecideNextHandler
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
-        List<string> sourceTags, bool readPrivate, bool readOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets, OrgSnapshot org,
+        List<string> sourceTags, bool readPrivate, bool readOutside, bool chatReadOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets,
+        OrgSnapshot org,
         DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap)
     {
@@ -599,7 +607,7 @@ public static class DecideNextHandler
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
                         new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds, MaxResultChars: call.MaxResultChars,
                         SourceTags: read, ReadPrivate: narrow,
-                        SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: readOutside),
+                        SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: ToolSends.ReadOutsideFor(call.Tool, readOutside, chatReadOutside)),
                         ToolLimits.IsLong(tools[call.Tool]));
                     open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = stored[i].ArgumentsJson,
                         BudgetSeconds = call.BudgetSeconds });

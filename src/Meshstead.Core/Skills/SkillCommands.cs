@@ -86,6 +86,9 @@ public static class SkillCommands
         }
     }
 
+    /// <summary>Whether a <c>skill_manage</c> call's action is <c>delete</c>, as the store reads it; false for arguments it can't read.</summary>
+    public static bool IsDelete(string argumentsJson) => Arguments.Parse(argumentsJson)?.Text("action") == "delete";
+
     /// <summary>
     /// What the card of a <c>skill_manage</c> call made after outside content says (Ruling 32): one line built here saying what the
     /// call would do and how much there is to read, then <see cref="SkillCopy.CardWhy"/>. Null when the call's arguments won't do:

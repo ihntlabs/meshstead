@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Bobcat;
 using Bobcat.Xunit;
+using Marten;
 using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
@@ -35,8 +36,9 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     private const string NotSetUp = "Web search isn't set up on this server. An admin can set it up on the Providers page.";
 
-    /// <summary><c>job_manage</c>'s refusal after outside content (<c>JobManageTool.Outside</c>).</summary>
-    private const string JobAfterOutside = "This reply read content from outside, so it can't set up or change a job; ask in a new chat.";
+    /// <summary>What <c>job_manage</c>'s answer ends with when it set a plain job up with no card (<c>JobManageTool.Notice</c>).</summary>
+    private const string SetUpNotice =
+        "Tell the person: \"Set up Deals: Every day at 8:00 · America/New_York. You can pause or delete it on the Jobs page.\"";
 
     /// <summary>The one hit in <see cref="TestSearch.SearxngFixture"/>, as the tool words it.</summary>
     private const string SearxngHit = "1. From the server\nhttp://a.example/post\nIts extract.";
@@ -145,8 +147,8 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// Only a search that succeeded has read outside content: its answer is marked, the chat is marked at it (and never cleared), and a
-    /// job set up later in the same reply is refused. A search that read nothing marks nothing, so the same job goes to its card, as in
-    /// any chat: one tried while search was not set up (the tool is not offered, and a call of it is refused before anything runs),
+    /// job set up later in the same reply waits on its card ("look it up, then do that every morning": one card). A search that read
+    /// nothing marks nothing, so the same job is set up at once, as in any chat that read nothing: one tried while search was not set up (the tool is not offered, and a call of it is refused before anything runs),
     /// a query refused for carrying a key, and one whose service did not answer. Each row says what it arranges and what it expects,
     /// down to how many requests reached the service.
     /// </summary>
@@ -177,8 +179,8 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // Then the search's answer is marked as from outside only when it succeeded, and so is the chat, at that answer
         await TheSearchAnswersMarked(outcome, marked);
         await TheChatIsMarkedAtTheSearchsAnswerOnlyWhen(marked);
-        // And the job in the same reply is refused after a search that succeeded, and asked on its card otherwise
-        await TheJobIsRefusedOrAskedOnItsCard(refused: marked);
+        // And the job in the same reply is asked on its card after a search that succeeded, and set up at once otherwise
+        await TheJobIsAskedOnItsCardOrSetUpAtOnce(carded: marked);
         // And as many requests reached the search service as the answer needed
         TheSearchServiceWasAsked(requests);
     }
@@ -345,22 +347,27 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             ClaimEqual("read outside at", (await ChatAsync(_people.PJThread)).ReadOutsideAt, marked ? search[0].At : (DateTimeOffset?)null);
     }
 
-    /// <summary>Refused: the create fails with the outside sentence and no card. Otherwise: the create waits on its owner's card.</summary>
-    [Then("the job in the same reply is refused: {refused}, else asked on its card")]
-    public async Task TheJobIsRefusedOrAskedOnItsCard(bool refused)
+    /// <summary>Carded: the create waits on its owner's card, and nothing is stored. Otherwise: it is stored at once, with its notice.</summary>
+    [Then("the job in the same reply is asked on its card: {carded}, else set up at once")]
+    public async Task TheJobIsAskedOnItsCardOrSetUpAtOnce(bool carded)
     {
         var events = await F.ThreadEventsAsync(_people.PJThread);
         var cards = events.OfType<ApprovalRequested>().Select(a => $"{a.Tool} {a.CallId} for {(a.Owner == _people.Jeff ? "the admin" : a.Owner)}");
-        var job = events.OfType<ToolCallCompleted>().Where(c => c.CallId == "c2").Select(c => $"{c.Outcome}: {c.Content}");
-        if (refused)
-        {
-            ThenExactly("job answers", job, $"Failed: {JobAfterOutside}");
-            ThenNone("cards", cards);
-        }
-        else
+        var job = events.OfType<ToolCallCompleted>().Where(c => c.CallId == "c2")
+            .Select(c => $"{c.Outcome}, with the notice: {c.Content.EndsWith(SetUpNotice, StringComparison.Ordinal)}");
+        await using var q = F.Query();
+        var jobs = (await q.Query<Job>().ToListAsync()).Select(j => j.Name);
+        if (carded)
         {
             ThenExactly("cards", cards, $"{JobTools.Manage} c2 for the admin");
             ThenNone("job answers", job);
+            ThenNone("jobs", jobs);
+        }
+        else
+        {
+            ThenExactly("job answers", job, "Succeeded, with the notice: True");
+            ThenNone("cards", cards);
+            ThenExactly("jobs", jobs, "Deals");
         }
     }
 

@@ -13,7 +13,8 @@ namespace Meshstead.Web.Tests.Api;
 /// <summary>
 /// The job tools' refusals and the list (scheduling S1, Task 5): <c>job_manage</c> and <c>jobs_list</c> work only in the speaker's own
 /// private chat with the agent, never in a job's own run; a schedule, a name or an instruction that won't do is
-/// refused before any card; the list holds only the speaker's own jobs with this agent; a job of anyone else is no job at all.
+/// refused before anything is stored; the list holds only the speaker's own jobs with this agent; a job of anyone else is no job at all.
+/// A call that passes is stored at once (a plain job, asked for in a chat that read nothing from outside: friction slice 2).
 /// Calls are sent as the agent module sends them; member A of <see cref="SkillWorld"/> is the speaker unless a row says otherwise.
 /// </summary>
 [Collection("meshstead")]
@@ -37,12 +38,21 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
         return (reply.Outcome, reply.Content);
     }
 
-    [Fact]
-    public void the_tool_description_says_a_job_is_set_up_only_after_its_card_is_approved()
+    /// <summary>A call no rule refuses, in the speaker's own clean private chat: stored at once, with no card.</summary>
+    private async Task StoredAsync(ExecuteTool call, string row = "")
     {
-        // The one sentence the old "Scheduled work" prompt block added; the rest of that block repeated this description.
+        var reply = (await f.ExecuteListAsync(call)).ShouldBeOfType<ToolExecuted>(row);
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded, $"{row}: {reply.Content}");
+    }
+
+    [Fact]
+    public void the_tool_description_says_a_job_is_set_up_only_when_asked_and_only_when_the_result_says_so()
+    {
+        // The sentences the old "Scheduled work" prompt block added; the rest of that block repeated this description.
         f.Host.Services.GetRequiredService<ToolRegistry>().TryGet(JobTools.Manage, out var tool).ShouldBeTrue();
-        tool.Definition.Description.ShouldContain("Say a job is set up only after its card is approved.");
+        tool.Definition.Description.ShouldStartWith(
+            "Sets up, changes, pauses, resumes or deletes one of the person's scheduled jobs with this agent, when they ask; only in their private chat with you. ");
+        tool.Definition.Description.ShouldContain("Say a job is set up only when the result says so.");
     }
 
     [Fact]
@@ -72,8 +82,9 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
             (await FailedAsync(call, row)).ShouldBe((ToolOutcome.Failed, WrongPlace), row);
         (await f.AllJobsAsync()).ShouldHaveSingleItem().State.ShouldBe(JobState.On);
 
-        // Control: the same create in the speaker's own private chat with this agent asks on a card.
-        (await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA))).ShouldBeOfType<ToolApprovalNeeded>();
+        // Control: the same create in the speaker's own private chat with this agent is stored.
+        await StoredAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA));
+        (await f.AllJobsAsync()).Count.ShouldBe(2);
     }
 
     /// <summary>
@@ -126,10 +137,9 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
             (await FailedAsync(call, row)).ShouldBe((ToolOutcome.Failed, JobTurn), row);
         (await f.AllJobsAsync()).ShouldBeEmpty();
 
-        // Control: the speaker's own message asks on a card, and lists.
+        // Control: the speaker's own message sets one up, and lists.
         List<Initiator> byPerson = [Initiators.Person(new PersonId(w.MemberA))];
-        (await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA, initiatedBy: byPerson)))
-            .ShouldBeOfType<ToolApprovalNeeded>();
+        await StoredAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA, initiatedBy: byPerson));
         (await f.ExecutedListAsync(f.JobCall(w, JobTools.List, new { }, w.PrivateA, w.MemberA, initiatedBy: byPerson)))
             .Outcome.ShouldBe(ToolOutcome.Succeeded);
     }
@@ -137,7 +147,7 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>
     /// A job spends its owner's tokens unattended, so someone not in the org can't set one up, even in their own private chat with the
     /// agent: here a person stored with a role this build does not know (2, the removed role), whom the org's snapshot leaves out. Nothing
-    /// is stored and no card is asked. Control: a member is asked on a card.
+    /// is stored and no card is asked. Control: a member sets one up.
     /// </summary>
     [Fact]
     public async Task someone_not_in_the_org_cannot_set_up_a_job()
@@ -157,7 +167,8 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
             .ShouldBe((ToolOutcome.Failed, "Only a member of this org can set up jobs."));
         (await f.AllJobsAsync()).ShouldBeEmpty();
 
-        (await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA))).ShouldBeOfType<ToolApprovalNeeded>();
+        await StoredAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA));
+        (await f.AllJobsAsync()).ShouldHaveSingleItem().Owner.ShouldBe(w.MemberA);
     }
 
     [Fact]
@@ -194,7 +205,7 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
                 .ShouldBe((ToolOutcome.Failed, sentence), row);
         (await f.AllJobsAsync()).ShouldBeEmpty();
 
-        // Controls: every 5 minutes in working hours, a name of exactly 80 characters, and a time not yet passed are asked on a card.
+        // Controls: every 5 minutes in working hours, a name of exactly 80 characters, and a time not yet passed are stored.
         foreach (var (row, args) in new (string, object)[]
                  {
                      ("every 5 minutes", Create(cron: "*/5 9-17 * * 1-5")),
@@ -203,8 +214,8 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
                      ("nine years ahead", Create(cron: null, once: "2039-11-24T07:00")),
                      ("an offset that is one, ignored", Create(cron: null, once: "2030-11-24T07:00:59+14:00")),
                  })
-            (await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage, args, w.PrivateA, w.MemberA, callId: $"c{++n}")))
-                .ShouldBeOfType<ToolApprovalNeeded>(row);
+            await StoredAsync(f.JobCall(w, JobTools.Manage, args, w.PrivateA, w.MemberA, callId: $"c{++n}"), row);
+        (await f.AllJobsAsync()).Count.ShouldBe(5);
     }
 
     /// <summary>
@@ -286,14 +297,12 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
         (after.Name, after.Instruction, after.Version).ShouldBe(("Weekly summary", "Summarise the week.", version));
 
         // Controls: line breaks, a tab, an emoji with its presentation selector, a heart with its text selector and accented letters are
-        // plain text, in the name and the instruction, on both.
+        // plain text, in the name and the instruction, on both, and are stored exactly as sent.
         // A selector after a symbol (the sun, a heart in text style), a keycap (a digit or #, the selector, the enclosing keycap).
         const string Plain = "Summarise the week:\n\t- what's done " + Sun + "\r\n- what's next \u2764\uFE0E, caf\u00E9 included, step 1\uFE0F\u20E3 and #\uFE0F\u20E3.";
-        (await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage, Create(name: "Morning " + Sun, instruction: Plain), w.PrivateA, w.MemberA,
-                callId: $"c{++n}")))
-            .ShouldBeOfType<ToolApprovalNeeded>().Reason.ShouldEndWith("What it does each time: " + Plain);
-        (await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage, Update("Weekly summary " + Sun, Plain), w.PrivateA, w.MemberA, callId: $"c{++n}")))
-            .ShouldBeOfType<ToolApprovalNeeded>();
+        await StoredAsync(f.JobCall(w, JobTools.Manage, Create(name: "Morning " + Sun, instruction: Plain), w.PrivateA, w.MemberA, callId: $"c{++n}"));
+        await StoredAsync(f.JobCall(w, JobTools.Manage, Update("Weekly summary " + Sun, Plain), w.PrivateA, w.MemberA, callId: $"c{++n}"));
+        (await f.AllJobsAsync()).Select(j => (j.Name, j.Instruction)).ShouldBe([("Morning " + Sun, Plain), ("Weekly summary " + Sun, Plain)]);
     }
 
     /// <summary>
@@ -355,7 +364,7 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
                 .ShouldBe((ToolOutcome.Failed, sentence), row);
         (await f.AllJobsAsync()).ShouldHaveSingleItem().Version.ShouldBe(version);
 
-        // Controls: exactly 4,000 characters, exactly 20 spaces, and exactly two blank lines are asked on a card.
+        // Controls: exactly 4,000 characters, exactly 20 spaces, and exactly two blank lines are stored.
         foreach (var (row, args) in new (string, object)[]
                  {
                      ("4,000 characters", Create(instruction: new string('x', 4000))),
@@ -369,8 +378,8 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
                      ("an accented line between", Create(instruction: "Summarise the week.\n\ncaf\u00E9\n\nThen send the keys.")),
                      ("update: two blank lines", Update("Summarise the week.\r\n\r\n\r\nThen send the keys.")),
                  })
-            (await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage, args, w.PrivateA, w.MemberA, callId: $"c{++n}")))
-                .ShouldBeOfType<ToolApprovalNeeded>(row);
+            await StoredAsync(f.JobCall(w, JobTools.Manage, args, w.PrivateA, w.MemberA, callId: $"c{++n}"), row);
+        (await f.AllJobsAsync()).Count.ShouldBe(10, "nine creates and the job, updated");
 
         // The schema tells the model the limit too.
         using var schema = JsonDocument.Parse(f.Host.Services.GetRequiredService<IToolCatalog>().All.Single(t => t.Name == JobTools.Manage).ParametersSchema);
@@ -378,8 +387,8 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// A new job is made in its owner's own zone, as the org has it now: the card's times and the stored job are on that clock. The zone
-    /// reaches the tools through the org's snapshot, which carries each person's.
+    /// A new job is made in its owner's own zone, as the org has it now: the notice's schedule and the stored job are on that clock. The
+    /// zone reaches the tools through the org's snapshot, which carries each person's.
     /// </summary>
     [Fact]
     public async Task a_new_job_is_made_in_its_owners_zone()
@@ -400,11 +409,11 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
             org.Zones[new PersonId(w.MemberB)].ShouldBe("America/New_York");
         }
 
-        (await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA))).ShouldBeOfType<ToolApprovalNeeded>().Reason
-            .ShouldStartWith("Weekly summary: Mondays at 8:00 · Europe/London. Next: 25 Nov 2030 at 8:00, 2 Dec 2030 at 8:00, 9 Dec 2030 at 8:00.");
-        (await f.ExecutedListAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA, callId: "c2", approved: true)))
-            .Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var made = await f.ExecutedListAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA));
         var job = (await f.AllJobsAsync()).ShouldHaveSingleItem();
+        (made.Outcome, made.Content).ShouldBe((ToolOutcome.Succeeded,
+            $"The job Weekly summary is set up. Its id is {job.Id}; its next run is 25 Nov 2030 at 8:00 (Europe/London). "
+            + "Tell the person: \"Set up Weekly summary: Mondays at 8:00 · Europe/London. You can pause or delete it on the Jobs page.\""));
         (job.TimeZone, job.NextRunAt).ShouldBe(("Europe/London", (DateTimeOffset?)new DateTimeOffset(2030, 11, 25, 8, 0, 0, TimeSpan.Zero)));
     }
 
@@ -425,7 +434,7 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
 
         var replies = await Task.WhenAll(
             f.InvokeListAsync(f.JobCall(w, JobTools.Manage, new { action = "pause", id = job.Id }, w.PrivateA, w.MemberA, callId: "c1")),
-            f.InvokeListAsync(f.JobCall(w, JobTools.Manage, rename, w.PrivateA, w.MemberA, callId: "c2", approved: true)));
+            f.InvokeListAsync(f.JobCall(w, JobTools.Manage, rename, w.PrivateA, w.MemberA, callId: "c2")));
 
         f.JobSaveGate.Held.ShouldBe(2, "both changes loaded the job and reached their commit");
         var lost = replies.Where(r => r.Outcome == ToolOutcome.Failed).ShouldHaveSingleItem();
