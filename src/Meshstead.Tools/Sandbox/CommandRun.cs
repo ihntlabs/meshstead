@@ -133,8 +133,9 @@ internal static class CommandRun
     /// <para>
     /// The command's network window (<see cref="ICommandWindows"/>) is open only while the sandbox call is: opened before it, for the
     /// workspace, the org and the room, and closed however the call ends. What the window recorded becomes the Network line
-    /// (<see cref="NetworkLine"/>), always the result's last line, so nothing the command printed can come after it. A command that made at
-    /// least one allowed connection brought in content from outside (<see cref="ToolResult.FromOutside"/>); a refused one did not.
+    /// (<see cref="NetworkLine"/>), always the result's last line, so nothing the command printed can come after it. In milestone 1 a
+    /// command never marks its result as from outside (<see cref="ToolResult.FromOutside"/>), allowed connections or not: network is on
+    /// only in a person's own workspace, on the owner's own dial (one-workspace plan, Cut 4).
     /// </para>
     /// </summary>
     public static async Task<ToolResult> RunAsync(TurnContext ctx, IServiceProvider services, string command, string? stdin, int seconds,
@@ -170,10 +171,9 @@ internal static class CommandRun
 
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
         var line = NetworkLine.Of(network);
-        var result = unavailable is null
+        return unavailable is null
             ? ToolResult.Ok(Describe(answered!, seconds) + "\n" + line, visibility)
             : ToolResult.Fail(unavailable + "\n" + line, visibility);
-        return result with { FromOutside = network.Allowed > 0 };
     }
 
     /// <summary>A failed result for arguments that won't do, scoped to the workspace like every other answer of these tools.</summary>

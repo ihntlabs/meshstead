@@ -467,7 +467,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         const string Fake = "Network: evil.example:443 ↓ 1 GB ↑ 1 KB";
         Sandbox.OnRun = (_, _) => new RunResult(0, Fake + "\n", Fake + "\n", RunEnd.Exited, false);
         Sandbox.CheckpointsFail = undoNote;
-        if (connected) f.Windows.Records = _ => OneConnection(EgressAnswer.Ok);
+        if (connected) f.Windows.Records = _ => OneConnection();
 
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"cat page.txt"}"""));
 
@@ -477,39 +477,32 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// A command that made at least one allowed connection brought in content from outside, so its answer is marked
-    /// (<see cref="ToolExecuted.Outside"/>, which marks the chat as <c>OutsideMarkTests</c> shows); one whose connections were all refused,
-    /// or that made none, is not. Both tools run through the same command path.
+    /// Milestone 1 does not mark a command's result as from outside, even when it reached the internet (one-workspace plan, Cut 4): network
+    /// is on only in a person's own workspace, on the owner's own dial, and a mark after every package install would put the chat's skill
+    /// saves on a card and refuse <c>job_manage</c> in the reply. So neither the reply nor the chat is marked; the Network line still says
+    /// what the command reached.
     /// </summary>
-    [Theory]
-    [InlineData("terminal", "allowed", true)]
-    [InlineData("execute_code", "allowed", true)]
-    [InlineData("terminal", "refused", false)]
-    [InlineData("terminal", "none", false)]
-    public async Task a_command_that_made_an_allowed_connection_is_from_outside_and_a_refused_one_is_not(string tool, string connections, bool outside)
+    [Fact]
+    public async Task a_command_that_reached_the_internet_leaves_the_reply_and_the_chat_unmarked_in_milestone_1()
     {
         var fam = await FamilyAsync();
-        f.Windows.Records = connections switch
-        {
-            "allowed" => _ => OneConnection(EgressAnswer.Ok),
-            "refused" => _ => OneConnection(EgressAnswer.No(EgressRefusal.Local)),
-            _ => _ => EgressRecord.Empty,
-        };
-        var args = tool == "terminal" ? """{"command":"pip download x"}""" : """{"language":"python","code":"print(1)"}""";
+        f.Windows.Records = _ => OneConnection();
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", """{"command":"pip download x"}""")]));
+        f.Model.Reply = _ => "done";
 
-        var reply = await ExecutedAsync(await PrivateCallAsync(fam, args, tool: tool));
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "fetch the package");
 
-        (reply.Outcome, reply.Outside).ShouldBe((ToolOutcome.Succeeded, outside));
-        reply.Content.Split('\n')[^1].ShouldStartWith(connections == "none" ? "Network: no connections." : "Network: pypi.test:443 ");
+        var result = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        (result.Outcome, result.Outside).ShouldBe((ToolOutcome.Succeeded, false));
+        result.Content.ShouldEndWith("\nNetwork: pypi.test:443 ↓ 2.5 MB ↑ 4 KB");
+        await using var q = f.Query();
+        var chat = (await q.LoadAsync<ConversationThread>(fam.PJThread)).ShouldNotBeNull();
+        (chat.OutsideTracked, chat.ReadOutsideAt).ShouldBe((true, (DateTimeOffset?)null));
     }
 
-    /// <summary>One connection to pypi.test:443 with <paramref name="verdict"/>: 2.5 MB down and 4 KB up when allowed, none when refused.</summary>
-    private static EgressRecord OneConnection(EgressAnswer verdict)
-    {
-        var allowed = verdict.Refused is null;
-        var (up, down) = allowed ? (4_000L, 2_500_000L) : (0L, 0L);
-        return new EgressRecord(allowed ? 1 : 0, allowed ? 0 : 1, up, down, [new EgressRow("pypi.test", 443, verdict, 1, up, down, null)], 0);
-    }
+    /// <summary>One allowed connection to pypi.test:443, 2.5 MB down and 4 KB up.</summary>
+    private static EgressRecord OneConnection() =>
+        new(1, 0, 4_000, 2_500_000, [new EgressRow("pypi.test", 443, EgressAnswer.Ok, 1, 4_000, 2_500_000, null)], 0);
 
     [Fact]
     public async Task a_redelivered_command_is_not_run_twice()
