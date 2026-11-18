@@ -139,10 +139,7 @@ builder.Services.AddSingleton(_ =>
     };
 });
 // The one job setting: the most tokens one job may spend on a day in its owner's zone.
-builder.Services.AddSingleton(_ => new JobSettings
-{
-    DailyTokens = builder.Configuration.GetSection(JobSettings.Section).GetValue("DailyTokens", JobSettings.DefaultDailyTokens),
-});
+builder.Services.AddSingleton(_ => JobConfiguration.Read(builder.Configuration));
 builder.Services.AddSignalR()
     .AddJsonProtocol(o => o.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton<ConnectionRegistry>();

@@ -342,7 +342,7 @@ public class OutsideMarkTests(MeshsteadFixture f) : IAsyncLifetime
                 break;
             default:
                 var job = JobTestData.Weekly(w);
-                (job.TokensToday, job.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+                (job.TokensToday, job.TokensDay) = (1_000_000, new DateOnly(2030, 11, 25));
                 await f.InsertJobsAsync(job);
                 await f.TickJobsAsync(T0.AddSeconds(5));
                 (await f.JobAsync(job.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe(JobOutcomes.OverBudget);

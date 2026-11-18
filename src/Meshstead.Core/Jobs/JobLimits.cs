@@ -29,7 +29,13 @@ public static class JobLimits
 public sealed class JobSettings
 {
     public const string Section = "Meshstead:Jobs";
-    public const long DefaultDailyTokens = 100_000;
+    /// <summary>
+    /// One million. 100,000 was one browsing run: a job that opened a few pages spent its day's tokens in a single run, and a
+    /// job that ran twice a day was over budget by lunch. The budget is checked once, before a run starts, and a run's tokens are added
+    /// after its turn ends: it does not stop a run part-way. One run is bounded by <c>Meshstead:Turns:MaxSteps</c> and the model's
+    /// window, so a run that starts just under the budget may spend far more than what is left.
+    /// </summary>
+    public const long DefaultDailyTokens = 1_000_000;
 
     /// <summary>Input plus output tokens one job may spend on one day in its owner's zone.</summary>
     public long DailyTokens { get; set; } = DefaultDailyTokens;

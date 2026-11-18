@@ -13,7 +13,21 @@ namespace Meshstead.Tools;
 public sealed class ArtifactReadTool : ITool
 {
     public const string Name = "artifact_read";
-    public const int PageChars = 12_000;
+    /// <summary>
+    /// The most a page holds: just under <see cref="ToolSettings.MaxResultChars"/>, so a page and its footer are never themselves cut.
+    /// Under a smaller cap (a small window) a page is smaller (<see cref="PageFor"/>).
+    /// </summary>
+    public const int PageChars = 60_000;
+
+    /// <summary>Room kept for the footer <c>[characters a–b of n]</c> inside a result cap.</summary>
+    private const int FooterRoom = 100;
+
+    /// <summary>The least a page is cut to, whatever the cap says.</summary>
+    private const int MinPageChars = 1_000;
+
+    /// <summary>A page for a call whose result may be <paramref name="resultCap"/> characters (0: not known): <see cref="PageChars"/> or what fits.</summary>
+    internal static int PageFor(int resultCap) =>
+        resultCap <= 0 ? PageChars : Math.Min(PageChars, Math.Max(MinPageChars, resultCap - FooterRoom));
     public const string NotHere = "There is no artifact with that id here.";
 
     private const string Schema =
@@ -45,7 +59,8 @@ public sealed class ArtifactReadTool : ITool
         var text = artifact.Text;
         // Neither edge of a page falls inside a character: an offset between its halves starts at the whole character.
         var start = TextCuts.End(text, (int)Math.Min(offset, text.Length));
-        var end = TextCuts.End(text, Math.Min(start + PageChars, text.Length));
+        var page = PageFor(services.GetRequiredService<ToolCallScope>().MaxResultChars);
+        var end = TextCuts.End(text, Math.Min(start + page, text.Length));
         var footer = string.Create(CultureInfo.InvariantCulture, $"[characters {start}–{end} of {text.Length}]");
         return ToolResult.Ok(start == end ? footer : text[start..end] + "\n" + footer, visibility);
     }

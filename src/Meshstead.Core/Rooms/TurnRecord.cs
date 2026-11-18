@@ -93,6 +93,8 @@ public sealed class OpenCall
     public bool Granted { get; set; }
     /// <summary>The call's budget (<see cref="RequestedCall.BudgetSeconds"/>), copied by every send of it; null for an ordinary tool.</summary>
     public int? BudgetSeconds { get; set; }
+    /// <summary>The call's result cap (<see cref="RequestedCall.MaxResultChars"/>), copied by every send of it; null when none was stored.</summary>
+    public int? MaxResultChars { get; set; }
 }
 
 /// <summary>Inline: one <see cref="TurnRecord"/> per turn id, from every <see cref="ITurnEvent"/>.</summary>
@@ -132,7 +134,8 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
             case TurnStepDecided d:
                 snapshot.Step = d.Step;
                 snapshot.OpenCalls.AddRange(d.Calls.Select(c => new OpenCall
-                    { Step = d.Step, CallId = c.CallId, Tool = c.Tool, ArgumentsJson = c.ArgumentsJson, BudgetSeconds = c.BudgetSeconds }));
+                    { Step = d.Step, CallId = c.CallId, Tool = c.Tool, ArgumentsJson = c.ArgumentsJson, BudgetSeconds = c.BudgetSeconds,
+                      MaxResultChars = c.MaxResultChars }));
                 snapshot.CallIds.AddRange(d.Calls.Select(c => c.CallId));
                 if (d.Calls.Count > 0) snapshot.CallsEndBy = Later(snapshot.CallsEndBy, d.CallsEndBy);
                 snapshot.ProviderCalls++;

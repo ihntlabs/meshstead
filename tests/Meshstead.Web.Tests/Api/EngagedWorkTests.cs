@@ -420,7 +420,10 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
         events.OfType<TurnFailed>().ShouldHaveSingleItem().ShouldBe(new TurnFailed(turn, "step limit: no answer after 1 tool steps"));
         events.OfType<TurnPassed>().ShouldBeEmpty();
         var failed = await amanda.WaitForAsync((n, p) => n == "turnFailed" && Of(p, turn));
-        failed.GetProperty("message").GetString().ShouldBe("Jules couldn't answer just now — try again.");
+        // Not the generic "couldn't answer": the person is told what happened (the step limit) and how to go on.
+        failed.GetProperty("message").GetString().ShouldBe(
+            "Jules used up its 1 step on this and stopped before giving an answer. Say \"continue\" and it will carry on from there.");
+        failed.TryGetProperty("detail", out _).ShouldBeFalse("the reason is for admins");
     }
 
     /// <summary>

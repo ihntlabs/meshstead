@@ -1067,13 +1067,16 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task over_the_cap_the_model_is_not_called()
     {
         var w = await f.SkillWorldAsync(provider: "fake");
-        // Spent today (Monday in New York) up to the cap of 100,000.
+        // Spent today (Monday in New York) up to the cap of 1,000,000.
         var spent = Weekly(w, "Spent");
-        (spent.TokensToday, spent.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        (spent.TokensToday, spent.TokensDay) = (1_000_000, new DateOnly(2030, 11, 25));
         // Control: a job that spent far more yesterday starts the day afresh.
         var yesterday = Weekly(w, "Yesterday");
         (yesterday.TokensToday, yesterday.TokensDay) = (500_000, new DateOnly(2030, 11, 24));
-        await InsertAsync(spent, yesterday);
+        // Control: 100,000 tokens spent today was the old cap; it is a tenth of the cap now, so this job runs.
+        var under = Weekly(w, "Under");
+        (under.TokensToday, under.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        await InsertAsync(spent, yesterday, under);
 
         await TickAsync(MondayAt8NewYork.AddSeconds(5));
 
@@ -1081,12 +1084,14 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         over.Run.ShouldBeNull();
         over.Last.ShouldNotBeNull();
         (over.Last.DueAt, over.Last.Outcome, over.Last.MessageId, over.Last.Error).ShouldBe(
-            (MondayAt8NewYork, "over-budget", (Guid?)null, (string?)"It's over today's budget of 100,000 tokens, so this run was skipped."));
-        (over.State, over.NextRunAt, over.TokensToday).ShouldBe((JobState.On, (DateTimeOffset?)NextMondayAt8NewYork, 100_000L));
-        // One trigger, the control's; the spent job posts only its budget notice (Task 6).
-        (await JobMessagesAsync()).Where(m => m.Job?.Part == JobPart.Trigger).ShouldHaveSingleItem().AuthorId.ShouldBe(yesterday.Id.ToString());
-        f.Model.Calls.Count.ShouldBe(1);
+            (MondayAt8NewYork, "over-budget", (Guid?)null, (string?)"It's over today's budget of 1,000,000 tokens, so this run was skipped."));
+        (over.State, over.NextRunAt, over.TokensToday).ShouldBe((JobState.On, (DateTimeOffset?)NextMondayAt8NewYork, 1_000_000L));
+        // Two triggers, the controls'; the spent job posts only its budget notice (Task 6).
+        (await JobMessagesAsync()).Where(m => m.Job?.Part == JobPart.Trigger).Select(m => m.AuthorId)
+            .ShouldBe([yesterday.Id.ToString(), under.Id.ToString()], ignoreOrder: true);
+        f.Model.Calls.Count.ShouldBe(2);
         (await JobAsync(yesterday.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
+        (await JobAsync(under.Id)).Last.ShouldNotBeNull().Outcome.ShouldBe("posted");
     }
 
     [Fact]
@@ -1095,7 +1100,7 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync(provider: "fake");
         var once = Weekly(w, "Defrost", "Remind me to defrost the ham.");
         once.Schedule = new JobSchedule(null, MondayAt8NewYork);
-        (once.TokensToday, once.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        (once.TokensToday, once.TokensDay) = (1_000_000, new DateOnly(2030, 11, 25));
         await InsertAsync(once);
 
         await TickAsync(MondayAt8NewYork.AddSeconds(5));
@@ -1104,7 +1109,7 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         (after.State, after.Run).ShouldBe((JobState.Done, (JobRun?)null));
         after.Last.ShouldNotBeNull();
         (after.Last.Outcome, after.Last.Error).ShouldBe(("over-budget",
-            (string?)"It's over today's budget of 100,000 tokens, so it didn't run. A one-time job isn't run again; make a new one to run it."));
+            (string?)"It's over today's budget of 1,000,000 tokens, so it didn't run. A one-time job isn't run again; make a new one to run it."));
         f.Model.Calls.ShouldBeEmpty();
     }
 
@@ -1117,14 +1122,14 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         late.Schedule = new JobSchedule("0 22 * * 1", null);
         var at = new DateTimeOffset(2030, 11, 26, 3, 0, 0, TimeSpan.Zero);
         late.NextRunAt = at;
-        (late.TokensToday, late.TokensDay) = (100_000, new DateOnly(2030, 11, 25));
+        (late.TokensToday, late.TokensDay) = (1_000_000, new DateOnly(2030, 11, 25));
         await InsertAsync(late);
 
         await TickAsync(at.AddSeconds(5));
 
         var after = await JobAsync(late.Id);
         after.Last.ShouldNotBeNull().Outcome.ShouldBe("over-budget");
-        (after.TokensToday, after.TokensDay).ShouldBe((100_000L, (DateOnly?)new DateOnly(2030, 11, 25)));
+        (after.TokensToday, after.TokensDay).ShouldBe((1_000_000L, (DateOnly?)new DateOnly(2030, 11, 25)));
         f.Model.Calls.ShouldBeEmpty();
     }
 

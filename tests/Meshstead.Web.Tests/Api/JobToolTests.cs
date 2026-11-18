@@ -36,6 +36,14 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public void the_tool_description_says_a_job_is_set_up_only_after_its_card_is_approved()
+    {
+        // The one sentence the old "Scheduled work" prompt block added; the rest of that block repeated this description.
+        f.Host.Services.GetRequiredService<ToolRegistry>().TryGet(JobTools.Manage, out var tool).ShouldBeTrue();
+        tool.Definition.Description.ShouldContain("Say a job is set up only after its card is approved.");
+    }
+
+    [Fact]
     public async Task a_job_tool_in_a_shared_room_says_ask_in_private()
     {
         var w = await WorldAsync();

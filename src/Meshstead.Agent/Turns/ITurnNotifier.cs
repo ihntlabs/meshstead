@@ -73,6 +73,20 @@ public static class TurnNotices
     /// <summary>What people are told when an agent's turn fails.</summary>
     public static string FailureMessage(string agentName) => $"{agentName} couldn't answer just now — try again.";
 
+    /// <summary>
+    /// What people are told when a turn used every step it was allowed and still gave no answer: what happened, and that saying
+    /// so carries on (the next turn reads the steps already taken).
+    /// </summary>
+    public static string StepLimitMessage(string agentName, int steps) =>
+        $"{agentName} used up its {steps} {(steps == 1 ? "step" : "steps")} on this and stopped before giving an answer. Say \"continue\" and it will carry on from there.";
+
+    /// <summary>
+    /// What people are told when the turn's own steps no longer fit the model's window, even after the thread was summarized. Saying
+    /// "continue" helps: the next turn reads the stopped steps, and past the window it summarizes them (they then sit before its trigger). The summary keeps what was done, not what was read, hence the wording.
+    /// </summary>
+    public static string ContextFullMessage(string agentName) =>
+        $"{agentName} ran out of room for this conversation before giving an answer. Say \"continue\" and it will carry on from a summary of what it has done so far.";
+
     /// <summary>Live updates are best-effort: a notification failure never fails or reopens a turn.</summary>
     public static async Task NotifyAsync(ILogger logger, Func<Task> send)
     {

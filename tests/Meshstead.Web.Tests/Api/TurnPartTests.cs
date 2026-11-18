@@ -350,11 +350,11 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Control: a result spilled in the same thread, by the same audience, reads.
         var spillTurn = Guid.NewGuid();
-        var spilled = await f.ExecutedListAsync(InThread("echo_tool", JsonSerializer.Serialize(new { text = Numbered(2_000) }), spillTurn));
+        var spilled = await f.ExecutedListAsync(InThread("echo_tool", JsonSerializer.Serialize(new { text = Numbered(8_000) }), spillTurn));
         spilled.Truncated.ShouldBeTrue();
         var page = await f.ExecutedListAsync(InThread("artifact_read", ReadArgs(ToolRun.IdFor(spillTurn, "call_1")), Guid.NewGuid()));
         page.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        page.Content.ShouldStartWith(Numbered(2_000)[..100]);
+        page.Content.ShouldStartWith(Numbered(8_000)[..100]);
     }
 
     [Fact]

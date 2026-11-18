@@ -997,7 +997,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         var card = (await AskAsync(w, args)).ShouldBeOfType<ToolApprovalNeeded>();
         card.Reason.ShouldBe(
             "Price check: Every 10 minutes · America/New_York. Next: 20 Nov 2030 at 10:10, 20 Nov 2030 at 10:20, 20 Nov 2030 at 10:30. "
-            + "Posts in Briefs & alerts. Up to 100,000 tokens a day.\n"
+            + "Posts in Briefs & alerts. Up to 1,000,000 tokens a day.\n"
             + $"Before each run it checks first: it fetches {url}, then runs the script shown below on what they return, and goes on only when "
             + "that finds something new.\n"
             + $"What it does each time: {Watching}\n"

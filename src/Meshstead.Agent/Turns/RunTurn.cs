@@ -32,8 +32,13 @@ public sealed class TurnSettings
     /// </summary>
     public IReadOnlyList<TimeSpan> RetryDelays { get; set; } = ErrorDecisions.ProductionRetryDelays;
 
-    /// <summary>The most steps (model decisions) one turn may take.</summary>
-    public int MaxSteps { get; set; } = 12;
+    /// <summary>
+    /// The most steps (model decisions) one turn may take (<c>Meshstead:Turns:MaxSteps</c>). Sixty: a build or a piece of research
+    /// takes dozens, and a turn stopped part-way is a failure the person has to notice and repair.
+    /// </summary>
+    public int MaxSteps { get; set; } = DefaultMaxSteps;
+
+    public const int DefaultMaxSteps = 60;
 
     /// <summary>How long after a decision its tool calls may still start. Past it, a call that changes anything is not run.</summary>
     public static readonly TimeSpan DefaultToolStartWindow = TimeSpan.FromSeconds(60);

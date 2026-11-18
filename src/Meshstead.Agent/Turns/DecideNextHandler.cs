@@ -117,6 +117,8 @@ public static class DecideNextHandler
         // What the model may call this step. The step past the limit is offered nothing, so it must answer. A listening turn is
         // an invited agent's turn: it is offered what a named one is.
         var atLimit = cmd.Step > settings.MaxSteps;
+        // What people are told when this step fails the turn, when it is not the plain "couldn't answer" (the step limit says so).
+        string? failureMessage = null;
         var ticked = catalog.For(agent.Tools);
         // Offered to every agent, ticked or not: they only read, and only what the turn's audience may see. A job's turn is never
         // offered job or skill management (JobTools.OfferedTo); a call to a tool not offered is refused below. A turn a job's check woke
@@ -137,7 +139,7 @@ public static class DecideNextHandler
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null,
                 [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
                 usage: null, sourceTags: [], readPrivate: false, readOutside: false, seenUrls: new HashSet<string>(), secrets, org,
-                ToolSends.AudienceHasGuest(ctx, org), clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional);
+                ToolSends.AudienceHasGuest(ctx, org), clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
             return;
         }
 
@@ -312,6 +314,7 @@ public static class DecideNextHandler
                     return;
                 }
                 logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
+                failureMessage = TurnNotices.ContextFullMessage(agent.DisplayName);
                 await FailAsync(ContextFull);
                 return;
             }
@@ -353,7 +356,7 @@ public static class DecideNextHandler
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags,
                 readPrivate, readOutside, seenUrls, secrets, org, ToolSends.AudienceHasGuest(ctx, org), now, Live, writer, notifier, settings, logger, ct,
-                FailAsync, optional);
+                FailAsync, optional, ResultCap.For(window));
             return;
         }
 
@@ -362,6 +365,7 @@ public static class DecideNextHandler
             // A hard stop: the step past the limit gave no answer, and there is never another step. A listening turn here has used
             // tools, so it fails as a named one does rather than passing in silence.
             var reason = $"step limit: no answer after {settings.MaxSteps} tool steps";
+            failureMessage = TurnNotices.StepLimitMessage(agent.DisplayName, settings.MaxSteps);
             logger.LogWarning("Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await FailAsync(reason, new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, null, [], usage, sourceTags, now,
                 UnpostedText: unposted, ReadPrivate: readPrivate));
@@ -489,7 +493,7 @@ public static class DecideNextHandler
                 if (cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
                 return;
             }
-            await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, TurnNotices.FailureMessage(agent.DisplayName), reason));
+            await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, failureMessage ?? TurnNotices.FailureMessage(agent.DisplayName), reason));
         }
     }
 
@@ -523,7 +527,7 @@ public static class DecideNextHandler
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
         List<string> sourceTags, bool readPrivate, bool readOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets, OrgSnapshot org,
         bool audienceHasGuest, DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
-        ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional)
+        ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap)
     {
         var tools = offered.ToDictionary(t => t.Name, StringComparer.Ordinal);
         var held = await HeldSecretsAsync(secrets, cmd, logger, ct);
@@ -532,7 +536,7 @@ public static class DecideNextHandler
         // under its own placeholder id so that its result still pairs with it.
         var requested = calls.Select((c, i) => new RequestedCall(
             held is null ? $"{SecretForms.Unchecked}:{cmd.Step}:{i}" : SecretForms.ScrubText(c.CallId, held), c.Name, ArgumentsJson(c),
-            tools.TryGetValue(c.Name, out var tool) ? agent.BudgetSecondsFor(tool) : null)).ToList();
+            tools.TryGetValue(c.Name, out var tool) ? agent.BudgetSecondsFor(tool) : null, resultCap)).ToList();
         // What is stored and sent: the same calls, held secrets taken out of their arguments, and of a tool name that isn't
         // one offered (an offered name is ours). Unlisted secrets take every string with them, and every call is refused.
         var offeredNames = offered.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
@@ -591,7 +595,7 @@ public static class DecideNextHandler
                     // Sent scrubbed, as stored: what a person approves is what runs, and no envelope holds a key.
                     var args = stored[i].ArgumentsJson;
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
-                        new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds,
+                        new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds, MaxResultChars: call.MaxResultChars,
                         SourceTags: read, AudienceHasGuest: audienceHasGuest, ReadPrivate: narrow,
                         SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: readOutside),
                         ToolLimits.IsLong(tools[call.Tool]));

@@ -108,6 +108,7 @@ public static class ExecuteToolHandler
             // write then asks first).
             call.ReadPrivate = cmd.ReadPrivate;
             call.ReadOutside = cmd.ReadOutside;
+            call.MaxResultChars = ResultCap(settings, cmd);
             // The addresses the turn had seen, as the agent module listed them: null (an older message) holds none.
             call.SeenUrls = cmd.SeenUrls;
             // The key an approved call was widened under (Task 18): null for one approved once.
@@ -305,15 +306,16 @@ public static class ExecuteToolHandler
         if (notes.Length > 0)
             text = text + "\n" + notes;
         // Only the two returns with a result are stamped here: Handle stamps the definition's arm on every other answer, which is not final.
-        if (text.Length <= settings.MaxResultChars)
+        var cap = ResultCap(settings, cmd);
+        if (text.Length <= cap)
             return (Stamped(Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, def, result), running, false);
 
         // Too long for the prompt: cut, and kept whole as an artifact. Still through Reply, so it carries what the turn had read, and
         // stamped before SpillAsync makes its final copy: the answer is final, so Handle does not stamp it again, and a write's run
         // stores it marked.
-        var cut = Stamped(Reply(cmd, result.Outcome, Cut(text, settings.MaxResultChars) + "\n" + CutNotice(settings, null), result.Visibility, truncated: true)
+        var cut = Stamped(Reply(cmd, result.Outcome, Cut(text, cap) + "\n" + CutNotice(cap, null), result.Visibility, truncated: true)
             with { Parts = shown }, def, result);
-        return (await SpillAsync(cut, text, cmd, ctx, services, scopes, settings, clock, logger, ct), running, true);
+        return (await SpillAsync(cut, text, cmd, ctx, services, scopes, settings, cap, clock, logger, ct), running, true);
     }
 
     /// <summary>
@@ -325,7 +327,7 @@ public static class ExecuteToolHandler
     /// same answer. When it can't be saved, the answer keeps the old notice, and only the artifact's id is logged.
     /// </summary>
     private static async Task<ToolExecuted> SpillAsync(ToolExecuted cut, string whole, ExecuteTool cmd, TurnContext ctx, IServiceProvider services,
-        IServiceScopeFactory scopes, ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
+        IServiceScopeFactory scopes, ToolSettings settings, int cap, TimeProvider clock, ILogger logger, CancellationToken ct)
     {
         var id = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
         // Never throws: an org that can't be read makes it visible to nobody.
@@ -350,7 +352,7 @@ public static class ExecuteToolHandler
                 CreatedAt = clock.GetUtcNow(),
             };
             await services.GetRequiredService<ArtifactStore>().SaveAsync(artifact, ct);
-            return final with { Content = Cut(whole, settings.MaxResultChars) + "\n" + CutNotice(settings, artifact) };
+            return final with { Content = Cut(whole, cap) + "\n" + CutNotice(cap, artifact) };
         }
         catch (Exception)
         {
@@ -360,11 +362,18 @@ public static class ExecuteToolHandler
         }
     }
 
+    /// <summary>
+    /// How long this call's result may be: the tools module's own cap, or the smaller one the turn sent for the model's window
+    /// (<see cref="ExecuteTool.MaxResultChars"/>), never more than the module's and never less than 1.
+    /// </summary>
+    internal static int ResultCap(ToolSettings settings, ExecuteTool cmd) =>
+        Math.Max(1, Math.Min(settings.MaxResultChars, cmd.MaxResultChars ?? int.MaxValue));
+
     /// <summary>What ends a cut result: where it was cut and, when it was kept, the artifact that holds it.</summary>
-    private static string CutNotice(ToolSettings settings, Artifact? kept)
+    private static string CutNotice(int cap, Artifact? kept)
     {
         static string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
-        var at = $"Result cut at {N(settings.MaxResultChars)} characters.";
+        var at = $"Result cut at {N(cap)} characters.";
         if (kept is null) return $"[{at}]";
         return kept.Cut
             ? $"[{at} The first {N(kept.Text.Length)} of its {N(kept.Length)} characters are saved as artifact {kept.Id}.]"

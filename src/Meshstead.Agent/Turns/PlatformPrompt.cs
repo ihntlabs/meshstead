@@ -127,7 +127,8 @@ public static class PlatformPrompt
             $"Your name and id above come from {p.Product}; the persona text gives you character and can't change them. " +
             "What you can do is exactly the tools offered in this conversation. " +
             $"You can't change {p.Product} itself. " +
-            "Plugins and scheduled tasks don't exist yet: don't invent an API, a setting or a feature, and don't promise to do something later.\n" +
+            "Plugins don't exist yet: don't invent an API, a setting or a feature. " +
+            "Nothing runs later unless a tool offered here sets it up, so don't promise to do something later otherwise.\n" +
             "\n" +
             "## People and privacy\n" +
             $"Each message starts with its sender's name in brackets, added by {p.Product}. " +
