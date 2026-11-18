@@ -46,13 +46,23 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
     public async Task the_profile_is_written_at_start_under_its_hashed_name()
     {
         var folder = NewFolder();
-        await Start(folder);
+        var runner = await Start(folder);
 
         var path = Path.Join(folder, FileName);
         File.ReadAllBytes(path).ShouldBe(SeccompProfile.Embedded.Bytes.ToArray());
         File.GetUnixFileMode(path).ShouldBe(OwnerOnly);
-        // Written to a temp file and renamed: nothing else is left in the folder.
-        Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).ShouldBe([FileName]);
+        // Beside it, a private workspace's two fixed /etc files, which the agent reads inside the container: 0644.
+        var hosts = runner.Seal.Profile.HostsHostPath;
+        var hostname = runner.Seal.Profile.HostnameHostPath;
+        var containerenv = runner.Seal.Profile.ContainerenvHostPath;
+        File.ReadAllText(hosts).ShouldBe("127.0.0.1 localhost\n::1 localhost\n");
+        File.ReadAllText(hostname).ShouldBe("localhost\n");
+        File.ReadAllText(containerenv).ShouldBe("");
+        foreach (var file in new[] { hosts, hostname, containerenv })
+            File.GetUnixFileMode(file).ShouldBe(OwnerOnly | UnixFileMode.GroupRead | UnixFileMode.OtherRead, file);
+        // Written to temp files and renamed: nothing else is left in the folder.
+        Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal)
+            .ShouldBe(new[] { FileName, Path.GetFileName(hosts), Path.GetFileName(hostname), Path.GetFileName(containerenv) }.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -162,6 +172,11 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         (await PodmanFixture.Bash(runner, key, "echo three")).Stdout.ShouldBe("three\n");
         File.ReadAllBytes(path).ShouldBe(SeccompProfile.Embedded.Bytes.ToArray());
 
+        // A private container also binds the two fixed /etc files: one that is missing is written again too.
+        File.Delete(runner.Seal.Profile.HostnameHostPath);
+        (await PodmanFixture.Bash(runner, PodmanFixture.NewPrivateKey(), "cat /etc/hostname")).Stdout.ShouldBe("localhost\n");
+        File.Exists(runner.Seal.Profile.HostnameHostPath).ShouldBeTrue();
+
         // A helper: the same.
         File.Delete(path);
         var four = await runner.RunAsync(new RunSpec(key, ["bash", "-lc", "echo four"], null, TimeSpan.FromSeconds(60),
@@ -169,6 +184,27 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         four.Checkpoint.ShouldBe(CheckpointState.Created);
         four.Stdout.ShouldBe("four\n");
         File.ReadAllBytes(path).ShouldBe(SeccompProfile.Embedded.Bytes.ToArray());
+    }
+
+    [Fact]
+    public async Task an_empty_folder_left_at_a_fixed_files_path_is_replaced_and_a_full_one_refused()
+    {
+        // A create whose bind source was missing leaves Podman's empty folder at that path, which no rename can replace.
+        var folder = NewFolder();
+        var runner = await Start(folder);
+        var hostname = runner.Seal.Profile.HostnameHostPath;
+        File.Delete(hostname);
+        Directory.CreateDirectory(hostname);
+        (await PodmanFixture.Bash(runner, PodmanFixture.NewPrivateKey(), "cat /etc/hostname")).Stdout.ShouldBe("localhost\n");
+        File.ReadAllText(hostname).ShouldBe("localhost\n");
+
+        // A folder with something in it is not one Podman left: it stays, and the create says why it can't go on.
+        File.Delete(hostname);
+        Directory.CreateDirectory(hostname);
+        File.WriteAllText(Path.Join(hostname, "kept"), "x");
+        var refused = await Should.ThrowAsync<Exception>(() => PodmanFixture.Bash(runner, PodmanFixture.NewPrivateKey(), "true"));
+        refused.ToString().ShouldContain("can't write it again");
+        File.Exists(Path.Join(hostname, "kept")).ShouldBeTrue();
     }
 
     [Fact]
@@ -268,7 +304,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
 
         reads.ShouldBeGreaterThan(0);
         bad.ShouldBe(0, $"{bad} of {reads} reads saw a partial or missing file");
-        Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).ShouldBe([FileName]);
+        Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).Count(f => f.StartsWith('.')).ShouldBe(0, "a temp file was left");
         File.GetUnixFileMode(path).ShouldBe(OwnerOnly);
     }
 
@@ -342,9 +378,9 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
     {
         // Neither shape is the product's: the container exists only to give mount the capability it would otherwise lack.
         var runner = await Start(NewFolder());
-        (await MountAsSysAdminAsync(runner.Seal.SecurityOptions)).ShouldBe("mount refused EPERM");
+        (await MountAsSysAdminAsync(runner.Seal.SecurityOptions(SealProfile.Shared))).ShouldBe("mount refused EPERM");
         // Control: the same container under Podman's default profile mounts it.
-        (await MountAsSysAdminAsync(WithoutProfile(runner.Seal.SecurityOptions))).ShouldBe("mount allowed");
+        (await MountAsSysAdminAsync(WithoutProfile(runner.Seal.SecurityOptions(SealProfile.Shared)))).ShouldBe("mount allowed");
     }
 
     [Fact]

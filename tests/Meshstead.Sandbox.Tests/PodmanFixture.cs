@@ -114,9 +114,22 @@ public sealed class PodmanFixture : IAsyncLifetime
 
     /// <summary>Runs a shell command in the workspace through the runner, with the API's own run argv.</summary>
     internal static Task<RunResult> Bash(ISandboxRunner runner, string key, string command, int seconds = 30, string? stdin = null, CancellationToken ct = default) =>
-        runner.RunAsync(new RunSpec(key, ["bash", "-lc", command], stdin, TimeSpan.FromSeconds(seconds), SandboxLimits.MaxOutputBytes, null), ct);
+        runner.RunAsync(new RunSpec(key, ["bash", "--noprofile", "--norc", "-c", command], stdin, TimeSpan.FromSeconds(seconds), SandboxLimits.MaxOutputBytes, null), ct);
 
+    /// <summary>A shared room's workspace key (<c>r-</c>): today's flags, no sudo.</summary>
     public static string NewKey() => WorkspaceKey.ForRoom(Guid.NewGuid());
+
+    /// <summary>A person's own workspace key (<c>p-</c>): the private profile, with sudo.</summary>
+    public static string NewPrivateKey() => WorkspaceKey.ForPerson(Guid.NewGuid(), "agent");
+
+    /// <summary>A key of the kind named: <c>shared</c>, <c>scratch</c> or <c>private</c>.</summary>
+    public static string NewKey(string kind) => kind switch
+    {
+        "shared" => NewKey(),
+        "scratch" => WorkspaceKey.ForScratch(Guid.NewGuid()),
+        "private" => NewPrivateKey(),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
 
     private static string? FindSocket()
     {

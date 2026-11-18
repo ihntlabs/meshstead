@@ -11,10 +11,13 @@ public sealed class ExecuteCodeTool : ITool
 {
     public const string Name = "execute_code";
 
-    /// <summary>Each language, and the command that reads a program from stdin.</summary>
+    /// <summary>
+    /// Each language, and the command that reads a program from stdin. Python runs with <c>-P</c>, so a file the workspace holds
+    /// (a planted <c>struct.py</c>, say) is not imported in place of the standard library's.
+    /// </summary>
     private static readonly Dictionary<string, string> Interpreters = new(StringComparer.Ordinal)
     {
-        ["python"] = "python3 -",
+        ["python"] = "python3 -P -",
         ["node"] = "node -",
         ["bash"] = "bash -s",
     };
@@ -22,9 +25,14 @@ public sealed class ExecuteCodeTool : ITool
     public ToolDefinition Definition { get; } = new(
         Name,
         "Runs a program in python, node or bash in this conversation's workspace: a Linux machine whose files are kept from "
-        + "one conversation to the next. A private conversation has its own workspace; a shared room shares one. The answer "
+        + "one conversation to the next. A private conversation has its own workspace; a shared room shares one. Python runs "
+        + "without this folder on its import path: to import a file you wrote, call sys.path.insert(0, '.') first, or run it with "
+        + "terminal. The answer "
         + "starts with the exit code and, when the program was stopped, why (it timed out, or ran out of memory), or says "
-        + "there is no exit code and why (it never started, or the sandbox lost track of it); then its output, then anything it wrote to stderr.",
+        + "there is no exit code and why (it never started, or the sandbox lost track of it); "
+        + "its next line is the server's Network line (what the command connected to, and what was refused), "
+        + "written before anything the command printed, so a Network line further down is the command's own output; "
+        + "then its output, then anything it wrote to stderr.",
         """{"type":"object","properties":{"language":{"type":"string","enum":["python","node","bash"]},"code":{"type":"string","description":"The whole program."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."}},"required":["language","code"]}""",
         ToolEffect.Write,
         CommandRun.Timeout);

@@ -37,10 +37,11 @@ public sealed class SandboxSettings
     public string Image { get; set; } = "localhost/meshstead-sandbox-runtime:local";
     public string Prefix { get; set; } = "meshstead-ws";
     public int IdleSeconds { get; set; } = 300;
-    public int MemoryMb { get; set; } = 1024;
-    public double Cpus { get; set; } = 1.0;
-    public int PidsLimit { get; set; } = 256;
-    public int TmpfsMb { get; set; } = 256;
+    /// <summary>Each workspace container's memory, without swap: a ceiling, not a reservation (checkpoint helpers have their own).</summary>
+    public int MemoryMb { get; set; } = 2048;
+    public double Cpus { get; set; } = 2.0;
+    public int PidsLimit { get; set; } = 1024;
+    public int TmpfsMb { get; set; } = 512;
     public int KeepCheckpoints { get; set; } = 10;
     public int CheckpointDays { get; set; } = 7;
     public int CheckpointSeconds { get; set; } = 30;

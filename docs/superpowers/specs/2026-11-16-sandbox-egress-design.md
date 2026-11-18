@@ -238,8 +238,8 @@ Remove cuts that entry's relays. One audit row per approval and per removal. No 
   previews.
 - **Where a person sees it.** The web shows no step list today (approval modes §2), so a finished turn whose commands
   used the network gets one footer line under its reply, from the step records: "Network: pypi.org ↓ 3.1 MB ·
-  10.0.0.11:5432 refused" (**[E1 plan (h)]** deferred until H6 or the floor). The model sees that line at the end of the
-  command's result (**[E1 plan]** always, as its last line, "Network: no connections." when there were none). Log: one line per
+  10.0.0.11:5432 refused" (**[E1 plan (h)]** deferred until H6 or the floor). The model sees that line in the
+  command's result (**[E1 plan]** always, right after its exit line, "Network: no connections." when there were none). Log: one line per
   workspace, host, port and verdict per command, with a count and bytes each way; never a path, header or content
   (**[E1 plan (g)]**; a name that carries a known secret is never written, not even here).
 - **The prompt head** (`PlatformPrompt.cs:153-155`; now `:160-163`): one change, folded with the other pending head sentences (one

@@ -709,6 +709,46 @@ the container after five idle minutes. There is no network inside a workspace ye
 do not work; that arrives with admin-granted capabilities. Sharing a file out of a workspace (the `share_file` tool's
 export) runs inside the workspace container and follows no links.
 
+**A person's own workspace has `sudo`.** Its commands still run as the user `agent` (uid 10001) with no capability,
+but `sudo` works without a password, so the agent can `sudo apt install`, edit `/etc` or run a service. Shared rooms'
+workspaces and scheduled checks' scratch workspaces have no `sudo`: their root filesystem is read-only, every capability
+is dropped and no process in them can gain privileges. Root in a person's workspace holds seven capabilities (owning,
+reading and writing any file, changing users, and signalling processes) and nothing more. It still cannot make a user
+namespace or a mount, add a network interface or address (there is none but loopback, so unsetting a proxy setting
+reaches nothing), raise its own memory or process limit, or write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv`
+(read-only copies of fixed files: Podman's own are writable files on the sandbox account's shared runtime tmpfs, which root
+could fill for every workspace). A dev server may listen on any port, 80 included.
+
+- **Container root is the sandbox account on the host.** A break out of the container runtime (runc, conmon, the kernel)
+  from a person's workspace would land as `meshstead-sandbox`, which owns every workspace's volume and the Podman socket.
+  As uid 10001 it would have landed on an unprivileged sub-uid. Keep Podman, runc and the kernel patched. This is accepted
+  for a single-owner install; separating container root from the sandbox account is planned before a public release.
+- **The programs the sandbox runs inside a person's workspace are the agent's to replace** (with `sudo`, any of them): the
+  command timeout, the kill of what is left of a command, the file listings, the undo check of whether a turn changed files,
+  and the download zip. There they are cooperative, and what holds the agent is the container's limits and its removal: a
+  turn's undo may say nothing changed when it did, and a download is what the agent's tools made. This is acceptable only
+  because the workspace has one person; a shared room's workspace has no `sudo` and no writable root.
+- **Only `/workspace` is kept.** What `sudo` changes outside it (installed packages, `/etc`) lasts while the container
+  exists: removing the container (deleting the workspace, an undo, a new runtime image, a change to the sandbox's
+  container settings) discards it. Prefer installs under `/workspace`.
+- **Files root makes in `/workspace`** belong to root and may be setuid; a `podman volume export` backup holds them as
+  they are. Extract such a backup without restoring owners (`tar --no-same-owner`).
+
+**Memory:** each workspace container may use up to 2 GB (`Sandbox:MemoryMb`, a ceiling, not a reservation), 2 CPUs and
+1024 processes, with a 512 MB `/tmp`; checkpoint helpers keep 1 GB and 256 processes. Nothing limits how many workspaces
+run at once (one per person per agent). On a 28 GB host, after Postgres, the core, the sandbox service and the system, about
+20 GB is left for workspaces: ten at 2 GB. So that an overrun is stopped inside the sandbox account and never reaches
+Postgres, cap the account's total with a drop-in for its user manager (`sudo systemctl edit user@<uid>.service`):
+
+```ini
+[Service]
+MemoryMax=20G
+MemorySwapMax=0
+```
+
+then check that it took with `systemctl show user@<uid>.service -p MemoryMax` (the workspaces' cgroups sit under that
+unit, so its limit bounds them all).
+
 Every workspace and helper container runs under Meshstead's own seccomp profile, which ships with the sandbox: no user
 namespaces, no kernel keyring, no `bpf`, `userfaultfd`, perf events or mount calls. The service writes it into the
 Podman socket's folder as `seccomp-<hash>.json` when it starts; there is nothing to install. Tools that sandbox

@@ -595,10 +595,12 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
         host.NetworkMode.ShouldBe("none");
         host.Privileged.ShouldBeFalse();
         host.ReadonlyRootfs.ShouldBeTrue();
-        host.SecurityOpt.ShouldContain(o => o.StartsWith("no-new-privileges", StringComparison.Ordinal));
-        host.Memory.ShouldBe(settings.MemoryMb * 1024L * 1024);
-        host.MemorySwap.ShouldBe(settings.MemoryMb * 1024L * 1024);
-        host.PidsLimit.ShouldBe(settings.PidsLimit);
+        // Exactly no-new-privileges and the profile, and its own limits (today's 1 GB and 256), not a workspace's.
+        host.SecurityOpt.ShouldBe(["no-new-privileges", _runner.Seal.Profile.SecurityOption]);
+        host.Memory.ShouldBe(1024L * 1024 * 1024);
+        host.MemorySwap.ShouldBe(1024L * 1024 * 1024);
+        host.PidsLimit.ShouldBe(256);
+        settings.MemoryMb.ShouldBeGreaterThan(1024, "control: a workspace's limit is not the helper's");
         host.NanoCPUs.ShouldBe(_runner.Seal.CpuLimit ? (long)(settings.Cpus * 1_000_000_000) : 0);
         inspect.Config.User.ShouldBe("0:0");
         inspect.Config.StopSignal.ShouldBeOneOf("SIGKILL", "KILL", "9");

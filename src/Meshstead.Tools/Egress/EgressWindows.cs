@@ -26,9 +26,6 @@ namespace Meshstead.Tools;
 /// </summary>
 public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKnownSecrets>? secrets = null, ILogger<EgressWindows>? logger = null, TimeProvider? time = null)
 {
-    /// <summary>What the log writes in place of a name that carries a key.</summary>
-    public const string HiddenHost = "(a name carrying a key)";
-
     private static readonly FrozenSet<(string Host, int Port)> NoInternalDestinations = FrozenSet<(string Host, int Port)>.Empty;
     private static readonly TimeSpan LogEvery = TimeSpan.FromMinutes(1);
 
@@ -340,8 +337,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     {
         foreach (var row in record.Rows)
         {
-            // Hidden on the verdict, not only on a missing host: a row built wrong still never prints a name that carries a key.
-            var host = row.Verdict.Refused == EgressRefusal.CarriesKey || row.Host is null ? HiddenHost : row.Host;
+            var host = row.HostHidden ? EgressRow.HiddenHost : row.Host;
             _log.LogInformation("Egress {Workspace} {Host}:{Port} {Verdict} x{Count} up {Up} down {Down}",
                 key, host, row.Port, row.Verdict.Refused?.ToString() ?? "OK", row.Count, row.Up, row.Down);
         }
@@ -544,4 +540,14 @@ public sealed record EgressRecord(int Allowed, int Refused, long Up, long Down, 
 /// <see cref="EgressEnd.SwitchedOff"/>). <see cref="Host"/> is in lower case, and null exactly when the verdict is
 /// <see cref="EgressRefusal.CarriesKey"/>: that host is never kept.
 /// </summary>
-public sealed record EgressRow(string? Host, int Port, EgressAnswer Verdict, int Count, long Up, long Down, EgressEnd? Cut);
+public sealed record EgressRow(string? Host, int Port, EgressAnswer Verdict, int Count, long Up, long Down, EgressEnd? Cut)
+{
+    /// <summary>What the log and the Network line write in place of a name that carries a key.</summary>
+    public const string HiddenHost = "(a name carrying a key)";
+
+    /// <summary>
+    /// Whether the host must not be written (<see cref="HiddenHost"/> instead): on the verdict, not only on a missing host, so a row built
+    /// wrong still never prints a name that carries a key. The one rule for the log and the Network line.
+    /// </summary>
+    public bool HostHidden => Verdict.Refused == EgressRefusal.CarriesKey || Host is null;
+}

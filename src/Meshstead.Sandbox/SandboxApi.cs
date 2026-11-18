@@ -120,8 +120,9 @@ static class SandboxApi
         if (request.Checkpoint is not null && WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoCheckpoint);
 
         // The request's whole budget, the command's own limit within it, and the request's own abort token: a request the
-        // core gives up on stops its command.
-        var spec = new RunSpec(key, ["bash", "-lc", request.Command], request.Stdin,
+        // core gives up on stops its command. No startup files: Debian's /etc/profile resets PATH for every user but root,
+        // which drops the image's /workspace tool folders, and a profile in /workspace would be the agent's own code.
+        var spec = new RunSpec(key, ["bash", "--noprofile", "--norc", "-c", request.Command], request.Stdin,
             TimeSpan.FromSeconds(request.TimeoutSeconds), SandboxLimits.MaxOutputBytes, request.Checkpoint,
             request.CommandSeconds is { } limit ? TimeSpan.FromSeconds(limit) : null);
         RunResult result;
