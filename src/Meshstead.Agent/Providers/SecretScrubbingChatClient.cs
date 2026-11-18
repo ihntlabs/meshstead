@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Meshstead.Secrets;
+using Meshstead.Turns;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
@@ -9,10 +10,12 @@ namespace Meshstead.Providers;
 /// <summary>
 /// The one place a prompt is checked before it leaves for a provider: before every call, the held secrets are listed
 /// (<see cref="IKnownSecrets"/>, all sources, now), and the inner client is handed a copy of the messages with every one of
-/// <see cref="SecretForms.ContentMinLength"/> characters or more taken out, in every spelling, of each text, each tool result and each
+/// them taken out, in every spelling, of each text, each tool result and each
 /// call's arguments (<see cref="SecretForms.ScrubContent"/>). So nothing stored before a secret was saved, a pasted key, a summary or
 /// an old result, reaches a model holding it. The messages given are not changed. When the secrets can't be listed, no call is made:
-/// it fails with <see cref="SecretForms.PromptNotChecked"/>, the rule a call's arguments follow (<see cref="SecretForms.NotChecked"/>).
+/// it fails with <see cref="SecretForms.PromptNotChecked"/>, the rule a call's arguments follow (<see cref="SecretForms.NotChecked"/>),
+/// as a transient fault (the turn tries again) when the database blipped (<see cref="DatabaseFaults"/>). Each source's secrets count
+/// from its own floor (<see cref="IKnownSecrets.ContentFloor"/>); a secret a source can't open is skipped by the source.
 /// The log says how many were taken out, and a listing error's type: never a value.
 /// </summary>
 public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKnownSecrets> secrets, ILogger logger) : DelegatingChatClient(inner)
@@ -35,16 +38,22 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
 
     private async Task<List<ChatMessage>> ScrubbedAsync(IEnumerable<ChatMessage> messages, CancellationToken ct)
     {
-        var held = new List<string>();
+        HeldSecrets held;
         try
         {
-            foreach (var source in secrets) held.AddRange(await source.ListAsync(ct));
+            var listed = new List<string>();
+            foreach (var source in secrets) listed.AddRange(source.ForContent(await source.ListAsync(ct)));
+            // Prepared once for the whole prompt: every message is searched for every spelling in one pass.
+            held = HeldSecrets.Of(listed);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning("The held secrets could not be listed ({Error}); the prompt was not sent", e.GetType().Name);
+            // A database blip is the turn's to retry (its retry delays, then it fails); anything else fails it now. Either way nothing is sent.
+            var transient = DatabaseFaults.IsTransient(e);
+            logger.LogWarning("The held secrets could not be listed ({Error}, {Kind}); the prompt was not sent", e.GetType().Name,
+                transient ? "transient" : "not transient");
             // Built anew, with no inner exception: nothing a source threw travels on.
-            throw new ProviderException(SecretForms.PromptNotChecked, ErrorDecision.Fail, null);
+            throw new ProviderException(SecretForms.PromptNotChecked, transient ? ErrorDecision.Retry : ErrorDecision.Fail, null);
         }
 
         var removed = 0;
@@ -62,7 +71,7 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
     }
 
     /// <summary><paramref name="content"/> as it is when it holds none of <paramref name="held"/>; else a copy without them.</summary>
-    private static AIContent Scrubbed(AIContent content, IReadOnlyList<string> held, ref int removed)
+    private AIContent Scrubbed(AIContent content, HeldSecrets held, ref int removed)
     {
         int n;
         switch (content)
@@ -72,6 +81,11 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
                 if (n == 0) return content;
                 removed += n;
                 return new TextContent(scrubbedText) { AdditionalProperties = text.AdditionalProperties };
+            case TextReasoningContent reasoning:
+                var scrubbedReasoning = SecretForms.ScrubContent(reasoning.Text ?? "", held, out n);
+                if (n == 0) return content;
+                removed += n;
+                return new TextReasoningContent(scrubbedReasoning);
             case FunctionResultContent result when result.Result is not null:
                 var given = result.Result as string ?? JsonSerializer.Serialize(result.Result, AIJsonUtilities.DefaultOptions);
                 var scrubbedResult = SecretForms.ScrubContent(given, held, out n);
@@ -80,12 +94,14 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
                 return new FunctionResultContent(result.CallId, scrubbedResult);
             case FunctionCallContent call when call.Arguments is { Count: > 0 }:
                 var json = JsonSerializer.Serialize(call.Arguments, AIJsonUtilities.DefaultOptions);
-                var scrubbedJson = SecretForms.Scrub(json, [.. held.Where(s => s.Length >= SecretForms.ContentMinLength)]);
+                var scrubbedJson = SecretForms.ScrubPrepared(json, held);
                 if (ReferenceEquals(scrubbedJson, json) || scrubbedJson == json) return content;
                 removed++;
                 return new FunctionCallContent(call.CallId, call.Name,
                     JsonSerializer.Deserialize<Dictionary<string, object?>>(scrubbedJson, AIJsonUtilities.DefaultOptions));
             default:
+                // The prompt builder makes none other today; one that appears is passed on as it is, and said.
+                logger.LogDebug("A prompt part of type {Type} was sent unchecked", content.GetType().Name);
                 return content;
         }
     }

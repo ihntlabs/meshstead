@@ -29,11 +29,16 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     /// <summary>A Home Assistant token the install holds. 42 characters, so its base64 ends on a whole group.</summary>
     private const string Token = "ztk-PLAIN-held-token-7Qf2Lm9XaB4cD8eG1hJ5K";
 
+    private const string WatchedHost = "status.example";
+
     /// <summary>A key nobody saved, shaped like a GitHub token.</summary>
     private const string FreshKey = "gh" + "p_Zq9Xw8Vu7Ts6Rq5Po4Nm3Lk2Jh1Gf0Ed9Cb8A";
 
     /// <summary>A token saved during a turn, by no other spec: no list made before it was saved can hold it.</summary>
     private const string SavedMidTurn = "ztk-PLAIN-saved-mid-turn-Kd8Lm2Np4Qr6St9Vw";
+
+    /// <summary>An app password: sixteen lower-case letters, as a mail provider makes one.</summary>
+    private const string AppPassword = "qwhzkfmprtxvbnly";
 
     private const string Removed = SecretForms.Removed;
 
@@ -71,16 +76,13 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// Each row is a spelling of the held token a command prints: the answer is stored and shown with the marker in its place. A
-    /// spelling that is the token only once %-decoded cannot be cut out where it stands, so the whole answer is the marker.
+    /// spelling that is the token only once %-decoded cannot be cut out where it stands, so the whole answer is the marker. (Every other
+    /// spelling and view is a row of <c>SecretFormsTests</c>; these two show the rule end to end.)
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
         | spelling                    | shown          |
         | as it is                    | value: marker. |
-        | hex                         | value: marker. |
-        | upper-case hex              | value: marker. |
-        | base64                      | value: marker. |
-        | base64url                   | value: marker. |
         | every byte percent-encoded  | marker         |
         """)]
     public async Task a_held_secret_a_command_prints_in_any_spelling_is_neither_kept_nor_shown(string spelling, string shown)
@@ -168,24 +170,94 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         NoPromptHoldsAnyPartOf(Token);
     }
 
-    /// <summary>A tool that fails with a held secret in its message answers without it: a failure's message is cleaned as an answer is.</summary>
+    /// <summary>
+    /// A tool that fails with a held secret in its message answers without it, and logs without it: a failure's message is cleaned as an
+    /// answer is, before it is cut at 2,048 characters (the token lies across that cut) and before it is logged.
+    /// </summary>
     [BobcatSpec]
-    public async Task a_tool_that_fails_with_a_held_secret_in_its_message_answers_without_it()
+    public async Task a_tool_that_fails_with_a_held_secret_in_its_message_answers_and_logs_without_it()
     {
         // Given a Home Assistant connection in the install, which holds the token
         await AConnectionHoldsTheToken();
-        // And a private chat whose agent will call a tool that fails, saying the token
-        await TheAgentWillCallAToolThatFailsSaying($"the service refused {Token}");
+        // And a private chat whose agent will call a tool that fails with a long message, the token across its 2,048th character
+        await TheAgentWillCallAToolThatFailsSaying(new string('x', 2_020) + $" refused {Token}");
 
         // When the admin asks the agent in their private chat
         await TheAdminAsks("Try it.");
 
-        // Then the failure is stored, and shown to the model, with the marker in the token's place
-        await TheStoredAnswerIs($"Failed: the service refused {Removed}");
-        TheNextPromptShows($"the service refused {Removed}");
+        // Then the failure is stored, and shown to the model, with the marker in the token's place and no part of it
+        await TheStoredAnswerIs($"Failed: {new string('x', 2_020)} refused {Removed}");
         NoPromptHoldsAnyPartOf(Token);
+        // And the token is in no table or log entry of the install
+        await ItIsNowhereInTheInstall(Token);
     }
 
+    /// <summary>
+    /// A connection's secret is taken out of answers from eight characters (an app password is sixteen): only a provider's placeholder
+    /// keys count from twenty.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_sixteen_character_connection_secret_is_taken_out_of_an_answer()
+    {
+        // Given a connection in the install that holds an app password of sixteen characters
+        await SaveAConnectionHolding(AppPassword);
+        // And a private chat whose agent will run a command that prints it
+        await TheAgentWillRunACommandThatPrints($"IMAP_PASSWORD={AppPassword}");
+
+        // When the admin asks the agent in their private chat
+        await TheAdminAsks("Show me the value.");
+
+        // Then the answer is stored, and shown to the model, with the marker in its place
+        await TheStoredAnswerEndsWith($"IMAP_PASSWORD={Removed}");
+        NoPromptHoldsAnyPartOf(AppPassword);
+    }
+
+    /// <summary>
+    /// An answer longer than what is kept is scanned only to a margin past it; a held secret across the end of that scan is scanned in part,
+    /// so the margin's clean end goes too. Masking earlier text (a private key) shrinks what comes before, so without that the part would
+    /// fall inside what is kept.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_held_secret_across_the_end_of_the_scan_leaves_no_part_in_the_kept_answer()
+    {
+        // Given a Home Assistant connection in the install, which holds the token
+        await AConnectionHoldsTheToken();
+        // And answers kept to 10,000 characters and cut at 4,000
+        AnswersAreKeptTo(10_000);
+        AnswersAreCutAt(4_000);
+        // And a private chat whose agent will run a command that prints a private key, then the token over and over across the scan's end
+        var pem = "-----BEGIN RSA PRIVATE KEY-----\n" + string.Concat(Enumerable.Repeat(new string('Q', 63) + "\n", 94)) + "-----END RSA PRIVATE KEY-----\n";
+        await TheAgentWillRunACommandThatPrints(pem + new string('a', 13_000 - pem.Length) + string.Concat(Enumerable.Repeat(Token + " ", 60))
+            + new string('b', 2_000));
+
+        // When the admin asks the agent in their private chat
+        await TheAdminAsks("Show me the log.");
+
+        // Then the kept answer holds no part of the token, and the answer the model reads says it was cut
+        await TheKeptAnswerHoldsNoPartOf(Token);
+        TheNextPromptShowsAnAnswerCutAt("4,000");
+    }
+
+    // ---------------------------------------------------------------- A job's check
+
+    /// <summary>
+    /// A job's check output is cleaned as a tool's answer is, before it is hashed, kept or posted: a watched page that shows a held
+    /// token, a bearer header and a key of a well-known kind is posted to the owner with the marker for each.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_jobs_check_output_is_posted_without_held_secrets_or_key_shapes()
+    {
+        // Given a Home Assistant connection in the install, which holds the token
+        await AConnectionHoldsTheToken();
+        // And a job with no instruction that watches a page showing the token, a bearer header and a key nobody saved
+        await AJobWithNoInstructionWatchesAPageShowing($"Status: degraded. Debug: {Token} Authorization: Bearer abc123def456ghi789 and {FreshKey}");
+
+        // When the job's time comes
+        await TheJobsTimeComes();
+
+        // Then its output is posted with the marker for each, and none of the values
+        await TheJobsOutputPostIs($"Status: degraded. Debug: {Removed} Authorization: Bearer {Removed} and {Removed}");
+    }
     // ---------------------------------------------------------------- Prompts
 
     /// <summary>
@@ -268,6 +340,28 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheTurnFailedWith(SecretForms.PromptNotChecked);
     }
 
+    /// <summary>
+    /// A database blip while the secrets are listed for a prompt is tried again, as a provider's blip is: the step is retried (not failed),
+    /// and no prompt was sent.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_prompt_whose_secrets_cannot_be_listed_for_a_moment_is_tried_again()
+    {
+        // Given a private chat whose agent would answer, a retry an hour off, and secrets that can't be listed while the database blips
+        await APrivateChat();
+        TheAgentWillAnswerPlainly();
+        F.Host.Services.GetRequiredService<Meshstead.Turns.TurnSettings>().RetryDelays = [TimeSpan.FromHours(1)];
+        F.Secrets.Fails = true;
+        F.Secrets.Transient = true;
+
+        // When the admin asks the agent in their private chat
+        await TheAdminAsks("Hello?");
+
+        // Then the step is to be tried again, for the reason that says why, the turn has not failed, and the model was never called
+        await TheStepIsRetriedFor(SecretForms.PromptNotChecked);
+        ThenNone("model calls", F.Model.Calls.Select(c => string.Join(" | ", c.Everything())));
+    }
+
     // ---------------------------------------------------------------- Steps
 
     [Given("a Home Assistant connection in the install, which holds the token")]
@@ -332,6 +426,31 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             new FakeStep(Calls: [new FakeCall("c1", "terminal", """{"command":"check"}""")]),
             new FakeStep(Calls: [new FakeCall("c2", "terminal", """{"command":"connect"}""")]),
             new FakeStep("done"));
+    }
+
+    [Given("answers kept to {chars} characters")]
+    public void AnswersAreKeptTo(int chars) => F.Host.Services.GetRequiredService<ToolSettings>().MaxArtifactChars = chars;
+
+    [Given("a job with no instruction that watches a page showing {body}")]
+    public async Task AJobWithNoInstructionWatchesAPageShowing(string body)
+    {
+        var world = await F.SkillWorldAsync(provider: "fake");
+        F.WebFetch.Resolver.Answer(WatchedHost, "93.184.216.34");
+        F.WebFetch.Web.Page(WatchedHost, "/status", "text/plain", body);
+        var job = JobTestData.Weekly(world, "Status page", "");
+        job.Instruction = null;
+        job.Schedule = new Meshstead.Jobs.JobSchedule("*/10 * * * *", null);
+        job.Check = new Meshstead.Jobs.JobCheck([$"http://{WatchedHost}/status"], null);
+        await F.InsertJobsAsync(job);
+    }
+
+    /// <summary>The minute's tick just after the job is due, under the host's clock (the schedule itself is paused in tests).</summary>
+    [When("the job's time comes")]
+    public async Task TheJobsTimeComes()
+    {
+        var at = JobTestData.MondayAt8NewYork.AddSeconds(5);
+        F.ClockAt(at);
+        await WhenReceived(new Meshstead.Jobs.JobsTick(at));
     }
 
     [Given("answers cut at {cap} characters")]
@@ -429,6 +548,32 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         Claim(kept.Count == 1, $"{kept.Count} answers were kept as artifacts");
         if (kept.Count == 1) ClaimEqual("markers in the kept answer", Count(kept[0], Removed), copies);
         ThenNone("parts of the value in a kept answer", kept.SelectMany(k => PartsOf(value, k)).Distinct());
+    }
+
+    [Then("the job's output is posted as {text}")]
+    public async Task TheJobsOutputPostIs(string text)
+    {
+        await using var q = F.Query();
+        var posts = (await q.Query<MessageRecord>().Where(m => m.AuthorKind == AuthorKind.Job).ToListAsync())
+            .Where(m => m.Job?.Part == JobPart.Output).Select(m => m.Text);
+        ThenExactly("output posts", posts, text);
+    }
+
+    [Then("the kept answer holds no part of {value}")]
+    public async Task TheKeptAnswerHoldsNoPartOf(string value)
+    {
+        await using var q = F.Query();
+        var kept = (await q.Query<Artifact>().Where(a => a.Kind == Artifact.ToolResult).ToListAsync()).Select(a => a.Text).ToList();
+        Claim(kept.Count == 1, $"{kept.Count} answers were kept as artifacts");
+        ThenNone("parts of the value in a kept answer", kept.SelectMany(k => PartsOf(value, k)).Distinct());
+    }
+
+    [Then("the step is retried for {reason}")]
+    public async Task TheStepIsRetriedFor(string reason)
+    {
+        var events = await F.ThreadEventsAsync(_people.PJThread);
+        ThenExactly("step retries", events.OfType<TurnStepRetried>().Select(e => e.Reason), reason);
+        ThenNone("turn failures", events.OfType<TurnFailed>().Select(e => e.Reason));
     }
 
     [Then("the turn failed with {reason}")]

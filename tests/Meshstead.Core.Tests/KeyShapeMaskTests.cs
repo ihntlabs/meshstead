@@ -72,8 +72,25 @@ public class KeyShapeMaskTests
         { "SQL Server", "Server=db;Database=x;User Id=sa;Password=Pa55w0rd!;", $"Server=db;Database=x;User Id=sa;Password={Removed};" },
         { "libpq", "psql \"host=db user=app password=s3cretpw dbname=x\"", $"psql \"host=db user=app password={Removed} dbname=x\"" },
         { "password before its host", "Password=s3cretpw;Host=db", $"Password={Removed};Host=db" },
+        // Credential fields, .env lines and the rest of review 1's keys.
+        { "OAuth token response", "{\"access_token\":\"ya29.a0AfH6SMBx3kLzEXAMPLE0123456789abcdef\",\"refresh_token\":\"1//0gLxEXAMPLEtokenvalue0123456789\"}",
+            $"{{\"access_token\":\"{Removed}\",\"refresh_token\":\"{Removed}\"}}" },
+        { "AWS credentials file", "aws_access_key_id = AK" + "IAIOSFODNN7EXAMPLE\naws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            $"aws_access_key_id = {Removed}\naws_secret_access_key = {Removed}" },
+        { "env file", "SERVICE_API_KEY=abc123def456ghi789jkl012mno345\nexport DB_PASSWORD='s3cret-Passw0rd'", $"SERVICE_API_KEY={Removed}\nexport DB_PASSWORD='{Removed}'" },
+        { "python password", "password = \"hunter2-Secret\"", $"password = \"{Removed}\"" },
+        { "quoted ADO password", "Server=db;User Id=sa;Password=\"p@ss;w0rd!x\";", $"Server=db;User Id=sa;Password=\"{Removed}\";" },
+        { "escaped JSON header", "{\"headers\":\"{\\\"Authorization\\\":\\\"Bearer abc123def456ghi789\\\"}\"}",
+            $"{{\"headers\":\"{{\\\"Authorization\\\":\\\"Bearer {Removed}\\\"}}\"}}" },
+        { "short URL password", "jdbc:mysql://db:3306/app?user=app&password=hunter2", $"jdbc:mysql://db:3306/app?user=app&password={Removed}" },
+        { "SSH2 key", "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----\nAAAAB3NzaC1yc2EAAAADAQABAAABAQCxyz0123456789\n---- END SSH2 ENCRYPTED PRIVATE KEY ----", Removed },
+        { "docker auth", "{\"auths\":{\"ghcr.io\":{\"auth\":\"dXNlcjpnaHBfZmFrZXRva2VudmFsdWU=\"}}}", $"{{\"auths\":{{\"ghcr.io\":{{\"auth\":\"{Removed}\"}}}}}}" },
+        { "Azure account key", "AccountName=acct;AccountKey=Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFiY2RlZg==;EndpointSuffix=core.windows.net",
+            $"AccountName=acct;AccountKey={Removed};EndpointSuffix=core.windows.net" },
+        { "AWS temporary key", "AS" + "IAIOSFODNN7EXAMPLE", Removed },
+        { "Telegram bot token", "bot 123456789:AAH" + "dQwlZ9k8vP3xR2mN7bT5yU1cE4fG6hJ0kL", $"bot {Removed}" },
         // Query and fragment parameters that name a credential.
-        { "OAuth code", "https://x.example/cb?code=abcdef123456&state=xyz", $"https://x.example/cb?code={Removed}&state=xyz" },
+        { "OAuth code", "https://x.example/cb?code=4%2F0AfJohXabcdef123456&state=xyz", $"https://x.example/cb?code={Removed}&state=xyz" },
         { "access token in a fragment", "https://x.example/#access_token=abcdef123456&expires_in=3600", $"https://x.example/#access_token={Removed}&expires_in=3600" },
         { "signed URL, upper case", "https://s3.example/o?X-Amz-Signature=0123456789abcdef", $"https://s3.example/o?X-Amz-Signature={Removed}" },
     };
@@ -105,7 +122,27 @@ public class KeyShapeMaskTests
         { "short query values", "https://x.example/?code=200&key=a1&token=" },
         { "a certificate", "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUJ\n-----END CERTIFICATE-----\n-----BEGIN PUBLIC KEY-----\nMFkwEw\n-----END PUBLIC KEY-----" },
         { "a certificate in base64", Convert.ToBase64String(Encoding.ASCII.GetBytes("-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUJ0123456789\n")) },
-        { "a password with no host", "password=hunter2secret is not a connection string" },
+        { "a connection-string password with no host", "pwd=hunter2secret is not a connection string" },
+        // A review's realistic text (review 1): none is a key.
+        { "docker digest", "nginx@sha256:0d17b565c37bcbd895e9d92315a05c1c3c9a29f762b011a10c54a66cd53c9b31" },
+        { "npm integrity", "\"integrity\": \"sha512-9e8c1Fh2KxPZ9lQx3YqGJ3s8f5b1aC4h6hJ0UuF6wE7Q3RvK1t2L0yW8eZ1nXq3u2Fz5y4Q8r7v6t5s4p3o2n==\"" },
+        { "png data uri", "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==" },
+        { "json token-ish names", "{\"max_tokens\": 4096, \"token_count\": 1234, \"tokenizer\": \"cl100k_base\", \"password_policy\": \"min-length-12\"}" },
+        { "markdown table", "| key | value |\n|---|---|\n| timeout | 30s |\n| retries | 3 |" },
+        { "stack trace", "   at Meshstead.Tools.ExecuteToolHandler.InvokeAsync(ITool tool, ExecuteTool cmd) in /src/Meshstead.Tools/ExecuteToolHandler.cs:line 273" },
+        { "chat links", "https://myteam.slack.com/archives/C01ABCDEF23/p1700000000123456 https://discord.com/channels/123456789012345678/234567890123456789/345678901234567890" },
+        { "s3 url", "https://my-bucket.s3.us-east-1.amazonaws.com/reports/2026/11/summary-final-v2.pdf" },
+        { "python env read", "token = os.environ[\"HA_TOKEN\"]\nheaders = {\"Authorization\": \"Bearer \" + token}" },
+        { "yaml token url", "auth:\n  type: oauth\n  token_url: https://auth.example.com/oauth/token" },
+        { "slovak locale path", "https://www.example.com/sk-SK-podpora-nastavenie-uctu-a-fakturacia" },
+        { "event session link", "https://conf.example/talks?session=2024-spring-conference" },
+        { "prose authorization", "authorization: required-for-all-endpoints" },
+        { "prose basic", "Basic usage: authorization: basic configuration options" },
+        { "jpeg base64", "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/" },
+        { "api docs placeholder", "Pass your key as ?api_key=YOUR_API_KEY in every request." },
+        // The looser rules' values that are not keys: a number, a placeholder, a word, an address, code, a variable.
+        { "env limits", "MAX_TOKENS=100000000\nTOKEN_URL=https://auth.example/token\nGITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}\nSECRET_NAME=REPLACE_ME" },
+        { "field words and code", "password: required\ntoken = getToken(user)\n\"secret\": \"<your-secret>\"\napi_key: ********" },
         // A held secret already taken out: what stands in its place is not masked again.
         { "the marker", $"Authorization: Bearer {Removed} and https://u:{Removed}@x.example/ and Host=db;Password={Removed};Database=x" },
     };
@@ -131,30 +168,40 @@ public class KeyShapeMaskTests
         count.ShouldBe(3);
     }
 
+    [Fact]
+    public void a_key_split_by_ansi_colour_is_masked_in_an_answer()
+    {
+        // grep --color puts escapes inside what it matched: an answer is cleaned without them.
+        var coloured = "gh" + "p_Zq9Xw8Vu7\u001b[01;31mTs6Rq5Po4Nm3Lk2Jh1Gf0Ed9Cb8A\u001b[m done";
+
+        AnswerText.Clean(coloured, HeldSecrets.Of([]), out _, out var masked).ShouldBe($"{Removed} done");
+        masked.ShouldBe(1);
+    }
+
     /// <summary>
-    /// Hostile input of a megabyte, each built to make a backtracking matcher go quadratic on one of the masks: each is masked in
+    /// Hostile input of a megabyte, each kind built to make a backtracking matcher go quadratic on one of the masks: each is masked in
     /// time linear in its length (well under a second here; the limit is loose for a busy machine).
     /// </summary>
-    [Theory]
-    [InlineData("a long sk- body")]
-    [InlineData("sk- glued again and again")]
-    [InlineData("BEGIN lines with no END")]
-    [InlineData("header names with no value")]
-    [InlineData("schemes with no user-info")]
-    [InlineData("connection keys with no password")]
-    [InlineData("query names with no value")]
-    [InlineData("random printable text")]
-    public void a_megabyte_of_hostile_text_is_masked_in_linear_time(string kind)
+    [Fact]
+    public void a_megabyte_of_hostile_text_is_masked_in_linear_time()
     {
-        var text = Hostile(kind, 1_000_000);
         KeyShapes.Mask("warm", out _);
-
-        var clock = Stopwatch.StartNew();
-        KeyShapes.Mask(text, out _);
-        clock.Stop();
-
-        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5), $"{kind}: {clock.ElapsedMilliseconds} ms");
+        foreach (var kind in HostileKinds)
+        {
+            var text = Hostile(kind, 1_000_000);
+            var clock = Stopwatch.StartNew();
+            KeyShapes.Mask(text, out _);
+            clock.Stop();
+            clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5), $"{kind}: {clock.ElapsedMilliseconds} ms");
+        }
     }
+
+    internal static readonly string[] HostileKinds =
+    [
+        "a long sk- body", "sk- glued again and again", "BEGIN lines with no END", "header names with no value", "schemes with no user-info",
+        "connection keys with no password", "query names with no value", "field names with no value", "env names with no value",
+        "random printable text",
+    ];
 
     internal static string Hostile(string kind, int length)
     {
@@ -168,6 +215,8 @@ public class KeyShapeMaskTests
             "schemes with no user-info" => Repeat("a://b:c"),
             "connection keys with no password" => Repeat("host=db;"),
             "query names with no value" => Repeat("?code=&key=&token="),
+            "field names with no value" => Repeat("\"password\": token= secret: "),
+            "env names with no value" => Repeat("export API_KEY_SECRET_TOKEN="),
             "random printable text" => Random(length),
             _ => throw new ArgumentOutOfRangeException(nameof(kind)),
         };

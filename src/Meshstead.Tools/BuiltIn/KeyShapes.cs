@@ -104,111 +104,210 @@ public static partial class KeyShapes
     /// <paramref name="text"/>, a tool's result, with what is shaped like a key masked: each replaced with
     /// <see cref="SecretForms.Removed"/>, and everything else kept as it is. <paramref name="masked"/> is how many were: a count to
     /// log, never what they were. Masked are a key of a well-known kind (every shape <see cref="LooksLikeAKey"/> knows, and Stripe,
-    /// Slack app, npm and age keys besides), a private key's block (PEM, PGP, PuTTY, or a PEM key in base64), the value of an
-    /// <c>Authorization</c>, <c>Cookie</c> or API-key header, the password in an address's user-info or a connection string, and
-    /// the value of a query parameter that names a key, a token, a password or a signature. Each is anchored on a prefix or a
-    /// name and a length, so a hash, a commit id, a UUID, base64 text or a long id is left alone; nothing is guessed from how random
-    /// a string looks. The text is hostile and may be large: every shape is matched without backtracking, in time linear in its
-    /// length; the caller decides how much of it is worth scanning.
+    /// Slack app, npm, age, AWS temporary, Google OAuth and Telegram bot keys besides), a private key's block (PEM, PGP, SSH2, PuTTY, or
+    /// a PEM key in base64), the value of an <c>Authorization</c>, <c>Cookie</c> or API-key header, the value of a credential field
+    /// (<c>"access_token": …</c>, <c>aws_secret_access_key = …</c>, <c>password: …</c>), of an UPPER_SNAKE environment variable
+    /// whose name says secret, token, password, API key, access key, private key or credential, the password in an address's
+    /// user-info or a connection string, an Azure account key, and the value of a query parameter that names a credential. Each is
+    /// anchored on a prefix or a name and a length, so a hash, a commit id, a UUID, base64 text or a long id is left alone; nothing is
+    /// guessed from how random a string looks. A value is left alone when it is already a marker, a placeholder (YOUR_API_KEY,
+    /// xxxxxxxx, all digits), and, for the looser rules, when it is a plain word, an address, or code (<c>os.environ[…]</c>). The text
+    /// is hostile and may be large: every shape is matched without backtracking, in time linear in its length; the caller decides how
+    /// much of it is worth scanning.
     /// </summary>
     public static string Mask(string text, out int masked)
     {
         ArgumentNullException.ThrowIfNull(text);
         var count = 0;
         foreach (var shape in MaskShapes)
-            text = shape.Replace(text, m =>
+        {
+            var m = shape.Match(text);
+            if (!m.Success) continue;
+            var built = new System.Text.StringBuilder(text.Length);
+            var last = 0;
+            for (; m.Success; m = m.NextMatch())
             {
                 // A base64 blob that opens like "-----BEGIN" is a private key only when it says so; a certificate is left alone.
-                if (m.Groups["pem"].Success && !IsPrivateKey(m.Groups["pem"].Value)) return m.Value;
-                var v = m.Groups["v"];
-                // A value an earlier mask already took out ("Password=[removed: a key]") is not masked again.
-                if (v.Success && v.ValueSpan.StartsWith(Marker, StringComparison.Ordinal)) return m.Value;
+                if (m.Groups["pem"].Success && !IsPrivateKey(m.Groups["pem"].Value)) continue;
+                var v = Value(m);
+                if (v is not null && Spared(v, text)) continue;
                 count++;
-                if (!v.Success) return SecretForms.Removed;
-                var at = v.Index - m.Index;
-                return string.Concat(m.Value.AsSpan(0, at), SecretForms.Removed, m.Value.AsSpan(at + v.Length));
-            });
+                var (from, length) = v is null ? (m.Index, m.Length) : (v.Index, v.Length);
+                built.Append(text, last, from - last).Append(SecretForms.Removed);
+                last = from + length;
+            }
+            built.Append(text, last, text.Length - last);
+            text = built.ToString();
+        }
         masked = count;
         return text;
     }
 
-    // The masks. Where a group "v" matched, only it is replaced: the header's name, the address, the parameter's name stay. Several
-    // regexes, each run over the text as the one before left it, so a match of one (a connection string's line) never hides another
-    // shape inside it. None looks behind or ahead: a boundary is matched as a character, and NonBacktracking keeps each linear.
+    // The masks. Where a value group matched, only it is replaced: the header's name, the address, the parameter's name stay. Three kinds
+    // of value: "v" is masked as it is; "cred" (a looser rule's value) is spared when it is a placeholder, a number, a plain word, an
+    // address or code; "bare" (a value with no prefix or scheme to anchor it) is masked only when it is opaque. Several regexes, each run
+    // over the text as the one before left it, so a match of one (a connection string's line) never hides another shape inside it. None
+    // looks behind or ahead: a boundary is matched as a character, and NonBacktracking keeps each linear.
+
+    private static Group? Value(Match m)
+    {
+        foreach (var name in ValueGroups)
+            if (m.Groups[name] is { Success: true } g) return g;
+        return null;
+    }
+
+    private static readonly string[] ValueGroups = ["v", "cred", "bare"];
+
+    /// <summary>Whether a matched value of <paramref name="text"/> is left alone.</summary>
+    private static bool Spared(Group value, string text)
+    {
+        var v = value.ValueSpan;
+        // A value an earlier mask already took out ("Password=[removed: a key]") is not masked again.
+        if (v.StartsWith(Marker, StringComparison.Ordinal)) return true;
+        if (value.Name == "v") return false;
+        // A placeholder (YOUR_API_KEY, REDACTED, xxxxxxxx, ********) or a number.
+        if (!v.ContainsAnyExcept(PlaceholderUpper) || !v.ContainsAnyExcept(PlaceholderFill) || !v.ContainsAnyExceptInRange('0', '9')) return true;
+        if (value.Name == "bare") return !Opaque(v);
+        // A looser rule's value: a plain word, an address, or code (os.environ["X"], getToken()).
+        var next = value.Index + value.Length < text.Length ? text[value.Index + value.Length] : '\0';
+        return !v.ContainsAnyExceptInRange('a', 'z') || v.Contains("://", StringComparison.Ordinal) || next is '(' or '[';
+    }
+
+    private static readonly System.Buffers.SearchValues<char> PlaceholderUpper = System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZ_");
+    private static readonly System.Buffers.SearchValues<char> PlaceholderFill = System.Buffers.SearchValues.Create("xX*.#-<>");
+
+    /// <summary>
+    /// Whether a value looks made by a machine: it holds a run of sixteen letters and digits that is not all one case of letters, nor
+    /// all digits. A slug (<c>sk-SK-podpora-nastavenie</c>) or a phrase (<c>required-for-all-endpoints</c>) has none; a key has one.
+    /// </summary>
+    private static bool Opaque(ReadOnlySpan<char> value)
+    {
+        var start = 0;
+        for (var i = 0; i <= value.Length; i++)
+        {
+            if (i < value.Length && char.IsAsciiLetterOrDigit(value[i])) continue;
+            var run = value[start..i];
+            if (run.Length >= 16 && run.ContainsAnyExceptInRange('a', 'z') && run.ContainsAnyExceptInRange('A', 'Z') && run.ContainsAnyExceptInRange('0', '9'))
+                return true;
+            start = i + 1;
+        }
+        return false;
+    }
 
     /// <summary>Keys of a well-known kind: a prefix, and a body of a known alphabet and length. Case matters: AKIA is upper-case.</summary>
     private const string KeyTokens =
-        // Only "sk-" must start a word: inside one ("task-", "mask-your-data-…") it is ordinary text.
-        "(?:^|[^A-Za-z0-9])(?<v>sk-[A-Za-z0-9_-]{20,})"
+        // Only "sk-" must start a word: inside one ("task-", "mask-your-data-…") it is ordinary text; and its body must be opaque.
+        "(?:^|[^A-Za-z0-9])(?<bare>sk-[A-Za-z0-9_-]{20,})"
         + "|(?<v>gh[pousr]_[A-Za-z0-9]{36,})"
         + "|(?<v>github_pat_[A-Za-z0-9_]{22,})"
         + "|(?<v>xox[abprs]-[A-Za-z0-9-]{10,})"
         + "|(?<v>xapp-[0-9]+-[A-Za-z0-9-]{10,})"
-        + "|(?<v>AKIA[0-9A-Z]{16})"
+        // AWS: a long-lived access key id, and a temporary one.
+        + "|(?<v>A(?:KIA|SIA)[0-9A-Z]{16})"
         + "|(?<v>AIza[0-9A-Za-z_-]{35})"
+        // Google's OAuth access token.
+        + "|(?<v>ya29\\.[0-9A-Za-z_-]{20,})"
         + "|(?<v>glpat-[A-Za-z0-9_-]{20,})"
         + "|(?<v>hf_[A-Za-z0-9]{30,})"
         // Stripe's secret and restricted keys, live and test.
         + "|(?<v>[rs]k_(?:live|test)_[A-Za-z0-9]{16,})"
         + "|(?<v>npm_[A-Za-z0-9]{36})"
         + "|(?<v>AGE-SECRET-KEY-1[0-9A-Z]{20,})"
+        // A Telegram bot's token: its id, a colon, and "AA" with the rest.
+        + "|(?:^|[^0-9])(?<v>[0-9]{8,10}:AA[A-Za-z0-9_-]{30,})"
         // A JWT (a long-lived access token often is one): two base64url parts that open "{", and its signature.
         + "|(?<v>eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]*)";
 
     /// <summary>
-    /// A private key's block: PEM or PGP from its BEGIN line to its END line, or, cut off before its END, through the base64 that
+    /// A private key's block: PEM, PGP or SSH2 from its BEGIN line to its END line, or, cut off before its END, through the base64 that
     /// follows; a PuTTY key's private lines; a PEM key encoded in base64 (a kubeconfig's <c>client-key-data</c>).
     /// </summary>
     private const string KeyBlocks =
         "-----BEGIN[A-Z ]{0,40}PRIVATE KEY(?:[ ]BLOCK)?-----(?:[\\s\\S]*?-----END[A-Z ]{0,40}PRIVATE KEY(?:[ ]BLOCK)?-----|[A-Za-z0-9+/=\\s:,.-]*)"
+        + "|----[ ]BEGIN[ ]SSH2[ ](?:ENCRYPTED[ ])?PRIVATE[ ]KEY[ ]----(?:[\\s\\S]*?----[ ]END[ ]SSH2[ ](?:ENCRYPTED[ ])?PRIVATE[ ]KEY[ ]----|[A-Za-z0-9+/=\\s:,.\"-]*)"
         + "|Private-Lines:[ \\t]*[0-9]+[ \\t]*\\r?\\n(?<v>(?:[ \\t]*[A-Za-z0-9+/=]{16,}[ \\t]*\\r?\\n?)+)"
         + "|(?<pem>LS0tLS1CRUdJTi[A-Za-z0-9+/=]{60,})";
 
     /// <summary>How <see cref="SecretForms.Removed"/> (and <see cref="SecretForms.Unchecked"/>) start.</summary>
     private const string Marker = "[removed:";
 
+    /// <summary>A quote around a name or a value, JSON-escaped or not (<c>"</c>, <c>'</c>, <c>\"</c>).</summary>
+    private const string Quote = "\\\\?[\"']";
+
     private const string ApiKeyHeaders = "(?:x-api-key|x-goog-api-key|api-key|apikey|x-api-token|x-auth-token|x-access-token)";
-    private const string Credential = "(?<v>[a-z0-9._~+/=-]{8,})";
+    private const string Credential = "(?<cred>[a-z0-9._~+/=-]{8,})";
 
     /// <summary>
-    /// An authorization's value: after a scheme word (kept), eight characters or more; with none, sixteen or more, so a word in prose
-    /// ("authorization: pending") is not one.
+    /// An authorization's value: after a scheme word (kept), eight characters or more; with none, sixteen or more and opaque, so a phrase
+    /// in prose ("authorization: required-for-all-endpoints") is not one.
     /// </summary>
     private const string Authorization =
-        "(?:(?:bearer|basic|token|digest|negotiate|ntlm|bot|apikey|jwt|oauth|sso-key|ssws)[ \\t]+" + Credential + "|(?<v>[a-z0-9._~+/=-]{16,}))";
+        "(?:(?:bearer|basic|token|digest|negotiate|ntlm|bot|apikey|jwt|oauth|sso-key|ssws)[ \\t]+" + Credential + "|(?<bare>[a-z0-9._~+/=-]{16,}))";
 
     /// <summary>
     /// A credential header's value, in a header line, a curl argument or a log (<c>Authorization: Bearer …</c>), or as a quoted name and a
-    /// quoted value (<c>"Authorization": "Bearer …"</c>). A quoted name followed by code (<c>{"x-api-key": key}</c>) is not a value.
-    /// Names are matched ignoring case.
+    /// quoted value (<c>"Authorization": "Bearer …"</c>, JSON-escaped too). A quoted name followed by code (<c>{"x-api-key": key}</c>) is
+    /// not a value. Names are matched ignoring case.
     /// </summary>
     private const string CredentialHeaders =
-        "[\"'](?:proxy-)?authorization[\"'][ \\t]*:[ \\t]*[\"']" + Authorization
+        Quote + "(?:proxy-)?authorization" + Quote + "[ \\t]*:[ \\t]*" + Quote + Authorization
         + "|(?:proxy-)?authorization[ \\t]*:[ \\t]*[\"']?" + Authorization
-        + "|[\"']" + ApiKeyHeaders + "[\"'][ \\t]*:[ \\t]*[\"']" + Credential
+        + "|" + Quote + ApiKeyHeaders + Quote + "[ \\t]*:[ \\t]*" + Quote + Credential
         + "|" + ApiKeyHeaders + "[ \\t]*:[ \\t]*[\"']?" + Credential
-        + "|[\"'](?:set-)?cookie[\"'][ \\t]*:[ \\t]*[\"'](?<v>[^\"'\\r\\n]+)"
+        + "|" + Quote + "(?:set-)?cookie" + Quote + "[ \\t]*:[ \\t]*" + Quote + "(?<v>[^\"'\\\\\\r\\n]+)"
         + "|(?:set-)?cookie[ \\t]*:[ \\t]*(?<v>[a-z0-9!#$%&*+.^_|~-]+=[^\\r\\n\"']*)";
+
+    private const string FieldNames =
+        "(?:access_token|refresh_token|id_token|client_secret|api_key|apikey|secret|secret_key|password|passwd|private_key|auth|auth_token"
+        + "|token|aws_secret_access_key|aws_session_token)";
+
+    /// <summary>
+    /// A credential field's value in JSON, YAML, INI or code: a quoted name and a quoted value (<c>"access_token": "…"</c>,
+    /// <c>"auth": "…"</c>), or a name at a word's start and a value of eight characters or more after <c>=</c> or <c>:</c>
+    /// (<c>aws_secret_access_key = …</c>, <c>password: …</c>). Not a value: one that starts like a placeholder or a variable
+    /// (<c>$</c>, <c>{</c>, <c>&lt;</c>, <c>[</c>). Names are matched ignoring case.
+    /// </summary>
+    private const string FieldCredentials =
+        Quote + FieldNames + Quote + "[ \\t]*[:=][ \\t]*" + Quote + "(?<cred>[^\"'\\\\\\s<$\\[{][^\"'\\\\\\s]{7,})"
+        + "|(?:^|[\\s{,;])" + FieldNames + "[ \\t]*[:=][ \\t]*[\"']?(?<cred>[^\\s\"'$<{\\[(),;][^\\s\"',;()\\[]{7,})";
+
+    /// <summary>An UPPER_SNAKE environment variable whose name says it is a credential, as a <c>.env</c> file or <c>env</c> prints it.</summary>
+    private const string EnvAssignments =
+        "(?:^|[\\s;&|'\"])(?:export[ \\t]+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL)[A-Z0-9_]*"
+        + "=[\"']?(?<cred>[^\\s\"'$<{\\[(][^\\s\"']{7,})";
 
     /// <summary>The password of an address's user-info (<c>postgres://app:…@db</c>), or a bare token there (<c>https://…@github.com</c>).</summary>
     private const string UserInfo =
         "[A-Za-z][A-Za-z0-9+.-]*://(?:[^\\s/?#@:\"'<>]*:(?<v>[^\\s/?#@\"'<>]+)|(?<v>[A-Za-z0-9._~%+-]{16,}))@";
 
-    /// <summary>The value of a query or fragment parameter whose name says it is a credential. Names are matched ignoring case.</summary>
+    private const string QueryValue = "[^&#;\\s\"'<>\\[\\]]";
+
+    /// <summary>
+    /// The value of a query or fragment parameter whose name says it is a credential: a password at any length, an OAuth code from
+    /// sixteen characters, any other credential from eight. Names are matched ignoring case.
+    /// </summary>
     private const string QueryCredentials =
-        "[?&;#](?:access_token|refresh_token|id_token|token|api_key|apikey|client_secret|password|auth|jwt|session|secret|key|code"
-        + "|signature|x-amz-signature|x-goog-signature|sig)=(?<v>[^&#;\\s\"'<>\\[\\]]{8,})";
+        "[?&;#](?:password|passwd|pwd)=(?<v>" + QueryValue + "+)"
+        + "|[?&;#]code=(?<v>" + QueryValue + "{16,})"
+        + "|[?&;#](?:access_token|refresh_token|id_token|token|api_key|apikey|client_secret|auth|jwt|secret|key|signature|x-amz-signature"
+        + "|x-amz-security-token|x-goog-signature|sig)=(?<cred>" + QueryValue + "{8,})";
 
     private const string ConnectionKeys =
         "(?:server|host|data[ ]source|address|addr|user[ ]?id|uid|user|username|database|dbname|initial[ ]catalog|port)";
 
+    /// <summary>A connection string's password value: quoted (any characters but its quote) or not.</summary>
+    private const string ConnectionPassword =
+        "(?:password|pwd)[ \\t]*=[ \\t]*(?:\"(?<v>[^\"\\r\\n]+)\"|'(?<v>[^'\\r\\n]+)'|(?<v>[^;\\s\"'&]+))";
+
     /// <summary>
     /// A connection string's password (<c>Host=db;Password=…</c>, libpq's <c>host=db password=…</c>): only on a line that also names a
-    /// host, a user, a database or a port, before or after it. Names are matched ignoring case.
+    /// host, a user, a database or a port, before or after it; and an Azure storage or service bus account key. Names are matched
+    /// ignoring case.
     /// </summary>
     private const string ConnectionStrings =
-        "(?:^|[\\s;\"'])" + ConnectionKeys + "[ \\t]*=[^\\r\\n]*?[\\s;\"'](?:password|pwd)[ \\t]*=[ \\t]*(?<v>[^;\\s\"'&]+)"
-        + "|(?:^|[\\s;\"'])(?:password|pwd)[ \\t]*=[ \\t]*(?<v>[^;\\s\"'&]+)[^\\r\\n]*?[\\s;\"']" + ConnectionKeys + "[ \\t]*=";
+        "(?:^|[\\s;\"'])" + ConnectionKeys + "[ \\t]*=[^\\r\\n]*?[\\s;\"']" + ConnectionPassword
+        + "|(?:^|[\\s;\"'])" + ConnectionPassword + "[^\\r\\n]*?[\\s;\"']" + ConnectionKeys + "[ \\t]*="
+        + "|(?:^|[\\s;\"'])(?:AccountKey|SharedAccessKey)[ \\t]*=[ \\t]*(?<v>[A-Za-z0-9+/]{20,}={0,2})";
 
     private const RegexOptions Masking = RegexOptions.NonBacktracking | RegexOptions.CultureInvariant;
 
@@ -217,6 +316,8 @@ public static partial class KeyShapes
         new(KeyBlocks, Masking),
         new(KeyTokens, Masking),
         new(CredentialHeaders, Masking | RegexOptions.IgnoreCase),
+        new(FieldCredentials, Masking | RegexOptions.IgnoreCase),
+        new(EnvAssignments, Masking),
         new(UserInfo, Masking),
         // Before the query mask, which would take only the part of "Password=…" its alphabet allows.
         new(ConnectionStrings, Masking | RegexOptions.IgnoreCase),

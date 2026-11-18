@@ -11,10 +11,14 @@ public sealed class TestSecrets : IKnownSecrets
 {
     public volatile bool Fails;
 
+    /// <summary>When set, a failing listing throws what Npgsql throws for a dropped connection (transient), not a plain error.</summary>
+    public volatile bool Transient;
+
     /// <summary>Asked at each listing, when set: whether this one fails (one caller's listing, say, and not another's).</summary>
     public volatile Func<bool>? FailsWhen;
 
     public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) =>
         Fails || FailsWhen?.Invoke() == true
-            ? throw new InvalidOperationException("the secrets store can't be read") : Task.FromResult<IReadOnlyList<string>>([]);
+            ? throw (Transient ? DatabaseBlips.Transient() : new InvalidOperationException("the secrets store can't be read"))
+            : Task.FromResult<IReadOnlyList<string>>([]);
 }

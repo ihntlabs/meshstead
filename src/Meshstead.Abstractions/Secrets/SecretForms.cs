@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 
@@ -36,14 +37,12 @@ public static class SecretForms
     public const string PromptNotChecked = "The conversation couldn't be checked for keys, so it wasn't sent; ask again.";
 
     /// <summary>
-    /// The shortest held secret taken out of what a tool answers and what a model is sent (<see cref="ScrubContent"/>). Longer than
-    /// <see cref="MinLength"/>, so a short placeholder key (a local model's "sk-local", say) cuts no word out of a page or a chat; a
-    /// connection's secret is always longer.
+    /// The shortest provider key taken out of what a tool answers and what a model is sent (the provider directory's
+    /// <see cref="IKnownSecrets.ContentFloor"/>), so a placeholder key (a local model's "sk-local", "lm-studio") cuts no word out of a
+    /// page or a chat. Every other source's secrets are taken out from <see cref="MinLength"/>. Also the length from which a secret is
+    /// found in any case (<see cref="HeldSecrets"/>).
     /// </summary>
     public const int ContentMinLength = 20;
-
-    /// <summary>How many times %-encoding is undone, as <c>KeyShapes.Forms</c> does.</summary>
-    private const int MaxDecodes = 3;
 
     /// <summary>
     /// The secret's encodings besides itself: lower-case hex of its UTF-8 bytes (to be matched ignoring case, so upper-case
@@ -76,18 +75,20 @@ public static class SecretForms
     /// <paramref name="argumentsJson"/> with every held secret in <paramref name="secrets"/> (of <see cref="MinLength"/>
     /// characters or more) taken out of every string in it, keys included: as it is, %-encoded (in part or whole, up to three
     /// times over), as hex, or as base64. Each spelling found is replaced with <see cref="Removed"/>; a string that would still
-    /// hold one once %-decoded is replaced whole. Arguments that hold none are returned exactly as given. When
-    /// <paramref name="secrets"/> is null (they could not be listed) every string is replaced with <see cref="Unchecked"/>.
+    /// hold one in another view (<see cref="HeldSecrets"/>) is replaced whole. Arguments that hold none are returned exactly as given.
+    /// When <paramref name="secrets"/> is null (they could not be listed) every string is replaced with <see cref="Unchecked"/>.
     /// Text that is not JSON is scrubbed as one string.
     /// </summary>
-    public static string Scrub(string argumentsJson, IReadOnlyList<string>? secrets)
+    public static string Scrub(string argumentsJson, IReadOnlyList<string>? secrets) =>
+        ScrubPrepared(argumentsJson, secrets is null ? null : HeldSecrets.Of(secrets));
+
+    /// <summary><see cref="Scrub(string, IReadOnlyList{string})"/>, with the held secrets already prepared (null: they could not be listed).</summary>
+    public static string ScrubPrepared(string argumentsJson, HeldSecrets? held)
     {
         ArgumentNullException.ThrowIfNull(argumentsJson);
-        var held = secrets?.Where(s => s is { Length: >= MinLength }).Distinct(StringComparer.Ordinal)
-            .Select(s => (Secret: s, Encodings: Encodings(s))).ToList();
-        if (held is { Count: 0 }) return argumentsJson;
+        if (held is { IsEmpty: true }) return argumentsJson;
 
-        string Clean(string text) => held is null ? Unchecked : CleanString(text, held);
+        string Clean(string text) => held is null ? Unchecked : held.Clean(text);
 
         try
         {
@@ -115,24 +116,44 @@ public static class SecretForms
     public static string ScrubText(string text, IReadOnlyList<string>? secrets)
     {
         ArgumentNullException.ThrowIfNull(text);
-        if (secrets is null) return Unchecked;
-        var held = secrets.Where(s => s is { Length: >= MinLength }).Distinct(StringComparer.Ordinal)
-            .Select(s => (Secret: s, Encodings: Encodings(s))).ToList();
-        return held.Count == 0 ? text : CleanString(text, held);
+        return secrets is null ? Unchecked : HeldSecrets.Of(secrets).Clean(text);
     }
 
     /// <summary>
-    /// <paramref name="text"/>, a tool's result or a message of a prompt, with every held secret in <paramref name="secrets"/> of
-    /// <see cref="ContentMinLength"/> characters or more taken out in every spelling, as <see cref="ScrubText"/> takes one out;
-    /// <see cref="Unchecked"/> when <paramref name="secrets"/> is null (they could not be listed). <paramref name="removed"/> is how
-    /// many markers that put in: a count to log, never what stood there.
+    /// <paramref name="text"/>, a tool's result or a message of a prompt, with every one of <paramref name="held"/> taken out in every
+    /// spelling, as <see cref="ScrubText"/> takes one out; <see cref="Unchecked"/> when <paramref name="held"/> is null (they could not
+    /// be listed). <paramref name="removed"/> is how many markers that put in: a count to log, never what stood there. Which secrets are
+    /// in <paramref name="held"/> is the caller's: each source's own floor (<see cref="IKnownSecrets.ContentFloor"/>).
     /// </summary>
-    public static string ScrubContent(string text, IReadOnlyList<string>? secrets, out int removed)
+    public static string ScrubContent(string text, HeldSecrets? held, out int removed)
     {
         ArgumentNullException.ThrowIfNull(text);
-        var scrubbed = ScrubText(text, secrets?.Where(s => s is { Length: >= ContentMinLength }).ToList());
+        var scrubbed = held is null ? Unchecked : held.Clean(text);
         removed = scrubbed == text ? 0 : Math.Max(1, Markers(scrubbed) - Markers(text));
         return scrubbed;
+    }
+
+    /// <summary>
+    /// <paramref name="text"/> without ANSI escape sequences (colour, cursor: ESC, '[', parameters, a final character), which can split
+    /// a key in a command's coloured output (<c>grep --color</c>). Text without ESC is returned as given.
+    /// </summary>
+    public static string WithoutAnsi(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (!text.Contains('\u001b')) return text;
+        var builder = new StringBuilder(text.Length);
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\u001b' && i + 1 < text.Length && text[i + 1] == '[')
+            {
+                var j = i + 2;
+                while (j < text.Length && text[j] is >= '0' and <= '?') j++;
+                while (j < text.Length && text[j] is >= ' ' and <= '/') j++;
+                if (j < text.Length) { i = j; continue; }
+            }
+            builder.Append(text[i]);
+        }
+        return builder.ToString();
     }
 
     private static int Markers(string text)
@@ -175,31 +196,84 @@ public static class SecretForms
                 break;
         }
     }
+}
 
-    private static string CleanString(string text, List<(string Secret, List<(string Text, StringComparison Comparison)> Encodings)> held)
+/// <summary>
+/// The secrets held now, each with its spellings (<see cref="SecretForms.Encodings"/>), built once for a listing and used for every text
+/// that listing checks: a prompt's every message, or one answer. A text is searched once for every spelling at the same time
+/// (<see cref="SearchValues{T}"/>); only a text that holds one is rewritten. A spelling found is replaced with
+/// <see cref="SecretForms.Removed"/>. A text that still holds one in another view of it takes the whole text with it: %-decoded (up to
+/// three times), JSON-unescaped (<c>\u002B</c>, <c>\/</c>), HTML-decoded (<c>&amp;#43;</c>), with whitespace removed (base64 or hex
+/// wrapped over lines), or with ANSI colour removed. A secret of <see cref="SecretForms.ContentMinLength"/> characters or more is found in
+/// any case. Out of reach, and so out of scope: gzip, base64 of base64, reversed or interleaved text, a secret split across two answers
+/// or messages, and any encryption; the model never holds a held secret, so it cannot make these itself.
+/// </summary>
+public sealed class HeldSecrets
+{
+    private const int MaxDecodes = 3;
+
+    private readonly List<(string Text, StringComparison Comparison)> _spellings = [];
+    private readonly SearchValues<string>? _exact;
+    private readonly SearchValues<string>? _anyCase;
+
+    private HeldSecrets(IEnumerable<string> secrets)
     {
-        var cleaned = text;
-        foreach (var (secret, encodings) in held)
+        foreach (var secret in secrets.Where(s => s is { Length: >= SecretForms.MinLength }).Distinct(StringComparer.Ordinal))
         {
-            cleaned = cleaned.Replace(secret, Removed, StringComparison.Ordinal);
-            cleaned = cleaned.Replace(Uri.EscapeDataString(secret), Removed, StringComparison.OrdinalIgnoreCase);
-            foreach (var (encoded, comparison) in encodings) cleaned = cleaned.Replace(encoded, Removed, comparison);
+            _spellings.Add((secret, secret.Length >= SecretForms.ContentMinLength ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+            var escaped = Uri.EscapeDataString(secret);
+            if (escaped != secret) _spellings.Add((escaped, StringComparison.OrdinalIgnoreCase));
+            _spellings.AddRange(SecretForms.Encodings(secret));
+            LongestSpelling = Math.Max(LongestSpelling, 3 * Encoding.UTF8.GetByteCount(secret));
         }
-        // Anything still there in some %-decoded form (a secret partly encoded, say) takes the whole string with it.
-        return Holds(cleaned, held) ? Removed : cleaned;
+        var exact = _spellings.Where(s => s.Comparison == StringComparison.Ordinal).Select(s => s.Text).Distinct(StringComparer.Ordinal).ToArray();
+        var anyCase = _spellings.Where(s => s.Comparison != StringComparison.Ordinal).Select(s => s.Text).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        _exact = exact.Length > 0 ? SearchValues.Create(exact, StringComparison.Ordinal) : null;
+        _anyCase = anyCase.Length > 0 ? SearchValues.Create(anyCase, StringComparison.OrdinalIgnoreCase) : null;
     }
 
-    private static bool Holds(string text, List<(string Secret, List<(string Text, StringComparison Comparison)> Encodings)> held)
+    /// <summary>The secrets of <paramref name="secrets"/> of <see cref="SecretForms.MinLength"/> characters or more; shorter ones are not looked for.</summary>
+    public static HeldSecrets Of(IEnumerable<string> secrets)
+    {
+        ArgumentNullException.ThrowIfNull(secrets);
+        return new HeldSecrets(secrets);
+    }
+
+    public bool IsEmpty => _spellings.Count == 0;
+
+    /// <summary>The most characters any spelling of any of them takes (every byte %-encoded): how far a cut must keep clear of.</summary>
+    public int LongestSpelling { get; }
+
+    /// <summary><paramref name="text"/> without any of them, as the type's summary says; as given when it holds none.</summary>
+    public string Clean(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (IsEmpty) return text;
+        if (!AnyIn(text)) return Holds(text) ? SecretForms.Removed : text;
+        var cleaned = text;
+        foreach (var (spelling, comparison) in _spellings) cleaned = cleaned.Replace(spelling, SecretForms.Removed, comparison);
+        return Holds(cleaned) ? SecretForms.Removed : cleaned;
+    }
+
+    private bool AnyIn(ReadOnlySpan<char> text) =>
+        (_exact is not null && text.IndexOfAny(_exact) >= 0) || (_anyCase is not null && text.IndexOfAny(_anyCase) >= 0);
+
+    /// <summary>Whether a view of <paramref name="text"/> other than itself holds one; each view is made only when it could differ.</summary>
+    private bool Holds(string text)
+    {
+        if (AnyIn(text)) return true;
+        if (text.Contains('%') && Decodes(text)) return true;
+        if (text.Contains('\\') && JsonUnescaped(text) is { } unescaped && (AnyIn(unescaped) || Decodes(unescaped))) return true;
+        if (text.Contains('&') && WebUtility.HtmlDecode(text) is { } decoded && decoded != text && AnyIn(decoded)) return true;
+        if (text.Contains('\u001b') && AnyIn(SecretForms.WithoutAnsi(text))) return true;
+        return text.AsSpan().IndexOfAny(" \t\r\n") >= 0 && AnyIn(WithoutWhitespace(text));
+    }
+
+    private bool Decodes(string text)
     {
         var current = text;
-        for (var i = 0; i <= MaxDecodes; i++)
+        for (var i = 0; i < MaxDecodes; i++)
         {
-            foreach (var (secret, encodings) in held)
-            {
-                if (current.Contains(secret, StringComparison.Ordinal)) return true;
-                foreach (var (encoded, comparison) in encodings)
-                    if (current.Contains(encoded, comparison)) return true;
-            }
             string decoded;
             try
             {
@@ -209,9 +283,42 @@ public static class SecretForms
             {
                 return false;
             }
-            if (decoded == current) break;
+            if (decoded == current) return false;
+            if (AnyIn(decoded)) return true;
             current = decoded;
         }
         return false;
     }
+
+    /// <summary>The text with JSON's escapes undone (<c>\uXXXX</c>, <c>\/</c>, <c>\"</c>, <c>\\</c>, <c>\n</c> and the rest); null when it has none.</summary>
+    private static string? JsonUnescaped(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        var changed = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var c = text[i];
+            if (c != '\\' || i + 1 >= text.Length) { builder.Append(c); continue; }
+            var next = text[i + 1];
+            if (next == 'u' && i + 5 < text.Length && ushort.TryParse(text.AsSpan(i + 2, 4), System.Globalization.NumberStyles.AllowHexSpecifier, null, out var code))
+            {
+                builder.Append((char)code);
+                i += 5;
+                changed = true;
+                continue;
+            }
+            char? plain = next switch { '/' => '/', '"' => '"', '\\' => '\\', '\'' => '\'', 'n' => '\n', 'r' => '\r', 't' => '\t', 'b' => '\b', 'f' => '\f', _ => null };
+            if (plain is { } p) { builder.Append(p); i++; changed = true; }
+            else builder.Append(c);
+        }
+        return changed ? builder.ToString() : null;
+    }
+
+    private static string WithoutWhitespace(string text)
+    {
+        var builder = new StringBuilder(text.Length);
+        foreach (var c in text) if (c is not (' ' or '\t' or '\r' or '\n')) builder.Append(c);
+        return builder.ToString();
+    }
+
 }

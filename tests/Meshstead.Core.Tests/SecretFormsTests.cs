@@ -36,7 +36,7 @@ public class SecretFormsTests
             Convert.ToHexString(bytes),
             Convert.ToBase64String(bytes),
             Convert.ToBase64String([0x01, .. bytes]),
-            Convert.ToBase64String([0x01, 0x02, .. bytes]).Replace('+', '-').Replace('/', '_'),
+            Convert.ToBase64String([0x01, 0x02, .. bytes]),
         };
     }
 
@@ -144,11 +144,18 @@ public class SecretFormsTests
     /// <summary>A held secret of twenty characters or more, shaped like no well-known key.</summary>
     private const string Token = "ztk-PLAIN-content-7Qf2Lm9XaB4c";
 
+    /// <summary>A held secret whose base64 holds '+' and '/' at every alignment, so its base64url differs from it ('-' and '_').</summary>
+    private const string Tilde = "zq9~~~>?PLAIN-key-0001-???~~~";
+
+    private static HeldSecrets Held(params string[] secrets) => HeldSecrets.Of(secrets);
+
+    private static string Scrubbed(string text, params string[] secrets) => SecretForms.ScrubContent(text, Held(secrets), out _);
+
     [Theory]
     [MemberData(nameof(ContentSpellings))]
     public void a_held_secret_in_a_result_is_removed_in_each_spelling(string spelling)
     {
-        var scrubbed = SecretForms.ScrubContent($"line one\nthe value is {spelling}.\nline three", [Token], out var removed);
+        var scrubbed = SecretForms.ScrubContent($"line one\nthe value is {spelling}.\nline three", Held(Token), out var removed);
 
         scrubbed.ShouldBe($"line one\nthe value is {SecretForms.Removed}.\nline three");
         removed.ShouldBe(1);
@@ -160,12 +167,56 @@ public class SecretFormsTests
         return new()
         {
             Token,
-            Uri.EscapeDataString(Token),
             Convert.ToHexStringLower(bytes),
             Convert.ToHexString(bytes),
             Convert.ToBase64String(bytes).TrimEnd('='),
-            Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_'),
+            // A secret of twenty characters or more is found in any case.
+            Token.ToUpperInvariant(),
         };
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void base64url_and_base64_of_a_held_secret_are_each_removed_at_each_alignment(int before)
+    {
+        var bytes = Enumerable.Repeat((byte)'{', before).Concat(Encoding.UTF8.GetBytes(Tilde)).ToArray();
+        var b64 = Convert.ToBase64String(bytes);
+        var b64url = b64.Replace('+', '-').Replace('/', '_');
+        b64.ShouldContain("+", customMessage: "the example must tell base64 from base64url");
+        b64.ShouldContain("/", customMessage: "the example must tell base64 from base64url");
+
+        foreach (var spelling in new[] { b64, b64url })
+        {
+            Scrubbed($"value {spelling} end", Tilde).ShouldNotContain(spelling[4..^4]);
+            SecretForms.Scrub(Args(new { v = spelling }), [Tilde]).ShouldContain(SecretForms.Removed, customMessage: "a call's arguments too");
+        }
+    }
+
+    /// <summary>
+    /// Each row: a view of the text a held secret hides in that is not one of its spellings. A hit takes the whole text, as a
+    /// %-decoded one does.
+    /// </summary>
+    public static TheoryData<string, string> HiddenViews()
+    {
+        var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(Token + Token));
+        return new()
+        {
+            { "JSON-escaped", "{\"v\":\"" + string.Concat(Token.Select(c => c == '-' ? "\\u002D" : c.ToString())) + "\"}" },
+            { "base64 wrapped over lines", string.Join("\n", b64.Chunk(20).Select(c => new string(c))) },
+            { "hex wrapped over lines", string.Join("\n  ", Convert.ToHexStringLower(Encoding.UTF8.GetBytes(Token)).Chunk(16).Select(c => new string(c))) },
+            { "HTML entities", string.Concat(Token.Select(c => $"&#{(int)c};")) },
+            { "ANSI colour inside it", Token[..10] + "\u001b[01;31m" + Token[10..] + "\u001b[m" },
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(HiddenViews))]
+    public void a_held_secret_hidden_in_another_view_of_the_text_takes_the_text_with_it(string what, string text)
+    {
+        SecretForms.ScrubContent(text, Held(Token), out var removed).ShouldBe(SecretForms.Removed, what);
+        removed.ShouldBe(1, what);
     }
 
     [Fact]
@@ -174,21 +225,39 @@ public class SecretFormsTests
         var before = string.Concat(Enumerable.Repeat("Dear Jeff, the meeting moved to Thursday. ", 240));
         var after = string.Concat(Enumerable.Repeat("Ünïcode and \"quotes\" & <tags> stay as written. ", 200));
 
-        var scrubbed = SecretForms.ScrubContent(before + Token + after, [Token], out var removed);
+        var scrubbed = SecretForms.ScrubContent(before + Token + after, Held(Token), out var removed);
 
         scrubbed.ShouldBe(before + SecretForms.Removed + after);
         removed.ShouldBe(1);
     }
 
-    [Fact]
-    public void a_short_held_secret_cuts_nothing_from_a_result()
+    /// <summary>Each row: a source's floor, a held secret's length, and whether it is taken out of an answer or a prompt.</summary>
+    [Theory]
+    [InlineData("provider", 19, false)]
+    [InlineData("provider", 20, true)]
+    [InlineData("connection", 7, false)]
+    [InlineData("connection", 8, true)]
+    public void a_held_secret_is_taken_out_of_content_from_its_sources_floor(string source, int length, bool removed)
     {
-        // A local model's placeholder key: under twenty characters, it would cut ordinary words out of a page.
-        const string text = "the word placeholder-key stays";
+        // A provider directory's placeholder keys count from twenty characters; every other source's secrets from eight.
+        IKnownSecrets from = source == "provider" ? new ProviderFloor() : new OtherSource();
+        var secret = string.Concat(Enumerable.Repeat("pq7Z", 5))[..length];
 
-        SecretForms.ScrubContent(text, ["placeholder-key"], out var removed).ShouldBeSameAs(text);
-        removed.ShouldBe(0);
-        SecretForms.Scrub(text, ["placeholder-key"]).ShouldContain(SecretForms.Removed, customMessage: "a call's arguments are still scrubbed of it");
+        var listed = from.ForContent([secret]).ToList();
+        var scrubbed = SecretForms.ScrubContent($"the word {secret} stays", HeldSecrets.Of(listed), out _);
+
+        scrubbed.Contains(secret, StringComparison.Ordinal).ShouldBe(!removed, $"{source}, {length} characters");
+        SecretForms.Scrub(Args(new { v = secret }), [secret]).Contains(SecretForms.Removed, StringComparison.Ordinal)
+            .ShouldBe(length >= SecretForms.MinLength, "a call's arguments are scrubbed from eight, whatever the source");
+    }
+
+    [Fact]
+    public void the_provider_directory_counts_from_twenty_and_every_other_source_from_eight()
+    {
+        IKnownSecrets directory = new Meshstead.Providers.ProviderDirectory(new Dictionary<string, Meshstead.Providers.ProviderSettings>(), null!, null!);
+        directory.ContentFloor.ShouldBe(SecretForms.ContentMinLength);
+        SecretForms.ContentMinLength.ShouldBe(20);
+        ((IKnownSecrets)new OtherSource()).ContentFloor.ShouldBe(SecretForms.MinLength);
     }
 
     [Fact]
@@ -201,9 +270,33 @@ public class SecretFormsTests
     [Fact]
     public void a_result_holding_no_secret_is_returned_as_given_and_counts_none()
     {
-        const string text = "nothing to take out [removed: a key] already";
+        const string text = "nothing to take out [removed: a key] already, and a word list: alpha beta gamma";
 
-        SecretForms.ScrubContent(text, [Token], out var removed).ShouldBeSameAs(text);
+        SecretForms.ScrubContent(text, Held(Token), out var removed).ShouldBeSameAs(text);
         removed.ShouldBe(0);
+    }
+
+    /// <summary>The order of the cleaning: a held secret that holds a key shape is found whole before the mask cuts its key-shaped half.</summary>
+    [Fact]
+    public void a_held_secret_that_holds_a_key_shape_goes_whole()
+    {
+        var pair = "AK" + "IAIOSFODNN7EXAMPLE:wJalrXUtnFEMIK7MDENGbPxRfiCY";
+
+        var clean = AnswerText.Clean($"creds {pair} end", Held(pair), out var removed, out var masked);
+
+        clean.ShouldBe($"creds {SecretForms.Removed} end");
+        clean.ShouldNotContain("wJalrXUtnFEMI");
+        (removed, masked).ShouldBe((1, 0));
+    }
+
+    private sealed class ProviderFloor : IKnownSecrets
+    {
+        public int ContentFloor => SecretForms.ContentMinLength;
+        public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
+    }
+
+    private sealed class OtherSource : IKnownSecrets
+    {
+        public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
     }
 }

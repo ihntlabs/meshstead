@@ -175,7 +175,9 @@ public static class ExecuteToolHandler
         catch (Exception e)
         {
             // Not the tool's own failure (that is handled in InvokeAsync): the lookup, the claim, or the approval check.
-            logger.LogError(e, "Tool call {CallId} ({Tool}) for turn {TurnId} could not be handled", cmd.Call.CallId, name, cmd.TurnId);
+            // The type only: a tool's own code (its approval check) may have thrown it, quoting what it read.
+            logger.LogError("Tool call {CallId} ({Tool}) for turn {TurnId} could not be handled ({Error})", cmd.Call.CallId, name, cmd.TurnId,
+                e.GetType().Name);
             return Reply(cmd, ToolOutcome.Failed, $"{name} could not be run: something went wrong before it started.", room);
         }
         finally
@@ -202,8 +204,8 @@ public static class ExecuteToolHandler
             // Its answer has already gone back, so the log is the only place a late failure can be seen.
             // The tool and call id only: never the call's arguments or what the tool returned.
             if (t.IsFaulted)
-                logger.LogWarning(t.Exception, "Tool {Tool} failed after it was abandoned (call {CallId}, turn {TurnId})",
-                    cmd.Call.Tool, cmd.Call.CallId, cmd.TurnId);
+                logger.LogWarning("Tool {Tool} failed after it was abandoned (call {CallId}, turn {TurnId}): {Error}",
+                    cmd.Call.Tool, cmd.Call.CallId, cmd.TurnId, t.Exception?.InnerException?.GetType().Name ?? t.Exception?.GetType().Name);
             await DisposeQuietlyAsync(scope, logger);
         }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
     }
@@ -270,10 +272,13 @@ public static class ExecuteToolHandler
         }
         catch (Exception e)
         {
-            logger.LogWarning(e, "Tool {Tool} failed on call {CallId} for turn {TurnId}", def.Name, cmd.Call.CallId, cmd.TurnId);
-            // Not a sentence of this server's own: it keeps its tool's mark (Stamped), and is cleaned as a result is.
-            var (message, _) = await CleanAsync(e.Message, cmd, services, settings, logger);
-            return (Reply(cmd, ToolOutcome.Failed, Cut(message, MaxErrorChars), room) with { Outside = def.BringsOutsideContent }, running, false);
+            // Not a sentence of this server's own: it keeps its tool's mark (Stamped), and is cleaned as a result is, before it is logged
+            // too: the log has the exception's type and the clean message, never the exception (its text or an inner one may quote a key).
+            var (clean, _) = await CleanAsync(e.Message, cmd, services, settings, logger);
+            var message = Cut(clean, MaxErrorChars);
+            logger.LogWarning("Tool {Tool} failed on call {CallId} for turn {TurnId}: {Error}: {Message}", def.Name, cmd.Call.CallId, cmd.TurnId,
+                e.GetType().Name, message);
+            return (Reply(cmd, ToolOutcome.Failed, message, room) with { Outside = def.BringsOutsideContent }, running, false);
         }
 
         if (result is null)
@@ -311,22 +316,22 @@ public static class ExecuteToolHandler
         if (notes.Length > 0)
             raw = raw + "\n" + notes;
         // Cleaned before anything is cut, kept or sent: no cut can leave half a key, and no copy of it holds one.
-        var (text, dropped) = await CleanAsync(raw, cmd, services, settings, logger);
+        var (text, windowCut) = await CleanAsync(raw, cmd, services, settings, logger);
         // The two returns with a result are the only answers stamped: nothing else the model is shown was read.
         var cap = ResultCap(settings, cmd);
-        if (text.Length <= cap)
+        if (text.Length <= cap && !windowCut)
             return (Stamped(Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, def, result), running, false);
 
         // Too long for the prompt: cut, and kept whole as an artifact. Still through Reply, so it carries what the turn had read, and
         // stamped before SpillAsync makes its final copy, so a write's run stores it marked.
         var cut = Stamped(Reply(cmd, result.Outcome, Cut(text, cap) + "\n" + CutNotice(cap, null), result.Visibility, truncated: true)
             with { Parts = shown }, def, result);
-        return (await SpillAsync(cut, text, text.Length + dropped, cmd, ctx, services, scopes, settings, cap, clock, logger, ct), running, true);
+        return (await SpillAsync(cut, text, windowCut ? raw.Length : text.Length, cmd, ctx, services, scopes, settings, cap, clock, logger, ct), running, true);
     }
 
     /// <summary>
     /// Keeps <paramref name="whole"/> (up to <see cref="ToolSettings.MaxArtifactChars"/>; <paramref name="length"/> is how long the
-    /// result was, <see cref="CleanAsync"/> having scanned and kept only its start) as an artifact, and returns
+    /// result was, when <see cref="CleanAsync"/> scanned and kept only its start) as an artifact, and returns
     /// <paramref name="cut"/> naming it, with its final visibility (<see cref="FinalAsync"/>) worked out once here: the
     /// artifact and the answer get that one value, so they can't differ. Never just the tool's own: after a private read
     /// it is only for those of the turn's audience who may see it. Its id is the call's (<see cref="ToolRun.IdFor"/>): a
@@ -369,32 +374,32 @@ public static class ExecuteToolHandler
     }
 
     /// <summary>
-    /// How much of a result is scanned and kept, past <see cref="ToolSettings.MaxArtifactChars"/>: enough that a key across that cut
-    /// is scanned whole.
+    /// The least a cut window keeps clear of: past <see cref="ToolSettings.MaxArtifactChars"/> this much more is scanned, and when the
+    /// window was cut this much of its clean end is dropped. Raised to the longest spelling of any held secret.
     /// </summary>
     private const int ScanMargin = 4_096;
 
     /// <summary>
-    /// The one place a tool's answer is made fit to keep and to show a model, before it is cut, stored, spilled or sent back: every
-    /// secret this install holds (<see cref="IKnownSecrets"/>, listed now, so one saved or used during the call is included) taken out
-    /// in every spelling (<see cref="SecretForms.ScrubContent"/>), then whatever is shaped like a key masked
-    /// (<see cref="KeyShapes.Mask"/>). Only the first <see cref="ToolSettings.MaxArtifactChars"/> (and <see cref="ScanMargin"/>)
-    /// characters are scanned and kept; nothing past them was ever kept. Returns the clean text and how many characters were
-    /// dropped. When the secrets can't be listed, or the scan fails, the text is <see cref="SecretForms.Unchecked"/> and the
-    /// outcome stays: the rule a call's arguments follow (<see cref="SecretForms.NotChecked"/>). The log says how many were taken
-    /// out, and an error's type: never a value, never an exception that could quote one.
+    /// The one place a tool's answer is made fit to keep and to show a model, before it is cut, stored, spilled or sent back
+    /// (<see cref="AnswerText.Clean"/>). The held secrets are listed now (<see cref="IKnownSecrets"/>, each source at its own
+    /// <see cref="IKnownSecrets.ContentFloor"/>), so one saved or used during the call is included. Only a window is scanned: the first
+    /// <see cref="ToolSettings.MaxArtifactChars"/> characters and a margin (<see cref="ScanMargin"/>, or the longest spelling of a held
+    /// secret); nothing past <see cref="ToolSettings.MaxArtifactChars"/> was ever kept. When the window was cut, a secret across its
+    /// end was scanned only in part, so the clean text's last margin characters go too, and the answer says it was cut
+    /// (<c>Cut</c>). When the secrets can't be listed, or the scan fails, the text is <see cref="SecretForms.Unchecked"/> and the
+    /// outcome stays: the rule a call's arguments follow (<see cref="SecretForms.NotChecked"/>). The log says how many were taken out,
+    /// and an error's type: never a value, never an exception that could quote one.
     /// </summary>
-    private static async Task<(string Text, int Dropped)> CleanAsync(string text, ExecuteTool cmd, IServiceProvider services, ToolSettings settings,
+    private static async Task<(string Text, bool Cut)> CleanAsync(string text, ExecuteTool cmd, IServiceProvider services, ToolSettings settings,
         ILogger logger)
     {
-        var limit = settings.MaxArtifactChars + ScanMargin;
-        var scanned = Cut(text, limit);
-        var dropped = text.Length - scanned.Length;
-        List<string>? held = [];
+        HeldSecrets? held;
         try
         {
+            var listed = new List<string>();
             // Not the handler's token: a call that ran answers even while the handler is being stopped (FinishAsync).
-            foreach (var source in services.GetServices<IKnownSecrets>()) held.AddRange(await source.ListAsync(CancellationToken.None));
+            foreach (var source in services.GetServices<IKnownSecrets>()) listed.AddRange(source.ForContent(await source.ListAsync(CancellationToken.None)));
+            held = HeldSecrets.Of(listed);
         }
         catch (Exception e)
         {
@@ -402,19 +407,23 @@ public static class ExecuteToolHandler
                 cmd.Call.CallId, cmd.Call.Tool, cmd.TurnId, e.GetType().Name);
             held = null;
         }
+        var margin = Math.Max(ScanMargin, held?.LongestSpelling ?? 0);
+        var scanned = Cut(text, settings.MaxArtifactChars + margin);
+        var cut = scanned.Length < text.Length;
         try
         {
-            var clean = KeyShapes.Mask(SecretForms.ScrubContent(scanned, held, out var removed), out var masked);
+            var clean = AnswerText.Clean(scanned, held, out var removed, out var masked);
+            if (cut) clean = Cut(clean, Math.Max(0, clean.Length - margin));
             if (removed + masked > 0)
                 logger.LogInformation("The answer of tool call {CallId} ({Tool}) for turn {TurnId} had {Held} held secret(s) and {Shapes} key shape(s) taken out",
                     cmd.Call.CallId, cmd.Call.Tool, cmd.TurnId, removed, masked);
-            return (clean, dropped);
+            return (clean, cut);
         }
         catch (Exception e)
         {
             logger.LogError("The answer of tool call {CallId} ({Tool}) for turn {TurnId} could not be checked for keys ({Error}); it is not shown",
                 cmd.Call.CallId, cmd.Call.Tool, cmd.TurnId, e.GetType().Name);
-            return (SecretForms.Unchecked, dropped);
+            return (SecretForms.Unchecked, cut);
         }
     }
 
@@ -483,7 +492,7 @@ public static class ExecuteToolHandler
         catch (Exception e)
         {
             // The answer still goes back; a later delivery would then be told the call may or may not have finished.
-            logger.LogError(e, "The answer of tool call {RunId} ({Tool}) could not be stored", runId, tool);
+            logger.LogError("The answer of tool call {RunId} ({Tool}) could not be stored ({Error})", runId, tool, e.GetType().Name);
         }
     }
 
