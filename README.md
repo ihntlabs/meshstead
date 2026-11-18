@@ -730,8 +730,8 @@ and keep nothing readable by "other" that you would not hand to an agent.
 
 **Workspaces:** one per person per agent, and one per shared room, as Podman volumes named `meshstead-ws-…` in the
 sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an
-agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does is stopped with
-the container after five idle minutes. A workspace has no network interface: a command reaches the internet only
+agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does ends with
+the container, which is removed after five idle minutes. A workspace has no network interface: a command reaches the internet only
 through its proxy (`127.0.0.1:3128`, the image's forwarder), which hands each connection to the sandbox service on the
 workspace's own socket, and the core decides it. Every private chat and shared room gets through while
 **Workspace network** is on; a scheduled check's workspace gets nothing (it has no socket at all). Sharing a file out of a workspace (the `share_file` tool's export) runs inside the workspace container

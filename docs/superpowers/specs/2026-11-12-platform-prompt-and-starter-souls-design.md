@@ -126,7 +126,7 @@ Each message starts with its sender's name in brackets, added by Meshstead. Who 
 Replies render as Markdown: headings, lists, tables, links, and code blocks with a language. Raw HTML shows as plain text and images from the web don't load, so use neither.
 ```
 
-### 4.2 Tools block — STABLE HEAD, when the agent has any tool (~315 tokens)
+### 4.2 Tools block — STABLE HEAD, when the agent has any tool (~430 tokens)
 
 ```
 ## Tools and approvals
@@ -144,27 +144,11 @@ person sees the turn's changed-files list beside the reply, so a claim that disa
 false. The exit-code sentence mirrors the wording the `terminal` and `execute_code` results already use
 ("no exit code (…)").
 
-### 4.3 Workspace block — STABLE HEAD, one variant by profile
+### 4.3 Workspace block: STABLE HEAD, one block for every workspace
 
-| Profile | When | Text (~tokens) |
-|---|---|---|
-| **none** | no workspace tool ticked | omitted (0) |
-| **sealed scratch** | workspace tools, default profile | below (~60) |
-| **dev** | workspace tools, dev profile | below (~85) |
-
-```
-## Your workspace
-Your workspace tools run in a sealed Linux workspace kept for this person or room; files there persist between conversations. It has no network, and you can't install system packages: work with what is there, and say so when a task needs more.
-```
-
-```
-## Your workspace
-Your workspace tools run in a development workspace kept for this person or room; files there persist between conversations. It reaches the network only through an allowlist: a host that isn't on it is put to a person as a card, so name the host and why you need it. You may install packages inside the workspace; say what you installed.
-```
-
-The dev text assumes the spike lands as described (allowlist gate that raises a card; installs allowed).
-The builder confirms each sentence against the merged behaviour before shipping it. The profile is a
-value on the workspace, read when the head is built; add a variant per profile, never a per-turn flag.
+One block for every workspace; the text of record is `PlatformPrompt.Texts.Workspace` (one-workspace W5). It says what differs
+between a person's own workspace and a shared room's. It is omitted when no workspace tool is ticked. The builder confirms each
+sentence against the merged behaviour before changing it.
 
 ### 4.4 Files block — STABLE HEAD, when `share_file` is offered (~40 tokens)
 
