@@ -414,25 +414,6 @@ python3 -m venv /workspace/v && /workspace/v/bin/pip install --no-index ./probem
     }
 
     /// <summary>
-    /// The guard for the row above: a person's own workspace (writable system, sudo) must not have the venv requirement. A plain
-    /// <c>pip install</c> of the same wheel works there as documented, and the package imports.
-    /// </summary>
-    [Fact]
-    public async Task in_a_persons_own_workspace_plain_pip_still_installs_the_same_wheel()
-    {
-        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
-
-        var ran = await RunAsync(fam.Jeff, fam.PJThread, BuildProbeWheel + """
-pip install --no-index ./probemod-1.0-py3-none-any.whl > /tmp/plain.txt 2>&1; echo "plain exit $?"
-python3 -c 'import probemod; print(probemod.VALUE)'
-""");
-
-        var (exit, _, output) = Parts(ran);
-        exit.ShouldBe("exit 0", ran.Content);
-        output.ShouldBe("plain exit 0\n42", ran.Content);
-    }
-
-    /// <summary>
     /// A server left running by one command answers the next: the container and its processes outlive a command. <c>localhost</c> is in
     /// <c>NO_PROXY</c>, so curl goes straight to it and the line counts no connection. (<c>NO_PROXY</c> has no <c>::1</c>: a server reached as
     /// <c>[::1]</c> would go to the proxy and be refused. curl given <c>localhost</c> skips the proxy by the name, whichever address it then

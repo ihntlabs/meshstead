@@ -448,9 +448,9 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
         var imagePath = image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal));
-        // Seven in a scratch container; fourteen with the proxy variables where there is a socket (and the pip one below).
+        // Seven; the proxy variables where there is a socket (fourteen); PIP_REQUIRE_VIRTUALENV where the root is read-only, so not in a
+        // private container: eight in a scratch container, fifteen in a shared one, fourteen in a private one.
         string[] env = ["HOME=/workspace", imagePath, "LANG=C.UTF-8", "TZ=UTC", "PYTHONNOUSERSITE=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1"];
-        // Eight in a scratch container and fifteen in a shared one: pip requires a venv wherever the root is read-only, so not in a private one.
         if (!isPrivate) env = [.. env, "PIP_REQUIRE_VIRTUALENV=1"];
         if (!isScratch)
         {
@@ -544,11 +544,9 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             ("telemetry on", i => i.Config.Env = i.Config.Env.Where(e => !e.StartsWith("DOTNET_CLI_TELEMETRY_OPTOUT=", StringComparison.Ordinal)).ToList()),
             ("the user site on", i => i.Config.Env = i.Config.Env.Where(e => !e.StartsWith("PYTHONNOUSERSITE=", StringComparison.Ordinal)).ToList()),
         ];
-        // Pip outside a venv: refused where the root is read-only (the variable is missing from a container made before it), and not
-        // present in a private container, whose pip works as typed.
-        if (isPrivate)
-            rows.Add(("pip requiring a venv", i => i.Config.Env = [.. i.Config.Env, "PIP_REQUIRE_VIRTUALENV=1"]));
-        else
+        // Pip outside a venv: refused where the root is read-only, so a container made before the variable is a difference. (Adding it to
+        // a private container is already "a service variable".)
+        if (!isPrivate)
             rows.Add(("pip outside a venv", i => i.Config.Env = i.Config.Env.Where(e => !e.StartsWith("PIP_REQUIRE_VIRTUALENV=", StringComparison.Ordinal)).ToList()));
         if (kind == "scratch")
         {

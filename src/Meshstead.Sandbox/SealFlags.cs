@@ -153,9 +153,9 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         p == SealProfile.Private ? [profile.SecurityOption] : ["no-new-privileges", profile.SecurityOption];
 
     /// <summary>
-    /// Exactly these, nothing from the service: seven for a sealed container, and fourteen (the seven and the proxy
-    /// variables) where it has a network socket, and one more, <c>PIP_REQUIRE_VIRTUALENV=1</c>, wherever the root is read-only
-    /// (sealed and shared, not private). <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.
+    /// Exactly these, nothing from the service: eight for a sealed container, fifteen for a shared one, fourteen for a private
+    /// one (the seven, the proxy variables where there is a socket, and <c>PIP_REQUIRE_VIRTUALENV=1</c> where the root is
+    /// read-only). <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.
     /// <c>PYTHONNOUSERSITE</c> keeps one planted file, a <c>usercustomize</c> under <c>$HOME</c> (<c>/workspace</c>, shared
     /// between the people of a room), from running in the next person's Python; it is not an integrity guarantee, since
     /// other settings under <c>$HOME</c> (git, npm, pip, curl) still carry over between the people of a room. Telemetry is off here, not in the image: an

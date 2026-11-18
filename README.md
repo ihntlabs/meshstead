@@ -344,9 +344,8 @@ from the same workspace. No other step is needed.
 
 **Upgrading to the version where pip requires a venv in a shared room.** In a shared room's workspace (and a scheduled check's
 scratch one), whose system is read-only, pip now stops outside a venv instead of letting `pip install --user` report a success
-that cannot be imported. This takes effect after the sandbox service restarts (`docker compose restart sandbox`): the container
-settings change, so each such workspace container is replaced at its next command (files in `/workspace` stay). A person's own
-workspace is unchanged. No rebuild of the runtime image is needed.
+that cannot be imported. Deploy as usual (`docker compose up -d --build`); like every sandbox restart it replaces every workspace
+container (files in `/workspace` stay). A person's own workspace is unchanged. No rebuild of the runtime image is needed.
 
 **Upgrading to the version with chat and room lifecycle.** This version lets people delete a chat or a room, download
 what is in it first, and leave a room. Once, from the repo root, in this order:
@@ -760,8 +759,10 @@ and a change there go together.
   the agent has sudo and network. A shared room's own workspace and a scheduled check's run as a user with no sudo, a
   read-only system and no new privileges. In a room's workspace pip refuses to install outside a venv (both a plain
   `pip install` and `pip install --user` stop with "Could not find an activated virtualenv"; `--user` used to report success for a
-  package Python could never import), and a venv under `/workspace` is the way: it works through
-  the proxy, as do `npm install` into the project, `npm install -g` (it lands in `/workspace/.npm-global`) and `git clone`.
+  package Python could never import; `pip download`, `pip wheel` and `--target` need a venv there too), and a venv under
+  `/workspace` is the way: it works through the proxy, as do `npm install` into the project, `npm install -g` (it lands in `/workspace/.npm-global`) and `git clone`.
+  A workspace has no Docker or Podman. A shared room can run a real Postgres with `pixeltable-pgserver` in a venv (or `duckdb`,
+  `redislite`); a database on another machine cannot be reached, because a workspace has no network interface and no DNS.
   A dev server in a person's workspace may listen below port 1024; the agent is told to use 1024 and up, which works everywhere.
   Everyone in a room shares its `/workspace` and `$HOME`, so a setting one person's agent leaves there (`.gitconfig`,
   `.npmrc`, `pip.conf`, `.curlrc`) applies to the next person's commands.
