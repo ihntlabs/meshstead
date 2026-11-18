@@ -49,7 +49,7 @@ Yolo answers a card **only when the need carries a `TurnKey` and its target is `
 Destructive calls on your own things, such as clearing your own list (a room's list has a room target). Tools gained
 later. **Never covered**, having no key: `job_manage` (no `TurnKey`, no `StandingKey`, scheduling §3); the skill-save
 card, **verified at 791f5fb** (`SkillManageTool.cs:27-28`; `SkillSaveCardTests.cs:89` asserts all four null);
-multi-danger commands that include `delete-all`, `fork-bomb`, `pipe-to-shell` or `force-push` (a floor rule is never covered along with another; `CommandRun.NeverTogether`), and every multi-danger command in a room's workspace. In a person's own workspace any other multi-danger command is widened under its rules' keys together (`CommandRun.TogetherNeed`, `ApprovalKeys`) and is covered when it has an allowance or standing rule for that combination, or when every one of its rules has its own: all by allowances for this reply, or all by standing rules (a mix of the two does not cover, and the card still appears). Revoking the combined rule does not stop the command while each rule has its own, and revoking one single rule leaves an existing combined rule in force; and, after Task 2, the default destructive need.
+multi-danger commands that include `delete-all`, `fork-bomb`, `pipe-to-shell` (deleted on `feat/rooms-network`, pending the owner's confirmation) or `force-push` (a floor rule is never covered along with another; `CommandRun.NeverTogether`), and every multi-danger command in a room's workspace. In a person's own workspace any other multi-danger command is widened under its rules' keys together (`CommandRun.TogetherNeed`, `ApprovalKeys`) and is covered when it has an allowance or standing rule for that combination, or when every one of its rules has its own: all by allowances for this reply, or all by standing rules (a mix of the two does not cover, and the card still appears). Revoking the combined rule does not stop the command while each rule has its own, and revoking one single rule leaves an existing combined rule in force; and, after Task 2, the default destructive need.
 
 **Y1 builds after approval-clarity Task 2 merges, with these edits to Task 2** (it owns these keys and their tests, so
 Y1 doing it too would duplicate it). Today the default destructive need carries `TurnKey = "destructive:<tool>"` and
@@ -87,6 +87,9 @@ create/update refusal (scheduling §3), and is set by a job's `job_check` step.
 2. **Other people's words in a send. Decided (Jeff's floor for others' privacy).** In a shared room, chat yolo covers
    the composed-address card (`TurnKey == WebFetchTool.ComposedTurnKey`, and later every send key) only when the
    turn's audience is the holder alone. Otherwise it asks. This does not touch jobs or a private chat.
+   **Owner ruling 2026-11-18 (rooms network):** the floor governs `web_fetch` and send tools only. With workspace network on, a
+   terminal command in a shared room can send other people's words anywhere with no card, as in a Hermes group; a "for this
+   reply" card for networked commands was proposed and dropped on purpose.
 3. **Secrets** (a held secret or key shape in a message or address is refused in any mode), and **no `TurnKey`** (§2).
 4. **The hardline danger rules. Decided (Jeff, keep).** `MayYolo` compares the card's `TurnKey` with three shared
    constants: `danger:delete-all`, `danger:pipe-to-shell` and `danger:fork-bomb`. Fable's case for dropping them (no
