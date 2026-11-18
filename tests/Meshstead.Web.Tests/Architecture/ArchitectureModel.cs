@@ -20,6 +20,7 @@ internal static class ArchitectureModel
         typeof(Meshstead.Rooms.MartenConversationReader).Assembly,
         typeof(Meshstead.Tools.ListStore).Assembly,
         typeof(Meshstead.Turns.RunTurnHandler).Assembly,
+        typeof(Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin).Assembly,
         typeof(Program).Assembly,
     ];
 

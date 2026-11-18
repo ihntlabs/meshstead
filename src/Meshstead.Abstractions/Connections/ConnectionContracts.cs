@@ -7,12 +7,12 @@ namespace Meshstead.Connections;
 /// <para>
 /// A kind has either catalog hosts (<see cref="Hosts"/> non-empty, <see cref="AddressLabel"/> and <see cref="AddressHelp"/> null: the
 /// service is at a known address) or asks for an address (<see cref="Hosts"/> empty, both set: the person types where the service is,
-/// as for a Home Assistant on their own network). Any other mix is not a kind.
+/// as for a service on their own network). Any other mix is not a kind.
 /// </para>
 /// </summary>
 public interface IConnectionKind
 {
-    /// <summary>The kind's id, such as <c>home_assistant</c>: stored on the connection, the values <c>ask_for_secret</c> takes for its <c>service</c>, and the key tools ask for.</summary>
+    /// <summary>The kind's id, such as <c>fastmail</c>: stored on the connection, the values <c>ask_for_secret</c> takes for its <c>service</c>, and the key tools ask for.</summary>
     string Id { get; }
 
     /// <summary>The name the card, My connections and every sentence the agent gets use.</summary>
