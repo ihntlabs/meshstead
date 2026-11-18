@@ -235,7 +235,7 @@ Remove cuts that entry's relays. One audit row per approval and per removal. No 
   (`web_fetch`, `write_file`): every `git clone` or `curl -O` leaves outside text (a README). Accepted for E1; once
   791f5fb is on `dev`, one bit per workspace ("downloaded since its last reset") feeds only the skill-save card.
 - **Seen addresses unchanged:** terminal output never `ProvidesAddresses` (an `echo` would launder one, M1c-1 Task 17).
-- **Hardline dangers** stay (approval modes §3): `curl … | sh` now fetches. Yolo changes nothing: egress has no card.
+- **Hardline dangers** (delete-all, fork-bomb) stay (approval modes §3); the `curl … | sh` rule is deleted (owner ruling of 2026-11-18), so `curl … | sh` now fetches with no card. Yolo changes nothing: egress has no card.
 - **Scheduled checks** keep their scratch run **sealed, always** (scheduling §5: the card's URLs are all a check
   reads). Nothing to build; the scheduling spec needs no edit.
 - **Dev workspaces** get their transport (build step 1) and ~~home-tier~~ single-host-tier egress, replacing step 7's
