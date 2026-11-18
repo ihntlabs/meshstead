@@ -48,7 +48,7 @@ Yolo answers a card **only when the need carries a `TurnKey` and its target is `
 Destructive calls on your own things, such as clearing your own list (a room's list has a room target). Tools gained
 later. **Never covered**, having no key: `job_manage` (no `TurnKey`, no `StandingKey`, scheduling §3); the skill-save
 card, **verified at 791f5fb** (`SkillManageTool.cs:27-28`; `SkillSaveCardTests.cs:89` asserts all four null);
-multi-danger commands (`CommandRun.cs:111`); and, after Task 2, the default destructive need.
+multi-danger commands that include `delete-all`, `fork-bomb` or `force-push`, and every multi-danger command in a room's workspace (`CommandRun.TogetherNeed`; friction slice 3, 2026-11-18: in a person's own workspace any other multi-danger command is widened under its rules' keys together and is covered when each rule is covered on its own); and, after Task 2, the default destructive need.
 
 **Y1 builds after approval-clarity Task 2 merges, with these edits to Task 2** (it owns these keys and their tests, so
 Y1 doing it too would duplicate it). Today the default destructive need carries `TurnKey = "destructive:<tool>"` and
