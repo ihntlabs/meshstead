@@ -14,9 +14,6 @@ public sealed record DangerFinding(string Id, string Reason);
 public static partial class DangerousCommands
 {
     private const string SettingsFileId = "settings-file";
-
-    /// <summary>The rule for a script piped from the network into a shell, which asks only outside a person's own workspace.</summary>
-    public const string PipeToShellId = "pipe-to-shell";
     private const string SettingsFileReason = "This changes a settings file that other tools trust.";
 
     /// <summary>The id of every rule in the table, once each: every <c>danger:</c> key there can be.</summary>
@@ -95,7 +92,6 @@ public static partial class DangerousCommands
         ("recursive-permissions", "This changes permissions on everything below a folder.", RecursivePermissionsRule()),
         ("settings-file", SettingsFileReason, SettingsFileRule()),
         ("overwrite-data", "This overwrites data in a way that can't be undone.", OverwriteDataRule()),
-        (PipeToShellId, "This runs a script straight from the network.", PipeToShellRule()),
         ("fork-bomb", "This is a fork bomb.", ForkBombRule()),
     };
 
@@ -181,13 +177,7 @@ public static partial class DangerousCommands
     [GeneratedRegex(OverwriteDataPattern, RegexOptions.NonBacktracking)]
     private static partial Regex OverwriteDataRule();
 
-    // Rule 10: `curl` or `wget` piped into `sh`, `bash` or `python3`.
-    private const string PipeToShellPattern = @"\b(?:curl|wget)\b[^\n]*\|\s*(?:sh|bash|python3)\b";
-
-    [GeneratedRegex(PipeToShellPattern, RegexOptions.NonBacktracking)]
-    private static partial Regex PipeToShellRule();
-
-    // Rule 11: the fork bomb `:(){ :|:& };:`, allowing spaces around the `&`.
+    // Rule 10: the fork bomb `:(){ :|:& };:`, allowing spaces around the `&`.
     private const string ForkBombPattern = @"\s*:\(\)\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:";
 
     [GeneratedRegex(ForkBombPattern, RegexOptions.NonBacktracking)]

@@ -36,8 +36,8 @@ through the core's guard; the floors stay invisible.
   root is the sandbox account on the host. `--userns=nomap` is a plan of its own, not this milestone.
 - **`KILL` is a seventh capability** and the killer runs as `0:0` (M2).
 - **The sandbox's attempt cap stays** (M3); the byte-ceiling cut stays.
-- **The `curl … | sh` card is dropped in private workspaces only** (review "Q2"), in E1-7; it stays in shared rooms. Deleting it
-  everywhere is proposed in branch `feat/rooms-network-pipe-deletion`, awaiting the owner (it is a hardline rule). No other terminal rule changes in this milestone.
+- **The `curl … | sh` card is dropped in private workspaces** (review "Q2"), in E1-7, and then **everywhere** (the rooms-network
+  ruling: the rule is deleted). No other terminal rule changes in this milestone.
 - **Memory:** 2 GB per container by default, helpers keep today's limits, and a total cap as a recommended host step (M7, "Q4").
 - **W3 (the replay) is the first to cut, not W4** (M8).
 
@@ -48,11 +48,11 @@ workspace serving a shared room (an audience of one). The gate's `SharedRoom` re
 its acknowledgement and route) is deleted. Sudo stays a person's own workspace's alone, and a room's workspace keeps the read-only system root: a floor between people
 for system paths only, unchanged. The room's files and settings, `$HOME` included, are shared by everyone in it, so a
 setting one member's agent leaves there (`~/.gitconfig` `core.fsmonitor`, `~/.npmrc` `script-shell`, `pip.conf`, `~/.curlrc`)
-is honoured by the next member's command (the rooms-network review probed it on real Podman); accepted under this ruling. The `pipe-to-shell` card is **kept** as it was (it asks in a room's
-workspace, not in a person's own): it is one of the three hardline rules of approval modes §3 item 4 ("Decided (Jeff, keep)").
-Deleting it (with no sudo in a room the pipe can only touch the shared volume) is proposed in branch `feat/rooms-network-pipe-deletion`, awaiting the owner. No card, rule or mark is added for a networked command after outside content in a
-shared room (the owner dropped the "for this reply" card). Where the text below says shared rooms have no network, this ruling
-replaces it.
+is honoured by the next member's command (the rooms-network review probed it on real Podman); accepted under this ruling. The `pipe-to-shell` card is deleted (branch `feat/rooms-network-pipe-deletion`) (it asked only in a room's workspace,
+where, with no sudo, the pipe can only touch the shared volume); it was one of the three hardline rules of approval modes §3 item 4
+("Decided (Jeff, keep)"), reversed by the owner's ruling of 2026-11-18 ("If it gets in the way, remove it"). No card, rule or mark is added for a networked command after outside content in a
+shared room (the owner dropped the "for this reply" card). Where the text below says shared rooms have no network, or keeps the
+`curl … | sh` card in shared rooms, this ruling replaces it.
 
 **The guardrail test** (owner, 2026-11-17, in every brief and review): can the owner recover from the worst case (undo,
 backups, audit)? Then don't gate it, log at most. Does the harm land on another person or a secret? Then a deterministic,
@@ -637,9 +637,10 @@ As E1 Task 7, after E1-3a.
   `a_turn_whose_command_reached_the_internet_cannot_save_a_job`.
 - **Addition (review "Q2"):** `CommandRun.Need` skips the `pipe-to-shell` danger when the workspace's scope is a person (three
   lines). The rule does not match `| sudo sh`, `bash <(curl …)` or `sh -c "$(curl …)"`, and `npm install` runs lifecycle scripts
-  from the network uncarded, so in a person's own workspace it stops nothing; it stays in shared rooms. (Rooms-network: kept. In
-  a room's workspace, with no sudo, the pipe can only touch the shared volume; deleting the rule there too is proposed in branch
-  `feat/rooms-network-pipe-deletion`, awaiting the owner, since it is a hardline rule of approval modes §3 item 4.)
+  from the network uncarded, so in a person's own workspace it stops nothing. **Rooms-network ruling:** in a room's workspace,
+  with no sudo, the pipe can only touch the shared volume, which `npm install`'s own scripts reach uncarded too; the rule asked
+  nowhere else, so it is deleted with its spec, and the skip with it (branch `feat/rooms-network-pipe-deletion`; it was a hardline rule of approval modes §3 item 4, deleted on the
+  owner's ruling of 2026-11-18).
 - **Kept:** the window opens and closes however the command ends (S), the Network line right after the exit line, before the undo note and the output (S; revised from "always last" by the E1-7 review, F1), `python3 -P`.
 
 ---
@@ -789,7 +790,7 @@ install), gated by `MESHSTEAD_TEST_NETWORK=1`. Script and report in the PR:
 | 4 Sockets, parser, compose, host step | **needed**, as planned | Both attempt caps kept |
 | 5 Forwarder | **needed** | Built; rebase and the security review redone |
 | 6 Workspace profile and seal | **needed** | Three sets by key (W2) |
-| 7 Windows and Network line | **needed** | Cut: `FromOutside` from commands; added: the private-chat pipe-to-shell rule (rooms-network: kept; its deletion is proposed in `feat/rooms-network-pipe-deletion`) |
+| 7 Windows and Network line | **needed** | Cut: `FromOutside` from commands; added: the private-chat pipe-to-shell rule (the rule is deleted by `feat/rooms-network-pipe-deletion`, on the owner's ruling of 2026-11-18) |
 | 8 Org switch | **needed**, inverted | Default on; plain on/off; audit rows; may follow the first deploy by a day |
 | 9 Admin card | wanted, off the critical path | |
 | 10 Prompt head | folded into W5 | |
@@ -885,8 +886,7 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
 3. **apt over https** through an apt proxy file in the image: E1 Task 12 is not needed.
 4. **Byte ceilings cut; both attempt caps kept.**
 5. **No outside-content signal from commands** (Cut 4), in shared rooms too now that they have network (rooms-network).
-6. **`pipe-to-shell` asks only in shared rooms** (kept by rooms-network; a hardline rule; its deletion is proposed in
-   `feat/rooms-network-pipe-deletion`, awaiting the owner). The other nine terminal rules are unchanged
+6. **`pipe-to-shell` is deleted** (rooms-network; it had asked only in shared rooms; a hardline rule, deleted on the owner's ruling of 2026-11-18). The other nine terminal rules are unchanged
    in this milestone (the review's table marks five as candidates to loosen later, with L1's transcript in hand).
 7. **`KILL` is the seventh capability**; the killers run as `0:0` (the spike reproduced the hole on 5.7: a killer needs both).
 8. **The engine's writable `/etc` files are replaced by read-only binds** of fixed files the service writes. The spike proved the
@@ -983,8 +983,8 @@ changed in place (W2's list) are not counted twice.
 - **Q1. A total memory cap.** Default: the 2 GB per-container default plus the recommended slice `MemoryMax=20G` as a host step at
   the next deploy. Or: no slice cap for now, and keep the per-container default as the only bound.
 
-(The earlier questions are answered: sudo accepted for milestone 1, `curl | sh` dropped in private workspaces (and kept in
-shared rooms; deleting it there is proposed, awaiting the owner), shared rooms keep today's flags and get network under the org switch, nomap a plan of its own.)
+(The earlier questions are answered: sudo accepted for milestone 1, `curl | sh` dropped (in private workspaces, then everywhere by
+the rooms-network ruling), shared rooms keep today's flags and get network under the org switch, nomap a plan of its own.)
 
 ## Contradictions with other documents (with rulings)
 
@@ -1000,7 +1000,7 @@ shared rooms; deleting it there is proposed, awaiting the owner), shared rooms k
 | 8 | Recon, its review and the D1 plan superseded | Those documents; recon `:882`'s spec edits still not made | This plan. One docs PR after acceptance edits the dev design and the undo spec |
 | 9 | The prompt head changes in W5 | Egress §4 ("You can't install system packages") | This plan |
 | 10 | Internal destinations unused by workspaces | The HA-first plan's list | This plan (E1 rev 3's own position) |
-| 11 | `pipe-to-shell` dropped in private workspaces | Approval modes §3 item 4 ("The hardline danger rules. Decided (Jeff, keep)": `danger:pipe-to-shell` is one of the three hardline constants), egress §4 (`:231`), the reach audit's 3.2 (KEEP) | This plan (the coordinator's "Q2" ruling); kept in shared rooms. Deleting it everywhere would reverse a "Decided (Jeff, keep)" line, so it is proposed in branch `feat/rooms-network-pipe-deletion` and awaits the owner |
+| 11 | `pipe-to-shell` dropped in private workspaces, then deleted | Approval modes §3 item 4 ("The hardline danger rules. Decided (Jeff, keep)": `danger:pipe-to-shell` is one of the three hardline constants), egress §4 (`:231`), the reach audit's 3.2 (KEEP) | This plan (the coordinator's "Q2" ruling); the deletion (`feat/rooms-network-pipe-deletion`) reverses a "Decided (Jeff, keep)" line, on the owner's ruling of 2026-11-18 ("If it gets in the way, remove it") |
 | 12 | Two attempt caps | Revision 1 cut one; E1's binding point and Decided 10 rest on both | E1 wins (M3) |
 | 13 | `SealProfile { Sealed, Shared, Private }`, fourteen variables, one security option for `p-` | E1 Task 6's two profiles, twelve variables, exactly two options | This plan; E1-6's three rows change as W2 lists |
 | 14 | An undo's restore discards every root-layer change since the container was made | The undo spec (an undo restores one turn's files) | This plan; the README, the prompt and the undo spec say "only `/workspace` is kept" |
