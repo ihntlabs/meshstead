@@ -437,7 +437,7 @@ move to F1.
 **Tests (Given/When/Then; a stub `HttpMessageHandler` behind an `HttpClient` with a `BaseAddress`):**
 - `a_good_token_names_the_home` (Given HA answers "API running." and `location_name` "Home"; Then `Account` "Home").
 - `a_refused_token_says_so` (401); `an_address_that_isnt_home_assistant_says_so` (200 with another body);
-  `an_unreachable_address_says_so` (handler throws); `a_hostile_location_name_is_flattened` (`"Home\nBcc: x‮"` → one line).
+  `an_unreachable_address_says_so` (handler throws); `a_hostile_location_name_is_flattened` (`"Home\nBcc: x\u202E"` → one line).
 - `PluginBoundaryTests`: `the_home_assistant_plugin_references_only_abstractions` (control: includes `Meshstead.Abstractions`);
   `only_the_composition_root_references_the_plugin`; `nothing_in_the_core_names_home_assistant` (no match outside the plugin except
   `Program.cs`, where it matches exactly once; control: the plugin's own files match); `the_plugin_makes_no_http_client_of_its_own`
