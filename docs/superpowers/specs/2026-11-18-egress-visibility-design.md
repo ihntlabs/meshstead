@@ -138,7 +138,7 @@ Today 14:02 · Research agent · Private · Open chat
 ```
 
 - "Private" or the room's name, from the rooms list the client already holds ("A room" when it is not there). The
-  answer carries ids only, no title. "Open chat" links by room and thread id; the time identifies the turn.
+  answer carries ids only, no title. (As built: a block says `private` when its row's scope is the person's own, so a one-person-audience row in a shared room reads "Private".) "Open chat" links by room and thread id; the time identifies the turn.
 - The "more" line shows the remainder: the totals minus the rows shown. The window keeps its first 32 hosts
   (`RowLocked`, `:432`), so a command that touches 32 harmless hosts first still cannot send the rest unseen.
 - Sizes follow `NetworkLine.Size` (decimal units), mirrored in one small web helper; a refusal uses the Network line's
@@ -171,7 +171,7 @@ most people do not need a line under every reply. The E1 footer (E1 plan Task 14
   returns at `:73` when the room is gone) is unreadable (no member left) and goes with the 30-day prune. That holds for room-scoped rows. A person-scoped row made in a
   shared room by a one-person audience (`RoomId` = the room) stays readable to that person after the room is deleted, until each
   chat's 720 s sweep (by `ThreadId`) or the 30-day prune removes it; it is their own command, not a privacy leak, only a gap in
-  "deleting a room deletes its rows" (NA-2 may drop rows whose room no longer exists).
+  "deleting a room deletes its rows" (NA-2 may drop rows whose room no longer exists). NA-2 keeps them: a person also keeps the rows of their own person-scope commands after leaving the room, though not the result itself (the message gate hides a person-scoped message in a room once its person has left); the row is no wider than the person's own workspace, which they keep.
 - **Clearing a workspace** on chat delete does not touch other chats' rows: they belong to those chats.
 - **A person leaving the org:** their private rows have no reader (`CanSee` step 1) and are gone within 30 days.
 - The delete dialog's loss counts do not list network rows. Backups hold rows like everything else.

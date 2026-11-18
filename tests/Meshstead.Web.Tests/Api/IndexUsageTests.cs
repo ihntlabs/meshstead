@@ -108,18 +108,24 @@ public class IndexUsageTests(MeshsteadFixture f)
         var thread = Guid.NewGuid();
         var room = Guid.NewGuid();
 
-        // The list's shape (NetworkUseStore, next slice): one scope and the last 30 days, newest first. The scope arm leads the index.
-        var list = await PlanAsync(q.Query<NetworkUse>().Where(n => n.Scope == scope && n.ClosedAt >= since).OrderByDescending(n => n.ClosedAt).ToCommand());
+        // The list: NetworkUseStore.ListQuery itself, the query ListAsync runs, with the scope arm (the person's scope and the scopes of
+        // their rooms: an IN list), a tag the viewer's rules hide, and the second batch. The composite leads with the scope, so it serves the IN
+        // list and both time bounds; the order is made by a sort over the person's own rows of the 30 days, which the tag condition (a filter) thins.
+        var now = DateTimeOffset.UtcNow;
+        string[] scopes = [scope, $"room:{Guid.NewGuid()}", $"room:{Guid.NewGuid()}"];
+        var list = await PlanAsync(NetworkUseStore.ListQuery(q, Guid.NewGuid(), since, now, scopes, ["secret", "work"], skip: 100).ToCommand());
+        var listNoHidden = await PlanAsync(NetworkUseStore.ListQuery(q, Guid.NewGuid(), since, now, scopes, [], skip: 0).ToCommand());
         // The prune's predicate (NetworkUseStore.PruneAsync) as a select, since a delete is not planned here: the whole install, by time.
         var prune = await PlanAsync(q.Query<NetworkUse>().Where(n => n.ClosedAt < since).ToCommand());
-        // NOT NA-2's query: its read is the caller's org and Scope IN (their person scope, their rooms' scopes), which this composite cannot serve
-        // in order without a sort or a merge. NA-2 plans that query itself here.
         // The erase of a deleted chat (ThreadEraser, SweepDeletedThreadHandler), as a select.
         var erase = await PlanAsync(q.Query<NetworkUse>().Where(n => n.ThreadId == thread).ToCommand());
         // The erase of a deleted room (DeleteRoomHandler), as a select.
         var eraseRoom = await PlanAsync(q.Query<NetworkUse>().Where(n => n.RoomId == room).ToCommand());
 
         list.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_scopeclosed_at"), list);
+        // The tag condition is translated (not left to the client), as a filter over the row's Tags on top of the same index scan.
+        list.ShouldMatch(@"(?s)NOT EXISTS.*jsonb_array_elements_text", list);
+        listNoHidden.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_scopeclosed_at"), listNoHidden);
         prune.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_closed_at"), prune);
         erase.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_thread_id"), erase);
         eraseRoom.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_room_id"), eraseRoom);
