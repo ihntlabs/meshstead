@@ -630,7 +630,7 @@ operational data: ids and timings, enough to tell when someone used Meshstead, t
 
 A third container, `sandbox`, drives a **rootless Podman** owned by an unprivileged host user. Each workspace gets
 one container there (no network interface, only its own files and its own network socket), reused while
-in use and stopped after five idle minutes.
+in use and removed after five idle minutes ("The workspace" below says what each kind of workspace can do).
 
 **Install, once, on the host** (Debian/Ubuntu; this is a deploy step, done by the operator):
 
@@ -730,13 +730,50 @@ and keep nothing readable by "other" that you would not hand to an agent.
 
 **Workspaces:** one per person per agent, and one per shared room, as Podman volumes named `meshstead-ws-…` in the
 sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an
-agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does is stopped with
-the container after five idle minutes. A workspace has no network interface: a command reaches the internet only
+agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does ends with
+the container, which is removed after five idle minutes. A workspace has no network interface: a command reaches the internet only
 through its proxy (`127.0.0.1:3128`, the image's forwarder), which hands each connection to the sandbox service on the
-workspace's own socket, and the core decides it. In milestone 1 only a person's private chat gets through, while
-**Workspace network** is on; a shared room's workspace and a scheduled check's get nothing (a scheduled check's has no
-socket at all). Sharing a file out of a workspace (the `share_file` tool's export) runs inside the workspace container
+workspace's own socket, and the core decides it. Every private chat and shared room gets through while
+**Workspace network** is on; a scheduled check's workspace gets nothing (it has no socket at all). Sharing a file out of a workspace (the `share_file` tool's export) runs inside the workspace container
 and follows no links.
+
+### The workspace
+
+What an agent's terminal and code tools run in. The agent is told this in its prompt (the workspace block), so a change here
+and a change there go together.
+
+- **Network.** One switch decides it: when an admin leaves **Workspace network** on (Admin → Sandbox), the commands of a
+  person's own workspace and of a shared room's workspace reach the internet, and so do those of a person's workspace used from a
+  shared room. A scheduled check's scratch workspace never does. Connections go out through the core's guard, by name, over
+  https (port 443) only: `git clone`, `npm install`, `pip install` into a venv, `dotnet restore` and `apt` (in a person's own
+  workspace) work; ssh, ping, plain http, other ports and the local network do not. Each command's result starts with its exit
+  line, and the next line is a `Network:` line written by the server, naming what the command connected to and what was
+  refused. The server writes that line before the command's output, so a `Network:` line further down is the command's own text.
+- **sudo.** Passwordless, in a person's own workspace only (key `p-`), wherever it is used from: sudo follows whose workspace
+  it is, the network follows the switch. A shared room with one person present runs in that person's own workspace, so there
+  the agent has sudo and network. A shared room's own workspace and a scheduled check's run as a user with no sudo, a
+  read-only system and no new privileges. In a room's workspace a plain `pip install` fails (the system is read-only) and
+  `pip install --user` succeeds but cannot be imported (`PYTHONNOUSERSITE` is set); a venv under `/workspace` works through
+  the proxy, as do `npm install` into the project, `npm install -g` (it lands in `/workspace/.npm-global`) and `git clone`.
+  A dev server in a person's workspace may listen below port 1024; the agent is told to use 1024 and up, which works everywhere.
+  Everyone in a room shares its `/workspace` and `$HOME`, so a setting one person's agent leaves there (`.gitconfig`,
+  `.npmrc`, `pip.conf`, `.curlrc`) applies to the next person's commands.
+- **Toolchains.** One image for every workspace: .NET 10 SDK, Node 24 with npm and pnpm, Python 3 with pip, venv and uv,
+  mise, git, curl, jq, ripgrep, sqlite3, socat and the usual build tools (`build-essential`). `pip install` and
+  `npm install -g` work as typed in a person's own workspace (in a room's, use a venv for pip); a package that installs data files outside `/workspace`
+  (Jupyter, ipykernel) needs a venv under `/workspace` or `sudo pip install`, and a venv is the better habit for any project.
+  `execute_code` runs Python with `-P`, so the current directory is not on the import path and a planted `struct.py` cannot
+  stand in for the standard library.
+- **What persists.** `/workspace` persists, across conversations and across the container being recreated. Everything else
+  (apt packages, pip installs outside a venv, files outside `/workspace`, a dev server left running) lasts only while the
+  container exists. Every container is removed when the sandbox service restarts, after 300 idle seconds (`Sandbox:IdleSeconds`),
+  on an undo, and when the workspace is deleted; a restart is also how a new runtime image or new container settings reach a
+  workspace (the seal compares the image by name only). The apt hook records what was installed by hand in
+  `/workspace/.meshstead/packages.txt`, but nothing installs those packages again yet, so the agent is told to keep its
+  install commands in a setup script under `/workspace`.
+- **Limits.** 2 GB of memory, 2 CPUs, 1024 processes and a 512 MB `/tmp` per container (see "Memory" below). A command
+  runs for up to 180 seconds by default. An admin can raise an agent's command time (Agents → Command time, `CommandSeconds`,
+  30 to 600 seconds) for a first `dotnet restore` or a large `apt install`; the call itself is given 30 seconds more, 630 at most.
 
 **A person's own workspace has `sudo`.** Its commands still run as the user `agent` (uid 10001) with no capability,
 but `sudo` works without a password, so the agent can `sudo apt install`, edit `/etc` or run a service. Shared rooms'
@@ -747,8 +784,8 @@ namespace or a mount, add a network interface or address (there is none but loop
 reaches nothing), raise its own memory or process limit, write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv`
 (read-only copies of fixed files: Podman's own are writable files on the sandbox account's shared runtime tmpfs, which root
 could fill for every workspace), or change its network socket's folder (`/run/meshstead`, read-only: on the host the folder
-is the sandbox account's, and a writable one would let root swap the socket for a link). A dev server may listen on any
-port, 80 included.
+is the sandbox account's, and a writable one would let root swap the socket for a link). A dev server there may listen on any
+port, 80 included (the agent is told to use 1024 and up, which works in every workspace).
 
 - **Container root is the sandbox account on the host.** A break out of the container runtime (runc, conmon, the kernel)
   from a person's workspace would land as `meshstead-sandbox`, which owns every workspace's volume and the Podman socket.
@@ -760,8 +797,8 @@ port, 80 included.
   turn's undo may say nothing changed when it did, and a download is what the agent's tools made. This is acceptable only
   because the workspace has one person; a shared room's workspace has no `sudo` and no writable root.
 - **Only `/workspace` is kept.** What `sudo` changes outside it (installed packages, `/etc`) lasts while the container
-  exists: removing the container (deleting the workspace, an undo, a new runtime image, a change to the sandbox's
-  container settings) discards it. Prefer installs under `/workspace`.
+  exists: removing the container (deleting the workspace, an undo, a restart of the sandbox service, which a new runtime
+  image or a change to the sandbox's container settings needs) discards it. Prefer installs under `/workspace`.
 - **Files root makes in `/workspace`** belong to root and may be setuid; a `podman volume export` backup holds them as
   they are. Extract such a backup without restoring owners (`tar --no-same-owner`).
 
