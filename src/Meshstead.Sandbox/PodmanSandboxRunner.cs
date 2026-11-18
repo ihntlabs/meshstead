@@ -17,6 +17,7 @@ sealed class PodmanSandboxRunner(
     IDockerClient docker,
     IOptions<SandboxSettings> options,
     IEngineInfo engine,
+    EgressSockets egress,
     IRunnerDelays delays,
     TimeProvider time,
     ILogger<PodmanSandboxRunner> log) : ISandboxRunner, IHostedService
@@ -34,6 +35,11 @@ sealed class PodmanSandboxRunner(
 
     public static string HostDirectoryNotFull(string value) =>
         $"Sandbox:SharedDirectoryOnHost must be a full path (it starts with /), not {value}.";
+
+    /// <summary>The image label the runtime image's forwarder comes with (<c>deploy/sandbox-runtime.Dockerfile</c>).</summary>
+    public const string ForwarderLabel = "meshstead.egress-forwarder";
+
+    public static string NoForwarder(string image) => $"The runtime image {image} has no network forwarder. Rebuild it as the sandbox user (see the README).";
 
     public static string ProfileNotWritable(string folder) =>
         $"The sandbox can't write its seccomp profile into {folder}. Sandbox:SharedDirectory must be a folder the service can write; under Docker Compose it is the Podman socket's folder, mounted read-write at /run/podman.";
@@ -89,6 +95,8 @@ sealed class PodmanSandboxRunner(
     internal SealFlags Seal => _seal ?? throw new InvalidOperationException("The sandbox runner has not started.");
     internal WorkspaceContainers Containers => _containers ?? throw new InvalidOperationException("The sandbox runner has not started.");
     internal Checkpoints Checkpoints => _checkpoints ?? throw new InvalidOperationException("The sandbox runner has not started.");
+    /// <summary>The workspaces' network sockets (the tests look at them).</summary>
+    internal EgressSockets Egress => egress;
 
     /// <summary>The startup checks. Each failure stops the host with a message that names the fix.</summary>
     public async Task StartAsync(CancellationToken ct)
@@ -111,8 +119,8 @@ sealed class PodmanSandboxRunner(
             log.LogWarning(CpuNotEnforced);
         }
         var profile = WriteProfile();
-        _seal = new SealFlags(_settings, info.CpuLimit, profile);
-        _containers = new WorkspaceContainers(docker, _settings, _seal, delays, time, log);
+        _seal = new SealFlags(_settings, info.CpuLimit, profile, egress);
+        _containers = new WorkspaceContainers(docker, _settings, _seal, egress, delays, time, log);
         _checkpoints = new Checkpoints(docker, _settings, new HelperFlags(_settings, _seal), _containers, delays, time, log);
     }
 
@@ -153,9 +161,10 @@ sealed class PodmanSandboxRunner(
     public async Task<SandboxStatus> StatusAsync(CancellationToken ct)
     {
         bool present;
+        IReadOnlyList<string> warnings = _warnings;
         try
         {
-            await docker.Images.InspectImageAsync(_settings.Image, ct);
+            warnings = [.. _warnings, .. ImageWarnings(_settings.Image, await docker.Images.InspectImageAsync(_settings.Image, ct))];
             present = true;
         }
         catch (DockerImageNotFoundException)
@@ -166,8 +175,15 @@ sealed class PodmanSandboxRunner(
         {
             present = false;
         }
-        return new SandboxStatus(Version, present, _warnings, SandboxProtocol.Current);
+        return new SandboxStatus(Version, present, warnings, SandboxProtocol.Current);
     }
+
+    /// <summary>
+    /// What <c>/status</c> says about the configured image, when it is there: that it has no forwarder (an image built before it), in
+    /// which every shared or private workspace's container would end at once, its command missing.
+    /// </summary>
+    internal static IReadOnlyList<string> ImageWarnings(string image, ImageInspectResponse inspect) =>
+        inspect.Config?.Labels is { } labels && labels.TryGetValue(ForwarderLabel, out var value) && value == "1" ? [] : [NoForwarder(image)];
 
     /// <summary>See <see cref="Sandbox.Checkpoints.RestoreAsync"/>: a failure throws <see cref="CheckpointFailedException"/>, with a fixed message.</summary>
     public Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => RestoreAsync(workspace, checkpoint, false, ct);
@@ -298,6 +314,9 @@ sealed class PodmanSandboxRunner(
             using var bound = new CancellationTokenSource(VolumeRemoveTimeout, time);
             await Containers.RemoveVolumeAsync(SandboxNames.WorkspaceVolume(_settings.Prefix, workspace), bound.Token);
             await Containers.RemoveVolumeAsync(SandboxNames.CheckpointVolume(_settings.Prefix, workspace), bound.Token);
+            // The container is confirmed gone (the preempt throws before this otherwise), and new commands are held out
+            // until this returns: no container can bind the folder while it goes.
+            await Containers.CloseSocketAsync(workspace);
             return 0;
         }, ct, WorkspaceContainers.RemoveTimeout);
         Checkpoints.Forget(workspace);

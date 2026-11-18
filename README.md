@@ -320,6 +320,13 @@ docker compose -f deploy/compose.yaml config -q && echo ok
 Then deploy as usual (`docker compose up -d --build`). Nothing is opened by this alone: no workspace mounts its socket
 until the version after it. To roll back, the folder and the two keys can stay: an older version ignores them.
 
+**Upgrading to the version where workspaces have network.** A person's and a room's workspace container now runs the
+image's network forwarder and mounts its own socket's folder, so **rebuild the runtime image first** (step 4 of "The
+sandbox", as the sandbox user), then deploy. Until the image is rebuilt, the admin Sandbox page says the image has no
+network forwarder, and every command in those workspaces fails. Every workspace container is replaced once, at its next command
+(files in `/workspace` stay; what `sudo` changed outside it does not). Set `MESHSTEAD_HOST_ADDRESSES` first if the machine
+has a public address (see "The connector floor" above): workspaces reach the internet through the same floor.
+
 **Upgrading to the version without guests.** Guests are gone. An org has admins and members. No rebuild is needed.
 
 **Upgrading to the version with chat and room lifecycle.** This version lets people delete a chat or a room, download
@@ -609,8 +616,8 @@ operational data: ids and timings, enough to tell when someone used Meshstead, t
 ## The sandbox
 
 A third container, `sandbox`, drives a **rootless Podman** owned by an unprivileged host user. Each workspace gets
-one container there — no network, a read-only system, no privileges, only its own files — reused while in use and
-stopped after five idle minutes.
+one container there (no network interface, only its own files and its own network socket), reused while
+in use and stopped after five idle minutes.
 
 **Install, once, on the host** (Debian/Ubuntu; this is a deploy step, done by the operator):
 
@@ -710,9 +717,12 @@ and keep nothing readable by "other" that you would not hand to an agent.
 **Workspaces:** one per person per agent, and one per shared room, as Podman volumes named `meshstead-ws-…` in the
 sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an
 agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does is stopped with
-the container after five idle minutes. There is no network inside a workspace yet, so `pip install` and `npm install`
-do not work; that arrives with admin-granted capabilities. Sharing a file out of a workspace (the `share_file` tool's
-export) runs inside the workspace container and follows no links.
+the container after five idle minutes. A workspace has no network interface: a command reaches the internet only
+through its proxy (`127.0.0.1:3128`, the image's forwarder), which hands each connection to the sandbox service on the
+workspace's own socket, and the core decides it. In milestone 1 only a person's private chat gets through, while
+**Workspace network** is on; a shared room's workspace and a scheduled check's get nothing (a scheduled check's has no
+socket at all). Sharing a file out of a workspace (the `share_file` tool's export) runs inside the workspace container
+and follows no links.
 
 **A person's own workspace has `sudo`.** Its commands still run as the user `agent` (uid 10001) with no capability,
 but `sudo` works without a password, so the agent can `sudo apt install`, edit `/etc` or run a service. Shared rooms'
@@ -720,9 +730,11 @@ workspaces and scheduled checks' scratch workspaces have no `sudo`: their root f
 is dropped and no process in them can gain privileges. Root in a person's workspace holds seven capabilities (owning,
 reading and writing any file, changing users, and signalling processes) and nothing more. It still cannot make a user
 namespace or a mount, add a network interface or address (there is none but loopback, so unsetting a proxy setting
-reaches nothing), raise its own memory or process limit, or write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv`
+reaches nothing), raise its own memory or process limit, write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv`
 (read-only copies of fixed files: Podman's own are writable files on the sandbox account's shared runtime tmpfs, which root
-could fill for every workspace). A dev server may listen on any port, 80 included.
+could fill for every workspace), or change its network socket's folder (`/run/meshstead`, read-only: on the host the folder
+is the sandbox account's, and a writable one would let root swap the socket for a link). A dev server may listen on any
+port, 80 included.
 
 - **Container root is the sandbox account on the host.** A break out of the container runtime (runc, conmon, the kernel)
   from a person's workspace would land as `meshstead-sandbox`, which owns every workspace's volume and the Podman socket.

@@ -555,6 +555,38 @@ sandbox user first (README step), W1's image included; every container is replac
   own card) **must land before E1-6 deploys**: from then on a workspace on a host with a public address can reach that address through the
   guard while `MESHSTEAD_HOST_ADDRESSES` is unset.
 
+**As built (E1-6):**
+- **Shared (`r-`) gets the mount, the proxy variables and the forwarder too** (the Architecture's three sets: "the egress folder mount, network
+  decided by the room"); only `s-` has none, and the seal refuses the mount, the forwarder and any proxy variable on an `s-` key. Mounts: `s-`
+  one, `r-` two, `p-` five. Environment: `s-` seven (W2's six and `PYTHONNOUSERSITE=1`), `r-` and `p-` fourteen (and the seven proxy
+  variables). Command: `s-` `tail -f /dev/null`; `r-`/`p-` `meshstead-egress -I -S /usr/local/libexec/meshstead/egress.py`.
+- **The key folder is bound read-only and compared exactly** (both the engine's `Mounts` report and `HostConfig.Binds`): rows for another key's
+  folder, the whole egress folder, a folder inside its own, the Podman folder, read-write (each report alone), another destination, none. The
+  behaviour row is `PrivateProfileTests.what_root_still_cannot_do("its network socket")` (root's `rm` + `ln -s` get `EROFS`; control: the same
+  container with the bind read-write lets root swap the socket).
+- **The sweep:** kept as E1-4 built it (whole key folders), and made safe by a use-time check instead of relying on the start's removal: a
+  container is never used while this process holds no socket for its key (`EgressSockets.IsListening`); it is replaced, so a container that
+  outlived a start (its removal failed) never runs with a bind to a deleted folder. Row:
+  `LifecycleTests.a_container_that_outlived_the_services_start_is_replaced_not_used_without_its_socket`.
+- **Socket lifecycle:** `EnsureAsync` before every create (Podman 5.7 would otherwise make the missing folder itself, 0755, at create: so
+  ensure-after-create is not observable, and only "no ensure" is); `CloseAsync` only after the container is confirmed gone, on the idle reap
+  (under the key's lock) and on a workspace's delete (inside the preempt, while new commands are held out). Not on the start's orphan reap:
+  the sweep has already deleted every key's folder. Not on stop, restore or a replacement: the workspace goes on, and the next create reuses
+  the socket.
+- `/status` warns (Copy) when the configured image lacks `meshstead.egress-forwarder=1`.
+
+**Notes for later tasks (from E1-6):**
+- **W4:** keeping private containers across a service restart now meets two things: the start sweep deletes each key's whole folder, and
+  `EnsureLockedAsync` replaces any container whose key has no socket of this process. W4 must make the sweep delete only each folder's
+  `egress.sock`, and make the start (or the first use) ensure the socket of every container it keeps, or every kept container is replaced at
+  its first use.
+- **W5:** E1-6 rewrote one README sentence ("There is no network inside a workspace yet"), which had become false; W5 owns the final text of
+  "The workspace".
+- **W6:** a fresh container's first command may race the forwarder's bind of `127.0.0.1:3128` (no readiness wait; in practice the exec's own
+  start is slower than the forwarder's). If the pip row ever sees `Connection refused` on 3128, add a wait in `EnsureLockedAsync`, not a retry
+  in the test. E1-6's rows reach the service through a dead core: a `502 Bad Gateway` first line means forwarder, socket and service all
+  answered (`LifecycleTests.NetworkProbe`).
+
 ---
 
 ### E1-7 [Opus]: A command's window, its Network line, and the private-chat card rule (as E1 Task 7, with one cut, one addition)

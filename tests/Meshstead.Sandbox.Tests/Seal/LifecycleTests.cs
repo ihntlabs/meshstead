@@ -61,7 +61,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task two_workspaces_never_share_a_container()
+    public async Task two_workspaces_never_share_a_container_or_a_network_socket()
     {
         var other = PodmanFixture.NewKey();
         var a = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
@@ -69,9 +69,11 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         a.ShouldNotBe(b);
         foreach (var (id, key) in new[] { (a, _key), (b, other) })
         {
-            var mount = (await Inspect(id)).Mounts.ShouldHaveSingleItem();
-            mount.Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, key));
+            var mounts = (await Inspect(id)).Mounts;
+            mounts.Single(m => m.Destination == "/workspace").Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, key));
+            mounts.Single(m => m.Destination == "/run/meshstead").Source.ShouldBe(_runner.Egress.HostFolder(key));
         }
+        _runner.Egress.HostFolder(_key).ShouldNotBe(_runner.Egress.HostFolder(other));
     }
 
     [Fact]
@@ -109,14 +111,16 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     public async Task a_container_reused_after_an_idle_restart_has_only_its_own_volume()
     {
         (await Run(_key, "echo kept > /workspace/w.txt; echo gone > /tmp/t.txt")).ExitCode.ShouldBe(0);
-        var before = (await Inspect(await _runner.Containers.EnsureAsync(_key, CancellationToken.None))).Mounts.ShouldHaveSingleItem().Name;
+        var before = (await Inspect(await _runner.Containers.EnsureAsync(_key, CancellationToken.None))).Mounts.Single(m => m.Destination == "/workspace").Name;
 
         _clock.Advance(PastIdle);
         (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        // The socket goes with its container, and comes back with the next one.
+        Directory.Exists(_runner.Egress.HostFolder(_key)).ShouldBeFalse("the network socket outlived its reaped container");
 
         (await Run(_key, "ls -A /tmp")).Stdout.ShouldBeEmpty();
-        (await Run(_key, "cat /workspace/w.txt")).Stdout.ShouldBe("kept\n");
-        var mount = (await Inspect(await _runner.Containers.EnsureAsync(_key, CancellationToken.None))).Mounts.ShouldHaveSingleItem();
+        (await Run(_key, "cat /workspace/w.txt; " + NetworkProbe)).Stdout.ShouldBe("kept\n" + ReachedTheService);
+        var mount = (await Inspect(await _runner.Containers.EnsureAsync(_key, CancellationToken.None))).Mounts.Single(m => m.Destination == "/workspace");
         mount.Name.ShouldBe(before);
         mount.Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, _key));
     }
@@ -184,6 +188,11 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [InlineData("shared", "no seccomp profile")]
     [InlineData("shared", "an older profile")]
     [InlineData("shared", "the same file name in another folder")]
+    [InlineData("shared", "the network folder writable")]
+    [InlineData("shared", "another workspace's network folder")]
+    [InlineData("scratch", "a network folder")]
+    [InlineData("private", "the network folder writable")]
+    [InlineData("private", "no network folder")]
     [InlineData("private", "read-only root")]
     [InlineData("private", "user 10001")]
     [InlineData("private", "no-new-privileges")]
@@ -232,6 +241,15 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     {
         switch (change)
         {
+            case "the network folder writable": p.HostConfig.Mounts.Single(m => m.Target == "/run/meshstead").ReadOnly = false; break;
+            case "another workspace's network folder":
+                p.HostConfig.Mounts.Single(m => m.Target == "/run/meshstead").Source = _runner.Egress.HostFolder(PodmanFixture.NewKey());
+                break;
+            case "no network folder": p.HostConfig.Mounts = p.HostConfig.Mounts.Where(m => m.Target != "/run/meshstead").ToList(); break;
+            case "a network folder":
+                p.HostConfig.Mounts = [.. p.HostConfig.Mounts,
+                    new Mount { Type = "bind", Source = _runner.Egress.HostFolder(PodmanFixture.NewKey()), Target = "/run/meshstead", ReadOnly = true }];
+                break;
             case "network": p.HostConfig.NetworkMode = ""; break;   // the engine's default network
             case "privileged": p.HostConfig.Privileged = true; break;
             case "writable root": p.HostConfig.ReadonlyRootfs = false; break;
@@ -459,21 +477,61 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         }
     }
 
+    /// <summary>The restart uses the same network folder, whose start sweep deletes every key's folder: the socket still answers after it.</summary>
     [Fact]
     public async Task a_workspace_used_again_after_the_service_restarts_has_only_its_own_volume()
     {
         (await Run(_key, "echo kept > /workspace/w.txt; echo gone > /tmp/t.txt")).ExitCode.ShouldBe(0);
         (await Run(_key, "cat /tmp/t.txt")).Stdout.ShouldBe("gone\n");   // control: /tmp holds it before the restart
 
-        await using var host = await podman.StartHostAsync(_prefix);
+        await using var host = await podman.StartHostAsync(_prefix, egressFolder: Path.GetDirectoryName(_runner.Egress.HostFolder(_key)));
         var response = await PodmanFixture.Client(host).PostAsJsonAsync($"/v1/workspaces/{_key}/runs",
-            new RunRequest("ls -A /tmp; cat /workspace/w.txt", null, 30));
+            new RunRequest("ls -A /tmp; cat /workspace/w.txt; " + NetworkProbe, null, 30));
         var result = await response.Content.ReadFromJsonAsync<RunResult>();
         result.ExitCode.ShouldBe(0, result.Stderr);
-        result.Stdout.ShouldBe("kept\n");
-        var mount = (await Inspect((await ContainersOf(_key)).ShouldHaveSingleItem().ID)).Mounts.ShouldHaveSingleItem();
+        result.Stdout.ShouldBe("kept\n" + ReachedTheService);
+        var mount = (await Inspect((await ContainersOf(_key)).ShouldHaveSingleItem().ID)).Mounts.Single(m => m.Destination == "/workspace");
         mount.Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, _key));
     }
+
+    [Fact]
+    public async Task a_container_that_outlived_the_services_start_is_replaced_not_used_without_its_socket()
+    {
+        var key = PodmanFixture.NewPrivateKey();
+        (await Run(key, "true")).ExitCode.ShouldBe(0);
+        var before = (await ContainersOf(key)).ShouldHaveSingleItem().ID;
+
+        // A start that did not remove the container (its removal failed, or a later change keeps containers): its sweep
+        // deletes the key's folder, which the container still binds.
+        var restarted = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.EgressDirectory = Path.GetDirectoryName(_runner.Egress.HostFolder(key)));
+        (await ExecByHand(before, NetworkProbe + " | grep -q ' 503 '")).ShouldBe(0, "control: the old container has lost its socket");
+
+        var run = await PodmanFixture.Bash(restarted, key, NetworkProbe);
+        run.Stdout.ShouldBe(ReachedTheService, run.Stderr);
+        (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldNotBe(before);
+    }
+
+    [Fact]
+    public async Task a_killed_forwarder_ends_the_container_and_the_next_command_gets_a_new_one()
+    {
+        (await Run(_key, "echo kept > kept.txt")).ExitCode.ShouldBe(0);
+        var before = (await ContainersOf(_key)).ShouldHaveSingleItem().ID;
+        // In a shared workspace the forwarder is the agent's own uid's: a command can end it, and ends its own container.
+        await Run(_key, "pkill -x meshstead-egres; sleep 30", seconds: 60);
+        await WaitUntilAsync(async () => (await ContainersOf(_key)).SingleOrDefault() is not { State: "running" });
+
+        var run = await Run(_key, "cat kept.txt; " + NetworkProbe);
+        run.Stdout.ShouldBe("kept\n" + ReachedTheService, run.Stderr);
+        (await ContainersOf(_key)).ShouldHaveSingleItem().ID.ShouldNotBe(before);
+    }
+
+    /// <summary>
+    /// Asks the forwarder for a tunnel and prints the first line of the answer. The tests' sandbox service has no core
+    /// behind it, so <see cref="ReachedTheService"/> means the request went forwarder, socket, service; the forwarder's
+    /// own 503 means the socket was not there.
+    /// </summary>
+    private const string NetworkProbe = "exec 3<>/dev/tcp/127.0.0.1/3128 && printf 'CONNECT a.test:443 HTTP/1.1\\r\\n\\r\\n' >&3 && head -n 1 <&3";
+    private const string ReachedTheService = "HTTP/1.1 502 Bad Gateway\r\n";
 
     [Fact]
     public async Task a_preempt_never_works_beside_a_container_made_by_a_command_already_on_its_way()
@@ -603,7 +661,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
             AttachStdout = true,
             AttachStderr = true,
             User = SealFlags.User,
-            Cmd = ["sh", "-c", command],
+            Cmd = ["bash", "--noprofile", "--norc", "-c", command],
         });
         using (var stream = await podman.Docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters()))
             await stream.ReadOutputToEndAsync(CancellationToken.None);
