@@ -392,6 +392,87 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public void a_zip_entry_keeps_the_files_extension_and_a_repeat_is_numbered_before_it()
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        const string title = "Headlines \u2014 Tuesday 17 November 2026";
+
+        DownloadZip.EntryName("chats/01 Chat", title, used, "html").ShouldBe(title + ".html");
+        DownloadZip.EntryName("chats/01 Chat", title, used, "html").ShouldBe(title + " (2).html");
+        // A title that already ends in the extension is not doubled, and its repeat is numbered before the extension too.
+        DownloadZip.EntryName("chats/01 Chat", "report.CSV", used, "csv").ShouldBe("report.CSV");
+        DownloadZip.EntryName("chats/01 Chat", "report.CSV", used, "csv").ShouldBe("report (2).CSV");
+        // No extension: as before.
+        DownloadZip.EntryName("chats/01 Chat", "plain", used, null).ShouldBe("plain");
+        DownloadZip.EntryName("chats/01 Chat", "plain", used, null).ShouldBe("plain (2)");
+        // Nothing but dots in the title is still "file", and the extension still follows.
+        DownloadZip.EntryName("chats/01 Chat", "...", used, "html").ShouldBe("file.html");
+    }
+
+    [Fact]
+    public void an_older_file_named_with_the_extension_and_a_newer_one_with_it_kept_do_not_share_a_name()
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        DownloadZip.EntryName("chats/01 Chat", "Headlines.html", used, null).ShouldBe("Headlines.html");
+        DownloadZip.EntryName("chats/01 Chat", "Headlines", used, "html").ShouldBe("Headlines (2).html");
+        DownloadZip.EntryName("chats/01 Chat", "Headlines.HTML", used, "html").ShouldBe("Headlines (3).HTML");
+    }
+
+    [Fact]
+    public void a_stored_extension_that_is_not_plain_is_left_off_a_zip_entry_and_cannot_make_a_path()
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        DownloadZip.EntryName("chats/01 Chat", "Notes", used, "../x").ShouldBe("Notes");
+        DownloadZip.EntryName("chats/01 Chat", "More", used, "..").ShouldBe("More");
+        var name = DownloadZip.EntryName("chats/01 Chat", "Plans", used, "/etc/passwd");
+        name.ShouldBe("Plans");
+        name.ShouldNotContain("/");
+    }
+
+    [Fact]
+    public void a_long_title_is_cut_before_the_extension_not_through_it()
+    {
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var long300 = new string('x', 300);
+
+        var first = DownloadZip.EntryName("chats/01 Chat", long300, used, "html");
+        var second = DownloadZip.EntryName("chats/01 Chat", long300, used, "html");
+
+        first.Length.ShouldBe(120);
+        first.ShouldEndWith("x.html");
+        second.Length.ShouldBeLessThanOrEqualTo(120);
+        second.ShouldEndWith(" (2).html");
+        first.ShouldNotBe(second);
+    }
+
+    [Fact]
+    public async Task the_zip_names_a_shared_file_by_its_title_and_extension_and_an_older_file_by_its_title()
+    {
+        var org = await OrgAsync();
+        var scope = $"room:{org.Room}";
+        await f.SeedFileAsync(org.First, scope, SeedFile.Text("<h1>1</h1>", "Headlines") with { FileExtension = "html" });
+        await f.SeedFileAsync(org.First, scope, SeedFile.Text("<h1>2</h1>", "Headlines") with { FileExtension = "html" });
+        await f.SeedFileAsync(org.First, scope, SeedFile.Text("old", "Older notes"));
+        f.Sandbox.Zips[org.Key] = WorkspaceZip;
+
+        var (status, _, _, body) = await GetAsync(org.Member, $"/api/rooms/{org.Room}/download");
+
+        status.ShouldBe(200);
+        var entries = Entries(body);
+        entries.Keys.Order(StringComparer.Ordinal).ShouldBe(
+        [
+            "chats/01 First chat/Headlines (2).html",
+            "chats/01 First chat/Headlines.html",
+            "chats/01 First chat/Older notes",
+            "workspace.zip",
+        ]);
+        Text(entries["chats/01 First chat/Headlines.html"]).ShouldBe("<h1>1</h1>");
+        Text(entries["chats/01 First chat/Headlines (2).html"]).ShouldBe("<h1>2</h1>");
+    }
+
+    [Fact]
     public void a_name_is_cut_and_a_repeat_is_numbered_inside_the_cut()
     {
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

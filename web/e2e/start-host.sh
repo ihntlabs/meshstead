@@ -23,13 +23,24 @@ else
   conn="Host=localhost;Port=$pgport;Database=meshstead_e2e;Username=postgres;Password=postgres"
 fi
 
+# web_fetch never connects to loopback, even for a listed host (the connector floor), so the host also listens on one
+# of this machine's own non-loopback IPv4 addresses, and web_fetch reads the host's /health through that. The address
+# is written next to this script for the spec (*.local is ignored by git). The host is reachable from the LAN on it
+# while the tests run.
+lan="$(ip -4 -o addr show scope global 2>/dev/null | awk '$2 != "lo" { split($4, a, "/"); print a[1]; exit }')"
+if [[ -z "$lan" ]]; then
+  echo "start-host.sh: this machine has no IPv4 address other than loopback; jules_fetches_a_page needs one (web_fetch won't read loopback)." >&2
+  exit 1
+fi
+printf '%s\n' "$lan" > "$here/.lan-address.local"
+
 export ASPNETCORE_ENVIRONMENT=Development
-export ASPNETCORE_URLS="http://localhost:$port"
+export ASPNETCORE_URLS="http://localhost:$port;http://$lan:$port"
 export ConnectionStrings__Meshstead="$conn"
 export Meshstead__PublicUrl="http://localhost:$port"
 export Meshstead__SetupToken=e2e-setup-token
 export Meshstead__DataDir="$data"
 export Meshstead__Providers__echo__Kind=echo
-export Meshstead__Tools__WebFetch__AllowHosts__0=localhost # so web_fetch can read the host's own /health
+export Meshstead__Tools__WebFetch__AllowHosts__0="$lan" # so web_fetch can read the host's own /health
 
 dotnet run --project "$repo/src/Meshstead.Web" --no-launch-profile

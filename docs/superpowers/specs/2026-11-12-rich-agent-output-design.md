@@ -122,8 +122,8 @@ directive in prose (the report on Hermes's `MEDIA:` and issue #59044).
   viewer who is in the room now, and `VisibilityPolicy.CanSee` against the org as it is now. The id is
   not a capability. The response carries `X-Content-Type-Options: nosniff`, `Cache-Control: private,
   no-store`, `Cross-Origin-Resource-Policy: same-origin`, `Content-Security-Policy: sandbox;
-  default-src 'none'`, and `Content-Disposition: attachment` for anything that is not one of the four
-  image types.
+  default-src 'none'`, and `Content-Disposition` with the title and the file's extension as `filename*`: `attachment`
+  for anything that is not one of the four image types, `inline` for those.
 - **An artifact belongs to one thread.** To use it elsewhere the agent shares it again there, which runs
   the visibility rule again.
 - **The viewer** is the existing `ImageViewer`, fed the artifact URL. It gains the title, the provenance

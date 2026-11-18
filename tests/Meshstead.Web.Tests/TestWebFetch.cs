@@ -22,7 +22,7 @@ public sealed class TestWebFetch : IWebFetchTransport, IAsyncDisposable
     }
 
     private HttpMessageInvoker NewInvoker() =>
-        new(WebFetchTool.CreateHandler(new GuardedConnector(Resolver, new HashSet<string>(), DialAsync)));
+        new(WebFetchTool.CreateHandler(new GuardedConnector(Resolver, new HashSet<string>(), DialAsync, GuardFloor.None)));
 
     public ScriptedResolver Resolver { get; } = new();
     public FakeWeb Web { get; } = new();

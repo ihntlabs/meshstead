@@ -36,6 +36,9 @@ list). Each is marked **[E1 plan]** where it lands; each is a default the owner 
   default). The footer (§4) and the load check (§5 verify 7) are deferred until then.
 - (i) **A result is "from outside" when its command had at least one allowed connection.** It is carried by slice 2's
   `ToolResult.FromOutside` → `StepCall.Outside`, which `ToolSends.ReadOutside` reads (§4).
+- (j) **The machine Meshstead runs on cannot be listed in E1.** The connector floor refuses `MESHSTEAD_HOST_ADDRESSES`
+  even for a listed host, because that machine holds the live database and the core's secrets. Listing it, with the
+  flag in §3, is a later step of its own, not part of E1 or its M1. This changes §2's table and §3.
 
 ## What it gives people
 
@@ -75,11 +78,13 @@ floors only for other people's privacy and for secrets, usability counts as much
    turns workspace internet off everywhere.
 4. **LAN: one org list of host and port**, for the sandbox and (from E2) `web_fetch`. ~~The model's request becomes a
    **pending entry** an admin answers in Settings → Network with their passkey; no card. "All ports" is an explicit
-   admin choice on an entry. The machine Meshstead runs on is flagged.~~ **[HA-first plan] Internal destinations:** exact
-   host and port only (no "all ports"), each pinned to the addresses it resolved to when allowed, made by an approval card an
-   admin approves (the connect card of a connection; `ask_to_reach` later), each with an audit row. Connections use the same
-   list. The machine Meshstead runs on is flagged, and listable at an exact port that is not one of Meshstead's own
-   (`Meshstead:Egress:OwnPorts`, plus 22).
+   admin choice on an entry.~~ ~~The machine Meshstead runs on is flagged.~~ **[E1 plan (j)]** The machine Meshstead runs
+   on can't be listed in E1; listing it, flagged, is a later step. **[HA-first plan] Internal destinations:** exact host and
+   port only (no "all ports"), each pinned to the addresses it resolved to when allowed, made by an approval card an admin
+   approves (the connect card of a connection; `ask_to_reach` later), each with an audit row. Connections use the same list.
+   The machine Meshstead runs on stays never listable in E1 and in the HA-first plan's Milestone H (the connector floor); its
+   Milestone D makes it listable, flagged, at an exact port that is not one of Meshstead's own (`Meshstead:Egress:OwnPorts`,
+   plus 22).
 5. ~~**The passkey for widening lives once, in Settings, with E2.**~~ ~~E1's switches are audited and announced to the
    admins with no step-up: the default is on, so turning a switch on restores a default.~~ ~~**[E1 plan (a)]** E1 builds the
    step-up, because its switch now starts off. It is one fresh-passkey proof, good once and for five minutes, and E2 reuses it.~~
@@ -129,7 +134,8 @@ a working relay; curl, Node 24.22.2 `fetch`, git over https and pip each sent `C
 |---|---|
 | Public IPv4 internet, any TCP port but 25, by name or public literal | **Yes** |
 | IPv6 (on an IPv6 LAN every device has a "public" 2000::/3 address; E1 dials IPv4 only) | No, refused with a reason |
-| LAN (10/8, 172.16/12, 192.168/16, 100.64/10); the machine Meshstead runs on | ~~Only a listed host and port (E2), flagged.~~ **[HA-first plan]** An exact listed host and port (internal destinations); the machine Meshstead runs on, never at its own ports |
+| LAN (10/8, 172.16/12, 192.168/16, 100.64/10) | ~~Only a listed host and port (E2)~~ **[HA-first plan]** An exact listed host and port (internal destinations) |
+| ~~the machine Meshstead runs on: only a listed host and port (E2), flagged~~ **[E1 plan (j)]** The machine Meshstead runs on (`MESHSTEAD_HOST_ADDRESSES`) | **Never** in E1, even listed (the connector floor); listing it, flagged, is a later step (**[HA-first plan]** Milestone D: an exact listed port, never Meshstead's own) |
 | Core, Postgres, sandbox service, compose containers, Podman socket, other workspaces | **Never** |
 | Metadata (169.254.169.254), loopback, link-local, `0.0.0.0` | **Never** |
 | UDP, ICMP, QUIC, DNS from the container; ssh (works only with a `ProxyCommand`; not set up) | No |
@@ -141,7 +147,11 @@ The core resolves each name once and dials the checked address; a redirect is a 
   The visibility rule is unchanged: a turn holds only what its audience may see.
 - **The connector floor (E1; a verified hole).** Today an allowed host skips the address check
   (`GuardedConnector.cs:80-81`): `AllowHosts: ["postgres"]`, or a name resolving to 127.0.0.1, would be dialled.
-  Allowed or not, loopback, link-local, unspecified and the subnets of the core's own interfaces are refused. A
+  Allowed or not, loopback, link-local, unspecified and the subnets of the core's own interfaces are refused.
+  **[E1 review 2]** Its IPv6 rule is by prefix, so the forms inside `2000::/3` that carry an IPv4 address by local
+  arrangement (a NAT64 network-specific prefix, an ISATAP interface id, a 6rd prefix) are still dialled; they reach
+  anything only where the network runs such a translator or tunnel, and only for a listed name whose DNS answers with
+  one, which E2's listing and any internal destination must keep in mind. A
   listed name must resolve only to the addresses recorded at approval ("{host} now points somewhere else; ask
   again"). **In E1 the sandbox's allow set is empty**; `web_fetch` keeps `AllowHosts` until E2, and nothing listed for
   `web_fetch` reaches the sandbox without an admin's new decision. The caller supplies the wording (today it says
@@ -177,6 +187,8 @@ Remove cuts that entry's relays. One audit row per approval and per removal. No 
 - **The host machine is flagged** in fixed words ("This is the machine Meshstead runs on") when an address matches
   `MESHSTEAD_HOST_ADDRESSES`, which setup writes (a README step now, the installer later). Unset, the entry says
   "Meshstead doesn't know its own machine's address: check this isn't it."
+  **[E1 plan (j)]** Until a later step lets the host machine be listed, an entry that matches it can't be approved: the
+  connector floor refuses those addresses even for a listed host. The flag stays the design for that step.
 - An admin approves or declines with the passkey; approval pins the shown addresses, writes an audit event and tells
   the other admins. The page lists host, port (or "all ports"), address, who asked and approved, when, which chat.
   **Remove** cuts that entry's relays. Admins may add an entry there directly, with the passkey.

@@ -105,6 +105,8 @@ public static class ToolOutputChecks
             else
             {
                 (data, reason) = await ReadAsync(files, cmd.ThreadId, file.ArtifactId, title, provenance, settings.MaxFileBytes, logger, ct);
+                // The tool only says what the file's extension is; the server keeps it only when it is plain.
+                data = data is null ? null : data with { FileExtension = ArtifactFileNames.Normalize(file.FileExtension) };
             }
 
             if (data is not null)

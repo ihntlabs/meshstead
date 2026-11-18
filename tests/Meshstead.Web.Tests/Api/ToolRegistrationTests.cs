@@ -75,6 +75,24 @@ public class ToolRegistrationTests(MeshsteadFixture fixture)
     }
 
     [Fact]
+    public async Task a_bad_host_address_stops_startup_naming_the_setting()
+    {
+        // Every tool depends on the connector floor through web_fetch: a bad entry stops the boot, not a tool call.
+        var ex = await Should.ThrowAsync<Microsoft.Extensions.Options.OptionsValidationException>(async () =>
+        {
+            await using var host = await StartHost(("Meshstead:Egress:HostAddresses", "10.0.0.11,nas.lan"));
+        });
+        ex.Message.ShouldBe("Meshstead:Egress:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry 2 isn't one.");
+    }
+
+    [Fact]
+    public async Task good_host_addresses_start_with_the_floor()
+    {
+        await using var host = await StartHost(("Meshstead:Egress:HostAddresses", "10.0.0.11"));
+        host.Services.GetRequiredService<GuardFloor>().HostAddresses.ShouldBe([System.Net.IPAddress.Parse("10.0.0.11")]);
+    }
+
+    [Fact]
     public async Task no_sandbox_url_starts_without_a_sandbox()
     {
         await using var host = await StartHost();

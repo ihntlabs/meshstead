@@ -30,17 +30,18 @@ public interface IWebFetchTransport
 
 /// <summary>
 /// The production transport: one shared invoker over <see cref="WebFetchTool.CreateHandler"/>, guarded by a
-/// <see cref="GuardedConnector"/> that looks names up with <see cref="IHostResolver"/> and dials real sockets.
+/// <see cref="GuardedConnector"/> that looks names up with <see cref="IHostResolver"/>, holds every address to the
+/// host's <see cref="GuardFloor"/>, and dials real sockets.
 /// </summary>
 public sealed class WebFetchTransport : IWebFetchTransport, IDisposable
 {
     private readonly Lazy<SocketsHttpHandler> _handler;
     private readonly Lazy<HttpMessageInvoker> _invoker;
 
-    public WebFetchTransport(IHostResolver resolver, IOptions<WebFetchOptions> options)
+    public WebFetchTransport(IHostResolver resolver, IOptions<WebFetchOptions> options, GuardFloor floor)
     {
         var allow = new HashSet<string>(options.Value.AllowHosts ?? []);
-        _handler = new(() => WebFetchTool.CreateHandler(new GuardedConnector(resolver, allow, GuardedConnector.DialAsync)));
+        _handler = new(() => WebFetchTool.CreateHandler(new GuardedConnector(resolver, allow, GuardedConnector.DialAsync, floor)));
         _invoker = new(() => new HttpMessageInvoker(_handler.Value, disposeHandler: true));
     }
 
@@ -456,7 +457,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         var prefix = redirected ? "The page redirected to another address. " : "";
         for (var inner = e; inner is not null; inner = inner.InnerException)
         {
-            if (inner is FetchRefusedException refused) return (refused.Unreachable ? FetchFault.SourceDown : FetchFault.Own, prefix + refused.Message);
+            if (inner is FetchRefusedException refused) return (refused.Reason == FetchRefusal.NoAddress ? FetchFault.SourceDown : FetchFault.Own, prefix + refused.Message);
             if (inner is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData })
                 return (FetchFault.SourceDown, prefix + $"web_fetch couldn't find {url.Host}.");
         }

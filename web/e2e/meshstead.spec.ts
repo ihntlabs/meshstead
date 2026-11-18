@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { type BrowserContext, expect, type Page, test } from '@playwright/test'
 
 /** A browser context with its own Chromium virtual authenticator (a passkey store). */
@@ -164,9 +166,12 @@ test('a_model_key_is_saved_and_never_shown', async () => {
 })
 
 test('jules_fetches_a_page', async () => {
+  // Through this machine's own non-loopback address, which start-host.sh lists and has the host listen on: web_fetch
+  // never connects to loopback, even for a listed host.
+  const lan = readFileSync(fileURLToPath(new URL('./.lan-address.local', import.meta.url)), 'utf8').trim()
   await tickTools(jeff.page, 'web_fetch')
   await openRoom(jeff.page, 'Jules')
-  await send(jeff.page, `!tool web_fetch {"url":"http://localhost:${port}/health"}`)
+  await send(jeff.page, `!tool web_fetch {"url":"http://${lan}:${port}/health"}`)
   // The page's whole text is "ok"; a refusal would name the host instead.
   await expect(julesSaid(jeff.page).getByText(/^echo: <tool_output[^>]*>\s*ok\s*<\/tool_output>$/)).toBeVisible()
 })
