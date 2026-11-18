@@ -610,9 +610,11 @@ stopped after five idle minutes.
    Node 24, Python 3, git, curl, jq, the .NET 10 SDK, pnpm, uv, mise, build tools, ripgrep, sqlite3, socat and `sudo`,
    about 1.6 GB. Its bases and the SDK are pinned by digest, and the build needs network on the host.
    Its apt sources are `https://`, and it ships the settings a workspace needs as files under `deploy/workspace/`
-   (sudoers, apt, npm, pip, the package list's scripts). `pip install` and `npm install -g` work as typed: npm's global
-   folder is under `/workspace` (kept), while pip installs into the container's own layer, which only a workspace with a
-   writable root (a person's own) can do; those packages last while the container exists and are not in the package list. The user can't read `deploy/` (below), and its Podman can't read a
+   (sudoers, apt, npm, pip, the package list's scripts). `npm install -g` works as typed (its global
+   folder is under `/workspace`, which is kept), and so does `pip install` for ordinary packages: pip installs into the
+   container's own layer, which only a workspace with a writable root (a person's own) can do; those packages last while the
+   container exists and are not in the package list. A package that installs data files (Jupyter's) needs a venv under
+   `/workspace` or `sudo pip install`. The user can't read `deploy/` (below), and its Podman can't read a
    pipe from your shell, so copy the Dockerfile, the forwarder script it copies and that folder into a temporary folder the user owns and build from
    there. From the repository folder:
 

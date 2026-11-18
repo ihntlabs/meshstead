@@ -14,10 +14,11 @@
 # node:24-trixie-slim, 2026-11-18
 FROM docker.io/library/node@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS node
 
-# mcr.microsoft.com/dotnet/sdk:10.0, 2026-11-18 (SDK 10.0.x, Ubuntu 24.04 build: a plain copy runs on Debian 13 with ICU and OpenSSL)
+# mcr.microsoft.com/dotnet/sdk:10.0.404-noble (= the tag 10.0 on 2026-11-18; SDK 10.0.404, runtime 10.0.15). Ubuntu 24.04 build:
+# Microsoft publishes no generally available Debian 13 SDK tag, and a plain copy of the SDK folder runs on Debian 13 with ICU and OpenSSL.
 FROM mcr.microsoft.com/dotnet/sdk@sha256:fe0fd4e93bd2fbb47c883b7a6369e5c8d3db8bf01cdc5981f6ee35fbdf3ff4fb AS dotnet
 
-# ghcr.io/astral-sh/uv:latest, 2026-11-18
+# ghcr.io/astral-sh/uv:0.13.9 (= the tag latest on 2026-11-18)
 FROM ghcr.io/astral-sh/uv@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
 
 # debian:trixie-slim, 2026-11-18
@@ -57,7 +58,9 @@ RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
  && uv --version \
  && rm -rf /root/.dotnet /root/.nuget /root/.local /tmp/* /tmp/.[!.]*
 
-# mise, as a release binary checked against its published SHA-256 (there is no `curl | sh` in this build).
+# mise, as a release binary checked against its published SHA-256 (there is no `curl | sh` in this build). The sums come from the
+# same release as the binary (SHASUMS256.txt), so they are trust on first use: when the pin moves, also verify the release's
+# GPG-signed SHASUMS256.asc.
 ARG MISE_VERSION=v2026.11.9
 ARG MISE_SHA256_AMD64=f13f3e5ec88807e0161669b3aa07a91d84478cdf1e95b5b92b63f85a25d42395
 ARG MISE_SHA256_ARM64=b8dd05af6447cee933928664982a8cb2fa646e6951cfc8539db23ce2554a7b04
@@ -85,7 +88,8 @@ RUN mkdir -p /etc/meshstead && apt-mark showmanual | LC_ALL=C sort -u > /etc/mes
 
 # Settings as files, never image ENV: the sandbox service's seal compares the whole environment of a container, and an image
 # ENV would appear in it. The one exception is PATH, which the seal reads from the image. The workspace folders come after the
-# system ones, so nothing a workspace holds can shadow a system command.
+# system ones, so nothing under /workspace can shadow a system command. (In a person's own workspace /usr/local/bin belongs to the
+# agent, see the pip step below; that adds nothing, because it has sudo there.)
 COPY workspace/sudoers-agent /etc/sudoers.d/agent
 COPY workspace/apt-proxy.conf /etc/apt/apt.conf.d/95meshstead-proxy
 COPY workspace/apt-record.conf /etc/apt/apt.conf.d/96meshstead-record
@@ -107,7 +111,15 @@ RUN chown root:root /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /
 # `pip install` as typed, as the agent. Every workspace runs with PYTHONNOUSERSITE=1 (nothing the agent plants under
 # /workspace may run when Python starts), so pip has no user site to fall back on and installs into the system folders: these
 # two belong to the agent. They matter only where the root is writable (a person's own workspace); elsewhere the root is
-# read-only and an install fails, as it does today. Packages installed this way last while the container exists.
+# read-only and an install fails, as it does today. Packages installed this way last while the container exists and are not in
+# the package list. A package that installs data files (Jupyter's) still fails as the agent: /usr/local/share and /usr/local/etc
+# are not the agent's, and are not to become so; use a venv under /workspace or `sudo pip install`.
+#
+# This ownership is safe ONLY while every workspace with a writable root gives 10001 passwordless sudo (the person's own
+# workspace, and no other). Root's Python loads .pth files from the purelib folder, and sudo's secure_path searches
+# /usr/local/bin first, so a file the agent puts in either runs as root under sudo. A change that withdraws sudo from a
+# workspace with a writable root must withdraw this ownership with it. The read-only profiles (shared rooms, scratch) never get it
+# to use: their root cannot be written.
 RUN site="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
  && install -d -o 10001 -g 10001 "$site" \
  && chown 10001:10001 /usr/local/bin

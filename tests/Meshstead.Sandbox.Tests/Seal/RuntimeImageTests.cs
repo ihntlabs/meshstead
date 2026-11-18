@@ -97,6 +97,11 @@ stat -c '%a %U:%G %n' /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy
         var writable = await ExecAsync(id, "10001:10001", "find /etc/apt /etc/sudoers.d /etc/sudoers /usr/local/libexec/meshstead -writable");
         writable.Stdout.Trim().ShouldBeEmpty(writable.Describe("what 10001 can write under /etc/apt, sudoers and the scripts"));
 
+        // The agent owns exactly two folders outside /workspace (pip's system folders: R6); widening that is a reviewed change.
+        var owned = await ExecAsync(id, "10001:10001",
+            "find / -xdev \\( -user 10001 -o -group 10001 \\) -not -path /workspace -not -path '/workspace/*' 2>/dev/null | LC_ALL=C sort");
+        owned.Lines.ShouldBe(["/usr/local/bin", "/usr/local/lib/python3.13/dist-packages"], owned.Describe("what 10001 owns outside /workspace"));
+
         var syntax = await ExecAsync(id, "0:0", "visudo -c");
         syntax.Exit.ShouldBe(0, syntax.Describe("visudo -c"));
 
@@ -127,11 +132,16 @@ grep -hE '^URIs:' /etc/apt/sources.list.d/*.sources; echo "--"; ls /etc/apt/sour
     public async Task sudo_keeps_the_proxy_variables(string sudo)
     {
         var id = await StartAsync();
-        var seen = await ExecAsync(id, "10001:10001", sudo + "env");
+        // The caller's own hostile variables must not cross sudo: only the ten kept names do.
+        var seen = await ExecAsync(id, "10001:10001",
+            "LD_PRELOAD=/x PYTHONPATH=/x NODE_OPTIONS=--no-deprecation BASH_ENV=/dev/null PERL5LIB=/x LD_LIBRARY_PATH=/x " + sudo + "env");
         seen.Exit.ShouldBe(0, seen.Describe(sudo + "env"));
         var env = seen.Lines.Where(l => l.Contains('=')).ToDictionary(l => l[..l.IndexOf('=')], l => l[(l.IndexOf('=') + 1)..]);
         foreach (var (name, value) in WorkspaceEnvironment.Where(e => e.Key is not ("HOME" or "PATH" or "LANG" or "TZ")))
             env.GetValueOrDefault(name).ShouldBe(value, $"{name} under `{sudo}env`\n" + seen.Describe(sudo + "env"));
+        // And nothing else of the caller's: only the kept names, and what sudo and a login shell set themselves.
+        string[] sudoOwn = ["_", "HOSTNAME", "LOGNAME", "MAIL", "PWD", "SHELL", "SHLVL", "SUDO_COMMAND", "SUDO_GID", "SUDO_HOME", "SUDO_UID", "SUDO_USER", "TERM", "USER"];
+        env.Keys.Except(WorkspaceEnvironment.Keys).Except(sudoOwn).ShouldBeEmpty(seen.Describe(sudo + "env"));
 
         var stub = await ExecAsync(id, "10001:10001", """
 cat > /tmp/proxy.py <<'PY'
@@ -181,7 +191,8 @@ mkdir -p /tmp/w/NAMEpkg && cd /tmp/w
 python3 - <<'PY'
 import zipfile
 with zipfile.ZipFile('owNAME-1.0-py3-none-any.whl', 'w') as z:
-    z.writestr('owNAME.py', 'answer = 42\n')
+    z.writestr('owNAME.py', 'answer = 42\ndef main():\n    print("script ran")\n')
+    z.writestr('owNAME-1.0.dist-info/entry_points.txt', '[console_scripts]\nowNAMEpy = owNAME:main\n')
     z.writestr('owNAME-1.0.dist-info/METADATA', 'Metadata-Version: 2.1\nName: owNAME\nVersion: 1.0\n')
     z.writestr('owNAME-1.0.dist-info/WHEEL', 'Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
     z.writestr('owNAME-1.0.dist-info/RECORD', '')
@@ -195,8 +206,8 @@ npm pack --silent && mv *.tgz ..
 
         var pip = await ExecAsync(id, "10001:10001", $"cd /tmp/w && {asUser}pip install ./ow{name}-1.0-py3-none-any.whl");
         pip.Exit.ShouldBe(0, pip.Describe("pip install"));
-        var imported = await ExecAsync(id, "10001:10001", $"python3 -c 'import ow{name}; print(ow{name}.answer)'");
-        imported.Lines.ShouldBe(["42"], imported.Describe("import the installed wheel"));
+        var imported = await ExecAsync(id, "10001:10001", $"python3 -c 'import ow{name}; print(ow{name}.answer)' && ow{name}py");
+        imported.Lines.ShouldBe(["42", "script ran"], imported.Describe("import the installed wheel and run its console script"));
 
         var npm = await ExecAsync(id, "10001:10001", $"cd /tmp/w && {asUser}npm install -g ./ow{name}tool-1.0.0.tgz");
         npm.Exit.ShouldBe(0, npm.Describe("npm install -g"));
