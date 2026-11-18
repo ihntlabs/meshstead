@@ -37,13 +37,21 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
 
     /// <summary>
     /// The clouds' platform addresses outside link-local: Alibaba Cloud's metadata (inside carrier NAT), Azure's
-    /// WireServer (a public-looking address no network security group covers), and AWS's and Google Cloud's metadata over
-    /// IPv6. Oracle Cloud Classic's 192.0.0.192 is in 192.0.0.0/24, refused whole.
+    /// WireServer (a public-looking address no network security group covers), and, over IPv6, AWS's metadata, EKS's
+    /// Pod Identity Agent (which hands out IAM credentials), Google Cloud's metadata and Oracle Cloud's. Oracle Cloud
+    /// Classic's 192.0.0.192 is in 192.0.0.0/24, refused whole. The IPv6 ones are unique-local, which an admin may
+    /// otherwise list, so each is named here.
     /// </summary>
+    /// <remarks>
+    /// fd00:ec2::23: AWS EKS User Guide, "Set up the Amazon EKS Pod Identity Agent" ("the localhost IP address
+    /// [fd00:ec2::23] for IPv6"). fd00:c1::a9fe:a9fe: cloud-init, cloudinit/sources/DataSourceOracle.py
+    /// (IPV6_METADATA_ROOT = "http://[fd00:c1::a9fe:a9fe]/opc/v{version}/"); no Oracle page names it.
+    /// </remarks>
     private static readonly IPAddress[] Metadata =
     [
         IPAddress.Parse("100.100.100.200"), IPAddress.Parse("168.63.129.16"),
-        IPAddress.Parse("fd00:ec2::254"), IPAddress.Parse("fd20:ce::254"),
+        IPAddress.Parse("fd00:ec2::254"), IPAddress.Parse("fd00:ec2::23"),
+        IPAddress.Parse("fd20:ce::254"), IPAddress.Parse("fd00:c1::a9fe:a9fe"),
     ];
 
     /// <summary>True when <paramref name="address"/> may never be dialled, allowed host or not.</summary>
@@ -75,11 +83,12 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
         // Only global unicast (2000::/3) and unique-local (fc00::/7, listable like the LAN) are ever dialled. That
         // leaves out, with no list to keep: ::/8 (unspecified, loopback, the IPv4-compatible and -translated forms),
         // NAT64 (64:ff9b::/96, 64:ff9b:1::/48), discard (100::/64), link-local and site-local (fe80::/9) and multicast.
-        // The forms that carry an IPv4 address could reach any IPv4 address, the floor's own included.
+        // The forms that carry an IPv4 address could reach any IPv4 address, the floor's own included. The documentation
+        // ranges (2001:db8::/32 and 3fff::/20, as IPv4's TEST-NETs) carry none and reach nothing, so, like the
+        // TEST-NETs, they are not the floor's: a listed host may resolve to one.
         if ((b[0] & 0xE0) != 0x20 && (b[0] & 0xFE) != 0xFC) return true;
         return (b[0] == 0x20 && b[1] == 0x02)                                // 6to4, 2002::/16
-            || (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00)  // Teredo, 2001::/32
-            || (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8); // documentation, 2001:db8::/32
+            || (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00); // Teredo, 2001::/32
     }
 
     private static bool InSubnet(IPAddress a, IPAddress network, int prefix)
@@ -111,28 +120,31 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
     public static GuardFloor From(GuardFloorOptions options)
     {
         var subnets = options.FloorFromInterfaces ? ThisMachinesSubnets() : [];
-        var hosts = ParseHostAddresses(options.HostAddresses) ?? throw new InvalidOperationException(Malformed(options.HostAddresses));
+        var hosts = ParseHostAddresses(options.HostAddresses, out _, out _) ?? throw new InvalidOperationException(Malformed(options.HostAddresses));
         return new GuardFloor(subnets, hosts);
     }
 
     /// <summary>Why <paramref name="value"/> can't be read as host addresses, or null when it can.</summary>
     internal static string? Malformed(string? value) =>
-        ParseHostAddresses(value, out var bad) is null ? $"{Section}:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry {bad} isn't one." : null;
+        ParseHostAddresses(value, out var bad, out var neverDialled) is not null ? null
+        : neverDialled ? $"{Section}:HostAddresses entry {bad} is an IPv6 address that is never connected to anyway, so it protects nothing; list the address the machine is reached on, such as 10.0.0.11."
+        : $"{Section}:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry {bad} isn't one.";
 
-    private static HashSet<IPAddress>? ParseHostAddresses(string? value) => ParseHostAddresses(value, out _);
-
-    private static HashSet<IPAddress>? ParseHostAddresses(string? value, out int bad)
+    private static HashSet<IPAddress>? ParseHostAddresses(string? value, out int bad, out bool neverDialled)
     {
         var entries = (value ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var addresses = new HashSet<IPAddress>();
         for (var i = 0; i < entries.Length; i++)
         {
             // IPAddress.TryParse also reads "10.0.0" (10.0.0.0) and "010.0.0.11" (8.0.0.11): only an IPv4 address
-            // written as it reads back is taken as meant. An IPv4-compatible "::10.0.0.11" would protect nothing (the
-            // address it names is not the one dialled), so it is refused too; the mapped "::ffff:10.0.0.11" is 10.0.0.11.
-            if (!IPAddress.TryParse(entries[i], out var address)
-                || (address.AddressFamily == AddressFamily.InterNetwork && address.ToString() != entries[i])
-                || (address.AddressFamily == AddressFamily.InterNetworkV6 && address.GetAddressBytes().AsSpan(0, 12).IndexOfAnyExcept((byte)0) < 0))
+            // written as it reads back is taken as meant. An IPv6 entry the fixed ranges refuse anyway (::1, a zoned
+            // fe80::1%eth0, or a form that carries an IPv4 address, such as ::10.0.0.11 or 64:ff9b::a00:b) protects
+            // nothing, and the IPv4 address it seems to name stays reachable, so it is refused too. The mapped
+            // "::ffff:10.0.0.11" is 10.0.0.11. An IPv4 entry in a fixed range (a 169.254 address from hostname -I) is
+            // kept: it misleads no one, and it should not stop the boot.
+            var parsed = IPAddress.TryParse(entries[i], out var address);
+            neverDialled = parsed && address!.AddressFamily == AddressFamily.InterNetworkV6 && !address.IsIPv4MappedToIPv6 && IsSpecial(address);
+            if (!parsed || neverDialled || (address!.AddressFamily == AddressFamily.InterNetwork && address.ToString() != entries[i]))
             {
                 bad = i + 1;
                 return null;
@@ -140,6 +152,7 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
             addresses.Add(address);
         }
         bad = 0;
+        neverDialled = false;
         return addresses;
     }
 

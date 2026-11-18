@@ -279,7 +279,9 @@ public class GuardedConnectorTests
     [InlineData("169.254.169.254")]  // most clouds
     [InlineData("100.100.100.200")]  // Alibaba Cloud, inside carrier NAT
     [InlineData("fd00:ec2::254")]    // AWS over IPv6
+    [InlineData("fd00:ec2::23")]     // EKS Pod Identity Agent over IPv6: IAM credentials
     [InlineData("fd20:ce::254")]     // Google Cloud over IPv6
+    [InlineData("fd00:c1::a9fe:a9fe")] // Oracle Cloud over IPv6
     [InlineData("168.63.129.16")]    // Azure's WireServer, a public-looking address
     [InlineData("192.0.0.192")]      // Oracle Cloud Classic, in 192.0.0.0/24
     [InlineData("192.0.0.8")]        // elsewhere in 192.0.0.0/24, the protocol assignments
@@ -500,10 +502,14 @@ public class GuardedConnectorTests
     [Fact]
     public void host_addresses_are_read_from_one_comma_separated_setting()
     {
-        var floor = GuardFloor.FromSettings(Settings(("HostAddresses", " 10.0.0.11 , 203.0.113.5,2001:db8::11 ")));
+        var floor = GuardFloor.FromSettings(Settings(("HostAddresses", " 10.0.0.11 , 203.0.113.5,2001:db8::11, ::ffff:10.0.0.12,fd12::11 ")));
 
         floor.HostAddresses.ShouldBe(
-            new[] { IPAddress.Parse("10.0.0.11"), IPAddress.Parse("203.0.113.5"), IPAddress.Parse("2001:db8::11") }, ignoreOrder: true);
+            new[]
+            {
+                IPAddress.Parse("10.0.0.11"), IPAddress.Parse("203.0.113.5"), IPAddress.Parse("2001:db8::11"),
+                IPAddress.Parse("10.0.0.12"), IPAddress.Parse("fd12::11"),
+            }, ignoreOrder: true);
         GuardFloor.FromSettings(Settings(("HostAddresses", " , "))).HostAddresses.ShouldBeEmpty();
     }
 
@@ -512,7 +518,6 @@ public class GuardedConnectorTests
     [InlineData("010.0.0.11")]   // .NET reads it as 8.0.0.11
     [InlineData("nas.lan")]
     [InlineData("10.0.0.0/24")]
-    [InlineData("::10.0.0.11")]  // IPv4-compatible: names an address nothing dials, so it would protect nothing
     public void a_host_address_that_is_not_one_plain_address_stops_the_floor(string entry)
     {
         // An entry the floor would read as some other address, or not at all, is refused, not dropped: dropped, the
@@ -520,6 +525,25 @@ public class GuardedConnectorTests
         var e = Should.Throw<InvalidOperationException>(() => GuardFloor.FromSettings(Settings(("HostAddresses", $"10.0.0.12,{entry}"))));
 
         e.Message.ShouldBe("Meshstead:Egress:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry 2 isn't one.");
+    }
+
+    [Theory]
+    [InlineData("::10.0.0.11")]       // IPv4-compatible: names an address nothing dials, not 10.0.0.11
+    [InlineData("64:ff9b::a00:b")]    // NAT64 for 10.0.0.11
+    [InlineData("::ffff:0:a00:b")]    // IPv4-translated, for 10.0.0.11
+    [InlineData("::1")]
+    [InlineData("::")]
+    [InlineData("fe80::1")]
+    [InlineData("fe80::1%1")]         // a zone
+    [InlineData("fd00:ec2::254")]     // a metadata address
+    public void a_host_address_the_floor_never_dials_anyway_stops_the_floor(string entry)
+    {
+        // Such an entry protects nothing (the floor refuses it already), and the IPv4 address it seems to name would
+        // stay reachable with no one told. The controls are host_addresses_are_read_from_one_comma_separated_setting's
+        // mapped and unique-local entries, which are kept.
+        var e = Should.Throw<InvalidOperationException>(() => GuardFloor.FromSettings(Settings(("HostAddresses", $"10.0.0.12,{entry}"))));
+
+        e.Message.ShouldBe("Meshstead:Egress:HostAddresses entry 2 is an IPv6 address that is never connected to anyway, so it protects nothing; list the address the machine is reached on, such as 10.0.0.11.");
     }
 
     [Theory]
@@ -532,7 +556,6 @@ public class GuardedConnectorTests
     [InlineData("::ffff:0:7f00:1")]          // IPv4-translated, for 127.0.0.1
     [InlineData("::7f00:1")]                 // IPv4-compatible, for 127.0.0.1
     [InlineData("100::1")]                   // discard
-    [InlineData("2001:db8::1")]              // documentation
     public async Task a_listed_host_is_refused_when_it_resolves_to_an_ipv6_form_that_carries_an_ipv4_address(string address)
     {
         // Each of these can reach an IPv4 address through a translator or a tunnel, the floor's own included. Only
@@ -547,8 +570,13 @@ public class GuardedConnectorTests
 
     [Theory]
     [InlineData(PublicV6)]
-    [InlineData("2001:4860::8888")]   // inside 2001::/16, outside Teredo's 2001::/32 and 2001:db8::/32
+    [InlineData("2001:4860::8888")]   // inside 2001::/16, outside Teredo's 2001::/32
+    [InlineData("2001:db8::1")]       // documentation: like IPv4's TEST-NETs, it reaches nothing
+    [InlineData("3fff::1")]           // the newer documentation range
     [InlineData("fc00::1")]           // the low end of unique-local
+    [InlineData("fd00:ec2::253")]     // AWS's DNS, beside its metadata: unique-local stays listable
+    [InlineData("fd00:ec2::22")]      // beside the Pod Identity Agent
+    [InlineData("fd00:c1::a9fe:a9ff")] // beside Oracle's metadata
     public async Task a_listed_host_on_a_global_or_unique_local_ipv6_address_still_connects(string address)
     {
         // The control for the IPv6 rows above: the same connector and floor.

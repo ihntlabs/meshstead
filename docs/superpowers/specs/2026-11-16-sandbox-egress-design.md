@@ -75,7 +75,8 @@ floors only for other people's privacy and for secrets, usability counts as much
    acknowledgement on Admin → Sandbox) turns workspace internet off everywhere.
 4. **LAN: one org list of host and port**, for the sandbox and (from E2) `web_fetch`. The model's request becomes a
    **pending entry** an admin answers in Settings → Network with their passkey; no card. "All ports" is an explicit
-   admin choice on an entry. The machine Meshstead runs on is flagged.
+   admin choice on an entry. ~~The machine Meshstead runs on is flagged.~~ **[E1 plan (j)]** The machine Meshstead runs
+   on can't be listed in E1; listing it, flagged, is a later step.
 5. **The passkey for widening lives once, in Settings, with E2.** ~~E1's switches are audited and announced to the
    admins with no step-up: the default is on, so turning a switch on restores a default.~~ **[E1 plan (a)]** E1 builds the
    step-up, because its switch now starts off. It is one fresh-passkey proof, good once and for five minutes, and E2 reuses it.
@@ -137,7 +138,11 @@ The core resolves each name once and dials the checked address; a redirect is a 
   The visibility rule is unchanged: a turn holds only what its audience may see.
 - **The connector floor (E1; a verified hole).** Today an allowed host skips the address check
   (`GuardedConnector.cs:80-81`): `AllowHosts: ["postgres"]`, or a name resolving to 127.0.0.1, would be dialled.
-  Allowed or not, loopback, link-local, unspecified and the subnets of the core's own interfaces are refused. A
+  Allowed or not, loopback, link-local, unspecified and the subnets of the core's own interfaces are refused.
+  **[E1 review 2]** Its IPv6 rule is by prefix, so the forms inside `2000::/3` that carry an IPv4 address by local
+  arrangement (a NAT64 network-specific prefix, an ISATAP interface id, a 6rd prefix) are still dialled; they reach
+  anything only where the network runs such a translator or tunnel, and only for a listed name whose DNS answers with
+  one, which E2's listing and any internal destination must keep in mind. A
   listed name must resolve only to the addresses recorded at approval ("{host} now points somewhere else; ask
   again"). **In E1 the sandbox's allow set is empty**; `web_fetch` keeps `AllowHosts` until E2, and nothing listed for
   `web_fetch` reaches the sandbox without an admin's new decision. The caller supplies the wording (today it says
