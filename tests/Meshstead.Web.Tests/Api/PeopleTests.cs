@@ -91,6 +91,42 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
             (await q.Query<Person>().CountAsync()).ShouldBe(before, "no person is written");
     }
 
+    /// <summary>
+    /// A person is added only with a role named in the body. With none (the key left out, or null) the request is refused with the same
+    /// one problem as an unknown role and no person is written; it never falls back to the enum's zero, which is Admin.
+    /// The controls are the 201s of the other tests here, which name "Member".
+    /// </summary>
+    [Theory]
+    [InlineData("left out")]
+    [InlineData("null")]
+    public async Task a_person_with_no_role_is_not_added(string how)
+    {
+        var setup = await f.SetupOrgAsync();
+        int before;
+        await using (var q = f.Query())
+            before = await q.Query<Person>().CountAsync();
+        var request = new Dictionary<string, object?> { ["displayName"] = "Gus" };
+        if (how == "null") request["role"] = null;
+
+        var r = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Post.Json(request).ToUrl("/api/people");
+            s.IgnoreStatusCode();
+        });
+
+        var body = await r.ReadAsTextAsync();
+        r.Context.Response.StatusCode.ShouldBe(400, body);
+        r.Context.Response.ContentType.ShouldNotBeNull().ShouldStartWith("application/problem+json");
+        using (var json = JsonDocument.Parse(body))
+            json.RootElement.GetProperty("title").GetString().ShouldBe("Unknown role.");
+        await using (var q = f.Query())
+        {
+            (await q.Query<Person>().CountAsync()).ShouldBe(before, "no person is written");
+            (await q.Query<Person>().CountAsync(p => p.Role == OrgRole.Admin)).ShouldBe(1, "the only admin is the one setup made");
+        }
+    }
+
     [Fact]
     public async Task reissued_invite_replaces_the_old_one()
     {
