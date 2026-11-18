@@ -131,8 +131,9 @@ internal static class CommandRun
     /// <paramref name="seconds"/>. A command that ran is a result whatever its exit code: the model needs its output.
     /// A sandbox that can't be reached is a failed result. Who may see either is read after the sandbox call.
     /// <para>
-    /// The command's network window (<see cref="ICommandWindows"/>) is open only while the sandbox call is: opened before it, for the
-    /// workspace, the org and the room, and closed however the call ends. What the window recorded becomes the Network line
+    /// The command's network window (<see cref="EgressWindows"/>) is open only while the sandbox call is: opened before it, for the
+    /// workspace, the org and the room, and closed however the call ends. A policy or held secrets that cannot be read give a window that
+    /// is already closed (<see cref="EgressWindows.OpenAsync"/>): the command still runs, with no network. What the window recorded becomes the Network line
     /// (<see cref="NetworkLine"/>), the line right after the one that says how the command ended (<see cref="Describe"/>), before
     /// anything the command printed: a <c>Network:</c> line the command prints can only come after the real one, and cutting a long
     /// result for the model, which keeps its head, never drops it. The sandbox-down failure carries it too, after its sentence.
@@ -146,12 +147,12 @@ internal static class CommandRun
     {
         var workspace = Workspaces.For(ctx);
         var sandbox = services.GetRequiredService<ISandboxClient>();
-        var windows = services.GetRequiredService<ICommandWindows>();
+        var windows = services.GetRequiredService<EgressWindows>();
 
         await Workspaces.TaintAsync(workspace, services, ct);
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         RunResult? answered = null;
-        ICommandWindow? window = null;
+        EgressWindow? window = null;
         string? unavailable = null;
         try
         {

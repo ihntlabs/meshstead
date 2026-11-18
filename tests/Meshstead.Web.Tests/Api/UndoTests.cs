@@ -530,8 +530,9 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
         }
         Sandbox.Runs.ShouldBeEmpty();
         Sandbox.Files.ShouldNotContainKey(CheckpointTestData.RoomKey(fam.G));
-        // No network window is left open by a command that was not made: none is opened before the record, or every one is closed.
-        f.Windows.Opened.ShouldAllBe(w => w.Closed);
+        // No network window is left open by a command that was not made: none is opened before its record.
+        using (var probe = f.Host.Services.GetRequiredService<EgressWindows>().Register(CheckpointTestData.RoomKey(fam.G)))
+            probe.Policy.ShouldBeNull();
         (await f.CheckpointsAsync()).ShouldBeEmpty();
     }
 

@@ -411,52 +411,77 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// The command's network window is opened for its own workspace, org and room before the sandbox runs it, is open while it runs, and
-    /// is closed however the call ends: the command ran, the sandbox could not be reached, or the handler gave up on it at its budget
-    /// (the sandbox's answer then ends in the cancellation the real client throws once the call's token is cancelled). Every window
-    /// records a connection, so a record read before the close (which reads as none) shows. The command that ran is a shared room's
-    /// turn heard by one person: it runs in that person's workspace, and its window carries the turn's room, which is what keeps a
-    /// shared room off the network.
+    /// The command's network window, on the real gate (<see cref="EgressWindows"/>, with the policy the host reads from the stored org and
+    /// room), is opened for its own workspace, org and room before the sandbox runs it, is open while it runs, and is closed however the
+    /// call ends. While the command runs, a connection arrives on the workspace's socket (<see cref="Connect"/>, as the gate's listener
+    /// makes one), and afterwards no window of the workspace is open.
+    /// <list type="bullet">
+    /// <item><c>ran</c>: a shared room's turn heard by one person runs in that person's workspace, and its window carries the turn's
+    /// room, so the connection is refused as a shared room's: what keeps a shared room off the network.</item>
+    /// <item><c>sandbox down</c>: the sandbox stops answering mid-command, its connection still relaying; the window's close cuts it, and
+    /// the line, read after the close, says so.</item>
+    /// <item><c>given up</c>: the handler gives up at the call's budget while the sandbox still runs it; the window stays open until the
+    /// sandbox's answer ends, in the cancellation the real client throws once the call's token is cancelled.</item>
+    /// <item><c>policy unreadable</c>: the held secrets can't be read when the window opens, so the window is closed at once (fails
+    /// closed), and the command still runs, with no network.</item>
+    /// </list>
     /// </summary>
     [Theory]
     [InlineData("ran")]
     [InlineData("sandbox down")]
     [InlineData("given up")]
+    [InlineData("policy unreadable")]
     public async Task a_command_opens_a_window_for_its_workspace_and_room_and_closes_it_however_it_ends(string ending)
     {
         var fam = await FamilyAsync();
-        var thread = ending == "ran" ? fam.GThread : fam.PJThread;
-        var room = ending == "ran" ? fam.G : fam.PJ;
-        var org = await OrgAsync(thread);
-        f.Windows.Records = _ => OneConnection();
-        bool? openWhileRunning = null;
+        var (thread, room) = ending == "ran" ? (fam.GThread, fam.G) : (fam.PJThread, fam.PJ);
+        var key = WorkspaceKey.ForPerson(fam.Jeff, "jules");
+        if (ending == "policy unreadable") f.Secrets.FailsWhen = () => Environment.StackTrace.Contains(nameof(EgressWindows), StringComparison.Ordinal);
+        EgressAnswer? verdict = null;
+        EgressConnection? relaying = null;
         var release = new TaskCompletionSource();
         Sandbox.BeforeCommand = async (_, _) =>
         {
-            openWhileRunning = f.Windows.Opened.ShouldHaveSingleItem().Closed is false;
+            (verdict, relaying) = Connect(key, end: ending != "sandbox down");
+            if (ending == "sandbox down") throw new SandboxUnavailableException(FakeSandbox.Unavailable);
             if (ending == "given up") await release.Task;
         };
-        Sandbox.Down = ending == "sandbox down";
 
-        var reply = await ExecutedAsync(Call(org, room, thread, fam.Jeff, [fam.Jeff], "terminal", Ls, budget: ending == "given up" ? 1 : 210));
+        var reply = await ExecutedAsync(Call(await OrgAsync(thread), room, thread, fam.Jeff, [fam.Jeff], "terminal", Ls,
+            budget: ending == "given up" ? 1 : 210));
 
-        var window = f.Windows.Opened.ShouldHaveSingleItem();
-        (window.Key, window.Org, window.Room).ShouldBe((WorkspaceKey.ForPerson(fam.Jeff, "jules"), new OrgId(org), new RoomId(room)));
-        if (ending == "given up")
+        try
         {
-            reply.Content.ShouldBe("terminal did not finish within 1 seconds and may still have made its change. Check before trying again.");
-            window.Closed.ShouldBeFalse("the command is still running in the sandbox");
-            release.SetCanceled();
-            var until = DateTime.UtcNow.AddSeconds(10);
-            while (!window.Closed && DateTime.UtcNow < until) await Task.Delay(20);
-            window.Closed.ShouldBeTrue("the window closes once the sandbox's answer ends");
+            switch (ending)
+            {
+                case "ran":
+                    verdict.ShouldBe(EgressAnswer.No(EgressRefusal.SharedRoom));
+                    reply.Content.ShouldBe("exit 0\nNetwork: pypi.test:443 refused: workspace network is off for this room");
+                    break;
+                case "sandbox down":
+                    verdict.ShouldBeNull();
+                    relaying!.End.ShouldBe(EgressEnd.CommandEnded);
+                    reply.Content.ShouldBe(FakeSandbox.Unavailable + "\n" + Connected + ", cut when the command ended");
+                    break;
+                case "given up":
+                    verdict.ShouldBeNull();
+                    reply.Content.ShouldBe("terminal did not finish within 1 seconds and may still have made its change. Check before trying again.");
+                    WindowOpen(key).ShouldBeTrue("the command is still running in the sandbox");
+                    release.SetCanceled();
+                    var until = DateTime.UtcNow.AddSeconds(10);
+                    while (WindowOpen(key) && DateTime.UtcNow < until) await Task.Delay(20);
+                    break;
+                default:
+                    verdict.ShouldBe(EgressAnswer.No(EgressRefusal.NoCommand));
+                    reply.Content.ShouldBe("exit 0" + NoNetwork);
+                    break;
+            }
+            WindowOpen(key).ShouldBeFalse("the command's window is closed");
         }
-        else
+        finally
         {
-            reply.Content.ShouldBe((ending == "ran" ? "exit 0" : FakeSandbox.Unavailable) + "\n" + Connected);
-            window.Closed.ShouldBeTrue();
+            relaying?.Dispose();
         }
-        if (ending != "sandbox down") openWhileRunning.ShouldBe(true);
     }
 
     /// <summary>
@@ -478,7 +503,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var stdout = Fake + "\n" + (overTheCap ? new string('x', 70_000) + "\n" : "");
         Sandbox.OnRun = (_, _) => new RunResult(0, stdout, Fake + "\n", RunEnd.Exited, false);
         Sandbox.CheckpointsFail = undoNote;
-        if (connected) f.Windows.Records = _ => OneConnection();
+        if (connected) Sandbox.BeforeCommand = (key, _) => { Connect(key).Verdict.ShouldBeNull(); return Task.CompletedTask; };
 
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"cat page.txt"}"""));
 
@@ -493,16 +518,16 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// Milestone 1 does not mark a command's result as from outside, even when it reached the internet (one-workspace plan, Cut 4): network
-    /// is on only in a person's own workspace, on the owner's own dial, and a mark after every package install would put the chat's skill
-    /// saves on a card and refuse <c>job_manage</c> in the reply. So neither the reply nor the chat is marked; the Network line still says
-    /// what the command reached.
+    /// Milestone 1 does not mark a command's result as from outside for the connections it made, even when it reached the internet
+    /// (one-workspace plan, Cut 4): network is on only for a private chat's command in a person's own workspace, on the owner's own dial,
+    /// and a mark after every package install would put the chat's skill saves on a card and refuse <c>job_manage</c> in the reply. So
+    /// neither the reply nor the chat is marked; the Network line still says what the command reached.
     /// </summary>
     [Fact]
     public async Task a_command_that_reached_the_internet_leaves_the_reply_and_the_chat_unmarked_in_milestone_1()
     {
         var fam = await FamilyAsync();
-        f.Windows.Records = _ => OneConnection();
+        Sandbox.BeforeCommand = (key, _) => { Connect(key).Verdict.ShouldBeNull(); return Task.CompletedTask; };
         f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "terminal", """{"command":"pip download x"}""")]));
         f.Model.Reply = _ => "done";
 
@@ -516,12 +541,39 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         (chat.OutsideTracked, chat.ReadOutsideAt).ShouldBe((true, (DateTimeOffset?)null));
     }
 
-    /// <summary>The Network line of <see cref="OneConnection"/>.</summary>
+    /// <summary>The Network line of one allowed connection made by <see cref="Connect"/>.</summary>
     private const string Connected = "Network: pypi.test:443 ↓ 2.5 MB ↑ 4 KB";
 
-    /// <summary>One allowed connection to pypi.test:443, 2.5 MB down and 4 KB up.</summary>
-    private static EgressRecord OneConnection() =>
-        new(1, 0, 4_000, 2_500_000, [new EgressRow("pypi.test", 443, EgressAnswer.Ok, 1, 4_000, 2_500_000, null)], 0);
+    private EgressWindows Gate => f.Host.Services.GetRequiredService<EgressWindows>();
+
+    /// <summary>
+    /// A connection to pypi.test:443 arriving on workspace <paramref name="key"/>'s socket, through the gate's own steps as its listener
+    /// takes them: registered, decided, and when allowed, opened and relayed (4 KB up, 2.5 MB down). Ended and gone when
+    /// <paramref name="end"/>; otherwise still relaying, and the caller disposes it.
+    /// </summary>
+    private (EgressAnswer? Verdict, EgressConnection Connection) Connect(string key, bool end = true)
+    {
+        var c = Gate.Register(key);
+        var verdict = c.Admit(EgressKind.Connect, "pypi.test", 443, overRate: false, maxOpen: 64);
+        if (verdict is null)
+        {
+            c.Open().ShouldBe(EgressAnswer.Ok);
+            c.Moved(4_000, 2_500_000);
+        }
+        if (end)
+        {
+            c.Ended(EgressEnd.Closed);
+            c.Dispose();
+        }
+        return (verdict, c);
+    }
+
+    /// <summary>Whether a window of workspace <paramref name="key"/> is open: a connection arriving now would count for one.</summary>
+    private bool WindowOpen(string key)
+    {
+        using var probe = Gate.Register(key);
+        return probe.Policy is not null;
+    }
 
     [Fact]
     public async Task a_redelivered_command_is_not_run_twice()

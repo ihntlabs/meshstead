@@ -619,6 +619,8 @@ W2's sysctl trial fails (R2), that dev servers use ports 1024 and up. One cache 
 After E1-3, E1-6, E1-7 and W2. Changes no production code. **File:** `tests/Meshstead.Web.Tests/Seal/WorkspaceEndToEndTests.cs`
 (E1 Task 11a's setup: `RealSandbox`, the real `EgressListener`, a fake policy source, the strict resolver, loopback HTTPS upstreams
 under a test CA).
+A command's window is the real gate's: `CommandRun` takes `EgressWindows` directly (E1-7 deleted its temporary window seam once E1-3
+landed), so the end-to-end host needs no extra registration for commands to open and close real windows.
 
 **Rows (three):**
 - **(S)** `a_private_workspace_can_pip_install_through_the_guard`. Control: the switch off → refused, and the line says why.

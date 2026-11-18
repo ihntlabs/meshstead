@@ -120,9 +120,6 @@ public static class ToolsServices
         // job_check (Task 8b): offered only to a turn a job's check woke (JobTools.OfferedTo), which reads that check's output.
         services.AddSingleton<ITool, JobCheckTool>();
 
-        // What a command's window comes from: the gate's windows (the command tests give their own).
-        services.AddSingleton<ICommandWindows, GateCommandWindows>();
-
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))
         {
