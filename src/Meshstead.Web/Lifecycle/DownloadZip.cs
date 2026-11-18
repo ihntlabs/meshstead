@@ -38,22 +38,41 @@ internal static class DownloadZip
 
     /// <summary>
     /// A name for one entry inside <paramref name="folder"/>: the title as <see cref="ArtifactTitles.Clean"/> leaves it (no slash, no
-    /// control or hidden character), <c>file</c> when nothing or only dots is left, at most 120 characters; a name already in
-    /// <paramref name="used"/> for this folder gets <c> (2)</c>, <c> (3)</c>… inside that length. The name is added to
+    /// control or hidden character), <c>file</c> when nothing or only dots is left, then <paramref name="extension"/> (a shared file's own, see <see cref="ArtifactFileNames.DownloadName"/>) unless the title ends with it, at most 120 characters, the cut made before the extension; a name already in
+    /// <paramref name="used"/> for this folder gets <c> (2)</c>, <c> (3)</c>… inside that length, before the extension. The name is added to
     /// <paramref name="used"/> as <c>folder/name</c>. It is one path segment: never a slash, a backslash or <c>..</c>.
     /// </summary>
-    public static string EntryName(string folder, string title, ISet<string> used)
+    public static string EntryName(string folder, string title, ISet<string> used, string? extension = null)
     {
         var name = ArtifactTitles.Clean(title, "file");
         if (name.All(c => c == '.')) name = "file";
 
-        var candidate = name;
-        for (var n = 2; !used.Add($"{folder}/{candidate}"); n++)
+        // The file's extension is the end of its name, so a cut and a repeat's number both go before it, never through it.
+        var plain = ArtifactFileNames.Normalize(extension);
+        var stem = name;
+        var tail = "";
+        if (plain is not null)
         {
-            var suffix = $" ({n})";
-            var stem = name.Length + suffix.Length <= MaxNameChars ? name : name[..TextCuts.End(name, MaxNameChars - suffix.Length)].TrimEnd();
-            candidate = stem + suffix;
+            if (name.EndsWith("." + plain, StringComparison.OrdinalIgnoreCase))
+            {
+                tail = name[^(plain.Length + 1)..];
+                stem = name[..^tail.Length];
+            }
+            else
+            {
+                tail = "." + plain;
+            }
         }
+
+        string Fit(string text, string suffix)
+        {
+            var room = MaxNameChars - suffix.Length - tail.Length;
+            var cut = text.Length <= room ? text : text[..TextCuts.End(text, room)].TrimEnd();
+            return cut + suffix + tail;
+        }
+
+        var candidate = Fit(stem, "");
+        for (var n = 2; !used.Add($"{folder}/{candidate}"); n++) candidate = Fit(stem, $" ({n})");
         return candidate;
     }
 
@@ -125,7 +144,7 @@ internal static class DownloadZip
                     missing.Add(artifact.Id);
                     continue;
                 }
-                var entry = archive.CreateEntry($"{folder}/{EntryName(folder, artifact.Title, names)}", CompressionLevel.Optimal);
+                var entry = archive.CreateEntry($"{folder}/{EntryName(folder, artifact.Title, names, artifact.FileExtension)}", CompressionLevel.Optimal);
                 var stream = await entry.OpenAsync(ct);
                 await bytes.CopyToAsync(stream, ct);
                 await stream.DisposeAsync();

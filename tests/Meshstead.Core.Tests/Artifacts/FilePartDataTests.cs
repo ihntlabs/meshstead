@@ -9,6 +9,31 @@ public class FilePartDataTests
         ArtifactIds.New(), title, "image/png", size, new string('a', 64), FileDisplay.Image, false,
         provenance ?? FileProvenance.Workspace());
 
+    private static string OldShapeJson(string id) =>
+        "{\"artifactId\":\"" + id + "\",\"title\":\"Headlines\",\"mediaType\":\"text/plain\",\"size\":12,\"sha256\":\"" + new string('a', 64) +
+        "\",\"display\":\"text\",\"source\":true,\"provenance\":{\"class\":\"supplied\",\"by\":\"workspace\",\"tool\":null,\"label\":\"From the agent's workspace\"}}";
+
+    [Fact]
+    public void data_stored_before_the_extension_existed_still_loads_with_none()
+    {
+        var id = ArtifactIds.New();
+
+        var data = FilePartData.TryParse(OldShapeJson(id)).ShouldNotBeNull();
+
+        data.Title.ShouldBe("Headlines");
+        data.FileExtension.ShouldBeNull();
+    }
+
+    [Fact]
+    public void an_extension_survives_the_round_trip_and_none_adds_no_field()
+    {
+        var with = Part() with { FileExtension = "html" };
+
+        FilePartData.TryParse(with.ToJson()).ShouldNotBeNull().FileExtension.ShouldBe("html");
+        with.ToJson().ShouldContain("\"fileExtension\":\"html\"");
+        Part().ToJson().ShouldNotContain("fileExtension");
+    }
+
     [Fact]
     public void the_summary_reads_as_the_spec_says() =>
         Part().Summary().ShouldBe("File: plot.png, 84 KB, from the agent's workspace");

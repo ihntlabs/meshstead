@@ -106,6 +106,82 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static string Shared(string title) => $"Shared as '{title}'. It shows in the chat; don't link it.";
 
+    private async Task<(ChatArtifact Artifact, FilePartData Data, Family Fam)> SharedHtmlAsync(string path, string? title)
+    {
+        var fam = await FamilyAsync();
+        Put(JeffsKey(fam), path, System.Text.Encoding.UTF8.GetBytes("<h1>Headlines</h1>\n"));
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "share_file", Share(path, title))]), new FakeStep("here it is"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "@jules share it");
+
+        var events = await f.ThreadEventsAsync(fam.PJThread);
+        var done = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
+        done.Outcome.ShouldBe(ToolOutcome.Succeeded, done.Content);
+        var part = events.OfType<TurnPartAdded>().ShouldHaveSingleItem();
+        var data = FilePartData.TryParse(part.DataJson).ShouldNotBeNull();
+        await using var q = f.Query();
+        var artifact = (await q.LoadAsync<ChatArtifact>(part.PartId)).ShouldNotBeNull();
+        return (artifact, data, fam);
+    }
+
+    [Fact]
+    public async Task a_titled_html_file_keeps_its_extension_beside_the_title()
+    {
+        const string title = "Headlines \u2014 Tuesday 17 November 2026";
+
+        var (artifact, data, fam) = await SharedHtmlAsync("outputs/headlines-2026-11-17.html", title);
+
+        artifact.Title.ShouldBe(title);
+        artifact.FileExtension.ShouldBe("html");
+        data.FileExtension.ShouldBe("html");
+        // HTML is still never rendered: text, shown as plain text.
+        artifact.MediaType.ShouldBe("text/plain");
+        artifact.Display.ShouldBe("text");
+        ArtifactFileNames.DownloadName(artifact.Title, artifact.FileExtension).ShouldBe(title + ".html");
+
+        // And the download itself, from the share to the header.
+        var r = await f.FetchAsync(fam.Jeff, artifact.ThreadId, artifact.Id);
+        r.Status().ShouldBe(200);
+        r.Context.Response.Headers.ContentDisposition.ToString()
+            .ShouldBe("attachment; filename*=UTF-8''" + Uri.EscapeDataString(title + ".html"));
+    }
+
+    [Fact]
+    public async Task an_untitled_file_is_named_by_its_file_and_the_extension_is_not_doubled()
+    {
+        var (artifact, _, _) = await SharedHtmlAsync("outputs/Page.HTML", null);
+
+        artifact.Title.ShouldBe("Page.HTML");
+        artifact.FileExtension.ShouldBe("html");
+        ArtifactFileNames.DownloadName(artifact.Title, artifact.FileExtension).ShouldBe("Page.HTML");
+    }
+
+    [Fact]
+    public async Task a_title_that_already_ends_in_the_extension_is_not_doubled_in_any_case()
+    {
+        var (artifact, _, _) = await SharedHtmlAsync("outputs/x.html", "Front Page.HtMl");
+
+        artifact.Title.ShouldBe("Front Page.HtMl");
+        artifact.FileExtension.ShouldBe("html");
+        ArtifactFileNames.DownloadName(artifact.Title, artifact.FileExtension).ShouldBe("Front Page.HtMl");
+    }
+
+    [Theory]
+    [InlineData("outputs/Makefile")]
+    [InlineData("outputs/.env")]
+    [InlineData("outputs/report.")]
+    [InlineData("outputs/x.abcdefghijk")]
+    [InlineData("outputs/x.h\u00E9")]
+    [InlineData("outputs/x.ht\u200Bml")]
+    public async Task a_file_without_a_plain_extension_keeps_none(string path)
+    {
+        var (artifact, data, _) = await SharedHtmlAsync(path, "A page");
+
+        artifact.FileExtension.ShouldBeNull();
+        data.FileExtension.ShouldBeNull();
+        ArtifactFileNames.DownloadName(artifact.Title, artifact.FileExtension).ShouldBe("A page");
+    }
+
     [Fact]
     public async Task a_file_in_outputs_is_shared_and_shows_as_a_part()
     {

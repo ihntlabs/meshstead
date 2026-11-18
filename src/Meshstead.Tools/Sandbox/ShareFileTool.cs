@@ -125,7 +125,7 @@ public sealed class ShareFileTool : ITool
 
                 var shown = ArtifactTitles.Clean(title, path[(path.LastIndexOf('/') + 1)..]);
                 var result = ToolResult.Ok($"Shared as '{shown}'. It shows in the chat; don't link it.", visibility)
-                    with { Outputs = [new FileOutput(id, shown, withoutGuest)] };
+                    with { Outputs = [new FileOutput(id, shown, withoutGuest, ArtifactFileNames.Extension(path))] };
                 kept = true;
                 return result;
             }

@@ -7,7 +7,7 @@ using Meshstead.Rooms;
 namespace Meshstead.Web.Tests;
 
 /// <summary>A file to seed: its bytes and how the part describes them.</summary>
-public sealed record SeedFile(byte[] Bytes, string MediaType, FileDisplay Display, bool Source = false, string Title = "notes.txt")
+public sealed record SeedFile(byte[] Bytes, string MediaType, FileDisplay Display, bool Source = false, string Title = "notes.txt", string? FileExtension = null)
 {
     public static readonly byte[] PngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52];
 
@@ -32,7 +32,7 @@ public static class FileFetchTestData
             await f.Host.Services.GetRequiredService<IArtifactFileStore>()
                 .WriteAsync(thread, id, new MemoryStream(file.Bytes), 1_000_000, CancellationToken.None);
         var data = new FilePartData(id, file.Title, file.MediaType, file.Bytes.Length,
-            Convert.ToHexStringLower(SHA256.HashData(file.Bytes)), file.Display, file.Source, FileProvenance.Workspace());
+            Convert.ToHexStringLower(SHA256.HashData(file.Bytes)), file.Display, file.Source, FileProvenance.Workspace(), file.FileExtension);
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(thread, new TurnPartAdded(Guid.NewGuid(), 1, id, TurnPartKinds.File, TurnPartKinds.FileVersion, "c1",
             data.Summary(), data.ToJson(), scope, tags ?? [], [], guestVisible, DateTimeOffset.UtcNow, writtenWithoutGuest));
@@ -53,7 +53,7 @@ public static class FileFetchTestData
     /// bytes, for a record no well-formed part could make. Returns the artifact id.
     /// </summary>
     public static async Task<string> SeedArtifactRecordAsync(this MeshsteadFixture f, Guid thread, string scope, byte[] bytes,
-        string mediaType, string display, string title)
+        string mediaType, string display, string title, string? fileExtension = null)
     {
         var id = ArtifactIds.New();
         await f.Host.Services.GetRequiredService<IArtifactFileStore>()
@@ -61,7 +61,7 @@ public static class FileFetchTestData
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Store(new ChatArtifact
         {
-            Id = id, ThreadId = thread, TurnId = Guid.NewGuid(), Step = 1, Seq = 1, Title = title, MediaType = mediaType,
+            Id = id, ThreadId = thread, TurnId = Guid.NewGuid(), Step = 1, Seq = 1, Title = title, FileExtension = fileExtension, MediaType = mediaType,
             Size = bytes.Length, Sha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)), Display = display,
             Summary = $"File: {title}", DataJson = "{}", Scope = scope, At = DateTimeOffset.UtcNow,
         });

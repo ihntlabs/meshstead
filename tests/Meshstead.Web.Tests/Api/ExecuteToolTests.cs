@@ -616,6 +616,26 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task the_server_keeps_a_tools_extension_only_when_it_is_plain()
+    {
+        var plain = ArtifactIds.New();
+        var odd = ArtifactIds.New();
+        var store = f.Host.Services.GetRequiredService<IArtifactFileStore>();
+        await store.WriteAsync(_thread, plain, new MemoryStream(Text("one")), 100, CancellationToken.None);
+        await store.WriteAsync(_thread, odd, new MemoryStream(Text("two")), 100, CancellationToken.None);
+        Tools.Files.Extra = [new FileOutput(plain, "One", FileExtension: "HTML"), new FileOutput(odd, "Two", FileExtension: "txt\r\nSet-Cookie: x=1")];
+
+        var reply = await ExecutedAsync(Call("file_tool"));
+
+        var parts = reply.Parts.ShouldNotBeNull();
+        parts.Count.ShouldBe(2);
+        FilePartData.TryParse(parts.Single(p => p.PartId == plain).DataJson).ShouldNotBeNull().FileExtension.ShouldBe("html");
+        var oddData = parts.Single(p => p.PartId == odd).DataJson;
+        FilePartData.TryParse(oddData).ShouldNotBeNull().FileExtension.ShouldBeNull();
+        oddData.ShouldNotContain("Set-Cookie");
+    }
+
+    [Fact]
     public async Task a_file_over_the_size_limit_is_not_shown_and_its_bytes_are_deleted()
     {
         f.Host.Services.GetRequiredService<ArtifactSettings>().MaxFileBytes = 1_000;
