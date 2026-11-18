@@ -31,10 +31,11 @@ public sealed record EgressPreamble(string Key, EgressKind Kind, string Host, in
 /// </summary>
 public enum EgressRefusal
 {
-    /// <summary>Workspace network is off for the org, or the workspace is one that never has network (a scratch run's).</summary>
+    /// <summary>
+    /// Workspace network is off for the org (one switch for private chats and shared rooms), the command's room is gone or being deleted,
+    /// or the workspace is one that never has network (a scratch run's).
+    /// </summary>
     Off,
-    /// <summary>The command runs for a shared room.</summary>
-    SharedRoom,
     /// <summary>No command of the workspace was running.</summary>
     NoCommand,
     /// <summary>Over the workspace's attempt rate; answered before any other work.</summary>
@@ -193,8 +194,7 @@ public static class EgressWire
         CheckFigure(why, figure);
         return why switch
         {
-            EgressRefusal.Off => "workspace network is off; an admin can turn it on for private chats in Admin → Sandbox",
-            EgressRefusal.SharedRoom => "workspace network is off for this room",
+            EgressRefusal.Off => "workspace network is off; an admin can turn it on in Admin → Sandbox",
             EgressRefusal.NoCommand => "no command was running in this workspace",
             EgressRefusal.TooFast => "too many connection attempts; slow down",
             EgressRefusal.HttpNotOpen => "plain http is closed; use https",

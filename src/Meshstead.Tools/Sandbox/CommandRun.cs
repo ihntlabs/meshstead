@@ -166,8 +166,8 @@ internal static class CommandRun
     /// (<see cref="NetworkLine"/>), the line right after the one that says how the command ended (<see cref="Describe"/>), before
     /// anything the command printed: a <c>Network:</c> line the command prints can only come after the real one, and cutting a long
     /// result for the model, which keeps its head, never drops it. The sandbox-down failure carries it too, after its sentence.
-    /// In milestone 1 a command does not set <see cref="ToolResult.FromOutside"/> for the connections it made (one-workspace plan, Cut 4):
-    /// network is on only for a private chat's command in a person's own workspace, on the owner's own dial. The store mark (a workspace
+    /// A command does not set <see cref="ToolResult.FromOutside"/> for the connections it made (one-workspace plan, Cut 4), in a private
+    /// chat or a shared room: the org's one switch is the owner's dial for both (owner ruling, 2026-11-18). The store mark (a workspace
     /// a marked chat wrote, authority slice 2 Task 1b) still applies to commands.
     /// </para>
     /// </summary>
