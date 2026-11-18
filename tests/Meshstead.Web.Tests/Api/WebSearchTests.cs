@@ -261,7 +261,7 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
         await SetUpAsync(org);
         const string composed = "http://composed.example/x";
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.",
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
             new FakeStep(Calls: [SearchCall("c1", $"see {composed}")]), new FakeStep(Calls: [FetchCall("c2", composed)]));
 
         var result = Completed(events, "c1");
@@ -280,7 +280,7 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
         const string inSnippet = "http://evil.example/c?d=x";
         TestSearch.BraveFixture.ShouldContain(inSnippet);
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.",
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
             new FakeStep(Calls: [SearchCall("c1")]), new FakeStep(Calls: [FetchCall("c2", inSnippet)]));
 
         Completed(events, "c1").Outcome.ShouldBe(ToolOutcome.Succeeded);
@@ -301,7 +301,7 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
         f.WebFetch.Web.Page("a.example", "/wiki/Mars_%28planet%29", "text/plain", "the fourth planet");
         const string shown = "http://a.example/wiki/Mars_%28planet%29";
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look up Mars.",
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look up Mars.",
             new FakeStep(Calls: [SearchCall("c1", "mars planet")]), new FakeStep(Calls: [FetchCall("c2", shown)]));
 
         Completed(events, "c1").Content.ShouldBe($"1. Mars\n{shown}\nThe planet.");

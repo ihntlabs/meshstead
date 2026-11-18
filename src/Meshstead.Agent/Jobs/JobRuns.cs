@@ -209,15 +209,14 @@ public static class JobRuns
                 check.Script)]);
         var open = chat is { Aggregate: { Closed: false } } ? chat : null;
         var threadId = open?.Id ?? JobIds.BriefsThreadId(run.RunId);
-        // A gated trigger carries the check's addresses as the job holds them now, approved on its card: its turn may fetch exactly those
-        // without asking again (UrlProvenance.CheckAddresses), and keeps them whatever a later update changes. Only a job whose check has
-        // run gets here with a check (one not yet run returned above), so a trigger that is not gated carries none.
+        // Only a job whose check has run gets here with a check (one not yet run returned above): its trigger is gated, and its turn's
+        // first step reads the check's output.
         var gated = run.SeenDigest is not null;
         object[] posted =
         [
             new MessagePosted(trigger, threadId, place.Id, place.OrgId, AuthorKind.Job, job.Id.ToString(), job.Instruction ?? "",
                 Scope.Room(new RoomId(place.Id)).ToString(), [], [], now, null,
-                Job: new JobPost(JobPart.Trigger, job.Owner, job.Name, Gated: gated, Fetch: job.Check is { } kept ? [.. kept.Fetch] : null)),
+                Job: new JobPost(JobPart.Trigger, job.Owner, job.Name, Gated: gated)),
             new TurnQueued(turn, job.Agent, trigger, TurnMode.Required),
         ];
 

@@ -465,8 +465,15 @@ internet with no card, so a command is an exit this layer does not cover, and a 
 | A room list or file written by a marked chat: the store keeps the mark, and a chat that reads it is marked | **To add in slice 2.** Without it, outside content passes through a store into a clean chat. |
 | A command run while the workspace's network is on (`curl`, `git clone`) | **Not a source, by owner ruling (2026-11-18, rooms network).** Commands have network in private chats and shared rooms under the org switch, and do not mark the chat (Cut 4); the command itself is an uncarded exit. |
 
-**Private chats stay on the owner's dial.** Only the owner's own content is there, so a stored yes still covers. A
-"stays in its chat" tag does not change that (ruling C). If it is ever wanted, it is one more switch on the tag rule.
+**Private chats stay on the owner's dial.** A stored yes still covers there. A "stays in its chat" tag does not change that
+(ruling C). If it is ever wanted, it is one more switch on the tag rule.
+
+A private chat is not only the owner's own content: it can read content from every room the owner can see (`list_read`
+shows a shared room's list, with items other members added, and asks nothing). Since friction slice 1 (F1) an address the
+agent wrote itself is fetched in a private chat, and in the owner's own jobs, with no card at all. That cut therefore relies
+on the key and held-secret refusals, the 2,048-character cap and the address guard only: other ordinary text the turn has
+read, room content included, can leave in such an address. Accepted for now (coordinator ruling 2026-11-18, reported to the
+owner); slice 2 re-bounds it (plan Task 1b: the card comes back once the turn has read room-scoped content).
 
 Addresses a person typed, or that appeared on a fetched page, are not written by the agent and are not subject to
 this limit (`UrlProvenance.cs:34-55`).

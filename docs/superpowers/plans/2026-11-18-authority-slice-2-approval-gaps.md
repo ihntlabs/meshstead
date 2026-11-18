@@ -404,6 +404,17 @@ Owner ruling: built in this slice (spec §3.4, "To add in slice 2"). Starts afte
 **Shapes:** a new nullable member on two documents, read by System.Text.Json's default for absent members (no upcaster: these are
 documents, not events); marten-integration-testing (the serializer row). No Wolverine shape changes.
 
+**Re-bound F1 here (what the turn has read).** Friction slice 1 cut the composed-address card in a person's private chat and their
+own jobs (`WebFetchTool.IsOwnersOwnPlace`), relying on the key/secret refusals, the length cap and the guard only. A private chat
+can read room-scoped content (`list_read` of a shared room's list holds other members' items). Once this task gives the turn a
+"what it has read" fact, the private-chat cut must be re-bounded: the composed-address card comes back in a private chat once the
+turn has read room-scoped content. Add the row to `ComposedAddressSpecs` (and `ComposedAddressPlaceTests`).
+
+**Tripwire for Task 2.** `TurnAllowanceTests.allowed_for_the_turn_later_composed_addresses_run_without_a_card` grants "for this
+reply" on one host and then runs composed calls on three hosts in the family room, which reads a page and so is marked. It is kept
+on purpose: it goes red when Task 2 keys "for this reply" by site in a marked shared chat. Rewrite it then (same host, or the new
+per-site expectation); the other standing-rule and turn-allowance tests were written (friction slice 1, T-1) to survive Task 2.
+
 **Delete:** nothing.
 
 ---

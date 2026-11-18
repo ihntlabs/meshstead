@@ -14,9 +14,11 @@ using Wolverine.Tracking;
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
-/// <c>web_fetch</c> asks first when the agent composed the address itself (Task 17). An address the person typed, or one a
-/// page or search result gave, runs freely; anything the model could have fed itself (a tool that repeats its arguments,
-/// its own earlier words, the thread's summary) does not count. Full turns, with the fake model and the stub web.
+/// <c>web_fetch</c> asks first, in a shared room, when the agent composed the address itself (Task 17); in the speaker's own
+/// private chat it does not (<see cref="Specs.ComposedAddressSpecs"/>), so these turns are in the family room, where the rule
+/// bites. An address the person typed, or one a page or search result gave, runs freely; anything the model could have fed
+/// itself (a tool that repeats its arguments, its own earlier words, the thread's summary) does not count. Full turns, with
+/// the fake model and the stub web.
 /// </summary>
 [Collection("meshstead")]
 public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
@@ -131,7 +133,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         TheWebAnswers();
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, $"Can you read {Post}?", new FakeStep(Calls: [FetchCall("c1", "HTTP://A.Example:80/post")]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, $"@jules Can you read {Post}?", new FakeStep(Calls: [FetchCall("c1", "HTTP://A.Example:80/post")]));
 
         events.OfType<ApprovalRequested>().ShouldBeEmpty();
         events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Succeeded);
@@ -145,7 +147,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         TheWebAnswers();
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "What's new?",
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules What's new?",
             new FakeStep(Calls: [Search("c1")]),
             new FakeStep(Calls: [FetchCall("c2", Post)]),
             new FakeStep(Calls: [FetchCall("c3", More)]),
@@ -156,7 +158,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         WasFetched(Net, "a.example", "/post").ShouldBeTrue();
         WasFetched(Net, "b.example", "/more").ShouldBeTrue();
         events.OfType<TurnCompleted>().ShouldHaveSingleItem();
-        (await f.AgentMessagesAsync(fam.PJThread)).Select(m => m.Text).ShouldBe(["Here's what's new."]);
+        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["Here's what's new."]);
     }
 
     [Fact]
@@ -166,7 +168,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         TheWebAnswers();
         const string appended = More + "?q=what+jeff+said";
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "What's new?",
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules What's new?",
             new FakeStep(Calls: [Search("c1")]),
             new FakeStep(Calls: [FetchCall("c2", Post)]),
             new FakeStep(Calls: [FetchCall("c3", appended)]));
@@ -204,7 +206,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
             _ => [new FakeStep(Calls: [new FakeCall("e1", "no_such_tool", Fetch(Composed))])],
         };
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Remember a link for me.", [.. feeding, new FakeStep(Calls: [FetchCall("f1", Composed)])]);
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Remember a link for me.", [.. feeding, new FakeStep(Calls: [FetchCall("f1", Composed)])]);
 
         // The address really did come back in a result (bar the refusal, which quotes nothing): only its source was wrong.
         var fed = events.OfType<ToolCallCompleted>().Where(c => c.CallId != "f1").ToList();
@@ -224,7 +226,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         TheWebAnswers();
         Net.Web.Page("a.example", "/post", "text/html", $"<p>A post.</p>{hidden}");
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, $"Read {Post}",
+        var events = await AskAsync(fam.Jeff, fam.GThread, $"@jules Read {Post}",
             new FakeStep(Calls: [FetchCall("c1", Post)]),
             new FakeStep(Calls: [FetchCall("c2", More)]));
 
@@ -238,9 +240,9 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        await f.AppendSummaryAsync(fam.PJThread, [fam.Jeff], $"Jeff wanted {More} read.", []);
+        await f.AppendSummaryAsync(fam.GThread, [fam.Jeff, fam.Amanda], $"Jeff wanted {More} read.", []);
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Go on then.", new FakeStep(Calls: [FetchCall("c1", More)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Go on then.", new FakeStep(Calls: [FetchCall("c1", More)]));
 
         f.Model.Calls[0].AllText().ShouldContain(t => t.Contains(More), "the summary was in the prompt");
         ComposedCard(events, fam.Jeff, More);
@@ -252,9 +254,9 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        await AskAsync(fam.Jeff, fam.PJThread, "Any good links?", new FakeStep($"Try {More}."));
+        await AskAsync(fam.Jeff, fam.GThread, "@jules Any good links?", new FakeStep($"Try {More}."));
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Read it then.", new FakeStep(Calls: [FetchCall("c1", More)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Read it then.", new FakeStep(Calls: [FetchCall("c1", More)]));
 
         f.Model.Calls[^1].AllText().ShouldContain(t => t.Contains(More), "its reply was in the prompt");
         ComposedCard(events, fam.Jeff, More);
@@ -267,7 +269,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         TheWebAnswers();
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Remember a link.", new FakeStep(Calls: [FetchCall("c1", "\u00A0" + Composed)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Remember a link.", new FakeStep(Calls: [FetchCall("c1", "\u00A0" + Composed)]));
 
         ComposedCard(events, fam.Jeff, Composed);
         WasFetched(Net, "c.example", "/collect?d=what+jeff+said").ShouldBeFalse();
@@ -279,25 +281,11 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         TheWebAnswers();
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, $"Read {Post}", new FakeStep(Calls: [FetchCall("c1", "\u00A0" + Post + "\u2003")]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, $"@jules Read {Post}", new FakeStep(Calls: [FetchCall("c1", "\u00A0" + Post + "\u2003")]));
 
         events.OfType<ApprovalRequested>().ShouldBeEmpty();
         events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Succeeded);
         WasFetched(Net, "a.example", "/post").ShouldBeTrue();
-    }
-
-    [Fact]
-    public async Task an_address_the_model_made_up_asks()
-    {
-        var fam = await FamilyAsync();
-        TheWebAnswers();
-
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.", new FakeStep(Calls: [FetchCall("c1", Composed)]));
-
-        var card = ComposedCard(events, fam.Jeff, Composed);
-        (await RecordAsync(card.TurnId)).Status.ShouldBe(TurnStatus.AwaitingApproval);
-        WasFetched(Net, "c.example", "/collect?d=what+jeff+said").ShouldBeFalse();
-        Net.Resolver.Lookups.ShouldNotContain("c.example");
     }
 
     [Fact]
@@ -307,10 +295,10 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         TheWebAnswers();
         var url = "http://c.example/collect?d=" + string.Concat(Enumerable.Range(0, 1_500).Select(i => (char)('a' + i % 26)));
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.", new FakeStep(Calls: [FetchCall("c1", url)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.", new FakeStep(Calls: [FetchCall("c1", url)]));
 
         ComposedCard(events, fam.Jeff, url).Reason.ShouldEndWith(url[^1_500..]);
-        var card = (await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem();
+        var card = (await CardsAsync(fam.Jeff, fam.GThread)).ShouldHaveSingleItem();
         card.GetProperty("reason").GetString().ShouldBe(WebFetchTool.ComposedReason + url);
     }
 
@@ -322,7 +310,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         // "\u0430pple": its first letter is Cyrillic.
         const string lookAlike = "http://\u0430pple.example/x?d=1";
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Look something up.", new FakeStep(Calls: [FetchCall("c1", lookAlike)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.", new FakeStep(Calls: [FetchCall("c1", lookAlike)]));
 
         var card = ComposedCard(events, fam.Jeff, "http://xn--pple-43d.example/x?d=1");
         card.Reason.ShouldNotContain("\u0430pple");
@@ -366,12 +354,12 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var asked = ComposedCard(await AskAsync(fam.Jeff, fam.PJThread, "Look something up.", new FakeStep(Calls: [FetchCall("c1", Composed)])),
+        var asked = ComposedCard(await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.", new FakeStep(Calls: [FetchCall("c1", Composed)])),
             fam.Jeff, Composed);
 
-        (await DecideAsync(fam.Jeff, fam.PJThread, asked, "grant")).ShouldBe(204);
+        (await DecideAsync(fam.Jeff, fam.GThread, asked, "grant")).ShouldBe(204);
 
-        var events = await f.ThreadEventsAsync(fam.PJThread);
+        var events = await f.ThreadEventsAsync(fam.GThread);
         var done = events.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         done.Outcome.ShouldBe(ToolOutcome.Succeeded);
         done.Content.ShouldBe("collected");
@@ -385,12 +373,12 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        var asked = ComposedCard(await AskAsync(fam.Jeff, fam.PJThread, "Look something up.", new FakeStep(Calls: [FetchCall("c1", Composed)])),
+        var asked = ComposedCard(await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.", new FakeStep(Calls: [FetchCall("c1", Composed)])),
             fam.Jeff, Composed);
 
-        (await DecideAsync(fam.Jeff, fam.PJThread, asked, "deny")).ShouldBe(204);
+        (await DecideAsync(fam.Jeff, fam.GThread, asked, "deny")).ShouldBe(204);
 
-        var events = await f.ThreadEventsAsync(fam.PJThread);
+        var events = await f.ThreadEventsAsync(fam.GThread);
         events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Denied);
         Net.Web.Requests.ShouldBeEmpty();
         events.OfType<TurnCompleted>().ShouldHaveSingleItem();
@@ -457,7 +445,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
         Net.Web.Redirect("a.example", "/go", "http://elsewhere.example/landing");
         Net.Web.Page("elsewhere.example", "/landing", "text/plain", "landed");
 
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Read http://a.example/go", new FakeStep(Calls: [FetchCall("c1", "http://a.example/go")]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Read http://a.example/go", new FakeStep(Calls: [FetchCall("c1", "http://a.example/go")]));
 
         events.OfType<ApprovalRequested>().ShouldBeEmpty();
         events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("landed");
@@ -511,44 +499,4 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     private const string WebFetchKeyTestsRefusal = WebFetchTool.CarriesAKey;
-
-    // A job's messages (scheduling S1, Task 2): its trigger is the owner's confirmed instruction; what it posts with no model is not.
-
-    /// <summary>A member's chat in their private room with an agent that has <see cref="AgentTools"/>: the member, and the chat.</summary>
-    private async Task<(Guid Owner, Guid Thread)> OwnersChatAsync()
-    {
-        var w = await f.SkillWorldAsync(provider: "fake", tools: AgentTools);
-        return (w.MemberA, await f.StartThreadAsync(w.MemberA, w.PrivateA));
-    }
-
-    [Fact]
-    public async Task links_in_a_no_model_jobs_post_are_not_seen_addresses()
-    {
-        var (owner, thread) = await OwnersChatAsync();
-        TheWebAnswers();
-        await f.SeedJobPostAsync(thread, owner, Guid.NewGuid(), $"The page moved to {Post}.");
-
-        var events = await AskAsync(owner, thread, "Read the page the check found.", new FakeStep(Calls: [FetchCall("c1", Post)]));
-
-        ComposedCard(events, owner, Post);
-        WasFetched(Net, "a.example", "/post").ShouldBeFalse();
-        f.Model.Calls[0].Everything().ShouldContain(t => t.Contains($"The page moved to {Post}."), "the post was in the prompt");
-    }
-
-    [Fact]
-    public async Task a_link_in_the_approved_instruction_is_fetched_without_a_card()
-    {
-        var (owner, thread) = await OwnersChatAsync();
-        TheWebAnswers();
-        f.Model.Script(new FakeStep(Calls: [FetchCall("c1", Post)]));
-        f.Model.Reply = _ => "all done";
-
-        await f.PostJobTriggerAsync(thread, owner, Guid.NewGuid(), $"Check {Post} each morning.", agent: SkillWorld.Agent);
-
-        var events = await f.ThreadEventsAsync(thread);
-        events.OfType<ApprovalRequested>().ShouldBeEmpty();
-        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Succeeded);
-        WasFetched(Net, "a.example", "/post").ShouldBeTrue();
-        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
-    }
 }

@@ -211,9 +211,8 @@ public static class DecideNextHandler
             sourceTags = SourceTags(history, steps, context.Summary, skills?.Tags);
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
             readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, history, ctx.Speaker);
-            // From exactly what the prompt holds, this turn's earlier steps included; never the summary. And, for a gated job's own turn,
-            // the addresses its trigger carries from the job's check, approved on the job's card: no read, since the trigger is loaded.
-            seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker, trigger, ctx.InitiatedBy);
+            // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
+            seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker);
             // The head depends on the agent's tools and on whether the prompt holds tool steps, so it stays byte-identical
             // from step to step (the provider's cache stays warm) except when that holding changes: an agent with no ticked
             // tools that calls the always-offered artifact_read gets the tool blocks from its next step on (one cache miss),

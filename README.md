@@ -335,6 +335,11 @@ admin turned it off. Nothing is asked of you at the deploy, and no room is told.
 read-only system. An agent in a shared room that reads a hostile page can be made to send the room's messages and files, other
 people's words included, to any site. If that is not what you want for your org, turn Workspace network off before you deploy.
 
+**Upgrading to the version that shares any workspace file.** Deploy the sandbox with the core (`docker compose up -d
+--build`): `share_file` now takes any path inside the workspace, and the sandbox's export route reads its path from the
+workspace's root, no longer from `outputs/`. A core and a sandbox of different versions share no file or the wrong one, always
+from the same workspace. No other step is needed.
+
 **Upgrading to the version without guests.** Guests are gone. An org has admins and members. No rebuild is needed.
 
 **Upgrading to the version with chat and room lifecycle.** This version lets people delete a chat or a room, download
@@ -809,8 +814,9 @@ belongs to the person who asked, covers only the one thing the card named, and a
 asking and names the agent with `@` (or is in a private room, or is the only person there and one agent answers); it is listed under "Always allowed" and can be taken back there. Things only an admin may grant, and things
 that are refused outright, never offer it.
 
-**`web_fetch`:** an address carrying a key is always refused; an address the agent wrote itself asks first. Known
-and accepted: a hostile page can still steer which of its links is followed.
+**`web_fetch`:** an address carrying a key is always refused. An address the agent wrote itself asks first in a shared
+room; in a person's own private chat with the agent, and in their own
+jobs, it is fetched without asking. Known and accepted: a hostile page can still steer which of its links is followed.
 
 **For contributors:** the seal suite needs rootless Podman for your own user — `sudo apt install podman uidmap
 passt`, then `systemctl --user enable --now podman.socket` (on WSL, `[boot] systemd=true` in `/etc/wsl.conf`

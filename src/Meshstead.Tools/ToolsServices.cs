@@ -142,7 +142,7 @@ public static class ToolsServices
             services.AddSingleton<ITool, ReadFileTool>();
             services.AddSingleton<ITool, WriteFileTool>();
             services.AddSingleton<ITool, ListFilesTool>();
-            // Shares a file from the workspace's outputs/ folder into the chat; never registered without a sandbox.
+            // Shares a file from the workspace into the chat; never registered without a sandbox.
             services.AddSingleton<ITool, ShareFileTool>();
         }
         else

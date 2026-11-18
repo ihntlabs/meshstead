@@ -6,11 +6,11 @@ using Meshstead.Rooms;
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
-/// A job's post stored before <see cref="JobPost.Fetch"/> (and before <see cref="JobPost.Gated"/>) reads back with neither: no check
-/// addresses, so its turn confirms none (UrlProvenance.CheckAddresses), and not gated. The field is additive and nullable, so the store's
-/// serializer defaults it with no upcaster (skill marten-event-versioning-and-upcasting, "Payload changes the serializer can absorb");
-/// this pins that, since the field now feeds an approval decision. The old shape is today's, serialized by the store's own serializer,
-/// with the newer fields taken out; the event is written as a raw row, as one stored before them would be.
+/// A job's post stored in an older shape reads back: one from before <see cref="JobPost.Gated"/> reads as not gated (the field is
+/// additive, so the store's serializer defaults it with no upcaster: skill marten-event-versioning-and-upcasting, "Payload changes the
+/// serializer can absorb"), and one stored with the check's addresses (a <c>fetch</c> member, removed in friction slice 1) reads with
+/// that member ignored. The old shape is today's, serialized by the store's own serializer and then edited; the event is written as a
+/// raw row, as one stored then would be.
 /// </summary>
 [Collection("meshstead")]
 public class JobPostShapeTests(MeshsteadFixture f) : IAsyncLifetime
@@ -25,7 +25,7 @@ public class JobPostShapeTests(MeshsteadFixture f) : IAsyncLifetime
         json.Remove(json.Select(p => p.Key).Single(k => k.Equals(key, StringComparison.OrdinalIgnoreCase)));
 
     [Fact]
-    public async Task a_job_trigger_stored_before_its_check_addresses_reads_as_none()
+    public async Task a_job_trigger_stored_before_gated_and_with_check_addresses_reads_as_not_gated()
     {
         var store = f.Host.DocumentStore();
         var (thread, room, org, owner, job) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
@@ -37,12 +37,12 @@ public class JobPostShapeTests(MeshsteadFixture f) : IAsyncLifetime
 
         var current = new MessagePosted(Guid.NewGuid(), thread, room, org, AuthorKind.Job, job.ToString(), "Check it.",
             Scope.Room(new RoomId(room)).ToString(), [], [], DateTimeOffset.UtcNow, null,
-            Job: new JobPost(JobPart.Trigger, owner, "Old", Gated: true, Fetch: ["https://a.example/"]));
+            Job: new JobPost(JobPart.Trigger, owner, "Old", Gated: true));
         var node = JsonNode.Parse(store.Options.Serializer().ToJson(current))!.AsObject();
-        Drop(JobOf(node), "fetch");
         Drop(JobOf(node), "gated");
+        JobOf(node)["fetch"] = new JsonArray("https://a.example/");
         var old = node.ToJsonString();
-        old.ShouldNotContain("a.example");
+        old.ShouldContain("a.example");
 
         var schema = store.Options.Events.DatabaseSchemaName;
         await using (var connection = new Npgsql.NpgsqlConnection(f.ConnectionString))
@@ -72,23 +72,22 @@ public class JobPostShapeTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         var read = (await f.ThreadEventsAsync(thread)).OfType<MessagePosted>().ShouldHaveSingleItem().Job.ShouldNotBeNull();
-        (read.Part, read.ActsFor, read.Name, read.Gated, read.Fetch).ShouldBe((JobPart.Trigger, owner, "Old", false, (List<string>?)null));
+        read.ShouldBe(new JobPost(JobPart.Trigger, owner, "Old", Gated: false));
     }
 
     [Fact]
-    public void a_message_record_stored_before_its_check_addresses_reads_as_none()
+    public void a_message_record_stored_with_check_addresses_reads_with_them_ignored()
     {
         var serializer = f.Host.DocumentStore().Options.Serializer();
         var record = new MessageRecord
         {
             Id = Guid.NewGuid(), AuthorKind = AuthorKind.Job, AuthorId = Guid.NewGuid().ToString(), Text = "Check it.",
-            Job = new JobPost(JobPart.Trigger, Guid.NewGuid(), "Old", Gated: true, Fetch: ["https://a.example/"]),
+            Job = new JobPost(JobPart.Trigger, Guid.NewGuid(), "Old", Gated: true),
         };
         var doc = JsonNode.Parse(serializer.ToJson(record))!.AsObject();
-        Drop(JobOf(doc), "fetch");
+        JobOf(doc)["fetch"] = new JsonArray("https://a.example/");
 
         var back = serializer.FromJson<MessageRecord>(new MemoryStream(Encoding.UTF8.GetBytes(doc.ToJsonString())));
-        var job = back.Job.ShouldNotBeNull();
-        (job.Gated, job.Fetch).ShouldBe((true, (List<string>?)null));
+        back.Job.ShouldBe(record.Job);
     }
 }
