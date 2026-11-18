@@ -36,6 +36,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public TestTools Tools { get; } = new();
     public TestSecrets Secrets { get; } = new();
     public TestWebFetch WebFetch { get; } = new();
+    /// <summary>The search service <c>web_search</c> reaches: every request recorded, every answer scripted.</summary>
+    public TestSearch Search { get; } = new();
     /// <summary>Holds two list saves so that they collide (see <see cref="SaveGate{T}"/>). Disarmed unless a test arms it.</summary>
     public SaveGate<Meshstead.Tools.SharedList> ListGate { get; } = new();
     /// <summary>Holds two room saves so that they collide. Disarmed unless a test arms it.</summary>
@@ -140,6 +142,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.ConfigureMarten(o => o.Listeners.Add(OutageGate));
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
+                // web_search's transport: a recorder with a scripted answer, so no search leaves the machine.
+                services.AddSingleton<ISearchTransport>(Search);
                 services.AddSingleton<ISandboxClient>(Sandbox);
                 services.AddSingleton<TimeProvider>(Clock);
                 // Telemetry as the host configured it (no OTLP endpoint): the spans it would export, and where an exporter would send.
@@ -215,6 +219,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Secrets.Fails = false;
         Secrets.FailsWhen = null;
         WebFetch.Reset();
+        Search.Reset();
         Sandbox.Reset();
         ListGate.Disarm();
         RoomGate.Disarm();

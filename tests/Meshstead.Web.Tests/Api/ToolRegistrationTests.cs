@@ -59,6 +59,21 @@ public class ToolRegistrationTests(MeshsteadFixture fixture)
         host.Services.GetRequiredService<ISandboxClient>().ShouldBeOfType<SandboxClient>();
     }
 
+    /// <summary>
+    /// <c>web_search</c> is always registered, so an admin can tick it before search is set up; with its production transport and
+    /// both services' adapters.
+    /// </summary>
+    [Fact]
+    public async Task web_search_is_registered_with_its_transport_and_both_services()
+    {
+        await using var host = await StartHost();
+
+        host.Services.GetRequiredService<IToolCatalog>().All.Select(t => t.Name).ShouldContain(WebSearchTool.Name);
+        host.Services.GetRequiredService<ISearchTransport>().ShouldBeOfType<SearchTransport>();
+        host.Services.GetServices<ISearchProvider>().Select(p => p.Kind)
+            .ShouldBe([Meshstead.Search.SearchSetting.Brave, Meshstead.Search.SearchSetting.Searxng], ignoreOrder: true);
+    }
+
     [Fact]
     public async Task no_sandbox_url_starts_without_a_sandbox()
     {

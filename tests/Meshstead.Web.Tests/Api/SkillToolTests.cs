@@ -391,8 +391,8 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
 
         // job_check (scheduling S1, Task 8b) returns a job's check output, a web page or a script's reading of one: outside content,
         // whose addresses are never seen.
-        production.Where(t => t.BringsOutsideContent).Select(t => t.Name).ShouldBe(["job_check", "web_fetch"]);
-        production.Where(t => t.ProvidesAddresses).Select(t => t.Name).ShouldBe(["web_fetch"]);
+        production.Where(t => t.BringsOutsideContent).Select(t => t.Name).ShouldBe(["job_check", "web_fetch", "web_search"]);
+        production.Where(t => t.ProvidesAddresses).Select(t => t.Name).ShouldBe(["web_fetch", "web_search"]);
 
         // Over both catalogs: a tool that brings addresses in from outside brings content from outside too.
         var host = f.Host.Services.GetRequiredService<IToolCatalog>().All;

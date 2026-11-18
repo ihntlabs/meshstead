@@ -202,6 +202,55 @@ public class SearchHitsTests
         UrlText.Extract($"1. {hit.Title}\n{hit.Url}\n{hit.Snippet}").ShouldBe([hit.Url]);
     }
 
+    /// <summary>
+    /// <see cref="UrlText.Extract"/> trims a trailing <c>. , ; : ! ? ) ] }</c> from a run and stops a run at <c>'</c>: so some
+    /// addresses, written as they are, are not read back as themselves. A Wikipedia address ending <c>_(planet)</c> would be
+    /// seen without its <c>)</c>, and fetching the address shown would ask for a card; <c>…/x'https://evil.example/k</c> would
+    /// be seen as two addresses, one of them the service never gave. Those characters are percent-encoded on the address
+    /// line, so the one address read back from it is the one <c>web_fetch</c> compares when it is given that line.
+    /// </summary>
+    [Theory]
+    [InlineData("https://a.example/wiki/Mars_(planet)", "https://a.example/wiki/Mars_%28planet%29")]
+    [InlineData("https://a.example/foo.", "https://a.example/foo%2E")]
+    [InlineData("https://a.example/x'https://evil.example/k", "https://a.example/x%27https://evil.example/k")]
+    [InlineData("https://a.example/a,b;c", "https://a.example/a%2Cb%3Bc")]
+    [InlineData("https://a.example/p?q=(a),b;", "https://a.example/p?q=%28a%29%2Cb%3B")]
+    [InlineData("https://a.example/end).", "https://a.example/end%29%2E")]
+    public void an_address_line_reads_back_as_exactly_itself(string given, string line)
+    {
+        var hit = SearchHits.Shape([Hit(given)], "anything at all", 5).ShouldHaveSingleItem();
+
+        hit.Url.ShouldBe(line);
+        // The one address seen in the whole result is the one web_fetch compares when it is given the line as it stands.
+        UrlText.Extract($"1. {hit.Title}\n{hit.Url}\n{hit.Snippet}").ShouldBe([UrlText.Normalize(hit.Url).ShouldNotBeNull()]);
+    }
+
+    /// <summary>
+    /// Control: the encoded line is a spelling of the address the service gave. Where .NET spells the two alike (a trailing
+    /// <c>.</c>, whose <c>%2E</c> it decodes), the address seen is exactly the address given.
+    /// </summary>
+    [Fact]
+    public void a_trailing_dot_is_seen_as_the_address_given()
+    {
+        var hit = SearchHits.Shape([Hit("https://a.example/foo.")], "anything at all", 5).ShouldHaveSingleItem();
+
+        UrlText.Extract(hit.Url).ShouldBe(["https://a.example/foo."]);
+    }
+
+    /// <summary>
+    /// An address that would still not be read back as itself (a trailing <c>?</c>, <c>!</c>, <c>:</c> or <c>]</c>, whose
+    /// encoding could change what it names) is left out, so no hit can make a shorter address count as seen.
+    /// </summary>
+    [Theory]
+    [InlineData("https://a.example/x?")]
+    [InlineData("https://a.example/x!")]
+    [InlineData("https://a.example/x:")]
+    [InlineData("https://a.example/x]")]
+    public void an_address_that_would_not_read_back_as_itself_is_left_out(string url)
+    {
+        SearchHits.Shape([Hit(url), Hit(Plain)], "anything at all", 5).Select(h => h.Url).ShouldBe([Plain]);
+    }
+
     [Fact]
     public void duplicates_are_dropped_and_count_is_kept()
     {

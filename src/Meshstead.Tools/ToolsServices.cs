@@ -14,7 +14,9 @@ public static class ToolsServices
     /// Also registers the built-in tools, <c>current_time</c> and <c>web_fetch</c>, with what <c>web_fetch</c> needs:
     /// its settings from <c>Meshstead:Tools:WebFetch</c>, DNS lookups, its guarded transport, and the sandbox token and the orgs' search
     /// keys as secrets it won't send (<see cref="SandboxTokenSecret"/>, <see cref="SearchKeySecret"/>, which needs an
-    /// <see cref="Meshstead.Secrets.ISecretProtector"/> and a Marten store from the host). And the list tools
+    /// <see cref="Meshstead.Secrets.ISecretProtector"/> and a Marten store from the host). And <c>web_search</c>, always, with its
+    /// <see cref="ISearchTransport"/> and the two services' adapters (<see cref="BraveSearch"/>, <see cref="SearxngSearch"/>); it
+    /// too needs the host's <see cref="Meshstead.Secrets.ISecretProtector"/>, and reads the org's setting through each call's scope. And the list tools
     /// (<c>list_read</c>, <c>list_add</c>, <c>list_done</c>, <c>list_clear</c>) with their <see cref="ListStore"/>, scoped,
     /// which needs a Marten session and an <see cref="Meshstead.Orgs.IOrgSnapshotSource"/> from the host. And
     /// <c>artifact_read</c>, always, with its <see cref="ArtifactStore"/>, scoped, where a result too long for the prompt is kept. And
@@ -43,6 +45,12 @@ public static class ToolsServices
         services.AddSingleton<ITool, WebFetchTool>();
         // A job's check fetches with web_fetch's own path (RunCheckHandler takes it by its type), and job_manage checks a check's addresses with it.
         services.AddSingleton<WebFetchTool>();
+        // web_search, always (an admin ticks it per agent; with no org setting it answers that search isn't set up). Its own
+        // transport, not web_fetch's guarded one: the admin chooses the service's address, which may be on the LAN.
+        services.TryAddSingleton<ISearchTransport, SearchTransport>();
+        services.AddSingleton<ISearchProvider, BraveSearch>();
+        services.AddSingleton<ISearchProvider, SearxngSearch>();
+        services.AddSingleton<ITool, WebSearchTool>();
 
         services.AddScoped<ListStore>();
         // Checkpoint records, undo and redo (Task 13): the store needs an ISandboxClient, which is always registered below.
